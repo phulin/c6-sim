@@ -18,6 +18,20 @@ pub struct Belief {
 pub fn beliefs() -> Vec<Belief> {
     use Category::*;
     [
+        ("city_patron_goddess", "City Patron Goddess", Pantheon),
+        ("god_of_healing", "God of Healing", Pantheon),
+        ("god_of_war", "God of War", Pantheon),
+        ("god_of_the_forge", "God of the Forge", Pantheon),
+        ("initiation_rites", "Initiation Rites", Pantheon),
+        ("monument_to_the_gods", "Monument to the Gods", Pantheon),
+        ("papal_primacy", "Papal Primacy", Founder),
+        ("holy_waters", "Holy Waters", Enhancer),
+        ("reliquaries", "Reliquaries", Follower),
+        ("warrior_monks", "Warrior Monks", Follower),
+        ("crusade", "Crusade", Enhancer),
+        ("defender_of_the_faith", "Defender of the Faith", Enhancer),
+        ("missionary_zeal", "Missionary Zeal", Enhancer),
+        ("religious_colonization", "Religious Colonization", Enhancer),
         ("divine_spark", "Divine Spark", Pantheon),
         ("religious_settlements", "Religious Settlements", Pantheon),
         ("fertility_rites", "Fertility Rites", Pantheon),
@@ -81,11 +95,38 @@ pub fn beliefs() -> Vec<Belief> {
     .collect()
 }
 pub fn install_rules(rules: &mut Ruleset) {
+    use crate::rules::{Requirements, WonderDef};
+    for (key, name, civic, faith) in [
+        ("meenakshi_temple", "Meenakshi Temple", "civil_service", 300),
+        ("mont_st_michel", "Mont St. Michel", "divine_right", 200),
+    ] {
+        rules.wonders.entry(key.into()).or_insert(WonderDef {
+            name: name.into(),
+            cost: 71000,
+            yields: Yields {
+                faith,
+                ..Yields::ZERO
+            },
+            requirements: Requirements {
+                civic: Some(civic.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
     // Remove legacy placeholder effects for choices this implementation rejects.
     for belief in unsupported_beliefs() {
         rules.beliefs.remove(belief.key);
     }
-    rules.beliefs.remove("church_property");
+    for key in [
+        "church_property",
+        "burial_grounds",
+        "goddess_of_harvest",
+        "oral_tradition",
+        "goddess_of_protection",
+    ] {
+        rules.beliefs.remove(key);
+    }
     for b in beliefs() {
         rules.beliefs.insert(
             b.key.into(),
@@ -99,7 +140,7 @@ pub fn install_rules(rules: &mut Ruleset) {
         ("missionary", "Missionary", 15000, 100, 3),
         ("apostle", "Apostle", 40000, 110, 3),
         ("guru", "Guru", 10000, 90, 3),
-        ("inquisitor", "Inquisitor", 10000, 75, 3),
+        ("inquisitor", "Inquisitor", 10000, 70, 3),
         ("great_prophet", "Great Prophet", 0, 0, 0),
     ] {
         rules.units.insert(
@@ -121,6 +162,19 @@ pub fn install_rules(rules: &mut Ruleset) {
             },
         );
     }
+    rules.units.insert(
+        "warrior_monk".into(),
+        UnitDef {
+            name: "Warrior Monk".into(),
+            class: UnitClass::Melee,
+            era: Era::Medieval,
+            faith_cost: 20000,
+            movement: 3,
+            sight: 2,
+            melee: 40,
+            ..Default::default()
+        },
+    );
     for b in beliefs()
         .into_iter()
         .filter(|b| b.category == Category::Worship)
@@ -142,11 +196,16 @@ pub fn install_rules(rules: &mut Ruleset) {
                 name: b.name.into(),
                 district: "holy_site".into(),
                 cost: 19000,
-                gold_cost: 76000,
+                gold_cost: 0,
                 yields,
                 amenities: i32::from(b.key == "stupa"),
                 housing: i32::from(b.key == "gurdwara"),
                 prerequisite_building: Some("temple".into()),
+                mutually_exclusive_buildings: beliefs()
+                    .into_iter()
+                    .filter(|other| other.category == Category::Worship && other.key != b.key)
+                    .map(|other| other.key.into())
+                    .collect(),
                 ..Default::default()
             },
         );
@@ -194,18 +253,17 @@ pub(super) fn plot_yields(rules: &Ruleset, game: &Game, owner: PlayerId, plot: P
     {
         y.faith += 200;
     }
-    if pantheon(game, owner, "earth_goddess") && p.appeal >= 4 {
+    if pantheon(game, owner, "earth_goddess") && crate::geography::appeal(rules, game, plot) >= 4 {
         y.faith += 100;
     }
     if pantheon(game, owner, "fire_goddess")
         && (p.feature == Some(Feature::Geothermal)
-            || game.board.neighbors(plot).iter().any(|id| {
-                game.systems
-                    .environment
-                    .hazards
-                    .get(id)
-                    .is_some_and(|h| h.volcano)
-            }))
+            || game
+                .systems
+                .environment
+                .hazards
+                .get(&plot)
+                .is_some_and(|h| h.volcanic_soil))
     {
         y.faith += 200;
     }
@@ -235,35 +293,33 @@ pub(super) fn plot_yields(rules: &Ruleset, game: &Game, owner: PlayerId, plot: P
 }
 pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let mut y = Yields::ZERO;
-    let Some(c) = game.cities.get(city) else {
+    if !game.cities.contains(city) {
         return y;
-    };
-    for &id in &c.districts {
-        let Some(d) = game.districts.get(id).filter(|d| !d.pillaged) else {
-            continue;
-        };
-        if d.kind == "holy_site" {
-            for neighbor in game.board.neighbors(d.plot) {
-                let p = game.board.get(neighbor).unwrap();
-                if (pantheon(game, c.owner, "sacred_path")
-                    && p.feature == Some(Feature::Rainforest))
-                    || (pantheon(game, c.owner, "dance_of_the_aurora")
-                        && p.terrain == Terrain::Tundra)
-                    || (pantheon(game, c.owner, "desert_folklore") && p.terrain == Terrain::Desert)
-                {
-                    y.faith += 100;
-                }
-            }
-        }
     }
-    if building(game, city, "dar_e_mehr")
+    let surviving = game.systems.religion.surviving_dar_e_mehr.contains(&city)
+        && game.cities.get(city).is_some_and(|c| {
+            c.districts.iter().any(|id| {
+                game.districts
+                    .get(*id)
+                    .is_some_and(|d| d.pillaged && d.buildings.contains("dar_e_mehr"))
+            })
+        });
+    if surviving {
+        y.faith += 300;
+    }
+    if (building(game, city, "dar_e_mehr") || surviving)
         && let Some(since) = game.systems.religion.dar_e_mehr_since.get(&city)
     {
         y.faith += (game.world.era as i32 - *since as i32).max(0) * 100;
     }
-    let Some(religion) = majority(c) else {
-        return y;
-    };
+    for religion in follower_religions(game, city) {
+        y += follower_yields(rules, game, city, religion);
+    }
+    y
+}
+fn follower_yields(rules: &Ruleset, game: &Game, city: CityId, religion: ReligionId) -> Yields {
+    let mut y = Yields::ZERO;
+    let c = game.cities.get(city).unwrap();
     if has(game, religion, "divine_inspiration") {
         y.faith += game
             .world
@@ -289,22 +345,7 @@ pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
                 .filter(|d| d.kind == "holy_site" && !d.pillaged)
             {
                 let normal = crate::query::district_adjacency(rules, game, d.plot, &d.kind).faith;
-                let pantheon = game
-                    .board
-                    .neighbors(d.plot)
-                    .iter()
-                    .filter(|&&plot| {
-                        let p = game.board.get(plot).unwrap();
-                        (pantheon(game, c.owner, "sacred_path")
-                            && p.feature == Some(Feature::Rainforest))
-                            || (pantheon(game, c.owner, "dance_of_the_aurora")
-                                && p.terrain == Terrain::Tundra)
-                            || (pantheon(game, c.owner, "desert_folklore")
-                                && p.terrain == Terrain::Desert)
-                    })
-                    .count() as i32
-                    * 100;
-                y.production += normal + pantheon;
+                y.production += normal;
             }
         }
     }
@@ -324,7 +365,6 @@ pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
             .iter()
             .filter(|(_, route)| {
                 route.origin == city
-                    && route.remaining_turns > 0
                     && game
                         .cities
                         .get(route.destination)
@@ -349,7 +389,10 @@ pub fn housing(game: &Game, city: CityId) -> i32 {
             })
         });
     i32::from(river) * 2
-        + if majority(c).is_some_and(|r| has(game, r, "feed_the_world")) {
+        + if follower_religions(game, city)
+            .iter()
+            .any(|&r| has(game, r, "feed_the_world"))
+        {
             (i32::from(building(game, city, "shrine")) + i32::from(building(game, city, "temple")))
                 * 2
         } else {
@@ -362,7 +405,9 @@ pub fn amenities(game: &Game, city: CityId) -> i32 {
     };
     let river = pantheon(game, c.owner, "river_goddess") && housing(game, city) >= 2;
     i32::from(river) * 2
-        + if majority(c).is_some_and(|r| has(game, r, "zen_meditation"))
+        + if follower_religions(game, city)
+            .iter()
+            .any(|&r| has(game, r, "zen_meditation"))
             && c.districts
                 .iter()
                 .filter(|id| game.districts.get(**id).is_some_and(|d| !d.pillaged))
@@ -410,10 +455,16 @@ pub fn population_growth_percent(game: &Game, city: CityId) -> i32 {
     }
 }
 pub fn allows_building_faith_purchase(game: &Game, city: CityId, building_key: &str) -> bool {
-    let Some(c) = game.cities.get(city) else {
+    if !game.cities.contains(city) {
         return false;
-    };
-    majority(c).is_some_and(|r| has(game, r, "jesuit_education"))
+    }
+    if definition(building_key).is_some_and(|b| b.category == Category::Worship) {
+        return worship_building_allowed(game, city, building_key);
+    }
+
+    follower_religions(game, city)
+        .iter()
+        .any(|&r| has(game, r, "jesuit_education"))
         && matches!(
             building_key,
             "library"
@@ -436,31 +487,31 @@ pub fn worship_building_allowed(game: &Game, city: CityId, key: &str) -> bool {
     })
 }
 
-/// Official choices outside the implemented subset: visible coverage, never legal commands.
+/// Current Gathering Storm roster has consumers for every catalog entry.
 pub fn unsupported_beliefs() -> Vec<Belief> {
-    use Category::*;
-    [
-        ("city_patron_goddess", "City Patron Goddess", Pantheon),
-        ("god_of_healing", "God of Healing", Pantheon),
-        ("god_of_war", "God of War", Pantheon),
-        ("god_of_the_forge", "God of the Forge", Pantheon),
-        ("goddess_of_protection", "Goddess of Protection", Pantheon),
-        ("initiation_rites", "Initiation Rites", Pantheon),
-        ("monument_to_the_gods", "Monument to the Gods", Pantheon),
-        ("papal_primacy", "Papal Primacy", Founder),
-        ("holy_waters", "Holy Waters", Enhancer),
-        ("reliquaries", "Reliquaries", Follower),
-        ("warrior_monks", "Warrior Monks", Follower),
-        ("crusade", "Crusade", Enhancer),
-        ("defender_of_the_faith", "Defender of the Faith", Enhancer),
-        ("missionary_zeal", "Missionary Zeal", Enhancer),
-        ("religious_colonization", "Religious Colonization", Enhancer),
-    ]
-    .into_iter()
-    .map(|(key, name, category)| Belief {
-        key,
-        name,
-        category,
-    })
-    .collect()
+    Vec::new()
+}
+
+fn follower_religions(game: &Game, city: CityId) -> Vec<ReligionId> {
+    let Some(c) = game.cities.get(city) else {
+        return vec![];
+    };
+    if game
+        .players
+        .get(c.owner)
+        .is_some_and(|p| p.civilization == "india")
+    {
+        c.religion_followers
+            .iter()
+            .filter_map(|(&r, &n)| (n > 0).then_some(r))
+            .collect()
+    } else {
+        majority(c).into_iter().collect()
+    }
+}
+/// Follower benefits apply to city majority, or every represented religion for India.
+pub fn follower_belief_active(game: &Game, city: CityId, key: &str) -> bool {
+    follower_religions(game, city)
+        .into_iter()
+        .any(|r| has(game, r, key))
 }

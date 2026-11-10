@@ -1,0 +1,285 @@
+use super::*;
+pub fn apostle_promotions() -> [&'static str; 9] {
+    [
+        "orator",
+        "proselytizer",
+        "translator",
+        "pilgrim",
+        "indulgence_vendor",
+        "heathen_conversion",
+        "debater",
+        "martyr",
+        "chaplain",
+    ]
+}
+pub fn promotion_choices(game: &Game, id: UnitId) -> Vec<String> {
+    game.systems
+        .religion
+        .promotion_choices
+        .get(&id)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|key| {
+            game.units
+                .get(id)
+                .is_some_and(|u| !u.promotions.contains(key))
+        })
+        .collect()
+}
+pub(super) fn offer(game: &mut Game, actor: PlayerId, id: UnitId) {
+    let mont = game
+        .world
+        .wonders
+        .get("mont_st_michel")
+        .and_then(|c| game.cities.get(*c))
+        .is_some_and(|c| c.owner == actor);
+    if mont {
+        game.units
+            .get_mut(id)
+            .unwrap()
+            .promotions
+            .insert("martyr".into());
+    }
+    let all = apostle_promotions();
+    let yerevan = crate::diplomacy::has_suzerain_ability(
+        game,
+        actor,
+        crate::diplomacy::SuzerainAbility::Yerevan,
+    );
+    let used = game
+        .systems
+        .religion
+        .promotion_cycle
+        .entry(actor)
+        .or_default();
+    if all
+        .iter()
+        .filter(|k| {
+            game.units
+                .get(id)
+                .is_none_or(|u| !u.promotions.contains(**k))
+        })
+        .all(|k| used.contains(*k))
+    {
+        used.clear();
+    }
+    let mut pool: Vec<String> = all
+        .into_iter()
+        .filter(|k| {
+            !used.contains(*k)
+                && game
+                    .units
+                    .get(id)
+                    .is_none_or(|u| !u.promotions.contains(*k))
+        })
+        .map(String::from)
+        .collect();
+    let mut choices = vec![];
+    if yerevan {
+        choices = apostle_promotions()
+            .into_iter()
+            .filter(|k| {
+                game.units
+                    .get(id)
+                    .is_none_or(|u| !u.promotions.contains(*k))
+            })
+            .map(String::from)
+            .collect();
+    } else {
+        while !pool.is_empty() && choices.len() < 3 {
+            let n = game.rng.gameplay.below(pool.len() as u32).unwrap() as usize;
+            choices.push(pool.remove(n));
+        }
+    }
+    game.systems.religion.promotion_choices.insert(id, choices);
+}
+pub(super) fn validate_promotion(
+    game: &Game,
+    actor: PlayerId,
+    id: UnitId,
+    key: &str,
+) -> Result<(), String> {
+    let u = unit(game, actor, id, Some("apostle"))?;
+    if u.movement <= 0
+        || u.promotions.contains(key)
+        || !promotion_choices(game, id).iter().any(|k| k == key)
+    {
+        return Err("available apostle promotion required".into());
+    }
+    Ok(())
+}
+pub(super) fn promote(game: &mut Game, id: UnitId, key: String) {
+    let u = game.units.get_mut(id).unwrap();
+    u.promotions.insert(key.clone());
+    if key == "orator" {
+        u.charges += 2;
+    }
+    u.movement = 0;
+    let actor = u.owner;
+    game.systems
+        .religion
+        .promotion_cycle
+        .entry(actor)
+        .or_default()
+        .insert(key);
+    game.systems.religion.promotion_choices.remove(&id);
+    let remaining = game
+        .systems
+        .religion
+        .extra_promotions
+        .entry(id)
+        .or_default();
+    if *remaining > 0 {
+        *remaining -= 1;
+        offer(game, actor, id);
+    }
+}
+pub(super) fn validate_conversion(
+    _rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    id: UnitId,
+) -> Result<(), String> {
+    let u = unit(game, actor, id, Some("apostle"))?;
+    if u.charges == 0
+        || u.movement <= 0
+        || !u.promotions.contains("heathen_conversion")
+        || !game.units.iter().any(|(_, v)| {
+            game.players
+                .get(v.owner)
+                .is_some_and(|p| p.kind == PlayerKind::Barbarian)
+                && near(game, u.plot, v.plot, 1)
+                && game.players.get(actor).unwrap().visible.contains(&v.plot)
+        })
+    {
+        return Err("adjacent visible barbarian and Heathen Conversion charge required".into());
+    }
+    Ok(())
+}
+pub(super) fn convert_barbarians(game: &mut Game, actor: PlayerId, id: UnitId) {
+    let plot = game.units.get(id).unwrap().plot;
+    let visible = game.players.get(actor).unwrap().visible.clone();
+    let ids: Vec<_> = game
+        .units
+        .iter()
+        .filter(|(_, v)| {
+            game.players
+                .get(v.owner)
+                .is_some_and(|p| p.kind == PlayerKind::Barbarian)
+                && near(game, plot, v.plot, 1)
+                && visible.contains(&v.plot)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for i in ids {
+        crate::engine::transfer_unit(game, i, actor).expect("validated living recipient");
+    }
+    charge(game, id);
+}
+pub(super) fn validate_condemn(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    m: UnitId,
+    r: UnitId,
+) -> Result<(), String> {
+    let a = unit(game, actor, m, None)?;
+    let b = game.units.get(r).ok_or("unknown religious unit")?;
+    if a.movement <= 0
+        || a.attacks_remaining == 0
+        || rules.units.get(&a.kind).is_none_or(|d| {
+            matches!(
+                d.class,
+                crate::rules::UnitClass::Civilian
+                    | crate::rules::UnitClass::Religious
+                    | crate::rules::UnitClass::Support
+            )
+        })
+        || !matches!(
+            b.kind.as_str(),
+            "apostle" | "missionary" | "inquisitor" | "guru"
+        )
+        || !crate::systems::is_at_war(game, actor, b.owner)
+        || !near(game, a.plot, b.plot, 1)
+        || !game.players.get(actor).unwrap().visible.contains(&b.plot)
+    {
+        return Err("adjacent visible wartime religious unit and military action required".into());
+    }
+    Ok(())
+}
+pub(super) fn condemn(game: &mut Game, m: UnitId, r: UnitId) {
+    let u = game.units.get(r).unwrap().clone();
+    if let Some(religion) = u.religion {
+        let cities: Vec<_> = game
+            .cities
+            .iter()
+            .filter(|(_, c)| near(game, c.plot, u.plot, 6))
+            .map(|(id, _)| id)
+            .collect();
+        for c in cities {
+            super::effects::initialize_population(game, c);
+            let secular = game.systems.religion.secular_pressure[&c];
+            let before = game.cities.get(c).and_then(majority);
+            let city = game.cities.get_mut(c).unwrap();
+            if let Some(p) = city.religious_pressure.get_mut(&religion) {
+                *p = (*p - 125).max(0);
+            }
+            recompute_with_secular(city, secular);
+            notify_majority_changed(game, c, before);
+        }
+    }
+    remove_unit(game, r);
+    let a = game.units.get_mut(m).unwrap();
+    a.attacks_remaining -= 1;
+    a.movement = 0;
+}
+/// Pilgrim is a one-time reward upon reaching a natural wonder; call after movement/upkeep.
+pub fn refresh_pilgrims(game: &mut Game) {
+    let owners: BTreeSet<_> = game
+        .world
+        .wonders
+        .get("mont_st_michel")
+        .and_then(|c| game.cities.get(*c))
+        .map(|c| c.owner)
+        .into_iter()
+        .collect();
+    for (_, u) in game
+        .units
+        .iter_mut()
+        .filter(|(_, u)| u.kind == "apostle" && owners.contains(&u.owner))
+    {
+        u.promotions.insert("martyr".into());
+    }
+
+    let empty: Vec<_> = game
+        .systems
+        .religion
+        .promotion_choices
+        .keys()
+        .copied()
+        .filter(|id| promotion_choices(game, *id).is_empty())
+        .collect();
+    for id in empty {
+        if let Some(owner) = game.units.get(id).map(|u| u.owner) {
+            offer(game, owner, id);
+        }
+    }
+    let ids: Vec<_> = game
+        .units
+        .iter()
+        .filter(|(_, u)| {
+            u.promotions.contains("pilgrim")
+                && !u.promotions.contains("pilgrim_visited")
+                && std::iter::once(u.plot)
+                    .chain(game.board.neighbors(u.plot))
+                    .any(|id| game.board.get(id).is_some_and(|p| p.wonder.is_some()))
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in ids {
+        let u = game.units.get_mut(id).unwrap();
+        u.charges += 3;
+        u.promotions.insert("pilgrim_visited".into());
+    }
+}

@@ -95,7 +95,7 @@ fn found(r: &c6_sim::rules::Ruleset, g: &mut Game, city: CityId) -> ReligionId {
         prophet,
         city,
         name: "Chosen Faith".into(),
-        founder: "tithe".into(),
+        additional_belief: "tithe".into(),
         follower: "choral_music".into(),
     };
     assert!(religion::validate(r, g, PlayerId(0), &cmd).is_ok());
@@ -271,8 +271,8 @@ fn invalid_command_is_atomic_and_enumeration_is_pure() {
     assert_eq!(before, serde_json::to_string(&g).unwrap());
 }
 #[test]
-fn pantheon_plot_effects_and_unsupported_roster_are_explicit() {
-    let (r, mut g, _, _) = fixture();
+fn pantheon_plot_effects_and_selectable_monk_gates_are_explicit() {
+    let (r, mut g, a, _) = fixture();
     religion::apply(
         &r,
         &mut g,
@@ -290,11 +290,26 @@ fn pantheon_plot_effects_and_unsupported_roster_are_explicit() {
     let y = religion::plot_yields(&r, &g, PlayerId(0), PlotId(10));
     assert_eq!(y.faith, 100);
     assert_eq!(y.production, 100);
-    assert!(
-        religion::unsupported_beliefs()
-            .iter()
-            .any(|b| b.key == "warrior_monks")
-    );
+    assert!(religion::beliefs().iter().any(|b| b.key == "warrior_monks"));
+    let faith = found(&r, &mut g, a);
+    g.world
+        .religions
+        .get_mut(faith)
+        .unwrap()
+        .beliefs
+        .insert("warrior_monks".into());
+    assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "warrior_monk").is_ok());
+    let saved_faith = g.players.get(PlayerId(0)).unwrap().faith;
+    g.players.get_mut(PlayerId(0)).unwrap().faith = 0;
+    assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "warrior_monk").is_err());
+    g.players.get_mut(PlayerId(0)).unwrap().faith = saved_faith;
+    let site = g.cities.get(a).unwrap().districts[0];
+    g.districts
+        .get_mut(site)
+        .unwrap()
+        .buildings
+        .remove("temple");
+    assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "warrior_monk").is_err());
     assert!(
         religion::validate(
             &r,
@@ -415,16 +430,20 @@ fn religious_community_routes_replace_historical_housing() {
         .beliefs
         .insert("religious_community".into());
     assert_eq!(religion::housing(&g, a), 0);
+    let trader = add_unit(&mut g, PlayerId(0), PlotId(10), "trader", None, 0);
     g.trade_routes.insert(TradeRoute {
         owner: PlayerId(0),
         origin: a,
         destination: b,
-        remaining_turns: 30,
-        yields: Default::default(),
+        trader,
+        path: vec![PlotId(10), PlotId(11)],
+        path_index: 0,
+        returning: false,
+        elapsed_turns: 0,
     });
     assert_eq!(religion::city_yields(&r, &g, a).gold, 600);
     let route = g.trade_routes.ids().next().unwrap();
-    g.trade_routes.get_mut(route).unwrap().remaining_turns = 0;
+    g.trade_routes.remove(route);
     assert_eq!(religion::city_yields(&r, &g, a).gold, 0);
 }
 #[test]
@@ -484,9 +503,9 @@ fn religious_strength_and_moksha_pressure_have_executable_consumers() {
         });
     religion::apply(&r, &mut control, PlayerId(0), cmd.clone());
     religion::apply(&r, &mut g, PlayerId(0), cmd);
-    assert_eq!(
-        control.units.get(defender).unwrap().hp - g.units.get(defender).unwrap().hp,
-        15
+    assert!(
+        control.units.get(defender).unwrap().hp > g.units.get(defender).unwrap().hp,
+        "the same exponential combat roll must deal more damage with +15 strength"
     );
     assert_eq!(g.rng, control.rng);
     g.cities.get_mut(b).unwrap().religious_pressure.clear();

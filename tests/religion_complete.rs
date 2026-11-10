@@ -1,0 +1,747 @@
+use c6_sim::{
+    content::stock_ruleset,
+    ids::*,
+    model::*,
+    religion::{self, Command},
+    setup::{GameConfig, new_game},
+};
+fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
+    let mut r = stock_ruleset();
+    religion::install_rules(&mut r);
+    let mut g = new_game(
+        &r,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let a = g.cities.insert(City {
+        owner: PlayerId(0),
+        founder: PlayerId(0),
+        plot: PlotId(10),
+        population: 4,
+        ..Default::default()
+    });
+    let b = g.cities.insert(City {
+        owner: PlayerId(1),
+        founder: PlayerId(1),
+        plot: PlotId(11),
+        population: 4,
+        ..Default::default()
+    });
+    for (p, c) in [(PlayerId(0), a), (PlayerId(1), b)] {
+        g.players.get_mut(p).unwrap().cities.push(c);
+        g.players.get_mut(p).unwrap().faith = 100000;
+        g.players
+            .get_mut(p)
+            .unwrap()
+            .visible
+            .extend([PlotId(10), PlotId(11)]);
+        let d = g.districts.insert(District {
+            city: c,
+            kind: "holy_site".into(),
+            plot: g.cities.get(c).unwrap().plot,
+            buildings: ["shrine".into(), "temple".into()].into(),
+            ..Default::default()
+        });
+        g.cities.get_mut(c).unwrap().districts.push(d);
+    }
+    (r, g, a, b)
+}
+fn add_unit(
+    g: &mut Game,
+    owner: PlayerId,
+    plot: PlotId,
+    kind: &str,
+    religion: Option<ReligionId>,
+    charges: u32,
+) -> UnitId {
+    let id = g.units.insert(Unit {
+        owner,
+        plot,
+        kind: kind.into(),
+        religion,
+        charges,
+        hp: 100,
+        movement: 4,
+        attacks_remaining: 1,
+        religious_strength: 110,
+        ..Default::default()
+    });
+    g.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+fn found(r: &c6_sim::rules::Ruleset, g: &mut Game, city: CityId) -> ReligionId {
+    religion::apply(
+        r,
+        g,
+        PlayerId(0),
+        Command::SelectPantheon {
+            belief: "god_of_the_sea".into(),
+        },
+    );
+    let prophet = add_unit(
+        g,
+        PlayerId(0),
+        g.cities.get(city).unwrap().plot,
+        "great_prophet",
+        None,
+        0,
+    );
+    let cmd = Command::Found {
+        prophet,
+        city,
+        name: "Chosen Faith".into(),
+        additional_belief: "tithe".into(),
+        follower: "choral_music".into(),
+    };
+    assert!(religion::validate(r, g, PlayerId(0), &cmd).is_ok());
+    religion::apply(r, g, PlayerId(0), cmd);
+    g.players.get(PlayerId(0)).unwrap().religion.unwrap()
+}
+#[test]
+fn full_gathering_storm_catalog_and_remaining_belief_consumers() {
+    let (r, mut g, a, _) = fixture();
+    assert_eq!(religion::beliefs().len(), 59);
+    assert!(religion::unsupported_beliefs().is_empty());
+    for b in religion::beliefs() {
+        assert!(r.beliefs.contains_key(b.key));
+        if b.category == religion::Category::Pantheon {
+            let mut candidate = g.clone();
+            candidate.players.get_mut(PlayerId(0)).unwrap().capital = Some(a);
+            assert!(
+                religion::validate(
+                    &r,
+                    &candidate,
+                    PlayerId(0),
+                    &Command::SelectPantheon {
+                        belief: b.key.into()
+                    }
+                )
+                .is_ok(),
+                "{}",
+                b.key
+            );
+        }
+    }
+    g.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("god_of_the_forge".into());
+    assert_eq!(
+        religion::production_bonus(&r, &g, a, &Production::Unit("warrior".into())),
+        25
+    );
+    assert_eq!(
+        religion::production_bonus(&r, &g, a, &Production::Unit("builder".into())),
+        0
+    );
+    g.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("god_of_healing".into());
+    let u = add_unit(&mut g, PlayerId(0), PlotId(10), "warrior", None, 0);
+    assert_eq!(religion::healing_bonus(&g, g.units.get(u).unwrap()), 30);
+    g.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("initiation_rites".into());
+    g.units.get_mut(u).unwrap().hp = 1;
+    let faith = g.players.get(PlayerId(0)).unwrap().faith;
+    religion::on_barbarian_camp_cleared(&mut g, PlayerId(0), u);
+    assert_eq!(g.units.get(u).unwrap().hp, 100);
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().faith, faith + 5000);
+}
+#[test]
+fn apostle_promotion_offer_is_persistent_external_and_serialized() {
+    let (r, mut g, a, _) = fixture();
+    let faith = found(&r, &mut g, a);
+    religion::apply(
+        &r,
+        &mut g,
+        PlayerId(0),
+        Command::Purchase {
+            city: a,
+            kind: "apostle".into(),
+        },
+    );
+    let id = g
+        .players
+        .get(PlayerId(0))
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|id| g.units.get(*id).unwrap().kind == "apostle")
+        .unwrap();
+    let choices = religion::promotion_choices(&g, id);
+    assert_eq!(choices.len(), 3);
+    let before = serde_json::to_string(&g).unwrap();
+    let _ = religion::legal_commands(&r, &g, PlayerId(0));
+    let _ = religion::observe(&r, &g, PlayerId(0));
+    assert_eq!(before, serde_json::to_string(&g).unwrap());
+    let mut loaded: Game = serde_json::from_str(&before).unwrap();
+    assert_eq!(choices, religion::promotion_choices(&loaded, id));
+    let chosen = choices[0].clone();
+    let cmd = Command::Promote {
+        apostle: id,
+        promotion: chosen.clone(),
+    };
+    assert!(religion::validate(&r, &loaded, PlayerId(0), &cmd).is_ok());
+    religion::apply(&r, &mut loaded, PlayerId(0), cmd);
+    assert!(loaded.units.get(id).unwrap().promotions.contains(&chosen));
+    assert_eq!(loaded.units.get(id).unwrap().religion, Some(faith));
+    assert!(religion::promotion_choices(&loaded, id).is_empty());
+    assert!(religion::purchase_cost(&loaded, a, "apostle").unwrap() > 40000);
+}
+#[test]
+fn translators_proselytizers_and_indulgence_rewards_are_atomic() {
+    let (r, mut g, a, b) = fixture();
+    let faith = found(&r, &mut g, a);
+    let rival = g.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        name: "Rival".into(),
+        beliefs: Default::default(),
+        holy_city: Some(b),
+    });
+    g.cities
+        .get_mut(b)
+        .unwrap()
+        .religious_pressure
+        .insert(rival, 1000);
+    religion::recompute_followers(g.cities.get_mut(b).unwrap());
+    let id = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    g.units.get_mut(id).unwrap().promotions.extend([
+        "translator".into(),
+        "proselytizer".into(),
+        "indulgence_vendor".into(),
+    ]);
+    g.cities.get_mut(b).unwrap().population = 3;
+    let gold = g.players.get(PlayerId(0)).unwrap().gold;
+    religion::apply(
+        &r,
+        &mut g,
+        PlayerId(0),
+        Command::Spread { unit: id, city: b },
+    );
+    assert_eq!(g.cities.get(b).unwrap().religious_pressure[&rival], 250);
+    assert_eq!(g.cities.get(b).unwrap().religious_pressure[&faith], 660);
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, gold + 10000);
+    let before = serde_json::to_string(&g).unwrap();
+    religion::apply(
+        &r,
+        &mut g,
+        PlayerId(0),
+        Command::Spread { unit: id, city: b },
+    );
+    assert_eq!(before, serde_json::to_string(&g).unwrap());
+}
+#[test]
+fn secular_pressure_births_deaths_trade_and_holy_city_sources() {
+    let (r, mut g, a, b) = fixture();
+    let faith = found(&r, &mut g, a);
+    g.cities.get_mut(b).unwrap().religious_pressure.clear();
+    g.cities.get_mut(b).unwrap().religion_followers.clear();
+    g.cities.get_mut(a).unwrap().population += 1;
+    religion::on_population_changed(&mut g, a, 4);
+    let secular = g.systems.religion.secular_pressure[&a];
+    let before = g.cities.get(a).unwrap().religious_pressure[&faith];
+    g.cities.get_mut(a).unwrap().population -= 1;
+    religion::on_population_changed(&mut g, a, 5);
+    assert_eq!(g.systems.religion.secular_pressure[&a], secular);
+    assert_eq!(g.cities.get(a).unwrap().religious_pressure[&faith], before);
+    let mut without = g.clone();
+    let trader = add_unit(&mut g, PlayerId(0), PlotId(10), "trader", None, 0);
+    g.trade_routes.insert(TradeRoute {
+        owner: PlayerId(0),
+        origin: a,
+        destination: b,
+        trader,
+        path: vec![PlotId(10), PlotId(11)],
+        path_index: 0,
+        returning: false,
+        elapsed_turns: 0,
+    });
+    religion::on_round(&r, &mut g);
+    religion::on_round(&r, &mut without);
+    assert_eq!(
+        g.cities.get(b).unwrap().religious_pressure[&faith],
+        without.cities.get(b).unwrap().religious_pressure[&faith] + 1
+    );
+    assert_eq!(without.cities.get(b).unwrap().religious_pressure[&faith], 8);
+}
+#[test]
+fn remaining_enhancer_follower_and_founder_beliefs_have_effects() {
+    let (r, mut g, a, b) = fixture();
+    let faith = found(&r, &mut g, a);
+    g.world.religions.get_mut(faith).unwrap().beliefs.extend([
+        "warrior_monks".into(),
+        "religious_colonization".into(),
+        "papal_primacy".into(),
+        "missionary_zeal".into(),
+        "crusade".into(),
+        "holy_waters".into(),
+    ]);
+    let id = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    assert!(religion::movement_ignores_terrain(
+        &g,
+        g.units.get(id).unwrap()
+    ));
+    assert_eq!(religion::healing_bonus(&g, g.units.get(id).unwrap()), 10);
+    assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "warrior_monk").is_ok());
+    religion::apply(
+        &r,
+        &mut g,
+        PlayerId(0),
+        Command::Purchase {
+            city: a,
+            kind: "warrior_monk".into(),
+        },
+    );
+    assert!(
+        g.units
+            .iter()
+            .any(|(_, u)| u.kind == "warrior_monk" && u.religion == Some(faith))
+    );
+    religion::force_majority(&mut g, b, faith);
+    assert_eq!(
+        religion::military_strength_bonus(&g, g.units.get(id).unwrap(), PlotId(11)),
+        10
+    );
+    let c = g.cities.insert(City {
+        owner: PlayerId(0),
+        founder: PlayerId(0),
+        plot: PlotId(12),
+        population: 1,
+        ..Default::default()
+    });
+    g.players.get_mut(PlayerId(0)).unwrap().cities.push(c);
+    religion::on_city_founded(&mut g, c);
+    assert_eq!(religion::majority(g.cities.get(c).unwrap()), Some(faith));
+    assert_eq!(religion::loyalty_bonus(&g, a), 3);
+}
+#[test]
+fn observations_redact_hidden_city_pressure_and_promotion_offers() {
+    let (r, mut g, a, b) = fixture();
+    let faith = found(&r, &mut g, a);
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .visible
+        .remove(&PlotId(11));
+    let enemy = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(faith), 3);
+    g.systems
+        .religion
+        .promotion_choices
+        .insert(enemy, vec!["debater".into()]);
+    let obs = religion::observe(&r, &g, PlayerId(0)).unwrap();
+    assert!(!obs.own_pressure.contains_key(&b));
+    assert!(!obs.city_majorities.contains_key(&b));
+    assert!(!obs.pending_promotions.contains_key(&enemy));
+}
+#[test]
+fn every_current_belief_category_is_selectable_through_its_actual_decision() {
+    for choice in religion::beliefs()
+        .into_iter()
+        .filter(|b| b.category != religion::Category::Pantheon)
+    {
+        let (r, mut g, a, _) = fixture();
+        match choice.category {
+            religion::Category::Founder | religion::Category::Follower => {
+                religion::apply(
+                    &r,
+                    &mut g,
+                    PlayerId(0),
+                    Command::SelectPantheon {
+                        belief: "god_of_the_sea".into(),
+                    },
+                );
+                let prophet = add_unit(&mut g, PlayerId(0), PlotId(10), "great_prophet", None, 0);
+                let cmd = Command::Found {
+                    prophet,
+                    city: a,
+                    name: "Test".into(),
+                    additional_belief: if choice.category == religion::Category::Founder {
+                        choice.key.into()
+                    } else {
+                        "tithe".into()
+                    },
+                    follower: if choice.category == religion::Category::Follower {
+                        choice.key.into()
+                    } else {
+                        "choral_music".into()
+                    },
+                };
+                assert!(
+                    religion::validate(&r, &g, PlayerId(0), &cmd).is_ok(),
+                    "{}",
+                    choice.key
+                );
+                religion::apply(&r, &mut g, PlayerId(0), cmd);
+            }
+            religion::Category::Worship | religion::Category::Enhancer => {
+                let faith = found(&r, &mut g, a);
+                let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+                let cmd = Command::Evangelize {
+                    apostle,
+                    belief: choice.key.into(),
+                };
+                assert!(
+                    religion::validate(&r, &g, PlayerId(0), &cmd).is_ok(),
+                    "{}",
+                    choice.key
+                );
+                religion::apply(&r, &mut g, PlayerId(0), cmd);
+                assert!(!g.units.contains(apostle));
+            }
+            _ => unreachable!(),
+        }
+        let faith = g.players.get(PlayerId(0)).unwrap().religion.unwrap();
+        assert!(
+            g.world
+                .religions
+                .get(faith)
+                .unwrap()
+                .beliefs
+                .contains(choice.key)
+        );
+    }
+}
+#[test]
+fn martyr_combat_creates_relic_and_condemnation_does_not() {
+    let (r, mut g, a, b) = fixture();
+    let faith = found(&r, &mut g, a);
+    let rival = g.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        name: "Rival".into(),
+        holy_city: Some(b),
+        ..Default::default()
+    });
+    let attacker = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    let defender = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(rival), 3);
+    g.units.get_mut(defender).unwrap().hp = 1;
+    g.units
+        .get_mut(defender)
+        .unwrap()
+        .promotions
+        .insert("martyr".into());
+    let before = g.systems.culture.works.len();
+    let cmd = Command::TheologicalCombat { attacker, defender };
+    assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
+    religion::apply(&r, &mut g, PlayerId(0), cmd);
+    assert!(!g.units.contains(defender));
+    assert_eq!(g.systems.culture.works.len(), before + 1);
+    let doomed = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(rival), 3);
+    g.units
+        .get_mut(doomed)
+        .unwrap()
+        .promotions
+        .insert("martyr".into());
+    let military = add_unit(&mut g, PlayerId(0), PlotId(10), "warrior", None, 0);
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    let cmd = Command::Condemn {
+        military,
+        religious: doomed,
+    };
+    assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
+    religion::apply(&r, &mut g, PlayerId(0), cmd);
+    assert!(!g.units.contains(doomed));
+    assert_eq!(g.systems.culture.works.len(), before + 1);
+}
+#[test]
+fn pilgrim_chaplain_and_heathen_conversion_have_live_effects() {
+    let (r, mut g, a, _) = fixture();
+    let faith = found(&r, &mut g, a);
+    let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    g.units.get_mut(apostle).unwrap().promotions.extend([
+        "pilgrim".into(),
+        "chaplain".into(),
+        "heathen_conversion".into(),
+    ]);
+    g.board.get_mut(PlotId(11)).unwrap().wonder = Some("crater_lake".into());
+    religion::on_unit_moved(&mut g);
+    assert_eq!(g.units.get(apostle).unwrap().charges, 6);
+    religion::on_unit_moved(&mut g);
+    assert_eq!(g.units.get(apostle).unwrap().charges, 6);
+    let warrior = add_unit(&mut g, PlayerId(0), PlotId(11), "warrior", None, 0);
+    assert_eq!(
+        religion::healing_bonus(&g, g.units.get(warrior).unwrap()),
+        20
+    );
+    assert_eq!(
+        religion::healing_bonus(&g, g.units.get(apostle).unwrap()),
+        0
+    );
+    let barb = g.players.insert(Player {
+        kind: PlayerKind::Barbarian,
+        alive: true,
+        ..Default::default()
+    });
+    let convert = add_unit(&mut g, barb, PlotId(11), "warrior", None, 0);
+    let cmd = Command::ConvertBarbarians { apostle };
+    assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
+    religion::apply(&r, &mut g, PlayerId(0), cmd);
+    assert_eq!(g.units.get(convert).unwrap().owner, PlayerId(0));
+    assert!(!g.players.get(barb).unwrap().units.contains(&convert));
+    assert_eq!(g.units.get(apostle).unwrap().charges, 5);
+}
+#[test]
+fn papal_primacy_and_dharma_consume_real_pressure_and_minority_beliefs() {
+    let (r, mut g, a, b) = fixture();
+    let faith = found(&r, &mut g, a);
+    g.world
+        .religions
+        .get_mut(faith)
+        .unwrap()
+        .beliefs
+        .insert("papal_primacy".into());
+    g.players.get_mut(PlayerId(1)).unwrap().kind = PlayerKind::CityState;
+    religion::on_envoys_added(&mut g, PlayerId(0), PlayerId(1), 2);
+    assert_eq!(g.cities.get(b).unwrap().religious_pressure[&faith], 400);
+    let minority = g.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        name: "Minority".into(),
+        beliefs: ["feed_the_world".into()].into(),
+        holy_city: Some(b),
+    });
+    g.cities
+        .get_mut(a)
+        .unwrap()
+        .religion_followers
+        .insert(minority, 1);
+    g.players.get_mut(PlayerId(0)).unwrap().civilization = "india".into();
+    assert_eq!(religion::housing(&g, a), 4);
+    assert_eq!(religion::city_yields(&r, &g, a).food, 600);
+}
+#[test]
+fn warrior_monk_holy_sites_claim_eligible_natural_wonders_and_preserve_world_wonders() {
+    let (r, mut g, a, b) = fixture();
+    let faith = found(&r, &mut g, a);
+    g.world
+        .religions
+        .get_mut(faith)
+        .unwrap()
+        .beliefs
+        .insert("warrior_monks".into());
+    let site = g.cities.get(a).unwrap().districts[0];
+    let adjacent = g.board.neighbors(g.districts.get(site).unwrap().plot);
+    let natural = adjacent[0];
+    let world = adjacent[1];
+    for (plot, key) in [(natural, "crater_lake"), (world, "pyramids")] {
+        let p = g.board.get_mut(plot).unwrap();
+        p.owner = Some(PlayerId(1));
+        p.wonder = Some(key.into());
+        g.cities.get_mut(b).unwrap().territory.insert(plot);
+    }
+    g.world.wonders.insert("pyramids".into(), b);
+    religion::district_completed(&mut g, a, site);
+    assert_eq!(g.board.get(natural).unwrap().owner, Some(PlayerId(0)));
+    assert!(!g.cities.get(b).unwrap().territory.contains(&natural));
+    assert_eq!(g.board.get(world).unwrap().owner, Some(PlayerId(1)));
+}
+#[test]
+fn dar_e_mehr_survives_real_flood_damage_but_military_pillaging_removes_its_output() {
+    let (r, mut g, a, _) = fixture();
+    let _ = found(&r, &mut g, a);
+    let site = g.cities.get(a).unwrap().districts[0];
+    g.districts
+        .get_mut(site)
+        .unwrap()
+        .buildings
+        .insert("dar_e_mehr".into());
+    g.world.era = Era::Classical;
+    religion::building_completed(&mut g, a, "dar_e_mehr");
+    g.world.era = Era::Renaissance;
+    let plot = g.districts.get(site).unwrap().plot;
+    g.cities.get_mut(a).unwrap().territory.insert(plot);
+    let p = g.board.get_mut(plot).unwrap();
+    p.district = Some(site);
+    p.owner = Some(PlayerId(0));
+    p.river = true;
+    c6_sim::environment::resolve_disaster(
+        &mut g,
+        c6_sim::environment::DisasterKind::Flood,
+        plot,
+        1,
+    );
+    assert!(g.districts.get(site).unwrap().pillaged);
+    assert!(g.systems.religion.surviving_dar_e_mehr.contains(&a));
+    assert_eq!(religion::city_yields(&r, &g, a).faith, 500);
+    let mut loaded: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+    assert_eq!(religion::city_yields(&r, &loaded, a).faith, 500);
+    religion::on_military_district_pillaged(&mut loaded, site);
+    assert_eq!(religion::city_yields(&r, &loaded, a).faith, 0);
+    loaded.districts.get_mut(site).unwrap().pillaged = false;
+    religion::building_repaired(&mut loaded, a, "dar_e_mehr");
+    assert!(!loaded.systems.religion.surviving_dar_e_mehr.contains(&a));
+    assert_eq!(religion::city_yields(&r, &loaded, a).faith, 0);
+}
+#[test]
+fn religious_wonders_grant_units_charges_promotions_and_guru_auras_once() {
+    let (r, mut g, a, _) = fixture();
+    let faith = found(&r, &mut g, a);
+    let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    g.world.wonders.insert("hagia_sophia".into(), a);
+    religion::wonder_completed(&r, &mut g, a, "hagia_sophia");
+    religion::wonder_completed(&r, &mut g, a, "hagia_sophia");
+    assert_eq!(g.units.get(apostle).unwrap().charges, 4);
+    g.world.wonders.insert("meenakshi_temple".into(), a);
+    religion::wonder_completed(&r, &mut g, a, "meenakshi_temple");
+    assert_eq!(
+        g.units
+            .iter()
+            .filter(|(_, u)| u.kind == "guru" && u.owner == PlayerId(0))
+            .count(),
+        2
+    );
+    assert_eq!(religion::purchase_cost(&g, a, "guru"), Some(7000));
+    assert_eq!(
+        religion::movement_bonus(&g, g.units.get(apostle).unwrap()),
+        1
+    );
+    g.world.wonders.insert("mont_st_michel".into(), a);
+    religion::wonder_completed(&r, &mut g, a, "mont_st_michel");
+    assert!(g.units.get(apostle).unwrap().promotions.contains("martyr"));
+    // Automatic Martyr must not prevent the other eight choices cycling again.
+    g.systems.religion.promotion_cycle.insert(
+        PlayerId(0),
+        religion::apostle_promotions()
+            .into_iter()
+            .filter(|k| *k != "martyr")
+            .map(String::from)
+            .collect(),
+    );
+    let before = g.units.len();
+    g.world.wonders.insert("mahabodhi_temple".into(), a);
+    religion::wonder_completed(&r, &mut g, a, "mahabodhi_temple");
+    religion::wonder_completed(&r, &mut g, a, "mahabodhi_temple");
+    let spawned = g.units.len() - before;
+    let pending: u32 = g
+        .systems
+        .religion
+        .pending_wonder_units
+        .iter()
+        .map(|r| r.count)
+        .sum();
+    assert_eq!(spawned as u32 + pending, 2);
+    for (id, u) in g
+        .units
+        .iter()
+        .filter(|(_, u)| u.kind == "apostle" && u.owner == PlayerId(0) && u.plot != PlotId(10))
+    {
+        assert_eq!(u.charges, 4);
+        assert!(!religion::promotion_choices(&g, id).is_empty());
+        assert_eq!(u.religious_strength, 110);
+    }
+}
+#[test]
+fn founding_can_choose_worship_or_enhancer_and_later_evangelize_a_founder() {
+    for additional in ["mosque", "holy_order"] {
+        let (r, mut g, a, _) = fixture();
+        religion::apply(
+            &r,
+            &mut g,
+            PlayerId(0),
+            Command::SelectPantheon {
+                belief: "god_of_the_sea".into(),
+            },
+        );
+        let prophet = add_unit(&mut g, PlayerId(0), PlotId(10), "great_prophet", None, 0);
+        let cmd = Command::Found {
+            prophet,
+            city: a,
+            name: "Flexible religion".into(),
+            additional_belief: additional.into(),
+            follower: "choral_music".into(),
+        };
+        assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
+        religion::apply(&r, &mut g, PlayerId(0), cmd);
+        let faith = g.players.get(PlayerId(0)).unwrap().religion.unwrap();
+        if additional == "mosque" {
+            let item = Production::Building("mosque".into());
+            assert_eq!(
+                c6_sim::query::purchase_cost(&r, &g, PlayerId(0), a, &item, true),
+                Some(38000)
+            );
+            assert_eq!(
+                c6_sim::query::purchase_cost(&r, &g, PlayerId(0), a, &item, false),
+                None
+            );
+            let site = g.cities.get(a).unwrap().districts[0];
+            g.districts
+                .get_mut(site)
+                .unwrap()
+                .buildings
+                .insert("cathedral".into());
+            assert!(
+                c6_sim::query::can_produce(&r, &g, a, &item).is_err(),
+                "an existing worship building survives conversion and prevents a second"
+            );
+            g.districts
+                .get_mut(site)
+                .unwrap()
+                .buildings
+                .remove("cathedral");
+        }
+        let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+        let cmd = Command::Evangelize {
+            apostle,
+            belief: "tithe".into(),
+        };
+        assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
+        religion::apply(&r, &mut g, PlayerId(0), cmd);
+        assert!(
+            g.world
+                .religions
+                .get(faith)
+                .unwrap()
+                .beliefs
+                .contains("tithe")
+        );
+        assert!(
+            g.world
+                .religions
+                .get(faith)
+                .unwrap()
+                .beliefs
+                .contains(additional)
+        );
+    }
+}
+#[test]
+fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
+    let (r, mut g, a, _) = fixture();
+    let faith = found(&r, &mut g, a);
+    let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 1);
+    let cmd = Command::LaunchInquisition { apostle };
+    assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_err());
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .policies
+        .insert("inquisition".into());
+    assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
+    assert!(religion::legal_commands(&r, &g, PlayerId(0)).contains(&cmd));
+    religion::apply(&r, &mut g, PlayerId(0), cmd);
+    assert!(!g.units.contains(apostle));
+    assert!(g.systems.religion.inquisitions.contains(&faith));
+}
+#[test]
+fn monastery_healing_checks_friendly_tile_and_prior_attack_before_turn_refresh() {
+    let (r, mut g, a, _) = fixture();
+    let faith = found(&r, &mut g, a);
+    let id = add_unit(&mut g, PlayerId(0), PlotId(100), "apostle", Some(faith), 3);
+    g.units.get_mut(id).unwrap().hp = 50;
+    let p = g.board.get_mut(PlotId(100)).unwrap();
+    p.owner = Some(PlayerId(1));
+    p.improvement = Some(Improvement {
+        kind: "monastery".into(),
+        pillaged: false,
+    });
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).alliance = true;
+    let rng = g.rng.clone();
+    g.units.get_mut(id).unwrap().attacks_remaining = 0;
+    religion::on_unit_turn(&r, &mut g, id);
+    assert_eq!(g.units.get(id).unwrap().hp, 50);
+    g.units.get_mut(id).unwrap().attacks_remaining = 1;
+    religion::on_unit_turn(&r, &mut g, id);
+    assert_eq!(g.units.get(id).unwrap().hp, 65);
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).alliance = false;
+    religion::on_unit_turn(&r, &mut g, id);
+    assert_eq!(g.units.get(id).unwrap().hp, 65);
+    assert_eq!(rng, g.rng);
+}
