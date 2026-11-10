@@ -1035,7 +1035,7 @@ pub(super) fn activate(
                         .cities
                         .entry(city.unwrap())
                         .or_default()
-                        .entry(key.clone())
+                        .entry(key)
                         .or_default() += value;
                     if key == CityBonusKind::Appeal {
                         let plots = game.cities.get(city.unwrap()).unwrap().territory.clone();
