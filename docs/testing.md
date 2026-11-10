@@ -47,3 +47,17 @@ target/release/c6-sim --seed 7 --turns 5 --width 16 --height 12 --players 1 --ci
 | Reload each saved completed snapshot | Validation succeeded; zero additional actions and unchanged state. |
 
 The 500-turn limits were upper bounds; both long-limit matches ended earlier. These runs check progression, termination and completed-snapshot reloads in the approximate simulator. They do not establish original-game parity or exhaustive late-game coverage. No timing conclusion is recorded because the default-map run overlapped other CPU-intensive checks.
+
+
+## Expansion validation record
+
+The coordinator verified production commit `d9b7fead5441770ce6ca0424e16ed23f7673d7bb` with:
+
+```sh
+cargo test --workspace --all-targets --no-fail-fast
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+All 190 tests passed across 26 nonempty test targets; Clippy passed with warnings denied. The suite covers the expanded approximate simulator's domain mechanics, explicit decisions, rejected-command state/RNG preservation, legal-command execution, entity references, snapshot validation and deterministic replay, and seeded match progression. These checks establish the tested implementation's internal consistency, not original-game parity or exhaustive late-game coverage.
+
+Release match configurations, completed-snapshot reload checks and measured performance are recorded separately in [the expanded performance report](performance-expanded.md). The historical 63-test record above applies only to its recorded earlier commit.
