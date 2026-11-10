@@ -15,7 +15,7 @@ Implemented operations:
 
 Tactical state serializes with Game. Snapshot validation rejects dangling formation/escort/city/building references, asymmetric escorts, incompatible formation classes, and active/pillaged building overlap. Cleanup removes destroyed entity references. Legal targets respect current visibility and never enumerate hidden hostile units.
 
-Still unsupported: full promotion trees, ranged line-of-sight, airbases/carrier aircraft capacities and rebase, air interception, WMD stockpile/deployment/fallout, spy missions, district-production repair, coastal raids and full occupation-specific civilian liberation choices. These are not silently fulfilled by tactical policy.
+Still unsupported within tactics: full promotion trees, ranged line-of-sight, district-production repair, coastal raids and full occupation-specific civilian liberation choices. Airbases, carrier aircraft capacities, rebasing, interception and WMD inventory/deployment/fallout are provided by the separate [air and nuclear module](air.md); spy missions are provided by [espionage](espionage.md). Those modules have their own explicit approximations and unsupported branches. Tactical policy does not silently fulfill unsupported operations.
 
 Public references used, read 2026-11-10:
 

@@ -2,36 +2,39 @@
 
 This is an independently written, approximate Civilization VI-inspired catalog for
 `c6-sim`. It is not extracted from the game, an exact reproduction of an official
-rules database, or evidence of original-engine parity. The source tables are
-ordinary Rust data in `src/content.rs`; they can be replaced by callers.
+rules database, or evidence of original-engine parity.
+The assembled source is ordinary editable Rust data: `src/content.rs` installs
+`standard_rules`, civilization/leader definitions and domain supplements. Callers
+can replace or edit definitions before constructing a simulator.
 
 Definitions use stable lowercase `snake_case` string IDs. Display names are
-presentation strings, never identity. Prerequisite lists mean **all** listed
-prerequisites. Unlock requirements are carried on the unlocked definition, so
+presentation strings, never identity. Research prerequisite lists require **all**
+listed entries. Building definitions can additionally accept any one of a listed
+set of prerequisites and declare mutually exclusive alternatives. Unlock
+requirements are carried on the unlocked definition, so
 consumers should inspect its technology and civic requirements rather than
 maintaining a second unlock list.
 
 Construct the catalog with `content::stock_ruleset()` or `Ruleset::stock()`.
-All maps are `BTreeMap<String, Definition>` and support direct named lookup, for
+Named rule tables use `BTreeMap<String, Definition>` and support direct lookup, for
 example `rules.units.get("warrior")` and
 `rules.projects.get("launch_exoplanet_expedition")`. Construction has no I/O or
 random draws and returns owned definitions; callers can edit them before play.
 The stock identity is `c6-sim-stock-v1`.
 
-| Definition kind | Count |
-| --- | ---: |
-| Technologies | 55 |
-| Civics | 46 |
-| Units | 52 |
-| Districts | 14 |
-| Buildings | 38 |
-| Improvements | 13 |
-| Resources | 33 |
-| Governments | 12 |
-| Policies | 30 |
-| Wonders | 18 |
-| Projects | 14 |
-| Beliefs | 18 |
+The current assembled profile includes 77 technologies and 61 civics. It registers
+50 civilizations, 75 leader/persona definitions and 77 compatible selections;
+the culture roster contains 202 named Great People with partial ability coverage,
+and religion exposes 45 selectable effect-backed beliefs. These are catalog
+counts, not completion or accuracy metrics. The original compact baseline's
+55 technologies, 46 civics and associated definition counts are historical and
+do not describe the assembled stock profile.
+
+See [ordinary Gathering Storm definitions](standard-rules.md),
+[civilizations and unique content](civilizations.md),
+[contextual civilization/leader traits](civilization-traits.md),
+[Great People and culture](culture.md), and [selectable religion beliefs](religion.md)
+for current content and explicit unsupported branches.
 
 Yields and monetary/research/production costs use hundredths: warrior production
 cost `4000` means 40 production. Movement, strength, housing, amenities, population,
@@ -39,31 +42,28 @@ charges and percentage modifiers use whole integers. City-center minimum tile
 yields and freshwater housing are derived by the city query, so the city-center
 district definition contributes zero additional base yield or housing.
 
-The catalog deliberately supplies a connected progression across the Ancient,
-Classical, Medieval, Renaissance, Industrial, Modern, Atomic, Information and
-Future eras. It includes civilian, land combat, naval, air and religious units;
-city districts and building chains; improvements and strategic/luxury/bonus
-resources; governments and policy cards; wonders; religion beliefs; and a
-sequential space program. These are generic choices, without civilization-specific
-units, leaders, abilities or buildings.
+The catalog supplies a progression across Ancient through Future eras. Ordinary
+research, units, districts, building chains, improvements, resources, governments,
+policies, wonders, beliefs and space projects coexist with civilization-specific
+replacements and domain content. Public-source catalog facts and executable
+mechanics have different coverage: a familiar name never establishes every
+placement rule, passive modifier or special action.
 
-Costs, research costs, prerequisites, yields and modifiers are hand-selected
-approximations for a playable compact ruleset. Some intermediate official
-technologies and civics are omitted and their dependencies compressed. Future
-research is a fixed graph rather than Gathering Storm's randomized tree. Policies, beliefs, wonders and governments often map their names to a smaller
-set of generic yield, production, movement, housing or strength effects. For
-example, Agoge and Ilkum are generic city production bonuses, Survey grants
-movement, Tithe grants flat city gold, and Petra grants fixed city yields;
-these do not reproduce the official conditional or per-tile abilities. Many
-wonders supply only their listed yields. Great works, aircraft carriers and
-support units have no catalog-defined unique ability. Exact eligibility and
-special abilities must not be inferred from a familiar name. Catalog
-presence alone does not assert that every official special ability, placement
-condition, passive modifier or era interaction exists in the engine. In
-particular, exact official combat balance, unique civilization abilities,
-climate/disasters, loyalty/governors, great-person rosters, diplomatic congress
-resolutions, espionage missions and scenario/game-mode content are outside this
-catalog. Engine behavior and errors determine supported actions.
+The [standard-rules profile](standard-rules.md) documents sourced research costs,
+direct prerequisites, building alternatives/exclusions, districts and ordinary
+improvement research yields. Future research remains a deliberately fixed graph.
+[Research triggers](research-boosts.md) adds typed, executable conditions and
+persistent event history; requirements dependent on unimplemented natural-wonder,
+continent, alliance-level, casus-belli or Rock Band systems stay unavailable.
+Policies, wonders and unique abilities still have partial modifier coverage.
+
+The executable domain boundaries are described in [coverage](coverage.md), with
+separate documentation for [city economy](city-economy.md), [tactics](tactics.md),
+[air and nuclear operations](air.md), [diplomacy and loyalty](diplomacy.md),
+[environment and eras](environment.md), [espionage](espionage.md) and
+[Congress](congress.md). Their presence establishes supported simulator paths,
+not complete official rules. Official scenarios, optional game modes, full
+promotion trees and native save compatibility remain outside this profile.
 
 ## Public references
 
@@ -73,6 +73,6 @@ original-engine runtime was used.
 
 - [Civilization VI official manual](https://cdn.cloudflare.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf): research prerequisites, separate civic development, districts and policy governments.
 - [Civilopedia: Rocketry](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_rocketry/): late research progression and space-era context.
-- [Civilopedia: Science victory](https://www.civilopedia.net/en-US/standard-rules/concepts/victory_3/): space projects form an ordered victory progression. The compact catalog uses a single Mars colony followed by an exoplanet expedition, a deliberate blend of expansion-era concepts rather than the base game's three Mars components.
+- [Civilopedia: Science victory](https://www.civilopedia.net/en-US/standard-rules/concepts/victory_3/): space projects form an ordered victory progression. The simulator uses a single Mars colony followed by an exoplanet expedition rather than the base game's three Mars components.
 - [Civilopedia: Policy types](https://www.civilopedia.net/en-US/standard-rules/concepts/govt_4/): military, economic, diplomatic and wildcard slots.
 - [Civilization Wiki: technologies](https://civilization.fandom.com/wiki/List_of_technologies_in_Civ6), [projects](https://civilization.fandom.com/wiki/List_of_projects_in_Civ6), and [government](https://civilization.fandom.com/wiki/Government_%28Civ6%29): secondary cross-checks for catalog scope. Values here remain explicitly approximate.
