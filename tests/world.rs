@@ -182,3 +182,65 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
     player.technologies.insert("pottery".into());
     assert!(query::can_research(&rules, player, "writing", false));
 }
+
+#[test]
+fn theater_adjacency_counts_actual_wonder_tiles_and_respects_placement() {
+    let mut rules = stock_ruleset();
+    let mut game = new_game(&rules, GameConfig::default()).unwrap();
+    let city = game.cities.ids().next().unwrap();
+    let center = game.cities.get(city).unwrap().plot;
+    let neighbors = game.board.neighbors(center);
+    for n in &neighbors {
+        let p = game.board.get_mut(*n).unwrap();
+        p.district = None;
+        p.wonder = None;
+    }
+    game.world.wonders.insert("pyramids".into(), city);
+    assert_eq!(
+        query::district_adjacency(&rules, &game, center, "theater_square"),
+        c6_sim::yields::Yields::ZERO
+    );
+    let wonder = neighbors[0];
+    game.board.get_mut(wonder).unwrap().wonder = Some("pyramids".into());
+    assert_eq!(
+        query::district_adjacency(&rules, &game, center, "theater_square"),
+        rules.districts["theater_square"].adjacency
+    );
+    assert_eq!(
+        query::tile_yields(&rules, &game, wonder),
+        c6_sim::yields::Yields::ZERO
+    );
+    assert!(!query::workable_plots(&game, city).contains(&wonder));
+    let def = rules.districts.get_mut("theater_square").unwrap();
+    def.requirements = Default::default();
+    def.population_required = 0;
+    def.specialty = false;
+    assert!(query::can_place_district(&rules, &game, city, wonder, "theater_square").is_err());
+}
+
+#[test]
+fn expired_trade_routes_do_not_pay_income_while_trader_return_is_blocked() {
+    let rules = stock_ruleset();
+    let mut game = new_game(&rules, GameConfig::default()).unwrap();
+    let (city, owner) = game
+        .cities
+        .iter()
+        .next()
+        .map(|(id, c)| (id, c.owner))
+        .unwrap();
+    let baseline = query::city_yields(&rules, &game, city);
+    let yields = c6_sim::yields::Yields {
+        gold: 700,
+        ..c6_sim::yields::Yields::ZERO
+    };
+    let route = game.trade_routes.insert(TradeRoute {
+        owner,
+        origin: city,
+        destination: city,
+        remaining_turns: 0,
+        yields,
+    });
+    assert_eq!(query::city_yields(&rules, &game, city), baseline);
+    game.trade_routes.get_mut(route).unwrap().remaining_turns = 1;
+    assert_eq!(query::city_yields(&rules, &game, city), baseline + yields);
+}

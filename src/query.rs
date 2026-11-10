@@ -22,6 +22,7 @@ pub fn workable_plots(game: &Game, city: CityId) -> Vec<PlotId> {
                     p.owner == Some(city.owner)
                         && p.terrain != Terrain::Mountain
                         && p.district.is_none()
+                        && p.wonder.is_none()
                 })
         })
         .collect()
@@ -225,7 +226,7 @@ pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
     if p.city.is_some() {
         y.food = y.food.max(200);
         y.production = y.production.max(100);
-    } else if p.district.is_some() {
+    } else if p.district.is_some() || p.wonder.is_some() {
         return Yields::ZERO;
     }
     y
@@ -284,7 +285,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
         }
     }
     for (_, route) in game.trade_routes.iter() {
-        if route.origin == id {
+        if route.origin == id && route.remaining_turns > 0 {
             y += route.yields;
         }
     }
@@ -527,15 +528,7 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
                     0
                 }
             }
-            "theater_square"
-                if game.world.wonders.iter().any(|(_, id)| {
-                    game.cities
-                        .get(*id)
-                        .is_some_and(|c| c.territory.contains(&n))
-                }) =>
-            {
-                100
-            }
+            "theater_square" if p.wonder.is_some() => 100,
             _ => 0,
         };
         if p.district.is_some() {
@@ -563,6 +556,7 @@ pub fn can_place_district(
         || p.owner != Some(c.owner)
         || p.city.is_some()
         || p.district.is_some()
+        || p.wonder.is_some()
         || p.terrain == Terrain::Mountain
         || game.board.distance(c.plot, plot).is_none_or(|d| d > 3)
     {
@@ -650,6 +644,7 @@ pub fn can_produce(
                 || p.owner != Some(c.owner)
                 || p.city.is_some()
                 || p.district.is_some()
+                || p.wonder.is_some()
                 || p.terrain == Terrain::Mountain
                 || d.required_terrain.is_some_and(|t| t != p.terrain)
                 || d.required_feature.is_some_and(|f| p.feature != Some(f))
