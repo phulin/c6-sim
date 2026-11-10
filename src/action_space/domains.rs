@@ -49,6 +49,11 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         let destinations = neighbors(o, u.plot)
             .into_iter()
             .filter(|p| {
+                if crate::query::movement::observed_affordability(rules, o, *id, *p)
+                    == crate::query::movement::Affordability::Unaffordable
+                {
+                    return false;
+                }
                 if !o.visible.contains(p) {
                     return true;
                 }
@@ -66,13 +71,14 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
                     {
                         return false;
                     }
-                    crate::query::entry_blocks(
-                        def.class,
-                        rules.units.get(&v.kind).map(|d| d.class),
-                        v.owner == o.player_id,
-                        active,
-                        v.kind == "spy",
-                    )
+                    !crate::tactics::hostile_entry_allowed_observed(rules, o, *id, *other)
+                        && crate::query::entry_blocks(
+                            def.class,
+                            rules.units.get(&v.kind).map(|d| d.class),
+                            v.owner == o.player_id,
+                            active,
+                            v.kind == "spy",
+                        )
                 }) && crate::query::terrain_entry_allowed(caps, tile)
                     && !o.geography.wonders.values().any(|w| {
                         w.tiles.contains(p) && !crate::geography::definition(w.kind).passable

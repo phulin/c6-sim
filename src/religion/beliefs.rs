@@ -340,11 +340,10 @@ fn follower_yields(rules: &Ruleset, game: &Game, city: CityId, religion: Religio
     }
     if has(game, religion, "work_ethic") {
         for &id in &c.districts {
-            if let Some(d) = game
-                .districts
-                .get(id)
-                .filter(|d| district_is(rules, &d.kind, "holy_site") && !d.pillaged)
-            {
+            if let Some(d) = game.districts.get(id).filter(|d| {
+                district_is(rules, &d.kind, "holy_site")
+                    && crate::production::district_operational(d)
+            }) {
                 let normal = crate::query::district_adjacency(rules, game, d.plot, &d.kind).faith;
                 y.production += normal;
             }
@@ -355,7 +354,10 @@ fn follower_yields(rules: &Ruleset, game: &Game, city: CityId, religion: Religio
             .districts
             .iter()
             .filter_map(|id| game.districts.get(*id))
-            .filter(|d| district_is(rules, &d.kind, "holy_site") && !d.pillaged)
+            .filter(|d| {
+                district_is(rules, &d.kind, "holy_site")
+                    && crate::production::district_operational(d)
+            })
             .collect();
         let per_route: i32 = holy
             .iter()
@@ -384,7 +386,7 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let river = pantheon(game, c.owner, "river_goddess")
         && c.districts.iter().any(|id| {
             game.districts.get(*id).is_some_and(|d| {
-                !d.pillaged
+                crate::production::district_operational(d)
                     && district_is(rules, &d.kind, "holy_site")
                     && game.board.get(d.plot).is_some_and(|p| p.river)
             })
@@ -408,7 +410,7 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let river = pantheon(game, c.owner, "river_goddess")
         && c.districts.iter().any(|id| {
             game.districts.get(*id).is_some_and(|d| {
-                !d.pillaged
+                crate::production::district_operational(d)
                     && district_is(rules, &d.kind, "holy_site")
                     && game.board.get(d.plot).is_some_and(|p| p.river)
             })

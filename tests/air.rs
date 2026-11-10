@@ -433,8 +433,13 @@ fn city_production_unlocks_and_builds_device_through_engine() {
         },
     )
     .unwrap();
-    sim.game.cities.get_mut(city).unwrap().production_progress =
-        rules.projects["manhattan_project"].cost;
+    c6_sim::production::add(
+        &rules,
+        &mut sim.game,
+        city,
+        rules.projects["manhattan_project"].cost,
+    )
+    .unwrap();
     sim.execute(actor, Core::EndTurn).unwrap();
     assert!(sim.game.systems.air.arsenals[&actor].manhattan);
     let other = sim.game.active_player;
@@ -462,8 +467,13 @@ fn city_production_unlocks_and_builds_device_through_engine() {
         },
     )
     .unwrap();
-    sim.game.cities.get_mut(city).unwrap().production_progress =
-        rules.projects["build_nuclear_device"].cost;
+    c6_sim::production::add(
+        &rules,
+        &mut sim.game,
+        city,
+        rules.projects["build_nuclear_device"].cost,
+    )
+    .unwrap();
     sim.execute(actor, Core::EndTurn).unwrap();
     assert_eq!(sim.game.systems.air.arsenals[&actor].nuclear, 1);
     assert_eq!(

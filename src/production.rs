@@ -1,8 +1,8 @@
 //! Canonical city production investment and construction lifecycle.
 //!
 //! A selected target is an external policy decision; changing it never moves
-//! another target's investment. Construction reservations and payment receipts
-//! live with their investment rather than in a parallel active-item cache.
+//! another target's investment. Placed districts own their historical cost.
+//! Each investment owns its work and any strategic acquisition payments.
 use crate::model::{Key, Production};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -27,8 +27,6 @@ pub struct ProductionBank {
 pub struct ProductionInvestment {
     pub item: Production,
     pub invested: i32,
-    /// Placement-time district quote; other targets retain live costs.
-    pub locked_cost: Option<i32>,
     /// Historical acquisition payment. Resuming never charges it again.
     pub upfront_resources: BTreeMap<Key, i32>,
     pub started_turn: u32,
@@ -110,10 +108,7 @@ impl ProductionBank {
             return Err("negative production overflow".into());
         }
         for (index, entry) in self.investments.iter().enumerate() {
-            if entry.invested < 0
-                || entry.locked_cost.is_some_and(|cost| cost < 0)
-                || entry.upfront_resources.values().any(|amount| *amount <= 0)
-            {
+            if entry.invested < 0 || entry.upfront_resources.values().any(|amount| *amount <= 0) {
                 return Err("invalid production investment amount".into());
             }
             if self.investments[..index]
@@ -121,11 +116,6 @@ impl ProductionBank {
                 .any(|other| other.item == entry.item)
             {
                 return Err("duplicate production investment".into());
-            }
-            if matches!(entry.item, Production::District { .. }) != entry.locked_cost.is_some() {
-                return Err(
-                    "district production quote missing or attached to another target".into(),
-                );
             }
             if !matches!(entry.item, Production::Unit(_)) && !entry.upfront_resources.is_empty() {
                 return Err("non-unit production has strategic acquisition payment".into());

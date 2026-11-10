@@ -1,15 +1,25 @@
 //! External policies. Their private random stream never advances gameplay RNG.
 //! NPC priorities are approximate strategies, not the original game's AI.
-use crate::engine::{AttackTarget, Command, Decision, Simulator};
+mod frame;
+pub use frame::DecisionFrame;
+
+use crate::action_space::{ActionFamily, ActionSpace, resolves};
+use crate::engine::{AttackTarget, Command, Decision, Error, Obligation, Simulator};
 use crate::ids::PlayerId;
 use crate::model::{Phase, PlayerKind, Production};
 use crate::rng::Rng;
-use crate::visibility::{Observation, observe_with_rules};
+use crate::visibility::Observation;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 pub trait Policy {
     /// Select from the structured action space using only actor knowledge.
+    fn choose_frame(&mut self, frame: &DecisionFrame) -> Option<Command> {
+        self.choose(frame.observation(), &frame.to_legacy())
+    }
+
+    /// Compatibility entry point for policies taking separate observation and decision values.
     fn choose(&mut self, observation: &Observation, decision: &Decision) -> Option<Command>;
 }
 
@@ -29,9 +39,9 @@ impl Activation {
             budget: budget.max(1),
         }
     }
-    fn begin(&mut self, d: &Decision) {
-        if self.current != Some((d.turn, d.player)) {
-            self.current = Some((d.turn, d.player));
+    fn begin(&mut self, turn: u32, player: PlayerId) {
+        if self.current != Some((turn, player)) {
+            self.current = Some((turn, player));
             self.used.clear();
             self.count = 0;
         }
@@ -60,60 +70,72 @@ impl RandomPolicy {
             activation: Activation::new(budget),
         }
     }
-}
-impl Policy for RandomPolicy {
-    fn choose(&mut self, _: &Observation, decision: &Decision) -> Option<Command> {
-        self.activation.begin(decision);
-        let mut space = decision.action_space.clone();
-        space.obligations = decision.mandatory.clone();
-        if decision.mandatory.is_empty() && self.activation.count >= self.activation.budget {
+    fn choose_available(&mut self, space: &ActionSpace) -> Option<Command> {
+        let mandatory = !space.obligations.is_empty();
+        if !mandatory && self.activation.count >= self.activation.budget {
             return space
                 .contains(&Command::EndTurn)
                 .then_some(Command::EndTurn);
         }
-        if decision.mandatory.is_empty() {
-            for family in &mut space.families {
-                if let crate::action_space::ActionFamily::Base(commands) = &mut family.choices {
-                    commands.retain(|c| {
-                        self.activation.unused(c)
-                            && !matches!(
-                                c,
-                                Command::ChooseResearch { .. }
-                                    | Command::ChooseCivic { .. }
-                                    | Command::SetProduction { .. }
-                            )
-                    });
-                }
-            }
-            let founding: Vec<_> = space
+        if !mandatory {
+            let founding = space
                 .families
                 .iter()
-                .filter(|f| matches!(f.choices, crate::action_space::ActionFamily::FoundCity(_)))
-                .cloned()
-                .collect();
-            if !founding.is_empty() {
-                let founding = crate::action_space::ActionSpace {
-                    families: founding,
-                    ..Default::default()
-                };
-                if let Some(command) = founding.sample(&mut self.rng) {
-                    self.activation.record(&command);
-                    return Some(command);
-                }
-            }
-        }
-        for _ in 0..32 {
-            let Some(command) = space.sample(&mut self.rng) else {
-                break;
-            };
-            if !decision.mandatory.is_empty() || self.activation.unused(&command) {
+                .filter(|f| matches!(f.choices, ActionFamily::FoundCity(_)));
+            if let Some(command) =
+                ActionSpace::sample_families(&mut self.rng, founding, &[], ActionFamily::sample)
+            {
                 self.activation.record(&command);
                 return Some(command);
             }
         }
-        space
-            .contains(&Command::EndTurn)
-            .then_some(Command::EndTurn)
+        let sample = |family: &ActionFamily, rng: &mut Rng| {
+            if mandatory {
+                family.sample(rng)
+            } else {
+                family.sample_with_base_filter(rng, |c| {
+                    self.activation.unused(c)
+                        && !matches!(
+                            c,
+                            Command::ChooseResearch { .. }
+                                | Command::ChooseCivic { .. }
+                                | Command::SetProduction { .. }
+                        )
+                })
+            }
+        };
+        for _ in 0..32 {
+            let Some(command) = ActionSpace::sample_families(
+                &mut self.rng,
+                space.families.iter(),
+                &space.obligations,
+                sample,
+            ) else {
+                break;
+            };
+            if mandatory || self.activation.unused(&command) {
+                self.activation.record(&command);
+                return Some(command);
+            }
+        }
+        ((mandatory || self.activation.unused(&Command::EndTurn))
+            && space.contains(&Command::EndTurn))
+        .then_some(Command::EndTurn)
+    }
+}
+impl Policy for RandomPolicy {
+    fn choose_frame(&mut self, frame: &DecisionFrame) -> Option<Command> {
+        self.activation.begin(frame.turn(), frame.player());
+        self.choose_available(frame.action_space())
+    }
+
+    fn choose(&mut self, _: &Observation, decision: &Decision) -> Option<Command> {
+        self.activation.begin(decision.turn, decision.player);
+        let mut space = Cow::Borrowed(&decision.action_space);
+        if space.obligations != decision.mandatory {
+            space.to_mut().obligations.clone_from(&decision.mandatory);
+        }
+        self.choose_available(&space)
     }
 }
 
@@ -276,17 +298,20 @@ impl NpcPolicy {
             _ => 0,
         }
     }
-}
-impl Policy for NpcPolicy {
-    fn choose(&mut self, o: &Observation, d: &Decision) -> Option<Command> {
-        self.activation.begin(d);
-        let representatives = d.action_space.representative_commands();
-        let has_mandatory = representatives.iter().any(|c| d.is_required_command(c));
+    fn choose_available(
+        &mut self,
+        o: &Observation,
+        space: &ActionSpace,
+        obligations: &[Obligation],
+    ) -> Option<Command> {
+        let representatives = space.representative_commands();
+        let is_required = |command: &Command| obligations.iter().any(|o| resolves(o, command));
+        let has_mandatory = representatives.iter().any(is_required);
         let choices: Vec<_> = representatives
             .iter()
             .filter(|c| {
                 if has_mandatory {
-                    d.is_required_command(c)
+                    is_required(c)
                 } else if self.activation.count >= self.activation.budget {
                     matches!(c, Command::EndTurn)
                 } else {
@@ -323,6 +348,21 @@ impl Policy for NpcPolicy {
         Some(selected)
     }
 }
+impl Policy for NpcPolicy {
+    fn choose_frame(&mut self, frame: &DecisionFrame) -> Option<Command> {
+        self.activation.begin(frame.turn(), frame.player());
+        self.choose_available(
+            frame.observation(),
+            frame.action_space(),
+            frame.obligations(),
+        )
+    }
+
+    fn choose(&mut self, observation: &Observation, decision: &Decision) -> Option<Command> {
+        self.activation.begin(decision.turn, decision.player);
+        self.choose_available(observation, &decision.action_space, &decision.mandatory)
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ArenaSummary {
@@ -342,15 +382,16 @@ pub fn run_self_play(sim: &mut Simulator) -> Result<ArenaSummary, String> {
     let mut policies: BTreeMap<PlayerId, Box<dyn Policy>> = BTreeMap::new();
     let mut activation = None;
     let mut actions = 0u64;
-    while sim.game.phase != Phase::Finished && sim.game.world.winner.is_none() {
-        let d = sim.decision();
-        if activation != Some((d.turn, d.player)) {
-            let kind = sim
-                .game
-                .players
-                .get(d.player)
-                .ok_or("active player missing")?
-                .kind;
+    loop {
+        let frame = match sim.decision_frame() {
+            Ok(frame) => frame,
+            Err(Error::GameOver) => break,
+            Err(error) => return Err(error.to_string()),
+        };
+        let player = frame.player();
+        let turn = frame.turn();
+        if activation != Some((turn, player)) {
+            let kind = frame.observation().player.kind;
             // Only the persisted policy stream advances; gameplay and map streams stay independent.
             let seed = sim.game.rng.policy.next_u64();
             let policy: Box<dyn Policy> = if kind == PlayerKind::Major {
@@ -358,21 +399,17 @@ pub fn run_self_play(sim: &mut Simulator) -> Result<ArenaSummary, String> {
             } else {
                 Box::new(NpcPolicy::new(seed))
             };
-            policies.insert(d.player, policy);
-            activation = Some((d.turn, d.player));
+            policies.insert(player, policy);
+            activation = Some((turn, player));
         }
-        let o = observe_with_rules(&sim.rules, &sim.game, d.player)?;
         let command = policies
-            .get_mut(&d.player)
+            .get_mut(&player)
             .unwrap()
-            .choose(&o, &d)
+            .choose_frame(&frame)
             .ok_or_else(|| {
-                format!(
-                    "policy has no legal action at turn {} player {:?}",
-                    d.turn, d.player
-                )
+                format!("policy has no legal action at turn {turn} player {player:?}")
             })?;
-        sim.execute(d.player, command).map_err(|e| e.to_string())?;
+        sim.execute(player, command).map_err(|e| e.to_string())?;
         actions += 1;
         if actions
             > u64::from(sim.game.world.turn_limit)

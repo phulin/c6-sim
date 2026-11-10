@@ -25,7 +25,7 @@ fn districts(rules: &Ruleset, game: &Game, city: CityId, foreign: bool) -> Yield
         .districts
         .iter()
         .filter_map(|id| game.districts.get(*id))
-        .filter(|d| !d.pillaged)
+        .filter(|d| crate::production::district_operational(d))
     {
         let is = |key| family(rules, &d.kind, key);
         if foreign {
@@ -139,7 +139,10 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
                     || t.road >= 4
                     || t.district
                         .and_then(|id| game.districts.get(id))
-                        .is_some_and(|d| !d.pillaged && family(rules, &d.kind, "canal"))
+                        .is_some_and(|d| {
+                            crate::production::district_operational(d)
+                                && family(rules, &d.kind, "canal")
+                        })
                 {
                     2
                 } else {
@@ -248,7 +251,8 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
                         .iter()
                         .filter_map(|id| game.districts.get(*id))
                         .filter(|d| {
-                            !d.pillaged && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
+                            crate::production::district_operational(d)
+                                && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
                         })
                         .count() as i32
             }

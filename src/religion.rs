@@ -152,7 +152,7 @@ fn building_faith(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> i32 
         .into_iter()
         .flat_map(|c| c.districts.iter())
         .filter_map(|id| game.districts.get(*id))
-        .filter(|d| !d.pillaged)
+        .filter(|d| crate::production::district_operational(d))
         .flat_map(|d| d.buildings.iter())
         .filter(|actual| {
             crate::civilization::is_kind(
@@ -170,7 +170,7 @@ fn building(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
     game.cities.get(city).is_some_and(|c| {
         c.districts.iter().any(|id| {
             game.districts.get(*id).is_some_and(|d| {
-                !d.pillaged
+                crate::production::district_operational(d)
                     && d.buildings.iter().any(|actual| {
                         crate::civilization::is_kind(
                             rules,
@@ -186,9 +186,10 @@ fn building(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
 fn holy_site(rules: &Ruleset, game: &Game, city: CityId) -> bool {
     game.cities.get(city).is_some_and(|c| {
         c.districts.iter().any(|id| {
-            game.districts
-                .get(*id)
-                .is_some_and(|d| district_is(rules, &d.kind, "holy_site") && !d.pillaged)
+            game.districts.get(*id).is_some_and(|d| {
+                district_is(rules, &d.kind, "holy_site")
+                    && crate::production::district_operational(d)
+            })
         })
     })
 }
@@ -374,7 +375,9 @@ pub fn validate(
                     .is_some_and(|p| p.wonder.as_deref() == Some("stonehenge")))
                 || c.districts.iter().any(|id| {
                     game.districts.get(*id).is_some_and(|d| {
-                        district_is(rules, &d.kind, "holy_site") && !d.pillaged && d.plot == u.plot
+                        district_is(rules, &d.kind, "holy_site")
+                            && crate::production::district_operational(d)
+                            && d.plot == u.plot
                     })
                 });
             let cap = religion_limit(game);
@@ -1274,7 +1277,11 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         .filter(|(_, c)| majority(c) == Some(religion))
     {
         for id in &c.districts {
-            if let Some(d) = game.districts.get(*id).filter(|d| !d.pillaged) {
+            if let Some(d) = game
+                .districts
+                .get(*id)
+                .filter(|d| crate::production::district_operational(d))
+            {
                 if has(game, religion, "stewardship") {
                     if district_is(rules, &d.kind, "campus") {
                         extra.science += 100;

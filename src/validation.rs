@@ -31,6 +31,8 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     validate_players(rules, game)?;
     validate_entities(rules, game)?;
     validate_world(rules, game)?;
+    crate::production::validate_state(rules, game)?;
+    crate::unit_economy::adapter::validate_stocks(rules, game)?;
     for (&city, pending) in &game.systems.pending_captures {
         require(
             game.cities
@@ -308,9 +310,8 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 && c.population <= i32::MAX as u32
                 && (0..=200).contains(&c.hp)
                 && c.walls >= 0
-                && c.food >= 0
-                && c.production_progress >= 0,
-            "invalid city population, health or progress",
+                && c.food >= 0,
+            "invalid city population or health",
         )?;
         require(
             c.territory.contains(&c.plot),
@@ -383,6 +384,8 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
         let city = game.cities.get(d.city).ok_or("missing district city")?;
         require(
             rules.districts.contains_key(&d.kind)
+                && d.construction_cost >= 0
+                && (d.kind != "city_center" || crate::production::district_completed(d))
                 && city.territory.contains(&d.plot)
                 && game
                     .board
@@ -549,6 +552,7 @@ fn validate_requirements(rules: &Ruleset, r: &Requirements) -> Result<(), String
     )
 }
 fn validate_rules(rules: &Ruleset) -> Result<(), String> {
+    crate::unit_economy::validate_registry(rules)?;
     require(
         rules.units.contains_key("settler")
             && rules.units.contains_key("warrior")

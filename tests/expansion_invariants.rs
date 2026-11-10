@@ -1,13 +1,13 @@
 //! Independent integration checks: immutable queries, legal commands, snapshots and rejections.
 use c6_sim::{
+    action_space::Availability,
     civilization::CivilizationSelection,
     content::stock_ruleset,
-    engine::{Command, Simulator},
+    engine::{Command, Error, Simulator},
     ids::PlayerId,
     model::{Phase, PlayerKind},
     policy::{NpcPolicy, Policy, RandomPolicy, run_self_play},
     setup::{GameConfig, new_game_with_roster},
-    visibility::observe,
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -46,60 +46,67 @@ fn enumerated_commands_validate_and_queries_preserve_all_streams_on_trajectories
         let mut actions = 0;
         while sim.game.phase != Phase::Finished {
             let before = sim.snapshot_json().unwrap();
-            let decision = sim.decision();
-            let observation = observe(&sim.game, decision.player).unwrap();
+            let frame = sim.decision_frame().unwrap();
+            let actor = frame.player();
+            let observation = frame.observation();
             assert_eq!(
                 before,
                 sim.snapshot_json().unwrap(),
                 "queries mutated state/RNG"
             );
+            assert_eq!(
+                frame.obligations(),
+                observation.pending_obligations.as_slice()
+            );
             assert!(
                 observation
                     .units
                     .iter()
-                    .all(|(_, u)| u.owner == decision.player
-                        || observation.visible.contains(&u.plot))
+                    .all(|(_, u)| u.owner == actor || observation.visible.contains(&u.plot))
             );
             assert!(
                 observation
                     .cities
                     .iter()
-                    .all(|(_, c)| c.owner == decision.player
-                        || observation.visible.contains(&c.plot))
+                    .all(|(_, c)| c.owner == actor || observation.visible.contains(&c.plot))
             );
-            for command in &decision.legal_commands {
-                assert!(
-                    sim.validate(decision.player, command).is_ok(),
-                    "enumerated invalid command: {command:?}"
-                );
+            for command in frame.action_space().representative_commands() {
+                if frame.action_space().availability(&command) == Some(&Availability::Known) {
+                    sim.validate(actor, &command).unwrap_or_else(|error| {
+                        panic!("Known action {command:?} rejects: {error}")
+                    });
+                }
             }
             let kind = observation.player.kind;
-            let policy = policies.entry(decision.player).or_insert_with(|| {
+            let policy = policies.entry(actor).or_insert_with(|| {
                 if kind == PlayerKind::Major {
                     Box::new(RandomPolicy::with_budget(seed, 8))
                 } else {
                     Box::new(NpcPolicy::new(seed))
                 }
             });
-            let command = policy
-                .choose(&observation, &decision)
-                .expect("policy stalled");
-            assert!(decision.legal_commands.contains(&command));
-            sim.execute(decision.player, command).unwrap();
+            let command = policy.choose_frame(&frame).expect("policy stalled");
+            assert!(frame.action_space().contains(&command));
+            sim.execute(actor, command).unwrap();
             actions += 1;
             if actions % 17 == 0 {
                 let snapshot = sim.snapshot_json().unwrap();
                 let resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
                 assert_eq!(snapshot, resumed.snapshot_json().unwrap());
                 assert_eq!(
-                    sim.decision().legal_commands,
-                    resumed.decision().legal_commands
+                    sim.decision_frame()
+                        .map(|f| f.action_space().representative_commands()),
+                    resumed
+                        .decision_frame()
+                        .map(|f| f.action_space().representative_commands())
                 );
             }
             assert!(actions < 10000, "trajectory stalled");
         }
         assert!(sim.game.cities.len() >= 2);
         assert!(sim.game.turn >= 7 || sim.game.world.winner.is_some());
+        assert!(matches!(sim.decision_frame(), Err(Error::GameOver)));
+        assert!(sim.decision().legal_commands.is_empty());
     }
 }
 
@@ -244,6 +251,7 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
         pillaged: false,
     });
     sim.game.diplomacy.relation_mut(actor, enemy).at_war = true;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let gold = sim.game.players.get(actor).unwrap().gold;
     let streams = serde_json::to_string(&sim.game.rng).unwrap();
     let command = Command::System(SystemCommand::Tactics(Tactics::Pillage {

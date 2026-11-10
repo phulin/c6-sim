@@ -36,7 +36,6 @@ pub(crate) fn observed_primitive_choices(
             Command::SkipUnit { unit: *id },
             Command::FortifyUnit { unit: *id },
             Command::PromoteUnit { unit: *id },
-            Command::UpgradeUnit { unit: *id },
         ]);
         // This local footprint check is conservative but not a complete
         // knowledge boundary: resource-sensitive builder eligibility still needs

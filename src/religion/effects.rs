@@ -30,9 +30,10 @@ pub fn production_bonus(
         Production::District { .. }
             if p.pantheon.as_deref() == Some("city_patron_goddess")
                 && !c.districts.iter().any(|id| {
-                    game.districts
-                        .get(*id)
-                        .is_some_and(|d| rules.districts.get(&d.kind).is_some_and(|v| v.specialty))
+                    game.districts.get(*id).is_some_and(|d| {
+                        crate::production::district_completed(d)
+                            && rules.districts.get(&d.kind).is_some_and(|v| v.specialty)
+                    })
                 }) =>
         {
             25
@@ -97,7 +98,7 @@ pub fn healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
         .is_some_and(|p| p.pantheon.as_deref() == Some("god_of_healing"));
     let holy = game.districts.iter().any(|(_, d)| {
         district_is(rules, &d.kind, "holy_site")
-            && !d.pillaged
+            && crate::production::district_operational(d)
             && near(game, d.plot, unit.plot, 1)
             && game
                 .cities
@@ -109,7 +110,7 @@ pub fn healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
             && effective_religion(game, unit.owner) == Some(r)
             && game.districts.iter().any(|(_, d)| {
                 district_is(rules, &d.kind, "holy_site")
-                    && !d.pillaged
+                    && crate::production::district_operational(d)
                     && near(game, d.plot, unit.plot, 1)
                     && game
                         .cities
@@ -539,7 +540,7 @@ pub(super) fn friendly_religious(game: &Game, actor: PlayerId, unit: &Unit) -> b
 /// Preserve this worship building when a disaster pillages its surrounding district.
 pub fn on_natural_disaster_district_pillaged(game: &mut Game, district: DistrictId) {
     if let Some(d) = game.districts.get(district)
-        && !d.pillaged
+        && crate::production::district_operational(d)
         && d.buildings.contains("dar_e_mehr")
     {
         game.systems.religion.surviving_dar_e_mehr.insert(d.city);
@@ -698,7 +699,7 @@ pub fn wonder_allowed(
     if !c.districts.iter().any(|id| {
         game.districts.get(*id).is_some_and(|d| {
             district_is(rules, &d.kind, "holy_site")
-                && !d.pillaged
+                && crate::production::district_operational(d)
                 && near(game, d.plot, plot, 1)
                 && (key != "mahabodhi_temple"
                     || d.buildings.iter().any(|actual| {
@@ -743,7 +744,7 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
             .iter()
             .filter(|(_, d)| {
                 district_is(rules, &d.kind, "holy_site")
-                    && !d.pillaged
+                    && crate::production::district_operational(d)
                     && near(game, plot, d.plot, 1)
                     && game.cities.get(d.city).is_some_and(|c| c.owner == owner)
             })

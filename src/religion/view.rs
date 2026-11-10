@@ -164,7 +164,10 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<Observat
                     .districts
                     .iter()
                     .filter_map(|d| game.districts.get(*d))
-                    .filter(|d| !d.pillaged && district_is(rules, &d.kind, "holy_site"))
+                    .filter(|d| {
+                        crate::production::district_operational(d)
+                            && district_is(rules, &d.kind, "holy_site")
+                    })
                     .map(|d| d.plot)
                     .collect();
                 if game.world.wonders.get("stonehenge") == Some(&id) {

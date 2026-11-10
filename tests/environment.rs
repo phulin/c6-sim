@@ -292,15 +292,11 @@ fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
         .iter()
         .position(|o| o.kind == EmergencyKind::Aid { victim: p })
         .unwrap();
-    assert!(
-        c6_sim::congress::validate(
-            &rules,
-            &g,
-            p,
-            &c6_sim::congress::Command::Emergency(EmergencyCommand::Propose { opportunity })
-        )
-        .is_ok()
-    );
+    let proposal = c6_sim::congress::Command::Emergency(EmergencyCommand::Propose { opportunity });
+    assert!(c6_sim::congress::validate(&rules, &g, p, &proposal).is_err());
+    g.systems.congress.last_session = 1;
+    g.systems.congress.last_any_session = 1;
+    assert!(c6_sim::congress::validate(&rules, &g, p, &proposal).is_ok());
 
     let (_, mut empty, _, _) = fixture();
     empty.units = Default::default();

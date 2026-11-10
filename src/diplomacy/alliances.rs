@@ -297,7 +297,9 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                     let points: Vec<_> = game
                         .districts
                         .iter()
-                        .filter(|(_, d)| d.city == origin && !d.pillaged)
+                        .filter(|(_, d)| {
+                            d.city == origin && crate::production::district_operational(d)
+                        })
                         .filter_map(|(_, d)| {
                             match rules
                                 .unique_content

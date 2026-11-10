@@ -498,9 +498,9 @@ fn district_count(game: &Game, city: CityId, kinds: &[&str]) -> i32 {
         c.districts
             .iter()
             .filter(|&&id| {
-                game.districts
-                    .get(id)
-                    .is_some_and(|d| !d.pillaged && kinds.contains(&d.kind.as_str()))
+                game.districts.get(id).is_some_and(|d| {
+                    crate::production::district_operational(d) && kinds.contains(&d.kind.as_str())
+                })
             })
             .count() as i32
     })
@@ -614,7 +614,7 @@ pub fn modify_city_yields(game: &Game, city: CityId, mut base: Yields) -> Yields
                         .iter()
                         .filter(|&&id| {
                             game.districts.get(id).is_some_and(|d| {
-                                !d.pillaged
+                                crate::production::district_operational(d)
                                     && !matches!(
                                         d.kind.as_str(),
                                         "city_center"
@@ -672,7 +672,7 @@ pub fn modify_city_yields(game: &Game, city: CityId, mut base: Yields) -> Yields
             .into_iter()
             .flat_map(|c| &c.districts)
             .filter_map(|&id| game.districts.get(id))
-            .filter(|d| !d.pillaged)
+            .filter(|d| crate::production::district_operational(d))
             .map(|d| {
                 d.buildings
                     .iter()
@@ -981,9 +981,10 @@ pub fn renewable_extra_power(game: &Game, city: CityId) -> u32 {
         + c.districts
             .iter()
             .filter(|&&id| {
-                game.districts
-                    .get(id)
-                    .is_some_and(|d| !d.pillaged && d.buildings.contains("hydroelectric_dam"))
+                game.districts.get(id).is_some_and(|d| {
+                    crate::production::district_operational(d)
+                        && d.buildings.contains("hydroelectric_dam")
+                })
             })
             .count() as u32)
 }

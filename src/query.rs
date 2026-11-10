@@ -1,5 +1,6 @@
 //! Derived gameplay values. All queries are pure and consume no RNG.
 pub mod construction;
+pub mod movement;
 use crate::civilization::{self, ContentKind};
 use crate::modifier::{Context, Effect, Modifier, Target};
 use crate::{ids::*, model::*, rules::*, yields::Yields};
@@ -76,7 +77,7 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     total += crate::city_economy::improvement_housing_hundredths(rules, game, city_id) / 100;
     for id in &city.districts {
         if let Some(d) = game.districts.get(*id)
-            && !d.pillaged
+            && crate::production::district_operational(d)
         {
             total += rules.districts.get(&d.kind).map_or(0, |d| d.housing);
             for b in &d.buildings {
@@ -113,7 +114,7 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     total += luxury_amenities(rules, game, city_id);
     for id in &city.districts {
         if let Some(d) = game.districts.get(*id)
-            && !d.pillaged
+            && crate::production::district_operational(d)
         {
             total += rules.districts.get(&d.kind).map_or(0, |d| d.amenities);
             for b in &d.buildings {
@@ -163,7 +164,7 @@ pub fn zone_of_control(rules: &Ruleset, game: &Game, owner: PlayerId, plot: Plot
             && rules
                 .units
                 .get(&u.kind)
-                .is_some_and(|d| d.melee > 0 && !matches!(d.domain, Domain::Air))
+                .is_some_and(movement::projects_zone_of_control)
     })
 }
 pub fn at_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {
@@ -272,7 +273,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     y.culture += (c.population as i32) * 30;
     for id in &c.districts {
         if let Some(d) = game.districts.get(*id)
-            && !d.pillaged
+            && crate::production::district_operational(d)
         {
             if let Some(def) = rules.districts.get(&d.kind) {
                 y += def.base_yields;
@@ -658,70 +659,7 @@ pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
     })
 }
 pub fn movement_cost(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Result<i32, String> {
-    let own = unescorted_movement_cost(rules, game, id, to)?;
-    if let Some(peer) = crate::tactics::escort(game, id) {
-        return Ok(own.max(unescorted_movement_cost(rules, game, peer, to)?));
-    }
-    Ok(own)
-}
-
-fn unescorted_movement_cost(
-    rules: &Ruleset,
-    game: &Game,
-    id: UnitId,
-    to: PlotId,
-) -> Result<i32, String> {
-    let u = game.units.get(id).ok_or("unknown unit")?;
-    if !game.board.neighbors(u.plot).contains(&to) {
-        return Err("destination is not adjacent".into());
-    }
-    if !can_enter(rules, game, id, to) {
-        return Err("destination is impassable, closed, or occupied".into());
-    }
-    let p = game.board.get(to).unwrap();
-    let from = game.board.get(u.plot).unwrap();
-    if is_water(p) != is_water(from)
-        && let Some(cost) = crate::civilization::complete::embark_movement_cost(rules, game, id)
-    {
-        return Ok(cost);
-    }
-    if p.road > 0 && from.road > 0 && !p.pillaged && !from.pillaged {
-        return Ok(1);
-    }
-    if !crate::tactics::ignores_zoc(game, id)
-        && !matches!(
-            rules.units[&u.kind].class,
-            UnitClass::LightCavalry
-                | UnitClass::HeavyCavalry
-                | UnitClass::Civilian
-                | UnitClass::Support
-                | UnitClass::Religious
-        )
-        && zone_of_control(rules, game, u.owner, to)
-    {
-        return Ok(u.movement.max(1));
-    }
-    if crate::religion::movement_ignores_terrain(game, u) {
-        return Ok(1);
-    }
-    if let Some(cost) = crate::civilization::complete::unique_terrain_cost(game, id, to) {
-        return Ok(cost);
-    }
-    Ok(crate::tactics::terrain_movement_cost(
-        game,
-        id,
-        to,
-        if game.board.is_river_crossing(u.plot, to) {
-            3
-        } else {
-            1
-        } + i32::from(p.hills && !crate::geography::ignores_hills(game, id))
-            + crate::geography::terrain_movement_cost(game, to)
-            + i32::from(matches!(
-                p.feature,
-                Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
-            )),
-    ))
+    movement::truth_cost(rules, game, id, to)
 }
 pub fn requirements_met(player: &Player, r: &Requirements) -> bool {
     r.technology
@@ -924,10 +862,20 @@ pub fn can_place_district(
 #[derive(Clone, Copy)]
 enum AcquisitionMethod {
     Production,
+    Selection,
     Purchase { faith: bool },
 }
 
 pub fn can_produce(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+) -> Result<(), String> {
+    can_acquire(rules, game, city, item, AcquisitionMethod::Selection)
+}
+
+pub(crate) fn can_continue_production(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
@@ -950,6 +898,25 @@ pub fn can_purchase(
         item,
         AcquisitionMethod::Purchase { faith },
     )
+}
+
+pub(crate) fn selection_payment(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+) -> Result<Option<crate::unit_economy::ResourcePayment>, String> {
+    construction::truth_selection_payment(rules, game, city, item)
+}
+
+pub(crate) fn purchase_payment(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+    faith: bool,
+) -> Result<Option<crate::unit_economy::ResourcePayment>, String> {
+    construction::truth_purchase_payment(rules, game, city, item, faith)
 }
 
 fn can_acquire(
@@ -1016,7 +983,11 @@ pub(crate) fn modifiers<'a>(
     for (_, source) in game.cities.iter().filter(|(_, c)| c.owner == owner) {
         result.extend(source.modifiers.iter().filter(|m| relevant(source, m)));
         for id in &source.districts {
-            if let Some(d) = game.districts.get(*id).filter(|d| !d.pillaged) {
+            if let Some(d) = game
+                .districts
+                .get(*id)
+                .filter(|d| crate::production::district_operational(d))
+            {
                 for key in &d.buildings {
                     if let Some(b) = rules.buildings.get(key) {
                         result.extend(b.modifiers.iter().filter(|m| relevant(source, m)));
@@ -1099,7 +1070,7 @@ pub fn trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
                 .iter()
                 .filter_map(|id| game.districts.get(*id))
                 .any(|d| {
-                    !d.pillaged
+                    crate::production::district_operational(d)
                         && ["commercial_hub", "harbor"].iter().any(|base| {
                             civilization::is_kind(rules, ContentKind::District, &d.kind, base)
                         })
@@ -1216,8 +1187,12 @@ pub fn production_cost_in_city(
     } else if matches!(item, Production::Building(k) if k == "flood_barrier") {
         game.cities.get(city)?;
         Some(crate::environment::flood_barrier_cost(game, city))
-    } else if let Production::District { kind, .. } = item {
-        crate::city_economy::district_cost(rules, game, city, kind)
+    } else if let Production::District { kind, plot } = item {
+        if let Some(id) = crate::production::placed_district(game, city, kind, *plot) {
+            Some(game.districts.get(id)?.construction_cost)
+        } else {
+            crate::city_economy::district_cost(rules, game, city, kind)
+        }
     } else if let Production::Unit(key) = item {
         let owner = game.cities.get(city)?.owner;
         Some(apply_percent(

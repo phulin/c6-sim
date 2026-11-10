@@ -715,19 +715,7 @@ pub fn defense_bonus(game: &Game, plot: PlotId) -> i32 {
     })
 }
 pub fn terrain_movement_cost(game: &Game, plot: PlotId) -> i32 {
-    natural_wonder_at(game, plot).map_or(0, |(_, k)| {
-        if matches!(
-            k,
-            NaturalWonder::Gobustan
-                | NaturalWonder::ChocolateHills
-                | NaturalWonder::Pantanal
-                | NaturalWonder::UbsunurHollow
-        ) {
-            1
-        } else {
-            0
-        }
-    })
+    crate::query::movement::wonder_surcharge(natural_wonder_at(game, plot).map(|(_, kind)| kind))
 }
 /// Grants semantic permanent abilities. Lysefjord supplies XP sufficient for the next external promotion decision.
 pub fn unit_moved(rules: &Ruleset, game: &mut Game, unit: UnitId) {

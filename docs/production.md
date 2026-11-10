@@ -1,56 +1,44 @@
 # City production
 
-This independent simulator implements a public-documentation approximation. It
-does not claim original-engine or exact Civilization VI behavior.
+Each city has one selected order. The city bank keeps separate investments for
+finite targets, including the plot for a district or wonder and the target
+identity for a repair. Switching orders preserves work and any strategic
+resources already paid. Completing an item removes its investment, leaving
+excess production for the next finite order. Policies choose the next order,
+including another copy of a completed project. A continuous process uses the
+selected order directly and leaves existing overflow available.
 
-Implementation status: this document and the unexported `production` module are
-preparation for the coordinated model/engine migration. They are not yet a
-compiled or delivered public feature. Integration tests are staged outside the
-repository until the module is exported.
+Starting a strategic unit charges the quoted stock once. Resuming or completing
+that copy uses the same payment record. Buying a separate copy has its own
+quote and preserves the copy being trained. If deployment is blocked, the
+selected order retains its work and payment until a slot opens.
 
-Each city has one externally selected target and a canonical bank of investments
-indexed by the complete typed target (including a district/wonder plot or repair
-identity). Switching retains investment and its original resource payment. A
-completed copy consumes its investment, so a subsequent unit or repeatable
-project starts a fresh commitment. Excess is explicitly unassigned overflow,
-transferred once into the next finite selection. Nothing automatically chooses a
-successor or repeats a project on behalf of an external policy. Continuous
-process projects remain selected and do not accumulate completion progress.
+Starting a district places it immediately, reserves the plot, removes eligible
+terrain features, improvements and bonus resources without a harvest, and
+records the quoted cost on the district. The placed site contributes to
+adjacency and occupies a district slot. It gains its own operational benefits
+and building eligibility after completion. The same district identity and cost
+survive completion, and repairs use that historical cost. [Civilopedia district
+placement](https://www.civilopedia.net/en-US/rise-and-fall/concepts/cities_10/).
+[District cost and placement rules](https://civilization.fandom.com/wiki/District_%28Civ6%29).
 
-District placement locks its quoted production cost. The quote is also retained
-as the completed district's historical construction cost for repairs; research
-changes do not reprice either an existing construction commitment or that repair
-basis. Strategic unit acquisition payment belongs to the investment and is paid
-at start, not completion. Purchases have their own acquisition payment. Buying a
-unit does not erase the separate copy already being trained.
+The simulator keeps placed sites through temporary hazards and excludes them
+from pillage and repair until completion. Permanent sea rise destroys the
+district and removes its construction and repair orders. Ownership transfer
+clears the selection and preserves city investments and their historical
+payments. Razing removes the city and its investments. [Civilopedia
+pillage and repair](https://www.civilopedia.net/en-US/gathering-storm/concepts/combat_13/).
 
-Public sources consulted:
+When another city completes a wonder, losing investments are canceled and half
+their work becomes overflow. During turn upkeep, the simulator may migrate a
+selected unit to its eligible direct successor if it can pay the additional
+strategic cost. An independently invested successor or insufficient stock leaves
+the existing order in place. [Wonder race
+rules](https://civilization.fandom.com/wiki/Wonder_%28Civ6%29). [Unit
+obsolescence](https://civilization.fandom.com/wiki/Unit_%28Civ6%29).
 
-- [Civilopedia: Districts](https://www.civilopedia.net/en-US/rise-and-fall/concepts/cities_10/)
-  describes physical placement and construction.
-- [District, Civilization Wiki](https://civilization.fandom.com/wiki/District_%28Civ6%29)
-  documents placement-time cost locking, removing features/resources without
-  harvest, and permanent district placement.
-- [Production, Civilization Wiki](https://civilization.fandom.com/wiki/Production_%28Civ6%29)
-  describes Gathering Storm stripping policy-enhanced overflow. This simulator
-  currently retains effective production as a single integer; exact modifier
-  attribution and Gathering Storm overflow normalization remain approximations.
-- [Civilopedia: Pillaging](https://www.civilopedia.net/en-US/gathering-storm/concepts/combat_13/)
-  documents the repair sequence and quarter-cost building repair.
-
-Public documentation does not settle every unfinished-district pillage/capture
-edge or obsolete-unit investment conversion. These must remain stated simulator
-rules rather than claims of verified Civilization VI mechanics.
-
-The drafted capture rule clears the selected order and preserves city-bound
-investments, historical payments and physical construction sites. The drafted
-unfinished-district rule rejects pillage/repair until completion. Obsolete unit
-migration follows a directly unlocked successor, preserves investment and charges
-only additional resource acquisition relative to that investment's historical
-payments; distinct already-invested successors remain an external decision.
-These rules need coordinated integration and checks before they are usable.
-
-[Wonder, Civilization Wiki](https://civilization.fandom.com/wiki/Wonder_%28Civ6%29)
-documents returning half the invested production when another civilization wins
-the wonder race. [Unit, Civilization Wiki](https://civilization.fandom.com/wiki/Unit_%28Civ6%29)
-describes switching an obsolete unit under construction to its replacement.
+These are public-rule approximations. District discount formulas, the effects
+of temporary hazards on unfinished construction, capture inheritance, and
+obsolete unit payment details remain simplified. Overflow preserves effective
+production as a single integer, including production modifiers. [Gathering
+Storm overflow](https://civilization.fandom.com/wiki/Production_%28Civ6%29).

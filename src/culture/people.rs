@@ -434,16 +434,20 @@ fn target_district(game: &Game, t: &Target, kind: &str) -> Option<DistrictId> {
         return game
             .districts
             .get(*d)
-            .filter(|x| kind.is_empty() || district_family(&x.kind) == kind)
+            .filter(|x| {
+                crate::production::district_operational(x)
+                    && (kind.is_empty() || district_family(&x.kind) == kind)
+            })
             .map(|_| *d);
     }
     target_city(game, t)
         .and_then(|c| game.cities.get(c))
         .and_then(|c| {
             c.districts.iter().copied().find(|id| {
-                game.districts
-                    .get(*id)
-                    .is_some_and(|d| kind.is_empty() || district_family(&d.kind) == kind)
+                game.districts.get(*id).is_some_and(|d| {
+                    crate::production::district_operational(d)
+                        && (kind.is_empty() || district_family(&d.kind) == kind)
+                })
             })
         })
 }
@@ -544,7 +548,9 @@ pub(super) fn can_activate(
     if let Some(kind) = required_district(d)
         && !target_district(game, target, kind)
             .and_then(|i| game.districts.get(i))
-            .is_some_and(|x| !x.pillaged && owned(game, actor, x.city))
+            .is_some_and(|x| {
+                crate::production::district_operational(x) && owned(game, actor, x.city)
+            })
     {
         return false;
     }
@@ -807,8 +813,8 @@ pub(super) fn activate(
                 } => {
                     let c = city.unwrap();
                     let double=early_double&&game.cities.get(c).and_then(|c|c.production.as_ref()).is_some_and(|p|matches!(p,Production::Wonder{kind,..} if rules.wonders.get(kind).is_some_and(|w|w.requirements.technology.as_ref().and_then(|k|rules.technologies.get(k)).is_none_or(|d|d.era<=Era::Classical)&&w.requirements.civic.as_ref().and_then(|k|rules.civics.get(k)).is_none_or(|d|d.era<=Era::Classical))));
-                    game.cities.get_mut(c).unwrap().production_progress +=
-                        amount * if double { 2 } else { 1 };
+                    crate::production::add(rules, game, c, amount * if double { 2 } else { 1 })
+                        .expect("validated wonder commitment");
                 }
                 PersonEffect::TreasuryWonder => {
                     let c = city.unwrap();
@@ -816,28 +822,21 @@ pub(super) fn activate(
                     let remaining = game
                         .cities
                         .get(c)
-                        .and_then(|c| {
-                            c.production.as_ref().and_then(|p| {
-                                if let Production::Wonder { kind, .. } = p {
-                                    rules
-                                        .wonders
-                                        .get(kind)
-                                        .map(|d| (d.cost - c.production_progress).max(0))
-                                } else {
-                                    None
-                                }
-                            })
+                        .and_then(|city| city.production.as_ref())
+                        .filter(|item| matches!(item, Production::Wonder { .. }))
+                        .and_then(|item| {
+                            crate::query::production_cost_in_city(rules, game, c, item)
                         })
-                        .unwrap_or(0);
+                        .map_or(0, |cost| {
+                            (cost - crate::production::progress(game, c)).max(0)
+                        });
                     let n = max.min(remaining);
                     game.players.get_mut(actor).unwrap().gold -= 2 * n;
-                    game.cities.get_mut(c).unwrap().production_progress += n;
+                    crate::production::add(rules, game, c, n).expect("validated wonder commitment");
                 }
                 PersonEffect::ProjectProduction(n) => {
-                    game.cities
-                        .get_mut(city.unwrap())
-                        .unwrap()
-                        .production_progress += n
+                    crate::production::add(rules, game, city.unwrap(), n)
+                        .expect("validated project commitment");
                 }
                 PersonEffect::Promotion { experience_percent } => {
                     let Target::Unit(id) = target else {
@@ -909,7 +908,8 @@ pub(super) fn activate(
                         .iter()
                         .filter_map(|id| game.districts.get(*id))
                         .filter(|d| {
-                            d.kind != "encampment"
+                            crate::production::district_operational(d)
+                                && d.kind != "encampment"
                                 && d.kind != "city_center"
                                 && !game.units.iter().any(|(_, u)| u.plot == d.plot)
                         })
@@ -1163,7 +1163,7 @@ pub fn person_city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
         for (k, v) in m {
             for id in &c.districts {
                 if game.districts.get(*id).is_some_and(|d| {
-                    !d.pillaged
+                    crate::production::district_operational(d)
                         && d.buildings.iter().any(|building| {
                             crate::civilization::is_kind(
                                 rules,
@@ -1180,6 +1180,7 @@ pub fn person_city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
     }
     for id in &c.districts {
         if let Some(d) = game.districts.get(*id)
+            && crate::production::district_operational(d)
             && district_bonus(game, *id, DistrictBonusKind::FaithAdjacencyScience) > 0
         {
             y.science += crate::query::district_adjacency(rules, game, d.plot, &d.kind).faith;
@@ -1762,6 +1763,7 @@ pub fn person_trade_yields(
             .filter(|d| {
                 game.districts
                     .get(**d)
+                    .filter(|d| crate::production::district_completed(d))
                     .and_then(|d| rules.districts.get(&d.kind))
                     .is_some_and(|d| d.specialty)
             })
@@ -1817,7 +1819,9 @@ pub fn regional_bonuses(game: &Game, city: CityId) -> (i32, i32) {
     let mut production = 0;
     let mut amenities = 0;
     for (id, d) in game.districts.iter() {
-        if d.pillaged || game.cities.get(d.city).is_none_or(|s| s.owner != c.owner) {
+        if !crate::production::district_operational(d)
+            || game.cities.get(d.city).is_none_or(|s| s.owner != c.owner)
+        {
             continue;
         }
         let range = 6 + district_bonus(game, id, DistrictBonusKind::RegionalRange);
@@ -2027,7 +2031,9 @@ pub fn transfer_person_destination(game: &Game, person: u32, city: CityId) -> Op
         c.districts
             .iter()
             .filter_map(|d| game.districts.get(*d))
-            .find(|d| district_family(&d.kind) == "harbor")
+            .find(|d| {
+                crate::production::district_operational(d) && district_family(&d.kind) == "harbor"
+            })
             .map(|d| d.plot)
             .or_else(|| {
                 game.board
@@ -2258,7 +2264,7 @@ pub fn great_people_wonder_allowed(
                     d.city == city
                         && d.plot == *p
                         && district_family(&d.kind) == "harbor"
-                        && !d.pillaged
+                        && crate::production::district_operational(d)
                 })
             }))
     {
@@ -2488,7 +2494,7 @@ pub fn finalize_people_metadata(rules: &mut Ruleset) {
 }
 pub fn building_active(game: &Game, id: DistrictId, key: &str) -> bool {
     game.districts.get(id).is_some_and(|d| {
-        !d.pillaged
+        crate::production::district_operational(d)
             && d.buildings.contains(key)
             && !game
                 .systems
@@ -2522,7 +2528,11 @@ pub fn city_great_people_points(
         }
     }
     for id in &c.districts {
-        let Some(d) = game.districts.get(*id).filter(|d| !d.pillaged) else {
+        let Some(d) = game
+            .districts
+            .get(*id)
+            .filter(|d| crate::production::district_operational(d))
+        else {
             continue;
         };
         if let Some(def) = rules.districts.get(&d.kind) {

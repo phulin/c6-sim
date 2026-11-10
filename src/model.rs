@@ -172,7 +172,7 @@ pub struct City {
     pub food: i32,
     pub focus: CitizenFocus,
     pub production: Option<Production>,
-    pub production_progress: i32,
+    pub production_bank: crate::production::ProductionBank,
     pub districts: Vec<DistrictId>,
     pub territory: BTreeSet<PlotId>,
     pub worked_plots: BTreeSet<PlotId>,
@@ -212,6 +212,8 @@ pub enum Production {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct District {
+    #[serde(default)]
+    pub construction: crate::production::ConstructionStatus,
     #[serde(default)]
     pub construction_cost: i32,
     pub city: CityId,

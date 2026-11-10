@@ -134,6 +134,7 @@ fn buildings_pillaged_before_district_and_persist_repair() {
         plot: PlotId(0),
         kind: "campus".into(),
         buildings: ["library".into()].into(),
+        construction: Default::default(),
         construction_cost: 5400,
         pillaged: false,
     });
@@ -195,7 +196,7 @@ fn buildings_pillaged_before_district_and_persist_repair() {
         sim.game.active_player = PlayerId(0);
         let city = sim.game.cities.get_mut(c).unwrap();
         city.production = None;
-        city.production_progress = 0;
+        city.production_bank = Default::default();
         sim.game.players.get_mut(PlayerId(0)).unwrap().researching = Some("pottery".into());
         sim.game.players.get_mut(PlayerId(0)).unwrap().civic = Some("code_of_laws".into());
         let production = Production::Repair(target.clone());
@@ -208,7 +209,7 @@ fn buildings_pillaged_before_district_and_persist_repair() {
         )
         .unwrap();
         let cost = tactics::repair_cost(&sim.rules, &sim.game, c, &target).unwrap();
-        sim.game.cities.get_mut(c).unwrap().production_progress = cost;
+        c6_sim::production::add(&sim.rules, &mut sim.game, c, cost).unwrap();
         sim.execute(PlayerId(0), c6_sim::engine::Command::EndTurn)
             .unwrap();
     }

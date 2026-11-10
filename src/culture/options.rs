@@ -244,7 +244,17 @@ fn target_city(o: &Observation, t: &Target) -> Option<CityId> {
     }
 }
 fn district<'a>(o: &'a Observation, t: &Target, kind: &str) -> Option<&'a District> {
-    o.owned_districts.iter().find(|(id,d)|match t{Target::District(wanted)=>id==wanted,_=>target_city(o,t)==Some(d.city)}&& (kind.is_empty()||crate::culture::people::district_family(&d.kind)==kind)).map(|(_,d)|d)
+    o.owned_districts
+        .iter()
+        .find(|(id, d)| {
+            crate::production::district_operational(d)
+                && match t {
+                    Target::District(wanted) => id == wanted,
+                    _ => target_city(o, t) == Some(d.city),
+                }
+                && (kind.is_empty() || crate::culture::people::district_family(&d.kind) == kind)
+        })
+        .map(|(_, d)| d)
 }
 fn target_plot(
     o: &Observation,
@@ -308,7 +318,7 @@ fn activation(
         return false;
     };
     if let Some(kind) = required_district(d)
-        && !district(o, t, kind).is_some_and(|d| !d.pillaged && city(o, d.city).is_some())
+        && !district(o, t, kind).is_some_and(|d| city(o, d.city).is_some())
     {
         return false;
     }

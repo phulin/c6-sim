@@ -142,40 +142,8 @@ impl std::error::Error for Error {}
 impl Decision {
     /// Whether this command resolves a currently mandatory decision.
     pub fn is_required_command(&self, command: &Command) -> bool {
-        self.mandatory.iter().any(|need| match (need, command) {
-            (
-                Obligation::Civilian(required),
-                Command::System(crate::systems::SystemCommand::Tactics(
-                    crate::tactics::Command::ResolveCivilian { unit, .. },
-                )),
-            ) => required == unit,
-            (
-                Obligation::CapturedCity(required),
-                Command::System(crate::systems::SystemCommand::ResolveCapturedCity {
-                    city, ..
-                }),
-            ) => required == city,
-            (
-                Obligation::SpyEscape(required),
-                Command::System(crate::systems::SystemCommand::Espionage(
-                    crate::espionage::Command::Escape { spy, .. },
-                )),
-            ) => required == spy,
-            (Obligation::Congress, Command::System(crate::systems::SystemCommand::Congress(c))) => {
-                crate::congress::is_required(c)
-            }
-            (
-                Obligation::Dedication,
-                Command::System(crate::systems::SystemCommand::Environment(
-                    crate::environment::Command::ChooseDedication { .. },
-                )),
-            ) => true,
-            (Obligation::Research, Command::ChooseResearch { .. })
-            | (Obligation::Civic, Command::ChooseCivic { .. }) => true,
-            (Obligation::Production(required), Command::SetProduction { city, .. }) => {
-                required == city
-            }
-            _ => false,
-        })
+        self.mandatory
+            .iter()
+            .any(|need| crate::action_space::resolves(need, command))
     }
 }

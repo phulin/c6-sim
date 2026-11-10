@@ -29,7 +29,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
             .iter()
             .filter_map(|t| t.district)
             .filter_map(|id| g.districts.get(id))
-            .filter(|d| !d.pillaged && family(r, &d.kind) == kind)
+            .filter(|d| crate::production::district_operational(d) && family(r, &d.kind) == kind)
             .count() as i32
     };
     if has(r, p, Trait::ArrivalHapi)
@@ -77,7 +77,9 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                     .iter()
                     .filter_map(|t| t.district)
                     .filter_map(|id| g.districts.get(id))
-                    .filter(|d| d.kind == "observatory" && !d.pillaged)
+                    .filter(|d| {
+                        d.kind == "observatory" && crate::production::district_operational(d)
+                    })
                     .count() as i32;
         }
         if has(r, p, Trait::TaSeti)
@@ -489,7 +491,11 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
         }
     }
     for did in &c.districts {
-        let Some(d) = g.districts.get(*did).filter(|d| !d.pillaged) else {
+        let Some(d) = g
+            .districts
+            .get(*did)
+            .filter(|d| crate::production::district_operational(d))
+        else {
             continue;
         };
         let fam = family(r, &d.kind);
@@ -587,7 +593,10 @@ pub fn city_percent(r: &Ruleset, g: &Game, id: CityId) -> Yields {
         && c.districts
             .iter()
             .filter_map(|id| g.districts.get(*id))
-            .any(|d| !d.pillaged && d.buildings.iter().any(|k| is_worship(k)))
+            .any(|d| {
+                crate::production::district_operational(d)
+                    && d.buildings.iter().any(|k| is_worship(k))
+            })
     {
         out.science += 10;
         out.culture += 10;
@@ -651,7 +660,7 @@ pub fn purchase_percent(
     if c.districts
         .iter()
         .filter_map(|id| g.districts.get(*id))
-        .any(|d| d.kind == "suguba" && !d.pillaged)
+        .any(|d| d.kind == "suguba" && crate::production::district_operational(d))
     {
         n -= 20;
     }
@@ -725,7 +734,9 @@ pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base:
     if fam == "holy_site"
         && t.district
             .and_then(|id| g.districts.get(id))
-            .is_some_and(|d| !d.pillaged && d.buildings.contains("stave_church"))
+            .is_some_and(|d| {
+                crate::production::district_operational(d) && d.buildings.contains("stave_church")
+            })
     {
         out.faith += 100
             * g.board
@@ -927,7 +938,7 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
         && c.districts
             .iter()
             .filter_map(|id| g.districts.get(*id))
-            .any(|d| d.kind == "government_plaza")
+            .any(|d| d.kind == "government_plaza" && crate::production::district_operational(d))
         && matches!(item, Production::District { .. })
     {
         n += 50;
@@ -946,7 +957,7 @@ pub fn housing(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             .districts
             .iter()
             .filter_map(|id| g.districts.get(*id))
-            .filter(|d| !d.pillaged)
+            .filter(|d| crate::production::district_operational(d))
         {
             if has(r, p, Trait::MonasteriesKing)
                 && family(r, &d.kind) == "holy_site"
@@ -985,7 +996,10 @@ pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             .districts
             .iter()
             .filter_map(|id| g.districts.get(*id))
-            .filter(|d| !d.pillaged && family(r, &d.kind) == "industrial_zone")
+            .filter(|d| {
+                crate::production::district_operational(d)
+                    && family(r, &d.kind) == "industrial_zone"
+            })
             .count() as i32;
     }
     if matches!(c.production.as_ref(),Some(Production::Project(kind)) if matches!(kind.as_str(),"carnival"|"water_carnival"))
@@ -996,7 +1010,7 @@ pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
         && c.districts
             .iter()
             .filter_map(|id| g.districts.get(*id))
-            .any(|d| !d.pillaged && family(r, &d.kind) == "aqueduct")
+            .any(|d| crate::production::district_operational(d) && family(r, &d.kind) == "aqueduct")
     {
         n += 1;
     }
@@ -1005,7 +1019,9 @@ pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             .iter()
             .filter_map(|id| g.districts.get(*id))
             .any(|d| {
-                !d.pillaged && family(r, &d.kind) == "entertainment_complex" && coastal(g, d.plot)
+                crate::production::district_operational(d)
+                    && family(r, &d.kind) == "entertainment_complex"
+                    && coastal(g, d.plot)
             })
     {
         n += 1;
@@ -1047,7 +1063,7 @@ pub fn improvement_tourism(g: &Game, id: PlotId) -> i32 {
         ns.iter()
             .filter_map(|t| t.district)
             .filter_map(|id| g.districts.get(id))
-            .filter(|d| d.kind == kind && !d.pillaged)
+            .filter(|d| d.kind == kind && crate::production::district_operational(d))
             .count() as i32
     };
     let amount = match i.kind.as_str() {

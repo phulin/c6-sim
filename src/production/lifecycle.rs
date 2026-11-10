@@ -25,14 +25,6 @@ pub fn progress(game: &Game, city: CityId) -> i32 {
     })
 }
 
-pub fn locked_cost(game: &Game, city: CityId, item: &Production) -> Option<i32> {
-    game.cities
-        .get(city)?
-        .production_bank
-        .investment(item)?
-        .locked_cost
-}
-
 /// Physical placement is independent of which target is currently selected.
 pub fn placed_district(
     game: &Game,
@@ -45,41 +37,95 @@ pub fn placed_district(
     (district.city == city && district.kind == kind && !district_completed(district)).then_some(id)
 }
 
-/// Validates first, then charges once and creates any physical construction site.
-pub fn select(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionChange {
+    Started { placed: Option<DistrictId> },
+    Resumed,
+}
+
+pub struct SelectionPlan {
+    city: CityId,
+    owner: crate::ids::PlayerId,
+    item: Production,
+    existing: bool,
+    finite: bool,
+    cost: Option<i32>,
+    payment: Option<crate::unit_economy::ResourcePayment>,
+}
+
+pub fn plan_start_or_resume(
     rules: &Ruleset,
-    game: &mut Game,
+    game: &Game,
     city: CityId,
     item: Production,
-) -> Result<(), String> {
-    crate::query::can_produce(rules, game, city, &item)?;
+) -> Result<SelectionPlan, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
+    if c.production.as_ref() == Some(&item) {
+        return Err("production already selected".into());
+    }
+    let payment = crate::query::selection_payment(rules, game, city, &item)?;
     let owner = c.owner;
     let existing = c.production_bank.investment(&item).is_some();
-    if !existing {
-        let cost = crate::query::production_cost_in_city(rules, game, city, &item)
-            .ok_or("production cost unavailable")?;
-        if cost < 0 {
-            return Err("negative production cost".into());
-        }
-        let payment = match &item {
-            Production::Unit(key) => {
-                crate::unit_economy::acquisition_cost(rules, game, Some(city), key)
-            }
-            _ => None,
-        };
-        if !crate::unit_economy::can_pay(game, owner, payment.as_ref()) {
-            return Err("insufficient strategic stock to start production".into());
-        }
-        crate::unit_economy::pay_resource(game, owner, payment.as_ref())?;
+    let finite = !continuous(rules, &item);
+    let cost = if !existing && finite {
+        Some(
+            crate::query::production_cost_in_city(rules, game, city, &item)
+                .filter(|cost| *cost >= 0)
+                .ok_or("production cost unavailable")?,
+        )
+    } else {
+        None
+    };
+    Ok(SelectionPlan {
+        city,
+        owner,
+        item,
+        existing,
+        finite,
+        cost,
+        payment,
+    })
+}
+
+/// Consume the selection prepared against this same authoritative state.
+pub(crate) fn apply_selection(
+    rules: &Ruleset,
+    game: &mut Game,
+    plan: SelectionPlan,
+) -> SelectionChange {
+    let SelectionPlan {
+        city,
+        owner,
+        item,
+        existing,
+        finite,
+        cost,
+        payment,
+    } = plan;
+    if !finite {
+        game.cities
+            .get_mut(city)
+            .expect("validated production city")
+            .production = Some(item);
+        return SelectionChange::Started { placed: None };
+    }
+    let change = if existing {
+        SelectionChange::Resumed
+    } else {
+        let player = game
+            .players
+            .get_mut(owner)
+            .expect("validated production owner");
+        crate::unit_economy::pay_resource(&mut player.resources, payment.as_ref())
+            .expect("validated production payment");
         let upfront_resources = payment
             .into_iter()
             .map(|p| (p.resource, p.amount))
             .collect();
-        if let Production::District { kind, plot } = &item {
+        let placed = if let Production::District { kind, plot } = &item {
             let id = game.districts.insert(District {
                 construction: ConstructionStatus::Placed,
-                construction_cost: cost,
+                construction_cost: cost.expect("finite district quote"),
                 city,
                 kind: kind.clone(),
                 plot: *plot,
@@ -91,6 +137,20 @@ pub fn select(
                 game.players.get(owner).unwrap(),
                 crate::civilization::traits::Trait::NineDragonRiverDelta,
             );
+            if !preserve_feature
+                && game.board.get(*plot).is_some_and(|p| {
+                    matches!(
+                        p.feature,
+                        Some(
+                            crate::model::Feature::Woods
+                                | crate::model::Feature::Rainforest
+                                | crate::model::Feature::Marsh
+                        )
+                    )
+                })
+            {
+                crate::environment::record_feature_cleared(game);
+            }
             let tile = game.board.get_mut(*plot).unwrap();
             tile.district = Some(id);
             tile.improvement = None;
@@ -107,26 +167,41 @@ pub fn select(
             }) {
                 tile.resource = None;
             }
-        }
+            crate::city_economy::assign_citizens(rules, game, city);
+            Some(id)
+        } else {
+            None
+        };
         game.cities
             .get_mut(city)
             .unwrap()
             .production_bank
             .investments
             .push(ProductionInvestment {
-                locked_cost: matches!(item, Production::District { .. }).then_some(cost),
                 item: item.clone(),
                 invested: 0,
                 upfront_resources,
                 started_turn: game.turn,
             });
-    }
+        SelectionChange::Started { placed }
+    };
     let c = game.cities.get_mut(city).unwrap();
-    if !continuous(rules, &item) {
-        c.production_bank.apply_overflow(&item)?;
-    }
+    c.production_bank
+        .apply_overflow(&item)
+        .expect("selected investment exists after start or resume");
     c.production = Some(item);
-    Ok(())
+    change
+}
+
+/// Start or resume an order using the shared construction preflight.
+pub fn select(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    item: Production,
+) -> Result<SelectionChange, String> {
+    let plan = plan_start_or_resume(rules, game, city, item)?;
+    Ok(apply_selection(rules, game, plan))
 }
 
 /// Shared entry point for turn production, chops, engineers and project grants.
@@ -154,12 +229,12 @@ pub fn finish(game: &mut Game, city: CityId, item: &Production, cost: i32) -> Re
 /// A grant/purchase of a unique structure supersedes that same city's commitment.
 /// Units and repeatable projects represent separate copies and remain invested.
 pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
-    if !matches!(item, Production::Unit(_) | Production::Project(_)) {
-        if let Some(c) = game.cities.get_mut(city) {
-            c.production_bank.remove(item);
-            if c.production.as_ref() == Some(item) {
-                c.production = None;
-            }
+    if !matches!(item, Production::Unit(_) | Production::Project(_))
+        && let Some(c) = game.cities.get_mut(city)
+    {
+        c.production_bank.remove(item);
+        if c.production.as_ref() == Some(item) {
+            c.production = None;
         }
     }
     if let Production::Wonder { kind, .. } = item {
@@ -197,6 +272,24 @@ pub fn owner_changed(game: &mut Game, city: CityId) {
     }
 }
 
+/// Remove construction and repair orders whose physical site was destroyed.
+pub fn district_removed(game: &mut Game, id: DistrictId, district: &District) {
+    let Some(c) = game.cities.get_mut(district.city) else {
+        return;
+    };
+    let matches_site = |item: &Production| match item {
+        Production::District { kind, plot } => *kind == district.kind && *plot == district.plot,
+        Production::Repair(target) => target.district() == id,
+        _ => false,
+    };
+    c.production_bank
+        .investments
+        .retain(|entry| !matches_site(&entry.item));
+    if c.production.as_ref().is_some_and(matches_site) {
+        c.production = None;
+    }
+}
+
 /// Sabotage affects only the selected commitment, not banked alternatives.
 pub fn sabotage(game: &mut Game, city: CityId) {
     if let Some(c) = game.cities.get_mut(city)
@@ -222,11 +315,21 @@ pub fn refresh_obsolete(rules: &Ruleset, game: &mut Game, city: CityId) -> Resul
     let Some(next) = rules.units.get(key).and_then(|d| d.upgrades_to.as_ref()) else {
         return Ok(false);
     };
-    let target = Production::Unit(next.clone());
+    let player = game
+        .players
+        .get(c.owner)
+        .ok_or("unknown production owner")?;
+    let next = crate::civilization::replacement_for(
+        rules,
+        player,
+        crate::civilization::ContentKind::Unit,
+        next,
+    );
+    let target = Production::Unit(next.into());
     if c.production_bank.investment(&target).is_some() {
         return Ok(false);
     }
-    if crate::query::can_produce(rules, game, city, &target).is_err() {
+    if crate::query::can_continue_production(rules, game, city, &target).is_err() {
         return Ok(false);
     }
     let previous = c.production.clone().unwrap();
@@ -235,7 +338,8 @@ pub fn refresh_obsolete(rules: &Ruleset, game: &mut Game, city: CityId) -> Resul
         .investment(&previous)
         .ok_or("selected production has no investment")?;
     let owner = c.owner;
-    let mut payment = crate::unit_economy::acquisition_cost(rules, game, Some(city), next);
+    let retained = crate::unit_economy::adapter::acquisition_retained_percent(game, city);
+    let mut payment = crate::unit_economy::acquisition_cost(&rules.units[next], retained);
     if let Some(p) = payment.as_mut() {
         p.amount = (p.amount
             - investment
@@ -245,10 +349,15 @@ pub fn refresh_obsolete(rules: &Ruleset, game: &mut Game, city: CityId) -> Resul
                 .unwrap_or(0))
         .max(0);
     }
-    if !crate::unit_economy::can_pay(game, owner, payment.as_ref()) {
+    let stock = &mut game
+        .players
+        .get_mut(owner)
+        .ok_or("unknown production owner")?
+        .resources;
+    if !crate::unit_economy::can_pay(stock, payment.as_ref()) {
         return Ok(false);
     }
-    crate::unit_economy::pay_resource(game, owner, payment.as_ref())?;
+    crate::unit_economy::pay_resource(stock, payment.as_ref())?;
     let c = game.cities.get_mut(city).unwrap();
     let mut investment = c.production_bank.remove(&previous).unwrap();
     investment.item = target.clone();
@@ -267,10 +376,9 @@ pub fn refresh_obsolete(rules: &Ruleset, game: &mut Game, city: CityId) -> Resul
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     for (city, c) in game.cities.iter() {
         c.production_bank.validate()?;
-        if c.production
-            .as_ref()
-            .is_some_and(|item| c.production_bank.investment(item).is_none())
-        {
+        if c.production.as_ref().is_some_and(|item| {
+            !continuous(rules, item) && c.production_bank.investment(item).is_none()
+        }) {
             return Err("selected production has no canonical investment".into());
         }
         for entry in &c.production_bank.investments {
@@ -289,8 +397,10 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     .get(target.district())
                     .is_some_and(|d| d.city == city),
                 Production::District { kind, plot } => placed_district(game, city, kind, *plot)
-                    .and_then(|id| game.districts.get(id))
-                    .is_some_and(|d| entry.locked_cost == Some(d.construction_cost)),
+                    .is_some_and(|id| {
+                        c.districts.contains(&id)
+                            && game.districts.get(id).unwrap().construction_cost >= 0
+                    }),
             };
             if !known
                 || entry
@@ -302,7 +412,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     "production investment references unknown content or construction".into(),
                 );
             }
-            if continuous(rules, &entry.item) && entry.invested != 0 {
+            if continuous(rules, &entry.item) {
                 return Err("continuous process cannot bank completion progress".into());
             }
         }

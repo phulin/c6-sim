@@ -17,7 +17,7 @@ pub fn has_building(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> b
         .into_iter()
         .flat_map(|c| c.districts.iter())
         .filter_map(|id| game.districts.get(*id).map(|d| (*id, d)))
-        .filter(|(_, d)| !d.pillaged)
+        .filter(|(_, d)| crate::production::district_operational(d))
         .any(|(id, d)| {
             d.buildings.iter().any(|k| {
                 !game
@@ -49,7 +49,10 @@ pub fn city_condition(
         c.districts
             .iter()
             .filter_map(|d| game.districts.get(*d))
-            .filter(|d| !d.pillaged && rules.districts.get(&d.kind).is_some_and(|d| d.specialty))
+            .filter(|d| {
+                crate::production::district_operational(d)
+                    && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
+            })
             .count() as u32
     };
     let district = |k: &str| {
@@ -57,7 +60,7 @@ pub fn city_condition(
             .iter()
             .filter_map(|d| game.districts.get(*d))
             .any(|d| {
-                !d.pillaged
+                crate::production::district_operational(d)
                     && crate::civilization::is_kind(
                         rules,
                         crate::civilization::ContentKind::District,
@@ -137,7 +140,8 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                     .iter()
                     .filter_map(|d| game.districts.get(*d))
                     .filter(|d| {
-                        !d.pillaged && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
+                        crate::production::district_operational(d)
+                            && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
                     })
                     .count() as i32
             }
@@ -152,7 +156,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                     .iter()
                     .filter_map(|d| game.districts.get(*d))
                     .filter(|d| {
-                        !d.pillaged
+                        crate::production::district_operational(d)
                             && matches!(d.kind.as_str(), "government_plaza" | "diplomatic_quarter")
                     })
                     .map(|d| d.buildings.len() as i32)
@@ -197,7 +201,9 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                     .districts
                     .iter()
                     .filter_map(|d| game.districts.get(*d))
-                    .filter(|d| !d.pillaged && d.kind == "neighborhood")
+                    .filter(|d| {
+                        crate::production::district_operational(d) && d.kind == "neighborhood"
+                    })
                 {
                     let appeal = crate::geography::appeal_value(game, d.plot);
                     out.gold += 100;
@@ -607,7 +613,7 @@ pub fn building_yield_percent(
                 .iter()
                 .filter_map(|id| game.districts.get(*id))
                 .filter(|d| {
-                    !d.pillaged
+                    crate::production::district_operational(d)
                         && crate::civilization::is_kind(
                             rules,
                             crate::civilization::ContentKind::District,
@@ -907,7 +913,7 @@ pub fn spaceport_resource_and_power(game: &Game, city: CityId) -> u32 {
         && c.districts
             .iter()
             .filter_map(|d| game.districts.get(*d))
-            .any(|d| !d.pillaged && d.kind == "spaceport")
+            .any(|d| crate::production::district_operational(d) && d.kind == "spaceport")
     {
         3
     } else {

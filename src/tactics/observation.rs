@@ -68,7 +68,10 @@ fn district_targets(
     let Some(view) = state.visible_districts.get(&id) else {
         return Vec::new();
     };
-    if view.pillaged || matches!(view.kind.as_str(), "city_center" | "encampment" | "oppidum") {
+    if view.construction != crate::production::ConstructionStatus::Complete
+        || view.pillaged
+        || matches!(view.kind.as_str(), "city_center" | "encampment" | "oppidum")
+    {
         return Vec::new();
     }
     if let Some((_, d)) = o.owned_districts.iter().find(|(i, _)| *i == id) {

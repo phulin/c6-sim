@@ -671,12 +671,7 @@ pub fn support_percent(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
     unique * flanking_multiplier(r, g, id)
 }
 pub fn unique_terrain_cost(g: &Game, id: UnitId, to: PlotId) -> Option<i32> {
-    let u = g.units.get(id)?;
-    let t = g.board.get(to)?;
-    (matches!(u.kind.as_str(), "oromo_cavalry" | "khevsur") && t.hills
-        || u.kind == "ngao_mbeba"
-            && matches!(t.feature, Some(Feature::Woods | Feature::Rainforest)))
-    .then_some(1)
+    crate::query::movement::unique_terrain_discount(g.units.get(id)?, g.board.get(to)?).then_some(1)
 }
 pub fn trader_protected(r: &Ruleset, g: &Game, id: UnitId) -> bool {
     let Some(u) = g.units.get(id) else {

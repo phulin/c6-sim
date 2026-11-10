@@ -46,7 +46,7 @@ pub(super) fn validate(
                         && c.territory.contains(&u.plot)
                         && c.production.as_ref().is_some_and(|p| {
                             crate::query::production_cost_in_city(rules, game, *city, p)
-                                .is_some_and(|cost| cost > c.production_progress)
+                                .is_some_and(|cost| cost > crate::production::progress(game, *city))
                         })
                         && c.production.as_ref().is_some_and(|p| match p {
                             Production::District { kind, plot } => {
@@ -128,7 +128,8 @@ pub(super) fn apply(
             let production = game.cities.get(*city).unwrap().production.clone().unwrap();
             let cost =
                 crate::query::production_cost_in_city(_rules, game, *city, &production).unwrap();
-            game.cities.get_mut(*city).unwrap().production_progress += cost / 5;
+            crate::production::add(_rules, game, *city, cost / 5)
+                .expect("validated engineer commitment");
         }
         EngineerWork::Road => {
             game.board.get_mut(plot).unwrap().road =
@@ -184,5 +185,8 @@ pub(super) fn apply(
     game.units.get_mut(id).unwrap().movement = 0;
     if game.units.get(id).unwrap().charges == 0 {
         remove_unit(game, id);
+    }
+    if let EngineerWork::Contribute { city } = work {
+        crate::engine::complete_city_production(_rules, game, city, &mut Vec::new());
     }
 }

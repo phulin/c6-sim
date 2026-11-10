@@ -27,6 +27,9 @@ pub fn validate_repair(
         .get(target.district())
         .filter(|d| d.city == city)
         .ok_or("repair target belongs to another city")?;
+    if !crate::production::district_completed(d) {
+        return Err("unfinished district cannot be repaired".into());
+    }
     if !c.districts.contains(&target.district()) {
         return Err("district not owned by repair city".into());
     }

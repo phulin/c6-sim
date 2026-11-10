@@ -54,7 +54,7 @@ pub fn unit_production_breakdown(
             .districts
             .iter()
             .filter_map(|id| game.districts.get(*id))
-            .filter(|d| !d.pillaged)
+            .filter(|d| crate::production::district_operational(d))
         {
             // The old Cothon hook was presence-based; do not stack duplicate
             // districts in a synthetic city. Other domain sources use identity.

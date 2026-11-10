@@ -117,7 +117,9 @@ pub fn action_options(_rules: &Ruleset, o: &crate::visibility::Observation) -> V
                 add(
                     o.owned_districts
                         .iter()
-                        .filter(|(_, d)| d.city == city && !d.pillaged)
+                        .filter(|(_, d)| {
+                            d.city == city && crate::production::district_operational(d)
+                        })
                         .map(|(district, _)| Command::Start {
                             spy,
                             mission: Mission::Counterspy,

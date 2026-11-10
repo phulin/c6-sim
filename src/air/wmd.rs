@@ -267,6 +267,7 @@ pub(super) fn launch(
         }
         if let Some(id) = tile.district
             && let Some(d) = game.districts.get_mut(id)
+            && crate::production::district_completed(d)
             && d.kind != "city_center"
         {
             d.pillaged = true;

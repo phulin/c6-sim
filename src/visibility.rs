@@ -76,7 +76,11 @@ pub struct Observation {
     #[serde(default)]
     pub unit_movement: BTreeMap<UnitId, crate::query::MovementCapabilities>,
     #[serde(default)]
+    pub movement_cost_profiles: BTreeMap<UnitId, crate::query::movement::MovementCostProfile>,
+    #[serde(default)]
     pub owned_unit_stats: BTreeMap<UnitId, crate::query::UnitStats>,
+    #[serde(default)]
+    pub upgrade_facts: BTreeMap<UnitId, crate::unit_economy::UpgradeFacts>,
     #[serde(default)]
     pub pending_obligations: Vec<crate::engine::Obligation>,
     #[serde(default)]
@@ -379,7 +383,9 @@ pub fn observe(game: &Game, player_id: PlayerId) -> Result<Observation, String> 
             .copied()
             .collect(),
         unit_movement: BTreeMap::new(),
+        movement_cost_profiles: BTreeMap::new(),
         owned_unit_stats: BTreeMap::new(),
+        upgrade_facts: BTreeMap::new(),
         pending_obligations: Vec::new(),
         congress_ballots: Vec::new(),
         action_choices: None,
@@ -454,17 +460,35 @@ pub fn observe_with_rules(
         .filter(|(_, u)| u.owner == actor)
         .filter_map(|(id, _)| crate::query::movement_capabilities(rules, game, id).map(|c| (id, c)))
         .collect();
+    view.movement_cost_profiles = game
+        .units
+        .iter()
+        .filter(|(_, unit)| unit.owner == actor)
+        .filter_map(|(id, _)| {
+            crate::query::movement::cost_profile(rules, game, id).map(|profile| (id, profile))
+        })
+        .collect();
     view.owned_unit_stats = game
         .units
         .iter()
         .filter(|(_, u)| u.owner == actor)
         .filter_map(|(id, _)| crate::query::unit_stats(rules, game, id).map(|c| (id, c)))
         .collect();
+    view.upgrade_facts = game
+        .units
+        .iter()
+        .filter(|(_, unit)| unit.owner == actor)
+        .map(|(id, _)| (id, crate::unit_economy::adapter::upgrade_facts(game, id)))
+        .collect();
     view.action_choices = Some(crate::engine::observed_primitive_choices(
         rules, game, &view,
     ));
     view.domains = DomainViews {
-        ordinary_content: Some(crate::ordinary_content::policy_loadout(rules, game, actor)?),
+        ordinary_content: if view.player.kind == PlayerKind::Major {
+            Some(crate::ordinary_content::policy_loadout(rules, game, actor)?)
+        } else {
+            None
+        },
         civilization: Some(crate::civilization::complete::observe(game, actor)),
         congress: Some(crate::congress::observe(rules, game, actor)),
         trade: Some(crate::trade::observe(rules, game, actor)),

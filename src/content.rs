@@ -1312,6 +1312,7 @@ pub fn stock_ruleset() -> Ruleset {
         rules.units.insert(
             id.into(),
             UnitDef {
+                resource_cost: None,
                 can_create_national_park: false,
                 acquisition: if religious {
                     UnitAcquisition::PurchaseOnly
@@ -1371,6 +1372,7 @@ pub fn stock_ruleset() -> Ruleset {
     crate::civilization::catalog::register(&mut rules);
     crate::culture::finalize_people_metadata(&mut rules);
     rules.unit_production_rules = crate::production_rules::catalog::compile(&rules);
+    crate::unit_economy::install(&mut rules).expect("stock unit acquisition registry is valid");
     rules
 }
 
@@ -3004,6 +3006,7 @@ fn add_governments_policies(r: &mut Ruleset) {
         r.policies.insert(
             id.into(),
             PolicyDef {
+                unit_upgrade_discount: Default::default(),
                 name: name.into(),
                 slot,
                 requirements: requirements("", civic, ""),

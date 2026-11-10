@@ -50,7 +50,7 @@ fn refresh(game: &mut Game, id: UnitId, city: CityId) {
     let intel = game
         .districts
         .iter()
-        .filter(|(_, d)| d.city == city && !d.pillaged)
+        .filter(|(_, d)| d.city == city && crate::production::district_operational(d))
         .map(|(district, d)| DistrictIntel {
             district,
             kind: d.kind.clone(),
@@ -164,7 +164,7 @@ fn effect(
     let valid = district.is_none_or(|d| {
         game.districts.get(d).is_some_and(|d| {
             d.city == city
-                && !d.pillaged
+                && crate::production::district_operational(d)
                 && mission_def(m).district.is_none_or(|kind| kind == d.kind)
         })
     });
@@ -258,7 +258,7 @@ fn effect(
         Mission::DisruptRocketry | Mission::SabotageProduction | Mission::BreachDam => {
             game.districts.get_mut(district.unwrap()).unwrap().pillaged = true;
             if m == Mission::DisruptRocketry || m == Mission::SabotageProduction {
-                game.cities.get_mut(city).unwrap().production_progress = 0;
+                crate::production::sabotage(game, city);
             }
             if m == Mission::BreachDam {
                 let c = game.cities.get_mut(city).unwrap();

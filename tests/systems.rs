@@ -344,6 +344,9 @@ fn congress_waits_for_explicit_votes_and_uses_favor_cost() {
     game.turn = 30;
     game.players.get_mut(a).unwrap().era = Era::Medieval;
     systems::on_round(&rules, &mut game);
+    assert!(game.systems.congress.session.is_none());
+    game.world.era = Era::Medieval;
+    systems::on_round(&rules, &mut game);
     assert!(game.systems.congress.session.is_some());
     assert!(
         game.systems

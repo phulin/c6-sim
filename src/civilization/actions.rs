@@ -52,6 +52,13 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
             if !c.territory.contains(&u.plot) {
                 return Err("Builder must be in target city territory".into());
             }
+            let item = c
+                .production
+                .as_ref()
+                .ok_or("city has no construction to rush")?;
+            crate::query::can_continue_production(r, g, *city, item)?;
+            crate::query::production_cost_in_city(r, g, *city, item)
+                .ok_or("construction cost unavailable")?;
             match (cmd, &c.production) {
                 (Command::RushDistrict { .. }, Some(Production::District { .. }))
                     if has(r, p, Trait::FiveSuns) => {}
@@ -205,17 +212,15 @@ pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<St
     match cmd {
         Command::RushDistrict { unit, city } | Command::RushWonder { unit, city } => {
             let item = g.cities.get(city).unwrap().production.clone().unwrap();
-            let cost = match &item {
-                Production::District { kind, .. } => r.districts.get(kind).unwrap().cost,
-                Production::Wonder { kind, .. } => r.wonders.get(kind).unwrap().cost,
-                _ => 0,
-            };
+            let cost = crate::query::production_cost_in_city(r, g, city, &item)
+                .expect("validated rush production cost");
             let percent = if matches!(item, Production::District { .. }) {
                 20
             } else {
                 15
             };
-            g.cities.get_mut(city).unwrap().production_progress += cost * percent / 100;
+            crate::production::add(r, g, city, cost.saturating_mul(percent) / 100)
+                .expect("validated rush commitment");
             charge(g, unit);
             crate::engine::complete_city_production(r, g, city, &mut events);
         }

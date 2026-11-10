@@ -350,9 +350,9 @@ pub fn validate(
             }
             if *mission == Mission::Counterspy {
                 if !district.is_some_and(|id| {
-                    game.districts
-                        .get(id)
-                        .is_some_and(|d| d.city == city && !d.pillaged)
+                    game.districts.get(id).is_some_and(|d| {
+                        d.city == city && crate::production::district_operational(d)
+                    })
                 }) {
                     return Err("own functioning district required".into());
                 }

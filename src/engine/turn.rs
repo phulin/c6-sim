@@ -15,6 +15,11 @@ pub(super) fn end_turn(
         if !game.cities.contains(id) {
             continue;
         }
+        if crate::production::refresh_obsolete(rules, game, id)
+            .expect("valid production investment")
+        {
+            events.push(format!("City {} updated its unit production", id.0));
+        }
         let yields = query::city_yields(rules, game, id);
         total += yields;
         let production_yield = query::production_yield(rules, game, id, yields.production);
@@ -36,45 +41,23 @@ pub(super) fn end_turn(
         }
         let c = game.cities.get_mut(id).unwrap();
         c.hp = (c.hp + 10).min(200);
-        let continuous=c.production.as_ref().is_some_and(|p| matches!(p,Production::Project(key) if rules.projects.get(key).is_some_and(|d|d.process.is_some())));
-        if c.production.is_some() && !continuous {
-            c.production_progress += production_yield.max(0);
+        if c.production
+            .as_ref()
+            .is_some_and(|item| !crate::production::continuous(rules, item))
+        {
+            crate::production::add(rules, game, id, production_yield.max(0))
+                .expect("valid production bank");
         }
-        let complete = game.cities.get(id).and_then(|c| {
-            c.production.as_ref().and_then(|p| {
-                query::production_cost_in_city(rules, game, id, p)
-                    .filter(|cost| c.production_progress >= *cost)
-                    .map(|cost| (p.clone(), cost))
-            })
-        });
-        if let Some((item, cost)) = complete {
-            if let Production::Unit(k) = &item
-                && query::deployment_plot(rules, game, id, k).is_none()
-            {
-                events.push(format!(
-                    "City {} production blocked by occupied deployment plots",
-                    id.0
-                ));
-                continue;
-            }
-            // Recheck placement/uniqueness after other cities completed production.
-            if query::can_produce(rules, game, id, &item).is_ok() {
-                let c = game.cities.get_mut(id).unwrap();
-                c.production_progress -= cost;
-                c.production = None;
-                super::actions::complete_production(
-                    rules,
-                    game,
-                    id,
-                    item,
-                    ProductionSource::Production,
-                    events,
-                );
-            } else {
-                let c = game.cities.get_mut(id).unwrap();
-                c.production = None;
+        match super::resolve_city_production(rules, game, id, events) {
+            ProductionResolution::DeploymentBlocked => events.push(format!(
+                "City {} production blocked by occupied deployment plots",
+                id.0
+            )),
+            ProductionResolution::Unavailable => {
+                game.cities.get_mut(id).unwrap().production = None;
                 events.push(format!("City {} production became unavailable", id.0));
             }
+            ProductionResolution::NotReady | ProductionResolution::Completed => {}
         }
     }
     let mut maintenance = 0;

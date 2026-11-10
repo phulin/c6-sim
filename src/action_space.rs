@@ -154,25 +154,33 @@ fn pick<T: Clone>(rng: &mut Rng, xs: &[T]) -> Option<T> {
 impl ActionSpace {
     /// Family-first sampling consumes only the policy's explicitly supplied stream.
     pub fn sample(&self, rng: &mut Rng) -> Option<Command> {
-        let priority = self
-            .obligations
+        Self::sample_families(
+            rng,
+            self.families.iter(),
+            &self.obligations,
+            ActionFamily::sample,
+        )
+    }
+
+    pub(crate) fn sample_families<'a>(
+        rng: &mut Rng,
+        families: impl Iterator<Item = &'a Family> + Clone,
+        obligations: &[Obligation],
+        sample: impl Fn(&ActionFamily, &mut Rng) -> Option<Command>,
+    ) -> Option<Command> {
+        let priority = obligations
             .iter()
-            .chain(self.families.iter().flat_map(|f| &f.resolves))
+            .chain(families.clone().flat_map(|f| &f.resolves))
             .map(obligation_priority)
             .min();
-        let choices: Vec<_> = self
-            .families
-            .iter()
+        let choices: Vec<_> = families
             .filter(|f| {
                 priority.is_none_or(|p| f.resolves.iter().any(|o| obligation_priority(o) == p))
             })
             .collect();
         let start = rng.below(u32::try_from(choices.len()).ok()?)? as usize;
         for offset in 0..choices.len() {
-            if let Some(c) = choices[(start + offset) % choices.len()]
-                .choices
-                .sample(rng)
-            {
+            if let Some(c) = sample(&choices[(start + offset) % choices.len()].choices, rng) {
                 return Some(c);
             }
         }
@@ -336,6 +344,18 @@ pub fn resolves(need: &Obligation, command: &Command) -> bool {
     }
 }
 impl ActionFamily {
+    pub(crate) fn sample_with_base_filter(
+        &self,
+        rng: &mut Rng,
+        allowed: impl Fn(&Command) -> bool,
+    ) -> Option<Command> {
+        let Self::Base(commands) = self else {
+            return self.sample(rng);
+        };
+        let eligible: Vec<_> = commands.iter().filter(|c| allowed(c)).collect();
+        pick(rng, &eligible).cloned()
+    }
+
     fn append_finite(&mut self, other: Self) {
         macro_rules! append {
             ($($variant:ident),+ $(,)?) => {
@@ -634,5 +654,54 @@ fn culture_equivalent(a: &crate::culture::Command, b: &crate::culture::Command) 
                     == f.iter().collect::<std::collections::BTreeSet<_>>()
         }
         _ => a == b,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borrowed_filter_preserves_draws_when_it_empties_a_family() {
+        let research = Command::ChooseResearch {
+            technology: "pottery".into(),
+        };
+        let mut space = ActionSpace::default();
+        space.push(
+            ActionFamily::Base(vec![research.clone()]),
+            Availability::Known,
+            vec![],
+        );
+        space.push(
+            ActionFamily::Base(vec![
+                Command::EndTurn,
+                research,
+                Command::FortifyUnit { unit: UnitId(1) },
+            ]),
+            Availability::Known,
+            vec![],
+        );
+
+        let allowed = |c: &Command| !matches!(c, Command::ChooseResearch { .. });
+        let mut materialized = space.clone();
+        for family in &mut materialized.families {
+            if let ActionFamily::Base(commands) = &mut family.choices {
+                commands.retain(allowed);
+            }
+        }
+        let mut borrowed_rng = Rng::new(19);
+        let mut materialized_rng = borrowed_rng.clone();
+        for _ in 0..16 {
+            assert_eq!(
+                ActionSpace::sample_families(
+                    &mut borrowed_rng,
+                    space.families.iter(),
+                    &space.obligations,
+                    |family, rng| family.sample_with_base_filter(rng, allowed),
+                ),
+                materialized.sample(&mut materialized_rng),
+            );
+            assert_eq!(borrowed_rng, materialized_rng);
+        }
     }
 }

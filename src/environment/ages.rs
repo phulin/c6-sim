@@ -73,7 +73,7 @@ pub fn dedication_trade_yields(
         .iter()
         .filter(|(_, d)| {
             d.city == destination
-                && !d.pillaged
+                && crate::production::district_operational(d)
                 && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
         })
         .count() as i32;
@@ -697,11 +697,11 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                             },
                         ));
                     }
-                    if let Some(resource) = &d.requirements.resource {
+                    if let Some(cost) = &d.resource_cost {
                         moments.push((
                             *actor,
                             HistoricMoment::FirstUnit {
-                                class: format!("strategic:{resource}"),
+                                class: format!("strategic:{}", cost.resource),
                             },
                         ));
                     }

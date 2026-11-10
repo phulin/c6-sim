@@ -6,7 +6,7 @@ use c6_sim::{
     engine::{Command, Simulator},
     model::Unit,
     setup::{GameConfig, new_game_with_roster},
-    visibility::{observe, refresh_visibility},
+    visibility::{observe, observe_with_rules, refresh_visibility},
 };
 use std::{hint::black_box, sync::Arc, time::Instant};
 
@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .collect();
     println!(
-        "width,height,added_units,total_units,legal_commands,decision_us,observe_us,power_preview_us,refresh_us,snapshot_us,clean_reload_us"
+        "width,height,added_units,total_units,legal_commands,decision_us,observe_us,decision_frame_us,decision_and_rules_observe_us,power_preview_us,refresh_us,snapshot_us,clean_reload_us"
     );
     for (width, height) in [(24, 16), (36, 24)] {
         for added in [0, 128] {
@@ -106,6 +106,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let observation = micros(iterations, || {
                 black_box(observe(&sim.game, actor).unwrap());
             });
+            let frame = micros(iterations, || {
+                black_box(sim.decision_frame().unwrap());
+            });
+            let decision_and_observation = micros(iterations, || {
+                let decision = sim.decision();
+                let observation = observe_with_rules(&rules, &sim.game, decision.player).unwrap();
+                black_box((decision, observation));
+            });
             let power = micros(iterations, || {
                 black_box(c6_sim::environment::preview_power(&sim.game, actor));
             });
@@ -117,7 +125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let refresh = micros(iterations, || refresh_visibility(&rules, &mut sim.game));
             assert_eq!(rng, sim.game.rng, "queries/visibility consumed RNG");
             println!(
-                "{width},{height},{added},{},{legal},{decision:.3},{observation:.3},{power:.3},{refresh:.3},{snapshot:.3},{reload:.3}",
+                "{width},{height},{added},{},{legal},{decision:.3},{observation:.3},{frame:.3},{decision_and_observation:.3},{power:.3},{refresh:.3},{snapshot:.3},{reload:.3}",
                 sim.game.units.len()
             );
         }

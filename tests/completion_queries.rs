@@ -1010,3 +1010,54 @@ fn observed_purchases_prune_known_cost_and_deployment_blockers() {
         |c| matches!(c,c6_sim::Command::Purchase{item:Production::Unit(kind),..}if kind=="warrior")
     ));
 }
+
+#[test]
+fn navigation_prunes_known_rough_terrain_at_low_movement() {
+    use c6_sim::{Command, action_space, query::movement::Affordability, visibility};
+
+    let (rules, mut game, actor, city) = construction_fixture();
+    let from = game.cities.get(city).unwrap().plot;
+    let destinations = game.board.neighbors(from);
+    let rough = destinations[0];
+    let flat = destinations[1];
+    let rough_plot = game.board.get_mut(rough).unwrap();
+    rough_plot.hills = true;
+    rough_plot.feature = Some(Feature::Woods);
+    assert!(game.board.set_river(from, rough, true));
+    let unit = game.units.insert(Unit {
+        owner: actor,
+        kind: "warrior".into(),
+        plot: from,
+        hp: 100,
+        movement: 1,
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(unit);
+    reveal_construction_fixture(&mut game, actor);
+
+    let move_to_rough = Command::MoveUnit { unit, to: rough };
+    let move_to_flat = Command::MoveUnit { unit, to: flat };
+    assert_eq!(query::movement_cost(&rules, &game, unit, rough).unwrap(), 5);
+    let observation = visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    assert_eq!(
+        query::movement::observed_affordability(&rules, &observation, unit, rough),
+        Affordability::Unaffordable
+    );
+    let choices = action_space::from_observation(&rules, &observation);
+    assert!(!choices.contains(&move_to_rough));
+    assert!(choices.contains(&move_to_flat));
+
+    let full = query::unit_stats(&rules, &game, unit).unwrap().movement;
+    game.units.get_mut(unit).unwrap().movement = full;
+    let observation = visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    assert!(action_space::from_observation(&rules, &observation).contains(&move_to_rough));
+
+    game.units.get_mut(unit).unwrap().movement = 1;
+    game.players.get_mut(actor).unwrap().visible.remove(&rough);
+    let observation = visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    assert_eq!(
+        query::movement::observed_affordability(&rules, &observation, unit, rough),
+        Affordability::Unresolved
+    );
+    assert!(action_space::from_observation(&rules, &observation).contains(&move_to_rough));
+}

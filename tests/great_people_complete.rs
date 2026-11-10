@@ -175,6 +175,17 @@ fn every_noncreator_can_activate_its_real_effect_family() {
             g.cities.get_mut(c).unwrap().production =
                 Some(Production::Project("launch_earth_satellite".into()));
         }
+        let city = g.cities.get_mut(c).unwrap();
+        if let Some(item) = city.production.clone() {
+            city.production_bank
+                .investments
+                .push(c6_sim::production::ProductionInvestment {
+                    item,
+                    invested: 0,
+                    upfront_resources: Default::default(),
+                    started_turn: g.turn,
+                });
+        }
         if effects.iter().any(|e| matches!(e, PersonEffect::AnnexTile)) {
             plot = PlotId(66);
             target = Target::Plot(plot);
@@ -303,12 +314,22 @@ fn physical_travel_and_activation_reject_remote_city_and_replenish_on_turn() {
 fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
     let (r, mut g, c) = fixture();
     let id = person(&mut g, "imhotep", PlotId(65));
-    g.cities.get_mut(c).unwrap().production = Some(Production::Wonder {
+    let item = Production::Wonder {
         kind: "pyramids".into(),
         plot: PlotId(66),
-    });
+    };
+    let city = g.cities.get_mut(c).unwrap();
+    city.production = Some(item.clone());
+    city.production_bank
+        .investments
+        .push(c6_sim::production::ProductionInvestment {
+            item,
+            invested: 0,
+            upfront_resources: Default::default(),
+            started_turn: g.turn,
+        });
     activate(&r, &mut g, id, Target::City(c));
-    assert_eq!(g.cities.get(c).unwrap().production_progress, 35000);
+    assert_eq!(c6_sim::production::progress(&g, c), 35000);
     assert_eq!(g.systems.culture.people[id as usize].charges, 1);
     assert!(
         culture::validate(
@@ -324,7 +345,7 @@ fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
     );
     culture::turn_upkeep(&r, &mut g, PlayerId(0));
     activate(&r, &mut g, id, Target::City(c));
-    assert_eq!(g.cities.get(c).unwrap().production_progress, 70000);
+    assert_eq!(c6_sim::production::progress(&g, c), 70000);
     let id = person(&mut g, "hypatia", PlotId(65));
     activate(&r, &mut g, id, Target::City(c));
     assert!(
@@ -552,8 +573,17 @@ fn optional_corporation_consumes_unused_merchant_and_products_require_external_p
         .unwrap()
         .buildings
         .insert("stock_exchange".into());
-    g.cities.get_mut(c).unwrap().production = Some(Production::Project("create_product".into()));
-    g.cities.get_mut(c).unwrap().production_progress = 50000;
+    let item = Production::Project("create_product".into());
+    let city = g.cities.get_mut(c).unwrap();
+    city.production = Some(item.clone());
+    city.production_bank
+        .investments
+        .push(c6_sim::production::ProductionInvestment {
+            item,
+            invested: 50000,
+            upfront_resources: Default::default(),
+            started_turn: g.turn,
+        });
     let mut trace = vec![];
     assert!(c6_sim::engine::complete_city_production(
         &r, &mut g, c, &mut trace

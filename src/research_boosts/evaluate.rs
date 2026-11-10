@@ -23,7 +23,7 @@ pub(super) fn base<'a>(rules: &'a Ruleset, mut key: &'a str) -> &'a str {
 }
 fn has_building(rules: &Ruleset, game: &Game, id: DistrictId, key: &str) -> bool {
     game.districts.get(id).is_some_and(|d| {
-        !d.pillaged
+        crate::production::district_operational(d)
             && d.buildings.iter().any(|b| {
                 base(rules, b) == key
                     && !game
@@ -48,7 +48,10 @@ fn count(rules: &Ruleset, game: &Game, actor: PlayerId, metric: &Metric) -> u32 
     let districts: Vec<_> = game
         .districts
         .iter()
-        .filter(|(_, d)| !d.pillaged && game.cities.get(d.city).is_some_and(|c| c.owner == actor))
+        .filter(|(_, d)| {
+            crate::production::district_operational(d)
+                && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
+        })
         .collect();
     let units: Vec<_> = game
         .units
@@ -326,7 +329,7 @@ pub(super) fn matches(
             .foreign_airfields_built
             .contains(&actor),
         Condition::BreathtakingNeighborhood => game.districts.iter().any(|(_, d)| {
-            !d.pillaged
+            crate::production::district_operational(d)
                 && base(rules, &d.kind) == "neighborhood"
                 && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
                 && crate::geography::appeal_value(game, d.plot) >= 4

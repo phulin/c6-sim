@@ -156,18 +156,27 @@ fn aztec_district_rush_spends_one_builder_charge_and_twenty_percent_of_original_
     let (r, mut g, a, c) = fixture("aztec", "montezuma");
     let plot = g.cities.get(c).unwrap().plot;
     let unit = civ::spawn(&r, &mut g, a, "builder", plot).unwrap();
-    let target = g.board.neighbors(plot)[0];
-    g.cities.get_mut(c).unwrap().production = Some(Production::District {
+    g.players
+        .get_mut(a)
+        .unwrap()
+        .technologies
+        .insert("writing".into());
+    let target = g
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|p| c6_sim::query::can_place_district(&r, &g, c, *p, "campus").is_ok())
+        .unwrap();
+    let item = Production::District {
         kind: "campus".into(),
         plot: target,
-    });
+    };
+    let cost = c6_sim::query::production_cost_in_city(&r, &g, c, &item).unwrap();
+    c6_sim::production::select(&r, &mut g, c, item).unwrap();
     let cmd = civ::Command::RushDistrict { unit, city: c };
     civ::validate(&r, &g, a, &cmd).unwrap();
     civ::apply(&r, &mut g, a, cmd);
-    assert_eq!(
-        g.cities.get(c).unwrap().production_progress,
-        r.districts["campus"].cost / 5
-    );
+    assert_eq!(c6_sim::production::progress(&g, c), cost / 5);
     assert_eq!(
         g.units.get(unit).unwrap().charges,
         r.units["builder"].charges - 1
@@ -347,10 +356,27 @@ fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
         .unwrap()
         .civics
         .insert("conservation".into());
-    g.cities.get_mut(c).unwrap().production = Some(Production::District {
-        kind: "campus".into(),
-        plot,
-    });
+    g.players
+        .get_mut(a)
+        .unwrap()
+        .technologies
+        .insert("writing".into());
+    let site = g
+        .board
+        .neighbors(center)
+        .into_iter()
+        .find(|p| *p != plot && c6_sim::query::can_place_district(&r, &g, c, *p, "campus").is_ok())
+        .unwrap();
+    c6_sim::production::select(
+        &r,
+        &mut g,
+        c,
+        Production::District {
+            kind: "campus".into(),
+            plot: site,
+        },
+    )
+    .unwrap();
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let mut observed = c6_sim::visibility::observe(&g, a).unwrap();
     observed.domains.civilization = Some(civ::observe(&g, a));

@@ -49,7 +49,14 @@ fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
         .unwrap();
     sim.execute(actor, command).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
-    sim.game.cities.get_mut(city).unwrap().production = Some(Production::Unit("warrior".into()));
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
     (rules, sim.game, city)
 }
 
@@ -177,7 +184,7 @@ fn end_turn_accrues_using_the_compiled_rate_instead_of_catalog_lookup() {
     assert!(base > 0);
     let expected = base * 175 / 100;
     assert!(expected > base);
-    let before = game.cities.get(city).unwrap().production_progress;
+    let before = c6_sim::production::progress(&game, city);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     for command in [
         Command::ChooseResearch {
@@ -191,7 +198,7 @@ fn end_turn_accrues_using_the_compiled_rate_instead_of_catalog_lookup() {
     }
     sim.execute(actor, Command::EndTurn).unwrap();
     assert_eq!(
-        sim.game.cities.get(city).unwrap().production_progress - before,
+        c6_sim::production::progress(&sim.game, city) - before,
         expected
     );
 }

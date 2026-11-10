@@ -7,7 +7,7 @@ pub(crate) use knowledge::observed_primitive_choices;
 mod events;
 pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event};
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
-pub const SNAPSHOT_VERSION: u32 = 3;
+pub const SNAPSHOT_VERSION: u32 = 4;
 mod commands;
 mod turn;
 use crate::{
@@ -71,24 +71,30 @@ impl Simulator {
         }
         Self::new(rules, snapshot.game)
     }
-    pub fn validate(&self, actor: PlayerId, command: &Command) -> Result<(), Error> {
+    fn validate_actor(&self, actor: PlayerId) -> Result<(), Error> {
         if self.game.phase == Phase::Finished || self.game.world.winner.is_some() {
             return Err(Error::GameOver);
         }
         if actor != self.game.active_player {
             return Err(Error::WrongPlayer);
         }
+        Ok(())
+    }
+    pub fn validate(&self, actor: PlayerId, command: &Command) -> Result<(), Error> {
+        self.validate_actor(actor)?;
         actions::validate(&self.rules, &self.game, actor, command).map_err(Error::Invalid)
     }
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
-        self.validate(actor, &command)?;
+        self.validate_actor(actor)?;
+        let acquisition =
+            actions::prepare(&self.rules, &self.game, actor, &command).map_err(Error::Invalid)?;
         let attempted_move = match &command {
             Command::MoveUnit { unit, to } => {
                 Some((*unit, self.game.units.get(*unit).unwrap().plot, *to))
             }
             _ => None,
         };
-        let mut events = actions::apply(&self.rules, &mut self.game, actor, command);
+        let mut events = actions::apply(&self.rules, &mut self.game, actor, command, acquisition);
         if !self
             .game
             .players
@@ -118,23 +124,18 @@ impl Simulator {
         })
     }
     pub fn decision(&self) -> Decision {
-        let player = self.game.active_player;
-        let action_space = if self.game.phase == Phase::Finished {
-            crate::action_space::ActionSpace::default()
-        } else {
-            let observation =
-                crate::visibility::observe_with_rules(&self.rules, &self.game, player)
-                    .expect("validated game has an actor observation");
-            crate::action_space::from_observation(&self.rules, &observation)
-        };
-        let legal_commands = action_space.representative_commands();
-        Decision {
-            player,
-            turn: self.game.turn,
-            mandatory: actions::obligations(&self.rules, &self.game, player),
-            action_space,
-            legal_commands,
-        }
+        self.decision_frame()
+            .map(Decision::from)
+            .unwrap_or_else(|error| match error {
+                Error::GameOver => Decision {
+                    player: self.game.active_player,
+                    turn: self.game.turn,
+                    mandatory: Vec::new(),
+                    action_space: Default::default(),
+                    legal_commands: Vec::new(),
+                },
+                error => panic!("validated game has an actor observation: {error}"),
+            })
     }
 }
 
@@ -187,10 +188,9 @@ pub fn transfer_city(game: &mut Game, city: CityId, new_owner: PlayerId) -> Resu
     }
     let c = game.cities.get_mut(city).unwrap();
     c.owner = new_owner;
-    c.production = None;
-    c.production_progress = 0;
     c.governor = None;
     c.worked_plots.clear();
+    crate::production::owner_changed(game, city);
     for p in territory {
         game.board.get_mut(p).unwrap().owner = Some(new_owner);
     }
@@ -200,37 +200,61 @@ pub fn transfer_city(game: &mut Game, city: CityId, new_owner: PlayerId) -> Resu
     Ok(())
 }
 
-/// Complete the selected item when its validated requirements and deployment permit it.
-/// Returns false without mutation when completion is blocked.
+/// Complete the selected item when its investment and deployment permit it.
 pub fn complete_city_production(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
     trace: &mut Vec<String>,
 ) -> bool {
-    let Some(c) = game.cities.get(city) else {
-        return false;
-    };
-    let Some(item) = c.production.clone() else {
-        return false;
+    resolve_city_production(rules, game, city, trace) == ProductionResolution::Completed
+}
+
+#[derive(PartialEq, Eq)]
+enum ProductionResolution {
+    NotReady,
+    Unavailable,
+    DeploymentBlocked,
+    Completed,
+}
+
+fn resolve_city_production(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    trace: &mut Vec<String>,
+) -> ProductionResolution {
+    let Some(item) = game.cities.get(city).and_then(|c| c.production.clone()) else {
+        return ProductionResolution::NotReady;
     };
     let Some(cost) = crate::query::production_cost_in_city(rules, game, city, &item) else {
-        return false;
+        return ProductionResolution::NotReady;
     };
-    if c.production_progress < cost || crate::query::can_produce(rules, game, city, &item).is_err()
-    {
-        return false;
+    if crate::production::progress(game, city) < cost {
+        return ProductionResolution::NotReady;
     }
-    if let Production::Unit(ref kind) = item
-        && crate::query::deployment_plot(rules, game, city, kind).is_none()
-    {
-        return false;
+    if crate::query::can_continue_production(rules, game, city, &item).is_err() {
+        return ProductionResolution::Unavailable;
     }
-    let c = game.cities.get_mut(city).unwrap();
-    c.production_progress -= cost;
-    c.production = None;
-    actions::complete_production(rules, game, city, item, ProductionSource::Production, trace);
-    true
+    let deployment = if let Production::Unit(key) = &item {
+        let Some(plot) = crate::query::deployment_plot(rules, game, city, key) else {
+            return ProductionResolution::DeploymentBlocked;
+        };
+        Some(plot)
+    } else {
+        None
+    };
+    crate::production::finish(game, city, &item, cost).expect("ready production investment");
+    actions::complete_production(
+        rules,
+        game,
+        city,
+        item,
+        ProductionSource::Production,
+        deployment,
+        trace,
+    );
+    ProductionResolution::Completed
 }
 
 /// Grant research once, keeping completion facts and the selected commitment coherent.
@@ -329,12 +353,13 @@ pub fn grant_building(
         .copied()
         .find(|id| {
             game.districts.get(*id).is_some_and(|d| {
-                crate::civilization::is_kind(
-                    rules,
-                    crate::civilization::ContentKind::District,
-                    &d.kind,
-                    &definition.district,
-                )
+                crate::production::district_completed(d)
+                    && crate::civilization::is_kind(
+                        rules,
+                        crate::civilization::ContentKind::District,
+                        &d.kind,
+                        &definition.district,
+                    )
             })
         })
         .ok_or("grant requires matching district")?;
@@ -363,6 +388,7 @@ pub fn grant_building(
         city,
         Production::Building(key.into()),
         ProductionSource::Grant,
+        None,
         &mut trace,
     );
     Ok(true)

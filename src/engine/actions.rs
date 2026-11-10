@@ -74,12 +74,32 @@ fn target_data(game: &Game, target: &AttackTarget) -> Result<(PlayerId, PlotId, 
     }
     .ok_or("target does not exist".into())
 }
+/// Quotes prepared by the three acquisition commands and consumed by execution.
+pub(super) enum Acquisition<'r> {
+    Selection(crate::production::SelectionPlan),
+    Purchase {
+        currency_cost: i32,
+        resource_payment: Option<crate::unit_economy::ResourcePayment>,
+        deployment: Option<PlotId>,
+    },
+    Upgrade(crate::unit_economy::UpgradePlan<'r>),
+}
+
 pub(super) fn validate(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
+    prepare(rules, game, actor, cmd).map(|_| ())
+}
+
+pub(super) fn prepare<'r>(
+    rules: &'r Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<Option<Acquisition<'r>>, String> {
     let p = game.players.get(actor).ok_or("player does not exist")?;
     let captures = game
         .systems
@@ -134,12 +154,15 @@ pub(super) fn validate(
                 }
                 // A hidden destination is an order, not an omniscient legality probe.
                 // Actual occupancy and cost resolve atomically during execution.
-                return Ok(());
+                return Ok(None);
             }
             let cost = query::movement_cost(rules, game, *unit, *to)?;
             require(
-                cost <= u.movement
-                    || u.movement == query::unit_stats(rules, game, *unit).unwrap().movement,
+                query::movement::can_afford(
+                    cost,
+                    u.movement,
+                    query::unit_stats(rules, game, *unit).unwrap().movement,
+                ),
                 "insufficient movement for terrain",
             )?;
             crate::tactics::escort_destination(rules, game, *unit, *to).map(|_| ())
@@ -263,27 +286,13 @@ pub(super) fn validate(
         }
         Command::UpgradeUnit { unit } => {
             let u = own_unit(game, actor, *unit)?;
-            let d = rules.units.get(&u.kind).ok_or("unknown unit")?;
-            let upgrade = civilization::replacement_for(
-                rules,
-                p,
-                ContentKind::Unit,
-                d.upgrades_to.as_deref().ok_or("no upgrade")?,
-            );
-            let next = rules.units.get(upgrade).ok_or("unknown upgrade")?;
-            require(
-                u.movement > 0
-                    && game
-                        .board
-                        .get(u.plot)
-                        .is_some_and(|t| t.owner == Some(actor)),
-                "upgrade requires movement and friendly territory",
-            )?;
-            require(
-                requirements(game, actor, &next.requirements)
-                    && p.gold >= upgrade_cost(d.cost, next.cost),
-                "upgrade requirements or gold missing",
-            )
+            let friendly = game
+                .board
+                .get(u.plot)
+                .is_some_and(|tile| tile.owner == Some(actor));
+            let facts = crate::unit_economy::adapter::upgrade_facts(game, *unit);
+            return crate::unit_economy::plan_upgrade(rules, u, p, friendly, facts)
+                .map(|plan| Some(Acquisition::Upgrade(plan)));
         }
         Command::ImproveTile {
             builder: id,
@@ -361,12 +370,9 @@ pub(super) fn validate(
             )
         }
         Command::SetProduction { city, production } => {
-            let c = own_city(game, actor, *city)?;
-            require(
-                c.production.as_ref() != Some(production),
-                "production already selected",
-            )?;
-            query::can_produce(rules, game, *city, production)
+            own_city(game, actor, *city)?;
+            return crate::production::plan_start_or_resume(rules, game, *city, production.clone())
+                .map(|plan| Some(Acquisition::Selection(plan)));
         }
         Command::Purchase {
             city,
@@ -378,28 +384,40 @@ pub(super) fn validate(
                 !matches!(item, Production::Repair(_)),
                 "repairs require city production",
             )?;
-            query::can_purchase(rules, game, *city, item, *currency == Currency::Faith)?;
-            if let Production::Unit(k) = item {
-                require(
-                    query::deployment_plot(rules, game, *city, k).is_some(),
-                    "no room for purchased unit",
-                )?;
-            }
-            if let Production::Unit(k) = item
-                && rules.units[k].class == crate::rules::UnitClass::Religious
-            {
-                crate::religion::purchase_allowed(rules, game, actor, *city, k)?;
-                return Err("use Religion::Purchase for religious units".into());
-            }
-            let cost = purchase_cost(rules, game, actor, *city, item, *currency)
-                .ok_or("item cannot be purchased with this currency")?;
+            let resource_payment =
+                query::purchase_payment(rules, game, *city, item, *currency == Currency::Faith)?;
+            let deployment = if let Production::Unit(key) = item {
+                if rules.units[key].class == crate::rules::UnitClass::Religious {
+                    return Err("use Religion::Purchase for religious units".into());
+                }
+                Some(
+                    query::deployment_plot(rules, game, *city, key)
+                        .ok_or("no room for purchased unit")?,
+                )
+            } else {
+                None
+            };
+            let currency_cost = query::purchase_cost(
+                rules,
+                game,
+                actor,
+                *city,
+                item,
+                *currency == Currency::Faith,
+            )
+            .ok_or("item cannot be purchased with this currency")?;
             require(
                 match currency {
                     Currency::Gold => p.gold,
                     Currency::Faith => p.faith,
-                } >= cost,
+                } >= currency_cost,
                 "insufficient currency",
-            )
+            )?;
+            return Ok(Some(Acquisition::Purchase {
+                currency_cost,
+                resource_payment,
+                deployment,
+            }));
         }
         Command::ChooseResearch { technology } => {
             let d = rules
@@ -437,6 +455,10 @@ pub(super) fn validate(
             require(c.focus != *focus, "focus unchanged")
         }
         Command::SetGovernment { government } => {
+            require(
+                p.kind == PlayerKind::Major,
+                "government requires a major player",
+            )?;
             let d = rules
                 .governments
                 .get(government)
@@ -447,6 +469,10 @@ pub(super) fn validate(
             )
         }
         Command::SetPolicies { policies } => {
+            require(
+                p.kind == PlayerKind::Major,
+                "policies require a major player",
+            )?;
             crate::ordinary_content::policy_loadout_allowed(rules, game, actor, policies)
         }
         Command::System(cmd) => crate::systems::validate(rules, game, actor, cmd),
@@ -455,19 +481,7 @@ pub(super) fn validate(
             "mandatory decisions remain",
         ),
     }
-}
-fn upgrade_cost(old: i32, new: i32) -> i32 {
-    (new - old).max(0) * 2 + 1000
-}
-fn purchase_cost(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    city: CityId,
-    item: &Production,
-    currency: Currency,
-) -> Option<i32> {
-    query::purchase_cost(rules, game, actor, city, item, currency == Currency::Faith)
+    .map(|_| None)
 }
 pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Obligation> {
     if game.phase == Phase::Finished {
@@ -539,6 +553,7 @@ pub(super) fn apply(
     game: &mut Game,
     actor: PlayerId,
     cmd: Command,
+    acquisition: Option<Acquisition<'_>>,
 ) -> Vec<String> {
     let mut events = Vec::new();
     match cmd {
@@ -546,15 +561,17 @@ pub(super) fn apply(
             let from = game.units.get(unit).unwrap().plot;
             let actual = query::movement_cost(rules, game, unit, to).and_then(|cost| {
                 let u = game.units.get(unit).unwrap();
-                if cost > u.movement
-                    && u.movement != query::unit_stats(rules, game, unit).unwrap().movement
-                {
+                if !query::movement::can_afford(
+                    cost,
+                    u.movement,
+                    query::unit_stats(rules, game, unit).unwrap().movement,
+                ) {
                     return Err("insufficient movement".into());
                 }
-                crate::tactics::escort_destination(rules, game, unit, to)?;
-                Ok(cost)
+                let escort = crate::tactics::escort_destination(rules, game, unit, to)?;
+                Ok((cost, escort))
             });
-            let Ok(mut cost) = actual else {
+            let Ok((cost, escort)) = actual else {
                 // Failed exploration spends the activation's remaining movement;
                 // it never returns a free unchanged-state hidden-occupancy oracle.
                 game.units.get_mut(unit).unwrap().movement = 0;
@@ -571,10 +588,6 @@ pub(super) fn apply(
                 game.board.get(to).unwrap().terrain,
                 Terrain::Ocean | Terrain::Coast
             );
-            let escort = crate::tactics::escort_destination(rules, game, unit, to).unwrap();
-            if let Some(other) = escort {
-                cost = cost.max(query::movement_cost(rules, game, other, to).unwrap());
-            }
             let u = game.units.get_mut(unit).unwrap();
             u.plot = to;
             u.movement = (u.movement - cost).max(0);
@@ -703,18 +716,14 @@ pub(super) fn apply(
             events.push(format!("Unit {} promoted", unit.0));
         }
         Command::UpgradeUnit { unit } => {
-            let old = rules.units[&game.units.get(unit).unwrap().kind].clone();
-            let key = civilization::replacement_for(
-                rules,
-                game.players.get(actor).unwrap(),
-                ContentKind::Unit,
-                old.upgrades_to.as_deref().unwrap(),
-            )
-            .to_string();
-            let d = &rules.units[&key];
-            game.players.get_mut(actor).unwrap().gold -= upgrade_cost(old.cost, d.cost);
+            let Some(Acquisition::Upgrade(plan)) = acquisition else {
+                unreachable!("upgrade preflight")
+            };
+            let player = game.players.get_mut(actor).unwrap();
+            crate::unit_economy::pay_upgrade(&mut player.gold, &mut player.resources, &plan.quote)
+                .expect("upgrade quote is still funded");
             let u = game.units.get_mut(unit).unwrap();
-            u.kind = key;
+            u.kind = plan.target.into();
             u.movement = 0;
             u.attacks_remaining = 0;
             crate::tactics::on_unit_created(rules, game, unit);
@@ -788,34 +797,45 @@ pub(super) fn apply(
                 .find(|(_, c)| c.owner == actor && c.territory.contains(&plot))
                 .map(|(id, _)| id);
             if let Some(id) = city {
-                game.cities.get_mut(id).unwrap().production_progress +=
-                    2000 * (100 + crate::diplomacy::harvest_percent(game, id)) / 100;
+                let amount = 2000 * (100 + crate::diplomacy::harvest_percent(game, id)) / 100;
+                crate::production::add(rules, game, id, amount).expect("valid production bank");
             }
             consume_charge(game, builder);
             events.push("Removed feature".into());
         }
-        Command::SetProduction { city, production } => {
-            let c = game.cities.get_mut(city).unwrap();
-            c.production = Some(production);
-            c.production_progress = 0;
+        Command::SetProduction { .. } => {
+            let Some(Acquisition::Selection(plan)) = acquisition else {
+                unreachable!("selection preflight")
+            };
+            crate::production::apply_selection(rules, game, plan);
         }
         Command::Purchase {
             city,
             item,
             currency,
         } => {
-            let cost = purchase_cost(rules, game, actor, city, &item, currency).unwrap();
-            let p = game.players.get_mut(actor).unwrap();
-            match currency {
-                Currency::Gold => p.gold -= cost,
-                Currency::Faith => p.faith -= cost,
+            let Some(Acquisition::Purchase {
+                currency_cost,
+                resource_payment,
+                deployment,
+            }) = acquisition
+            else {
+                unreachable!("purchase preflight")
             };
+            let p = game.players.get_mut(actor).unwrap();
+            crate::unit_economy::pay_resource(&mut p.resources, resource_payment.as_ref())
+                .expect("purchase quote is still funded");
+            match currency {
+                Currency::Gold => p.gold -= currency_cost,
+                Currency::Faith => p.faith -= currency_cost,
+            }
             complete_production(
                 rules,
                 game,
                 city,
                 item,
                 ProductionSource::Purchase,
+                deployment,
                 &mut events,
             );
         }
@@ -1293,6 +1313,7 @@ pub(super) fn complete_production(
     city: CityId,
     item: Production,
     source: ProductionSource,
+    deployment: Option<PlotId>,
     events: &mut Vec<String>,
 ) {
     let c = game.cities.get(city).unwrap();
@@ -1317,8 +1338,7 @@ pub(super) fn complete_production(
                 assign_citizens(rules, game, city);
                 normalize_followers(game, city);
             }
-            let spawn =
-                query::deployment_plot(rules, game, city, &k).expect("production spawn preflight");
+            let spawn = deployment.expect("production spawn preflight");
             let _unit = spawn_unit_with_origin(rules, game, actor, &k, spawn, Some(city), source);
             events.push(format!("City {} completed {k}", city.0));
         }
@@ -1333,7 +1353,13 @@ pub(super) fn complete_production(
                 .copied()
                 .find(|id| {
                     game.districts.get(*id).is_some_and(|d2| {
-                        civilization::is_kind(rules, ContentKind::District, &d2.kind, &d.district)
+                        crate::production::district_completed(d2)
+                            && civilization::is_kind(
+                                rules,
+                                ContentKind::District,
+                                &d2.kind,
+                                &d.district,
+                            )
                     })
                 })
                 .unwrap();
@@ -1347,36 +1373,43 @@ pub(super) fn complete_production(
             events.push(format!("City {} completed {k}", city.0));
         }
         Production::District { kind, plot } => {
-            let construction_cost = query::production_cost_in_city(
-                rules,
-                game,
-                city,
-                &Production::District {
+            let id = if let Some(id) = crate::production::placed_district(game, city, &kind, plot) {
+                game.districts.get_mut(id).unwrap().construction =
+                    crate::production::ConstructionStatus::Complete;
+                id
+            } else {
+                let construction_cost =
+                    query::production_cost_in_city(rules, game, city, &completed_item)
+                        .expect("district cost exists");
+                let id = game.districts.insert(District {
+                    construction_cost,
+                    city,
                     kind: kind.clone(),
                     plot,
-                },
-            )
-            .expect("district cost exists");
-            let id = game.districts.insert(District {
-                construction_cost,
-                city,
-                kind: kind.clone(),
-                plot,
-                ..District::default()
-            });
-            game.cities.get_mut(city).unwrap().districts.push(id);
+                    ..District::default()
+                });
+                game.cities.get_mut(city).unwrap().districts.push(id);
+                let preserve_feature = crate::civilization::traits::has(
+                    rules,
+                    game.players.get(actor).unwrap(),
+                    crate::civilization::traits::Trait::NineDragonRiverDelta,
+                );
+                let tile = game.board.get_mut(plot).unwrap();
+                tile.district = Some(id);
+                tile.improvement = None;
+                if !preserve_feature {
+                    tile.feature = None;
+                }
+                if tile.resource.as_ref().is_some_and(|key| {
+                    rules.resources.get(key).is_some_and(|resource| {
+                        resource.class == crate::rules::ResourceClass::Bonus
+                    })
+                }) {
+                    tile.resource = None;
+                }
+                id
+            };
             crate::religion::district_completed(rules, game, city, id);
-            let preserve_feature = crate::civilization::traits::has(
-                rules,
-                game.players.get(actor).unwrap(),
-                crate::civilization::traits::Trait::NineDragonRiverDelta,
-            );
-            let p = game.board.get_mut(plot).unwrap();
-            p.district = Some(id);
-            if !preserve_feature {
-                p.feature = None;
-            }
-            p.improvement = None;
             events.push(format!("Completed {kind}"));
         }
         Production::Wonder { kind, plot } => {
@@ -1434,15 +1467,16 @@ pub(super) fn complete_production(
             if let Some(class) = &d.great_person_class {
                 *p.great_people_points.entry(class.clone()).or_default() += d.great_person_points;
             }
-            let c = game.cities.get_mut(city).unwrap();
-            c.food += d.completion_yields.food;
-            c.production_progress += d.completion_yields.production;
+            game.cities.get_mut(city).unwrap().food += d.completion_yields.food;
+            crate::production::add(rules, game, city, d.completion_yields.production)
+                .expect("valid production bank");
             events.extend(crate::systems::project_completed(
                 rules, game, actor, city, &k,
             ));
             events.push(format!("Completed project {k}"));
         }
     }
+    crate::production::acquisition_completed(game, city, &completed_item);
     emit_game_event(
         game,
         GameEvent::ProductionCompleted {

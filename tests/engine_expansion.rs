@@ -233,7 +233,14 @@ fn spy_escape_is_a_mandatory_external_decision() {
     p.technologies = s.rules.technologies.keys().cloned().collect();
     p.civics = s.rules.civics.keys().cloned().collect();
     let home = p.cities[0];
-    s.game.cities.get_mut(home).unwrap().production = Some(Production::Unit("builder".into()));
+    s.execute(
+        actor,
+        Command::SetProduction {
+            city: home,
+            production: Production::Unit("builder".into()),
+        },
+    )
+    .unwrap();
     let decision = s.decision();
     assert_eq!(decision.mandatory, vec![Obligation::SpyEscape(spy)]);
     assert!(decision.mandatory.contains(&Obligation::SpyEscape(spy)));

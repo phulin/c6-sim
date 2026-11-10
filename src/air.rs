@@ -73,7 +73,7 @@ pub fn base_info(rules: &Ruleset, game: &Game, base: Base) -> Option<(PlayerId, 
         Base::Aerodrome(id) => game
             .districts
             .get(id)
-            .filter(|d| d.kind == "aerodrome" && !d.pillaged)
+            .filter(|d| d.kind == "aerodrome" && crate::production::district_operational(d))
             .and_then(|d| {
                 game.cities.get(d.city).map(|c| {
                     (
@@ -847,7 +847,7 @@ pub fn action_options(
     bases.extend(
         o.owned_districts
             .iter()
-            .filter(|(_, d)| d.kind == "aerodrome" && !d.pillaged)
+            .filter(|(_, d)| d.kind == "aerodrome" && crate::production::district_operational(d))
             .map(|(id, d)| (Base::Aerodrome(*id), d.plot)),
     );
     bases.extend(

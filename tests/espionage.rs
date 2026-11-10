@@ -162,7 +162,14 @@ fn mission_effects_rng_and_promotion() {
             .unwrap()
             .technologies
             .insert("pottery".into());
-        g.cities.get_mut(away).unwrap().production_progress = 9000;
+        c6_sim::production::select(
+            &r,
+            &mut g,
+            away,
+            c6_sim::model::Production::Unit("warrior".into()),
+        )
+        .unwrap();
+        c6_sim::production::add(&r, &mut g, away, 9000).unwrap();
         establish(&r, &mut g, spy, away);
         act(
             &r,
@@ -194,6 +201,10 @@ fn mission_effects_rng_and_promotion() {
                     .boosted_techs
                     .contains("pottery")
             ),
+            Mission::SabotageProduction => {
+                assert!(g.districts.get(d).unwrap().pillaged);
+                assert_eq!(c6_sim::production::progress(&g, away), 0);
+            }
             Mission::BreachDam => assert_eq!(g.cities.get(away).unwrap().population, 4),
             Mission::RecruitPartisans => assert!(g.units.len() > unit_count),
             _ => assert!(g.districts.get(d).unwrap().pillaged),

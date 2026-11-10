@@ -71,6 +71,8 @@ pub enum UnitAcquisition {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
     #[serde(default)]
+    pub resource_cost: Option<crate::unit_economy::UnitResourceCost>,
+    #[serde(default)]
     pub can_create_national_park: bool,
     #[serde(default)]
     pub acquisition: UnitAcquisition,
@@ -214,6 +216,8 @@ pub enum PolicySlot {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PolicyDef {
+    #[serde(default)]
+    pub unit_upgrade_discount: crate::unit_economy::UpgradeDiscount,
     pub name: String,
     pub slot: PolicySlot,
     pub requirements: Requirements,

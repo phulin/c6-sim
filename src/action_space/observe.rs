@@ -58,13 +58,17 @@ pub fn from_observation(rules: &Ruleset, o: &crate::visibility::Observation) -> 
                 vec![],
             );
         }
-    } else {
+    } else if o.player.kind == crate::model::PlayerKind::Major {
         missing(
             &mut out,
             ActionDomain::Government,
             "Owned policy eligibility and slot context were not requested",
         );
     }
+    out.extend_finite(
+        crate::unit_economy::observed_upgrades(rules, o),
+        &o.pending_obligations,
+    );
     super::domains::add_navigation(&mut out, rules, o);
     super::domains::add_environment(&mut out, rules, o);
     super::economy::add_city_economy(&mut out, rules, o);

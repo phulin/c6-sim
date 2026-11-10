@@ -123,7 +123,10 @@ pub fn loyalty(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             .districts
             .iter()
             .filter_map(|id| g.districts.get(*id))
-            .filter(|d| !d.pillaged && family(r, &d.kind) == "industrial_zone")
+            .filter(|d| {
+                crate::production::district_operational(d)
+                    && family(r, &d.kind) == "industrial_zone"
+            })
             .count() as i32;
         n -= 2 * c
             .territory

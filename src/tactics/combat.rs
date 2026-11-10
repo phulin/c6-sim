@@ -416,11 +416,11 @@ pub fn bypasses_walls(rules: &Ruleset, game: &Game, id: UnitId, city: CityId) ->
         && near_support(game, id, &["siege_tower"], 1)
 }
 pub fn terrain_movement_cost(game: &Game, id: UnitId, to: PlotId, base: i32) -> i32 {
-    let Some(p) = game.board.get(to) else {
-        return base;
-    };
-    if has(game, id, "ranger") && matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
-        || has(game, id, "alpine") && p.hills
+    if game
+        .units
+        .get(id)
+        .zip(game.board.get(to))
+        .is_some_and(|(unit, plot)| crate::query::movement::promotion_terrain_discount(unit, plot))
     {
         1
     } else {

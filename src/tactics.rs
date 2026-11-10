@@ -261,6 +261,7 @@ pub fn validate(
                         .and_then(|d| game.districts.get(d))
                         .is_some_and(|d| {
                             !matches!(d.kind.as_str(), "city_center" | "encampment" | "oppidum")
+                                && crate::production::district_completed(d)
                                 && d.pillaged == repair
                                 && (repair || d.buildings.is_empty())
                         }),
@@ -272,9 +273,10 @@ pub fn validate(
                                 .get(&id)
                                 .is_some_and(|s| s.contains(k))
                         } else {
-                            game.districts
-                                .get(id)
-                                .is_some_and(|d| !d.pillaged && can_pillage_building(rules, d, k))
+                            game.districts.get(id).is_some_and(|d| {
+                                crate::production::district_operational(d)
+                                    && can_pillage_building(rules, d, k)
+                            })
                         }
                     }),
                 }
@@ -1131,6 +1133,8 @@ pub struct Observation {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VisibleDistrict {
+    #[serde(default)]
+    pub construction: crate::production::ConstructionStatus,
     pub city: CityId,
     pub plot: PlotId,
     pub kind: String,
@@ -1208,6 +1212,7 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
                 (
                     id,
                     VisibleDistrict {
+                        construction: d.construction,
                         city: d.city,
                         plot: d.plot,
                         kind: d.kind.clone(),

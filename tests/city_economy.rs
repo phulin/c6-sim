@@ -144,6 +144,7 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
         plot: center,
         buildings: BTreeSet::from(["library".into()]),
         pillaged: false,
+        construction: Default::default(),
         construction_cost: 0,
     });
     game.cities.get_mut(city).unwrap().districts.push(district);

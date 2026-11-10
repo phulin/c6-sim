@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-For your own decision loop, obtain `sim.decision()`, build the actor's observation with `visibility::observe(&sim.game, decision.player)`, select a command from `decision.legal_commands`, and call `sim.execute(decision.player, command)`. `Simulator::validate` checks a proposed command without applying it. The `Policy` trait accepts an observation and decision; `run_self_play` is the supplied orchestration example. A `Simulator` exposes authoritative state for trusted hosts, so policies should receive observations rather than unrestricted access to `Game`.
+For your own decision loop, call `sim.decision_frame()`, use the frame's observation and structured action space to choose a command, then call `sim.execute(frame.player(), command)`. The query returns `Error::GameOver` once play has finished. `Simulator::validate` checks a proposed command without applying it. `Policy::choose_frame` accepts the complete frame, and `run_self_play` shows the orchestration. A `Simulator` exposes authoritative `Game` state for trusted hosts, so pass the frame to policy code.
 
 ## Build and develop
 

@@ -198,6 +198,7 @@ fn building_dependent_envoy_tiers() {
         plot: PlotId(1),
         buildings: ["library".into(), "university".into(), "research_lab".into()].into(),
         pillaged: false,
+        construction: Default::default(),
         construction_cost: 0,
     });
     g.cities.get_mut(c).unwrap().districts.push(district);

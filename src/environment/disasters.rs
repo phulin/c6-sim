@@ -282,10 +282,9 @@ pub fn drought_food_protected(game: &Game, plot: PlotId) -> bool {
     }
     game.cities.iter().any(|(city, c)| {
         c.territory.contains(&plot)
-            && game
-                .districts
-                .iter()
-                .any(|(_, d)| d.city == city && d.kind == "dam" && !d.pillaged)
+            && game.districts.iter().any(|(_, d)| {
+                d.city == city && d.kind == "dam" && crate::production::district_operational(d)
+            })
     })
 }
 pub fn flood_at(game: &Game, plot: PlotId) -> bool {
@@ -320,10 +319,9 @@ pub fn river_corridor(game: &Game, start: PlotId) -> BTreeSet<PlotId> {
 }
 pub fn river_flood_protection(game: &Game, plot: PlotId) -> (bool, bool) {
     let corridor = river_corridor(game, plot);
-    let dam = game
-        .districts
-        .iter()
-        .any(|(_, d)| d.kind == "dam" && !d.pillaged && corridor.contains(&d.plot));
+    let dam = game.districts.iter().any(|(_, d)| {
+        d.kind == "dam" && crate::production::district_operational(d) && corridor.contains(&d.plot)
+    });
     let bath = game.board.ids().any(|id| {
         corridor.contains(&id)
             && game

@@ -127,7 +127,6 @@ fn production_research_growth_and_snapshot_resume() {
     let city = found(&mut s);
     let actor = s.game.active_player;
     let cost = s.rules.units["warrior"].cost;
-    s.game.cities.get_mut(city).unwrap().production_progress = cost;
     s.execute(
         actor,
         Command::SetProduction {
@@ -136,7 +135,7 @@ fn production_research_growth_and_snapshot_resume() {
         },
     )
     .unwrap();
-    s.game.cities.get_mut(city).unwrap().production_progress = cost;
+    c6_sim::production::add(&s.rules, &mut s.game, city, cost).unwrap();
     s.game.players.get_mut(actor).unwrap().science_progress = 100_000;
     s.game.players.get_mut(actor).unwrap().culture_progress = 100_000;
     for choice in [
@@ -253,7 +252,13 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
         },
     )
     .unwrap();
-    s.game.cities.get_mut(city).unwrap().production_progress = s.rules.wonders["pyramids"].cost;
+    c6_sim::production::add(
+        &s.rules,
+        &mut s.game,
+        city,
+        s.rules.wonders["pyramids"].cost,
+    )
+    .unwrap();
     s.execute(
         actor,
         Command::ChooseResearch {

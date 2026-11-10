@@ -45,7 +45,7 @@ pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 
         .districts
         .iter()
         .filter_map(|id| game.districts.get(*id))
-        .filter(|d| !d.pillaged)
+        .filter(|d| crate::production::district_operational(d))
         .filter(|d| {
             !matches!(
                 rules
@@ -61,7 +61,7 @@ pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 
         .districts
         .iter()
         .filter_map(|id| game.districts.get(*id))
-        .filter(|d| !d.pillaged)
+        .filter(|d| crate::production::district_operational(d))
         .flat_map(|d| d.buildings.iter())
         .map(|k| {
             rules

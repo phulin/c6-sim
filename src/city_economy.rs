@@ -236,7 +236,9 @@ pub fn specialist_slots(rules: &Ruleset, game: &Game, district: DistrictId) -> u
 }
 
 pub fn specialist_slots_for_district(rules: &Ruleset, district: &District) -> u32 {
-    if district.pillaged || specialist_yield_per_citizen(rules, &district.kind) == Yields::ZERO {
+    if !crate::production::district_operational(district)
+        || specialist_yield_per_citizen(rules, &district.kind) == Yields::ZERO
+    {
         return 0;
     }
     district.buildings.len().min(3) as u32

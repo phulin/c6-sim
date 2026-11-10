@@ -794,7 +794,10 @@ pub fn resolve_disaster(game: &mut Game, kind: DisasterKind, epicenter: PlotId, 
         if !infrastructure_immune
             && volcano_profile.is_none_or(|v| v.district_damage)
             && let Some(did) = game.board.get(id).and_then(|p| p.district)
-            && game.districts.get(did).is_some_and(|d| !d.pillaged)
+            && game
+                .districts
+                .get(did)
+                .is_some_and(crate::production::district_operational)
         {
             crate::religion::on_natural_disaster_district_pillaged(game, did);
         }
@@ -813,6 +816,7 @@ pub fn resolve_disaster(game: &mut Game, kind: DisasterKind, epicenter: PlotId, 
         if !infrastructure_immune
             && volcano_profile.is_none_or(|v| v.district_damage)
             && let Some(d) = p.district.and_then(|d| game.districts.get_mut(d))
+            && crate::production::district_completed(d)
         {
             if !d.pillaged
                 && let Some(city) = game.cities.get(d.city)
@@ -981,7 +985,10 @@ fn sea_rise(game: &mut Game, phase: u8) {
             continue;
         }
         if let Some(did) = game.board.get(id).and_then(|p| p.district)
-            && game.districts.get(did).is_some_and(|d| !d.pillaged)
+            && game
+                .districts
+                .get(did)
+                .is_some_and(crate::production::district_operational)
         {
             crate::religion::on_natural_disaster_district_pillaged(game, did);
         }
@@ -996,7 +1003,9 @@ fn sea_rise(game: &mut Game, phase: u8) {
         if let Some(i) = p.improvement.as_mut() {
             i.pillaged = true;
         }
-        if let Some(d) = p.district.and_then(|d| game.districts.get_mut(d)) {
+        if let Some(d) = p.district.and_then(|d| game.districts.get_mut(d))
+            && crate::production::district_completed(d)
+        {
             d.pillaged = true;
         }
         // Public rules: City Centers cannot be submerged.
@@ -1015,9 +1024,11 @@ fn sea_rise(game: &mut Game, phase: u8) {
             p.road = 0;
             if let Some(did) = p.district.take()
                 && let Some(d) = game.districts.remove(did)
-                && let Some(c) = game.cities.get_mut(d.city)
             {
-                c.districts.retain(|id| *id != did);
+                if let Some(c) = game.cities.get_mut(d.city) {
+                    c.districts.retain(|id| *id != did);
+                }
+                crate::production::district_removed(game, did, &d);
             }
         }
     }

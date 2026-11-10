@@ -273,8 +273,8 @@ fn unique_wonder_race_preserves_the_losing_city_investment() {
         plot,
     };
     let cost = query::production_cost_in_city(&r, &g, c, &item).unwrap();
-    g.cities.get_mut(c).unwrap().production = Some(item.clone());
-    g.cities.get_mut(c).unwrap().production_progress = cost + 50;
+    c6_sim::production::select(&r, &mut g, c, item).unwrap();
+    c6_sim::production::add(&r, &mut g, c, cost + 50).unwrap();
     g.world.wonders.insert("pyramids".into(), CityId(999));
     let before = serde_json::to_value(g.cities.get(c).unwrap()).unwrap();
     assert!(!engine::complete_city_production(
@@ -294,7 +294,7 @@ fn unique_wonder_race_preserves_the_losing_city_investment() {
         c,
         &mut Vec::new()
     ));
-    assert_eq!(g.cities.get(c).unwrap().production_progress, 50);
+    assert_eq!(g.cities.get(c).unwrap().production_bank.overflow, 50);
     assert_eq!(g.world.wonders.get("pyramids"), Some(&c));
 }
 #[test]

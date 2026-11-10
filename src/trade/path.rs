@@ -12,7 +12,7 @@ fn port_city(rules: &Ruleset, game: &Game, plot: PlotId) -> Option<CityId> {
         tile.district
             .and_then(|id| game.districts.get(id))
             .filter(|d| {
-                !d.pillaged
+                crate::production::district_operational(d)
                     && ["harbor", "canal"].iter().any(|key| {
                         crate::civilization::is_kind(
                             rules,
