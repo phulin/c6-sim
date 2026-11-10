@@ -49,6 +49,7 @@ fn validate_board(rules: &Ruleset, game: &Game) -> Result<(), String> {
         river_plots.insert(a);
         river_plots.insert(z);
     }
+    let mut placed_wonders = BTreeSet::new();
     for (i, plot) in b.plots.iter().enumerate() {
         let id = PlotId(i as u32);
         require(
@@ -76,10 +77,34 @@ fn validate_board(rules: &Ruleset, game: &Game) -> Result<(), String> {
             )?;
         }
         validate_plot_keys(rules, plot)?;
+        if let Some(kind) = &plot.wonder {
+            require(
+                placed_wonders.insert(kind.as_str()),
+                format!("duplicate placed wonder {kind}"),
+            )?;
+            let city = game
+                .world
+                .wonders
+                .get(kind)
+                .and_then(|id| game.cities.get(*id));
+            require(
+                city.is_some_and(|c| plot.owner == Some(c.owner) && c.territory.contains(&id)),
+                format!("wonder {kind}: missing owning city or inconsistent territory"),
+            )?;
+        }
     }
-    Ok(())
+    require(
+        placed_wonders.len() == game.world.wonders.len(),
+        "world wonder missing from board",
+    )
 }
 fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
+    if let Some(kind) = &plot.wonder {
+        require(
+            rules.wonders.contains_key(kind),
+            format!("unknown wonder {kind}"),
+        )?;
+    }
     if let Some(k) = &plot.resource {
         require(
             rules.resources.contains_key(k),
@@ -88,11 +113,7 @@ fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
     }
     if let Some(i) = &plot.improvement {
         require(
-            rules.improvements.contains_key(&i.kind)
-                || i.kind == "barbarian_camp"
-                || i.kind
-                    .strip_prefix("wonder:")
-                    .is_some_and(|k| rules.wonders.contains_key(k)),
+            rules.improvements.contains_key(&i.kind) || i.kind == "barbarian_camp",
             format!("unknown improvement {}", i.kind),
         )?;
     }

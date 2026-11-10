@@ -165,3 +165,64 @@ fn invalid_rules_fail_at_constructor_boundary() {
     rules.buildings.values_mut().next().unwrap().district = "missing".into();
     assert!(Simulator::new(Arc::new(rules), sim.game).is_err());
 }
+
+#[test]
+fn placed_wonders_require_consistent_unique_city_links() {
+    let mut sim = simulator();
+    let (city_id, city) = sim.game.cities.iter().next().unwrap();
+    let plot = *city.territory.iter().find(|&&p| p != city.plot).unwrap();
+    let other = *city
+        .territory
+        .iter()
+        .find(|&&p| p != plot && p != city.plot)
+        .unwrap();
+    let kind = sim.rules.wonders.keys().next().unwrap().clone();
+    sim.game.board.get_mut(plot).unwrap().wonder = Some(kind.clone());
+    sim.game.world.wonders.insert(kind.clone(), city_id);
+    validate_game(&sim.rules, &sim.game).unwrap();
+    let json = sim.snapshot_json().unwrap();
+    Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
+
+    // A remembered wonder can outlive its old owner and live world reference.
+    let player = sim.game.active_player;
+    let mut memory = sim.game.board.get(plot).unwrap().clone();
+    memory.owner = Some(PlayerId(999));
+    sim.game
+        .players
+        .get_mut(player)
+        .unwrap()
+        .known_plots
+        .insert(plot, memory);
+    validate_game(&sim.rules, &sim.game).unwrap();
+
+    let mut game = sim.game.clone();
+    game.board.get_mut(plot).unwrap().wonder = None;
+    game.world.wonders.remove(&kind);
+    validate_game(&sim.rules, &game).unwrap();
+
+    let mut game = sim.game.clone();
+    game.board.get_mut(other).unwrap().wonder = Some(kind.clone());
+    assert!(validate_game(&sim.rules, &game).is_err());
+    let mut game = sim.game.clone();
+    game.world.wonders.remove(&kind);
+    assert!(validate_game(&sim.rules, &game).is_err());
+    let mut game = sim.game.clone();
+    game.board.get_mut(plot).unwrap().wonder = None;
+    assert!(validate_game(&sim.rules, &game).is_err());
+    let mut game = sim.game.clone();
+    game.world.wonders.insert(kind.clone(), CityId(999));
+    assert!(validate_game(&sim.rules, &game).is_err());
+    let mut game = sim.game.clone();
+    game.board.get_mut(plot).unwrap().owner = Some(PlayerId(0));
+    assert!(validate_game(&sim.rules, &game).is_err());
+    let mut game = sim.game.clone();
+    game.board.get_mut(plot).unwrap().wonder = Some("unknown".into());
+    assert!(validate_game(&sim.rules, &game).is_err());
+    let mut game = sim.game.clone();
+    game.board.get_mut(plot).unwrap().wonder = None;
+    game.board.get_mut(plot).unwrap().improvement = Some(c6_sim::model::Improvement {
+        kind: format!("wonder:{kind}"),
+        pillaged: false,
+    });
+    assert!(validate_game(&sim.rules, &game).is_err());
+}
