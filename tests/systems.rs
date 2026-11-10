@@ -30,12 +30,21 @@ fn diplomacy_requires_acceptance_and_honors_peace_lock() {
     assert!(systems::validate(&rules, &game, a, &war).is_ok());
     systems::apply(&rules, &mut game, a, war);
     assert!(systems::is_at_war(&game, a, b));
-    let peace = SystemCommand::ProposeDeal {
-        target: b,
-        gold: 0,
-        open_borders: false,
+    let terms = c6_sim::diplomacy::Terms {
         peace: true,
+        ..Default::default()
     };
+    let peace = SystemCommand::Diplomacy(c6_sim::diplomacy::Command::Propose {
+        target: b,
+        give: terms.clone(),
+        receive: terms,
+        duration: 10,
+    });
+    assert!(
+        systems::validate(&rules, &game, a, &peace).is_err(),
+        "new wars cannot immediately conclude peace"
+    );
+    game.turn += 10;
     assert!(systems::validate(&rules, &game, a, &peace).is_ok());
     systems::apply(&rules, &mut game, a, peace);
     assert!(systems::is_at_war(&game, a, b));
@@ -43,10 +52,10 @@ fn diplomacy_requires_acceptance_and_honors_peace_lock() {
         &rules,
         &mut game,
         b,
-        SystemCommand::RespondDeal {
-            deal: 0,
+        SystemCommand::Diplomacy(c6_sim::diplomacy::Command::Respond {
+            offer: 0,
             accept: true,
-        },
+        }),
     );
     assert!(!systems::is_at_war(&game, a, b));
     assert!(systems::validate(&rules, &game, a, &SystemCommand::DeclareWar { target: b }).is_err());
@@ -153,6 +162,7 @@ fn legal_targets_do_not_reveal_hidden_foreign_cities() {
         owner: actor,
         kind: "missionary".into(),
         plot: PlotId(0),
+        hp: 100,
         movement: 200,
         charges: 3,
         religion: Some(ReligionId(0)),
@@ -220,10 +230,26 @@ fn religion_converts_a_one_population_city_and_passive_pressure_is_simultaneous(
     game.cities.get_mut(holy).unwrap().districts.push(district);
     game.players.get_mut(actor).unwrap().cities.push(holy);
     game.players.get_mut(actor).unwrap().faith = 20_000;
-    let command = SystemCommand::FoundReligion {
+    let pantheon = SystemCommand::Religion(c6_sim::religion::Command::SelectPantheon {
+        belief: "god_of_the_sea".into(),
+    });
+    assert!(systems::validate(&rules, &game, actor, &pantheon).is_ok());
+    systems::apply(&rules, &mut game, actor, pantheon);
+    let prophet = game.units.insert(Unit {
+        owner: actor,
+        kind: "great_prophet".into(),
+        plot: PlotId(0),
+        hp: 100,
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(prophet);
+    let command = SystemCommand::Religion(c6_sim::religion::Command::Found {
+        prophet,
         city: holy,
         name: "Test faith".into(),
-    };
+        founder: "tithe".into(),
+        follower: "choral_music".into(),
+    });
     assert!(systems::validate(&rules, &game, actor, &command).is_ok());
     systems::apply(&rules, &mut game, actor, command);
     let religion = game.players.get(actor).unwrap().religion.unwrap();
@@ -234,35 +260,100 @@ fn religion_converts_a_one_population_city_and_passive_pressure_is_simultaneous(
     systems::on_round(&rules, &mut game);
     assert_eq!(
         game.cities.get(target).unwrap().religious_pressure[&religion],
-        6
+        4
     );
     assert_eq!(
         game.cities.get(target).unwrap().religion_followers[&religion],
         0
     );
+    let relay_plot = PlotId(11);
+    assert!(game.board.distance(PlotId(0), relay_plot).unwrap() > 10);
+    assert_eq!(game.board.distance(PlotId(1), relay_plot), Some(10));
+    let relay = game.cities.insert(City {
+        owner: PlayerId(1),
+        plot: relay_plot,
+        population: 1,
+        ..Default::default()
+    });
+    game.cities
+        .get_mut(target)
+        .unwrap()
+        .religious_pressure
+        .insert(religion, 99);
+    c6_sim::religion::recompute_followers(game.cities.get_mut(target).unwrap());
+    assert_eq!(
+        c6_sim::religion::majority(game.cities.get(target).unwrap()),
+        None
+    );
+    systems::on_round(&rules, &mut game);
+    assert_eq!(
+        c6_sim::religion::majority(game.cities.get(target).unwrap()),
+        Some(religion)
+    );
+    assert_eq!(
+        game.cities
+            .get(relay)
+            .unwrap()
+            .religious_pressure
+            .get(&religion),
+        None,
+        "new conversion cannot become a source in the same round"
+    );
+    systems::on_round(&rules, &mut game);
+    assert_eq!(
+        game.cities.get(relay).unwrap().religious_pressure[&religion],
+        4
+    );
 }
 
 #[test]
 fn congress_waits_for_explicit_votes_and_uses_favor_cost() {
+    use c6_sim::congress::{self, Command, Side};
     let (rules, mut game) = fixture();
-    game.turn = 30;
-    systems::on_round(&rules, &mut game);
-    assert!(game.world.congress.is_some());
-    assert!(game.systems.congress_votes.is_empty());
     let a = PlayerId(0);
+    let b = PlayerId(1);
+    game.turn = 30;
+    game.players.get_mut(a).unwrap().era = Era::Medieval;
+    systems::on_round(&rules, &mut game);
+    assert!(game.systems.congress.session.is_some());
+    assert!(
+        game.systems
+            .congress
+            .session
+            .as_ref()
+            .unwrap()
+            .agenda
+            .iter()
+            .all(|agenda| agenda.ballots.is_empty())
+    );
     game.players.get_mut(a).unwrap().diplomatic_favor = 30;
-    let command = SystemCommand::CongressVote {
-        candidate: a,
+    let option = congress::ballot_options(&rules, &game, a).remove(0);
+    let command = SystemCommand::Congress(Command::Vote {
+        agenda: option.agenda,
+        side: Side::A,
+        target: option.targets[0].clone(),
         votes: 3,
-    };
+    });
     assert!(systems::validate(&rules, &game, a, &command).is_ok());
     systems::apply(&rules, &mut game, a, command);
     assert_eq!(game.players.get(a).unwrap().diplomatic_favor, 0);
     assert_eq!(game.players.get(a).unwrap().diplomatic_victory_points, 0);
+    // Upkeep cannot silently cast the other participant's ballot or close the session.
     game.turn = 31;
     systems::on_round(&rules, &mut game);
-    assert!(game.world.congress.is_none());
-    assert_eq!(game.players.get(a).unwrap().diplomatic_victory_points, 2);
+    assert!(game.systems.congress.session.is_some());
+    for actor in [a, b] {
+        for option in congress::ballot_options(&rules, &game, actor) {
+            let command = SystemCommand::Congress(Command::Abstain {
+                agenda: option.agenda,
+            });
+            assert!(systems::validate(&rules, &game, actor, &command).is_ok());
+            systems::apply(&rules, &mut game, actor, command);
+        }
+    }
+    assert!(game.systems.congress.session.is_none());
+    assert_eq!(game.systems.congress.history.len(), 1);
+    assert_eq!(game.players.get(a).unwrap().diplomatic_victory_points, 1);
 }
 
 fn empty_world() -> (c6_sim::rules::Ruleset, Game) {

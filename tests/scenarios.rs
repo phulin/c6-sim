@@ -31,20 +31,12 @@ fn satisfy_choices(sim: &mut Simulator) {
         if d.mandatory.is_empty() {
             return;
         }
-        let obligation = &d.mandatory[0];
         let command = d
             .legal_commands
-            .into_iter()
-            .find(|c| match (obligation, c) {
-                (c6_sim::engine::Obligation::Research, Command::ChooseResearch { .. })
-                | (c6_sim::engine::Obligation::Civic, Command::ChooseCivic { .. }) => true,
-                (
-                    c6_sim::engine::Obligation::Production(required),
-                    Command::SetProduction { city, .. },
-                ) => required == city,
-                _ => false,
-            })
-            .expect("mandatory obligation has a legal answer");
+            .iter()
+            .find(|command| d.is_required_command(command))
+            .expect("mandatory obligation has a legal answer")
+            .clone();
         submit(sim, command);
     }
     panic!("mandatory choices failed to make progress");
@@ -188,20 +180,7 @@ fn explicit_command_replay_matches_across_every_snapshot_boundary() {
             .legal_commands
             .iter()
             .find(|c| matches!(c, Command::FoundCity { .. }))
-            .or_else(|| {
-                d.legal_commands.iter().find(|c| {
-                    match c {
-                        Command::ChooseResearch { .. } => d.mandatory.contains(&c6_sim::engine::Obligation::Research),
-                        Command::ChooseCivic { .. } => d.mandatory.contains(&c6_sim::engine::Obligation::Civic),
-                        _ => false,
-                    }
-                })
-            })
-            .or_else(|| {
-                d.legal_commands
-                    .iter()
-                    .find(|c| matches!(c, Command::SetProduction { city, .. } if d.mandatory.contains(&c6_sim::engine::Obligation::Production(*city))))
-            })
+            .or_else(|| d.legal_commands.iter().find(|c| d.is_required_command(c)))
             .or_else(|| {
                 d.legal_commands
                     .iter()

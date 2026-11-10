@@ -51,7 +51,13 @@ fn major_starts_are_fertile_separated_and_have_both_units() {
             let units: Vec<_> = game.units.iter().filter(|(_, u)| u.owner == id).collect();
             assert_eq!(units.len(), 2);
             assert!(units.iter().any(|(_, u)| u.kind == "settler"));
-            assert!(units.iter().any(|(_, u)| u.kind == "warrior"));
+            let starting_military = c6_sim::civilization::replacement_for(
+                &rules,
+                p,
+                c6_sim::civilization::ContentKind::Unit,
+                "warrior",
+            );
+            assert!(units.iter().any(|(_, u)| u.kind == starting_military));
             let start = units[0].1.plot;
             assert!(game.board.has_river(start));
             assert!(
@@ -280,7 +286,8 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
         ..District::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(district);
-    assert_eq!(query::trade_capacity(&rules, &game, owner), 6);
+    // The district grants capacity once; its market does not grant a second route.
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 5);
     game.districts.get_mut(district).unwrap().pillaged = true;
     assert_eq!(query::trade_capacity(&rules, &game, owner), 4);
     game.districts.get_mut(district).unwrap().pillaged = false;

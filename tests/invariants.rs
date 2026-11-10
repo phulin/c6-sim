@@ -123,8 +123,34 @@ fn rejected_commands_leave_all_state_and_rng_unchanged() {
             technology: "does_not_exist".into(),
         },
         Command::EndTurn,
+        // Ambiguous legacy decisions must reject rather than choose policies for callers.
+        Command::System(c6_sim::systems::SystemCommand::FoundReligion {
+            city: CityId(0),
+            name: "Unchosen beliefs".into(),
+        }),
+        Command::System(c6_sim::systems::SystemCommand::RecruitGreatPerson),
+        Command::System(c6_sim::systems::SystemCommand::AppointGovernor { city: CityId(0) }),
+        Command::System(c6_sim::systems::SystemCommand::CongressVote {
+            candidate: actor,
+            votes: 1,
+        }),
     ] {
-        assert!(sim.execute(actor, command).is_err());
+        let requires_explicit_choice = matches!(
+            &command,
+            Command::System(
+                c6_sim::systems::SystemCommand::FoundReligion { .. }
+                    | c6_sim::systems::SystemCommand::RecruitGreatPerson
+                    | c6_sim::systems::SystemCommand::AppointGovernor { .. }
+                    | c6_sim::systems::SystemCommand::CongressVote { .. }
+            )
+        );
+        let error = sim.execute(actor, command).unwrap_err();
+        if requires_explicit_choice {
+            assert!(
+                matches!(error, c6_sim::engine::Error::Invalid(ref message) if message.contains("explicit")),
+                "expected explicit-choice rejection, got {error}"
+            );
+        }
         assert_eq!(sim.snapshot_json().unwrap(), before);
     }
     assert!(sim.execute(PlayerId(u32::MAX), Command::EndTurn).is_err());
@@ -156,19 +182,10 @@ fn every_enumerated_command_executes_from_its_origin_state() {
             .iter()
             .find(|c| matches!(c, Command::FoundCity { .. }))
             .or_else(|| {
-                decision.legal_commands.iter().find(|c| {
-                    match c {
-                        Command::ChooseResearch { .. } => decision.mandatory.contains(&c6_sim::engine::Obligation::Research),
-                        Command::ChooseCivic { .. } => decision.mandatory.contains(&c6_sim::engine::Obligation::Civic),
-                        _ => false,
-                    }
-                })
-            })
-            .or_else(|| {
                 decision
                     .legal_commands
                     .iter()
-                    .find(|c| matches!(c, Command::SetProduction { city, .. } if decision.mandatory.contains(&c6_sim::engine::Obligation::Production(*city))))
+                    .find(|c| decision.is_required_command(c))
             })
             .or_else(|| {
                 decision

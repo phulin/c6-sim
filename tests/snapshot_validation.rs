@@ -44,6 +44,7 @@ fn malformed_board_and_identity_rejected_without_panicking() {
         v["game"]["board"]["plots"].as_array_mut().unwrap().pop();
     });
     reject(|v| v["game"]["schema_version"] = 0.into());
+    reject(|v| v["game"]["schema_version"] = 1.into());
     reject(|v| v["game"]["ruleset_id"] = "other".into());
     reject(|v| v["game"]["board"]["river_edges"] = serde_json::json!([[1, 0]]));
     reject(|v| v["game"]["board"]["river_edges"] = serde_json::json!([[0, 300]]));
@@ -89,37 +90,15 @@ fn generated_and_executed_states_roundtrip() {
         let decision = sim.decision();
         let priority = |c: &Command| match c {
             Command::FoundCity { .. } => 0,
-            Command::ChooseResearch { .. }
-                if sim
-                    .game
-                    .players
-                    .get(decision.player)
-                    .unwrap()
-                    .researching
-                    .is_none() =>
-            {
-                1
-            }
-            Command::ChooseCivic { .. }
-                if sim
-                    .game
-                    .players
-                    .get(decision.player)
-                    .unwrap()
-                    .civic
-                    .is_none() =>
-            {
-                1
-            }
-            Command::SetProduction { city, .. }
-                if sim.game.cities.get(*city).unwrap().production.is_none() =>
-            {
-                2
-            }
+            _ if decision.is_required_command(c) => 1,
             Command::EndTurn => 3,
             _ => 10,
         };
-        let command = decision.legal_commands.into_iter().min_by_key(priority);
+        let command = decision
+            .legal_commands
+            .iter()
+            .min_by_key(|c| priority(c))
+            .cloned();
         if let Some(c) = command {
             sim.execute(decision.player, c).unwrap();
         } else {
