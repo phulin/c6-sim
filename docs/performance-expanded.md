@@ -239,3 +239,9 @@ temporary export of that commit. It ran 50 rounds and accepted 6,331 commands in
 cities and eighteen units. This run includes setup, policies, observations,
 action discovery and simulation. Its command trajectory differs from the
 failed run.
+
+After the activation and economic settlement refactors, the same isolated
+release build and match at `03f628ac169e9863160c43fc03617d8ac7c404d0` completed
+with status 0. It accepted 6,331 actions in 50 rounds in 21.31 seconds
+(297.04 actions/s). Player 3 won by Score. This early-game fixture does not
+exercise late-game fuel generation under load.
