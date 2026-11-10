@@ -691,3 +691,91 @@ fn rationalism_scales_both_base_and_powered_research_lab_yields() {
         (building_science / 2 + 250) * 120 / 100
     );
 }
+
+#[test]
+fn shared_terrain_capabilities_preserve_entry_rules_without_implying_border_access() {
+    use c6_sim::{query::MovementCapabilities, rules::Domain};
+    let land = MovementCapabilities {
+        domain: Domain::Land,
+        can_embark: false,
+        can_enter_ocean: false,
+    };
+    let embarked = MovementCapabilities {
+        can_embark: true,
+        ..land
+    };
+    let ocean = MovementCapabilities {
+        can_enter_ocean: true,
+        ..embarked
+    };
+    let sea = MovementCapabilities {
+        domain: Domain::Sea,
+        ..land
+    };
+    let coast = Plot {
+        terrain: Terrain::Coast,
+        ..Default::default()
+    };
+    let deep = Plot {
+        terrain: Terrain::Ocean,
+        ..Default::default()
+    };
+    let mountain = Plot {
+        terrain: Terrain::Mountain,
+        ..Default::default()
+    };
+    assert!(!query::terrain_entry_allowed(&land, &coast));
+    assert!(query::terrain_entry_allowed(&embarked, &coast));
+    assert!(!query::terrain_entry_allowed(&embarked, &deep));
+    assert!(query::terrain_entry_allowed(&ocean, &deep));
+    assert!(query::terrain_entry_allowed(&sea, &coast));
+    assert!(!query::terrain_entry_allowed(&sea, &deep));
+    assert!(!query::terrain_entry_allowed(&sea, &Plot::default()));
+    assert!(query::terrain_entry_allowed(
+        &sea,
+        &Plot {
+            city: Some(CityId(0)),
+            ..Default::default()
+        }
+    ));
+    assert!(!query::terrain_entry_allowed(&ocean, &mountain));
+    let encoded = serde_json::to_string(&ocean).unwrap();
+    assert_eq!(
+        serde_json::from_str::<MovementCapabilities>(&encoded).unwrap(),
+        ocean
+    );
+
+    let (rules, mut game, a, b) = fixture();
+    let unit = game.units.insert(Unit {
+        owner: a,
+        kind: "warrior".into(),
+        plot: PlotId(20),
+        hp: 100,
+        ..Default::default()
+    });
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .technologies
+        .extend(["shipbuilding".into(), "cartography".into()]);
+    game.players
+        .get_mut(b)
+        .unwrap()
+        .civics
+        .insert("early_empire".into());
+    let tile = game.board.get_mut(PlotId(21)).unwrap();
+    tile.terrain = Terrain::Ocean;
+    tile.owner = Some(b);
+    let capabilities = query::movement_capabilities(&rules, &game, unit).unwrap();
+    assert_eq!(capabilities, ocean);
+    assert!(query::terrain_entry_allowed(
+        &capabilities,
+        game.board.get(PlotId(21)).unwrap()
+    ));
+    assert!(
+        !query::can_enter(&rules, &game, unit, PlotId(21)),
+        "terrain eligibility grants no foreign border access"
+    );
+    game.board.get_mut(PlotId(21)).unwrap().owner = None;
+    assert!(query::can_enter(&rules, &game, unit, PlotId(21)));
+}

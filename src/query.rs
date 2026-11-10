@@ -524,6 +524,61 @@ fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Uni
             },
     })
 }
+/// Own-unit capabilities, independent of destination knowledge or occupancy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MovementCapabilities {
+    pub domain: Domain,
+    pub can_embark: bool,
+    pub can_enter_ocean: bool,
+}
+
+/// Reads only the unit's definition and its owner's technology and earned abilities.
+pub fn movement_capabilities(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+) -> Option<MovementCapabilities> {
+    let unit = game.units.get(id)?;
+    let definition = rules.units.get(&unit.kind)?;
+    let player = game.players.get(unit.owner)?;
+    let robot = definition.class == UnitClass::GiantDeathRobot;
+    Some(MovementCapabilities {
+        domain: definition.domain,
+        can_embark: definition.domain == Domain::Land
+            && (robot
+                || player.technologies.contains("shipbuilding")
+                || crate::civilization::complete::can_embark(rules, game, id)),
+        can_enter_ocean: player.technologies.contains("cartography")
+            || crate::civilization::complete::can_enter_ocean(rules, game, id)
+            || definition.domain == Domain::Land && robot
+            || definition.domain == Domain::Sea
+                && crate::culture::empire_bonus(
+                    game,
+                    unit.owner,
+                    crate::culture::EmpireBonusKind::NavalOcean,
+                ) != 0,
+    })
+}
+
+/// Terrain/domain eligibility shared by truth-state validation and observed navigation.
+/// Borders, occupants, natural wonders and stale or unknown knowledge need separate checks.
+pub fn terrain_entry_allowed(capabilities: &MovementCapabilities, plot: &Plot) -> bool {
+    if plot.terrain == Terrain::Mountain {
+        return false;
+    }
+    match capabilities.domain {
+        Domain::Sea => {
+            (is_water(plot) || plot.city.is_some())
+                && (plot.terrain != Terrain::Ocean || capabilities.can_enter_ocean)
+        }
+        Domain::Land if is_water(plot) => {
+            capabilities.can_embark
+                && (plot.terrain != Terrain::Ocean || capabilities.can_enter_ocean)
+        }
+        _ => true,
+    }
+}
+
 pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
     let Some(u) = game.units.get(id) else {
         return false;
@@ -535,46 +590,17 @@ pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
         return false;
     };
     if !crate::geography::passable(game, to)
-        || p.terrain == Terrain::Mountain
         || p.city
             .and_then(|id| game.cities.get(id))
             .is_some_and(|c| c.owner != u.owner)
     {
         return false;
     }
-    let Some(player) = game.players.get(u.owner) else {
+    let Some(capabilities) = movement_capabilities(rules, game, id) else {
         return false;
     };
-    match d.domain {
-        Domain::Sea
-            if p.terrain == Terrain::Ocean
-                && !player.technologies.contains("cartography")
-                && crate::culture::empire_bonus(
-                    game,
-                    u.owner,
-                    crate::culture::EmpireBonusKind::NavalOcean,
-                ) == 0
-                && !crate::civilization::complete::can_enter_ocean(rules, game, id) =>
-        {
-            return false;
-        }
-        Domain::Sea if !is_water(p) && p.city.is_none() => return false,
-        Domain::Land if is_water(p) => {
-            if d.class != UnitClass::GiantDeathRobot
-                && !player.technologies.contains("shipbuilding")
-                && !crate::civilization::complete::can_embark(rules, game, id)
-            {
-                return false;
-            }
-            if p.terrain == Terrain::Ocean
-                && d.class != UnitClass::GiantDeathRobot
-                && !player.technologies.contains("cartography")
-                && !crate::civilization::complete::can_enter_ocean(rules, game, id)
-            {
-                return false;
-            }
-        }
-        _ => {}
+    if !terrain_entry_allowed(&capabilities, p) {
+        return false;
     }
     let free_borders = d.class == UnitClass::Religious && u.kind != "inquisitor"
         || crate::rock_bands::may_enter(game, id, to) == Some(true);
@@ -1114,7 +1140,7 @@ fn can_acquire(
             let d = rules.wonders.get(kind).ok_or("unknown wonder")?;
             let p = game.board.get(*plot).ok_or("unknown plot")?;
             if crate::culture::protected_plot(game, *plot)
-                || game.world.wonders.contains_key(kind)
+                || crate::ordinary_content::wonder_previously_built(game, kind)
                 || !c.territory.contains(plot)
                 || p.owner != Some(c.owner)
                 || p.city.is_some()
@@ -1495,6 +1521,12 @@ pub fn production_cost_in_city(
         Some(crate::environment::flood_barrier_cost(game, city))
     } else if let Production::District { kind, .. } = item {
         crate::city_economy::district_cost(rules, game, city, kind)
+    } else if let Production::Unit(key) = item {
+        let owner = game.cities.get(city)?.owner;
+        Some(apply_percent(
+            production_cost(rules, item)?,
+            crate::ordinary_content::unit_production_cost_percent(rules, game, owner, key),
+        ))
     } else {
         production_cost(rules, item)
     }
@@ -1561,7 +1593,7 @@ pub fn purchase_percent(
     };
     let owner = game.cities.get(city).map(|c| c.owner);
     let ordinary = owner.map_or(0, |actor| {
-        crate::ordinary_content::purchase_percent(game, actor, item)
+        crate::ordinary_content::purchase_percent(rules, game, actor, item)
     });
     (base - discount + ordinary).max(0)
 }
