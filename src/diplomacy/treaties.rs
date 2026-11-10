@@ -185,6 +185,12 @@ pub fn has_open_borders(game: &Game, owner: PlayerId, visitor: PlayerId) -> bool
         })
 }
 pub(super) fn accept_offer(game: &mut Game, offer: Offer) {
+    let partners = [offer.proposer, offer.target];
+    let new_alliance = (offer.give.alliance.is_some() || offer.receive.alliance.is_some())
+        && game
+            .diplomacy
+            .relation(offer.proposer, offer.target)
+            .is_none_or(|r| !r.alliance);
     let until = game.turn.saturating_add(offer.duration);
     for (from, to, terms) in [
         (offer.proposer, offer.target, offer.give),
@@ -218,6 +224,17 @@ pub(super) fn accept_offer(game: &mut Game, offer: Offer) {
             terms,
             until,
         });
+    }
+    if new_alliance {
+        for partner in partners {
+            crate::research_boosts::record(
+                game,
+                partner,
+                crate::research_boosts::Event::Occurred(
+                    crate::research_boosts::Historical::AllianceFormed,
+                ),
+            );
+        }
     }
 }
 pub(super) fn validate_war(
@@ -258,6 +275,7 @@ pub(super) fn declare_war(
     target: PlayerId,
     casus_belli: CasusBelli,
 ) {
+    let new_war = !crate::systems::is_at_war(game, actor, target);
     sever_treaties(game, actor, target);
     let turn = game.turn;
     let r = game.diplomacy.relation_mut(actor, target);
@@ -277,6 +295,17 @@ pub(super) fn declare_war(
             casus_belli,
         },
     );
+    if new_war {
+        crate::research_boosts::record(
+            game,
+            target,
+            crate::research_boosts::Event::Occurred(
+                crate::research_boosts::Historical::DeclarationOfWarReceived,
+            ),
+        );
+    }
+    // Neither surprise nor the reduced formal-war contract implements a
+    // qualifying advanced casus belli. Do not award that historical event.
     let routes: Vec<_> = game
         .trade_routes
         .iter()

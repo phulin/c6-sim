@@ -288,6 +288,19 @@ fn formal_war_waits_five_turns_and_peace_requires_ten_turns() {
     assert!(d::validate(&rules, &game, a, &war).is_err());
     game.turn = 5;
     act(&rules, &mut game, a, war);
+    use c6_sim::research_boosts::Historical;
+    assert_eq!(
+        history_count(&game, b, Historical::DeclarationOfWarReceived),
+        1
+    );
+    assert_eq!(
+        history_count(&game, a, Historical::DeclarationOfWarReceived),
+        0
+    );
+    assert_eq!(
+        history_count(&game, a, Historical::WarDeclaredWithCasusBelli),
+        0
+    );
     let peace = Command::Propose {
         target: b,
         give: Terms {
@@ -427,6 +440,24 @@ fn friendship_and_alliance_expire_without_allowing_early_war() {
             accept: true,
         },
     );
+    for partner in [a, b] {
+        assert_eq!(
+            history_count(
+                &game,
+                partner,
+                c6_sim::research_boosts::Historical::AllianceFormed
+            ),
+            1
+        );
+        assert_eq!(
+            history_count(
+                &game,
+                partner,
+                c6_sim::research_boosts::Historical::AllianceLevelTwo
+            ),
+            0
+        );
+    }
     assert!(d::has_open_borders(&game, a, b));
     assert!(d::has_open_borders(&game, b, a));
     for turn in 1..=10 {
@@ -558,4 +589,14 @@ fn independent_citystate_peace_requires_explicit_citystate_response() {
         },
     );
     assert!(!c6_sim::systems::is_at_war(&game, a, cs));
+}
+
+fn history_count(game: &Game, actor: PlayerId, event: c6_sim::research_boosts::Historical) -> u32 {
+    game.systems
+        .research_boosts
+        .players
+        .get(&actor)
+        .and_then(|h| h.counters.get(&event))
+        .copied()
+        .unwrap_or(0)
 }
