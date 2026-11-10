@@ -194,13 +194,14 @@ fn mission_effects_rng_and_promotion() {
         assert_eq!(g.systems.espionage.spies[&spy].level, 1);
         match mission {
             Mission::SiphonFunds => assert_eq!(g.players.get(PlayerId(1)).unwrap().gold, 5000),
-            Mission::StealTechBoost => assert!(
-                g.players
-                    .get(PlayerId(0))
-                    .unwrap()
-                    .boosted_techs
-                    .contains("pottery")
-            ),
+            Mission::StealTechBoost => {
+                let player = g.players.get(PlayerId(0)).unwrap();
+                assert!(player.boosted_techs.contains("pottery"));
+                assert_eq!(
+                    player.research.invested("pottery"),
+                    r.technologies["pottery"].cost * 40 / 100
+                );
+            }
             Mission::SabotageProduction => {
                 assert!(g.districts.get(d).unwrap().pillaged);
                 assert_eq!(c6_sim::production::progress(&g, away), 0);

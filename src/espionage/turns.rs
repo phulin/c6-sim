@@ -198,11 +198,14 @@ fn effect(
                 return false;
             }
             let i = game.rng.gameplay.below(candidates.len() as u32).unwrap() as usize;
-            game.players
-                .get_mut(actor)
-                .unwrap()
-                .boosted_techs
-                .insert(candidates[i].clone());
+            crate::research::grant_boost(
+                rules,
+                game,
+                actor,
+                &candidates[i],
+                crate::research::ResearchKind::Technology,
+            )
+            .expect("eligible stolen Eureka");
         }
         Mission::GreatWorkHeist => {
             // Select deterministically at resolution; target inventory never appears in legal queries.

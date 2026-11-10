@@ -271,11 +271,14 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                         .cloned()
                         .collect();
                     if let Some(index) = game.rng.gameplay.below(boosts.len() as u32) {
-                        game.players
-                            .get_mut(to)
-                            .unwrap()
-                            .boosted_techs
-                            .insert(boosts[index as usize].clone());
+                        crate::research::grant_boost(
+                            rules,
+                            game,
+                            to,
+                            &boosts[index as usize],
+                            crate::research::ResearchKind::Technology,
+                        )
+                        .expect("eligible research alliance Eureka");
                     }
                 }
             }

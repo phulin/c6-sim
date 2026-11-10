@@ -321,6 +321,26 @@ fn alliances_gain_levels_keep_experience_and_apply_typed_benefits() {
         d::alliance_incoming_yields(&g, PlayerId(1), PlayerId(0)).science,
         100
     );
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .insert("writing".into());
+    g.systems
+        .diplomacy
+        .alliances
+        .get_mut(&key)
+        .unwrap()
+        .boost_elapsed = 29;
+    g.turn = 2;
+    d::on_round(&r, &mut g);
+    let ally = g.players.get(PlayerId(1)).unwrap();
+    assert!(ally.boosted_techs.contains("writing"));
+    assert_eq!(
+        ally.research.invested("writing"),
+        r.technologies["writing"].cost * 40 / 100
+    );
+
     let a = g.systems.diplomacy.alliances.get_mut(&key).unwrap();
     a.experience = 24000;
     a.kind = AllianceKind::Military;
