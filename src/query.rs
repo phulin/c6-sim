@@ -551,6 +551,7 @@ pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
     let unit_layer = layer(d.class);
     !game.units.iter().any(|(other, v)| {
         other != id
+            && !(unit_layer == 0 && crate::trade::is_active_trader(game, other))
             && v.kind != "spy"
             && v.plot == to
             && (v.owner != u.owner

@@ -106,15 +106,23 @@ fn current_alliance_changes_both_route_endpoints_and_expires() {
     let (rules, mut game, a, b) = fixture();
     let origin = city(&mut game, a, PlotId(20));
     let destination = city(&mut game, b, PlotId(90));
-    let route = TradeRoute {
+    let trader = game.units.insert(Unit {
+        owner: a,
+        kind: "trader".into(),
+        plot: PlotId(20),
+        hp: 100,
+        ..Default::default()
+    });
+    let path = c6_sim::trade::find_path(&rules, &game, a, origin, destination).unwrap();
+    let route = c6_sim::trade::TradeRoute {
         owner: a,
         origin,
         destination,
-        remaining_turns: 10,
-        yields: Yields {
-            gold: 300,
-            ..Yields::ZERO
-        },
+        trader,
+        path,
+        path_index: 0,
+        returning: false,
+        elapsed_turns: 0,
     };
     game.trade_routes.insert(route.clone());
     let before_a = query::city_yields(&rules, &game, origin);
