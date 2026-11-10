@@ -300,6 +300,46 @@ fn prophet_recruit_spawns_real_unit_and_no_alternate_founding() {
     );
     assert!(g.world.religions.is_empty());
     assert_eq!(g.systems.culture.people[0].charges, 0);
+    use c6_sim::research_boosts::Historical;
+    assert_eq!(
+        g.systems.research_boosts.players[&PlayerId(0)].counters
+            [&Historical::GreatProphetRecruited],
+        1
+    );
+    for (class, event) in [
+        (Class::Scientist, Historical::GreatScientistRecruited),
+        (Class::Artist, Historical::GreatArtistRecruited),
+        (Class::Musician, Historical::GreatMusicianRecruited),
+        (Class::Merchant, Historical::GreatMerchantRecruited),
+    ] {
+        let cost = culture::candidate(&g, class).unwrap().cost;
+        g.players
+            .get_mut(PlayerId(0))
+            .unwrap()
+            .great_people_points
+            .insert(class.key().into(), cost);
+        execute(
+            &r,
+            &mut g,
+            Command::Recruit {
+                class,
+                payment: Payment::Points,
+            },
+        );
+        assert_eq!(
+            g.systems.research_boosts.players[&PlayerId(0)].counters[&event],
+            1
+        );
+        let cmd = Command::Recruit {
+            class,
+            payment: Payment::Points,
+        };
+        assert!(culture::validate(&r, &g, PlayerId(0), &cmd).is_err());
+        assert_eq!(
+            g.systems.research_boosts.players[&PlayerId(0)].counters[&event],
+            1
+        );
+    }
 }
 #[test]
 fn archaeology_creates_artifacts_with_external_origin_choice() {
@@ -354,6 +394,11 @@ fn archaeology_creates_artifacts_with_external_origin_choice() {
     assert!(g.systems.culture.excavated.contains(&plot));
     assert!(!g.systems.culture.sites.contains_key(&plot));
     assert_eq!(g.units.get(unit).unwrap().charges, 2);
+    assert_eq!(
+        g.systems.research_boosts.players[&actor].counters
+            [&c6_sim::research_boosts::Historical::ArtifactExtracted],
+        1
+    );
 }
 #[test]
 fn naturalists_cost_faith_and_parks_require_diamond_owned_land() {

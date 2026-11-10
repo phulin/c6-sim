@@ -499,6 +499,18 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 owner: actor,
                 charges,
             });
+            use crate::research_boosts::{Event, Historical};
+            let event = match class {
+                Class::Scientist => Some(Historical::GreatScientistRecruited),
+                Class::Artist => Some(Historical::GreatArtistRecruited),
+                Class::Musician => Some(Historical::GreatMusicianRecruited),
+                Class::Merchant => Some(Historical::GreatMerchantRecruited),
+                Class::Prophet => Some(Historical::GreatProphetRecruited),
+                _ => None,
+            };
+            if let Some(event) = event {
+                crate::research_boosts::record(game, actor, Event::Occurred(event));
+            }
         }
         Command::Pass { class } => {
             let d = candidate(game, class).unwrap();
@@ -600,6 +612,13 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 location: to,
             });
             consume_unit(game, actor, unit);
+            crate::research_boosts::record(
+                game,
+                actor,
+                crate::research_boosts::Event::Occurred(
+                    crate::research_boosts::Historical::ArtifactExtracted,
+                ),
+            );
         }
         Command::FoundPark { unit, city, plots } => {
             game.systems.culture.parks.push(Park { city, plots });
