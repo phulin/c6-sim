@@ -1,0 +1,351 @@
+use c6_sim::{
+    content::stock_ruleset,
+    culture::{self, ArtKind, Slot, Work, WorkKind},
+    ids::*,
+    model::*,
+    rock_bands::{self, Command, Promotion},
+    setup::{GameConfig, new_game},
+};
+fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
+    let mut r = stock_ruleset();
+    rock_bands::install_rules(&mut r);
+    let mut g = new_game(
+        &r,
+        GameConfig {
+            major_players: 3,
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let mut cities = vec![];
+    for actor in [PlayerId(0), PlayerId(1)] {
+        let plot = PlotId(100 + actor.0 * 10);
+        let c = g.cities.insert(City {
+            owner: actor,
+            founder: actor,
+            plot,
+            capital: true,
+            population: 5,
+            loyalty: 100,
+            territory: [plot].into(),
+            ..City::default()
+        });
+        let p = g.players.get_mut(actor).unwrap();
+        p.cities.push(c);
+        p.capital = Some(c);
+        p.met.extend([PlayerId(0), PlayerId(1), PlayerId(2)]);
+        g.board.get_mut(plot).unwrap().owner = Some(actor);
+        g.board.get_mut(plot).unwrap().city = Some(c);
+        cities.push(c);
+    }
+    (r, g, cities[0], cities[1])
+}
+fn work(
+    city: CityId,
+    building: &str,
+    index: u8,
+    kind: WorkKind,
+    creator: &str,
+    origin: PlayerId,
+) -> Work {
+    Work {
+        name: format!("{creator}-{index}"),
+        creator: creator.into(),
+        kind,
+        era: Era::Ancient,
+        origin,
+        location: Slot {
+            city,
+            building: building.into(),
+            index,
+        },
+    }
+}
+fn district(g: &mut Game, city: CityId, kind: &str, plot: PlotId, buildings: &[&str]) {
+    let id = g.districts.insert(District {
+        city,
+        kind: kind.into(),
+        plot,
+        buildings: buildings.iter().map(|x| (*x).into()).collect(),
+        ..District::default()
+    });
+    g.cities.get_mut(city).unwrap().districts.push(id);
+    g.cities.get_mut(city).unwrap().territory.insert(plot);
+    let owner = g.cities.get(city).unwrap().owner;
+    let p = g.board.get_mut(plot).unwrap();
+    p.owner = Some(owner);
+    p.district = Some(id);
+}
+#[test]
+fn per_opponent_floors_initial_count_and_death_are_canonical() {
+    let (_, mut g, _, _) = fixture();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    let c = PlayerId(2);
+    culture::record_culture(&mut g, b, 100000);
+    culture::accrue_tourism(&mut g, a, b, 59999);
+    culture::accrue_tourism(&mut g, a, c, 59999);
+    assert_eq!(culture::visiting_tourists(&g, a), 0);
+    culture::accrue_tourism(&mut g, a, b, 1);
+    assert_eq!(culture::visiting_tourists(&g, a), 1);
+    assert_eq!(culture::domestic_tourists(&g, b), 10);
+    g.players.get_mut(b).unwrap().alive = false;
+    assert_eq!(culture::visiting_tourists(&g, a), 0);
+    assert_eq!(culture::tourist_threshold(&g), 60000);
+    assert_eq!(g.systems.culture.tourism_by_target[&a][&b], 60000);
+}
+#[test]
+fn art_theming_categories_creators_and_cooldown() {
+    let (r, mut g, c, _) = fixture();
+    let p = PlotId(102);
+    district(&mut g, c, "theater_square", p, &["art_museum"]);
+    for (i, creator) in ["a", "b", "c"].iter().enumerate() {
+        g.systems.culture.works.push(work(
+            c,
+            "art_museum",
+            i as u8,
+            WorkKind::Art(ArtKind::Landscape),
+            creator,
+            PlayerId(0),
+        ));
+    }
+    assert!(culture::themed(&g, c, "art_museum"));
+    assert_eq!(culture::city_yields(&r, &g, c).culture, 1800);
+    assert_eq!(culture::tourism(&g, PlayerId(0)), 1200);
+    g.systems.culture.work_created_turn.insert(0, g.turn);
+    assert!(!culture::work_move_allowed(&g, 0));
+    g.turn += 10;
+    assert!(culture::work_move_allowed(&g, 0));
+    g.systems.culture.works[1].creator = "a".into();
+    assert!(!culture::themed(&g, c, "art_museum"));
+}
+#[test]
+fn artifacts_must_fill_museum_and_distinct_origins_theme() {
+    let (_, mut g, c, _) = fixture();
+    district(
+        &mut g,
+        c,
+        "theater_square",
+        PlotId(102),
+        &["archaeological_museum"],
+    );
+    for i in 0..2 {
+        g.systems.culture.works.push(work(
+            c,
+            "archaeological_museum",
+            i,
+            WorkKind::Artifact,
+            "site",
+            PlayerId(u32::from(i)),
+        ));
+    }
+    assert!(!culture::work_move_allowed(&g, 0));
+    g.systems.culture.works.push(work(
+        c,
+        "archaeological_museum",
+        2,
+        WorkKind::Artifact,
+        "site",
+        PlayerId(2),
+    ));
+    assert!(culture::work_move_allowed(&g, 0));
+    assert!(culture::themed(&g, c, "archaeological_museum"));
+    g.systems.culture.works[2].origin = PlayerId(1);
+    assert!(!culture::themed(&g, c, "archaeological_museum"));
+}
+#[test]
+fn relics_storage_reliquaries_and_negative_religious_modifiers() {
+    let (r, mut g, c, foreign) = fixture();
+    // Early Empire enforces borders. Keep the destination closed so this test
+    // isolates religious penalties without an additional Open Borders modifier.
+    g.players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .civics
+        .insert("early_empire".into());
+    assert!(!c6_sim::diplomacy::has_open_borders(
+        &g,
+        PlayerId(1),
+        PlayerId(0)
+    ));
+    let rel = g.world.religions.insert(Religion {
+        founder: PlayerId(0),
+        holy_city: Some(c),
+        name: "Test".into(),
+        beliefs: ["reliquaries".into()].into(),
+    });
+    g.players.get_mut(PlayerId(0)).unwrap().religion = Some(rel);
+    g.cities
+        .get_mut(c)
+        .unwrap()
+        .religion_followers
+        .insert(rel, 5);
+    assert!(culture::create_relic(&mut g, PlayerId(0), Some(c)));
+    assert!(!culture::create_relic(&mut g, PlayerId(0), Some(c)));
+    assert_eq!(culture::city_yields(&r, &g, c).faith, 1200);
+    assert_eq!(culture::tourism_sources(&g, PlayerId(0)).religious, 3200);
+    g.players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .civics
+        .insert("the_enlightenment".into());
+    assert_eq!(culture::tourism_to(&g, PlayerId(0), PlayerId(1)), 0);
+    g.cities
+        .get_mut(foreign)
+        .unwrap()
+        .religion_followers
+        .insert(rel, 5);
+    assert_eq!(culture::tourism_to(&g, PlayerId(0), PlayerId(1)), 1600);
+    g.world.wonders.insert("cristo_redentor".into(), c);
+    assert!(culture::tourism_to(&g, PlayerId(0), PlayerId(1)) >= 3200);
+}
+#[test]
+fn park_is_vertical_and_amenities_follow_city() {
+    let (r, mut g, c, _) = fixture();
+    let hex = c6_sim::hex::Hex { q: 5, r: 5 };
+    let middle = g.board.id_at(hex).unwrap();
+    let vertical = [
+        middle,
+        g.board.id_at(c6_sim::hex::Hex { q: 6, r: 5 }).unwrap(),
+        g.board.id_at(c6_sim::hex::Hex { q: 6, r: 4 }).unwrap(),
+        g.board.id_at(c6_sim::hex::Hex { q: 5, r: 6 }).unwrap(),
+    ];
+    let actor = PlayerId(0);
+    for plot in vertical {
+        g.cities.get_mut(c).unwrap().territory.insert(plot);
+        let p = g.board.get_mut(plot).unwrap();
+        *p = Plot {
+            owner: Some(actor),
+            appeal: 3,
+            ..Plot::default()
+        };
+    }
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("conservation".into());
+    let unit = g.units.insert(Unit {
+        owner: actor,
+        kind: "naturalist".into(),
+        plot: middle,
+        charges: 1,
+        movement: 400,
+        ..Unit::default()
+    });
+    g.players.get_mut(actor).unwrap().units.push(unit);
+    let cmd = culture::Command::FoundPark {
+        unit,
+        city: c,
+        plots: vertical,
+    };
+    culture::validate(&r, &g, actor, &cmd).unwrap();
+    culture::apply(&r, &mut g, actor, cmd);
+    assert_eq!(culture::tourism(&g, actor), 1200);
+    assert_eq!(culture::park_amenities(&g, c), 200);
+    assert!(!g.units.contains(unit));
+}
+#[test]
+fn rock_band_decisions_rng_venue_and_retirement() {
+    let (r, mut g, c, foreign) = fixture();
+    let actor = PlayerId(0);
+    {
+        let p = g.players.get_mut(actor).unwrap();
+        p.faith = 500000;
+        p.civics.insert("cold_war".into());
+        p.policies.insert("hallyu".into());
+    }
+    let purchase = Command::Purchase {
+        city: c,
+        name: "Public Rules".into(),
+    };
+    rock_bands::validate(&r, &g, actor, &purchase).unwrap();
+    rock_bands::apply(&r, &mut g, actor, purchase);
+    assert_eq!(rock_bands::purchase_cost(&g, actor), 70000);
+    let unit = *g.systems.culture.rock_bands.bands.keys().next().unwrap();
+    assert_eq!(g.systems.culture.rock_bands.bands[&unit].offered.len(), 12);
+    g.units.get_mut(unit).unwrap().movement = 400;
+    let promote = Command::Promote {
+        unit,
+        promotion: Promotion::GlamRock,
+    };
+    rock_bands::validate(&r, &g, actor, &promote).unwrap();
+    rock_bands::apply(&r, &mut g, actor, promote);
+    let plot = PlotId(111);
+    district(
+        &mut g,
+        foreign,
+        "theater_square",
+        plot,
+        &["amphitheater", "broadcast_center"],
+    );
+    let u = g.units.get_mut(unit).unwrap();
+    u.plot = plot;
+    u.movement = 400;
+    assert_eq!(rock_bands::venue(&g, unit).unwrap().base_tourism, 1000);
+    assert_eq!(rock_bands::venue(&g, unit).unwrap().level_bonus, 2);
+    let before = g.rng.clone();
+    let serialized = serde_json::to_string(&g).unwrap();
+    let mut replay: Game = serde_json::from_str(&serialized).unwrap();
+    let concert = Command::Concert { unit };
+    rock_bands::validate(&r, &g, actor, &concert).unwrap();
+    rock_bands::apply(&r, &mut g, actor, concert.clone());
+    rock_bands::apply(&r, &mut replay, actor, concert);
+    assert_eq!(
+        serde_json::to_string(&g).unwrap(),
+        serde_json::to_string(&replay).unwrap()
+    );
+    assert_ne!(g.rng.gameplay, before.gameplay);
+    assert_eq!(g.rng.policy, before.policy);
+    let result = &g.systems.culture.rock_bands.concerts[0];
+    assert_eq!(g.units.contains(unit), !result.retired);
+    assert!(result.tourism > 0);
+    assert_eq!(
+        g.systems.culture.tourism_by_target[&actor][&PlayerId(1)],
+        result.tourism
+    );
+}
+#[test]
+fn observations_hide_other_peoples_works_and_bands_and_city_removal_preserves_ids() {
+    let (_, mut g, c, foreign) = fixture();
+    g.systems
+        .culture
+        .works
+        .push(work(c, "palace", 0, WorkKind::Writing, "ours", PlayerId(0)));
+    g.systems.culture.works.push(work(
+        foreign,
+        "palace",
+        0,
+        WorkKind::Music,
+        "theirs",
+        PlayerId(1),
+    ));
+    let obs = culture::observation(&g, PlayerId(0));
+    assert_eq!(obs.works.len(), 1);
+    culture::on_city_removed(&mut g, c);
+    assert!(culture::observation(&g, PlayerId(0)).works.is_empty());
+    assert_eq!(g.systems.culture.works.len(), 2);
+    assert_eq!(g.systems.culture.works[1].creator, "theirs");
+}
+#[test]
+fn performance_outcomes_cover_disbanding_and_tourism_government_rules() {
+    let mut rng = c6_sim::rng::Rng::new(1);
+    let outcomes: (Vec<_>, Vec<_>) = (0..100)
+        .map(|_| rock_bands::performance_stars(&mut rng, 1))
+        .partition(|&stars| stars <= 2);
+    assert!(!outcomes.0.is_empty() && !outcomes.1.is_empty());
+    assert_eq!(
+        culture::government_tourism_percent("democracy", "communism"),
+        -40
+    );
+    assert_eq!(
+        culture::government_tourism_percent("democracy", "monarchy"),
+        -20
+    );
+    assert_eq!(
+        culture::government_tourism_percent("monarchy", "merchant_republic"),
+        0
+    );
+}

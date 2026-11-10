@@ -1,0 +1,564 @@
+//! Public-reference Rock Band rules with portable simulator RNG.
+//! Performance probabilities use the rounded public table, not native RNG reconstruction.
+use crate::{culture, ids::*, model::*, rules::*};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Promotion {
+    AlbumCoverArt,
+    ArenaRock,
+    GlamRock,
+    GoesTo11,
+    Indie,
+    MusicFestival,
+    PopStar,
+    ReggaeRock,
+    ReligiousRock,
+    Roadies,
+    SpaceRock,
+    SurfBand,
+}
+pub const PROMOTIONS: [Promotion; 12] = [
+    Promotion::AlbumCoverArt,
+    Promotion::ArenaRock,
+    Promotion::GlamRock,
+    Promotion::GoesTo11,
+    Promotion::Indie,
+    Promotion::MusicFestival,
+    Promotion::PopStar,
+    Promotion::ReggaeRock,
+    Promotion::ReligiousRock,
+    Promotion::Roadies,
+    Promotion::SpaceRock,
+    Promotion::SurfBand,
+];
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct State {
+    pub purchased: BTreeMap<PlayerId, u32>,
+    pub bands: BTreeMap<UnitId, Band>,
+    pub concerts: Vec<Concert>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Band {
+    pub owner: PlayerId,
+    pub name: String,
+    pub level: u8,
+    pub album_sales: u32,
+    pub promotions: BTreeSet<Promotion>,
+    pub offered: Vec<Promotion>,
+    pub performed: BTreeSet<PlotId>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Command {
+    Purchase { city: CityId, name: String },
+    Name { unit: UnitId, name: String },
+    Promote { unit: UnitId, promotion: Promotion },
+    Concert { unit: UnitId },
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Concert {
+    pub turn: u32,
+    pub owner: PlayerId,
+    pub unit: UnitId,
+    pub target: PlayerId,
+    pub plot: PlotId,
+    pub stars: u8,
+    pub tourism: i64,
+    pub retired: bool,
+}
+fn state(game: &Game) -> &State {
+    &game.systems.culture.rock_bands
+}
+fn state_mut(game: &mut Game) -> &mut State {
+    &mut game.systems.culture.rock_bands
+}
+pub fn purchase_cost(game: &Game, actor: PlayerId) -> i32 {
+    let n = state(game)
+        .purchased
+        .get(&actor)
+        .copied()
+        .unwrap_or(0)
+        .min(100000);
+    let base = 60000i32.saturating_add(n as i32 * 10000);
+    let base = base
+        .saturating_mul(crate::environment::speed_percent(game).min(i32::MAX as u32) as i32)
+        / 100;
+    base.saturating_mul(
+        if game
+            .players
+            .get(actor)
+            .is_some_and(|p| p.government == "theocracy")
+        {
+            85
+        } else {
+            100
+        },
+    ) / 100
+}
+fn valid_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.chars().count() <= 80 && !name.chars().any(char::is_control)
+}
+pub fn movement_bonus(game: &Game, unit: UnitId) -> i32 {
+    if state(game)
+        .bands
+        .get(&unit)
+        .is_some_and(|b| b.promotions.contains(&Promotion::Roadies))
+    {
+        4
+    } else {
+        0
+    }
+}
+pub fn may_enter(game: &Game, unit: UnitId, plot: PlotId) -> Option<bool> {
+    let u = game.units.get(unit)?;
+    if u.kind != "rock_band" {
+        return None;
+    }
+    Some(game.board.get(plot).is_some_and(|t| {
+        t.owner.is_none_or(|o| {
+            o == u.owner
+                || game
+                    .players
+                    .get(o)
+                    .is_some_and(|p| !p.policies.contains("music_censorship"))
+        })
+    }))
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Venue {
+    pub city: CityId,
+    pub target: PlayerId,
+    pub base_tourism: i32,
+    pub level_bonus: u8,
+}
+pub fn venue(game: &Game, unit: UnitId) -> Option<Venue> {
+    let u = game.units.get(unit)?;
+    let b = state(game).bands.get(&unit)?;
+    let plot = game.board.get(u.plot)?;
+    let target = plot.owner?;
+    if target == u.owner
+        || !game.players.get(target).is_some_and(|p| {
+            p.alive && p.kind == PlayerKind::Major && !p.policies.contains("music_censorship")
+        })
+    {
+        return None;
+    }
+    let has = |p| b.promotions.contains(&p);
+    let city = game
+        .cities
+        .iter()
+        .find(|(_, c)| c.owner == target && c.territory.contains(&u.plot))
+        .map(|(id, _)| id)?;
+    let mut candidates = vec![];
+    if plot
+        .wonder
+        .as_ref()
+        .is_some_and(|w| game.world.wonders.contains_key(w))
+    {
+        candidates.push((1000, if has(Promotion::AlbumCoverArt) { 1 } else { 0 }));
+    }
+    if has(Promotion::MusicFestival)
+        && (game
+            .systems
+            .culture
+            .parks
+            .iter()
+            .any(|p| p.plots.contains(&u.plot))
+            || plot
+                .wonder
+                .as_ref()
+                .is_some_and(|w| !game.world.wonders.contains_key(w)))
+    {
+        candidates.push((1000, 1));
+    }
+    if has(Promotion::SurfBand)
+        && plot
+            .improvement
+            .as_ref()
+            .is_some_and(|i| i.kind == "seaside_resort" && !i.pillaged)
+        && !plot.pillaged
+    {
+        candidates.push((500, 1));
+    }
+    if let Some(d) = plot
+        .district
+        .and_then(|d| game.districts.get(d))
+        .filter(|d| !d.pillaged)
+    {
+        let has_building = |keys: &[&str]| keys.iter().any(|k| d.buildings.contains(*k));
+        let level = match d.kind.as_str() {
+            "theater_square" if has(Promotion::GlamRock) => 2,
+            "entertainment_complex" if has(Promotion::ArenaRock) => 2,
+            "water_park" if has(Promotion::ReggaeRock) => 2,
+            _ => 0,
+        };
+        let (low, high) = match d.kind.as_str() {
+            "theater_square" => (
+                has_building(&["amphitheater", "marae"]),
+                has_building(&["broadcast_center", "film_studio"]),
+            ),
+            "entertainment_complex" => (
+                has_building(&["arena", "tlachtli"]),
+                has_building(&["stadium"]),
+            ),
+            "water_park" => (
+                has_building(&["ferris_wheel"]),
+                has_building(&["aquatics_center"]),
+            ),
+            _ => (false, false),
+        };
+        if low || high {
+            candidates.push((
+                if high {
+                    750 + if low { 250 } else { 0 }
+                } else {
+                    250
+                },
+                level,
+            ));
+        }
+        if d.kind == "campus" {
+            let university = has_building(&["university", "madrasa", "navigation_school"]);
+            if university || has(Promotion::SpaceRock) {
+                candidates.push((
+                    if university && has(Promotion::SpaceRock) {
+                        1000
+                    } else {
+                        500
+                    },
+                    u8::from(has(Promotion::SpaceRock)),
+                ));
+            }
+        }
+        if d.kind == "harbor" {
+            let shipyard = has_building(&["shipyard"]);
+            if shipyard || has(Promotion::SurfBand) {
+                candidates.push((
+                    if shipyard && has(Promotion::SurfBand) {
+                        1000
+                    } else {
+                        500
+                    },
+                    u8::from(has(Promotion::SurfBand)),
+                ));
+            }
+        }
+        if d.kind == "spaceport" && has(Promotion::SpaceRock) {
+            candidates.push((500, 1));
+        }
+    }
+    let (base_tourism, level_bonus) = candidates.into_iter().max()?;
+    Some(Venue {
+        city,
+        target,
+        base_tourism,
+        level_bonus,
+    })
+}
+pub fn validate(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<(), String> {
+    let p = game.players.get(actor).ok_or("unknown Rock Band actor")?;
+    if !p.alive || p.kind != PlayerKind::Major {
+        return Err("living major required".into());
+    }
+    let valid = match cmd {
+        Command::Purchase { city, name } => {
+            valid_name(name)
+                && p.civics.contains("cold_war")
+                && p.faith >= purchase_cost(game, actor)
+                && game.cities.get(*city).is_some_and(|c| c.owner == actor)
+                && crate::query::deployment_plot(rules, game, *city, "rock_band").is_some()
+        }
+        Command::Name { unit, name } => {
+            valid_name(name)
+                && state(game)
+                    .bands
+                    .get(unit)
+                    .is_some_and(|b| b.owner == actor)
+                && game.units.contains(*unit)
+        }
+        Command::Promote { unit, promotion } => {
+            state(game).bands.get(unit).is_some_and(|b| {
+                b.owner == actor
+                    && !b.promotions.contains(promotion)
+                    && b.offered.contains(promotion)
+                    && b.promotions.len() < 3
+            }) && game
+                .units
+                .get(*unit)
+                .is_some_and(|u| u.owner == actor && u.movement > 0)
+        }
+        Command::Concert { unit } => {
+            state(game).bands.get(unit).is_some_and(|b| {
+                b.owner == actor
+                    && valid_name(&b.name)
+                    && b.offered.is_empty()
+                    && !b.performed.contains(
+                        &game
+                            .units
+                            .get(*unit)
+                            .map(|u| u.plot)
+                            .unwrap_or(PlotId(u32::MAX)),
+                    )
+            }) && game
+                .units
+                .get(*unit)
+                .is_some_and(|u| u.owner == actor && u.movement > 0)
+                && venue(game, *unit).is_some()
+        }
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err("Rock Band prerequisites unmet".into())
+    }
+}
+fn offer(game: &mut Game, unit: UnitId) {
+    let Some(b) = state(game).bands.get(&unit) else {
+        return;
+    };
+    if b.promotions.len() >= 3 {
+        return;
+    }
+    let owner = b.owner;
+    let mut available: Vec<_> = PROMOTIONS
+        .into_iter()
+        .filter(|p| !b.promotions.contains(p))
+        .collect();
+    if !game
+        .players
+        .get(owner)
+        .is_some_and(|p| p.policies.contains("hallyu"))
+    {
+        for i in 0..3.min(available.len()) {
+            let j = i + game
+                .rng
+                .gameplay
+                .below((available.len() - i) as u32)
+                .unwrap() as usize;
+            available.swap(i, j);
+        }
+        available.truncate(3);
+    }
+    state_mut(game).bands.get_mut(&unit).unwrap().offered = available;
+}
+/// Rounded public probability table in ascending stars, normalized by its row sum.
+const WEIGHTS: [[u32; 6]; 6] = [
+    [184, 265, 265, 184, 82, 20],
+    [121, 223, 262, 223, 121, 49],
+    [76, 170, 245, 245, 170, 94],
+    [42, 116, 214, 251, 214, 163],
+    [19, 74, 167, 241, 241, 259],
+    [5, 42, 116, 213, 250, 375],
+];
+pub fn performance_stars(rng: &mut crate::rng::Rng, level: u8) -> u8 {
+    let weights = WEIGHTS[(level.clamp(1, 6) - 1) as usize];
+    let mut draw = rng.below(weights.iter().sum()).unwrap();
+    for (i, n) in weights.into_iter().enumerate() {
+        if draw < n {
+            return i as u8 + 1;
+        }
+        draw -= n;
+    }
+    6
+}
+pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+    match cmd {
+        Command::Purchase { city, name } => {
+            let cost = purchase_cost(game, actor);
+            let plot = crate::query::deployment_plot(rules, game, city, "rock_band").unwrap();
+            let unit = game.units.insert(Unit {
+                owner: actor,
+                kind: "rock_band".into(),
+                plot,
+                hp: 100,
+                movement: 0,
+                ..Unit::default()
+            });
+            let p = game.players.get_mut(actor).unwrap();
+            p.faith -= cost;
+            p.units.push(unit);
+            *state_mut(game).purchased.entry(actor).or_default() += 1;
+            state_mut(game).bands.insert(
+                unit,
+                Band {
+                    owner: actor,
+                    name,
+                    level: 1,
+                    album_sales: 0,
+                    promotions: BTreeSet::new(),
+                    offered: vec![],
+                    performed: BTreeSet::new(),
+                },
+            );
+            offer(game, unit);
+        }
+        Command::Name { unit, name } => state_mut(game).bands.get_mut(&unit).unwrap().name = name,
+        Command::Promote { unit, promotion } => {
+            let b = state_mut(game).bands.get_mut(&unit).unwrap();
+            b.promotions.insert(promotion);
+            b.offered.clear();
+            game.units.get_mut(unit).unwrap().movement = 0;
+        }
+        Command::Concert { unit } => {
+            let v = venue(game, unit).unwrap();
+            let plot = game.units.get(unit).unwrap().plot;
+            let b = state(game).bands[&unit].clone();
+            let stars = performance_stars(
+                &mut game.rng.gameplay,
+                b.level.saturating_add(v.level_bonus),
+            );
+            let (sales, bomb) = match stars {
+                1 => (0, -25),
+                2 => (0, 100),
+                3 => (50, -25),
+                4 => (100, 150),
+                5 => (150, 0),
+                _ => (200, 200),
+            };
+            // All concert tourism is a directed burst, without ordinary tourism modifiers.
+            let amount =
+                i64::from(v.base_tourism) * (100 + i64::from(bomb) + i64::from(b.album_sales));
+            culture::accrue_tourism(game, actor, v.target, amount);
+            if b.promotions.contains(&Promotion::GoesTo11) {
+                let targets: Vec<_> = game
+                    .cities
+                    .iter()
+                    .filter(|(_, c)| {
+                        c.owner != actor
+                            && c.owner != v.target
+                            && game.board.distance(plot, c.plot).is_some_and(|d| d <= 10)
+                            && game
+                                .players
+                                .get(c.owner)
+                                .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+                    })
+                    .map(|(_, c)| c.owner)
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                for target in targets {
+                    culture::accrue_tourism(game, actor, target, amount / 2);
+                }
+            }
+            if b.promotions.contains(&Promotion::PopStar) {
+                let p = game.players.get_mut(actor).unwrap();
+                p.gold = p
+                    .gold
+                    .saturating_add((amount / 4).min(i64::from(i32::MAX)) as i32);
+            }
+            if b.promotions.contains(&Promotion::Indie) {
+                let c = game.cities.get_mut(v.city).unwrap();
+                c.loyalty = c.loyalty.saturating_sub(40).max(0);
+            }
+            if b.promotions.contains(&Promotion::ReligiousRock)
+                && let Some(religion) = game.players.get(actor).unwrap().religion
+            {
+                crate::religion::force_majority(game, v.city, religion);
+            }
+            let retired = stars <= 2;
+            let concert = Concert {
+                turn: game.turn,
+                owner: actor,
+                unit,
+                target: v.target,
+                plot,
+                stars,
+                tourism: amount,
+                retired,
+            };
+            state_mut(game).concerts.push(concert);
+            if retired {
+                state_mut(game).bands.remove(&unit);
+                game.units.remove(unit);
+                game.players
+                    .get_mut(actor)
+                    .unwrap()
+                    .units
+                    .retain(|&u| u != unit);
+            } else {
+                let b = state_mut(game).bands.get_mut(&unit).unwrap();
+                b.performed.insert(plot);
+                b.album_sales = b.album_sales.saturating_add(sales);
+                if stars >= 5 {
+                    b.level = b.level.saturating_add(1).min(4);
+                }
+                game.units.get_mut(unit).unwrap().movement = 0;
+                if stars >= 5 {
+                    offer(game, unit);
+                }
+            }
+            return vec![format!(
+                "Rock concert: {stars} stars, {} Tourism{}",
+                amount / 100,
+                if retired { "; band retired" } else { "" }
+            )];
+        }
+    }
+    vec!["Rock Band action completed".into()]
+}
+pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
+    let Some(p) = game.players.get(actor) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for &city in &p.cities {
+        out.push(Command::Purchase {
+            city,
+            name: "Rock Band".into(),
+        });
+    }
+    for (&unit, b) in &state(game).bands {
+        if b.owner != actor {
+            continue;
+        }
+        for &promotion in &b.offered {
+            out.push(Command::Promote { unit, promotion });
+        }
+        out.push(Command::Concert { unit });
+    }
+    out.retain(|c| validate(rules, game, actor, c).is_ok());
+    out
+}
+pub fn observation(game: &Game, actor: PlayerId) -> State {
+    State {
+        purchased: state(game)
+            .purchased
+            .iter()
+            .filter(|(p, _)| **p == actor)
+            .map(|(&p, &n)| (p, n))
+            .collect(),
+        bands: state(game)
+            .bands
+            .iter()
+            .filter(|(_, b)| b.owner == actor)
+            .map(|(&u, b)| (u, b.clone()))
+            .collect(),
+        concerts: state(game)
+            .concerts
+            .iter()
+            .filter(|c| c.owner == actor)
+            .cloned()
+            .collect(),
+    }
+}
+pub fn install_rules(rules: &mut Ruleset) {
+    rules.units.insert(
+        "rock_band".into(),
+        UnitDef {
+            name: "Rock Band".into(),
+            class: UnitClass::Civilian,
+            movement: 4,
+            sight: 2,
+            requirements: Requirements {
+                civic: Some("cold_war".into()),
+                ..Requirements::default()
+            },
+            ..UnitDef::default()
+        },
+    );
+}
