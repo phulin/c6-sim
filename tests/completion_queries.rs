@@ -197,3 +197,147 @@ fn nazca_lines_are_not_citizen_assignments_and_foreign_tiles_have_no_city_contex
         Yields::ZERO
     );
 }
+
+#[test]
+fn fractional_fishery_housing_and_loyalty_affect_growth_without_rounding_early() {
+    let (rules, mut game, a, _) = fixture();
+    let city_id = city(&mut game, a, PlotId(20));
+    let plot = PlotId(21);
+    game.cities.get_mut(city_id).unwrap().territory.insert(plot);
+    game.board.get_mut(plot).unwrap().owner = Some(a);
+    let before = c6_sim::city_economy::housing_hundredths(&rules, &game, city_id);
+    game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "fishery".into(),
+        pillaged: false,
+    });
+    assert_eq!(
+        c6_sim::city_economy::housing_hundredths(&rules, &game, city_id),
+        before + 50
+    );
+    let ordinary = c6_sim::city_economy::growth_percent(&rules, &game, city_id);
+    game.cities.get_mut(city_id).unwrap().loyalty = 40;
+    assert_eq!(
+        c6_sim::city_economy::growth_percent(&rules, &game, city_id),
+        ordinary / 4
+    );
+    game.board
+        .get_mut(plot)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert_eq!(
+        c6_sim::city_economy::housing_hundredths(&rules, &game, city_id),
+        before
+    );
+}
+
+#[test]
+fn governor_district_currency_is_local_and_requires_establishment() {
+    let (rules, mut game, a, b) = fixture();
+    let city_id = city(&mut game, a, PlotId(20));
+    let other = city(&mut game, b, PlotId(90));
+    let item = Production::District {
+        kind: "campus".into(),
+        plot: PlotId(21),
+    };
+    assert!(query::purchase_cost(&rules, &game, a, city_id, &item, false).is_none());
+    game.players.get_mut(a).unwrap().governors.push(Governor {
+        kind: "reyna".into(),
+        city: Some(city_id),
+        promotions: ["contractor".into()].into(),
+        established_turn: game.turn + 1,
+    });
+    assert!(query::purchase_cost(&rules, &game, a, city_id, &item, false).is_none());
+    game.turn += 1;
+    assert_eq!(
+        query::purchase_cost(&rules, &game, a, city_id, &item, false),
+        query::production_cost_in_city(&rules, &game, city_id, &item).map(|n| n * 4)
+    );
+    assert!(query::purchase_cost(&rules, &game, a, city_id, &item, true).is_none());
+    assert!(query::purchase_cost(&rules, &game, a, other, &item, false).is_none());
+}
+
+#[test]
+fn earned_ocean_access_is_scoped_to_its_owner() {
+    let (rules, mut game, a, b) = fixture();
+    game.players.get_mut(a).unwrap().technologies.clear();
+    game.players.get_mut(b).unwrap().technologies.clear();
+    let first = game.units.insert(Unit {
+        owner: a,
+        kind: "galley".into(),
+        plot: PlotId(20),
+        hp: 100,
+        ..Default::default()
+    });
+    let other = game.units.insert(Unit {
+        owner: b,
+        kind: "galley".into(),
+        plot: PlotId(22),
+        hp: 100,
+        ..Default::default()
+    });
+    game.board.get_mut(PlotId(21)).unwrap().terrain = Terrain::Ocean;
+    assert!(!query::can_enter(&rules, &game, first, PlotId(21)));
+    game.systems
+        .culture
+        .people_effects
+        .empire
+        .entry(a)
+        .or_default()
+        .insert(c6_sim::culture::EmpireBonusKind::NavalOcean, 1);
+    assert!(query::can_enter(&rules, &game, first, PlotId(21)));
+    assert!(!query::can_enter(&rules, &game, other, PlotId(21)));
+}
+
+#[test]
+fn pantheon_and_policy_share_adjacency_and_preserve_non_adjacency_yields() {
+    let (rules, mut game, a, _) = fixture();
+    let city_id = city(&mut game, a, PlotId(20));
+    let plot = PlotId(21);
+    game.board.get_mut(plot).unwrap().owner = Some(a);
+    game.cities.get_mut(city_id).unwrap().territory.insert(plot);
+    game.players.get_mut(a).unwrap().pantheon = Some("desert_folklore".into());
+    for id in game.board.neighbors(plot) {
+        game.board.get_mut(id).unwrap().terrain = Terrain::Desert;
+    }
+    let ordinary = query::district_adjacency(&rules, &game, plot, "holy_site");
+    assert!(ordinary.faith >= 600);
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .policies
+        .insert("scripture".into());
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, "holy_site"),
+        ordinary.scale_percent(200)
+    );
+    game.players.get_mut(a).unwrap().policies.clear();
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, "holy_site"),
+        ordinary
+    );
+}
+
+#[test]
+fn happiness_improves_nonfood_yields_and_earned_bonus_uses_current_amenities() {
+    let (rules, mut game, a, _) = fixture();
+    let city_id = city(&mut game, a, PlotId(20));
+    let ordinary = query::city_yields(&rules, &game, city_id);
+    game.cities.get_mut(city_id).unwrap().amenities_bonus = 5;
+    let ecstatic = query::city_yields(&rules, &game, city_id);
+    assert_eq!(ecstatic.food, ordinary.food);
+    assert_eq!(ecstatic.production, ordinary.production * 120 / 100);
+    game.systems
+        .culture
+        .people_effects
+        .empire
+        .entry(a)
+        .or_default()
+        .insert(c6_sim::culture::EmpireBonusKind::HappinessYields, 40);
+    let enhanced = query::city_yields(&rules, &game, city_id);
+    assert_eq!(enhanced.production, ordinary.production * 128 / 100);
+    game.cities.get_mut(city_id).unwrap().amenities_bonus = 0;
+    assert_eq!(query::city_yields(&rules, &game, city_id), ordinary);
+}

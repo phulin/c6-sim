@@ -390,7 +390,7 @@ pub fn improvement_housing_hundredths(rules: &Ruleset, game: &Game, city: CityId
     c.territory
         .iter()
         .filter_map(|id| game.board.get(*id))
-        .filter(|p| !p.pillaged)
+        .filter(|p| !p.pillaged && p.owner == Some(c.owner))
         .filter_map(|p| p.improvement.as_ref())
         .filter(|i| !i.pillaged)
         .map(|i| {
@@ -449,7 +449,8 @@ pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let bonus = gardens
         + crate::religion::population_growth_percent(game, city)
         + crate::diplomacy::growth_percent(game, city)
-        + crate::diplomacy::citystate_growth_percent(game, city);
+        + crate::diplomacy::citystate_growth_percent(game, city)
+        + crate::culture::corporation_city_bonus(game, city, crate::culture::IndustryBonus::Growth);
     (i64::from(housing)
         * i64::from(amenity)
         * i64::from((100 + bonus).max(0))
