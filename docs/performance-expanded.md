@@ -1,0 +1,201 @@
+# Expanded simulator performance
+
+The expanded standalone simulator approximates Civilization-inspired gameplay.
+These measurements cover its implemented systems and external random major
+policies, alongside explicit NPC policies. They do not establish complete game
+coverage or native parity. The earlier results in `performance.md` remain a
+historical baseline for their recorded source pin; changed rules, identities,
+actions and policy choices prevent treating different pins as a speedup test.
+
+## Measurement protocol
+
+Build the CLI and query probe from a committed source pin using Cargo's default
+release profile and reuse `target/release`. Run one benchmark process at a time,
+after full test/check work has finished. Record the public commit, compiler,
+hardware, rules identity, exact commands and resulting gameplay summaries. The
+small timing report is sufficient; no copied source trees or per-run build trees
+are needed.
+
+The CLI timer includes setup/load, observations, legal-action enumeration,
+external policy selection, accepted commands and optional snapshot writes. It
+excludes compilation and summary printing. Actions include decisions and end-turn
+commands. Rounds traverse active players; total rounds sum the games' round
+counters. A final snapshot reload verifies a completed match can be reconstructed;
+it does not exercise an activation-boundary or mid-activation policy resume.
+
+`examples/expansion_bench.rs` uses seed 42, explicit Rome/Russia/Korea/Japan
+identities with their catalog default leaders, two city states and barbarians.
+It measures 24×16 and 36×24 fixtures after a legal founding command by Rome,
+with zero or 128 additional warriors.
+Added units deliberately use potentially overlapping or unsuitable plots and are
+synthetic query stress data. They are not validated late-game fixtures. Every
+player knows and sees all terrain during pure queries, so legal-command counts
+can differ from normal hidden-map play. Setup is outside the query timings.
+
+Each operation receives three warmup calls. Decision, observation, power preview
+and all-player visibility refresh use the requested iteration count; JSON snapshot
+and clean-fixture reload use at most 20 iterations. Reload uses the genuine setup
+fixture before synthetic mutations and checks byte-identical reserialization.
+Pure queries must preserve the entire serialized state. Visibility refresh runs
+last because it changes derived visibility; every RNG stream must remain equal.
+These are independent operation timings, not a sampled profile of whole matches.
+The setup fixture does not stress powered industrial networks, religions, spies,
+great works, congress sessions or large city territories.
+
+## Concrete scaling review
+
+- Legal-command enumeration constructs city territory × district/wonder catalog
+  candidates and three production/purchase variants before final validation.
+  Specialized systems construct additional candidates and validate locally, then
+  the outer engine validates returned commands again. Profile actual city-heavy
+  play before changing this simple, deterministic interface.
+- Religion founding enumerates prophets × owned cities × available founder
+  beliefs × follower beliefs. Culture enumerates owned works × destination slots,
+  work swaps and three adjacency hops per naturalist per city for park candidates.
+  These branches need populated subsystem fixtures to quantify their costs.
+- Each accepted command refreshes visibility for all players, rescans entity
+  stores, rebuilds radius sets and clones currently visible terrain. Army and
+  explored-terrain scaling remain distinct from expanding the content catalog.
+- The 202-person great-person roster uses `OnceLock`; repeated lookup borrows the
+  initialized roster. There is no basis for rebuilding it in each query or adding
+  another roster cache.
+- Power preview clones the actor's resource inventory and scans owned cities,
+  their buildings/territory and global district connectivity. Yield queries use
+  stored dispatch when available and otherwise preview all of that actor's cities.
+  A setup-only preview timing cannot establish industrial-network performance.
+  Any cache adjustment must preserve dispatch/fuel semantics and handle ownership
+  and infrastructure changes.
+- Snapshot serialization borrows the game but computes its rules fingerprint by
+  serializing and hashing the entire ruleset for each snapshot and each reload.
+  The expanded immutable catalog can therefore add fixed per-call cost independently
+  of explored map size. An explicitly immutable precomputed rules identity would
+  be a possible narrow optimization only if snapshot throughput matters; the
+  current public `Arc<Ruleset>` and public mutable contents need consideration.
+- Observations own player knowledge and visible entities. Their cost grows with
+  explored terrain and state projection; returning an owned observation is part
+  of the external-policy API.
+
+No new global cache, occupancy index, ECS rewrite or benchmark framework follows
+from this review. Preserve legal-command ordering, accepted actions, observation
+boundaries, serialized state and independent RNG streams when optimizing.
+
+## Recorded source and machine
+
+Measured predecessor source: `5db85f60994691d9b93e78e1f73e20b1b31e34df` on `main`.
+The four-case and query tables below remain tied to this pin. A later actor
+legality correction is measured separately at the end of this report.
+Only this report was untracked during build and measurement. All compiled sources,
+including the query example, were committed. Build command:
+
+```sh
+cargo build --release --bin c6-sim --example expansion_bench
+```
+
+Cargo default optimized release profile; Linux x86_64; `rustc 1.98.1
+(48a229cea 2026-09-01)`, LLVM 22.1.8; KVM guest exposing 12 AMD EPYC 7642
+vCPUs. Runs are sequential, unpinned, after the full test/Clippy suite completed.
+Wall-clock timings can still vary with host load. Date: 2026-11-10. Rules identity:
+`c6-sim-stock-v1`; serialized rules fingerprint: `fnv1a64:11bd15fbf940073d`.
+
+Binary SHA-256:
+
+- CLI: `60930da9957303d596cbeeb2bfe214ae698f9248db131d91100466dced4e8901`
+- Query probe: `d5c05cf16946185b149cc0d2342ac59489c05304242d93bfb20f88c80dde1898`
+
+## End-to-end matches
+
+Common arguments (one seed/game per case):
+
+```sh
+target/release/c6-sim --seed 1 --turns R --width W --height H --players 4 --civilizations rome,russia,korea,japan --city-states 2 --barbarians true --games 1 --benchmark --json
+```
+
+The table supplies `R`, `W` and `H`. The largest case additionally passes
+`--save /tmp/c6-sim-expanded-performance-final.json`; its timer therefore includes
+the final snapshot write. Timings from different board sizes can include different
+policy choices, survival and action counts, so throughput is workload-specific.
+
+| Board | Round limit | Actual final round | Commands | Seconds | Commands/s | Final cities / units | Outcome |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 24×16 | 50 | 50 | 7,513 | 14.020 | 536 | 6 / 14 | Score, player 1 |
+| 24×16 | 150 | 114 | 17,945 | 46.751 | 384 | 7 / 20 | Finished without winner |
+| 36×24 | 50 | 50 | 7,062 | 15.578 | 453 | 6 / 25 | Score, player 0 |
+| 36×24 | 150 | 129 | 16,935 | 54.248 | 312 | 6 / 33 | Finished without winner |
+
+All games had seven players (four majors, two city states and barbarians).
+The 24×16/50 case was repeated: 14.338 seconds, 524 commands/s, with the exact
+same gameplay summary including accepted-command count and winner. The other
+three cases were each timed once. Neither 150-limit case reached 150 rounds;
+these are terminal survival outcomes rather than complete 150-round workloads.
+The saved 36×24 terminal state confirms every major is eliminated and the six
+remaining cities belong to barbarians. This reflects the approximate rules and
+placeholder policies, not a representative competitive policy benchmark.
+
+Completed-match reload command:
+
+```sh
+target/release/c6-sim --load /tmp/c6-sim-expanded-performance-final.json --save /tmp/c6-sim-expanded-performance-reloaded.json --benchmark --json
+cmp /tmp/c6-sim-expanded-performance-final.json /tmp/c6-sim-expanded-performance-reloaded.json
+```
+
+Reload succeeded, accepted zero additional commands, preserved the terminal
+summary and produced byte-identical JSON (`cmp` exit 0). Load plus rewrite took
+0.01848 seconds. The temporary snapshots were removed after comparison; the
+committed code, configuration and seed above reproduce the input. This checks
+completed-match transport, not continuation policy equivalence.
+
+## Query probe results
+
+```sh
+target/release/examples/expansion_bench 1000
+```
+
+One sequential run; all values below are microseconds per operation. “Reload”
+uses the clean founded-city fixture, independently of added synthetic units.
+
+| Board | Added / total units | Legal commands | Decision | Observe | Power preview | Refresh all players | Snapshot | Clean reload |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 24×16 | 0 / 13 | 30 | 1,001.3 | 26.9 | 0.124 | 36.6 | 2,321.6 | 2,529.5 |
+| 24×16 | 128 / 141 | 139 | 2,114.3 | 39.1 | 0.100 | 443.4 | 2,350.5 | 1,638.4 |
+| 36×24 | 0 / 13 | 30 | 985.0 | 55.7 | 0.102 | 36.0 | 4,203.5 | 2,147.6 |
+| 36×24 | 128 / 141 | 145 | 2,137.7 | 73.4 | 0.106 | 642.3 | 4,291.7 | 2,322.2 |
+
+All exact serialized-state comparisons for pure queries, clean snapshot reload
+comparisons and RNG invariants passed. Snapshot/reload have only 20 timed calls;
+individual readings are noisy and are not before/after optimization comparisons.
+The larger explored board primarily increases observation/snapshot work in this
+fixture. Dense armies increase decision and all-player sight refresh costs.
+Power preview here has one unpowered owned city and is not an industrial stress
+case. The approximately one millisecond founded-city decision is a concrete next
+profiling target, alongside command-wide sight refresh; these isolated timings
+do not identify the fraction of end-to-end play spent in either operation.
+
+## Final actor-legality correction
+
+A later correction prevents nonmajor actors from founding cities and training or
+purchasing settlers. The earlier measurements remain evidence for the predecessor
+pin, including its terminal outcomes. They are not relabeled as measurements of
+the corrected code.
+
+Final measured source: `d9b7fead5441770ce6ca0424e16ed23f7673d7bb`.
+After the full 190-test suite and strict all-target Clippy completed, the CLI was
+rebuilt with `cargo build --release --bin c6-sim` and one smaller end-to-end case
+was measured. Only this report was untracked. Compiler, profile and hardware are
+the same as above. Final CLI SHA-256:
+`f69f7a13abbfd5c738be0ef61dd523cbf7c61b7f3e48983b5eb261b8e1264910`.
+
+```sh
+target/release/c6-sim --seed 1 --turns 50 --width 24 --height 16 --players 4 --civilizations rome,russia,korea,japan --city-states 2 --barbarians true --games 1 --benchmark --json --save /tmp/c6-sim-expanded-performance-current.json
+target/release/c6-sim --load /tmp/c6-sim-expanded-performance-current.json --save /tmp/c6-sim-expanded-performance-current-reloaded.json --benchmark --json
+cmp /tmp/c6-sim-expanded-performance-current.json /tmp/c6-sim-expanded-performance-current-reloaded.json
+```
+
+The corrected build finished round 50 with score winner player 1, seven players,
+six cities and 14 units. It accepted 7,513 commands in 14.332 seconds, or 524
+commands/s, including final snapshot writing. Its gameplay summary matches the
+predecessor's smaller case. One run does not establish a performance change.
+Reload plus rewrite took 0.01105 seconds, accepted zero additional commands,
+preserved the terminal summary and produced byte-identical JSON (`cmp` exit 0).
+Temporary snapshots were removed after comparison. The larger matches and query
+probe were not rerun on this final pin; their tables remain explicitly pinned to
+the predecessor.
