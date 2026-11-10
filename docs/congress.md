@@ -1,6 +1,6 @@
 # Approximate Gathering Storm World Congress
 
-This independent public-reference simulator does not claim native Civ VI parity. The first actor-view/favor-ballot batch passed the coordinator's focused Congress tests (7 existing + 3 new). The expanded ordinary/emergency/scored batch is saved for bounded checks and architectural review; it is not a completed full Congress implementation.
+This independent public-reference simulator does not claim native Civ VI parity. The first actor-view/favor-ballot batch passed the coordinator's focused Congress tests (7 existing + 3 new). The expanded checkpoint passed the coordinator's focused Congress targets (7 existing + 7 new tests). It remains under architectural review and is not a completed full Congress implementation; those tests do not establish the missing cross-domain consumers.
 
 All authoritative Congress state lives in `Game.systems.congress`: sessions, committed ballots, enactments, emergency opportunities and invitations, contribution scores, deadlines, closed emergency results, scored competitions, and permanent prizes. External policies choose votes, enrollment, aid amounts and ordinary research. No major's missing ballot is automatically supplied, even after its session has waited many turns. Serialized pending decisions survive snapshots.
 
