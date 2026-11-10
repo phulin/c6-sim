@@ -376,3 +376,46 @@ fn pillaging_a_route_preserves_intact_improvement_yields_and_housing() {
         housing - 50
     );
 }
+
+#[test]
+fn pillaged_buildings_require_repair_instead_of_new_construction() {
+    let (rules, mut game, a, _) = fixture();
+    let city_id = city(&mut game, a, PlotId(20));
+    let district = game.districts.insert(District {
+        city: city_id,
+        plot: PlotId(21),
+        kind: "campus".into(),
+        ..Default::default()
+    });
+    game.cities
+        .get_mut(city_id)
+        .unwrap()
+        .districts
+        .push(district);
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .technologies
+        .insert("writing".into());
+    game.systems
+        .tactics
+        .pillaged_buildings
+        .entry(district)
+        .or_default()
+        .insert("library".into());
+    assert!(
+        query::can_produce(
+            &rules,
+            &game,
+            city_id,
+            &Production::Building("library".into())
+        )
+        .is_err()
+    );
+    let repair = Production::Repair(c6_sim::tactics::RepairTarget::Building {
+        district,
+        building: "library".into(),
+    });
+    assert!(query::can_produce(&rules, &game, city_id, &repair).is_ok());
+    assert!(query::production_cost_in_city(&rules, &game, city_id, &repair).unwrap() > 0);
+}

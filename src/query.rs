@@ -944,15 +944,24 @@ pub fn can_produce(
             if !civilization::content_available(rules, player, ContentKind::Building, k) {
                 return Err("building unavailable to this civilization".into());
             }
-            let district = c
+            let (district_id, district) = c
                 .districts
                 .iter()
-                .filter_map(|id| game.districts.get(*id))
-                .find(|v| {
+                .filter_map(|id| game.districts.get(*id).map(|d| (*id, d)))
+                .find(|(_, v)| {
                     civilization::is_kind(rules, ContentKind::District, &v.kind, &d.district)
                         && !v.pillaged
                 })
                 .ok_or("building district missing")?;
+            if game
+                .systems
+                .tactics
+                .pillaged_buildings
+                .get(&district_id)
+                .is_some_and(|buildings| buildings.contains(k))
+            {
+                return Err("pillaged building requires repair production".into());
+            }
             if district.buildings.contains(k) {
                 return Err("building already present".into());
             }
