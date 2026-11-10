@@ -54,10 +54,10 @@ pub fn effective_power(game: &Game, city: CityId) -> Power {
     let Some(c) = game.cities.get(city) else {
         return Power::default();
     };
-    if game.systems.environment.power_context.get(&c.owner) == Some(&power_context(game, c.owner)) {
-        if let Some(power) = game.systems.environment.power.get(&city) {
-            return power.clone();
-        }
+    if game.systems.environment.power_context.get(&c.owner) == Some(&power_context(game, c.owner))
+        && let Some(power) = game.systems.environment.power.get(&city)
+    {
+        return power.clone();
     }
     preview_power(game, c.owner)
         .0

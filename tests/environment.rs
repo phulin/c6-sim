@@ -66,7 +66,8 @@ fn dispatch_consumes_fuel_only_for_demand_and_queries_are_pure() {
     assert_eq!(before, serde_json::to_string(&g).unwrap());
     on_player_turn(&rules, &mut g, p);
     assert_eq!(g.players.get(p).unwrap().resources["coal"], 0);
-    assert_eq!(g.world.co2, 1640);
+    // Two coal generate eight Power at 820 raw carbon per Power.
+    assert_eq!(g.world.co2, 6560);
     assert_eq!(city_yield_adjustment(&rules, &g, c).production, 300);
     on_player_turn(&rules, &mut g, p);
     assert_eq!(g.systems.environment.power[&c].supplied, 0);
@@ -145,6 +146,10 @@ fn era_transitions_require_external_dedication_and_awards_once() {
 #[test]
 fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
     let (rules, mut g, _, c) = fixture();
+    // Pin Duel climate scaling and the neutral deforestation band.
+    g.systems.environment.co2_per_point = 250_000;
+    g.systems.environment.initial_removable_features = 100;
+    g.systems.environment.cleared_features = 10;
     let center = g.cities.get(c).unwrap().plot;
     let plot = g.board.neighbors(center)[0];
     g.systems
@@ -158,8 +163,10 @@ fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
         kind: "farm".into(),
         pillaged: false,
     });
-    g.world.co2 = 30_000;
+    // Five climate points reach Phase IV: one-meter lowlands submerge.
+    g.world.co2 = 1_250_000;
     on_round(&rules, &mut g);
+    assert_eq!(g.systems.environment.climate_phase, 4);
     assert!(g.systems.environment.hazards[&plot].submerged);
     assert_eq!(g.board.get(plot).unwrap().terrain, Terrain::Coast);
     assert!(g.board.get(plot).unwrap().improvement.is_none());
@@ -175,8 +182,10 @@ fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
         .unwrap()
         .buildings
         .insert("flood_barrier".into());
-    g.world.co2 = 50_000;
+    // Seven points reach Phase VI, when unprotected two-meter tiles submerge.
+    g.world.co2 = 1_750_000;
     on_round(&rules, &mut g);
+    assert_eq!(g.systems.environment.climate_phase, 6);
     assert!(!g.systems.environment.hazards[&center].flooded);
 }
 
