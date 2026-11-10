@@ -13,6 +13,10 @@ use c6_sim::{
 use std::sync::Arc;
 
 fn fixture() -> (Simulator, PlayerId, CityId) {
+    fixture_with_city_states(0)
+}
+
+fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game_with_roster(
         &rules,
@@ -20,7 +24,7 @@ fn fixture() -> (Simulator, PlayerId, CityId) {
             width: 20,
             height: 14,
             major_players: 1,
-            city_states: 0,
+            city_states,
             barbarians: false,
             ..Default::default()
         },
@@ -265,4 +269,256 @@ fn purchasing_a_separate_copy_requires_its_own_stock_and_gold() {
             .upfront_resources["iron"],
         20
     );
+}
+
+fn ready_to_settle(sim: &mut Simulator, actor: PlayerId, city: CityId) {
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.researching = Some("pottery".into());
+    p.civic = Some("code_of_laws".into());
+    if sim.game.cities.get(city).unwrap().production.is_none() {
+        sim.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: Production::Unit("scout".into()),
+            },
+        )
+        .unwrap();
+    }
+}
+
+fn add_unit(
+    sim: &mut Simulator,
+    actor: PlayerId,
+    kind: &str,
+    plot: c6_sim::ids::PlotId,
+) -> c6_sim::ids::UnitId {
+    let id = sim.game.units.insert(c6_sim::model::Unit {
+        owner: actor,
+        kind: kind.into(),
+        plot,
+        hp: 50,
+        movement: sim.rules.units[kind].movement,
+        attacks_remaining: 1,
+        fortified: true,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().units.push(id);
+    id
+}
+
+fn add_district(
+    sim: &mut Simulator,
+    city: CityId,
+    plot: c6_sim::ids::PlotId,
+    kind: &str,
+    building: &str,
+) {
+    let id = sim.game.districts.insert(c6_sim::model::District {
+        city,
+        plot,
+        kind: kind.into(),
+        buildings: [building.into()].into(),
+        construction: production::ConstructionStatus::Complete,
+        ..Default::default()
+    });
+    sim.game.cities.get_mut(city).unwrap().districts.push(id);
+    sim.game.board.get_mut(plot).unwrap().district = Some(id);
+}
+
+#[test]
+fn strategic_income_connects_revealed_sites_and_applies_one_building_cap() {
+    use c6_sim::model::{Improvement, Terrain};
+    let (mut sim, actor, city) = fixture();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let sites: Vec<_> = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .filter(|plot| *plot != center)
+        .take(3)
+        .collect();
+    let iron_tech = sim.rules.resources["iron"]
+        .reveal_technology
+        .clone()
+        .unwrap();
+    let oil_tech = sim.rules.resources["oil"]
+        .reveal_technology
+        .clone()
+        .unwrap();
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.technologies.remove(&iron_tech);
+    p.technologies.remove(&oil_tech);
+    sim.game.board.get_mut(center).unwrap().resource = Some("iron".into());
+    for (site, pillaged) in [(sites[0], false), (sites[1], true)] {
+        let tile = sim.game.board.get_mut(site).unwrap();
+        tile.terrain = Terrain::Coast;
+        tile.resource = Some("oil".into());
+        tile.improvement = Some(Improvement {
+            kind: "offshore_oil_rig".into(),
+            pillaged,
+        });
+    }
+    let unowned = sim
+        .game
+        .board
+        .ids()
+        .find(|plot| {
+            sim.game
+                .board
+                .get(*plot)
+                .is_some_and(|tile| tile.owner.is_none())
+        })
+        .unwrap();
+    let tile = sim.game.board.get_mut(unowned).unwrap();
+    tile.terrain = Terrain::Coast;
+    tile.resource = Some("oil".into());
+    tile.improvement = Some(Improvement {
+        kind: "offshore_oil_rig".into(),
+        pillaged: false,
+    });
+    let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
+    assert!(!income.contains_key("iron"));
+    assert!(!income.contains_key("oil"));
+
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.technologies.extend([iron_tech, oil_tech]);
+    p.resources.insert("iron".into(), 59);
+    p.policies.insert("equestrian_orders".into());
+    add_district(&mut sim, city, sites[2], "encampment", "barracks");
+    let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
+    assert_eq!(income["iron"], 3);
+    assert_eq!(income["oil"], 3);
+    unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
+    assert_eq!(stock(&sim, actor), 60);
+    assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 3);
+}
+
+#[test]
+fn fuel_is_paid_before_power_and_recovery_checks_remaining_stock() {
+    let (mut sim, actor, city) = fixture();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let sites: Vec<_> = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .filter(|plot| *plot != center)
+        .take(5)
+        .collect();
+    add_district(
+        &mut sim,
+        city,
+        sites[0],
+        "industrial_zone",
+        "oil_power_plant",
+    );
+    add_district(&mut sim, city, sites[1], "campus", "research_lab");
+    let first = add_unit(&mut sim, actor, "tank", sites[2]);
+    let second = add_unit(&mut sim, actor, "tank", sites[3]);
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.resources.insert("oil".into(), 1);
+    p.policies.insert("conscription".into());
+    assert_eq!(
+        unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor),
+        1000
+    );
+    let before = c6_sim::query::unit_stats(&sim.rules, &sim.game, first)
+        .unwrap()
+        .melee;
+    ready_to_settle(&mut sim, actor, city);
+    sim.execute(actor, Command::EndTurn).unwrap();
+
+    let fact = &sim.game.systems.unit_economy.upkeep[&actor]["oil"];
+    assert_eq!((fact.demand, fact.paid, fact.unfunded_units), (2, 1, 1));
+    assert!(fact.consumers.contains(&first) && fact.consumers.contains(&second));
+    let power = c6_sim::environment::effective_power(&sim.game, city);
+    assert!(power.demand > 0);
+    assert_eq!(power.supplied, 0);
+    assert_eq!(sim.game.world.co2, 980);
+    assert_eq!(sim.game.units.get(first).unwrap().hp, 50);
+    assert_eq!(
+        c6_sim::query::unit_stats(&sim.rules, &sim.game, first)
+            .unwrap()
+            .melee,
+        before - 1
+    );
+
+    let fresh = add_unit(&mut sim, actor, "tank", sites[4]);
+    assert_eq!(
+        unit_economy::shortage_strength(&sim.rules, &sim.game, fresh),
+        0
+    );
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.resources.insert("oil".into(), 3);
+    p.technologies.insert("advanced_power_cells".into());
+    ready_to_settle(&mut sim, actor, city);
+    sim.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.world.co2, 980 + 3 * 490);
+    assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 0);
+    assert_eq!(
+        unit_economy::shortage_strength(&sim.rules, &sim.game, first),
+        0
+    );
+    assert_eq!(sim.game.units.get(first).unwrap().hp, 50);
+    assert!(!unit_economy::can_heal(&sim.rules, &sim.game, first));
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(
+        restored.game.systems.unit_economy.upkeep,
+        sim.game.systems.unit_economy.upkeep
+    );
+}
+
+#[test]
+fn hattusa_grants_once_in_owner_settlement_for_revealed_unconnected_deposits() {
+    let (mut sim, actor, city) = fixture_with_city_states(1);
+    let &state_id = sim
+        .game
+        .systems
+        .diplomacy
+        .city_states
+        .keys()
+        .next()
+        .unwrap();
+    sim.game
+        .systems
+        .diplomacy
+        .city_states
+        .get_mut(&state_id)
+        .unwrap()
+        .identity = c6_sim::diplomacy::CityStateIdentity::Other("hattusa".into());
+    let iron_tech = sim.rules.resources["iron"]
+        .reveal_technology
+        .clone()
+        .unwrap();
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.technologies.insert(iron_tech);
+    p.envoys.insert(state_id, 3);
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let site = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|plot| *plot != center)
+        .unwrap();
+    let tile = sim.game.board.get_mut(site).unwrap();
+    tile.resource = Some("iron".into());
+    tile.improvement = None;
+    let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
+    assert_eq!(income["iron"], 2);
+    ready_to_settle(&mut sim, actor, city);
+    sim.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(stock(&sim, actor), 2);
 }

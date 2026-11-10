@@ -45,7 +45,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId, DistrictId) {
     (rules, g, p, c, d)
 }
 #[test]
-fn power_reacts_to_purchase_pillage_fuel_and_owner_without_query_side_effects() {
+fn live_power_retains_paid_generation_across_demand_and_stock_changes() {
     let (r, mut g, p, c, d) = fixture();
     g.players
         .get_mut(p)
@@ -53,34 +53,376 @@ fn power_reacts_to_purchase_pillage_fuel_and_owner_without_query_side_effects() 
         .resources
         .insert("coal".into(), 2);
     let before = serde_json::to_string(&g).unwrap();
-    assert_eq!(power_breakdown(&g, c).supplied, 5);
+    assert_eq!(power_breakdown(&g, c).supplied, 0);
+    assert_eq!(preview_power(&r, &g, p).0[&c].supplied, 5);
     assert_eq!(before, serde_json::to_string(&g).unwrap());
+
     on_player_turn(&r, &mut g, p);
     assert_eq!(effective_power(&g, c).supplied, 5);
     assert_eq!(g.players.get(p).unwrap().resources["coal"], 0);
     assert_eq!(g.world.co2, 6560);
+    let dispatch = &g.systems.environment.power_dispatch[&p];
+    assert_eq!(dispatch.turn, g.turn);
+    assert_eq!(dispatch.generation[0].source.district, d);
+    assert_eq!(dispatch.generation[0].fuel_spent, 2);
+    assert_eq!(dispatch.generation[0].generated, 8);
+
+    let mut g: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+    assert!(validate_state(&r, &g).is_ok());
     g.districts
         .get_mut(d)
         .unwrap()
         .buildings
-        .insert("broadcast_center".into());
-    assert_eq!(effective_power(&g, c).demand, 8);
-    assert_eq!(effective_power(&g, c).supplied, 0);
+        .extend(["broadcast_center".into(), "airport".into()]);
+    assert_eq!(effective_power(&g, c).demand, 11);
+    assert_eq!(effective_power(&g, c).supplied, 8);
+
+    let other = g.players.ids().find(|id| *id != p).unwrap();
+    let city_state = g
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::CityState)
+        .unwrap()
+        .0;
+    g.players
+        .get_mut(other)
+        .unwrap()
+        .envoys
+        .insert(city_state, 1);
     g.players
         .get_mut(p)
         .unwrap()
         .resources
-        .insert("coal".into(), 2);
-    assert_eq!(effective_power(&g, c).supplied, 8);
+        .insert("coal".into(), 3);
+    let before = serde_json::to_string(&g).unwrap();
+    assert_eq!(preview_power(&r, &g, p).0[&c].supplied, 11);
+    assert_eq!(observation(&g, p).power[&c].fuel_power, 8);
+    assert_eq!(
+        observation(&g, p).own_power_dispatch.unwrap().generation[0].generated,
+        8
+    );
+    assert!(!observation(&g, other).power.contains_key(&c));
+    assert!(observation(&g, other).own_power_dispatch.is_none());
+    on_player_turn(&r, &mut g, p);
+    assert_eq!(before, serde_json::to_string(&g).unwrap());
+
+    g.turn += 1;
+    on_player_turn(&r, &mut g, p);
+    assert_eq!(effective_power(&g, c).supplied, 11);
+    assert_eq!(g.players.get(p).unwrap().resources["coal"], 0);
+    assert_eq!(g.world.co2, 16_400);
+}
+
+#[test]
+fn pillage_conversion_and_capture_disconnect_only_the_affected_plant() {
+    let (r, mut g, p, c, d) = fixture();
+    let plot = g.board.neighbors(PlotId(0))[0];
+    let other = g.players.ids().find(|id| *id != p).unwrap();
+    let neighbor = g.cities.insert(City {
+        owner: p,
+        plot,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    g.players.get_mut(p).unwrap().cities.push(neighbor);
+    g.board.get_mut(plot).unwrap().owner = Some(p);
+    g.board.get_mut(plot).unwrap().city = Some(neighbor);
+    let second_plant = g.districts.insert(District {
+        city: neighbor,
+        plot,
+        kind: "industrial_zone".into(),
+        buildings: ["oil_power_plant".into(), "factory".into()].into(),
+        ..Default::default()
+    });
+    g.cities
+        .get_mut(neighbor)
+        .unwrap()
+        .districts
+        .push(second_plant);
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .resources
+        .extend([("coal".into(), 2), ("oil".into(), 1)]);
+    g.players
+        .get_mut(other)
+        .unwrap()
+        .resources
+        .insert("coal".into(), 9);
+    on_player_turn(&r, &mut g, p);
+    assert_eq!(effective_power(&g, c).supplied, 5);
+    assert_eq!(effective_power(&g, neighbor).supplied, 2);
+
     g.districts.get_mut(d).unwrap().pillaged = true;
     assert_eq!(effective_power(&g, c).demand, 0);
-    let other = g.players.ids().find(|id| *id != p).unwrap();
-    g.cities.get_mut(c).unwrap().owner = other;
+    assert_eq!(effective_power(&g, neighbor).supplied, 2);
+    g.districts.get_mut(d).unwrap().pillaged = false;
+
+    project_completed(&mut g, p, c, "convert_to_oil_power");
+    project_completed(&mut g, p, c, "convert_to_coal_power");
+    assert_eq!(effective_power(&g, c).supplied, 2);
+    assert_eq!(effective_power(&g, neighbor).supplied, 2);
+
+    c6_sim::engine::transfer_city(&mut g, neighbor, other).unwrap();
     assert_eq!(effective_power(&g, c).supplied, 0);
+    assert_eq!(effective_power(&g, neighbor).supplied, 0);
+    c6_sim::engine::transfer_city(&mut g, neighbor, p).unwrap();
+    assert_eq!(effective_power(&g, neighbor).supplied, 0);
+    assert_eq!(g.players.get(p).unwrap().resources["coal"], 1);
+    assert_eq!(g.players.get(other).unwrap().resources["coal"], 9);
+    assert_eq!(g.world.co2, 5240);
+}
+
+#[test]
+fn existing_deliveries_keep_priority_and_freed_output_can_supply_a_new_load() {
+    let (r, mut g, p, c, d) = fixture();
+    let cities: Vec<_> = g.board.neighbors(PlotId(0)).into_iter().take(2).collect();
+    let city_on = |g: &mut Game, plot| {
+        let city = g.cities.insert(City {
+            owner: p,
+            plot,
+            ..Default::default()
+        });
+        g.players.get_mut(p).unwrap().cities.push(city);
+        city
+    };
+    let new_load = city_on(&mut g, cities[0]);
+    let old_load = city_on(&mut g, cities[1]);
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .remove("research_lab");
+    g.districts.insert(District {
+        city: old_load,
+        plot: cities[1],
+        buildings: ["factory".into()].into(),
+        ..Default::default()
+    });
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .resources
+        .insert("coal".into(), 1);
+    on_player_turn(&r, &mut g, p);
+    g.districts.insert(District {
+        city: new_load,
+        plot: cities[0],
+        buildings: ["factory".into()].into(),
+        ..Default::default()
+    });
+    assert_eq!(effective_power(&g, old_load).supplied, 2);
+    assert_eq!(effective_power(&g, new_load).supplied, 0);
+
+    g.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
+        kind: "solar_farm".into(),
+        pillaged: false,
+    });
+    assert_eq!(power_breakdown(&g, c).renewable, 2);
+    assert_eq!(power_breakdown(&g, c).fuel_power, 0);
+    assert_eq!(power_breakdown(&g, new_load).fuel_power, 2);
+    assert_eq!(power_breakdown(&g, old_load).fuel_power, 2);
+    assert_eq!(observation(&g, p).power[&new_load].fuel_power, 2);
+    assert_eq!(g.world.co2, 3280);
+}
+
+#[test]
+fn published_fuel_priority_compares_efficiency_stocks_income_and_technology() {
+    let (r, mut g, p, c, d) = fixture();
+    g.districts.get_mut(d).unwrap().buildings = [
+        "factory".into(),
+        "coal_power_plant".into(),
+        "oil_power_plant".into(),
+        "nuclear_power_plant".into(),
+    ]
+    .into();
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .resources
+        .extend([("coal".into(), 2), ("oil".into(), 1)]);
+    let forecast = |g: &Game| preview_power(&r, g, p).1;
+    assert_eq!(forecast(&g), [("coal".into(), 1)].into());
+
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .resources
+        .insert("oil".into(), 2);
+    assert_eq!(forecast(&g), [("oil".into(), 1)].into());
+
+    let plot = g.cities.get(c).unwrap().plot;
+    g.board.get_mut(plot).unwrap().resource = Some("coal".into());
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .technologies
+        .insert("industrialization".into());
+    assert_eq!(forecast(&g), [("coal".into(), 1)].into());
+
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .resources
+        .insert("uranium".into(), 1);
+    assert_eq!(forecast(&g), [("uranium".into(), 1)].into());
 }
 #[test]
+fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
+    use c6_sim::{Command, Simulator, production, query};
+    use std::sync::Arc;
+
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+
+    let first = sim.game.players.get(actor).unwrap().cities[0];
+    let center = sim.game.cities.get(first).unwrap().plot;
+    let first_sites: Vec<_> = sim
+        .game
+        .cities
+        .get(first)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .filter(|&p| p != center)
+        .take(3)
+        .collect();
+
+    let unclaimed_land = |p| {
+        let tile = sim.game.board.get(p).unwrap();
+        tile.owner.is_none() && !query::is_water(tile) && tile.terrain != Terrain::Mountain
+    };
+    let (second_center, second_campus) = sim
+        .game
+        .board
+        .ids()
+        .filter(|&p| sim.game.board.distance(center, p) == Some(4) && unclaimed_land(p))
+        .find_map(|p| {
+            sim.game
+                .board
+                .neighbors(p)
+                .into_iter()
+                .find(|&neighbor| unclaimed_land(neighbor))
+                .map(|neighbor| (p, neighbor))
+        })
+        .unwrap();
+    let second = sim.game.cities.insert(City {
+        name: "Second city".into(),
+        owner: actor,
+        founder: actor,
+        plot: second_center,
+        territory: [second_center, second_campus].into(),
+        population: 1,
+        hp: 200,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().cities.push(second);
+    sim.game.board.get_mut(second_center).unwrap().city = Some(second);
+    let place = |game: &mut Game, city, plot, kind: &str, buildings: &[&str]| {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.resource = None;
+        let district = game.districts.insert(District {
+            city,
+            plot,
+            kind: kind.into(),
+            buildings: buildings.iter().map(|b| (*b).into()).collect(),
+            ..Default::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        tile.district = Some(district);
+        district
+    };
+    place(&mut sim.game, second, second_center, "city_center", &[]);
+    place(
+        &mut sim.game,
+        second,
+        second_campus,
+        "campus",
+        &["research_lab"],
+    );
+    place(
+        &mut sim.game,
+        first,
+        first_sites[0],
+        "campus",
+        &["research_lab"],
+    );
+    place(
+        &mut sim.game,
+        first,
+        first_sites[1],
+        "industrial_zone",
+        &["coal_power_plant"],
+    );
+    let dam = place(&mut sim.game, first, first_sites[2], "dam", &[]);
+
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.technologies.insert("electricity".into());
+    player.resources.insert("coal".into(), 1);
+    player.researching = Some("pottery".into());
+    player.civic = Some("code_of_laws".into());
+    let hydro = Production::Building("hydroelectric_dam".into());
+    production::select(&rules, &mut sim.game, first, hydro.clone()).unwrap();
+    let cost = query::production_cost_in_city(&rules, &sim.game, first, &hydro).unwrap();
+    production::add(&rules, &mut sim.game, first, cost).unwrap();
+    production::select(
+        &rules,
+        &mut sim.game,
+        second,
+        Production::Unit("scout".into()),
+    )
+    .unwrap();
+
+    let mut projected = sim.game.clone();
+    on_player_turn(&rules, &mut projected, actor);
+    assert_eq!(effective_power(&projected, first).supplied, 3);
+    assert_eq!(effective_power(&projected, second).supplied, 1);
+    let pre_completion_science = query::city_yields(&rules, &projected, first).science
+        + query::city_yields(&rules, &projected, second).science;
+    let initial_science = sim.game.players.get(actor).unwrap().science_progress;
+    assert!(pre_completion_science + initial_science < rules.technologies["pottery"].cost);
+
+    sim.execute(actor, Command::EndTurn).unwrap();
+
+    assert!(
+        sim.game
+            .districts
+            .get(dam)
+            .unwrap()
+            .buildings
+            .contains("hydroelectric_dam")
+    );
+    assert_eq!(effective_power(&sim.game, second).supplied, 3);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().science_progress - initial_science,
+        pre_completion_science
+    );
+    assert_eq!(sim.game.world.co2, 3280);
+}
+
+#[test]
 fn surplus_is_shared_within_one_plant_region_and_fuel_never_negative() {
-    let (_, mut g, p, c, d) = fixture();
+    let (r, mut g, p, c, d) = fixture();
     g.districts.get_mut(d).unwrap().buildings =
         ["factory".into(), "nuclear_power_plant".into()].into();
     let plot = g.board.neighbors(PlotId(0))[0];
@@ -104,7 +446,7 @@ fn surplus_is_shared_within_one_plant_region_and_fuel_never_negative() {
         .unwrap()
         .resources
         .insert("uranium".into(), 1);
-    let (power, burn) = preview_power(&g, p);
+    let (power, burn) = preview_power(&r, &g, p);
     assert_eq!(power[&c].supplied, 2);
     assert_eq!(power[&c2].supplied, 3);
     assert_eq!(burn["uranium"], 1);
@@ -113,7 +455,7 @@ fn surplus_is_shared_within_one_plant_region_and_fuel_never_negative() {
         .unwrap()
         .resources
         .insert("uranium".into(), -1);
-    assert_eq!(preview_power(&g, p).0[&c].supplied, 0);
+    assert_eq!(preview_power(&r, &g, p).0[&c].supplied, 0);
 }
 #[test]
 fn hydro_and_recommission_have_real_state_effects() {
@@ -123,7 +465,7 @@ fn hydro_and_recommission_have_real_state_effects() {
         .unwrap()
         .buildings
         .insert("hydroelectric_dam".into());
-    assert!(preview_power(&g, p).1.is_empty());
+    assert!(preview_power(&r, &g, p).1.is_empty());
     assert_eq!(effective_power(&g, c).supplied, 5);
     g.districts
         .get_mut(d)

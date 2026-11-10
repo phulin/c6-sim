@@ -126,14 +126,13 @@ pub struct State {
     pub co2_per_point: i32,
     pub initial_removable_features: u32,
     pub cleared_features: u32,
-    pub power_context: BTreeMap<PlayerId, String>,
+    pub power_dispatch: BTreeMap<PlayerId, PowerDispatch>,
     pub reactor_age: BTreeMap<DistrictId, u32>,
     pub historic_moments: BTreeMap<PlayerId, BTreeSet<String>>,
     pub world_firsts: BTreeSet<String>,
     /// 100 is Standard. This independent timing/threshold scale is public.
     pub speed_percent: u32,
     pub hazards: BTreeMap<PlotId, HazardMetadata>,
-    pub power: BTreeMap<CityId, Power>,
     pub emissions: BTreeMap<PlayerId, i32>,
     pub eras: BTreeMap<PlayerId, PlayerEra>,
     pub events: Vec<Event>,
@@ -210,7 +209,7 @@ pub fn init_game(game: &mut Game) {
 fn buildings(game: &Game, city: CityId) -> impl Iterator<Item = &str> {
     game.districts
         .iter()
-        .filter(move |(_, d)| d.city == city && !d.pillaged)
+        .filter(move |(_, d)| d.city == city && crate::production::district_operational(d))
         .flat_map(|(_, d)| d.buildings.iter().map(String::as_str))
 }
 pub fn power_building(key: &str) -> (u32, Yields) {
@@ -281,73 +280,6 @@ pub fn power_building(key: &str) -> (u32, Yields) {
         "stadium" | "aquatic_center" => (2, Yields::ZERO),
         _ => (0, Yields::ZERO),
     }
-}
-/// Immutable dispatch preview; no fuel or random state is consumed.
-fn dispatch_power(
-    game: &Game,
-    actor: PlayerId,
-) -> (BTreeMap<CityId, Power>, BTreeMap<String, i32>) {
-    let mut result = BTreeMap::new();
-    let mut fuel = game
-        .players
-        .get(actor)
-        .map(|p| p.resources.clone())
-        .unwrap_or_default();
-    let mut used = BTreeMap::new();
-    let mut surplus = BTreeMap::new();
-    for (city, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
-        let demand = buildings(game, city)
-            .map(|b| power_building(b).0)
-            .sum::<u32>();
-        let mut supplied = renewable_power(game, city).min(demand);
-        for (plant, resource, per) in [
-            ("nuclear_power_plant", "uranium", 16),
-            ("oil_power_plant", "oil", 4),
-            ("coal_power_plant", "coal", 4),
-        ] {
-            let plants: Vec<_> = game
-                .districts
-                .iter()
-                .filter(|(_, d)| {
-                    !d.pillaged
-                        && d.buildings.contains(plant)
-                        && game
-                            .cities
-                            .get(d.city)
-                            .is_some_and(|source| source.owner == actor)
-                        && game.board.distance(d.plot, c.plot).is_some_and(|n| {
-                            n <= 6 + crate::diplomacy::citystate_regional_range(game, actor)
-                        })
-                })
-                .map(|(id, d)| (id, d.city))
-                .collect();
-            for (source, source_city) in plants {
-                let per =
-                    per + crate::diplomacy::industrialist_power_per_resource(game, source_city);
-                let available = fuel.get(resource).copied().unwrap_or(0).max(0) as u32;
-                let spare = surplus.entry(source).or_insert(0u32);
-                let from_spare = (*spare).min(demand - supplied);
-                supplied += from_spare;
-                *spare -= from_spare;
-                if supplied < demand {
-                    let burn = (demand - supplied).div_ceil(per).min(available);
-                    *fuel.entry(resource.into()).or_default() -= burn as i32;
-                    if burn > 0 {
-                        *used.entry(resource.into()).or_default() += burn as i32;
-                    }
-                    let generated = burn * per;
-                    let allocated = generated.min(demand - supplied);
-                    supplied += allocated;
-                    *spare += generated - allocated;
-                }
-                if supplied == demand {
-                    break;
-                }
-            }
-        }
-        result.insert(city, Power { demand, supplied });
-    }
-    (result, used)
 }
 pub fn city_yield_adjustment(_rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {
@@ -586,33 +518,20 @@ pub fn award_era_score(game: &mut Game, actor: PlayerId, points: i32, reason: &s
     });
 }
 pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-    advance_reactors(game, actor);
-    dedication_upkeep(_rules, game, actor);
-    let (power, used) = preview_power(game, actor);
-    if used.values().any(|n| *n > 0)
-        && let Some((city, _)) = power.iter().next()
+    if !game.players.contains(actor)
+        || game
+            .systems
+            .environment
+            .power_dispatch
+            .get(&actor)
+            .is_some_and(|d| d.turn == game.turn)
     {
-        historic_moment(game, actor, HistoricMoment::PowerConnected { city: *city });
+        return Vec::new();
     }
-    game.systems.environment.power.extend(power);
-    let mut emissions = 0;
-    if let Some(p) = game.players.get_mut(actor) {
-        for (resource, amount) in used {
-            *p.resources.entry(resource.clone()).or_default() -= amount;
-            emissions += amount
-                * match resource.as_str() {
-                    "coal" => 3280,
-                    "oil" => 1960,
-                    _ => 768,
-                };
-        }
+    advance_reactors(game, actor);
+    if let Some(city) = settle_power(_rules, game, actor) {
+        historic_moment(game, actor, HistoricMoment::PowerConnected { city });
     }
-    *game.systems.environment.emissions.entry(actor).or_default() += emissions;
-    game.world.co2 = game.world.co2.saturating_add(emissions);
-    game.systems
-        .environment
-        .power_context
-        .insert(actor, power_context(game, actor));
     let mut milestones = Vec::new();
     let dedication = game
         .systems
@@ -1158,6 +1077,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
     }
     let state = &game.systems.environment;
+    validate_dispatches(game)?;
     if state.speed_percent > 1000
         || state.co2_per_point < 0
         || state.weather.iter().any(|w| {

@@ -52,7 +52,7 @@ fn dispatch_consumes_fuel_only_for_demand_and_queries_are_pure() {
         .resources
         .insert("coal".into(), 2);
     let before = serde_json::to_string(&g).unwrap();
-    let (preview, fuel) = preview_power(&g, p);
+    let (preview, fuel) = preview_power(&rules, &g, p);
     assert_eq!(
         preview[&c],
         Power {
@@ -69,8 +69,9 @@ fn dispatch_consumes_fuel_only_for_demand_and_queries_are_pure() {
     // Two coal generate eight Power at 820 raw carbon per Power.
     assert_eq!(g.world.co2, 6560);
     assert_eq!(city_yield_adjustment(&rules, &g, c).production, 300);
+    g.turn += 1;
     on_player_turn(&rules, &mut g, p);
-    assert_eq!(g.systems.environment.power[&c].supplied, 0);
+    assert_eq!(effective_power(&g, c).supplied, 0);
     let y = city_yield_adjustment(&rules, &g, c);
     assert_eq!(y.production, 0);
     assert_eq!(y.science, 0);
@@ -83,7 +84,7 @@ fn dispatch_consumes_fuel_only_for_demand_and_queries_are_pure() {
         .unwrap()
         .resources
         .insert("coal".into(), 10);
-    assert!(preview_power(&g, p).1.is_empty());
+    assert!(preview_power(&rules, &g, p).1.is_empty());
 }
 #[test]
 fn disasters_damage_and_fertilize_and_rng_roundtrips() {
@@ -231,7 +232,7 @@ fn renewable_dispatch_precedes_clean_fuels_and_respects_pillage() {
         .unwrap()
         .resources
         .insert("coal".into(), 10);
-    let (power, fuel) = preview_power(&g, p);
+    let (power, fuel) = preview_power(&rules, &g, p);
     assert_eq!(power[&c].supplied, 5);
     assert_eq!(fuel["uranium"], 1);
     assert!(!fuel.contains_key("coal"));
@@ -240,12 +241,13 @@ fn renewable_dispatch_precedes_clean_fuels_and_respects_pillage() {
     tiles.push(center);
     for plot in tiles.iter().take(3) {
         g.cities.get_mut(c).unwrap().territory.insert(*plot);
+        g.board.get_mut(*plot).unwrap().owner = Some(p);
         g.board.get_mut(*plot).unwrap().improvement = Some(Improvement {
             kind: "solar_farm".into(),
             pillaged: false,
         });
     }
-    let (power, fuel) = preview_power(&g, p);
+    let (power, fuel) = preview_power(&rules, &g, p);
     assert_eq!(power[&c].supplied, 5);
     assert!(fuel.is_empty());
     g.board
@@ -255,7 +257,7 @@ fn renewable_dispatch_precedes_clean_fuels_and_respects_pillage() {
         .as_mut()
         .unwrap()
         .pillaged = true;
-    assert_eq!(preview_power(&g, p).1["uranium"], 1);
+    assert_eq!(preview_power(&rules, &g, p).1["uranium"], 1);
     let before = g.rng.clone();
     on_player_turn(&rules, &mut g, p);
     assert_eq!(before, g.rng);

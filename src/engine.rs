@@ -7,7 +7,7 @@ pub(crate) use knowledge::observed_primitive_choices;
 mod events;
 pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event};
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
-pub const SNAPSHOT_VERSION: u32 = 4;
+pub const SNAPSHOT_VERSION: u32 = 5;
 mod commands;
 mod turn;
 pub(crate) use turn::initialize_first_activation;
@@ -187,6 +187,7 @@ pub fn transfer_city(game: &mut Game, city: CityId, new_owner: PlayerId) -> Resu
     if new.capital.is_none() {
         new.capital = Some(city);
     }
+    crate::environment::disconnect_city_power(game, old_owner, city);
     let c = game.cities.get_mut(city).unwrap();
     c.owner = new_owner;
     c.governor = None;

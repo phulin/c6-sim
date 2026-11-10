@@ -806,83 +806,56 @@ pub fn amani_resource_access(
         })
     })
 }
-pub fn advance_citystate_resources(rules: &Ruleset, game: &mut Game) {
-    let mut additions: BTreeMap<(PlayerId, String), i32> = BTreeMap::new();
-    for (actor, p) in game.players.iter() {
-        if p.kind != PlayerKind::Major || !p.alive {
+/// Recurring resource access from city-state relationships for one owner.
+pub(crate) fn citystate_resource_income(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    domestic_deposits: &BTreeMap<Key, i32>,
+) -> BTreeMap<Key, i32> {
+    let mut additions = BTreeMap::new();
+    if !game.players.get(actor).is_some_and(|p| p.alive && p.kind == PlayerKind::Major) {
+        return additions;
+    }
+    for (&cs, state) in &game.systems.diplomacy.city_states {
+        if crate::systems::is_at_war(game, actor, cs) {
             continue;
         }
-        for (&cs, s) in &game.systems.diplomacy.city_states {
-            if crate::systems::is_at_war(game, actor, cs) {
-                continue;
-            }
-            let sovereign = suzerain(game, cs) == Some(actor);
-            let investor = amani_resource_access(game, actor, cs, false);
-            for &city in &game
-                .players
-                .get(cs)
-                .map(|p| p.cities.clone())
-                .unwrap_or_default()
-            {
-                if let Some(c) = game.cities.get(city) {
-                    for &plot in &c.territory {
-                        let Some(tile) = game.board.get(plot) else {
-                            continue;
-                        };
-                        let Some((key, resource)) = tile
-                            .resource
-                            .as_ref()
-                            .and_then(|k| rules.resources.get(k).map(|r| (k, r)))
-                        else {
-                            continue;
-                        };
-                        if resource.class == crate::rules::ResourceClass::Strategic
-                            && tile.improvement.as_ref().is_some_and(|i| !i.pillaged)
-                            && (sovereign || investor)
-                            && resource
-                                .reveal_technology
-                                .as_ref()
-                                .is_none_or(|t| p.technologies.contains(t))
-                        {
-                            *additions.entry((actor, key.clone())).or_default() +=
-                                if sovereign && investor { 4 } else { 2 };
-                        }
-                    }
+        let Some(city_state) = game.players.get(cs).filter(|p| p.alive && p.kind == PlayerKind::CityState) else {
+            continue;
+        };
+        let sovereign = suzerain(game, cs) == Some(actor);
+        let investor = amani_resource_access(game, actor, cs, false);
+        if !sovereign && !investor {
+            continue;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for city in city_state.cities.iter().filter_map(|id| game.cities.get(*id)) {
+            for &plot in &city.territory {
+                let Some(tile) = game.board.get(plot).filter(|tile| tile.owner == Some(cs)) else {
+                    continue;
+                };
+                let Some(key) = crate::unit_economy::connected_deposit(rules, tile) else {
+                    continue;
+                };
+                if crate::unit_economy::resource_revealed(rules, game, actor, key) && seen.insert(plot) {
+                    *additions.entry(key.into()).or_default() += if sovereign && investor { 4 } else { 2 };
                 }
             }
-            if city_state_definition(s.identity.key())
-                .is_some_and(|d| d.ability == SuzerainAbility::Hattusa)
-                && sovereign
-            {
-                for (key, r) in &rules.resources {
-                    if r.class == crate::rules::ResourceClass::Strategic
-                        && r.reveal_technology
-                            .as_ref()
-                            .is_none_or(|t| p.technologies.contains(t))
-                        && !game
-                            .cities
-                            .iter()
-                            .filter(|(_, c)| c.owner == actor)
-                            .any(|(_, c)| {
-                                c.territory.iter().any(|&id| {
-                                    game.board
-                                        .get(id)
-                                        .is_some_and(|p| p.resource.as_ref() == Some(key))
-                                })
-                            })
-                    {
-                        *additions.entry((actor, key.clone())).or_default() += 2;
-                    }
+        }
+        if sovereign && city_state_definition(state.identity.key())
+            .is_some_and(|definition| definition.ability == SuzerainAbility::Hattusa)
+        {
+            for key in rules.resources.keys() {
+                if !domestic_deposits.contains_key(key)
+                    && crate::unit_economy::resource_revealed(rules, game, actor, key)
+                {
+                    *additions.entry(key.clone()).or_default() += 2;
                 }
             }
         }
     }
-    for ((actor, key), amount) in additions {
-        if let Some(p) = game.players.get_mut(actor) {
-            let stock = p.resources.entry(key).or_default();
-            *stock = stock.saturating_add(amount).min(200);
-        }
-    }
+    additions
 }
 pub fn citystate_building_completion_yields(game: &Game, city: CityId, cost: i32) -> Yields {
     let Some(c) = game.cities.get(city) else {

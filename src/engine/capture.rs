@@ -117,7 +117,7 @@ pub fn raze(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), String
         .retain(|(_, id)| *id != city);
     game.systems.tactics.city_attacks.remove(&city);
     game.systems.city_economy.cities.remove(&city);
-    game.systems.environment.power.remove(&city);
+    crate::environment::disconnect_city_power(game, c.owner, city);
     game.systems
         .religion
         .converted

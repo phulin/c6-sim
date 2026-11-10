@@ -10,65 +10,399 @@ pub struct PowerBreakdown {
     pub unpowered_buildings: BTreeSet<String>,
 }
 
-/// A serialized dispatch input identity prevents a purchased, pillaged or captured
-/// building and changed fuel stock from inheriting a previous dispatch result.
-pub(super) fn power_context(game: &Game, actor: PlayerId) -> String {
-    let cities: Vec<_> = game
-        .cities
-        .iter()
-        .filter(|(_, c)| c.owner == actor)
-        .map(|(id, c)| (id, c.plot, &c.territory))
-        .collect();
-    let districts: Vec<_> = game
-        .districts
-        .iter()
-        .filter(|(_, d)| game.cities.get(d.city).is_some_and(|c| c.owner == actor))
-        .collect();
-    let tiles: Vec<_> = cities
-        .iter()
-        .flat_map(|(_, _, territory)| territory.iter())
-        .filter_map(|id| game.board.get(*id).map(|p| (*id, &p.improvement)))
-        .collect();
-    serde_json::to_string(&(
-        game.players
-            .get(actor)
-            .map(|p| (&p.resources, &p.governors, &p.government)),
-        game.players
-            .iter()
-            .map(|(id, p)| (id, &p.envoys))
-            .collect::<Vec<_>>(),
-        &game.world.wonders,
-        cities,
-        districts,
-        tiles,
-    ))
-    .expect("serializable dispatch inputs")
+/// Fuel-burning plants ordered by technological advancement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PowerPlant {
+    Coal,
+    Oil,
+    Nuclear,
 }
+
+impl PowerPlant {
+    const ALL: [Self; 3] = [Self::Coal, Self::Oil, Self::Nuclear];
+
+    fn building(self) -> &'static str {
+        match self {
+            Self::Coal => "coal_power_plant",
+            Self::Oil => "oil_power_plant",
+            Self::Nuclear => "nuclear_power_plant",
+        }
+    }
+
+    fn resource(self) -> &'static str {
+        match self {
+            Self::Coal => "coal",
+            Self::Oil => "oil",
+            Self::Nuclear => "uranium",
+        }
+    }
+
+    fn conversion(self) -> u32 {
+        match self {
+            Self::Coal | Self::Oil => 4,
+            Self::Nuclear => 16,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct PowerSource {
+    pub district: DistrictId,
+    pub city: CityId,
+    pub plot: PlotId,
+    pub plant: PowerPlant,
+}
+
+impl PowerSource {
+    fn operational(self, game: &Game, actor: PlayerId) -> bool {
+        game.cities.get(self.city).is_some_and(|c| c.owner == actor)
+            && game.districts.get(self.district).is_some_and(|d| {
+                d.city == self.city
+                    && d.plot == self.plot
+                    && crate::production::district_operational(d)
+                    && d.buildings.contains(self.plant.building())
+            })
+    }
+
+    fn reaches(self, game: &Game, plot: PlotId, radius: u32) -> bool {
+        game.board
+            .distance(self.plot, plot)
+            .is_some_and(|distance| distance <= radius)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaidGeneration {
+    pub source: PowerSource,
+    pub fuel_spent: u32,
+    pub generated: u32,
+    /// Original deliveries retain priority as long as the demand and route still exist.
+    pub deliveries: BTreeMap<CityId, u32>,
+    /// Capture or conversion ends this source's claim even if the original identity returns.
+    pub disconnected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PowerDispatch {
+    pub turn: u32,
+    pub generation: Vec<PaidGeneration>,
+}
+
+struct PlannedSource {
+    paid: PaidGeneration,
+    conversion: u32,
+    spare: u32,
+}
+
+/// Estimate a fresh dispatch from current stocks. Settlement also accounts for
+/// any income and other resource spending that precede it.
 pub fn preview_power(
+    rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
 ) -> (BTreeMap<CityId, Power>, BTreeMap<String, i32>) {
-    dispatch_power(game, actor)
+    let (power, dispatch) = plan_dispatch(rules, game, actor);
+    (power, fuel_spent(&dispatch))
 }
+
+fn plan_dispatch(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> (BTreeMap<CityId, Power>, PowerDispatch) {
+    let mut power = local_network(game, actor);
+    let mut dispatch = PowerDispatch {
+        turn: game.turn,
+        generation: Vec::new(),
+    };
+    let Some(player) = game.players.get(actor) else {
+        return (power, dispatch);
+    };
+    if power.values().all(|p| p.supplied == p.demand) {
+        return (power, dispatch);
+    }
+
+    let mut stock = player.resources.clone();
+    let mut sources = Vec::new();
+    for (district, d) in game.districts.iter().filter(|(_, d)| {
+        crate::production::district_operational(d)
+            && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
+    }) {
+        for plant in PowerPlant::ALL {
+            if d.buildings.contains(plant.building())
+                && stock.get(plant.resource()).is_some_and(|&n| n > 0)
+            {
+                sources.push(PlannedSource {
+                    paid: PaidGeneration {
+                        source: PowerSource {
+                            district,
+                            city: d.city,
+                            plot: d.plot,
+                            plant,
+                        },
+                        fuel_spent: 0,
+                        generated: 0,
+                        deliveries: BTreeMap::new(),
+                        disconnected: false,
+                    },
+                    conversion: plant.conversion()
+                        + crate::diplomacy::industrialist_power_per_resource(game, d.city),
+                    spare: 0,
+                });
+            }
+        }
+    }
+
+    let radius = power_radius(game, actor);
+    let income =
+        std::cell::LazyCell::new(|| crate::unit_economy::resource_income(rules, game, actor));
+    for (&city, load) in &mut power {
+        if load.supplied == load.demand {
+            continue;
+        }
+        let plot = game.cities.get(city).unwrap().plot;
+        let mut eligible: Vec<_> = sources
+            .iter_mut()
+            .filter(|p| p.paid.source.reaches(game, plot, radius))
+            .collect();
+        for plant in &mut eligible {
+            let delivered = supply(load, plant.spare);
+            plant.spare -= delivered;
+            if delivered > 0 {
+                plant.paid.deliveries.insert(city, delivered);
+            }
+        }
+        while load.supplied < load.demand {
+            let Some(plant) = eligible
+                .iter_mut()
+                .filter(|p| stock[p.paid.source.plant.resource()] > 0)
+                .max_by(|a, b| {
+                    let x = a.paid.source;
+                    let y = b.paid.source;
+                    let fuel_x = x.plant.resource();
+                    let fuel_y = y.plant.resource();
+                    (a.conversion, stock[fuel_x])
+                        .cmp(&(b.conversion, stock[fuel_y]))
+                        .then_with(|| {
+                            if x.plant == y.plant {
+                                std::cmp::Ordering::Equal
+                            } else {
+                                income
+                                    .get(fuel_x)
+                                    .unwrap_or(&0)
+                                    .cmp(income.get(fuel_y).unwrap_or(&0))
+                            }
+                        })
+                        .then_with(|| x.plant.cmp(&y.plant))
+                        .then_with(|| y.district.cmp(&x.district))
+                })
+            else {
+                break;
+            };
+            let resource = plant.paid.source.plant.resource();
+            *stock.get_mut(resource).unwrap() -= 1;
+            plant.paid.fuel_spent += 1;
+            plant.paid.generated += plant.conversion;
+            let delivered = supply(load, plant.conversion);
+            plant.spare += plant.conversion - delivered;
+            *plant.paid.deliveries.entry(city).or_default() += delivered;
+        }
+    }
+    dispatch.generation = sources
+        .into_iter()
+        .map(|p| p.paid)
+        .filter(|p| p.fuel_spent > 0)
+        .collect();
+    (power, dispatch)
+}
+
+fn fuel_spent(dispatch: &PowerDispatch) -> BTreeMap<String, i32> {
+    let mut used = BTreeMap::new();
+    for p in &dispatch.generation {
+        *used.entry(p.source.plant.resource().into()).or_default() += p.fuel_spent as i32;
+    }
+    used
+}
+
+pub(super) fn settle_power(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Option<CityId> {
+    let (_, dispatch) = plan_dispatch(rules, game, actor);
+    for (resource, amount) in fuel_spent(&dispatch) {
+        let player = game.players.get_mut(actor).expect("dispatch owner exists");
+        *player
+            .resources
+            .get_mut(&resource)
+            .expect("fuel was available") -= amount;
+        record_resource_burn(game, actor, &resource, amount);
+    }
+    let first_recipient = dispatch
+        .generation
+        .iter()
+        .flat_map(|p| p.deliveries.keys().copied())
+        .min();
+    game.systems
+        .environment
+        .power_dispatch
+        .insert(actor, dispatch);
+    first_recipient
+}
+
+pub(super) fn validate_dispatches(game: &Game) -> Result<(), String> {
+    for (&actor, dispatch) in &game.systems.environment.power_dispatch {
+        if !game.players.contains(actor) || dispatch.turn > game.turn {
+            return Err("invalid power dispatch owner or turn".into());
+        }
+        let mut sources = BTreeSet::new();
+        for p in &dispatch.generation {
+            let base = p.source.plant.conversion();
+            let deliveries = p.deliveries.values().map(|n| u64::from(*n)).sum::<u64>();
+            if !sources.insert((p.source.district, p.source.plant))
+                || p.fuel_spent == 0
+                || (p.fuel_spent.checked_mul(base) != Some(p.generated)
+                    && p.fuel_spent.checked_mul(base + 1) != Some(p.generated))
+                || p.deliveries.is_empty()
+                || p.deliveries.values().any(|&n| n == 0)
+                || deliveries > u64::from(p.generated)
+            {
+                return Err("invalid paid power generation".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn disconnect_city_power(game: &mut Game, actor: PlayerId, city: CityId) {
+    if let Some(dispatch) = game.systems.environment.power_dispatch.get_mut(&actor) {
+        for p in &mut dispatch.generation {
+            if p.source.city == city {
+                p.disconnected = true;
+            }
+        }
+    }
+}
+
+fn power_radius(game: &Game, actor: PlayerId) -> u32 {
+    6 + crate::diplomacy::citystate_regional_range(game, actor)
+}
+
+fn supply(load: &mut Power, available: u32) -> u32 {
+    let supplied = available.min(load.demand - load.supplied);
+    load.supplied += supplied;
+    supplied
+}
+
+fn local_power(game: &Game, city: CityId) -> Power {
+    let demand = buildings(game, city).map(|b| power_building(b).0).sum();
+    if demand == 0 {
+        return Power::default();
+    }
+    Power {
+        demand,
+        supplied: renewable_power(game, city).min(demand),
+    }
+}
+
+fn local_network(game: &Game, actor: PlayerId) -> BTreeMap<CityId, Power> {
+    game.cities
+        .iter()
+        .filter(|(_, c)| c.owner == actor)
+        .map(|(id, _)| (id, local_power(game, id)))
+        .collect()
+}
+
+fn apply_paid_generation(
+    game: &Game,
+    actor: PlayerId,
+    dispatch: &PowerDispatch,
+    power: &mut BTreeMap<CityId, Power>,
+) {
+    let radius = power_radius(game, actor);
+    let mut eligible: Vec<_> = dispatch
+        .generation
+        .iter()
+        .filter(|p| !p.disconnected && p.source.operational(game, actor))
+        .map(|p| (p, p.generated))
+        .collect();
+    for (plant, spare) in &mut eligible {
+        for (city, original) in &plant.deliveries {
+            if let Some(load) = power.get_mut(city)
+                && plant
+                    .source
+                    .reaches(game, game.cities.get(*city).unwrap().plot, radius)
+            {
+                *spare -= supply(load, (*original).min(*spare));
+            }
+        }
+    }
+    for (city, load) in power {
+        if load.demand == load.supplied {
+            continue;
+        }
+        let plot = game.cities.get(*city).unwrap().plot;
+        for (plant, spare) in &mut eligible {
+            if *spare > 0 && plant.source.reaches(game, plot, radius) {
+                *spare -= supply(load, *spare);
+            }
+        }
+    }
+}
+
 pub fn effective_power(game: &Game, city: CityId) -> Power {
     let Some(c) = game.cities.get(city) else {
         return Power::default();
     };
-    if game.systems.environment.power_context.get(&c.owner) == Some(&power_context(game, c.owner))
-        && let Some(power) = game.systems.environment.power.get(&city)
-    {
-        return power.clone();
+    let mut local = local_power(game, city);
+    if local.supplied == local.demand {
+        return local;
     }
-    preview_power(game, c.owner)
-        .0
-        .remove(&city)
-        .unwrap_or_default()
-}
-pub fn power_breakdown(game: &Game, city: CityId) -> PowerBreakdown {
-    let Some(_) = game.cities.get(city) else {
-        return PowerBreakdown::default();
+    let Some(dispatch) = game.systems.environment.power_dispatch.get(&c.owner) else {
+        return local;
     };
-    let power = effective_power(game, city);
+    if dispatch.generation.is_empty() {
+        return local;
+    }
+    let radius = power_radius(game, c.owner);
+    let mut reachable = false;
+    for p in &dispatch.generation {
+        if !p.disconnected
+            && p.source.reaches(game, c.plot, radius)
+            && p.source.operational(game, c.owner)
+        {
+            reachable = true;
+            supply(&mut local, p.deliveries.get(&city).copied().unwrap_or(0));
+            if local.supplied == local.demand {
+                return local;
+            }
+        }
+    }
+    if reachable {
+        let mut power = local_network(game, c.owner);
+        apply_paid_generation(game, c.owner, dispatch, &mut power);
+        return power[&city].clone();
+    }
+    local
+}
+
+pub(super) fn power_breakdowns(game: &Game, actor: PlayerId) -> BTreeMap<CityId, PowerBreakdown> {
+    let mut power = local_network(game, actor);
+    if let Some(dispatch) = game.systems.environment.power_dispatch.get(&actor)
+        && !dispatch.generation.is_empty()
+    {
+        apply_paid_generation(game, actor, dispatch, &mut power);
+    }
+    power
+        .into_iter()
+        .map(|(id, p)| (id, describe_power(game, id, p)))
+        .collect()
+}
+
+pub fn power_breakdown(game: &Game, city: CityId) -> PowerBreakdown {
+    describe_power(game, city, effective_power(game, city))
+}
+
+fn describe_power(game: &Game, city: CityId, power: Power) -> PowerBreakdown {
+    if power.demand == 0 {
+        return PowerBreakdown::default();
+    }
     let renewable = renewable_power(game, city).min(power.supplied);
     let mut result = PowerBreakdown {
         demand: power.demand,
@@ -102,7 +436,7 @@ pub fn regional_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let mut plants = Vec::new();
     let mut plant_science = 0;
     for (_, d) in game.districts.iter().filter(|(_, d)| {
-        !d.pillaged
+        crate::production::district_operational(d)
             && game
                 .cities
                 .get(d.city)
@@ -160,7 +494,11 @@ pub fn regional_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let own_coal = game
         .districts
         .iter()
-        .filter(|(_, d)| d.city == city && !d.pillaged && d.buildings.contains("coal_power_plant"))
+        .filter(|(_, d)| {
+            d.city == city
+                && crate::production::district_operational(d)
+                && d.buildings.contains("coal_power_plant")
+        })
         .map(|(_, d)| crate::query::district_adjacency(rules, game, d.plot, &d.kind).production)
         .sum::<i32>();
     let factory = if stacks {
@@ -240,7 +578,13 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
             d.buildings.insert(target.into());
             game.systems.environment.reactor_age.insert(id, 0);
         }
-        game.systems.environment.power_context.remove(&actor);
+        if let Some(dispatch) = game.systems.environment.power_dispatch.get_mut(&actor) {
+            for p in &mut dispatch.generation {
+                if p.source.city == city && p.source.plant.building() != target {
+                    p.disconnected = true;
+                }
+            }
+        }
     }
 }
 pub fn project_allowed(game: &Game, city: CityId, key: &str) -> bool {
@@ -269,7 +613,7 @@ pub(super) fn advance_reactors(game: &mut Game, actor: PlayerId) {
         .districts
         .iter()
         .filter(|(_, d)| {
-            !d.pillaged
+            crate::production::district_operational(d)
                 && d.buildings.contains("nuclear_power_plant")
                 && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
         })
@@ -303,7 +647,8 @@ pub fn record_resource_burn(game: &mut Game, actor: PlayerId, resource: &str, am
         _ => 0,
     };
     let emissions = amount.saturating_mul(weight);
-    *game.systems.environment.emissions.entry(actor).or_default() += emissions;
+    let personal = game.systems.environment.emissions.entry(actor).or_default();
+    *personal = personal.saturating_add(emissions);
     game.world.co2 = game.world.co2.saturating_add(emissions);
 }
 
@@ -318,8 +663,18 @@ pub fn record_unit_resource_burn(game: &mut Game, actor: PlayerId, resource: &st
         "uranium" => 384,
         _ => 0,
     };
+    let weight = if game
+        .players
+        .get(actor)
+        .is_some_and(|p| p.technologies.contains("advanced_power_cells"))
+    {
+        weight / 2
+    } else {
+        weight
+    };
     let emissions = amount.saturating_mul(weight);
-    *game.systems.environment.emissions.entry(actor).or_default() += emissions;
+    let personal = game.systems.environment.emissions.entry(actor).or_default();
+    *personal = personal.saturating_add(emissions);
     game.world.co2 = game.world.co2.saturating_add(emissions);
 }
 
@@ -363,6 +718,7 @@ pub fn renewable_power(game: &Game, city: CityId) -> u32 {
         .territory
         .iter()
         .filter_map(|id| game.board.get(*id))
+        .filter(|p| p.owner == Some(c.owner))
         .filter_map(|p| p.improvement.as_ref())
         .filter(|i| !i.pillaged)
         .map(|i| match i.kind.as_str() {
@@ -374,7 +730,11 @@ pub fn renewable_power(game: &Game, city: CityId) -> u32 {
     let hydro = game
         .districts
         .iter()
-        .filter(|(_, d)| d.city == city && !d.pillaged && d.buildings.contains("hydroelectric_dam"))
+        .filter(|(_, d)| {
+            d.city == city
+                && crate::production::district_operational(d)
+                && d.buildings.contains("hydroelectric_dam")
+        })
         .count() as u32
         * 6;
     let biosphere = game
@@ -386,6 +746,7 @@ pub fn renewable_power(game: &Game, city: CityId) -> u32 {
     (improvements + hydro + crate::diplomacy::renewable_extra_power(game, city))
         * if biosphere { 3 } else { 1 }
         + crate::diplomacy::citystate_power(game, city)
+        + crate::ordinary_content::spaceport_resource_and_power(game, city)
         + if game
             .players
             .get(c.owner)

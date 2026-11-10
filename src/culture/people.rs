@@ -1223,23 +1223,6 @@ pub fn turn_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             *movement = 4;
         }
     }
-    let incomes = game
-        .systems
-        .culture
-        .people_effects
-        .resource_income
-        .get(&actor)
-        .cloned()
-        .unwrap_or_default();
-    for (resource, n) in incomes {
-        *game
-            .players
-            .get_mut(actor)
-            .unwrap()
-            .resources
-            .entry(resource)
-            .or_default() += n;
-    }
     let cities = game.players.get(actor).unwrap().cities.clone();
     for c in cities {
         let n = city_bonus(game, c, CityBonusKind::Loyalty);

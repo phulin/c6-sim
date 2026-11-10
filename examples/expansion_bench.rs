@@ -115,7 +115,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 black_box((decision, observation));
             });
             let power = micros(iterations, || {
-                black_box(c6_sim::environment::preview_power(&sim.game, actor));
+                black_box(c6_sim::environment::preview_power(&rules, &sim.game, actor));
             });
             let snapshot = micros(iterations.min(20), || {
                 black_box(sim.snapshot_json().unwrap());

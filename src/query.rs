@@ -447,6 +447,7 @@ fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Uni
         ..Context::default()
     };
     let mut strength = aura_strength
+        + crate::unit_economy::shortage_strength(rules, game, id)
         + retired_strength
         + crate::tactics::formation_strength(rules, game, id)
         + crate::diplomacy::levied_strength_bonus(game, id)

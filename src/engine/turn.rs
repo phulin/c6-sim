@@ -1,5 +1,5 @@
 use super::*;
-use crate::{query, rules::ResourceClass};
+use crate::query;
 pub(super) fn end_turn(
     rules: &Ruleset,
     game: &mut Game,
@@ -89,24 +89,36 @@ fn settle_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: 
 }
 
 fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
-    crate::ordinary_content::settle_resource_bonuses(rules, game, actor);
     crate::ordinary_content::settle_policy_favor(rules, game, actor);
     crate::civilization::complete::settle_recurring_yields(rules, game, actor);
+    crate::unit_economy::settle_resources(rules, game, actor);
     events.extend(crate::environment::on_player_turn(rules, game, actor));
     let cities = game.players.get(actor).unwrap().cities.clone();
-    let mut total = crate::yields::Yields::ZERO;
-    for id in cities {
-        if !game.cities.contains(id) {
-            continue;
-        }
-        if crate::production::refresh_obsolete(rules, game, id)
-            .expect("valid production investment")
+    for &id in &cities {
+        if game.cities.contains(id)
+            && crate::production::refresh_obsolete(rules, game, id)
+                .expect("valid production investment")
         {
             events.push(format!("City {} updated its unit production", id.0));
         }
-        let yields = query::city_yields(rules, game, id);
+    }
+    // Freeze the yield and production-rate inputs from the settled power network.
+    // A city's completion cannot release capacity to another city this settlement.
+    let work: Vec<_> = cities
+        .into_iter()
+        .filter(|id| game.cities.contains(*id))
+        .map(|id| {
+            let yields = query::city_yields(rules, game, id);
+            let production = query::production_yield(rules, game, id, yields.production);
+            (id, yields, production)
+        })
+        .collect();
+    let mut total = crate::yields::Yields::ZERO;
+    for (id, yields, production_yield) in work {
+        if !game.cities.contains(id) {
+            continue;
+        }
         total += yields;
-        let production_yield = query::production_yield(rules, game, id, yields.production);
         let old_population = game.cities.get(id).unwrap().population;
         events.extend(crate::city_economy::advance_growth(
             rules,
@@ -144,11 +156,12 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
             ProductionResolution::NotReady | ProductionResolution::Completed => {}
         }
     }
-    let mut maintenance = settle_units(rules, game, actor);
+    settle_fortification(game, actor);
+    let mut maintenance = crate::unit_economy::total_gold_maintenance(rules, game, actor);
     for (_, d) in game.districts.iter() {
         if game.cities.get(d.city).is_some_and(|c| c.owner == actor) {
             for k in &d.buildings {
-                maintenance += rules.buildings[k].maintenance;
+                maintenance = maintenance.saturating_add(rules.buildings[k].maintenance);
             }
         }
     }
@@ -211,20 +224,16 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
             events.push(format!("Completed civic {k}"));
         }
     }
-    collect_strategic_deposits(rules, game, actor);
 }
 
-fn settle_units(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> i32 {
-    let mut maintenance = 0;
+fn settle_fortification(game: &mut Game, actor: PlayerId) {
     let units = &game.players.get(actor).unwrap().units;
     for &id in units {
         let unit = game.units.get_mut(id).unwrap();
-        maintenance += rules.units.get(&unit.kind).map_or(0, |d| d.maintenance);
         if unit.fortified {
             unit.fortified_turns = unit.fortified_turns.saturating_add(1).min(2);
         }
     }
-    maintenance
 }
 
 fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId, movement: i32, attacks: u32) {
@@ -254,6 +263,7 @@ fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId, movement: i32, att
         .get(&unit.kind)
         .is_none_or(|d| d.class != crate::rules::UnitClass::Religious)
         && can_heal
+        && crate::unit_economy::can_heal(rules, game, id)
         && (!sea
             || territory == Some(actor)
             || crate::geography::healing_bonus(game, id) >= 100
@@ -270,30 +280,6 @@ fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId, movement: i32, att
     let rested = unit.movement == movement && unit.attacks_remaining == attacks;
     if can_heal && (rested || unit.fortified || active_heal) {
         unit.hp = (unit.hp + heal_base + heal_bonus).min(100);
-    }
-}
-
-fn collect_strategic_deposits(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let p = game.players.get_mut(actor).unwrap();
-    for tile in &game.board.plots {
-        if tile.owner != Some(actor) {
-            continue;
-        }
-        if let Some(k) = &tile.resource
-            && let Some(d) = rules.resources.get(k)
-            && d.class == ResourceClass::Strategic
-            && d.reveal_technology
-                .as_ref()
-                .is_none_or(|tech| p.technologies.contains(tech))
-            && tile
-                .improvement
-                .as_ref()
-                .is_some_and(|i| i.kind == d.improvement && !i.pillaged)
-            && !tile.pillaged
-        {
-            let stock = p.resources.entry(k.clone()).or_default();
-            *stock = (*stock + 2).min(200);
-        }
     }
 }
 

@@ -425,51 +425,6 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
     }
     trace
 }
-/// Apply recurring strategic bonuses before power generation spends fuel.
-pub(crate) fn settle_resource_bonuses(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let mut resources = std::collections::BTreeMap::<String, i32>::new();
-    for p in &game.board.plots {
-        if p.owner == Some(actor)
-            && !p.pillaged
-            && let Some(k) = &p.resource
-            && rules.resources.get(k).is_some_and(|d| {
-                d.class == ResourceClass::Strategic
-                    && d.reveal_technology
-                        .as_ref()
-                        .is_none_or(|t| game.players.get(actor).unwrap().technologies.contains(t))
-                    && p.improvement
-                        .as_ref()
-                        .is_some_and(|i| !i.pillaged && i.kind == d.improvement)
-            })
-        {
-            *resources.entry(k.clone()).or_default() += resource_accumulation_bonus(game, actor, k);
-        }
-    }
-    for (_, e) in wonder_effects(game, actor) {
-        if let WonderEffect::Resource(k, n) = e {
-            *resources.entry(k.into()).or_default() += n;
-        }
-    }
-    for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
-        let n = spaceport_resource_and_power(game, id);
-        if n > 0 {
-            *resources.entry("aluminum".into()).or_default() += n as i32;
-        }
-        let _ = c;
-    }
-    let cap = resource_stockpile_capacity(rules, game, actor);
-    for (k, n) in resources {
-        let stock = game
-            .players
-            .get_mut(actor)
-            .unwrap()
-            .resources
-            .entry(k)
-            .or_default();
-        *stock = stock.saturating_add(n).min(cap);
-    }
-}
-
 pub(crate) fn settle_policy_favor(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let effects: Vec<_> = active_policy_effects(game, actor).collect();
     let favor = effects

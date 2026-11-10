@@ -739,7 +739,6 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     advance_negotiation(rules, game);
     advance_levies(rules, game);
     advance_envoy_influence(rules, game);
-    advance_citystate_resources(rules, game);
     let quests: Vec<_> = game
         .systems
         .diplomacy

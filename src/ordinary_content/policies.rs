@@ -2796,9 +2796,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
     ];
     for card in &mut rules {
         card.unsupported_reason = match card.key {
-            "conscription" | "levee_en_masse" | "elite_forces" => {
-                Some("unit maintenance policy effects are not implemented")
-            }
             "second_strike_capability" => {
                 Some("nuclear device maintenance discounts are not implemented")
             }

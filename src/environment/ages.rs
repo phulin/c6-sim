@@ -559,13 +559,6 @@ pub fn historic_moment(game: &mut Game, actor: PlayerId, moment: HistoricMoment)
         });
     }
 }
-pub(super) fn dedication_upkeep(_rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    if golden_dedication(game, actor, Dedication::AutomatonWarfare)
-        && let Some(p) = game.players.get_mut(actor)
-    {
-        *p.resources.entry("uranium".into()).or_default() += 3;
-    }
-}
 /// Apply immediate golden dedication rewards once, immediately after the choice.
 pub fn dedication_chosen(
     rules: &Ruleset,
@@ -606,6 +599,8 @@ pub struct EnvironmentObservation {
     pub world_co2: i32,
     pub own_emissions: i32,
     pub power: BTreeMap<CityId, PowerBreakdown>,
+    #[serde(default)]
+    pub own_power_dispatch: Option<PowerDispatch>,
     pub pending_unit_rewards: Vec<String>,
     pub known_hazards: BTreeMap<PlotId, HazardMetadata>,
     pub era: Option<PlayerEra>,
@@ -630,12 +625,8 @@ pub fn observation(game: &Game, actor: PlayerId) -> EnvironmentObservation {
             .get(&actor)
             .cloned()
             .unwrap_or_default(),
-        power: game
-            .cities
-            .iter()
-            .filter(|(_, c)| c.owner == actor)
-            .map(|(id, _)| (id, power_breakdown(game, id)))
-            .collect(),
+        power: power_breakdowns(game, actor),
+        own_power_dispatch: game.systems.environment.power_dispatch.get(&actor).cloned(),
         known_hazards: game
             .systems
             .environment
