@@ -162,3 +162,17 @@ pub fn action_options_from_view(view: &PublicView, favor: i32) -> Vec<crate::act
     }
     space.families
 }
+
+pub fn action_options(
+    _rules: &crate::rules::Ruleset,
+    observation: &crate::visibility::Observation,
+) -> Vec<crate::action_space::Family> {
+    observation
+        .domains
+        .congress
+        .as_ref()
+        .filter(|view| view.actor == observation.player_id)
+        .map_or_else(Vec::new, |view| {
+            action_options_from_view(view, observation.player.diplomatic_favor)
+        })
+}
