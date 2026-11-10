@@ -751,8 +751,7 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
         .map_or(Yields::ZERO, |d| {
             crate::diplomacy::adjacency_bonus(game, d.city, family, base)
         });
-    let mut adjacency =
-        crate::civilization::traits::district_adjacency(rules, game, plot, kind, base + bonus);
+    let mut adjacency = base + bonus;
     if let Some(player) = game
         .board
         .get(plot)
@@ -776,6 +775,8 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
                 .count() as i32
                 * 100;
         }
+        adjacency =
+            crate::civilization::traits::district_adjacency(rules, game, plot, kind, adjacency);
         let owner = game.board.get(plot).and_then(|p| p.owner).unwrap();
         let city = game
             .board
