@@ -50,6 +50,7 @@ pub struct Plot {
     pub city: Option<CityId>,
     pub district: Option<DistrictId>,
     pub improvement: Option<Improvement>,
+    pub wonder: Option<Key>,
     pub road: u8,
     pub pillaged: bool,
     pub appeal: i16,
