@@ -64,7 +64,7 @@ pub(super) fn end_turn(
         });
         if let Some((item, cost)) = complete {
             if let Production::Unit(k) = &item
-                && super::actions::production_spawn_plot(rules, game, id, k).is_none()
+                && query::deployment_plot(rules, game, id, k).is_none()
             {
                 events.push(format!(
                     "City {} production blocked by occupied deployment plots",

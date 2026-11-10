@@ -239,7 +239,7 @@ pub(super) fn validate(
             query::can_produce(rules, game, *city, item)?;
             if let Production::Unit(k) = item {
                 require(
-                    production_spawn_plot(rules, game, *city, k).is_some(),
+                    query::deployment_plot(rules, game, *city, k).is_some(),
                     "no room for purchased unit",
                 )?;
             }
@@ -793,7 +793,7 @@ pub(super) fn complete_production(
                 assign_citizens(rules, game, city);
             }
             let spawn =
-                production_spawn_plot(rules, game, city, &k).expect("production spawn preflight");
+                query::deployment_plot(rules, game, city, &k).expect("production spawn preflight");
             spawn_unit(rules, game, actor, &k, spawn);
             events.push(format!("City {} completed {k}", city.0));
         }
@@ -1034,49 +1034,4 @@ pub(super) fn normalize_followers(game: &mut Game, city: CityId) {
         *count = (*count).min(remaining);
         remaining -= *count;
     }
-}
-
-pub(super) fn production_spawn_plot(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    key: &str,
-) -> Option<PlotId> {
-    let c = game.cities.get(city)?;
-    let d = rules.units.get(key)?;
-    let civilian = matches!(
-        d.class,
-        crate::rules::UnitClass::Civilian
-            | crate::rules::UnitClass::Religious
-            | crate::rules::UnitClass::Support
-    );
-    std::iter::once(c.plot)
-        .chain(game.board.neighbors(c.plot))
-        .find(|plot| {
-            let t = game.board.get(*plot).unwrap();
-            let domain_ok = match d.domain {
-                Domain::Land => !matches!(
-                    t.terrain,
-                    Terrain::Coast | Terrain::Ocean | Terrain::Mountain
-                ),
-                Domain::Sea => {
-                    matches!(t.terrain, Terrain::Coast | Terrain::Ocean) || t.city.is_some()
-                }
-                Domain::Air => t.city.is_some(),
-            };
-            domain_ok
-                && t.owner.is_none_or(|owner| owner == c.owner)
-                && !game.units.iter().any(|(_, u)| {
-                    u.plot == *plot
-                        && (u.owner != c.owner
-                            || rules.units.get(&u.kind).is_some_and(|other| {
-                                matches!(
-                                    other.class,
-                                    crate::rules::UnitClass::Civilian
-                                        | crate::rules::UnitClass::Religious
-                                        | crate::rules::UnitClass::Support
-                                ) == civilian
-                            }))
-                })
-        })
 }

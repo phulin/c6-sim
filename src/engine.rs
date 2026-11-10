@@ -101,12 +101,3 @@ fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
     }
     Ok(format!("fnv1a64:{hash:016x}"))
 }
-
-pub(crate) fn deployment_plot(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    key: &str,
-) -> Option<PlotId> {
-    actions::production_spawn_plot(rules, game, city, key)
-}
