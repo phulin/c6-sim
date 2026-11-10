@@ -1587,6 +1587,14 @@ pub fn purchase_cost(
     faith: bool,
 ) -> Option<i32> {
     game.cities.get(city).filter(|c| c.owner == actor)?;
+    game.players.get(actor)?;
+    if faith && let Production::Unit(kind) = item {
+        match kind.as_str() {
+            "naturalist" => return Some(crate::culture::naturalist_cost(game, actor)),
+            "rock_band" => return Some(crate::rock_bands::purchase_cost(game, actor)),
+            _ => {}
+        }
+    }
     if faith
         && let Production::Unit(kind) = item
         && rules
