@@ -419,3 +419,36 @@ fn pillaged_buildings_require_repair_instead_of_new_construction() {
     assert!(query::can_produce(&rules, &game, city_id, &repair).is_ok());
     assert!(query::production_cost_in_city(&rules, &game, city_id, &repair).unwrap() > 0);
 }
+
+#[test]
+fn flooded_worked_tiles_yield_nothing_until_the_city_has_a_barrier() {
+    let (rules, mut game, a, _) = fixture();
+    let city_id = city(&mut game, a, PlotId(20));
+    let plot = PlotId(21);
+    game.board.get_mut(plot).unwrap().owner = Some(a);
+    game.cities.get_mut(city_id).unwrap().territory.insert(plot);
+    let normal = query::worked_plot_yields(&rules, &game, city_id, plot);
+    game.systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .flooded = true;
+    assert_eq!(query::tile_yields(&rules, &game, plot), Yields::ZERO);
+    assert_eq!(
+        query::worked_plot_yields(&rules, &game, city_id, plot),
+        Yields::ZERO
+    );
+    let center = game.districts.insert(District {
+        city: city_id,
+        plot: PlotId(20),
+        kind: "city_center".into(),
+        buildings: ["flood_barrier".into()].into(),
+        ..Default::default()
+    });
+    game.cities.get_mut(city_id).unwrap().districts.push(center);
+    assert_eq!(
+        query::worked_plot_yields(&rules, &game, city_id, plot),
+        normal
+    );
+}

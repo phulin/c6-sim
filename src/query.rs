@@ -224,7 +224,7 @@ pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
         },
         _ => Yields::ZERO,
     };
-    if crate::air::fallout_at(game, plot) {
+    if crate::air::fallout_at(game, plot) || crate::environment::flood_at(game, plot) {
         return Yields::ZERO;
     }
     if crate::geography::natural_wonder_at(game, plot).is_some() {
@@ -894,6 +894,13 @@ pub fn can_produce(
     }
     let requirements = match p {
         Production::Repair(target) => {
+            if game
+                .districts
+                .get(target.district())
+                .is_some_and(|d| crate::air::fallout_at(game, d.plot))
+            {
+                return Err("repair district is contaminated by fallout".into());
+            }
             return crate::tactics::validate_repair(rules, game, city, target);
         }
         Production::Unit(k) => {
@@ -953,6 +960,9 @@ pub fn can_produce(
                         && !v.pillaged
                 })
                 .ok_or("building district missing")?;
+            if crate::air::fallout_at(game, district.plot) {
+                return Err("building district is contaminated by fallout".into());
+            }
             if game
                 .systems
                 .tactics
@@ -1428,6 +1438,9 @@ pub fn worked_plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: Plot
             .get(plot)
             .is_none_or(|p| p.owner != Some(c.owner))
     {
+        return Yields::ZERO;
+    }
+    if crate::air::fallout_at(game, plot) || crate::environment::flood_at(game, plot) {
         return Yields::ZERO;
     }
     tile_yields(rules, game, plot)
