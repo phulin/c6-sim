@@ -767,3 +767,44 @@ fn class_key(class: UnitClass) -> &'static str {
         UnitClass::Support => "support",
     }
 }
+
+/// Find the first unoccupied deployment slot in deterministic city/neighbor order.
+pub fn deployment_plot(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> Option<PlotId> {
+    let c = game.cities.get(city)?;
+    let d = rules.units.get(key)?;
+    let civilian = matches!(
+        d.class,
+        crate::rules::UnitClass::Civilian
+            | crate::rules::UnitClass::Religious
+            | crate::rules::UnitClass::Support
+    );
+    std::iter::once(c.plot)
+        .chain(game.board.neighbors(c.plot))
+        .find(|plot| {
+            let t = game.board.get(*plot).unwrap();
+            let domain_ok = match d.domain {
+                Domain::Land => !matches!(
+                    t.terrain,
+                    Terrain::Coast | Terrain::Ocean | Terrain::Mountain
+                ),
+                Domain::Sea => {
+                    matches!(t.terrain, Terrain::Coast | Terrain::Ocean) || t.city.is_some()
+                }
+                Domain::Air => t.city.is_some(),
+            };
+            domain_ok
+                && t.owner.is_none_or(|owner| owner == c.owner)
+                && !game.units.iter().any(|(_, u)| {
+                    u.plot == *plot
+                        && (u.owner != c.owner
+                            || rules.units.get(&u.kind).is_some_and(|other| {
+                                matches!(
+                                    other.class,
+                                    crate::rules::UnitClass::Civilian
+                                        | crate::rules::UnitClass::Religious
+                                        | crate::rules::UnitClass::Support
+                                ) == civilian
+                            }))
+                })
+        })
+}
