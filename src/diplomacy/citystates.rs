@@ -205,23 +205,33 @@ pub struct ArmyLevy {
     pub paid: i32,
     pub returned: bool,
 }
-/// Gold hundredths: combined production price at standard speed.
-pub fn levy_cost(rules: &Ruleset, game: &Game, city_state: PlayerId) -> i32 {
+fn levy_units<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city_state: PlayerId,
+) -> impl Iterator<Item = (UnitId, i32)> + 'a {
     game.units
         .iter()
-        .filter(|(_, u)| u.owner == city_state)
-        .filter_map(|(_, u)| rules.units.get(&u.kind))
-        .filter(|d| {
-            !matches!(
+        .filter(move |(_, u)| u.owner == city_state)
+        .filter_map(move |(id, u)| {
+            let d = rules.units.get(&u.kind)?;
+            (!matches!(
                 d.class,
                 crate::rules::UnitClass::Civilian | crate::rules::UnitClass::Religious
-            )
+            ))
+            .then_some((id, d.cost))
         })
-        .map(|d| d.cost)
+}
+/// Gold hundredths: combined production price at standard speed.
+pub fn levy_cost(rules: &Ruleset, game: &Game, city_state: PlayerId) -> i32 {
+    levy_units(rules, game, city_state)
+        .map(|(_, cost)| cost)
         .fold(0, i32::saturating_add)
 }
 pub fn levy_price(rules: &Ruleset, game: &Game, actor: PlayerId, city_state: PlayerId) -> i32 {
-    let mut paid = levy_cost(rules, game, city_state);
+    discounted_levy_price(game, actor, levy_cost(rules, game, city_state))
+}
+fn discounted_levy_price(game: &Game, actor: PlayerId, mut paid: i32) -> i32 {
     if game
         .players
         .get(actor)
@@ -251,16 +261,21 @@ pub fn levy_price(rules: &Ruleset, game: &Game, actor: PlayerId, city_state: Pla
     }
     paid
 }
-pub fn validate_levy(
+fn prepare_levy(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     city_state: PlayerId,
-) -> Result<(), String> {
-    if suzerain(game, city_state) != Some(actor)
+) -> Result<ArmyLevy, &'static str> {
+    if !contact(game, actor, city_state)
+        || game
+            .players
+            .get(city_state)
+            .is_none_or(|p| p.kind != PlayerKind::CityState)
+        || suzerain(game, city_state) != Some(actor)
         || crate::systems::is_at_war(game, actor, city_state)
     {
-        return Err("levy requires peaceful suzerainty".into());
+        return Err("levy requires peaceful suzerainty");
     }
     if game
         .systems
@@ -269,13 +284,46 @@ pub fn validate_levy(
         .iter()
         .any(|l| l.city_state == city_state && !l.returned)
     {
-        return Err("army already levied".into());
+        return Err("army already levied");
     }
-    let cost = levy_price(rules, game, actor, city_state);
-    if cost <= 0 || game.players.get(actor).is_none_or(|p| p.gold < cost) {
-        return Err("no eligible army or insufficient levy gold".into());
+    let mut units = Vec::new();
+    let mut cost = 0i32;
+    for (unit, production_cost) in levy_units(rules, game, city_state) {
+        units.push(unit);
+        cost = cost.saturating_add(production_cost);
     }
-    Ok(())
+    let paid = discounted_levy_price(game, actor, cost);
+    if paid <= 0 || game.players.get(actor).is_none_or(|p| p.gold < paid) {
+        return Err("no eligible army or insufficient levy gold");
+    }
+    Ok(ArmyLevy {
+        city_state,
+        controller: actor,
+        units,
+        expires: game.turn.saturating_add(30),
+        paid,
+        returned: false,
+    })
+}
+pub(super) fn levy_offer_gold(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+) -> Option<i32> {
+    prepare_levy(rules, game, actor, city_state)
+        .ok()
+        .map(|levy| levy.paid)
+}
+pub fn validate_levy(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+) -> Result<(), String> {
+    prepare_levy(rules, game, actor, city_state)
+        .map(|_| ())
+        .map_err(str::to_owned)
 }
 fn transfer_unit(game: &mut Game, unit: UnitId, to: PlayerId) {
     if let Some(u) = game.units.get_mut(unit) {
@@ -291,37 +339,20 @@ fn transfer_unit(game: &mut Game, unit: UnitId, to: PlayerId) {
         }
     }
 }
-pub fn levy_army(
+pub(super) fn execute_levy(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     city_state: PlayerId,
-) -> Vec<String> {
-    if let Err(e) = validate_levy(rules, game, actor, city_state) {
-        return vec![format!("levy rejected: {e}")];
-    }
-    let paid = levy_price(rules, game, actor, city_state);
-    let units: Vec<_> = game
-        .units
-        .iter()
-        .filter(|(_, u)| {
-            u.owner == city_state
-                && rules.units.get(&u.kind).is_some_and(|d| {
-                    !matches!(
-                        d.class,
-                        crate::rules::UnitClass::Civilian | crate::rules::UnitClass::Religious
-                    )
-                })
-        })
-        .map(|(id, _)| id)
-        .collect();
-    for &id in &units {
+) -> Result<(), &'static str> {
+    let levy = prepare_levy(rules, game, actor, city_state)?;
+    for &id in &levy.units {
         transfer_unit(game, id, actor);
         if let Some(kind) = game.units.get(id).map(|u| u.kind.clone()) {
             on_unit_acquired(rules, game, actor, &kind);
         }
     }
-    game.players.get_mut(actor).unwrap().gold -= paid;
+    game.players.get_mut(actor).unwrap().gold -= levy.paid;
     if game
         .players
         .get(actor)
@@ -329,18 +360,19 @@ pub fn levy_army(
     {
         grant_envoys(rules, game, actor, city_state, 2);
     }
-    game.systems.diplomacy.levies.push(ArmyLevy {
-        city_state,
-        controller: actor,
-        units,
-        expires: game.turn.saturating_add(30),
-        paid,
-        returned: false,
-    });
-    vec![format!(
-        "City-state {} army levied for thirty rounds",
-        city_state.0
-    )]
+    game.systems.diplomacy.levies.push(levy);
+    Ok(())
+}
+pub fn levy_army(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+) -> Vec<String> {
+    vec![match execute_levy(rules, game, actor, city_state) {
+        Ok(()) => format!("City-state {} army levied for thirty rounds", city_state.0),
+        Err(e) => format!("levy rejected: {e}"),
+    }]
 }
 pub fn advance_levies(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let returning: Vec<_> = game
@@ -1995,6 +2027,9 @@ pub struct CityStatePublicView {
     pub tied_leaders: u32,
     pub known_suzerain: Option<PlayerId>,
     pub quest: Option<Quest>,
+    /// Payable gold in hundredths when this observer can levy in a rules-aware view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub levy_gold: Option<i32>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GovernorCitystateObservation {
@@ -2037,6 +2072,7 @@ pub fn observe_governors_citystates(game: &Game, actor: PlayerId) -> GovernorCit
                 tied_leaders: counts.iter().filter(|(_, n)| *n == highest).count() as u32,
                 known_suzerain: suzerain(game, cs).filter(|&id| id == actor || p.met.contains(&id)),
                 quest: s.quests.get(&actor).cloned(),
+                levy_gold: None,
             }
         })
         .collect();

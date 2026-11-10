@@ -109,7 +109,7 @@ pub(super) fn observe_eligibility(game: &Game, actor: PlayerId) -> DiplomacyElig
         budget: Knowledge::Unknown,
     }
 }
-/// Rules-aware projection publishes an owned economy fact, never counterpart cash.
+/// Rules-aware projection publishes the observer's economy and payable levy quotes.
 pub fn observe_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
     let mut view = observe(game, actor);
     let Some(p) = game.players.get(actor) else {
@@ -153,6 +153,11 @@ pub fn observe_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> Obse
             })
             .collect(),
     });
+    if !view.eligibility.finished {
+        for state in &mut view.governors_citystates.city_states {
+            state.levy_gold = levy_offer_gold(rules, game, actor, state.player);
+        }
+    }
     view
 }
 const CAUSES: [CasusBelli; 11] = [
@@ -346,19 +351,16 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
                     Availability::Known,
                 );
             }
-            if !known.at_war
-                && view
-                    .governors_citystates
-                    .city_states
-                    .iter()
-                    .any(|cs| cs.player == target && cs.known_suzerain == Some(actor))
+            if view
+                .governors_citystates
+                .city_states
+                .iter()
+                .any(|cs| cs.player == target && cs.levy_gold.is_some())
             {
                 finite(
                     &mut out,
                     Command::LevyArmy { city_state: target },
-                    conditional(
-                        "Levy quotation and surviving army availability are checked when ordered",
-                    ),
+                    Availability::Known,
                 );
             }
         }

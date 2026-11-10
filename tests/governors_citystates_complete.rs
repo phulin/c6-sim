@@ -152,6 +152,119 @@ fn levy_has_real_cost_stable_identity_and_returns_without_rng() {
     assert_eq!(rng, serde_json::to_string(&g.rng).unwrap());
 }
 #[test]
+fn levy_decision_frame_only_offers_an_executable_quote() {
+    use c6_sim::{
+        action_space::Availability,
+        engine::{Command as EngineCommand, Error, Simulator},
+        systems::SystemCommand,
+        visibility::observe_with_rules,
+    };
+
+    let (mut rules, mut game, _) = fixture();
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    let cs = PlayerId(2);
+    let levy = Command::LevyArmy { city_state: cs };
+    let order = EngineCommand::System(SystemCommand::Diplomacy(levy.clone()));
+    let gold = 50;
+    rules.units.get_mut("warrior").unwrap().cost = 2 * gold + 1;
+    let player = game.players.get_mut(actor).unwrap();
+    player.civilization = "sumeria".into();
+    player.leader = "gilgamesh".into();
+    player.envoys.insert(cs, 3);
+    player.gold = gold;
+    let plot = game
+        .board
+        .ids()
+        .find(|id| {
+            [actor, rival]
+                .iter()
+                .all(|&p| !game.players.get(p).unwrap().visible.contains(id))
+        })
+        .unwrap();
+    let state = game.players.get_mut(cs).unwrap();
+    for id in std::mem::take(&mut state.units) {
+        game.units.remove(id);
+    }
+    let builder = game.units.insert(Unit {
+        owner: cs,
+        kind: "builder".into(),
+        plot,
+        hp: 100,
+        charges: 3,
+        ..Unit::default()
+    });
+    state.units.push(builder);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let assert_offer = |sim: &Simulator, expected| {
+        let frame = sim.decision_frame().unwrap();
+        let view = frame.observation().domains.diplomacy.as_ref().unwrap();
+        assert_eq!(view.governors_citystates.city_states[0].levy_gold, expected);
+        assert_eq!(
+            frame.action_space().availability(&order),
+            expected.as_ref().map(|_| &Availability::Known)
+        );
+    };
+    let assert_rejected = |sim: &mut Simulator, reason| {
+        let before = serde_json::to_vec(&sim.game).unwrap();
+        assert!(matches!(
+            sim.execute(actor, order.clone()),
+            Err(Error::Invalid(error)) if error == reason
+        ));
+        assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+    };
+    let unavailable = "no eligible army or insufficient levy gold";
+    assert_offer(&sim, None);
+    assert_rejected(&mut sim, unavailable);
+    let rival_before = observe_with_rules(&sim.rules, &sim.game, rival).unwrap();
+    let warrior = sim.game.units.insert(Unit {
+        owner: cs,
+        kind: "warrior".into(),
+        plot,
+        hp: 77,
+        ..Unit::default()
+    });
+    sim.game.players.get_mut(cs).unwrap().units.push(warrior);
+    let rival_after = observe_with_rules(&sim.rules, &sim.game, rival).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&rival_after).unwrap(),
+        serde_json::to_vec(&rival_before).unwrap()
+    );
+    let own_view = sim.decision_frame().unwrap();
+    assert!(
+        !own_view
+            .observation()
+            .units
+            .iter()
+            .any(|(id, _)| *id == warrior)
+    );
+    assert_offer(&sim, Some(gold));
+
+    sim.game.players.get_mut(actor).unwrap().gold = gold - 1;
+    assert_offer(&sim, None);
+    assert_rejected(&mut sim, unavailable);
+    sim.game.players.get_mut(actor).unwrap().gold = gold;
+    sim.game.diplomacy.relation_mut(actor, cs).at_war = true;
+    assert_offer(&sim, None);
+    assert_rejected(&mut sim, "levy requires peaceful suzerainty");
+    sim.game.diplomacy.relation_mut(actor, cs).at_war = false;
+
+    sim.execute(actor, order.clone()).unwrap();
+    assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+    assert_eq!(sim.game.units.get(warrior).unwrap().owner, actor);
+    assert_eq!(sim.game.units.get(warrior).unwrap().hp, 77);
+    assert_eq!(sim.game.units.get(builder).unwrap().owner, cs);
+    let record = sim.game.systems.diplomacy.levies.last().unwrap();
+    assert_eq!(record.units, [warrior]);
+    assert_eq!(record.paid, gold);
+    assert_eq!(record.expires, sim.game.turn + 30);
+    assert_offer(&sim, None);
+    assert_rejected(&mut sim, "army already levied");
+}
+#[test]
 fn low_loyalty_thresholds_and_age_pressure() {
     let (_, mut g, c) = fixture();
     for (loyalty, yield_penalty, growth_penalty) in [

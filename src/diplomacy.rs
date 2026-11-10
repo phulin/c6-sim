@@ -387,7 +387,9 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
         Command::RequestPromise { target, kind } => request_promise(game, actor, target, kind),
         Command::RespondPromise { promise, accept } => respond_promise(game, promise, accept),
         Command::LevyArmy { city_state } => {
-            levy_army(_rules, game, actor, city_state);
+            if let Err(e) = execute_levy(_rules, game, actor, city_state) {
+                return vec![format!("levy rejected: {e}")];
+            }
         }
         Command::RespondDefection { city, accept } => {
             game.systems.diplomacy.defections.remove(&city);
