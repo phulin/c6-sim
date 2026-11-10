@@ -718,25 +718,28 @@ fn modifiers<'a>(
             result.extend(p.modifiers.iter());
         }
     }
-    if let Some(city) = city {
-        result.extend(city.modifiers.iter());
-        for id in &city.districts {
-            if let Some(d) = game.districts.get(*id)
-                && !d.pillaged
-            {
-                for b in &d.buildings {
-                    if let Some(b) = rules.buildings.get(b) {
-                        result.extend(b.modifiers.iter());
+    // Empire effects apply once per source; local effects stay with their owning city.
+    let relevant = |source: &City, m: &&Modifier| {
+        matches!(m.target, Target::Player | Target::Unit)
+            || city.is_some_and(|requested| requested.plot == source.plot)
+    };
+    for (_, source) in game.cities.iter().filter(|(_, c)| c.owner == owner) {
+        result.extend(source.modifiers.iter().filter(|m| relevant(source, m)));
+        for id in &source.districts {
+            if let Some(d) = game.districts.get(*id).filter(|d| !d.pillaged) {
+                for key in &d.buildings {
+                    if let Some(b) = rules.buildings.get(key) {
+                        result.extend(b.modifiers.iter().filter(|m| relevant(source, m)));
                     }
                 }
             }
         }
-        for (kind, id) in &game.world.wonders {
-            if game.cities.get(*id).is_some_and(|c| c.plot == city.plot)
-                && let Some(w) = rules.wonders.get(kind)
-            {
-                result.extend(w.modifiers.iter());
-            }
+    }
+    for (kind, id) in &game.world.wonders {
+        if let Some(source) = game.cities.get(*id).filter(|c| c.owner == owner)
+            && let Some(w) = rules.wonders.get(kind)
+        {
+            result.extend(w.modifiers.iter().filter(|m| relevant(source, m)));
         }
     }
     if let Some(religion) = player.religion.and_then(|id| game.world.religions.get(id)) {
@@ -807,4 +810,40 @@ pub fn deployment_plot(rules: &Ruleset, game: &Game, city: CityId, key: &str) ->
                             }))
                 })
         })
+}
+
+/// Empire trade capacity; global sources apply once, local building/wonder sources once per instance.
+pub fn trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
+    let Some(player) = game.players.get(actor) else {
+        return 0;
+    };
+    let context = Context {
+        technologies: Some(&player.technologies),
+        civics: Some(&player.civics),
+        at_war: game.players.ids().any(|id| at_war(game, actor, id)),
+        ..Context::default()
+    };
+    let bonus: i64 = modifiers(rules, game, actor, None)
+        .iter()
+        .filter(|m| m.target == Target::Player && m.condition.matches(&context))
+        .filter_map(|m| {
+            if let Effect::TradeCapacity(n) = m.effect {
+                Some(i64::from(n))
+            } else {
+                None
+            }
+        })
+        .sum();
+    let cities = game
+        .cities
+        .iter()
+        .filter(|(_, city)| city.owner == actor)
+        .filter(|(_, city)| {
+            city.districts
+                .iter()
+                .filter_map(|id| game.districts.get(*id))
+                .any(|d| !d.pillaged && matches!(d.kind.as_str(), "commercial_hub" | "harbor"))
+        })
+        .count();
+    (1 + bonus + cities as i64).max(0) as usize
 }

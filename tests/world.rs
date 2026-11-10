@@ -244,3 +244,139 @@ fn expired_trade_routes_do_not_pay_income_while_trader_return_is_blocked() {
     game.trade_routes.get_mut(route).unwrap().remaining_turns = 1;
     assert_eq!(query::city_yields(&rules, &game, city), baseline + yields);
 }
+
+#[test]
+fn trade_capacity_applies_global_and_active_local_sources_once() {
+    use c6_sim::modifier::{Condition, Effect, Modifier, Target};
+    let mut rules = stock_ruleset();
+    let mut game = new_game(&rules, GameConfig::default()).unwrap();
+    let (city, owner) = game
+        .cities
+        .iter()
+        .next()
+        .map(|(id, c)| (id, c.owner))
+        .unwrap();
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 1);
+    game.players.get_mut(owner).unwrap().government = "merchant_republic".into();
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .policies
+        .insert("charismatic_leader".into());
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 4);
+    // More cities must not multiply government or policy contributions.
+    let extra = game.cities.insert(City {
+        owner,
+        plot: PlotId(0),
+        ..City::default()
+    });
+    game.players.get_mut(owner).unwrap().cities.push(extra);
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 4);
+    let district = game.districts.insert(District {
+        city,
+        kind: "commercial_hub".into(),
+        plot: PlotId(1),
+        buildings: ["market".into()].into(),
+        ..District::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(district);
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 6);
+    game.districts.get_mut(district).unwrap().pillaged = true;
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 4);
+    game.districts.get_mut(district).unwrap().pillaged = false;
+    game.districts.get_mut(district).unwrap().buildings.clear();
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 5);
+    rules
+        .wonders
+        .get_mut("pyramids")
+        .unwrap()
+        .modifiers
+        .push(Modifier {
+            target: Target::Player,
+            condition: Condition::Always,
+            effect: Effect::TradeCapacity(4),
+        });
+    game.world.wonders.insert("pyramids".into(), city);
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 9);
+    game.world.wonders.clear();
+    game.players.get_mut(owner).unwrap().policies.clear();
+    game.players.get_mut(owner).unwrap().government = "chiefdom".into();
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 2);
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .modifiers
+        .push(Modifier {
+            target: Target::Player,
+            condition: Condition::HasTechnology("pottery".into()),
+            effect: Effect::TradeCapacity(3),
+        });
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 2);
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .insert("pottery".into());
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 5);
+}
+
+#[test]
+fn unit_modifiers_include_owned_wonders_and_unpillaged_buildings_once() {
+    use c6_sim::modifier::{Condition, Effect, Modifier, Target};
+    let mut rules = stock_ruleset();
+    let mut game = new_game(&rules, GameConfig::default()).unwrap();
+    let (city, owner) = game
+        .cities
+        .iter()
+        .next()
+        .map(|(id, c)| (id, c.owner))
+        .unwrap();
+    let unit = game.players.get(owner).unwrap().units[0];
+    let baseline = query::unit_stats(&rules, &game, unit).unwrap().movement;
+    rules
+        .wonders
+        .get_mut("great_lighthouse")
+        .unwrap()
+        .modifiers
+        .push(Modifier {
+            target: Target::Unit,
+            condition: Condition::Always,
+            effect: Effect::Movement(2),
+        });
+    game.world.wonders.insert("great_lighthouse".into(), city);
+    assert_eq!(
+        query::unit_stats(&rules, &game, unit).unwrap().movement,
+        baseline + 2
+    );
+    rules
+        .buildings
+        .get_mut("market")
+        .unwrap()
+        .modifiers
+        .push(Modifier {
+            target: Target::Unit,
+            condition: Condition::Always,
+            effect: Effect::Movement(1),
+        });
+    let district = game.districts.insert(District {
+        city,
+        kind: "commercial_hub".into(),
+        buildings: ["market".into()].into(),
+        ..District::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(district);
+    assert_eq!(
+        query::unit_stats(&rules, &game, unit).unwrap().movement,
+        baseline + 3
+    );
+    game.districts.get_mut(district).unwrap().pillaged = true;
+    assert_eq!(
+        query::unit_stats(&rules, &game, unit).unwrap().movement,
+        baseline + 2
+    );
+    game.world.wonders.clear();
+    assert_eq!(
+        query::unit_stats(&rules, &game, unit).unwrap().movement,
+        baseline
+    );
+}
