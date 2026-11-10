@@ -1,0 +1,277 @@
+//! Independent integration checks: immutable queries, legal commands, snapshots and rejections.
+use c6_sim::{
+    civilization::CivilizationSelection,
+    content::stock_ruleset,
+    engine::{Command, Simulator},
+    ids::PlayerId,
+    model::{Phase, PlayerKind},
+    policy::{NpcPolicy, Policy, RandomPolicy, run_self_play},
+    setup::{GameConfig, new_game_with_roster},
+    visibility::observe,
+};
+use std::{collections::BTreeMap, sync::Arc};
+
+fn game(seed: u64, civilizations: &[&str], turns: u32) -> Simulator {
+    let rules = Arc::new(stock_ruleset());
+    let roster: Vec<_> = civilizations
+        .iter()
+        .map(|key| CivilizationSelection {
+            civilization: (*key).into(),
+            leader: rules.civilizations[*key].default_leader.clone(),
+        })
+        .collect();
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            seed,
+            width: 16,
+            height: 12,
+            major_players: roster.len() as u32,
+            city_states: 1,
+            barbarians: true,
+            turn_limit: turns,
+            ..GameConfig::default()
+        },
+        &roster,
+    )
+    .unwrap();
+    Simulator::new(rules, game).unwrap()
+}
+
+#[test]
+fn enumerated_commands_validate_and_queries_preserve_all_streams_on_trajectories() {
+    for (seed, civs) in [(7, ["rome", "china"]), (29, ["egypt", "greece"])] {
+        let mut sim = game(seed, &civs, 7);
+        let mut policies: BTreeMap<PlayerId, Box<dyn Policy>> = BTreeMap::new();
+        let mut actions = 0;
+        while sim.game.phase != Phase::Finished {
+            let before = sim.snapshot_json().unwrap();
+            let decision = sim.decision();
+            let observation = observe(&sim.game, decision.player).unwrap();
+            assert_eq!(
+                before,
+                sim.snapshot_json().unwrap(),
+                "queries mutated state/RNG"
+            );
+            assert!(
+                observation
+                    .units
+                    .iter()
+                    .all(|(_, u)| u.owner == decision.player
+                        || observation.visible.contains(&u.plot))
+            );
+            assert!(
+                observation
+                    .cities
+                    .iter()
+                    .all(|(_, c)| c.owner == decision.player
+                        || observation.visible.contains(&c.plot))
+            );
+            for command in &decision.legal_commands {
+                assert!(
+                    sim.validate(decision.player, command).is_ok(),
+                    "enumerated invalid command: {command:?}"
+                );
+            }
+            let kind = observation.player.kind;
+            let policy = policies.entry(decision.player).or_insert_with(|| {
+                if kind == PlayerKind::Major {
+                    Box::new(RandomPolicy::with_budget(seed, 8))
+                } else {
+                    Box::new(NpcPolicy::new(seed))
+                }
+            });
+            let command = policy
+                .choose(&observation, &decision)
+                .expect("policy stalled");
+            assert!(decision.legal_commands.contains(&command));
+            sim.execute(decision.player, command).unwrap();
+            actions += 1;
+            if actions % 17 == 0 {
+                let snapshot = sim.snapshot_json().unwrap();
+                let resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+                assert_eq!(snapshot, resumed.snapshot_json().unwrap());
+                assert_eq!(
+                    sim.decision().legal_commands,
+                    resumed.decision().legal_commands
+                );
+            }
+            assert!(actions < 10000, "trajectory stalled");
+        }
+        assert!(sim.game.cities.len() >= 2);
+        assert!(sim.game.turn >= 7 || sim.game.world.winner.is_some());
+    }
+}
+
+#[test]
+fn rejected_expanded_commands_leave_complete_state_unchanged() {
+    use c6_sim::{
+        environment::{Command as Environment, Dedication},
+        religion::Command as Religion,
+        systems::SystemCommand,
+    };
+    let mut sim = game(10, &["rome", "china"], 5);
+    let actor = sim.game.active_player;
+    let bad = [
+        Command::System(SystemCommand::Religion(Religion::SelectPantheon {
+            belief: "unknown_belief".into(),
+        })),
+        Command::System(SystemCommand::Environment(Environment::ChooseDedication {
+            dedication: Dedication::Monumentality,
+        })),
+        Command::ChooseResearch {
+            technology: "unknown_technology".into(),
+        },
+    ];
+    for command in bad {
+        let before = sim.snapshot_json().unwrap();
+        assert!(sim.execute(actor, command).is_err());
+        assert_eq!(before, sim.snapshot_json().unwrap());
+    }
+}
+
+#[test]
+fn selected_civilization_matches_finish_and_reproduce() {
+    for (seed, civs) in [(11, ["rome", "china"]), (31, ["egypt", "greece"])] {
+        let mut first = game(seed, &civs, 12);
+        let mut second = game(seed, &civs, 12);
+        let a = run_self_play(&mut first).unwrap();
+        let b = run_self_play(&mut second).unwrap();
+        assert!(a.finished && b.finished);
+        assert!(a.actions > 12);
+        assert_eq!(
+            first.snapshot_json().unwrap(),
+            second.snapshot_json().unwrap()
+        );
+        assert_eq!(
+            first.game.players.get(PlayerId(0)).unwrap().civilization,
+            civs[0]
+        );
+    }
+}
+
+#[test]
+fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
+    use c6_sim::{
+        environment::{Command as Environment, Dedication},
+        model::Improvement,
+        religion::Command as Religion,
+        systems::SystemCommand,
+        tactics::{Command as Tactics, PillageTarget},
+    };
+    let mut sim = game(91, &["rome", "china"], 8);
+    let actor = sim.game.active_player;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .great_people_points
+        .insert(c6_sim::culture::Class::Writer.key().into(), 100000);
+    let pass = Command::System(SystemCommand::Culture(c6_sim::culture::Command::Pass {
+        class: c6_sim::culture::Class::Writer,
+    }));
+    assert!(sim.decision().legal_commands.contains(&pass));
+    sim.execute(actor, pass).unwrap();
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .met
+        .insert(PlayerId(1));
+    sim.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .met
+        .insert(actor);
+    let offer = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| {
+            matches!(
+                c,
+                Command::System(SystemCommand::Diplomacy(
+                    c6_sim::diplomacy::Command::Propose { .. }
+                ))
+            )
+        })
+        .expect("met players can propose a treaty");
+    sim.execute(actor, offer).unwrap();
+    assert_eq!(sim.game.systems.diplomacy.offers.len(), 1);
+    sim.game.players.get_mut(actor).unwrap().faith = 2500;
+    sim.game
+        .systems
+        .environment
+        .eras
+        .get_mut(&actor)
+        .unwrap()
+        .pending_dedication = true;
+    for command in [
+        Command::System(SystemCommand::Religion(Religion::SelectPantheon {
+            belief: "divine_spark".into(),
+        })),
+        Command::System(SystemCommand::Environment(Environment::ChooseDedication {
+            dedication: Dedication::FreeInquiry,
+        })),
+    ] {
+        assert!(sim.decision().legal_commands.contains(&command));
+        sim.execute(actor, command).unwrap();
+    }
+    let warrior = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, u)| u.owner == actor && u.kind == "warrior")
+        .map(|(id, _)| id)
+        .unwrap();
+    let plot = sim.game.units.get(warrior).unwrap().plot;
+    let enemy = PlayerId(1);
+    sim.game.board.get_mut(plot).unwrap().owner = Some(enemy);
+    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    sim.game.diplomacy.relation_mut(actor, enemy).at_war = true;
+    let gold = sim.game.players.get(actor).unwrap().gold;
+    let streams = serde_json::to_string(&sim.game.rng).unwrap();
+    let command = Command::System(SystemCommand::Tactics(Tactics::Pillage {
+        unit: warrior,
+        target: PillageTarget::Improvement,
+    }));
+    assert!(sim.decision().legal_commands.contains(&command));
+    sim.execute(actor, command.clone()).unwrap();
+    assert!(
+        sim.game
+            .board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+    assert!(sim.game.players.get(actor).unwrap().gold > gold);
+    assert_eq!(streams, serde_json::to_string(&sim.game.rng).unwrap());
+    let snapshot = sim.snapshot_json().unwrap();
+    assert!(
+        sim.execute(actor, command).is_err(),
+        "cannot pillage an already pillaged mine"
+    );
+    assert_eq!(snapshot, sim.snapshot_json().unwrap());
+    let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(
+        resumed.game.players.get(actor).unwrap().pantheon.as_deref(),
+        Some("divine_spark")
+    );
+    assert!(!resumed.game.systems.environment.eras[&actor].pending_dedication);
+    assert!(!resumed.game.systems.culture.passed[&actor].is_empty());
+    assert_eq!(resumed.game.systems.diplomacy.offers.len(), 1);
+    assert!(!resumed.game.systems.diplomacy.offers[0].resolved);
+    assert!(run_self_play(&mut sim).unwrap().finished);
+    assert!(run_self_play(&mut resumed).unwrap().finished);
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        resumed.snapshot_json().unwrap()
+    );
+}

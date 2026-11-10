@@ -13,10 +13,15 @@ cargo run --release -- --seed 42 --turns 50 --players 4 --city-states 3
 cargo run --release -- --seed 42 --turns 10 --width 16 --height 12 --players 2 --city-states 1 --barbarians false --json
 cargo run --release -- --seed 42 --turns 50 --save game.json
 cargo run --release -- --load game.json --json
+cargo run --release -- --players 2 --civilizations rome,china --leaders trajan,qin_shi_huang --profile gs --turns 20
+cargo run -- --list-civilizations
+cargo run -- --list-leaders
 cargo run -- --help
 ```
 
-Self-play gives major civilizations a placeholder random policy with mandatory-choice priority and an action budget. City-states and barbarians use explicit development, defense, exploration and raiding heuristics. These policies exercise the simulator; they are not competitive agents or replicas of the game's AI. Library users can supply their own policy for every major-player decision, including ending a turn.
+Self-play gives major civilizations a placeholder random policy with mandatory-choice priority and an action budget. City-states, barbarians and free cities use explicit development, local defense, exploration and raiding heuristics. These policies exercise the simulator; they are not competitive agents or replicas of the game's AI. Library users can supply their own policy for every major-player decision, including ending a turn.
+
+`--civilizations` and `--leaders` accept comma-separated catalog keys, with one entry per `--players`. Civilization-only selection uses default leaders; leader-only selection uses each leader’s first compatible civilization. Listings report partial executable ability entries and unsupported descriptions, not complete gameplay status. `--profile gs` and `--profile standard` are aliases for the same approximate stock profile. Official scenarios and optional game modes are excluded.
 
 `--games N` runs sequential seeds starting at `--seed`. `--json` emits a batch summary. `--benchmark` adds timing to the selected text or JSON summary; ordinary summaries omit wall-clock measurements. `--load` and `--save` each support one game. Loaded snapshots supply their own game configuration. Saving occurs after self-play finishes, so reloading that CLI output normally reports an already finished game.
 

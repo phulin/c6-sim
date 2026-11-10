@@ -1,8 +1,9 @@
 use c6_sim::{
+    civilization::CivilizationSelection,
     content::stock_ruleset,
     engine::Simulator,
     policy::{ArenaSummary, run_self_play},
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, new_game, new_game_with_roster},
 };
 use serde::Serialize;
 use std::{path::PathBuf, sync::Arc, time::Instant};
@@ -10,6 +11,8 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 const HELP: &str = "c6-sim: approximate Civilization-inspired self-play\n\
 Usage: c6-sim [--seed N] [--turns N] [--width N] [--height N]\n\
               [--players N] [--city-states N] [--barbarians true|false]\n\
+              [--civilizations KEYS] [--leaders KEYS] [--profile gs|standard]\n\
+              [--list-civilizations] [--list-leaders]\n\
               [--games N] [--json] [--load FILE] [--save FILE] [--benchmark]\n\
 Major players use placeholder random policies; NPCs use simple deliberate strategies.\n\
 --json emits a summary; --save writes the full versioned simulator snapshot.\n\
@@ -22,6 +25,10 @@ struct Args {
     load: Option<PathBuf>,
     save: Option<PathBuf>,
     benchmark: bool,
+    civilizations: Option<Vec<String>>,
+    leaders: Option<Vec<String>>,
+    list_civilizations: bool,
+    list_leaders: bool,
 }
 fn parse() -> Result<Option<Args>, String> {
     let mut out = Args {
@@ -31,6 +38,10 @@ fn parse() -> Result<Option<Args>, String> {
         load: None,
         save: None,
         benchmark: false,
+        civilizations: None,
+        leaders: None,
+        list_civilizations: false,
+        list_leaders: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -41,6 +52,28 @@ fn parse() -> Result<Option<Args>, String> {
         match arg.as_str() {
             "--json" => out.json = true,
             "--benchmark" => out.benchmark = true,
+            "--list-civilizations" => out.list_civilizations = true,
+            "--list-leaders" => out.list_leaders = true,
+            "--civilizations" | "--leaders" | "--profile" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| format!("missing value for {arg}"))?;
+                if arg == "--profile" {
+                    if !matches!(value.as_str(), "gs" | "standard") {
+                        return Err("--profile requires gs or standard (the same approximate stock profile)".into());
+                    }
+                } else {
+                    let keys: Vec<_> = value.split(',').map(str::trim).map(str::to_owned).collect();
+                    if keys.iter().any(String::is_empty) {
+                        return Err(format!("{arg} requires comma-separated nonempty keys"));
+                    }
+                    if arg == "--civilizations" {
+                        out.civilizations = Some(keys);
+                    } else {
+                        out.leaders = Some(keys);
+                    }
+                }
+            }
             "--seed" | "--turns" | "--width" | "--height" | "--players" | "--city-states"
             | "--games" | "--load" | "--save" | "--barbarians" => {
                 let v = args
@@ -93,7 +126,64 @@ fn parse() -> Result<Option<Args>, String> {
     if out.save.is_some() && out.games != 1 {
         return Err("--save supports exactly one game".into());
     }
+    if out.load.is_some() && (out.civilizations.is_some() || out.leaders.is_some()) {
+        return Err("--load uses the saved roster; roster flags only apply to new games".into());
+    }
     Ok(Some(out))
+}
+fn selected_roster(
+    rules: &c6_sim::rules::Ruleset,
+    args: &Args,
+) -> Result<Option<Vec<CivilizationSelection>>, String> {
+    if args.civilizations.is_none() && args.leaders.is_none() {
+        return Ok(None);
+    }
+    let count = args
+        .civilizations
+        .as_ref()
+        .map_or_else(|| args.leaders.as_ref().unwrap().len(), Vec::len);
+    if args
+        .civilizations
+        .as_ref()
+        .is_some_and(|v| v.len() != count)
+        || args.leaders.as_ref().is_some_and(|v| v.len() != count)
+    {
+        return Err("--civilizations and --leaders must have the same length".into());
+    }
+    if count != args.config.major_players as usize {
+        return Err("roster length must match --players".into());
+    }
+    let mut roster = Vec::new();
+    for i in 0..count {
+        let civilization = if let Some(keys) = &args.civilizations {
+            keys[i].clone()
+        } else {
+            let leader = &args.leaders.as_ref().unwrap()[i];
+            rules
+                .leaders
+                .get(leader)
+                .ok_or_else(|| format!("unknown leader {leader}"))?
+                .civilizations
+                .first()
+                .cloned()
+                .ok_or_else(|| format!("leader {leader} has no civilization"))?
+        };
+        let definition = rules
+            .civilizations
+            .get(&civilization)
+            .ok_or_else(|| format!("unknown civilization {civilization}"))?;
+        let leader = args
+            .leaders
+            .as_ref()
+            .map_or_else(|| definition.default_leader.clone(), |keys| keys[i].clone());
+        let selection = CivilizationSelection {
+            civilization,
+            leader,
+        };
+        c6_sim::civilization::validate_selection(rules, &selection)?;
+        roster.push(selection);
+    }
+    Ok(Some(roster))
 }
 #[derive(Serialize)]
 struct BatchSummary {
@@ -114,6 +204,45 @@ fn run() -> Result<(), String> {
         return Ok(());
     };
     let rules = Arc::new(stock_ruleset());
+    if args.list_civilizations || args.list_leaders {
+        println!(
+            "Approximate catalog: registered identities and partial abilities; no complete official-rules claim."
+        );
+        if args.list_civilizations {
+            for (key, def) in &rules.civilizations {
+                println!(
+                    "{key}: {} | default leader={} | status={} | executable ability/modifier entries={} | unsupported={}",
+                    def.name,
+                    def.default_leader,
+                    if def.abilities.is_empty() && def.modifiers.is_empty() {
+                        "registered identity"
+                    } else {
+                        "partial abilities"
+                    },
+                    def.abilities.len() + def.modifiers.len(),
+                    def.unsupported.join("; ")
+                );
+            }
+        }
+        if args.list_leaders {
+            for (key, def) in &rules.leaders {
+                println!(
+                    "{key}: {} | civilizations={} | status={} | executable ability/modifier entries={} | unsupported={}",
+                    def.name,
+                    def.civilizations.join(","),
+                    if def.abilities.is_empty() && def.modifiers.is_empty() {
+                        "registered identity"
+                    } else {
+                        "partial abilities"
+                    },
+                    def.abilities.len() + def.modifiers.len(),
+                    def.unsupported.join("; ")
+                );
+            }
+        }
+        return Ok(());
+    }
+    let roster = selected_roster(&rules, &args)?;
     let started = Instant::now();
     let mut summaries = Vec::new();
     for i in 0..args.games {
@@ -124,7 +253,12 @@ fn run() -> Result<(), String> {
         } else {
             let mut config = args.config.clone();
             config.seed = config.seed.wrapping_add(u64::from(i));
-            Simulator::new(rules.clone(), new_game(&rules, config)?).map_err(|e| e.to_string())?
+            let game = if let Some(roster) = &roster {
+                new_game_with_roster(&rules, config, roster)?
+            } else {
+                new_game(&rules, config)?
+            };
+            Simulator::new(rules.clone(), game).map_err(|e| e.to_string())?
         };
         summaries.push(run_self_play(&mut sim)?);
         if let Some(path) = &args.save {

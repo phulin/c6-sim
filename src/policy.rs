@@ -1,6 +1,6 @@
 //! External policies. Their private random stream never advances gameplay RNG.
 //! NPC priorities are approximate strategies, not the original game's AI.
-use crate::engine::{AttackTarget, Command, Decision, Obligation, Simulator};
+use crate::engine::{AttackTarget, Command, Decision, Simulator};
 use crate::ids::{PlayerId, PlotId};
 use crate::model::{Phase, PlayerKind, Production};
 use crate::rng::Rng;
@@ -44,14 +44,6 @@ impl Activation {
         self.count += 1;
     }
 }
-fn mandatory(c: &Command, obligations: &[Obligation]) -> bool {
-    obligations.iter().any(|o| match (o, c) {
-        (Obligation::Research, Command::ChooseResearch { .. })
-        | (Obligation::Civic, Command::ChooseCivic { .. }) => true,
-        (Obligation::Production(id), Command::SetProduction { city, .. }) => id == city,
-        _ => false,
-    })
-}
 fn kind(c: &Command) -> &'static str {
     match c {
         Command::MoveUnit { .. } => "move",
@@ -72,7 +64,14 @@ fn kind(c: &Command) -> &'static str {
         Command::SetCitizenFocus { .. } => "focus",
         Command::SetGovernment { .. } => "government",
         Command::SetPolicies { .. } => "policies",
-        Command::System(_) => "system",
+        Command::System(system) => match system {
+            crate::systems::SystemCommand::Religion(_) => "religion",
+            crate::systems::SystemCommand::Culture(_) => "culture",
+            crate::systems::SystemCommand::Diplomacy(_) => "diplomacy",
+            crate::systems::SystemCommand::Environment(_) => "environment",
+            crate::systems::SystemCommand::Tactics(_) => "tactics",
+            _ => "system",
+        },
         Command::EndTurn => "end",
     }
 }
@@ -105,7 +104,7 @@ impl Policy for RandomPolicy {
         let required: Vec<_> = decision
             .legal_commands
             .iter()
-            .filter(|c| mandatory(c, &decision.mandatory))
+            .filter(|c| decision.is_required_command(c))
             .collect();
         let selected = if !required.is_empty() {
             self.sample(&required).cloned()
@@ -151,7 +150,7 @@ impl Policy for RandomPolicy {
     }
 }
 
-/// Barbarian raiders and single-city development/defense for city states.
+/// Barbarian raiders and local development/defense for city states and free cities.
 /// Camps and reinforcement spawning are gameplay rules, not policy side effects.
 pub struct NpcPolicy {
     rng: Rng,
@@ -207,6 +206,20 @@ impl NpcPolicy {
                 .unwrap_or(200);
                 9000 - i64::from(hp)
             }
+            Command::System(crate::systems::SystemCommand::Tactics(command)) => {
+                use crate::tactics::Command as Tactical;
+                match command {
+                    Tactical::CityRangedAttack { .. } | Tactical::CaptureCivilian { .. } => 9000,
+                    Tactical::Promote { .. } => 8500,
+                    Tactical::Pillage { .. } | Tactical::Repair { .. } => 8000,
+                    Tactical::FormFormation { .. } => 5500,
+                    Tactical::LinkEscort { .. } => 1500,
+                    Tactical::UnlinkEscort { .. } => -200,
+                }
+            }
+            Command::System(crate::systems::SystemCommand::Diplomacy(
+                crate::diplomacy::Command::IssueQuest { .. },
+            )) => 2000,
             Command::PromoteUnit { .. } => 8500,
             Command::RepairTile { .. } | Command::ImproveTile { .. } => 8000,
             Command::SetProduction { production, .. } => match production {
@@ -254,7 +267,11 @@ impl NpcPolicy {
                         .min()
                         .unwrap();
                     4000 + (before - after) * 100
-                } else if o.player.kind == PlayerKind::CityState && !scout {
+                } else if matches!(
+                    o.player.kind,
+                    PlayerKind::CityState | PlayerKind::FreeCities
+                ) && !scout
+                {
                     let home = o
                         .cities
                         .iter()
@@ -309,7 +326,10 @@ impl NpcPolicy {
                 }
             }
             Command::FortifyUnit { .. } => {
-                if o.player.kind == PlayerKind::CityState {
+                if matches!(
+                    o.player.kind,
+                    PlayerKind::CityState | PlayerKind::FreeCities
+                ) {
                     600
                 } else {
                     100
@@ -327,13 +347,13 @@ impl NpcPolicy {
 impl Policy for NpcPolicy {
     fn choose(&mut self, o: &Observation, d: &Decision) -> Option<Command> {
         self.activation.begin(d);
-        let has_mandatory = d.legal_commands.iter().any(|c| mandatory(c, &d.mandatory));
+        let has_mandatory = d.legal_commands.iter().any(|c| d.is_required_command(c));
         let choices: Vec<_> = d
             .legal_commands
             .iter()
             .filter(|c| {
                 if has_mandatory {
-                    mandatory(c, &d.mandatory)
+                    d.is_required_command(c)
                 } else if self.activation.count >= self.activation.budget {
                     matches!(c, Command::EndTurn)
                 } else {
@@ -348,7 +368,13 @@ impl Policy for NpcPolicy {
                         Command::Attack {
                             target: AttackTarget::City(_),
                             ..
-                        } if o.player.kind == PlayerKind::CityState => false,
+                        } if matches!(
+                            o.player.kind,
+                            PlayerKind::CityState | PlayerKind::FreeCities
+                        ) =>
+                        {
+                            false
+                        }
                         _ => true,
                     };
                     useful && self.activation.unused(c)
