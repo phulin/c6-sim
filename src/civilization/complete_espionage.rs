@@ -28,8 +28,12 @@ pub fn spy_initial_level(g: &Game, actor: PlayerId) -> u8 {
     u8::from(identity(g, actor).is_some_and(|(_, leader)| leader == "catherine_de_medici"))
 }
 pub fn spy_mission_succeeded(r: &Ruleset, g: &mut Game, actor: PlayerId, target: CityId) {
+    let output = crate::query::city_yields(r, g, target);
+    spy_mission_succeeded_yields(r, g, actor, output);
+}
+/// The espionage resolver snapshots these yields before a successful mission's effects.
+pub fn spy_mission_succeeded_yields(r: &Ruleset, g: &mut Game, actor: PlayerId, output: Yields) {
     if owns(r, g, actor, Trait::Entrapment) {
-        let output = crate::query::city_yields(r, g, target);
         reward(
             g,
             actor,

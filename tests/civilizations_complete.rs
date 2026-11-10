@@ -334,3 +334,121 @@ fn comandante_pool_is_unique_serialized_and_exhaustion_does_not_draw_rng() {
         serde_json::to_value(loaded.systems.civilization).unwrap()
     );
 }
+
+#[test]
+fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
+    use c6_sim::action_space::{ActionFamily, Availability};
+    let (r, mut g, a, c) = fixture("aztec", "montezuma");
+    let center = g.cities.get(c).unwrap().plot;
+    let plot = g.board.neighbors(center)[0];
+    let builder = civ::spawn(&r, &mut g, a, "builder", plot).unwrap();
+    g.players
+        .get_mut(a)
+        .unwrap()
+        .civics
+        .insert("conservation".into());
+    g.cities.get_mut(c).unwrap().production = Some(Production::District {
+        kind: "campus".into(),
+        plot,
+    });
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
+    let mut observed = c6_sim::visibility::observe(&g, a).unwrap();
+    observed.domains.civilization = Some(civ::observe(&g, a));
+    let rng = g.rng.clone();
+    let choices = civ::action_options(&r, &observed);
+    assert_eq!(g.rng, rng);
+    let commands: Vec<_> = choices
+        .iter()
+        .flat_map(|family| {
+            assert!(matches!(family.availability, Availability::Known));
+            let ActionFamily::Civilization(commands) = &family.choices else {
+                panic!()
+            };
+            commands.iter()
+        })
+        .collect();
+    assert!(commands.contains(&&civ::Command::RushDistrict {
+        unit: builder,
+        city: c
+    }));
+    assert!(commands.contains(&&civ::Command::PlantWoods { unit: builder }));
+    for command in commands {
+        civ::validate(&r, &g, a, command).unwrap();
+    }
+    let mut inca = observed.clone();
+    inca.player.civilization = "inca".into();
+    inca.player.leader = "pachacuti".into();
+    inca.player.civics.insert("foreign_trade".into());
+    let mountain = c6_sim::action_space::neighbors(&inca, plot)[0];
+    inca.known_tiles.get_mut(&mountain).unwrap().terrain = Terrain::Mountain;
+    inca.known_tiles.get_mut(&mountain).unwrap().improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    inca.visible.remove(&mountain);
+    assert!(civ::action_options(&r, &inca).iter().any(|family| {
+        matches!(family.availability, Availability::Conditional { .. })
+            && matches!(&family.choices, ActionFamily::Civilization(commands)
+            if commands.contains(&civ::Command::CreateInfrastructure {
+                unit: builder, kind: "qhapaq_nan".into(), plot: mountain,
+            }))
+    }));
+    assert!(!observed.visible.contains(&PlotId(0)));
+    g.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Ocean;
+    let barbarian = g.players.insert(Player {
+        kind: PlayerKind::Barbarian,
+        ..Default::default()
+    });
+    civ::spawn(&r, &mut g, barbarian, "warrior", PlotId(0));
+    let mut changed = c6_sim::visibility::observe(&g, a).unwrap();
+    changed.domains.civilization = Some(civ::observe(&g, a));
+    assert_eq!(
+        serde_json::to_value(civ::action_options(&r, &observed)).unwrap(),
+        serde_json::to_value(civ::action_options(&r, &changed)).unwrap()
+    );
+}
+
+#[test]
+fn comandante_observation_exposes_owned_identity_and_external_targets_only() {
+    use c6_sim::action_space::ActionFamily;
+    let (r, mut g, a, c) = fixture("gran_colombia", "simon_bolivar");
+    let plot = g.cities.get(c).unwrap().plot;
+    let commander = civ::spawn(&r, &mut g, a, "comandante_general", plot).unwrap();
+    g.systems.civilization.generals.insert(
+        commander,
+        civ::General {
+            identity: civ::Comandante::ManuelPiar,
+            era: Era::Classical,
+        },
+    );
+    let warrior = civ::spawn(&r, &mut g, a, "warrior", plot).unwrap();
+    let builder = civ::spawn(&r, &mut g, a, "builder", plot).unwrap();
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
+    let mut observed = c6_sim::visibility::observe(&g, a).unwrap();
+    observed.domains.civilization = Some(civ::observe(&g, a));
+    let choices = civ::action_options(&r, &observed);
+    let commands: Vec<_> = choices
+        .iter()
+        .flat_map(|family| {
+            let ActionFamily::Civilization(commands) = &family.choices else {
+                panic!()
+            };
+            commands.iter()
+        })
+        .collect();
+    assert!(commands.contains(&&civ::Command::RetireGeneral {
+        unit: commander,
+        target: Some(warrior),
+    }));
+    assert!(!commands.contains(&&civ::Command::RetireGeneral {
+        unit: commander,
+        target: Some(builder),
+    }));
+    assert!(!commands.contains(&&civ::Command::RetireGeneral {
+        unit: commander,
+        target: None,
+    }));
+    for command in commands {
+        civ::validate(&r, &g, a, command).unwrap();
+    }
+}

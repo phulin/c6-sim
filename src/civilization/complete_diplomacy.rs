@@ -1,6 +1,21 @@
 //! Contextual civilization diplomacy rules.
 use super::*;
 
+/// Cyrus retains the Surprise declaration identity but pays Formal-war penalties.
+pub fn effective_war_penalties(
+    g: &Game,
+    actor: PlayerId,
+    casus: crate::diplomacy::CasusBelli,
+) -> crate::diplomacy::CasusBelli {
+    if casus == crate::diplomacy::CasusBelli::Surprise
+        && identity(g, actor).is_some_and(|(_, leader)| leader == "cyrus")
+    {
+        crate::diplomacy::CasusBelli::Formal
+    } else {
+        casus
+    }
+}
+
 pub fn war_allowed(
     g: &Game,
     actor: PlayerId,
