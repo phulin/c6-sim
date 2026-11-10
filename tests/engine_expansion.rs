@@ -257,3 +257,119 @@ fn spy_escape_is_a_mandatory_external_decision() {
     assert!(!s.decision().mandatory.contains(&Obligation::SpyEscape(spy)));
     Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
 }
+
+#[test]
+fn only_majors_can_found_cities_or_obtain_settlers_from_city_production() {
+    use c6_sim::{
+        engine::Currency,
+        ids::PlayerId,
+        model::{PlayerKind, Terrain},
+        systems::SystemCommand,
+        tactics,
+    };
+    for kind in [
+        PlayerKind::Barbarian,
+        PlayerKind::FreeCities,
+        PlayerKind::CityState,
+    ] {
+        let mut s = sim();
+        let actor = s.game.active_player;
+        let enemy = PlayerId(1);
+        let warrior = s
+            .game
+            .players
+            .get(actor)
+            .unwrap()
+            .units
+            .iter()
+            .copied()
+            .find(|id| s.game.units.get(*id).unwrap().kind == "warrior")
+            .unwrap();
+        let target = s
+            .game
+            .players
+            .get(enemy)
+            .unwrap()
+            .units
+            .iter()
+            .copied()
+            .find(|id| s.game.units.get(*id).unwrap().kind == "settler")
+            .unwrap();
+        let origin = s.game.units.get(warrior).unwrap().plot;
+        let destination = s
+            .game
+            .board
+            .neighbors(origin)
+            .into_iter()
+            .find(|plot| !s.game.units.iter().any(|(_, u)| u.plot == *plot))
+            .unwrap();
+        let tile = s.game.board.get_mut(destination).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.owner = None;
+        s.game.units.get_mut(target).unwrap().plot = destination;
+        s.game.players.get_mut(actor).unwrap().kind = kind;
+        s.game.diplomacy.relation_mut(actor, enemy).at_war = true;
+        c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+        s.execute(
+            actor,
+            Command::System(SystemCommand::Tactics(tactics::Command::CaptureCivilian {
+                unit: warrior,
+                target,
+            })),
+        )
+        .unwrap();
+        assert_eq!(s.game.units.get(target).unwrap().owner, actor);
+        assert_eq!(s.game.units.get(target).unwrap().kind, "settler");
+        // Captured civilians regain movement on a later activation.
+        s.game.units.get_mut(target).unwrap().movement = 2;
+        let before = s.snapshot_json().unwrap();
+        assert!(
+            s.execute(
+                actor,
+                Command::FoundCity {
+                    settler: target,
+                    name: "Invalid colony".into()
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(before, s.snapshot_json().unwrap());
+        assert!(
+            !s.decision()
+                .legal_commands
+                .iter()
+                .any(|c| matches!(c, Command::FoundCity { .. }))
+        );
+    }
+    let mut s = sim();
+    let actor = s.game.active_player;
+    let found = s
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    s.execute(actor, found).unwrap();
+    let city = s.game.players.get(actor).unwrap().cities[0];
+    s.game.cities.get_mut(city).unwrap().population = 2;
+    s.game.players.get_mut(actor).unwrap().gold = 100_000;
+    let settler = Production::Unit("settler".into());
+    let production = Command::SetProduction {
+        city,
+        production: settler.clone(),
+    };
+    let purchase = Command::Purchase {
+        city,
+        item: settler.clone(),
+        currency: Currency::Gold,
+    };
+    assert!(s.validate(actor, &production).is_ok());
+    assert!(s.validate(actor, &purchase).is_ok());
+    s.game.players.get_mut(actor).unwrap().kind = PlayerKind::CityState;
+    let before = s.snapshot_json().unwrap();
+    assert!(c6_sim::query::can_produce(&s.rules, &s.game, city, &settler).is_err());
+    assert!(s.execute(actor, production).is_err());
+    assert!(s.execute(actor, purchase).is_err());
+    assert_eq!(before, s.snapshot_json().unwrap());
+    assert!(!s.decision().legal_commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::Unit(k),..}|Command::Purchase{item:Production::Unit(k),..} if k=="settler")));
+}

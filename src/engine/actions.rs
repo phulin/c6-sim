@@ -138,6 +138,10 @@ pub(super) fn validate(
             Ok(())
         }
         Command::FoundCity { settler, name } => {
+            require(
+                p.kind == PlayerKind::Major,
+                "only major civilizations may found cities",
+            )?;
             let u = own_unit(game, actor, *settler)?;
             require(
                 rules.units.get(&u.kind).is_some_and(|d| d.can_found) && u.movement > 0,

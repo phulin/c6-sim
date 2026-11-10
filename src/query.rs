@@ -676,6 +676,9 @@ pub fn can_produce(
                 if !civilization::content_available(rules, player, ContentKind::Unit, k) {
                     return Err("unit unavailable to this civilization".into());
                 }
+                if d.can_found && player.kind != PlayerKind::Major {
+                    return Err("only major civilizations may train or purchase settlers".into());
+                }
                 if d.can_found && c.population < 2 {
                     return Err("settler requires population two".into());
                 }
