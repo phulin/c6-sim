@@ -16,3 +16,32 @@ cargo clippy --all-targets -- -D warnings
 Snapshots contain simulator state and random streams. Explicitly replaying the same commands after any snapshot must reproduce the same state. External policy internals are separate: the bundled runner resumes its random policies reproducibly at player-activation boundaries, before it draws that activation's seed. A snapshot taken midway through a policy's activation requires the caller to preserve that policy's private state to reproduce the rest of its choices.
 
 The scenario fixtures sometimes move units or lower a city's health directly to isolate a lifecycle transition. They then execute the transition through the public command boundary. These fixtures test cross-system consistency without implying that their direct setup edits are legal player commands. This suite does not promise exhaustive exploration, original-game accuracy, statistical AI quality or performance at maximum map sizes.
+
+## Final validation record
+
+The coordinator verified production commit `067f72802072c3df9a3f06ca78bd4ac0b3b4a443` with these commands:
+
+```sh
+cargo test --all-targets
+cargo clippy --all-targets -- -D warnings
+cargo build --release
+```
+
+All 63 tests passed; Clippy and the release build passed. The coordinator also ran these release CLI smoke checks against that commit:
+
+```sh
+target/release/c6-sim --seed 42 --turns 500 --save /tmp/c6-sim-seed42-500.json --benchmark --json
+target/release/c6-sim --load /tmp/c6-sim-seed42-500.json --json
+target/release/c6-sim --seed 7 --turns 500 --width 24 --height 16 --players 1 --city-states 0 --barbarians false --save /tmp/c6-sim-solo7-500.json --benchmark --json
+target/release/c6-sim --load /tmp/c6-sim-solo7-500.json --json
+target/release/c6-sim --seed 7 --turns 5 --width 16 --height 12 --players 1 --city-states 0 --barbarians false --json
+```
+
+| Configuration | Actual result |
+| --- | --- |
+| Seed 42; default 36×24 map, four majors, three city states, barbarians enabled; limit 500 | Finished on turn 163 after 16,293 actions; all majors defeated, no winner. |
+| Seed 7; 24×16 map, one major, no city states or barbarians; limit 500 | Finished on turn 301 after 6,276 actions; player 0 won Diplomacy. |
+| Seed 7; 16×12 map, one major, no city states or barbarians; limit 5 | Finished on turn 5 after 41 actions; player 0 won Score; one city and one unit remained. |
+| Reload each saved completed snapshot | Validation succeeded; zero additional actions and unchanged state. |
+
+The 500-turn limits were upper bounds; both long-limit matches ended earlier. These runs check progression, termination and completed-snapshot reloads in the approximate simulator. They do not establish original-game parity or exhaustive late-game coverage. No timing conclusion is recorded because the default-map run overlapped other CPU-intensive checks.
