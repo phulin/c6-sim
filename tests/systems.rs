@@ -426,6 +426,15 @@ fn score_waits_for_limit_and_breaks_ties_by_player_id() {
 fn expired_route_restores_trader_with_rules_movement_and_membership() {
     let (rules, mut game) = empty_world();
     let a = PlayerId(0);
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .modifiers
+        .push(c6_sim::modifier::Modifier {
+            target: c6_sim::modifier::Target::Unit,
+            condition: c6_sim::modifier::Condition::Always,
+            effect: c6_sim::modifier::Effect::Movement(1),
+        });
     let origin = add_city(&mut game, a, a, PlotId(0), true);
     let destination = add_city(&mut game, a, a, PlotId(4), false);
     let route = game.trade_routes.insert(TradeRoute {
@@ -442,7 +451,7 @@ fn expired_route_restores_trader_with_rules_movement_and_membership() {
     assert!(!game.trade_routes.contains(route));
     let (id, trader) = game.units.iter().find(|(_, u)| u.kind == "trader").unwrap();
     assert_eq!(trader.plot, PlotId(0));
-    assert_eq!(trader.movement, rules.units["trader"].movement);
+    assert_eq!(trader.movement, rules.units["trader"].movement + 1);
     assert!(game.players.get(a).unwrap().units.contains(&id));
     systems::on_player_turn(&rules, &mut game, a);
     assert_eq!(
@@ -563,4 +572,46 @@ fn single_major_reaches_score_limit_without_trivial_competitive_victory() {
         .unwrap()
         .diplomatic_victory_points = 20;
     assert!(won(&game, actor, VictoryKind::Diplomacy));
+}
+
+#[test]
+fn trade_capacity_modifiers_change_command_eligibility() {
+    use c6_sim::modifier::{Condition, Effect, Modifier, Target};
+    let (rules, mut game) = empty_world();
+    let actor = PlayerId(0);
+    let origin = add_city(&mut game, actor, actor, PlotId(0), true);
+    let destination = add_city(&mut game, actor, actor, PlotId(4), false);
+    game.trade_routes.insert(TradeRoute {
+        owner: actor,
+        origin,
+        destination,
+        remaining_turns: 20,
+        yields: Default::default(),
+    });
+    let unit = game.units.insert(Unit {
+        owner: actor,
+        kind: "trader".into(),
+        plot: PlotId(0),
+        hp: 100,
+        ..Unit::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(unit);
+    let command = SystemCommand::EstablishTradeRoute {
+        from: origin,
+        to: destination,
+    };
+    assert_eq!(systems::trade_capacity(&rules, &game, actor), 1);
+    assert!(systems::validate(&rules, &game, actor, &command).is_err());
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .modifiers
+        .push(Modifier {
+            target: Target::Player,
+            condition: Condition::Always,
+            effect: Effect::TradeCapacity(1),
+        });
+    assert_eq!(systems::trade_capacity(&rules, &game, actor), 2);
+    assert!(systems::validate(&rules, &game, actor, &command).is_ok());
+    assert!(systems::legal_commands(&rules, &game, actor).contains(&command));
 }

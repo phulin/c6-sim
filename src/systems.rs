@@ -84,16 +84,11 @@ fn district(game: &Game, city: CityId, kind: &str) -> bool {
         })
     })
 }
-pub fn trade_capacity(game: &Game, actor: PlayerId) -> usize {
-    1 + game.players.get(actor).map_or(0, |p| {
-        p.cities
-            .iter()
-            .filter(|&&c| district(game, c, "commercial_hub") || district(game, c, "harbor"))
-            .count()
-    })
+pub fn trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
+    crate::query::trade_capacity(rules, game, actor)
 }
 pub fn validate(
-    _rules: &Ruleset,
+    rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     cmd: &SystemCommand,
@@ -131,7 +126,7 @@ pub fn validate(
                     .iter()
                     .filter(|(_, r)| r.owner == actor)
                     .count()
-                    < trade_capacity(game, actor)
+                    < trade_capacity(rules, game, actor)
                 && p.units.iter().any(|id| {
                     game.units.get(*id).is_some_and(|u| {
                         u.kind == "trader"

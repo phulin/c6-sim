@@ -122,6 +122,10 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                 ..Unit::default()
             });
             game.players.get_mut(actor).unwrap().units.push(unit);
+            let movement = crate::query::unit_stats(rules, game, unit)
+                .unwrap()
+                .movement;
+            game.units.get_mut(unit).unwrap().movement = movement;
         } else {
             game.trade_routes.get_mut(id).unwrap().remaining_turns -= 1;
         }
