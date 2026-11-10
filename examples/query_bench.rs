@@ -43,6 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     city_states: 2,
                     barbarians: true,
                     turn_limit: 150,
+                    ..GameConfig::default()
                 },
             )?;
             let players: Vec<_> = game.players.ids().collect();

@@ -195,6 +195,10 @@ pub(super) fn validate(
         }
         Command::FoundCity { settler, name } => {
             require(
+                !crate::ordinary_content::no_settlers(game, actor),
+                "current policy forbids founding",
+            )?;
+            require(
                 p.kind == PlayerKind::Major,
                 "only major civilizations may found cities",
             )?;
@@ -438,11 +442,23 @@ pub(super) fn validate(
                 .ok_or("unknown government")?;
             let extra = crate::civilization::traits::extra_policy_slots(rules, p);
             let mut slots = [
-                gov.military_slots + extra[0],
-                gov.economic_slots + extra[1],
-                gov.diplomatic_slots + extra[2],
+                gov.military_slots
+                    + extra[0]
+                    + crate::ordinary_content::policy_slot_bonus(game, actor, PolicySlot::Military),
+                gov.economic_slots
+                    + extra[1]
+                    + crate::ordinary_content::policy_slot_bonus(game, actor, PolicySlot::Economic),
+                gov.diplomatic_slots
+                    + extra[2]
+                    + crate::ordinary_content::policy_slot_bonus(
+                        game,
+                        actor,
+                        PolicySlot::Diplomatic,
+                    ),
             ];
-            let mut wild = gov.wildcard_slots + extra[3];
+            let mut wild = gov.wildcard_slots
+                + extra[3]
+                + crate::ordinary_content::policy_slot_bonus(game, actor, PolicySlot::Wildcard);
             if crate::civilization::traits::convert_military_slot(rules, p) && slots[0] > 0 {
                 slots[0] -= 1;
             }
@@ -455,6 +471,7 @@ pub(super) fn validate(
                     crate::congress::policy_allowed(game, key),
                     "policy blocked by world congress",
                 )?;
+                crate::ordinary_content::policy_allowed(rules, game, actor, key)?;
                 let d = rules.policies.get(key).ok_or("unknown policy")?;
                 require(
                     requirements(game, actor, &d.requirements),
@@ -875,6 +892,9 @@ fn consume_charge(game: &mut Game, id: UnitId) {
     }
 }
 pub(super) fn remove_unit(game: &mut Game, id: UnitId) {
+    crate::trade::unit_removed(game, id);
+    game.systems.geography.unit_gifts.remove(&id);
+    game.systems.geography.fjord_visits.remove(&id);
     if let Some(u) = game.units.remove(id)
         && let Some(p) = game.players.get_mut(u.owner)
     {
@@ -922,16 +942,35 @@ pub(super) fn spawn_unit_with_origin(
     let allowance = query::unit_stats(rules, game, id)
         .expect("spawned unit has rule definition")
         .movement;
+    let allowance = allowance + crate::ordinary_content::turn_start_movement_bonus(game, id);
     game.units.get_mut(id).unwrap().movement = allowance;
     crate::tactics::on_unit_created(rules, game, id);
     crate::civilization::complete::unit_created(rules, game, id, home, source);
+    if rules.units[key].can_improve {
+        let mut bonus = crate::ordinary_content::builder_charges(game, actor);
+        if source != ProductionSource::Grant {
+            bonus += crate::ordinary_content::trained_builder_charges(game, actor);
+        }
+        game.units.get_mut(id).unwrap().charges += bonus;
+        crate::ordinary_content::record_builder_wonder_charge(game, id);
+    }
     if let Some(city) = home {
         if rules.units[key].can_improve {
             game.units.get_mut(id).unwrap().charges +=
                 crate::diplomacy::builder_charges(game, city);
         }
-        game.units.get_mut(id).unwrap().experience =
-            crate::diplomacy::trained_unit_experience(game, city);
+        if source != ProductionSource::Grant {
+            let training = crate::tactics::training_experience_percent(rules, game, city, key);
+            game.units.get_mut(id).unwrap().training_experience_percent += training;
+            let credits = u32::from(crate::diplomacy::trained_unit_experience(game, city) > 0)
+                + u32::from(crate::diplomacy::alliance_free_promotion(game, actor));
+            if credits > 0
+                && !crate::tactics::promotion_choices(rules, game.units.get(id).unwrap()).is_empty()
+            {
+                crate::tactics::grant_free_promotion(rules, game, id, credits)
+                    .expect("promotion eligibility checked");
+            }
+        }
     }
     if let Some(city) = home {
         crate::religion::unit_created(game, id, city);
@@ -1026,24 +1065,11 @@ fn combat(
                 + super::combat_context::terrain_defense(game, u.plot)
                 + super::combat_context::support(rules, game, *t)
                 + super::combat_context::class_modifier(rules, game, *t, id)
-                + if u.fortified {
-                    3 * i32::from(u.fortified_turns.min(2))
-                } else {
-                    0
-                }
+                + crate::tactics::fortification_bonus(game, *t)
+                + crate::tactics::fort_defense_bonus(game, u.plot)
+                + crate::diplomacy::special_improvement_defense(game, u.plot)
         }
-        AttackTarget::City(c) => {
-            let c = game.cities.get(*c).unwrap();
-            20 + c.population as i32 * 2
-                + if c.walls > 0 { 10 } else { 0 }
-                + crate::diplomacy::combat_bonus(
-                    game,
-                    match target {
-                        AttackTarget::City(c) => c,
-                        _ => unreachable!(),
-                    },
-                )
-        }
+        AttackTarget::City(c) => crate::tactics::city_defense_strength(rules, game, *c),
     };
     // Approximate Civ-style exponential damage; one independent gameplay draw per damage roll.
     let roll = 24 + game.rng.gameplay.below(13).unwrap() as i32;
@@ -1058,8 +1084,7 @@ fn combat(
         && attacker.attacks_remaining > 1
         && attacker.movement == def.movement;
     let moves_after = crate::tactics::moves_after_attacking(game, id);
-    let xp_percent = crate::civilization::complete::experience_percent(rules, game, id)
-        + crate::culture::unit_retirement_bonuses(rules, game, id).2;
+
     let foreign = game
         .board
         .get(plot)
@@ -1082,6 +1107,44 @@ fn combat(
         game.board.get(plot).is_some_and(|p| p.owner != Some(owner)),
         victim_lost,
     );
+    let npc = |owner| {
+        game.players
+            .get(owner)
+            .is_some_and(|p| matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities))
+    };
+    let attacker_xp = match target {
+        AttackTarget::Unit(_) => crate::tactics::experience_gain(
+            rules,
+            game,
+            id,
+            crate::tactics::Experience::Unit {
+                own_strength: attack,
+                enemy_strength: defense,
+                ranged,
+                initiated: true,
+                defeated_enemy: victim_lost,
+                barbarian_or_free_city: npc(owner),
+            },
+        ),
+        _ => 0,
+    };
+    let defender_xp = opponent
+        .map(|other| {
+            crate::tactics::experience_gain(
+                rules,
+                game,
+                other,
+                crate::tactics::Experience::Unit {
+                    own_strength: defense,
+                    enemy_strength: attack,
+                    ranged,
+                    initiated: false,
+                    defeated_enemy: attacker.hp <= retaliation,
+                    barbarian_or_free_city: npc(attacker.owner),
+                },
+            )
+        })
+        .unwrap_or(0);
     let u = game.units.get_mut(id).unwrap();
     u.hp -= retaliation;
     u.movement = if expert_extra {
@@ -1094,13 +1157,13 @@ fn combat(
     u.attacks_remaining -= 1;
     u.fortified = false;
     u.fortified_turns = 0;
-    u.experience += ((if ranged { 2 } else { 5 }) * (100 + xp_percent).max(0) / 100) as u32;
+    u.experience = u.experience.saturating_add(attacker_xp);
     let mut won = false;
     match target {
         AttackTarget::Unit(t) => {
             let u = game.units.get_mut(t).unwrap();
             u.hp -= damage;
-            u.experience += 3;
+            u.experience = u.experience.saturating_add(defender_xp);
             if u.hp <= 0 {
                 let defeated_strength = rules.units[&u.kind].melee;
                 let victim_kind = u.kind.clone();
@@ -1148,6 +1211,7 @@ fn combat(
             }
         }
         AttackTarget::City(c) => {
+            let already_zero = game.cities.get(c).unwrap().hp <= 0;
             let bypass = crate::tactics::bypasses_walls(rules, game, id, c);
             let wall_percent = crate::tactics::siege_wall_multiplier(rules, game, id, c);
             let city = game.cities.get_mut(c).unwrap();
@@ -1163,7 +1227,19 @@ fn combat(
             };
             city.walls -= absorbed;
             city.hp = (city.hp - hp_damage).max(if ranged { 1 } else { 0 });
-            if city.hp == 0 && game.units.get(id).unwrap().hp > 0 {
+            let reduced_to_zero = city.hp == 0;
+            let xp = crate::tactics::experience_gain(
+                rules,
+                game,
+                id,
+                crate::tactics::Experience::CityAttack {
+                    reduced_to_zero,
+                    already_zero,
+                },
+            );
+            let unit = game.units.get_mut(id).unwrap();
+            unit.experience = unit.experience.saturating_add(xp);
+            if reduced_to_zero && game.units.get(id).unwrap().hp > 0 {
                 let barbarian = game
                     .players
                     .get(attacker.owner)

@@ -45,3 +45,5 @@ pub mod rock_bands;
 pub mod trade;
 
 pub mod ordinary_content;
+
+pub mod action_space;

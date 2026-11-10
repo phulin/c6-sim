@@ -30,6 +30,7 @@ fn game(seed: u64, civilizations: &[&str], turns: u32) -> Simulator {
             city_states: 1,
             barbarians: true,
             turn_limit: turns,
+            ..GameConfig::default()
         },
         &roster,
     )
@@ -199,6 +200,7 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
     sim.execute(actor, offer).unwrap();
     assert_eq!(sim.game.systems.diplomacy.offers.len(), 1);
     sim.game.players.get_mut(actor).unwrap().faith = 2500;
+    sim.game.world.era = c6_sim::model::Era::Classical;
     sim.game
         .systems
         .environment
@@ -206,6 +208,13 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
         .get_mut(&actor)
         .unwrap()
         .pending_dedication = true;
+    sim.game
+        .systems
+        .environment
+        .eras
+        .get_mut(&actor)
+        .unwrap()
+        .remaining_dedications = 1;
     for command in [
         Command::System(SystemCommand::Religion(Religion::SelectPantheon {
             belief: "divine_spark".into(),
@@ -214,7 +223,10 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
             dedication: Dedication::FreeInquiry,
         })),
     ] {
-        assert!(sim.decision().legal_commands.contains(&command));
+        assert!(
+            sim.decision().legal_commands.contains(&command),
+            "missing command: {command:?}"
+        );
         sim.execute(actor, command).unwrap();
     }
     let warrior = sim
@@ -238,7 +250,10 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
         unit: warrior,
         target: PillageTarget::Improvement,
     }));
-    assert!(sim.decision().legal_commands.contains(&command));
+    assert!(
+        sim.decision().legal_commands.contains(&command),
+        "missing command: {command:?}"
+    );
     sim.execute(actor, command.clone()).unwrap();
     assert!(
         sim.game

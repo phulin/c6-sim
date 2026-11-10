@@ -306,7 +306,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
         require(
             c.population > 0
                 && c.population <= i32::MAX as u32
-                && (1..=200).contains(&c.hp)
+                && (0..=200).contains(&c.hp)
                 && c.walls >= 0
                 && c.food >= 0
                 && c.production_progress >= 0,

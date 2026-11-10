@@ -14,6 +14,8 @@ pub enum Currency {
 }
 pub use crate::model::CitizenFocus;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+// Direct command payloads preserve the allocation-free public action representation.
+#[allow(clippy::large_enum_variant)]
 pub enum Command {
     MoveUnit {
         unit: UnitId,

@@ -17,6 +17,7 @@ fn simulator(seed: u64, limit: u32) -> Simulator {
             city_states: 1,
             barbarians: true,
             turn_limit: limit,
+            ..GameConfig::default()
         },
     )
     .unwrap();

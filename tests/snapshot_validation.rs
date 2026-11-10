@@ -20,6 +20,7 @@ fn simulator() -> Simulator {
             city_states: 1,
             barbarians: true,
             turn_limit: 20,
+            ..GameConfig::default()
         },
     )
     .unwrap();
@@ -75,9 +76,10 @@ fn malformed_membership_and_dangling_references_rejected() {
     reject(|v| v["game"]["players"]["slots"][0]["religion"] = 999.into());
     reject(|v| v["game"]["players"]["slots"][0]["visible"] = serde_json::json!([999999]));
     reject(|v| v["game"]["phase"] = "Finished".into());
-    reject(
-        |v| v["game"]["systems"]["proposals"] = serde_json::json!([{"proposer":0,"target":999,"gold":1,"open_borders":false,"peace":false,"expires":10,"resolved":false}]),
-    );
+    reject(|v| {
+        v["game"]["systems"]["pending_captures"] =
+            serde_json::json!({"999":{"captor":0,"previous_owner":1}})
+    });
 }
 
 #[test]
@@ -221,6 +223,9 @@ fn no_surviving_major_is_a_terminal_snapshot_without_a_winner() {
         let units = std::mem::take(&mut sim.game.players.get_mut(id).unwrap().units);
         for unit in units {
             sim.game.units.remove(unit);
+            // This fixture removes records directly instead of executing a unit death.
+            sim.game.systems.geography.unit_gifts.remove(&unit);
+            sim.game.systems.geography.fjord_visits.remove(&unit);
         }
         sim.game.players.get_mut(id).unwrap().alive = false;
     }

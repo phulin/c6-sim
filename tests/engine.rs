@@ -94,6 +94,10 @@ fn builder_charge_deletes_exhausted_unit() {
         ..Default::default()
     });
     s.game.players.get_mut(actor).unwrap().units.push(unit);
+    s.game.systems.geography.unit_gifts.insert(
+        unit,
+        [c6_sim::geography::Gift::WaterOfLife].into_iter().collect(),
+    );
     s.execute(
         actor,
         Command::ImproveTile {
@@ -103,6 +107,7 @@ fn builder_charge_deletes_exhausted_unit() {
     )
     .unwrap();
     assert!(!s.game.units.contains(unit));
+    assert!(!s.game.systems.geography.unit_gifts.contains_key(&unit));
     assert!(!s.game.players.get(actor).unwrap().units.contains(&unit));
     assert_eq!(
         s.game
@@ -307,7 +312,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
     Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
 }
 #[test]
-fn barbarian_capture_of_last_major_city_finishes_without_a_winner() {
+fn barbarian_attack_preserves_last_original_capital() {
     let mut s = sim();
     let city = found(&mut s);
     let major = s.game.active_player;
@@ -345,16 +350,12 @@ fn barbarian_capture_of_last_major_city_finishes_without_a_winner() {
             },
         )
         .unwrap();
-    assert!(!s.game.players.get(major).unwrap().alive);
-    assert_eq!(s.game.cities.get(city).unwrap().owner, barbarian);
-    assert_eq!(s.game.phase, c6_sim::model::Phase::Finished);
+    assert!(s.game.players.get(major).unwrap().alive);
+    assert_eq!(s.game.cities.get(city).unwrap().owner, major);
+    assert_eq!(s.game.cities.get(city).unwrap().hp, 0);
+    assert_ne!(s.game.phase, c6_sim::model::Phase::Finished);
     assert!(s.game.world.winner.is_none());
-    assert!(report.next_player.is_none());
-    assert!(report.events.iter().any(|e| e.contains("without a winner")));
-    assert_eq!(
-        s.execute(barbarian, Command::EndTurn).unwrap_err(),
-        Error::GameOver
-    );
+    assert_eq!(report.next_player, Some(barbarian));
     Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
 }
 #[test]
@@ -381,7 +382,7 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("mercenaries".into());
+        .insert("mercantilism".into());
     s.execute(
         actor,
         Command::SetPolicies {
@@ -428,7 +429,7 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
     .unwrap();
     s.execute(actor, Command::EndTurn).unwrap();
     assert_eq!(s.game.units.get(warrior).unwrap().movement, base + 1);
-    assert_eq!(s.game.units.get(purchased).unwrap().hp, 90);
+    assert_eq!(s.game.units.get(purchased).unwrap().hp, 100);
     s.execute(other, Command::EndTurn).unwrap();
     s.execute(actor, Command::SetPolicies { policies: vec![] })
         .unwrap();

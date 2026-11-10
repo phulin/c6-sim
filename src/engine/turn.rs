@@ -80,7 +80,9 @@ pub(super) fn end_turn(
     let mut maintenance = 0;
     let units = game.players.get(actor).unwrap().units.clone();
     for id in units {
-        let movement = query::unit_stats(rules, game, id).map_or(0, |s| s.movement);
+        crate::religion::on_unit_turn(rules, game, id);
+        let movement = query::unit_stats(rules, game, id).map_or(0, |s| s.movement)
+            + crate::ordinary_content::turn_start_movement_bonus(game, id);
         let can_heal = game
             .systems
             .air

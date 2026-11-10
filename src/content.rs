@@ -3676,7 +3676,15 @@ mod tests {
             );
         }
         for d in r.resources.values() {
-            assert!(r.improvements.contains_key(&d.improvement));
+            match d.acquisition {
+                crate::rules::ResourceAcquisition::Map => {
+                    assert!(r.improvements.contains_key(&d.improvement))
+                }
+                crate::rules::ResourceAcquisition::Granted => {
+                    assert!(d.improvement.is_empty());
+                    assert!(d.valid_terrains.is_empty());
+                }
+            }
             if let Some(k) = &d.reveal_technology {
                 assert!(r.technologies.contains_key(k));
             }

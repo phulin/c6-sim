@@ -54,9 +54,7 @@ pub(crate) fn apply(
             let c = game.cities.get_mut(city).unwrap();
             c.occupied = false;
             c.loyalty = 100;
-            let relation = game.diplomacy.relation_mut(actor, founder);
-            relation.at_war = false;
-            relation.peace_until = game.turn + 10;
+            crate::diplomacy::peace_after_liberation(game, actor, founder);
             super::emit_game_event(game, super::GameEvent::CityLiberated { actor, city });
             vec![format!("Liberated city {} to {}", city.0, founder.0)]
         }

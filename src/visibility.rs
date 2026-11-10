@@ -184,10 +184,9 @@ fn reveal_radius(
             if let Some(p) = game.board.id_at(crate::hex::Hex {
                 q: hex.q + dq,
                 r: hex.r + dr,
-            }) {
-                if crate::geography::line_of_sight_with_woods(game, center, p, ignore_woods) {
-                    visible.insert(p);
-                }
+            }) && crate::geography::line_of_sight_with_woods(game, center, p, ignore_woods)
+            {
+                visible.insert(p);
             }
         }
     }

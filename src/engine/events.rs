@@ -133,6 +133,7 @@ pub fn emit_game_event(game: &mut Game, event: GameEvent) {
 pub(super) fn resolve_events(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
     game.flow.phase = ResolutionPhase::SemanticEffects;
     while let Some(event) = game.flow.pending_events.pop_front() {
+        trace.extend(crate::ordinary_content::on_event(rules, game, &event));
         crate::culture::on_great_people_event(rules, game, &event);
         crate::geography::on_event(rules, game, &event);
         crate::environment::on_event(rules, game, &event);
@@ -156,6 +157,7 @@ pub(super) fn resolve_transition(rules: &Ruleset, game: &mut Game, trace: &mut V
     crate::religion::reconcile(game);
     crate::civilization::complete::reconcile(game);
     crate::culture::reconcile_people(game);
+    crate::trade::reconcile(game);
     game.flow.phase = ResolutionPhase::Visibility;
     crate::visibility::refresh_visibility(rules, game);
     // Boost chains are bounded by the finite one-time research catalog.

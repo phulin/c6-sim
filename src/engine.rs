@@ -191,10 +191,10 @@ pub fn complete_city_production(
     {
         return false;
     }
-    if let Production::Unit(ref kind) = item {
-        if crate::query::deployment_plot(rules, game, city, kind).is_none() {
-            return false;
-        }
+    if let Production::Unit(ref kind) = item
+        && crate::query::deployment_plot(rules, game, city, kind).is_none()
+    {
+        return false;
     }
     let c = game.cities.get_mut(city).unwrap();
     c.production_progress -= cost;

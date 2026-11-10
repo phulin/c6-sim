@@ -14,6 +14,8 @@ pub enum CaptureDisposition {
     Liberate,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+// Public commands keep their direct payloads to avoid allocation during enumeration.
+#[allow(clippy::large_enum_variant)]
 pub enum SystemCommand {
     Trade(crate::trade::Command),
     Civilization(crate::civilization::complete::Command),
@@ -166,54 +168,48 @@ pub fn validate(
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: SystemCommand) -> Vec<String> {
     match cmd {
-        SystemCommand::Trade(c) => return crate::trade::apply(rules, game, actor, c),
+        SystemCommand::Trade(c) => crate::trade::apply(rules, game, actor, c),
         SystemCommand::Civilization(c) => {
-            return crate::civilization::complete::apply(rules, game, actor, c);
+            crate::civilization::complete::apply(rules, game, actor, c)
         }
-        SystemCommand::RockBand(c) => return crate::rock_bands::apply(rules, game, actor, c),
-        SystemCommand::Espionage(c) => return crate::espionage::apply(rules, game, actor, c),
-        SystemCommand::Congress(c) => return crate::congress::apply(rules, game, actor, c),
-        SystemCommand::Air(c) => return crate::air::apply(rules, game, actor, c),
-        SystemCommand::CityEconomy(c) => return crate::city_economy::apply(rules, game, actor, c),
-        SystemCommand::Tactics(c) => return crate::tactics::apply(rules, game, actor, c),
-        SystemCommand::Religion(c) => return crate::religion::apply(rules, game, actor, c),
-        SystemCommand::Culture(c) => return crate::culture::apply(rules, game, actor, c),
-        SystemCommand::Diplomacy(c) => return crate::diplomacy::apply(rules, game, actor, c),
-        SystemCommand::Environment(c) => return crate::environment::apply(rules, game, actor, c),
+        SystemCommand::RockBand(c) => crate::rock_bands::apply(rules, game, actor, c),
+        SystemCommand::Espionage(c) => crate::espionage::apply(rules, game, actor, c),
+        SystemCommand::Congress(c) => crate::congress::apply(rules, game, actor, c),
+        SystemCommand::Air(c) => crate::air::apply(rules, game, actor, c),
+        SystemCommand::CityEconomy(c) => crate::city_economy::apply(rules, game, actor, c),
+        SystemCommand::Tactics(c) => crate::tactics::apply(rules, game, actor, c),
+        SystemCommand::Religion(c) => crate::religion::apply(rules, game, actor, c),
+        SystemCommand::Culture(c) => crate::culture::apply(rules, game, actor, c),
+        SystemCommand::Diplomacy(c) => crate::diplomacy::apply(rules, game, actor, c),
+        SystemCommand::Environment(c) => crate::environment::apply(rules, game, actor, c),
         SystemCommand::ResolveCapturedCity { city, disposition } => {
-            return crate::engine::capture::apply(rules, game, actor, city, disposition);
+            crate::engine::capture::apply(rules, game, actor, city, disposition)
         }
-        SystemCommand::DeclareWar { target } => {
-            return crate::diplomacy::apply(
-                rules,
-                game,
-                actor,
-                crate::diplomacy::Command::DeclareWar {
-                    target,
-                    casus_belli: crate::diplomacy::CasusBelli::Surprise,
-                },
-            );
-        }
-        SystemCommand::SendEnvoy { city_state } => {
-            return crate::diplomacy::apply(
-                rules,
-                game,
-                actor,
-                crate::diplomacy::Command::SendEnvoy { city_state },
-            );
-        }
-        SystemCommand::SpreadReligion { unit, city } => {
-            return crate::religion::apply(
-                rules,
-                game,
-                actor,
-                crate::religion::Command::Spread { unit, city },
-            );
-        }
+        SystemCommand::DeclareWar { target } => crate::diplomacy::apply(
+            rules,
+            game,
+            actor,
+            crate::diplomacy::Command::DeclareWar {
+                target,
+                casus_belli: crate::diplomacy::CasusBelli::Surprise,
+            },
+        ),
+        SystemCommand::SendEnvoy { city_state } => crate::diplomacy::apply(
+            rules,
+            game,
+            actor,
+            crate::diplomacy::Command::SendEnvoy { city_state },
+        ),
+        SystemCommand::SpreadReligion { unit, city } => crate::religion::apply(
+            rules,
+            game,
+            actor,
+            crate::religion::Command::Spread { unit, city },
+        ),
         SystemCommand::EstablishTradeRoute { from, to } => {
             let command = crate::trade::legacy_command(game, actor, from, to)
                 .expect("legacy trade command validated");
-            return crate::trade::apply(rules, game, actor, command);
+            crate::trade::apply(rules, game, actor, command)
         }
         _ => unreachable!("unsupported legacy command cannot pass validation"),
     }

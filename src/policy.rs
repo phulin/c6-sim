@@ -219,6 +219,7 @@ impl NpcPolicy {
                     Tactical::CoastalRaid { .. } => 8000,
                     Tactical::Engineer { .. } => 6000,
                     Tactical::Jump { .. } => 4000,
+                    Tactical::PlunderTradeRoute { .. } => 8000,
                 }
             }
             Command::System(crate::systems::SystemCommand::Diplomacy(
