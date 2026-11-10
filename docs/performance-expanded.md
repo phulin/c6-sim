@@ -245,3 +245,9 @@ release build and match at `03f628ac169e9863160c43fc03617d8ac7c404d0` completed
 with status 0. It accepted 6,331 actions in 50 rounds in 21.31 seconds
 (297.04 actions/s). Player 3 won by Score. This early-game fixture does not
 exercise late-game fuel generation under load.
+
+With item-specific research at `ad874f90ea188c2eff793de518c80452f12aec94`,
+the same isolated release build and match completed with status 0. It accepted
+6,377 actions in 50 rounds in 21.86 seconds (291.75 actions/s). Player 3 won by
+Score. The research changes alter the command trajectory, so the throughput
+figures describe each run as executed.
