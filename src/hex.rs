@@ -87,10 +87,11 @@ impl Board {
         let Some(h) = self.hex(id) else { return vec![] };
         let mut out = Vec::with_capacity(6);
         for d in 0..6 {
-            if let Some(n) = self.id_at(h.neighbor(d)) {
-                if n != id && !out.contains(&n) {
-                    out.push(n);
-                }
+            if let Some(n) = self.id_at(h.neighbor(d))
+                && n != id
+                && !out.contains(&n)
+            {
+                out.push(n);
             }
         }
         out
