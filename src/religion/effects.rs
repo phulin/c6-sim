@@ -37,20 +37,6 @@ pub fn production_bonus(
         {
             25
         }
-        Production::Unit(kind)
-            if p.pantheon.as_deref() == Some("god_of_the_forge")
-                && rules.units.get(kind).is_some_and(|d| {
-                    d.era <= Era::Classical
-                        && !matches!(
-                            d.class,
-                            crate::rules::UnitClass::Civilian
-                                | crate::rules::UnitClass::Support
-                                | crate::rules::UnitClass::Religious
-                        )
-                }) =>
-        {
-            25
-        }
         Production::Wonder { kind, .. }
             if p.pantheon.as_deref() == Some("monument_to_the_gods")
                 && rules.wonders.get(kind).is_some_and(|w| {

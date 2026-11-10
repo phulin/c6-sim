@@ -281,22 +281,18 @@ pub fn corporation_tile_yields(game: &Game, plot: PlotId) -> Yields {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IndustryBonus {
     Faith,
-    Military,
     Growth,
     Culture,
     Gold,
-    Civilian,
     Buildings,
     Science,
 }
 fn industry_bonus(key: &str) -> Option<(IndustryBonus, i32)> {
     match key {
         "amber" | "dyes" | "incense" | "pearls" => Some((IndustryBonus::Faith, 25)),
-        "citrus" | "cotton" | "ivory" | "tobacco" | "whales" => Some((IndustryBonus::Military, 30)),
         "cocoa" | "honey" | "salt" | "sugar" => Some((IndustryBonus::Growth, 20)),
         "coffee" | "silk" | "spices" | "wine" => Some((IndustryBonus::Culture, 20)),
         "diamonds" | "jade" | "silver" | "truffles" => Some((IndustryBonus::Gold, 25)),
-        "furs" | "olives" => Some((IndustryBonus::Civilian, 30)),
         "gypsum" | "marble" => Some((IndustryBonus::Buildings, 30)),
         "mercury" | "tea" | "turtles" => Some((IndustryBonus::Science, 15)),
         _ => None,

@@ -413,24 +413,19 @@ pub fn infrastructure_loyalty(game: &Game, city: CityId) -> i32 {
         0
     }
 }
+/// The shared capture bonus for the legacy non-unit rate path.
 pub fn infrastructure_production_percent(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     city: CityId,
     item: &Production,
 ) -> i32 {
+    if matches!(item, Production::Unit(_)) {
+        return 0;
+    }
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let mut n = 0;
-    if matches!(item,Production::Unit(k)if k=="settler") {
-        n += infrastructure_effects(rules, game, c.owner)
-            .filter_map(|(id, e)| match e {
-                SettlerProduction(n) if id == city => Some(n),
-                _ => None,
-            })
-            .sum::<i32>()
-    }
     if game
         .systems
         .ordinary_content
@@ -438,9 +433,10 @@ pub fn infrastructure_production_percent(
         .get(&c.owner)
         .is_some_and(|until| *until > game.turn)
     {
-        n += 20
+        20
+    } else {
+        0
     }
-    n
 }
 pub fn infrastructure_plot_yields(
     rules: &Ruleset,

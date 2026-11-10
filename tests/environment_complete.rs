@@ -487,14 +487,21 @@ fn later_dedication_production_and_trade_benefits_use_actual_targets() {
         Dedication::HeartbeatOfSteam,
     ]
     .into();
-    assert_eq!(
-        production_percent(&r, &g, p, &Production::Unit("warrior".into())),
-        15
-    );
-    assert_eq!(
-        production_percent(&r, &g, p, &Production::Unit("builder".into())),
-        0
-    );
+    use c6_sim::production_rules::{
+        ProductionFactKind, ProductionRuleSource, adapter::unit_production_breakdown,
+    };
+    let to_arms = ProductionRuleSource::Mechanic(ProductionFactKind::GoldenToArms);
+    let dedication_percent = |unit| {
+        unit_production_breakdown(&r, &g, c, unit, 100)
+            .unwrap()
+            .contributions
+            .into_iter()
+            .filter(|c| c.source == to_arms)
+            .map(|c| c.percent)
+            .sum::<i32>()
+    };
+    assert_eq!(dedication_percent("warrior"), 15);
+    assert_eq!(dedication_percent("builder"), 0);
     assert_eq!(dedication_trade_yields(&r, &g, p, foreign).gold, 300);
     assert_eq!(dedication_trade_yields(&r, &g, p, c).gold, 0);
     assert!(trader_plunder_immune(&g, p));

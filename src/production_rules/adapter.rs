@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     congress::{Resolution, Side, Target as CongressTarget},
     culture::{EmpireBonusKind, WorkKind},
-    diplomacy::{AllianceKind, CityStateCategory, GovernorKind},
+    diplomacy::{CityStateCategory, GovernorKind, allied_common_war},
     environment::Dedication,
     ids::CityId,
     model::Game,
@@ -130,17 +130,6 @@ pub fn unit_production_breakdown(
             }
         }
     }
-    let common_war = game.systems.diplomacy.alliances.values().any(|alliance| {
-        alliance.active(game)
-            && alliance.kind == AllianceKind::Military
-            && alliance.level() >= 2
-            && alliance.partner(c.owner).is_some_and(|partner| {
-                game.players.iter().any(|(other, _)| {
-                    crate::systems::is_at_war(game, c.owner, other)
-                        || crate::systems::is_at_war(game, partner, other)
-                })
-            })
-    });
     let militaristic_suzerains = game
         .systems
         .diplomacy
@@ -213,7 +202,7 @@ pub fn unit_production_breakdown(
         },
         ProductionFact {
             kind: Fact::AlliedCommonWar,
-            value: i32::from(common_war),
+            value: i32::from(allied_common_war(game, c.owner)),
         },
         ProductionFact {
             kind: Fact::PersistentMilitaryProductionGrant,

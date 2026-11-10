@@ -729,14 +729,15 @@ pub fn contextual_production_percent(
     id: CityId,
     production: &Production,
 ) -> i32 {
+    if matches!(production, Production::Unit(_)) {
+        return 0;
+    }
     let Some(c) = g.cities.get(id) else { return 0 };
     let Some(p) = g.players.get(c.owner) else {
         return 0;
     };
     let mut out = super::complete::production_percent(r, g, id, production);
-    if has(r, p, Trait::SongsOfJeli)
-        && matches!(production, Production::Unit(_) | Production::Building(_))
-    {
+    if has(r, p, Trait::SongsOfJeli) && matches!(production, Production::Building(_)) {
         out -= 30;
     }
     if has(r, p, Trait::Iteru)

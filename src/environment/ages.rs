@@ -47,27 +47,14 @@ pub fn dark_policy_available(game: &Game, actor: PlayerId) -> bool {
         .is_some_and(|e| e.age == Age::Dark)
 }
 pub fn production_percent(rules: &Ruleset, game: &Game, actor: PlayerId, item: &Production) -> i32 {
-    let mut bonus = 0;
-    if golden_dedication(game, actor, Dedication::ToArms)
-        && let Production::Unit(k) = item
-        && rules.units.get(k).is_some_and(|d| {
-            !matches!(
-                d.class,
-                crate::rules::UnitClass::Civilian
-                    | crate::rules::UnitClass::Religious
-                    | crate::rules::UnitClass::Support
-            )
-        })
-    {
-        bonus += 15;
-    }
     if golden_dedication(game, actor, Dedication::HeartbeatOfSteam)
         && let Production::Wonder { kind, .. } = item
         && wonder_era(rules, kind) >= Era::Industrial
     {
-        bonus += 10;
+        10
+    } else {
+        0
     }
-    bonus
 }
 pub fn dedication_trade_yields(
     rules: &Ruleset,

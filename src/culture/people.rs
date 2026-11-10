@@ -1195,7 +1195,7 @@ pub fn person_city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
     y
 }
 pub fn production_percent(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     city: CityId,
     production: &Production,
@@ -1207,27 +1207,6 @@ pub fn production_percent(
         Production::Project(k) if space_project(k) => {
             empire_bonus(game, c.owner, EmpireBonusKind::SpaceProduction)
         }
-        Production::Unit(k) => rules
-            .units
-            .get(k)
-            .map(|d| {
-                let mut n = if d.melee > 0 {
-                    empire_bonus(game, c.owner, EmpireBonusKind::MilitaryProduction)
-                } else {
-                    0
-                };
-                n += match d.class {
-                    UnitClass::NavalRanged => {
-                        empire_bonus(game, c.owner, EmpireBonusKind::NavalRangedProduction)
-                    }
-                    UnitClass::NavalRaider => {
-                        empire_bonus(game, c.owner, EmpireBonusKind::NavalRaiderProduction)
-                    }
-                    _ => 0,
-                };
-                n
-            })
-            .unwrap_or(0),
         _ => 0,
     }
 }

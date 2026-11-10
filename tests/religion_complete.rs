@@ -128,14 +128,19 @@ fn full_gathering_storm_catalog_and_remaining_belief_consumers() {
         }
     }
     g.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("god_of_the_forge".into());
-    assert_eq!(
-        religion::production_bonus(&r, &g, a, &Production::Unit("warrior".into())),
-        25
-    );
-    assert_eq!(
-        religion::production_bonus(&r, &g, a, &Production::Unit("builder".into())),
-        0
-    );
+    use c6_sim::production_rules::{ProductionRuleSource, adapter::unit_production_breakdown};
+    let forge = ProductionRuleSource::Pantheon("god_of_the_forge".into());
+    let forge_percent = |unit| {
+        unit_production_breakdown(&r, &g, a, unit, 100)
+            .unwrap()
+            .contributions
+            .into_iter()
+            .filter(|c| c.source == forge)
+            .map(|c| c.percent)
+            .sum::<i32>()
+    };
+    assert_eq!(forge_percent("warrior"), 25);
+    assert_eq!(forge_percent("builder"), 0);
     g.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("god_of_healing".into());
     let u = add_unit(&mut g, PlayerId(0), PlotId(10), "warrior", None, 0);
     assert_eq!(religion::healing_bonus(&r, &g, g.units.get(u).unwrap()), 30);

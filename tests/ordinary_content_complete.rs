@@ -176,14 +176,19 @@ fn housing_and_production_apply_only_to_their_bounded_selectors() {
     district(&mut g, c, "holy_site", PlotId(66), &[]);
     assert_eq!(ordinary::housing(&r, &g, c), 1);
     assert_eq!(ordinary::amenities(&r, &g, c), 1);
-    assert_eq!(
-        ordinary::production_percent(&r, &g, c, &Production::Unit("settler".into())),
-        50
-    );
-    assert_eq!(
-        ordinary::production_percent(&r, &g, c, &Production::Unit("warrior".into())),
-        0
-    );
+    use c6_sim::production_rules::{ProductionRuleSource, adapter::unit_production_breakdown};
+    let colonization = ProductionRuleSource::Policy("colonization".into());
+    let colonization_percent = |unit| {
+        unit_production_breakdown(&r, &g, c, unit, 100)
+            .unwrap()
+            .contributions
+            .into_iter()
+            .filter(|c| c.source == colonization)
+            .map(|c| c.percent)
+            .sum::<i32>()
+    };
+    assert_eq!(colonization_percent("settler"), 50);
+    assert_eq!(colonization_percent("warrior"), 0);
     assert_eq!(
         ordinary::production_percent(&r, &g, c, &Production::Building("barracks".into())),
         30

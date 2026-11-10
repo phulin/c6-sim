@@ -133,8 +133,9 @@ pub fn alliance_science_percent(game: &Game, actor: PlayerId) -> i32 {
         0
     }
 }
-pub fn alliance_unit_production_percent(game: &Game, actor: PlayerId) -> i32 {
-    if game.systems.diplomacy.alliances.values().any(|a| {
+/// An active level-two military alliance with either partner at war.
+pub fn allied_common_war(game: &Game, actor: PlayerId) -> bool {
+    game.systems.diplomacy.alliances.values().any(|a| {
         a.active(game)
             && a.kind == AllianceKind::Military
             && a.level() >= 2
@@ -144,11 +145,7 @@ pub fn alliance_unit_production_percent(game: &Game, actor: PlayerId) -> i32 {
                         || crate::systems::is_at_war(game, p, other)
                 })
             })
-    }) {
-        15
-    } else {
-        0
-    }
+    })
 }
 pub fn alliance_free_promotion(game: &Game, actor: PlayerId) -> bool {
     game.systems.diplomacy.alliances.values().any(|a| {

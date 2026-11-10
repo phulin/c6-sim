@@ -439,11 +439,6 @@ pub fn settler_consumes_population(game: &Game, city: CityId) -> bool {
     !governor_has(game, city, GovernorKind::Magnus, Some(Promotion::Provision))
 }
 pub fn production_percent(game: &Game, city: CityId, production: &Production) -> i32 {
-    if matches!(production,Production::Unit(kind) if !matches!(kind.as_str(),"builder"|"settler"|"trader"|"missionary"|"apostle"|"inquisitor"|"guru"))
-        && governor_has(game, city, GovernorKind::Ibrahim, None)
-    {
-        return 20;
-    }
     if let Production::Project(key) = production
         && ((matches!(
             key.as_str(),

@@ -858,6 +858,9 @@ pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base:
 }
 
 pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) -> i32 {
+    if matches!(item, Production::Unit(_)) {
+        return 0;
+    }
     let Some(c) = g.cities.get(id) else { return 0 };
     let Some(p) = g.players.get(c.owner) else {
         return 0;
@@ -896,14 +899,10 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
     {
         n += 25;
     }
-    if has(r, p, Trait::WorkshopWorld) {
-        if matches!(item,Production::Unit(k) if k=="military_engineer") {
-            n += 100;
-        }
-        if matches!(item,Production::Building(k) if r.buildings.get(k).is_some_and(|b|b.district=="industrial_zone"))
-        {
-            n += 20;
-        }
+    if has(r, p, Trait::WorkshopWorld)
+        && matches!(item,Production::Building(k) if r.buildings.get(k).is_some_and(|b|b.district=="industrial_zone"))
+    {
+        n += 20;
     }
     if has(r, p, Trait::PearlDanube) {
         let plot = match item {
@@ -923,14 +922,6 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
         if plot.is_some_and(|plot| g.board.is_river_crossing(c.plot, plot)) {
             n += 50;
         }
-    }
-    if c.districts
-        .iter()
-        .filter_map(|id| g.districts.get(*id))
-        .any(|d| d.kind == "cothon" && !d.pillaged)
-        && matches!(item,Production::Unit(k) if k=="settler"||r.units.get(k).is_some_and(|d|d.domain==Domain::Sea))
-    {
-        n += 50;
     }
     if has(r, p, Trait::FounderCarthage)
         && c.districts

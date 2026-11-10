@@ -14,22 +14,6 @@ pub fn combat_modifier(game: &Game, class: &str) -> i32 {
 }
 pub fn production_percent(rules: &Ruleset, game: &Game, p: &Production) -> i32 {
     let mut n = 0;
-    if let Production::Unit(k) = p
-        && rules.units.get(k).is_some_and(|d| {
-            !matches!(
-                d.class,
-                crate::rules::UnitClass::Civilian
-                    | crate::rules::UnitClass::Religious
-                    | crate::rules::UnitClass::Support
-            )
-        })
-    {
-        for e in active(game, Resolution::MercenaryCompanies) {
-            if e.target == Target::Currency("production".into()) {
-                n += if e.side == Side::A { -50 } else { 100 };
-            }
-        }
-    }
     if let Production::Building(k) = p {
         for e in active(game, Resolution::GlobalEnergyTreaty) {
             if e.side == Side::A && e.target == Target::Building(k.clone()) {

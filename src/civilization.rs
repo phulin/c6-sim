@@ -265,11 +265,6 @@ pub fn production_percent(rules: &Ruleset, player: &Player, production: &Product
             {
                 Some(*percent)
             }
-            (Ability::UnitClassProduction { class, percent }, Production::Unit(kind))
-                if rules.units.get(kind).is_some_and(|u| u.class == *class) =>
-            {
-                Some(*percent)
-            }
             _ => None,
         })
         .fold(0, i32::saturating_add)

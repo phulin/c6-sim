@@ -192,10 +192,12 @@ fn mali_production_desert_and_mine_effects_are_conditional() {
     assert_eq!(query::production_yield(&rules, &g, c, 1000), 700);
     let mali = query::tile_yields(&rules, &g, plot);
     assert_eq!(traits::city_yields(&rules, &g, c).food, 100);
-    assert_eq!(
-        traits::contextual_production_percent(&rules, &g, c, &Production::Unit("warrior".into())),
-        -30
-    );
+    use c6_sim::production_rules::{ProductionRuleSource, adapter::unit_production_breakdown};
+    let rate = unit_production_breakdown(&rules, &g, c, "warrior", 1000).unwrap();
+    assert!(rate.contributions.iter().any(|contribution| {
+        contribution.source == ProductionRuleSource::Civilization("mali".into())
+            && contribution.percent == -30
+    }));
     assert_eq!(
         traits::contextual_production_percent(
             &rules,

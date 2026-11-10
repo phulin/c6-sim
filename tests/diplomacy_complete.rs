@@ -615,7 +615,7 @@ fn reciprocal_great_work_exchange_uses_vacated_slots_atomically() {
 }
 #[test]
 fn all_five_alliance_kinds_have_distinct_effects() {
-    let (_r, mut g) = fixture();
+    let (r, mut g) = fixture();
     let a = PlayerId(0);
     let b = PlayerId(1);
     let cs = PlayerId(3);
@@ -688,7 +688,14 @@ fn all_five_alliance_kinds_have_distinct_effects() {
     g.diplomacy.relation_mut(a, PlayerId(2)).at_war = true;
     g.diplomacy.relation_mut(b, PlayerId(2)).at_war = true;
     assert_eq!(d::alliance_combat_bonus(&g, a, PlayerId(2)), 5);
-    assert_eq!(d::alliance_unit_production_percent(&g, a), 15);
+    use c6_sim::production_rules::{
+        ProductionFactKind, ProductionRuleSource, adapter::unit_production_breakdown,
+    };
+    let rate = unit_production_breakdown(&r, &g, c, "warrior", 100).unwrap();
+    assert!(rate.contributions.iter().any(|contribution| {
+        contribution.source == ProductionRuleSource::Mechanic(ProductionFactKind::AlliedCommonWar)
+            && contribution.percent == 15
+    }));
     assert!(d::alliance_free_promotion(&g, a));
 }
 #[test]

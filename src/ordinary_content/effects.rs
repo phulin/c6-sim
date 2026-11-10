@@ -435,32 +435,24 @@ pub fn trained_builder_charges(game: &Game, actor: PlayerId) -> u32 {
 }
 
 pub fn production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &Production) -> i32 {
+    if matches!(item, Production::Unit(_)) {
+        return 0;
+    }
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
     let mut n = 0;
     for e in active_policy_effects(game, c.owner) {
         if let PolicyEffect::Production(selector, percent) = e
-            && production_matches(rules, game, city, item, selector)
+            && non_unit_production_matches(rules, game, city, item, selector)
         {
             n += percent
         }
     }
-    if let Production::Unit(k) = item
-        && let Some(u) = rules.units.get(k)
-    {
-        for (_, e) in wonder_effects(game, c.owner) {
-            if let WonderEffect::UnitProduction { class, percent } = e
-                && u.class == class
-            {
-                n += percent
-            }
-        }
-    }
     n + infrastructure_production_percent(rules, game, city, item)
-        + kilwa_production_percent(rules, game, city, item)
+        + kilwa_production_percent(game, city, item)
 }
-fn production_matches(
+fn non_unit_production_matches(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
@@ -468,21 +460,13 @@ fn production_matches(
     s: ProductionSelector,
 ) -> bool {
     use ProductionSelector::*;
-    let unit = if let Production::Unit(k) = item {
-        rules.units.get(k)
-    } else {
-        None
-    };
     match s {
-        Unit(k) => matches!(item,Production::Unit(key)if key==k),
-        Classes(classes, max) => unit.is_some_and(|u| classes.contains(&u.class) && u.era <= max),
-        Military => unit.is_some_and(|u| u.melee > 0 || u.ranged > 0 || u.bombard > 0),
-        Naval(max) => unit.is_some_and(|u| {
-            u.domain == Domain::Sea && u.class != UnitClass::NavalCarrier && u.era <= max
-        }),
-        AircraftAndCarriers => {
-            unit.is_some_and(|u| u.domain == Domain::Air || u.class == UnitClass::NavalCarrier)
-        }
+        Unit(_)
+        | Classes(..)
+        | Military
+        | Naval(_)
+        | AircraftAndCarriers
+        | AllUnitsExceptRockBands => false,
         DefensiveBuildings => {
             matches!(item,Production::Building(k)if rules.buildings.get(k).is_some_and(|b|b.defense>0))
         }
@@ -544,7 +528,6 @@ fn production_matches(
         Nuclear => {
             matches!(item,Production::Project(k)if matches!(k.as_str(),"manhattan_project"|"operation_ivy"|"build_nuclear_device"|"build_thermonuclear_device"))
         }
-        AllUnitsExceptRockBands => matches!(item,Production::Unit(k)if k!="rock_band"),
     }
 }
 pub fn plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Yields {
@@ -1082,7 +1065,7 @@ pub fn kilwa_city_yield_percent(game: &Game, city: CityId) -> Yields {
     out
 }
 
-fn kilwa_production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &Production) -> i32 {
+fn kilwa_production_percent(game: &Game, city: CityId, item: &Production) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
@@ -1092,14 +1075,6 @@ fn kilwa_production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &P
         return 0;
     };
     let category = match item {
-        Production::Unit(k)
-            if rules
-                .units
-                .get(k)
-                .is_some_and(|u| u.melee.max(u.ranged).max(u.bombard) > 0) =>
-        {
-            crate::diplomacy::CityStateCategory::Militaristic
-        }
         Production::Building(_) | Production::District { .. } | Production::Wonder { .. } => {
             crate::diplomacy::CityStateCategory::Industrial
         }

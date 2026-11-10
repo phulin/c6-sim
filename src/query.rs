@@ -1133,18 +1133,14 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
         );
     }
     let mut context = city_context(game, c);
-    match p {
-        Production::Unit(k) => context.unit_class = rules.units.get(k).map(|u| class_key(u.class)),
-        Production::District { kind, .. } => {
-            context.district = Some(
-                rules
-                    .unique_content
-                    .get(kind)
-                    .and_then(|u| u.replaces.as_deref())
-                    .unwrap_or(kind),
-            )
-        }
-        _ => {}
+    if let Production::District { kind, .. } = p {
+        context.district = Some(
+            rules
+                .unique_content
+                .get(kind)
+                .and_then(|u| u.replaces.as_deref())
+                .unwrap_or(kind),
+        );
     }
     let mut percent =
         crate::civilization::traits::contextual_production_percent(rules, game, city, p)
@@ -1160,29 +1156,10 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
                     city,
                     crate::culture::IndustryBonus::Buildings,
                 ),
-                Production::Unit(k) => rules.units.get(k).map_or(0, |d| {
-                    crate::culture::corporation_city_bonus(
-                        game,
-                        city,
-                        if matches!(
-                            d.class,
-                            UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-                        ) {
-                            crate::culture::IndustryBonus::Civilian
-                        } else {
-                            crate::culture::IndustryBonus::Military
-                        },
-                    )
-                }),
                 _ => 0,
             }
             + crate::environment::production_percent(rules, game, c.owner, p)
             + crate::diplomacy::citystate_production_percent(game, city, p)
-            + if matches!(p, Production::Unit(_)) {
-                crate::diplomacy::alliance_unit_production_percent(game, c.owner)
-            } else {
-                0
-            }
             + match p {
                 Production::District { plot, .. } | Production::Wonder { plot, .. } => {
                     crate::geography::production_bonus(game, *plot)
@@ -1191,10 +1168,7 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
             };
     for m in modifiers(rules, game, c.owner, Some(c)) {
         if m.target == Target::City
-            && matches!(
-                m.condition,
-                crate::modifier::Condition::UnitClass(_) | crate::modifier::Condition::District(_)
-            )
+            && matches!(m.condition, crate::modifier::Condition::District(_))
             && m.condition.matches(&context)
             && let Effect::ProductionPercent(v) = m.effect
         {
