@@ -1,0 +1,211 @@
+use c6_sim::{
+    engine::*,
+    ids::*,
+    model::Production,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+};
+use std::sync::Arc;
+fn sim() -> Simulator {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    Simulator::new(rules, game).unwrap()
+}
+fn found(s: &mut Simulator) -> CityId {
+    let actor = s.game.active_player;
+    let command = s
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .expect("start supports founding");
+    s.execute(actor, command).unwrap();
+    s.game.players.get(actor).unwrap().cities[0]
+}
+#[test]
+fn invalid_command_is_byte_identical_and_rng_unchanged() {
+    let mut s = sim();
+    let before = s.snapshot_json().unwrap();
+    assert!(s.execute(PlayerId(1), Command::EndTurn).is_err());
+    assert!(
+        s.execute(
+            PlayerId(0),
+            Command::MoveUnit {
+                unit: UnitId(0),
+                to: PlotId(u32::MAX)
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(s.snapshot_json().unwrap(), before);
+}
+#[test]
+fn founding_consumes_settler_and_creates_owned_center() {
+    let mut s = sim();
+    let actor = s.game.active_player;
+    let units = s.game.units.len();
+    let city = found(&mut s);
+    let c = s.game.cities.get(city).unwrap();
+    assert_eq!(c.owner, actor);
+    assert_eq!(c.population, 1);
+    assert_eq!(s.game.board.get(c.plot).unwrap().city, Some(city));
+    assert_eq!(s.game.units.len(), units - 1);
+    assert!(!c.worked_plots.is_empty());
+}
+#[test]
+fn builder_charge_deletes_exhausted_unit() {
+    let mut s = sim();
+    let city = found(&mut s);
+    let actor = s.game.active_player;
+    let plot = s
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|p| {
+            *p != s.game.cities.get(city).unwrap().plot && !s.game.board.get(*p).unwrap().hills
+        })
+        .unwrap();
+    let tile = s.game.board.get_mut(plot).unwrap();
+    tile.terrain = c6_sim::model::Terrain::Grassland;
+    tile.feature = None;
+    tile.resource = None;
+    let unit = s.game.units.insert(c6_sim::model::Unit {
+        owner: actor,
+        kind: "builder".into(),
+        plot,
+        hp: 100,
+        movement: 2,
+        charges: 1,
+        ..Default::default()
+    });
+    s.game.players.get_mut(actor).unwrap().units.push(unit);
+    s.execute(
+        actor,
+        Command::ImproveTile {
+            builder: unit,
+            improvement: "farm".into(),
+        },
+    )
+    .unwrap();
+    assert!(!s.game.units.contains(unit));
+    assert!(!s.game.players.get(actor).unwrap().units.contains(&unit));
+    assert_eq!(
+        s.game
+            .board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .kind,
+        "farm"
+    );
+}
+#[test]
+fn production_research_growth_and_snapshot_resume() {
+    let mut s = sim();
+    let city = found(&mut s);
+    let actor = s.game.active_player;
+    let cost = s.rules.units["warrior"].cost;
+    s.game.cities.get_mut(city).unwrap().production_progress = cost;
+    s.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    s.game.cities.get_mut(city).unwrap().production_progress = cost;
+    s.game.players.get_mut(actor).unwrap().science_progress = 100_000;
+    s.game.players.get_mut(actor).unwrap().culture_progress = 100_000;
+    for choice in [
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    ] {
+        s.execute(actor, choice).unwrap();
+    }
+    let count = s.game.units.len();
+    let mut resumed =
+        Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
+    let a = s.execute(actor, Command::EndTurn).unwrap();
+    let b = resumed.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(a.events, b.events);
+    assert_eq!(s.snapshot_json().unwrap(), resumed.snapshot_json().unwrap());
+    assert_eq!(s.game.units.len(), count + 1);
+    assert!(
+        s.game
+            .players
+            .get(actor)
+            .unwrap()
+            .technologies
+            .contains("pottery")
+    );
+    assert!(s.game.cities.get(city).unwrap().production.is_none());
+    assert_ne!(s.game.active_player, actor);
+}
+#[test]
+fn combat_draws_only_gameplay_rng_and_replays() {
+    let mut s = sim();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    let attacker = s
+        .game
+        .players
+        .get(a)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|id| s.game.units.get(*id).unwrap().kind == "warrior")
+        .unwrap();
+    let plot = s.game.units.get(attacker).unwrap().plot;
+    let target_plot = s.game.board.neighbors(plot)[0];
+    let target = s.game.units.insert(c6_sim::model::Unit {
+        owner: b,
+        kind: "warrior".into(),
+        plot: target_plot,
+        hp: 100,
+        movement: 2,
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    s.game.players.get_mut(b).unwrap().units.push(target);
+    s.game.diplomacy.relation_mut(a, b).at_war = true;
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    let map = s.game.rng.map.clone();
+    let policy = s.game.rng.policy.clone();
+    let gameplay = s.game.rng.gameplay.clone();
+    let mut copy =
+        Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
+    let cmd = Command::Attack {
+        attacker,
+        target: AttackTarget::Unit(target),
+    };
+    s.execute(a, cmd.clone()).unwrap();
+    copy.execute(a, cmd).unwrap();
+    assert_eq!(s.snapshot_json().unwrap(), copy.snapshot_json().unwrap());
+    assert_ne!(gameplay, s.game.rng.gameplay);
+    assert_eq!(map, s.game.rng.map);
+    assert_eq!(policy, s.game.rng.policy);
+    assert!(s.game.units.get(target).unwrap().hp < 100);
+}
