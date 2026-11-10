@@ -8,7 +8,9 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+pub mod actions;
 pub mod catalog;
+pub mod complete;
 pub mod traits;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -183,12 +185,19 @@ pub fn plot_yields(rules: &Ruleset, player: &Player, plot: &Plot) -> Yields {
     })
 }
 pub fn unit_charge_bonus(rules: &Ruleset, player: &Player, kind: &str) -> u32 {
+    let special = match kind {
+        "legion" | "toa" => 1,
+        "nau" => 2,
+        "inquisitor" if traits::has(rules, player, traits::Trait::ElEscorial) => 1,
+        "military_engineer" if traits::has(rules, player, traits::Trait::WorkshopWorld) => 2,
+        _ => 0,
+    };
     abilities(rules, player)
         .filter_map(|a| match a {
             Ability::UnitCharges { unit, extra } if unit == kind => Some(*extra),
             _ => None,
         })
-        .fold(0, u32::saturating_add)
+        .fold(special, u32::saturating_add)
 }
 pub fn founding_buildings(rules: &Ruleset, player: &Player, capital: bool) -> Vec<Key> {
     abilities(rules, player)
@@ -210,6 +219,7 @@ pub fn founding_extra_tiles(rules: &Ruleset, player: &Player) -> u32 {
         .fold(0, u32::saturating_add)
 }
 pub fn research_boost_percent(rules: &Ruleset, player: &Player, civic: bool) -> i32 {
+    if !civic && traits::has(rules,player,traits::Trait::EnumaAnuEnlil){return 100;}
     abilities(rules, player)
         .filter_map(|a| match a {
             Ability::ResearchBoostPercent {

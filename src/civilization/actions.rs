@@ -1,0 +1,272 @@
+//! Explicit civilization decisions. Validation never spends charges or chooses player policy.
+use super::{
+    complete::Event,
+    traits::{Trait, has},
+};
+use crate::{ids::*, model::*, rules::*};
+use serde::{Deserialize, Serialize};
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Command {
+    RushDistrict { unit: UnitId, city: CityId },
+    RushWonder { unit: UnitId, city: CityId },
+    ConvertBarbarians { unit: UnitId },
+    CreateInfrastructure { unit: UnitId, kind: String },
+    MoveCapital { city: CityId },
+    RetireGeneral { unit: UnitId },
+}
+pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result<(), String> {
+    let p = g.players.get(actor).ok_or("unknown player")?;
+    let unit = |id| {
+        g.units
+            .get(id)
+            .filter(|u| u.owner == actor && u.hp > 0 && u.movement > 0)
+    };
+    match cmd {
+        Command::RushDistrict { unit: id, city } | Command::RushWonder { unit: id, city } => {
+            let u = unit(*id).ok_or("unit not ready")?;
+            let c = g
+                .cities
+                .get(*city)
+                .filter(|c| c.owner == actor)
+                .ok_or("city not owned")?;
+            if u.kind != "builder" || u.charges == 0 {
+                return Err("a Builder charge is required".into());
+            }
+            if !c.territory.contains(&u.plot) {
+                return Err("Builder must be in target city territory".into());
+            }
+            match (cmd, &c.production) {
+                (Command::RushDistrict { .. }, Some(Production::District { .. }))
+                    if has(r, p, Trait::FiveSuns) => {}
+                (Command::RushWonder { .. }, Some(Production::Wonder { kind, .. }))
+                    if has(r, p, Trait::MandateHeaven)
+                        && r.wonders.get(kind).is_some_and(|d| {
+                            d.requirements
+                                .technology
+                                .as_ref()
+                                .and_then(|k| r.technologies.get(k))
+                                .or_else(|| {
+                                    d.requirements.civic.as_ref().and_then(|k| r.civics.get(k))
+                                })
+                                .is_none_or(|d| d.era <= Era::Classical)
+                        }) => {}
+                _ => {
+                    return Err(
+                        "identity or current construction cannot use this rush action".into(),
+                    );
+                }
+            }
+        }
+        Command::ConvertBarbarians { unit: id } => {
+            let u = unit(*id).ok_or("unit not ready")?;
+            if !has(r, p, Trait::ThirtySixStratagems)
+                || r.units
+                    .get(&u.kind)
+                    .is_none_or(|d| d.class != UnitClass::Melee)
+            {
+                return Err("Qin Unifier requires a melee unit".into());
+            }
+            if !g.units.iter().any(|(_, v)| {
+                g.players
+                    .get(v.owner)
+                    .is_some_and(|p| p.kind == PlayerKind::Barbarian)
+                    && g.board.distance(u.plot, v.plot).is_some_and(|d| d <= 1)
+            }) {
+                return Err("no adjacent Barbarian units".into());
+            }
+        }
+        Command::CreateInfrastructure { unit: id, kind } => {
+            let u = unit(*id).ok_or("unit not ready")?;
+            let t = g.board.get(u.plot).ok_or("unknown plot")?;
+            if u.charges == 0
+                || t.improvement.is_some()
+                || t.city.is_some()
+                || t.district.is_some()
+                || t.wonder.is_some()
+            {
+                return Err("charged unit requires an empty tile".into());
+            }
+            let valid = match (kind.as_str(), u.kind.as_str()) {
+                ("roman_fort", "legion") => !matches!(
+                    t.terrain,
+                    Terrain::Mountain | Terrain::Coast | Terrain::Ocean
+                ),
+                ("pa", "toa") => !matches!(
+                    t.terrain,
+                    Terrain::Mountain | Terrain::Coast | Terrain::Ocean
+                ),
+                ("qhapaq_nan", "builder") => {
+                    has(r, p, Trait::QhapaqNan)
+                        && p.civics.contains("foreign_trade")
+                        && t.terrain == Terrain::Mountain
+                }
+                ("feitoria", "nau") => {
+                    t.terrain == Terrain::Coast
+                        && t.owner
+                            .is_some_and(|o| o != actor && !crate::systems::is_at_war(g, actor, o))
+                        && g.board
+                            .neighbors(u.plot)
+                            .iter()
+                            .any(|id| g.board.get(*id).is_some_and(|t| t.resource.is_some()))
+                        && g.board.neighbors(u.plot).iter().any(|id| {
+                            g.board.get(*id).is_some_and(|t| {
+                                !matches!(
+                                    t.terrain,
+                                    Terrain::Mountain | Terrain::Coast | Terrain::Ocean
+                                )
+                            })
+                        })
+                        && !g.board.neighbors(u.plot).iter().any(|id| {
+                            g.board.get(*id).is_some_and(|t| {
+                                t.improvement.as_ref().is_some_and(|i| i.kind == "feitoria")
+                            })
+                        })
+                }
+                _ => false,
+            };
+            if !valid {
+                return Err("invalid unique infrastructure action or placement".into());
+            }
+        }
+        Command::MoveCapital { city } => {
+            let c = g
+                .cities
+                .get(*city)
+                .filter(|c| c.owner == actor)
+                .ok_or("city not owned")?;
+            if !has(r, p, Trait::FounderCarthage)
+                || p.capital == Some(*city)
+                || !c.districts.iter().any(|id| {
+                    g.districts
+                        .get(*id)
+                        .is_some_and(|d| d.kind == "cothon" && !d.pillaged)
+                })
+            {
+                return Err("capital relocation requires Dido and a noncapital Cothon city".into());
+            }
+            return Err("use the Move Capital city project to relocate the capital".into());
+        }
+        Command::RetireGeneral { unit: id } => {
+            let u = unit(*id).ok_or("unit not ready")?;
+            if u.kind != "comandante_general" || !g.systems.civilization.generals.contains_key(id) {
+                return Err("not a Comandante General".into());
+            }
+            // Named historical retirement effects require a selected generated identity.
+            return Err("Comandante retirement requires a named general identity".into());
+        }
+    }
+    Ok(())
+}
+fn charge(g: &mut Game, id: UnitId) {
+    let u = g.units.get_mut(id).unwrap();
+    u.charges -= 1;
+    u.movement = 0;
+    if u.charges == 0 && u.kind == "builder" {
+        let owner = u.owner;
+        g.units.remove(id);
+        g.players.get_mut(owner).unwrap().units.retain(|x| *x != id);
+    }
+}
+pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+    let mut events = Vec::new();
+    match cmd {
+        Command::RushDistrict { unit, city } | Command::RushWonder { unit, city } => {
+            let item = g.cities.get(city).unwrap().production.clone().unwrap();
+            let cost = match &item {
+                Production::District { kind, .. } => r.districts.get(kind).unwrap().cost,
+                Production::Wonder { kind, .. } => r.wonders.get(kind).unwrap().cost,
+                _ => 0,
+            };
+            let percent = if matches!(item, Production::District { .. }) {
+                20
+            } else {
+                15
+            };
+            g.cities.get_mut(city).unwrap().production_progress += cost * percent / 100;
+            charge(g, unit);
+            crate::engine::complete_city_production(r, g, city, &mut events);
+        }
+        Command::ConvertBarbarians { unit } => {
+            let plot = g.units.get(unit).unwrap().plot;
+            let targets: Vec<_> = g
+                .units
+                .iter()
+                .filter(|(_, v)| {
+                    g.players
+                        .get(v.owner)
+                        .is_some_and(|p| p.kind == PlayerKind::Barbarian)
+                        && g.board.distance(plot, v.plot).is_some_and(|d| d <= 1)
+                })
+                .map(|(id, u)| (id, u.owner))
+                .collect();
+            for (id, old) in targets {
+                g.players.get_mut(old).unwrap().units.retain(|x| *x != id);
+                g.units.get_mut(id).unwrap().owner = actor;
+                g.players.get_mut(actor).unwrap().units.push(id);
+            }
+            g.units.remove(unit);
+            g.players
+                .get_mut(actor)
+                .unwrap()
+                .units
+                .retain(|id| *id != unit);
+        }
+        Command::CreateInfrastructure { unit, kind } => {
+            let plot = g.units.get(unit).unwrap().plot;
+            g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+                kind: kind.clone(),
+                pillaged: false,
+            });
+            charge(g, unit);
+            crate::engine::emit_game_event(g, Event::ImprovementBuilt { actor, plot, kind });
+        }
+        Command::MoveCapital { .. } | Command::RetireGeneral { .. } => {}
+    }
+    events.push("civilization decision applied".into());
+    events
+}
+pub fn legal_commands(r: &Ruleset, g: &Game, actor: PlayerId) -> Vec<Command> {
+    let Some(p) = g.players.get(actor) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for &id in &p.units {
+        let Some(u) = g.units.get(id).filter(|u| u.movement > 0) else {
+            continue;
+        };
+        if u.kind == "builder" {
+            for &city in &p.cities {
+                for cmd in [
+                    Command::RushDistrict { unit: id, city },
+                    Command::RushWonder { unit: id, city },
+                ] {
+                    if validate(r, g, actor, &cmd).is_ok() {
+                        out.push(cmd);
+                    }
+                }
+            }
+        }
+        if has(r, p, Trait::ThirtySixStratagems) {
+            let cmd = Command::ConvertBarbarians { unit: id };
+            if validate(r, g, actor, &cmd).is_ok() {
+                out.push(cmd);
+            }
+        }
+        for kind in match u.kind.as_str() {
+            "legion" => &["roman_fort"][..],
+            "toa" => &["pa"][..],
+            "nau" => &["feitoria"][..],
+            "builder" => &["qhapaq_nan"][..],
+            _ => &[],
+        } {
+            let cmd = Command::CreateInfrastructure {
+                unit: id,
+                kind: (*kind).into(),
+            };
+            if validate(r, g, actor, &cmd).is_ok() {
+                out.push(cmd);
+            }
+        }
+    }
+    out
+}

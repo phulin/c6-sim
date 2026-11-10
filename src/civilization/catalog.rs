@@ -2053,7 +2053,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
             0,
             0,
-            2,
+            1,
             0,
         ),
         (
@@ -2542,7 +2542,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             true,
         ),
         (
-            "chateau", "Chateau", "france", "", "humanism", 0, 0, 0, 0, 2, 0, 0, 0, false,
+            "chateau", "Chateau", "france", "", "humanism", 0, 0, 1, 0, 2, 0, 0, 0, false,
         ),
         (
             "terrace_farm",

@@ -39,8 +39,101 @@ pub enum Trait {
     QhapaqNan,
     SahelMerchants,
     GrandEmbassy,
+    LastProphet,
+    FiveSuns,
+    EnumaAnuEnlil,
+    Taxis,
+    FourFacesPeace,
+    Nihithaw,
+    WorkshopWorld,
+    AksumiteLegacy,
+    Hallstatt,
+    EjercitoPatriota,
+    PearlDanube,
+    Dharma,
+    GrandBarays,
+    Nkisi,
+    HellenisticFusion,
+    Toqui,
+    Ortoo,
+    Knarr,
+    TaSeti,
+    GreatTurkishBombard,
+    Satrapies,
+    MediterraneanColonies,
+    CasaIndia,
+    RoadsRome,
+    MotherRussia,
+    ScottishEnlightenment,
+    PeopleSteppe,
+    TreasureFleet,
+    EpicQuest,
+    NobelPrize,
+    Isibongo,
+    RoughRider,
+    Emancipation,
+    Righteousness,
+    Victorious,
+    CitadelCivilization,
+    GiftsTlatoani,
+    NinuIluSirum,
+    Magnanimous,
+    Porphyrogennetos,
+    Metanoia,
+    MandateHeaven,
+    ThirtySixStratagems,
+    Entrapment,
+    FavorableTerms,
+    MediterraneanBride,
+    ArrivalHapi,
+    AbuSimbel,
+    PaxBritannica,
+    DrakeLegacy,
+    CourtLove,
+    CouncilMinisters,
+    FlyingSquadron,
+    Magnificences,
+    KingEburones,
+    GloryWorld,
+    SwanKing,
+    CampanaAdmirable,
+    SurroundedGlory,
+    Thermopylae,
+    RavenKing,
+    Satyagraha,
+    Arthashastra,
+    DivineWind,
+    Bakuhan,
+    MonasteriesKing,
+    ReligiousConvert,
+    NdongoMatamba,
+    Hwarang,
+    Hangul,
+    WorldsEnd,
+    Sogolon,
+    SwiftHawk,
+    MongolHorde,
+    RadioOranje,
+    ThunderboltNorth,
+    VarangianGuard,
+    KandakeMeroe,
+    GrandVizier,
+    Magnificent,
+    FallBabylon,
+    SwordPersia,
+    FounderCarthage,
+    LithuanianUnion,
+    PortaCerco,
+    VeniVidiVici,
+    Bannockburn,
+    KillerCyrus,
+    ElEscorial,
+    Enkidu,
+    MinervaNorth,
+    DriveAggressors,
+    Amabutho,
 }
-fn has(r: &Ruleset, p: &Player, t: Trait) -> bool {
+pub(crate) fn has(r: &Ruleset, p: &Player, t: Trait) -> bool {
     abilities(r, p).any(|a| matches!(a, Ability::Rule(rule) if *rule == t))
 }
 fn y(food: i32, production: i32, gold: i32, science: i32, culture: i32, faith: i32) -> Yields {
@@ -55,6 +148,7 @@ fn y(food: i32, production: i32, gold: i32, science: i32, culture: i32, faith: i
 }
 /// Called once after the base catalog and unique replacements have been installed.
 pub fn install(r: &mut Ruleset) {
+    super::complete::install(r);
     use Trait::*;
     for (id, traits) in [
         ("japan", vec![MeijiRestoration]),
@@ -268,13 +362,15 @@ pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base:
             "campus" | "commercial_hub" | "holy_site" | "theater_square"
         )
     {
-        out += def.adjacency.scale_percent(if p.appeal >= 4 {
-            300
-        } else if p.appeal >= 2 {
-            100
-        } else {
-            0
-        });
+        out += def
+            .adjacency
+            .scale_percent(if crate::geography::appeal(r, g, plot) >= 4 {
+                300
+            } else if crate::geography::appeal(r, g, plot) >= 2 {
+                100
+            } else {
+                0
+            });
     }
     if has(r, owner, Trait::Amazon)
         && matches!(
@@ -354,7 +450,7 @@ pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base:
         }
         out = def.adjacency.scale_percent(amount);
     }
-    out
+    super::complete::district_adjacency(r, g, plot, kind, out)
 }
 
 /// Additional tile yields only; never recursively queries tile or city yields.
@@ -365,7 +461,7 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     let Some(owner) = p.owner.and_then(|o| g.players.get(o)) else {
         return Yields::ZERO;
     };
-    let mut out = infrastructure_yields(g, id);
+    let mut out = infrastructure_yields(g, id) + super::complete::plot_yields(r, g, id);
     let improvement = p.improvement.as_ref().filter(|i| !i.pillaged);
     if has(r, owner, Trait::SongsOfJeli) && improvement.is_some_and(|i| i.kind == "mine") {
         out += y(0, -1, 4, 0, 0, 0);
@@ -383,7 +479,14 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                 })
             })
             .count() as i32;
-        out += y(farms, 2, 0, 0, 0, 0);
+        out += y(
+            farms,
+            2 + i32::from(g.world.era >= Era::Industrial),
+            0,
+            0,
+            0,
+            0,
+        );
     }
     if has(r, owner, Trait::Mana)
         && p.improvement.is_none()
@@ -404,17 +507,22 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     if has(r, owner, Trait::Seowon)
         && let Some(improvement) = improvement
     {
-        let nearby = g.board.neighbors(id).iter().any(|n| {
-            g.board
-                .get(*n)
-                .and_then(|p| p.district)
-                .and_then(|d| g.districts.get(d))
-                .is_some_and(|d| d.kind == "seowon" && !d.pillaged)
-        });
-        if nearby {
+        let nearby = g
+            .board
+            .neighbors(id)
+            .iter()
+            .filter(|n| {
+                g.board
+                    .get(**n)
+                    .and_then(|p| p.district)
+                    .and_then(|d| g.districts.get(d))
+                    .is_some_and(|d| d.kind == "seowon" && !d.pillaged)
+            })
+            .count() as i32;
+        if nearby > 0 {
             out += match improvement.kind.as_str() {
-                "farm" => y(1, 0, 0, 0, 0, 0),
-                "mine" => y(0, 0, 0, 1, 0, 0),
+                "farm" => y(nearby, 0, 0, 0, 0, 0),
+                "mine" => y(0, 0, 0, nearby, 0, 0),
                 _ => Yields::ZERO,
             };
         }
@@ -426,17 +534,24 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
             _ => Yields::ZERO,
         };
     }
-    if has(r, owner, Trait::BullMoose) && p.appeal >= 4 {
+    if has(r, owner, Trait::BullMoose) && crate::geography::appeal(r, g, id) >= 4 {
         let n: Vec<_> = g
             .board
             .neighbors(id)
             .into_iter()
             .filter_map(|n| g.board.get(n))
             .collect();
-        if n.iter().any(|p| p.terrain == Terrain::Mountain) {
+        if n.iter().any(|p| p.terrain == Terrain::Mountain)
+            || g.board
+                .neighbors(id)
+                .iter()
+                .any(|n| crate::geography::natural_wonder_at(g, *n).is_some())
+        {
             out += y(0, 0, 0, 2, 0, 0);
         }
-        if n.iter().any(|p| p.feature == Some(Feature::Woods)) {
+        if n.iter()
+            .any(|p| p.feature == Some(Feature::Woods) || p.wonder.is_some())
+        {
             out += y(0, 0, 0, 0, 2, 0);
         }
     }
@@ -458,7 +573,7 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
     let Some(p) = g.players.get(c.owner) else {
         return Yields::ZERO;
     };
-    let mut out = Yields::ZERO;
+    let mut out = super::complete::city_yields(r, g, id);
     if has(r, p, Trait::SongsOfJeli) {
         let deserts = g
             .board
@@ -527,7 +642,7 @@ pub fn housing(r: &Ruleset, g: &Game, id: CityId) -> i32 {
     let Some(p) = g.players.get(c.owner) else {
         return 0;
     };
-    let mut out = 0;
+    let mut out = super::complete::housing(r, g, id);
     if has(r, p, Trait::LandDownUnder) && coastal(g, c.plot) {
         out += 3;
     }
@@ -560,7 +675,7 @@ pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
     let Some(p) = g.players.get(c.owner) else {
         return 0;
     };
-    let mut out = 0;
+    let mut out = super::complete::amenities(r, g, id);
     if has(r, p, Trait::Kupe) && c.capital {
         out += 1;
     }
@@ -618,7 +733,7 @@ pub fn contextual_production_percent(
     let Some(p) = g.players.get(c.owner) else {
         return 0;
     };
-    let mut out = 0;
+    let mut out = super::complete::production_percent(r, g, id, production);
     if has(r, p, Trait::SongsOfJeli)
         && matches!(production, Production::Unit(_) | Production::Building(_))
     {
@@ -677,7 +792,7 @@ pub fn contextual_trade_yields(
     let Some(p) = g.players.get(a.owner) else {
         return Yields::ZERO;
     };
-    let mut out = Yields::ZERO;
+    let mut out = super::complete::trade_yields(r, g, origin, destination);
     if a.owner == b.owner && has(r, p, Trait::QhapaqNan) {
         out += y(
             a.territory
@@ -735,9 +850,9 @@ pub fn city_yield_percent_by_type(r: &Ruleset, g: &Game, id: CityId) -> Yields {
     let Some(p) = g.players.get(c.owner) else {
         return Yields::ZERO;
     };
-    let mut out = Yields::ZERO;
+    let mut out = super::complete::city_percent(r, g, id);
     if has(r, p, Trait::AgeOfSteam) {
-        out.production = 10
+        out.production += 10
             * c.districts
                 .iter()
                 .filter_map(|id| g.districts.get(*id))
@@ -788,7 +903,10 @@ fn infrastructure_yields(g: &Game, id: PlotId) -> Yields {
     let mut out = Yields::ZERO;
     if let Some(i) = p.improvement.as_ref().filter(|i| !i.pillaged) {
         match i.kind.as_str() {
-            "chemamull" => out.culture = (i32::from(p.appeal.max(0)) * 3 / 4) * 100,
+            "chemamull" => {
+                out.culture =
+                    (i32::from(crate::geography::appeal_value(g, id).max(0)) * 3 / 4) * 100
+            }
             "open_air_museum" => {
                 if let Some(owner) = p.owner {
                     out.culture = 200 * terrain_diversity(g, owner);
@@ -797,7 +915,9 @@ fn infrastructure_yields(g: &Game, id: PlotId) -> Yields {
             _ => {}
         }
     }
-    if p.feature.is_some()
+    if (p.feature.is_some()
+        || crate::geography::natural_wonder_at(g, id)
+            .is_some_and(|(_, kind)| crate::geography::definition(kind).passable))
         && p.terrain != Terrain::Mountain
         && let Some((_, c)) = plot_city(g, id)
         && active_building(g, c, "marae")
@@ -812,18 +932,18 @@ pub fn plot_tourism(g: &Game, id: PlotId) -> i32 {
     let Some(owner) = p.owner.and_then(|id| g.players.get(id)) else {
         return 0;
     };
-    let mut out = 0;
+    let mut out = super::complete::improvement_tourism(g, id);
     if let Some(i) = p.improvement.as_ref().filter(|i| !i.pillaged) {
         match i.kind.as_str() {
             "chemamull" if owner.technologies.contains("flight") => {
-                out += (i32::from(p.appeal.max(0)) * 3 / 4) * 100
+                out += (i32::from(crate::geography::appeal_value(g, id).max(0)) * 3 / 4) * 100
             }
             "open_air_museum" => out += 200 * terrain_diversity(g, p.owner.unwrap()),
             _ => {}
         }
     }
     if owner.technologies.contains("flight")
-        && p.feature.is_some()
+        && (p.feature.is_some() || crate::geography::natural_wonder_at(g, id).is_some())
         && p.terrain != Terrain::Mountain
         && p.district.is_none()
         && p.wonder.is_none()
@@ -834,30 +954,31 @@ pub fn plot_tourism(g: &Game, id: PlotId) -> i32 {
     }
     out
 }
-pub fn city_loyalty(_r: &Ruleset, g: &Game, id: CityId) -> i32 {
+pub fn city_loyalty(r: &Ruleset, g: &Game, id: CityId) -> i32 {
     let Some(c) = g.cities.get(id) else { return 0 };
-    2 * c
-        .territory
-        .iter()
-        .filter(|id| {
-            g.board.get(**id).is_some_and(|p| {
-                p.improvement
-                    .as_ref()
-                    .is_some_and(|i| !i.pillaged && i.kind == "open_air_museum")
+    super::complete::loyalty(r, g, id)
+        + 2 * c
+            .territory
+            .iter()
+            .filter(|id| {
+                g.board.get(**id).is_some_and(|p| {
+                    p.improvement
+                        .as_ref()
+                        .is_some_and(|i| !i.pillaged && i.kind == "open_air_museum")
+                })
             })
-        })
-        .count() as i32
+            .count() as i32
 }
 /// Placement restrictions beyond the ordinary improvement terrain/prerequisite checks.
 pub fn validate_improvement(
-    _r: &Ruleset,
+    r: &Ruleset,
     g: &Game,
     actor: PlayerId,
     plot: PlotId,
     kind: &str,
 ) -> Result<(), String> {
-    let p = g.board.get(plot).ok_or("invalid improvement plot")?;
-    if kind == "chemamull" && p.appeal < 4 {
+    g.board.get(plot).ok_or("invalid improvement plot")?;
+    if kind == "chemamull" && crate::geography::appeal_value(g, plot) < 4 {
         return Err("Chemamull requires Breathtaking appeal".into());
     }
     if kind == "open_air_museum" {
@@ -872,5 +993,7 @@ pub fn validate_improvement(
             return Err("only one Open-Air Museum per city".into());
         }
     }
-    Ok(())
+    super::complete::validate_improvement(r, g, actor, plot, kind)
 }
+
+pub use super::complete::{Event, State, on_event};

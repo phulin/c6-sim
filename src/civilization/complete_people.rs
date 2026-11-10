@@ -1,0 +1,146 @@
+//! Contextual civilization people rules.
+use super::*;
+
+/// Percentage of the normal gold patronage price. Faith patronage is unaffected.
+pub fn gp_patronage_percent(g: &Game, actor: PlayerId, _class: Class) -> i32 {
+    if identity(g, actor).is_some_and(|(_, l)| l == "sundiata_keita") {
+        80
+    } else {
+        100
+    }
+}
+
+pub fn gp_extra_charges(g: &Game, actor: PlayerId, class: Class) -> u32 {
+    u32::from(class == Class::Engineer && identity(g, actor).is_some_and(|(c, _)| c == "england"))
+        * 2
+}
+
+pub fn gp_points_percent(g: &Game, actor: PlayerId, class: Class) -> i32 {
+    let Some((c, _)) = identity(g, actor) else {
+        return 100;
+    };
+    100 + if c == "kongo" && matches!(class, Class::Artist | Class::Musician | Class::Merchant) {
+        50
+    } else if c == "england" && class == Class::Engineer {
+        100
+    } else {
+        0
+    }
+}
+
+pub fn gp_recruit(_r: &Ruleset, g: &mut Game, actor: PlayerId, class: Class, cost: i32) {
+    let Some((c, l)) = identity(g, actor).map(|(c, l)| (c.to_owned(), l.to_owned())) else {
+        return;
+    };
+    if l == "pedro_ii" {
+        *g.players
+            .get_mut(actor)
+            .unwrap()
+            .great_people_points
+            .entry(class.key().into())
+            .or_default() += cost / 5;
+    }
+    if c == "sweden" {
+        g.players.get_mut(actor).unwrap().diplomatic_favor += 50;
+    }
+    if l == "elizabeth_i"
+        && class == Class::Admiral
+        && !g
+            .systems
+            .civilization
+            .players
+            .entry(actor)
+            .or_default()
+            .admiral_rewarded
+    {
+        g.systems
+            .civilization
+            .players
+            .entry(actor)
+            .or_default()
+            .admiral_rewarded = true;
+        *g.systems.culture.trade_capacity.entry(actor).or_default() += 2;
+    }
+}
+
+pub fn gp_city_points(r: &Ruleset, g: &Game, id: CityId, class: Class) -> i32 {
+    let Some(c) = g.cities.get(id) else { return 0 };
+    let Some(p) = g.players.get(c.owner) else {
+        return 0;
+    };
+    let mut n = 0;
+    if has(r, p, Trait::Taxis)
+        && class == Class::Prophet
+        && c.districts
+            .iter()
+            .filter_map(|id| g.districts.get(*id))
+            .any(|d| !d.pillaged && family(r, &d.kind) == "holy_site")
+    {
+        n += 100;
+    }
+    if has(r, p, Trait::NobelPrize) {
+        if class == Class::Scientist && city_building(g, c, "university") {
+            n += 100;
+        }
+        if class == Class::Engineer && city_building(g, c, "factory") {
+            n += 100;
+        }
+    }
+    if has(r, p, Trait::ScottishEnlightenment) {
+        let amenities = crate::query::amenities(r, g, id);
+        let happy = if amenities >= 5 {
+            2
+        } else if amenities >= 3 {
+            1
+        } else {
+            0
+        };
+        if (class == Class::Scientist
+            && c.districts
+                .iter()
+                .filter_map(|id| g.districts.get(*id))
+                .any(|d| !d.pillaged && family(r, &d.kind) == "campus"))
+            || (class == Class::Engineer
+                && c.districts
+                    .iter()
+                    .filter_map(|id| g.districts.get(*id))
+                    .any(|d| !d.pillaged && family(r, &d.kind) == "industrial_zone"))
+        {
+            n += happy * 100;
+        }
+    }
+    if c.districts
+        .iter()
+        .filter_map(|id| g.districts.get(*id))
+        .any(|d| !d.pillaged && d.kind == "lavra")
+    {
+        if class == Class::Writer && city_building(g, c, "shrine") {
+            n += 100;
+        }
+        if class == Class::Artist && city_building(g, c, "temple") {
+            n += 100;
+        }
+        if class == Class::Musician
+            && c.districts
+                .iter()
+                .filter_map(|id| g.districts.get(*id))
+                .any(|d| d.buildings.iter().any(|k| is_worship(k)))
+        {
+            n += 100;
+        }
+    }
+    n
+}
+
+pub fn can_earn_person(r: &Ruleset, p: &Player, class: Class) -> bool {
+    !(class == Class::Writer && has(r, p, Trait::Mana)
+        || class == Class::Prophet && has(r, p, Trait::ReligiousConvert))
+}
+
+pub fn can_found_religion(r: &Ruleset, g: &Game, actor: PlayerId) -> bool {
+    !owns(r, g, actor, Trait::ReligiousConvert)
+}
+
+pub fn can_harvest_resource(r: &Ruleset, p: &Player) -> bool {
+    !has(r, p, Trait::Mana)
+}
