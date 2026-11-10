@@ -18,7 +18,7 @@ cargo run -- --help
 
 Self-play gives major civilizations a placeholder random policy with mandatory-choice priority and an action budget. City-states and barbarians use explicit development, defense, exploration and raiding heuristics. These policies exercise the simulator; they are not competitive agents or replicas of the game's AI. Library users can supply their own policy for every major-player decision, including ending a turn.
 
-`--games N` runs sequential seeds starting at `--seed`. `--json` emits a batch summary. `--benchmark` adds human-readable timing when JSON is disabled; JSON summaries always include timing. `--load` and `--save` each support one game. Loaded snapshots supply their own game configuration. Saving occurs after self-play finishes, so reloading that CLI output normally reports an already finished game.
+`--games N` runs sequential seeds starting at `--seed`. `--json` emits a batch summary. `--benchmark` adds timing to the selected text or JSON summary; ordinary summaries omit wall-clock measurements. `--load` and `--save` each support one game. Loaded snapshots supply their own game configuration. Saving occurs after self-play finishes, so reloading that CLI output normally reports an already finished game.
 
 Snapshots are versioned JSON for this simulator and require a matching ruleset identity. They are **not Civilization VI saves**. Library callers can snapshot between commands. Gameplay, map generation and policy RNG state are separate; external policy objects also have private state, which callers must persist themselves to reproduce a mid-activation policy continuation.
 
