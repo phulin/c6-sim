@@ -1,0 +1,19 @@
+# Foundation contract
+
+Canonical schemas are public Rust fields in `src/model.rs` and `src/rules.rs`; all state derives Clone/Debug/Serialize/Deserialize. Definition records and most entities also implement Default. Engine owns command validation. Root owns exports after foundation handoff.
+
+* IDs: tuple structs `PlayerId`, `CityId`, `UnitId`, `DistrictId`, `TradeRouteId`, `ReligionId`, `PlotId` each wrapping `u32`; `Id::index/from_index`.
+* `Store<I,T>`: `new`, `insert(T)->I`, checked `get/get_mut/remove`, `contains`, `iter/iter_mut` yielding `(I,&T)`, `ids`, `len/is_empty`. Removed IDs are never recycled. ID zero is valid.
+* `Yields { food,production,gold,science,culture,faith: i32 }`: **hundredths**, ZERO, saturating `+`, `+=`, `-`, `scale_percent(i32)`.
+* `Hex {q,r:i32}` axial: `neighbor(usize)`, `distance(Hex)->u32`. `Board {width,height:u32,wrap_x:bool,plots:Vec<Plot>,river_edges:BTreeSet<(PlotId,PlotId)>}`: `new`, `id_at(Hex)->Option<PlotId>`, `hex(PlotId)->Option<Hex>`, `get/get_mut`, `neighbors(PlotId)->Vec<PlotId>`, `distance(PlotId,PlotId)->Option<u32>`, `ids`, `set_river(a,b,present)->bool`, `has_river(id)`, `is_river_crossing(a,b)`. Shared river edges are canonical; set_river synchronizes Plot.river freshwater flags. Storage is odd-row offset, horizontal wrap only.
+* `Rng {state:u64}`: `new(seed)`, `next_u64()`, unbiased `below(u32)->Option<u32>`; zero returns None without consuming a draw. `RngStreams {gameplay,map,policy:Rng}` initialized with `new(seed)`.
+* `Game {schema_version:u32,ruleset_id:String,seed:u64,turn:u32,active_player:PlayerId,phase:Phase,players:Store<PlayerId,Player>,cities:Store<CityId,City>,districts:Store<DistrictId,District>,units:Store<UnitId,Unit>,board:Board,diplomacy:Diplomacy,trade_routes:Store<TradeRouteId,TradeRoute>,world:World,rng:RngStreams,systems:systems::SystemsState}`. `Phase::Decisions/Finished`.
+* `Production::Unit(Key)/Building(Key)/District{kind:Key,plot:PlotId}/Wonder{kind:Key,plot:PlotId}/Project(Key)` is canonical in model. `CitizenFocus::Balanced/Food/Production/Gold/Science/Culture/Faith` is canonical in model. Engine may reexport.
+* All content keys are `type Key = String`. Ruleset owns ordered maps `units,technologies,civics,districts,buildings,improvements,resources,governments,policies,wonders,projects,beliefs` and `id,name`. Read `rules.rs` for exact definition fields. Requirements have `technology,civic,resource:Option<Key>`.
+* Core `Player` has civilization/kind/alive, money/progress, current research/civic, acquired and boosted sets, government/policies/era, cities/units/capital, discovered/visible/known_plots/met, resources/envoys/religion/pantheon/governors/great_people_points, tourism/victory counters and modifiers. `known_plots` stores last-seen copies of Plot.
+* City owns territory, worked plots, production/progress, focus, population/food, health/walls/loyalty, district IDs, housing/amenity bonuses, religious pressure/followers, occupation/founding state, project counts and modifiers. District owns city/kind/plot/building keys/pillaged. Unit owns owner/kind/plot, hp/movement/attacks, experience/promotions/charges, fortified/asleep/embarked/religion/strength.
+* `Diplomacy::relation(a,b)` and `relation_mut(a,b)` use canonical undirected packed u64 pair keys; directional extensions belong in SystemsState. World owns religion Store, wonder claims, congress, great people claims, climate/co2, winner and turn_limit.
+
+All yield/cost/progress/money fields use hundredths. Movement, combat strength, health, population, housing, amenities, charges and religious pressure use whole values. Resource quantities use whole units. Definition costs must use `4000` for forty production, not `40`.
+
+This contract is intentionally approximate and independently designed. It does not establish original-game parity. Extend shared structs only after notifying affected owners, then update callers together.

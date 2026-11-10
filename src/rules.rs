@@ -1,0 +1,197 @@
+use crate::{
+    model::{Era, Feature, Key, Terrain},
+    modifier::Modifier,
+    yields::Yields,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Ruleset {
+    pub id: String,
+    pub name: String,
+    pub units: BTreeMap<Key, UnitDef>,
+    pub technologies: BTreeMap<Key, ResearchDef>,
+    pub civics: BTreeMap<Key, ResearchDef>,
+    pub districts: BTreeMap<Key, DistrictDef>,
+    pub buildings: BTreeMap<Key, BuildingDef>,
+    pub improvements: BTreeMap<Key, ImprovementDef>,
+    pub resources: BTreeMap<Key, ResourceDef>,
+    pub governments: BTreeMap<Key, GovernmentDef>,
+    pub policies: BTreeMap<Key, PolicyDef>,
+    pub wonders: BTreeMap<Key, WonderDef>,
+    pub projects: BTreeMap<Key, ProjectDef>,
+    pub beliefs: BTreeMap<Key, BeliefDef>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Requirements {
+    pub technology: Option<Key>,
+    pub civic: Option<Key>,
+    pub resource: Option<Key>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Domain {
+    #[default]
+    Land,
+    Sea,
+    Air,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnitClass {
+    #[default]
+    Melee,
+    Ranged,
+    AntiCavalry,
+    LightCavalry,
+    HeavyCavalry,
+    Siege,
+    Recon,
+    NavalMelee,
+    NavalRanged,
+    NavalRaider,
+    AirFighter,
+    AirBomber,
+    Civilian,
+    Religious,
+    Support,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct UnitDef {
+    pub name: String,
+    pub era: Era,
+    pub class: UnitClass,
+    pub domain: Domain,
+    pub cost: i32,
+    pub gold_cost: i32,
+    pub faith_cost: i32,
+    pub maintenance: i32,
+    pub movement: i32,
+    pub sight: u32,
+    pub melee: i32,
+    pub ranged: i32,
+    pub range: u32,
+    pub bombard: i32,
+    pub charges: u32,
+    pub can_found: bool,
+    pub can_improve: bool,
+    pub can_trade: bool,
+    pub can_spread_religion: bool,
+    pub upgrades_to: Option<Key>,
+    pub requirements: Requirements,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ResearchDef {
+    pub name: String,
+    pub era: Era,
+    pub cost: i32,
+    pub prerequisites: Vec<Key>,
+    pub boost_description: String,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DistrictDef {
+    pub name: String,
+    pub cost: i32,
+    pub specialty: bool,
+    pub population_required: u32,
+    pub coastal: bool,
+    pub base_yields: Yields,
+    pub adjacency: Yields,
+    pub housing: i32,
+    pub amenities: i32,
+    pub requirements: Requirements,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct BuildingDef {
+    pub name: String,
+    pub district: Key,
+    pub cost: i32,
+    pub gold_cost: i32,
+    pub maintenance: i32,
+    pub yields: Yields,
+    pub housing: i32,
+    pub amenities: i32,
+    pub defense: i32,
+    pub prerequisite_building: Option<Key>,
+    pub requirements: Requirements,
+    pub modifiers: Vec<Modifier>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ImprovementDef {
+    pub name: String,
+    pub yields: Yields,
+    pub housing: i32,
+    pub amenities: i32,
+    pub valid_terrains: Vec<Terrain>,
+    pub valid_resources: Vec<Key>,
+    pub requires_hills: bool,
+    pub requirements: Requirements,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ResourceClass {
+    #[default]
+    Bonus,
+    Luxury,
+    Strategic,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ResourceDef {
+    pub name: String,
+    pub class: ResourceClass,
+    pub yields: Yields,
+    pub valid_terrains: Vec<Terrain>,
+    pub improvement: Key,
+    pub reveal_technology: Option<Key>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GovernmentDef {
+    pub name: String,
+    pub military_slots: u32,
+    pub economic_slots: u32,
+    pub diplomatic_slots: u32,
+    pub wildcard_slots: u32,
+    pub requirements: Requirements,
+    pub modifiers: Vec<Modifier>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PolicySlot {
+    Military,
+    #[default]
+    Economic,
+    Diplomatic,
+    Wildcard,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PolicyDef {
+    pub name: String,
+    pub slot: PolicySlot,
+    pub requirements: Requirements,
+    pub modifiers: Vec<Modifier>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct WonderDef {
+    pub name: String,
+    pub cost: i32,
+    pub requirements: Requirements,
+    pub required_terrain: Option<Terrain>,
+    pub required_feature: Option<Feature>,
+    pub coastal: bool,
+    pub yields: Yields,
+    pub housing: i32,
+    pub amenities: i32,
+    pub modifiers: Vec<Modifier>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ProjectDef {
+    pub name: String,
+    pub cost: i32,
+    pub district: Option<Key>,
+    pub requirements: Requirements,
+    pub completion_yields: Yields,
+    pub great_person_class: Option<Key>,
+    pub great_person_points: i32,
+    pub science_victory_step: Option<u32>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct BeliefDef {
+    pub name: String,
+    pub modifiers: Vec<Modifier>,
+}
