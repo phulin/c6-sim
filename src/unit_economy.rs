@@ -144,8 +144,11 @@ pub fn upgrade_quote(
                 return None;
             }
             let amount = percent(
-                cost.acquisition.saturating_mul(size),
-                100 - upgrade_discount(game, unit.owner, true),
+                percent(
+                    cost.acquisition.saturating_mul(size),
+                    100 - upgrade_discount(game, unit.owner, true),
+                ),
+                100 - crate::diplomacy::levied_upgrade_discount(game, id),
             );
             (amount > 0).then(|| ResourcePayment {
                 resource: cost.resource.clone(),
@@ -418,4 +421,63 @@ pub fn collect_resources(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             }
         }
     }
+}
+
+/// Source-specific permanent exemption, e.g. the Meteor Site reward or units
+/// granted by Lincoln's ability. Ordinary grants must not call this by default.
+/// The existing typed civilization unit fact is canonical across upgrades/merges.
+pub fn grant_resource_exemption(game: &mut Game, id: UnitId) -> Result<(), String> {
+    if !game.units.contains(id) {
+        return Err("unknown resource-exempt unit".into());
+    }
+    game.systems
+        .civilization
+        .units
+        .entry(id)
+        .or_default()
+        .resource_exempt = true;
+    Ok(())
+}
+
+/// Validate serialized facts without requiring them to match a later unit roster:
+/// units may be created, killed, captured or upgraded after upkeep was paid.
+pub fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    for def in rules.units.values() {
+        if let Some(cost) = &def.resource_cost
+            && (cost.acquisition < 0
+                || cost.upkeep < 0
+                || !rules.resources.get(&cost.resource).is_some_and(|resource| {
+                    resource.class == crate::rules::ResourceClass::Strategic
+                }))
+        {
+            return Err("invalid unit strategic resource definition".into());
+        }
+    }
+    for (actor, facts) in &game.systems.unit_economy.upkeep {
+        if !game.players.contains(*actor) {
+            return Err("unit upkeep references missing player".into());
+        }
+        for (resource, fact) in facts {
+            if fact.demand <= 0
+                || fact.paid < 0
+                || fact.paid > fact.demand
+                || !rules.resources.get(resource).is_some_and(|resource| {
+                    resource.class == crate::rules::ResourceClass::Strategic
+                })
+            {
+                return Err("invalid unit resource upkeep fact".into());
+            }
+        }
+    }
+    for (_, player) in game.players.iter() {
+        if player.resources.iter().any(|(key, stock)| {
+            *stock < 0
+                && rules.resources.get(key).is_some_and(|resource| {
+                    resource.class == crate::rules::ResourceClass::Strategic
+                })
+        }) {
+            return Err("negative strategic resource stock".into());
+        }
+    }
+    Ok(())
 }
