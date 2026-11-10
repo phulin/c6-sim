@@ -114,7 +114,7 @@ pub(super) fn end_turn(
                     || crate::civilization::complete::heals_neutral_sea(rules, game, id)));
         let active_heal = crate::tactics::heals_after_attack(game, id);
         let heal_bonus = crate::tactics::heal_bonus(rules, game, id)
-            + crate::religion::healing_bonus(game, unit)
+            + crate::religion::healing_bonus(rules, game, unit)
             + crate::culture::healing_bonus(rules, game, id)
             + crate::geography::healing_bonus(game, id);
         let attacks = crate::tactics::attacks_per_turn(game, id);

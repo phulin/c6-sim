@@ -289,6 +289,35 @@ pub fn new_game_with_roster(
             ..Player::default()
         });
         if major {
+            // These are initial conditions, not completed-research events.
+            let initial = crate::civilization::complete::starting_technologies(
+                rules,
+                game.players.get(owner).unwrap(),
+            );
+            for &key in initial {
+                let era = rules
+                    .technologies
+                    .get(key)
+                    .ok_or("missing civilization starting technology")?
+                    .era;
+                let player = game.players.get_mut(owner).unwrap();
+                player.technologies.insert(key.into());
+                player.era = player.era.max(era);
+            }
+            let boosts = crate::civilization::complete::starting_technology_boosts(
+                rules,
+                game.players.get(owner).unwrap(),
+            );
+            for &key in boosts {
+                if !rules.technologies.contains_key(key) {
+                    return Err("missing civilization starting boost".into());
+                }
+                game.players
+                    .get_mut(owner)
+                    .unwrap()
+                    .boosted_techs
+                    .insert(key.into());
+            }
             for base in ["settler", "warrior"] {
                 let player = game.players.get(owner).unwrap();
                 let kind = crate::civilization::replacement_for(

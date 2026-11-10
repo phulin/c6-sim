@@ -1,6 +1,9 @@
 mod actions;
 pub(crate) mod capture;
 mod combat_context;
+mod knowledge;
+pub(crate) use actions::{obligations as observed_obligations, remove_unit};
+pub(crate) use knowledge::observed_primitive_choices;
 mod events;
 pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event};
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
@@ -79,6 +82,12 @@ impl Simulator {
     }
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
         self.validate(actor, &command)?;
+        let attempted_move = match &command {
+            Command::MoveUnit { unit, to } => {
+                Some((*unit, self.game.units.get(*unit).unwrap().plot, *to))
+            }
+            _ => None,
+        };
         let mut events = actions::apply(&self.rules, &mut self.game, actor, command);
         if !self
             .game
@@ -91,7 +100,18 @@ impl Simulator {
             events.push("Game finished without a winner: no surviving major civilizations".into());
         }
         events::resolve_transition(&self.rules, &mut self.game, &mut events);
+        let movement = attempted_move.map(|(unit, from, attempted)| MovementOutcome {
+            unit,
+            from,
+            attempted,
+            result: match self.game.units.get(unit) {
+                Some(u) if u.plot != from => MovementResult::Moved { to: u.plot },
+                Some(_) => MovementResult::Stopped,
+                None => MovementResult::UnitRemoved,
+            },
+        });
         Ok(Report {
+            movement,
             events,
             next_player: (self.game.phase != Phase::Finished).then_some(self.game.active_player),
             round: self.game.turn,
@@ -99,11 +119,21 @@ impl Simulator {
     }
     pub fn decision(&self) -> Decision {
         let player = self.game.active_player;
+        let action_space = if self.game.phase == Phase::Finished {
+            crate::action_space::ActionSpace::default()
+        } else {
+            let observation =
+                crate::visibility::observe_with_rules(&self.rules, &self.game, player)
+                    .expect("validated game has an actor observation");
+            crate::action_space::from_observation(&self.rules, &observation)
+        };
+        let legal_commands = action_space.representative_commands();
         Decision {
             player,
             turn: self.game.turn,
             mandatory: actions::obligations(&self.rules, &self.game, player),
-            legal_commands: actions::legal_commands(&self.rules, &self.game, player),
+            action_space,
+            legal_commands,
         }
     }
 }

@@ -40,7 +40,12 @@ fn external_decisions_remain_pure_and_execution_snapshots_stay_valid() {
         let observation = observe(&sim.game, actor).unwrap();
         assert_eq!(sim.snapshot_json().unwrap(), before, "queries mutate state");
         for command in &decision.legal_commands {
-            sim.validate(actor, command).expect("legal command rejects");
+            if decision.action_space.availability(command)
+                == Some(&c6_sim::action_space::Availability::Known)
+            {
+                sim.validate(actor, command)
+                    .unwrap_or_else(|e| panic!("Known action {command:?} rejects: {e}"));
+            }
         }
         let command = policy
             .choose(&observation, &decision)
@@ -187,4 +192,106 @@ fn foreign_views_do_not_fabricate_private_gameplay_fields() {
         sim.game.flow.phase,
         c6_sim::engine::ResolutionPhase::Decisions
     );
+}
+
+#[test]
+fn structured_policy_sampling_preserves_all_game_streams() {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let sim = Simulator::new(rules, game).unwrap();
+    let before = sim.game.rng.clone();
+    let decision = sim.decision();
+    let view =
+        c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, decision.player).unwrap();
+    let mut first = RandomPolicy::new(9281);
+    let mut second = RandomPolicy::new(9281);
+    for _ in 0..8 {
+        let chosen = first.choose(&view, &decision);
+        assert_eq!(chosen, second.choose(&view, &decision));
+        assert!(
+            chosen
+                .as_ref()
+                .is_some_and(|command| decision.action_space.contains(command))
+        );
+    }
+    assert_eq!(sim.game.rng, before);
+}
+
+#[test]
+fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
+    use c6_sim::{Command, engine::MovementResult, model::Terrain};
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let actor = game.active_player;
+    let (unit, from) = game
+        .units
+        .iter()
+        .find(|(_, u)| u.owner == actor && u.kind == "warrior")
+        .map(|(id, u)| (id, u.plot))
+        .unwrap();
+    let to = game
+        .board
+        .neighbors(from)
+        .into_iter()
+        .find(|p| {
+            game.board.get(*p).is_some_and(|t| {
+                matches!(t.terrain, Terrain::Grassland | Terrain::Plains) && t.city.is_none()
+            }) && !game.units.iter().any(|(_, u)| u.plot == *p)
+                && c6_sim::geography::natural_wonder_at(&game, *p).is_none()
+        })
+        .unwrap();
+    let player = game.players.get_mut(actor).unwrap();
+    player.visible.remove(&to);
+    player.discovered.remove(&to);
+    player.known_plots.remove(&to);
+    let free = Simulator::new(rules.clone(), game.clone()).unwrap();
+    let enemy = game
+        .units
+        .iter()
+        .find(|(_, u)| u.owner != actor && u.kind == "warrior")
+        .map(|(id, _)| id)
+        .unwrap();
+    game.units.get_mut(enemy).unwrap().plot = to;
+    let mut blocked = Simulator::new(rules, game).unwrap();
+    let command = Command::MoveUnit { unit, to };
+    assert_eq!(
+        serde_json::to_string(&free.decision().action_space).unwrap(),
+        serde_json::to_string(&blocked.decision().action_space).unwrap()
+    );
+    assert!(blocked.decision().action_space.contains(&command));
+    blocked.validate(actor, &command).unwrap();
+    let rng = blocked.game.rng.clone();
+    let report = blocked.execute(actor, command).unwrap();
+    assert_eq!(report.movement.unwrap().result, MovementResult::Stopped);
+    assert_eq!(blocked.game.units.get(unit).unwrap().plot, from);
+    assert_eq!(blocked.game.units.get(unit).unwrap().movement, 0);
+    assert!(
+        blocked
+            .game
+            .players
+            .get(actor)
+            .unwrap()
+            .discovered
+            .contains(&to)
+    );
+    assert_eq!(blocked.game.rng, rng);
+    validate_game(&blocked.rules, &blocked.game).unwrap();
 }

@@ -100,10 +100,27 @@ pub struct Decision {
     pub player: PlayerId,
     pub turn: u32,
     pub mandatory: Vec<Obligation>,
+    /// Structured actor-knowledge choices; this is the primary policy contract.
+    pub action_space: crate::action_space::ActionSpace,
+    /// Deterministic representatives, not a complete parameter enumeration.
     pub legal_commands: Vec<Command>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MovementResult {
+    Moved { to: PlotId },
+    Stopped,
+    UnitRemoved,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovementOutcome {
+    pub unit: UnitId,
+    pub from: PlotId,
+    pub attempted: PlotId,
+    pub result: MovementResult,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Report {
+    pub movement: Option<MovementOutcome>,
     pub events: Vec<String>,
     pub next_player: Option<PlayerId>,
     pub round: u32,

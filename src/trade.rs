@@ -616,11 +616,15 @@ pub fn visible_routes(rules: &Ruleset, game: &Game, viewer: PlayerId) -> Vec<Rou
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Observation {
+    /// Own currently usable route capacity; None means this view was imported without the fact.
+    #[serde(default)]
+    pub capacity: Option<usize>,
     pub routes: Vec<RouteView>,
     pub trading_posts: Vec<CityId>,
 }
 pub fn observe(rules: &Ruleset, game: &Game, viewer: PlayerId) -> Observation {
     Observation {
+        capacity: Some(crate::query::trade_capacity(rules, game, viewer)),
         routes: visible_routes(rules, game, viewer),
         trading_posts: game
             .systems

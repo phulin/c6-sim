@@ -3,7 +3,7 @@ use crate::{
     civilization::{self, ContentKind},
     query,
     research_boosts::{self, Event as BoostEvent, Historical},
-    rules::{Domain, PolicySlot, Requirements, Ruleset},
+    rules::{Domain, Requirements, Ruleset},
 };
 use std::collections::BTreeSet;
 
@@ -123,6 +123,19 @@ pub(super) fn validate(
                 game.board.neighbors(u.plot).contains(to),
                 "move must be adjacent",
             )?;
+            if !p.visible.contains(to) {
+                if let Some(known) = p.known_plots.get(to) {
+                    let capabilities = query::movement_capabilities(rules, game, *unit)
+                        .ok_or("unknown movement capabilities")?;
+                    require(
+                        query::terrain_entry_allowed(&capabilities, known),
+                        "known terrain is impassable",
+                    )?;
+                }
+                // A hidden destination is an order, not an omniscient legality probe.
+                // Actual occupancy and cost resolve atomically during execution.
+                return Ok(());
+            }
             let cost = query::movement_cost(rules, game, *unit, *to)?;
             require(
                 cost <= u.movement
@@ -144,8 +157,12 @@ pub(super) fn validate(
             require(p.visible.contains(&plot), "target is not visible")?;
             if let AttackTarget::Unit(t) = target {
                 require(
-                    game.units.get(*t).unwrap().kind != "spy",
-                    "spies are covert",
+                    crate::tactics::support_attack_allowed(rules, game, *attacker, *t),
+                    "support is protected by its military defender",
+                )?;
+                require(
+                    crate::visibility::unit_visible(rules, game, actor, *t),
+                    "target unit is concealed",
                 )?;
                 require(
                     rules.units[&game.units.get(*t).unwrap().kind].domain != Domain::Air,
@@ -430,67 +447,7 @@ pub(super) fn validate(
             )
         }
         Command::SetPolicies { policies } => {
-            let unique: BTreeSet<_> = policies.iter().collect();
-            require(unique.len() == policies.len(), "duplicate policy")?;
-            require(
-                p.policies != policies.iter().cloned().collect(),
-                "policies unchanged",
-            )?;
-            let gov = rules
-                .governments
-                .get(&p.government)
-                .ok_or("unknown government")?;
-            let extra = crate::civilization::traits::extra_policy_slots(rules, p);
-            let mut slots = [
-                gov.military_slots
-                    + extra[0]
-                    + crate::ordinary_content::policy_slot_bonus(game, actor, PolicySlot::Military),
-                gov.economic_slots
-                    + extra[1]
-                    + crate::ordinary_content::policy_slot_bonus(game, actor, PolicySlot::Economic),
-                gov.diplomatic_slots
-                    + extra[2]
-                    + crate::ordinary_content::policy_slot_bonus(
-                        game,
-                        actor,
-                        PolicySlot::Diplomatic,
-                    ),
-            ];
-            let mut wild = gov.wildcard_slots
-                + extra[3]
-                + crate::ordinary_content::policy_slot_bonus(game, actor, PolicySlot::Wildcard);
-            if crate::civilization::traits::convert_military_slot(rules, p) && slots[0] > 0 {
-                slots[0] -= 1;
-            }
-            if crate::civilization::traits::convert_diplomatic_slots(rules, p) {
-                wild += slots[2];
-                slots[2] = 0;
-            }
-            for key in policies {
-                require(
-                    crate::congress::policy_allowed(game, key),
-                    "policy blocked by world congress",
-                )?;
-                crate::ordinary_content::policy_allowed(rules, game, actor, key)?;
-                let d = rules.policies.get(key).ok_or("unknown policy")?;
-                require(
-                    requirements(game, actor, &d.requirements),
-                    "policy unavailable",
-                )?;
-                let i = match d.slot {
-                    PolicySlot::Military => Some(0),
-                    PolicySlot::Economic => Some(1),
-                    PolicySlot::Diplomatic => Some(2),
-                    PolicySlot::Wildcard => None,
-                };
-                if let Some(i) = i.filter(|i| slots[*i] > 0) {
-                    slots[i] -= 1;
-                } else {
-                    require(wild > 0, "government has no matching policy slot")?;
-                    wild -= 1;
-                }
-            }
-            Ok(())
+            crate::ordinary_content::policy_loadout_allowed(rules, game, actor, policies)
         }
         Command::System(cmd) => crate::systems::validate(rules, game, actor, cmd),
         Command::EndTurn => require(
@@ -512,7 +469,7 @@ fn purchase_cost(
 ) -> Option<i32> {
     query::purchase_cost(rules, game, actor, city, item, currency == Currency::Faith)
 }
-pub(super) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Obligation> {
+pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Obligation> {
     if game.phase == Phase::Finished {
         return vec![];
     }
@@ -587,7 +544,29 @@ pub(super) fn apply(
     match cmd {
         Command::MoveUnit { unit, to } => {
             let from = game.units.get(unit).unwrap().plot;
-            let mut cost = query::movement_cost(rules, game, unit, to).unwrap();
+            let actual = query::movement_cost(rules, game, unit, to).and_then(|cost| {
+                let u = game.units.get(unit).unwrap();
+                if cost > u.movement
+                    && u.movement != query::unit_stats(rules, game, unit).unwrap().movement
+                {
+                    return Err("insufficient movement".into());
+                }
+                crate::tactics::escort_destination(rules, game, unit, to)?;
+                Ok(cost)
+            });
+            let Ok(mut cost) = actual else {
+                // Failed exploration spends the activation's remaining movement;
+                // it never returns a free unchanged-state hidden-occupancy oracle.
+                game.units.get_mut(unit).unwrap().movement = 0;
+                if let Some(other) = crate::tactics::escort(game, unit)
+                    && let Some(escort) = game.units.get_mut(other)
+                {
+                    escort.movement = 0;
+                }
+                crate::visibility::reveal_attempted_plot(rules, game, actor, to);
+                events.push(format!("Unit {} movement stopped at {}", unit.0, to.0));
+                return events;
+            };
             let water = matches!(
                 game.board.get(to).unwrap().terrain,
                 Terrain::Ocean | Terrain::Coast
@@ -602,18 +581,15 @@ pub(super) fn apply(
             u.fortified = false;
             u.fortified_turns = 0;
             u.asleep = false;
-            u.embarked = water && rules.units[&u.kind].domain == Domain::Land;
+            u.embarked = water
+                && rules.units[&u.kind].domain == Domain::Land
+                && rules.units[&u.kind].class != crate::rules::UnitClass::GiantDeathRobot;
             if let Some(other) = escort {
                 crate::tactics::move_escort(rules, game, other, to, cost);
             }
             events.extend(crate::tactics::on_unit_enter(rules, game, unit));
             crate::geography::unit_moved(rules, game, unit);
             crate::religion::on_unit_moved(game);
-            crate::culture::on_hostile_person_entry(
-                game,
-                actor,
-                game.units.get(unit).map_or(to, |u| u.plot),
-            );
             let actual_to = game.units.get(unit).map_or(to, |u| u.plot);
             emit_game_event(
                 game,
@@ -891,8 +867,9 @@ fn consume_charge(game: &mut Game, id: UnitId) {
         remove_unit(game, id);
     }
 }
-pub(super) fn remove_unit(game: &mut Game, id: UnitId) {
+pub(crate) fn remove_unit(game: &mut Game, id: UnitId) {
     crate::trade::unit_removed(game, id);
+    game.systems.culture.rock_bands.bands.remove(&id);
     game.systems.geography.unit_gifts.remove(&id);
     game.systems.geography.fjord_visits.remove(&id);
     if let Some(u) = game.units.remove(id)
@@ -973,7 +950,7 @@ pub(super) fn spawn_unit_with_origin(
         }
     }
     if let Some(city) = home {
-        crate::religion::unit_created(game, id, city);
+        crate::religion::unit_created(rules, game, id, city);
     }
     id
 }
@@ -1388,7 +1365,7 @@ pub(super) fn complete_production(
                 ..District::default()
             });
             game.cities.get_mut(city).unwrap().districts.push(id);
-            crate::religion::district_completed(game, city, id);
+            crate::religion::district_completed(rules, game, city, id);
             let preserve_feature = crate::civilization::traits::has(
                 rules,
                 game.players.get(actor).unwrap(),
@@ -1476,169 +1453,6 @@ pub(super) fn complete_production(
         },
     );
 }
-pub(super) fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
-    if game.phase == Phase::Finished {
-        return vec![];
-    }
-    let Some(p) = game.players.get(actor) else {
-        return vec![];
-    };
-    let mut candidates = Vec::new();
-    for unit in &p.units {
-        let Some(u) = game.units.get(*unit) else {
-            continue;
-        };
-        for to in game.board.neighbors(u.plot) {
-            candidates.push(Command::MoveUnit { unit: *unit, to });
-        }
-        let range = rules.units.get(&u.kind).map_or(1, |d| {
-            if d.ranged.max(d.bombard) > 0 {
-                query::unit_stats(rules, game, *unit).unwrap().range
-            } else {
-                1
-            }
-        });
-        for (id, t) in game.units.iter() {
-            if t.owner != actor
-                && query::at_war(game, actor, t.owner)
-                && p.visible.contains(&t.plot)
-                && game
-                    .board
-                    .distance(u.plot, t.plot)
-                    .is_some_and(|d| d <= range)
-            {
-                candidates.push(Command::Attack {
-                    attacker: *unit,
-                    target: AttackTarget::Unit(id),
-                });
-            }
-        }
-        for (id, c) in game.cities.iter() {
-            if c.owner != actor
-                && query::at_war(game, actor, c.owner)
-                && p.visible.contains(&c.plot)
-                && game
-                    .board
-                    .distance(u.plot, c.plot)
-                    .is_some_and(|d| d <= range)
-            {
-                candidates.push(Command::Attack {
-                    attacker: *unit,
-                    target: AttackTarget::City(id),
-                });
-            }
-        }
-        candidates.extend([
-            Command::FoundCity {
-                settler: *unit,
-                name: format!("{} {}", p.name, p.cities.len() + 1),
-            },
-            Command::SkipUnit { unit: *unit },
-            Command::FortifyUnit { unit: *unit },
-            Command::PromoteUnit { unit: *unit },
-            Command::UpgradeUnit { unit: *unit },
-            Command::RepairTile { builder: *unit },
-            Command::RemoveFeature { builder: *unit },
-        ]);
-        for improvement in rules.improvements.keys() {
-            candidates.push(Command::ImproveTile {
-                builder: *unit,
-                improvement: improvement.clone(),
-            });
-        }
-    }
-    for city in &p.cities {
-        let Some(c) = game.cities.get(*city) else {
-            continue;
-        };
-        let mut production: Vec<_> = rules
-            .units
-            .keys()
-            .cloned()
-            .map(Production::Unit)
-            .chain(rules.buildings.keys().cloned().map(Production::Building))
-            .chain(rules.projects.keys().cloned().map(Production::Project))
-            .collect();
-        for plot in &c.territory {
-            for kind in rules.districts.keys() {
-                production.push(Production::District {
-                    kind: kind.clone(),
-                    plot: *plot,
-                });
-            }
-            for kind in rules.wonders.keys() {
-                production.push(Production::Wonder {
-                    kind: kind.clone(),
-                    plot: *plot,
-                });
-            }
-        }
-        production.extend(
-            crate::tactics::repair_candidates(game, *city)
-                .into_iter()
-                .map(Production::Repair),
-        );
-        for item in production {
-            candidates.push(Command::SetProduction {
-                city: *city,
-                production: item.clone(),
-            });
-            for currency in [Currency::Gold, Currency::Faith] {
-                candidates.push(Command::Purchase {
-                    city: *city,
-                    item: item.clone(),
-                    currency,
-                });
-            }
-        }
-        for focus in [
-            CitizenFocus::Balanced,
-            CitizenFocus::Food,
-            CitizenFocus::Production,
-            CitizenFocus::Gold,
-            CitizenFocus::Science,
-            CitizenFocus::Culture,
-            CitizenFocus::Faith,
-        ] {
-            candidates.push(Command::SetCitizenFocus { city: *city, focus });
-        }
-    }
-    for technology in rules.technologies.keys() {
-        candidates.push(Command::ChooseResearch {
-            technology: technology.clone(),
-        });
-    }
-    for civic in rules.civics.keys() {
-        candidates.push(Command::ChooseCivic {
-            civic: civic.clone(),
-        });
-    }
-    for government in rules.governments.keys() {
-        candidates.push(Command::SetGovernment {
-            government: government.clone(),
-        });
-    }
-    for key in rules.policies.keys() {
-        let mut policies = p.policies.iter().cloned().collect::<Vec<_>>();
-        if let Some(i) = policies.iter().position(|k| k == key) {
-            policies.remove(i);
-        } else {
-            policies.push(key.clone());
-        }
-        candidates.push(Command::SetPolicies { policies });
-    }
-    candidates.extend(
-        crate::systems::legal_commands(rules, game, actor)
-            .into_iter()
-            .map(Command::System),
-    );
-    candidates.push(Command::EndTurn);
-    candidates
-        .into_iter()
-        .filter(|cmd| validate(rules, game, actor, cmd).is_ok())
-        .collect()
-}
-
 pub(super) fn normalize_followers(game: &mut Game, city: CityId) {
     let old = game
         .systems

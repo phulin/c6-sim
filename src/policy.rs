@@ -1,7 +1,7 @@
 //! External policies. Their private random stream never advances gameplay RNG.
 //! NPC priorities are approximate strategies, not the original game's AI.
 use crate::engine::{AttackTarget, Command, Decision, Simulator};
-use crate::ids::{PlayerId, PlotId};
+use crate::ids::PlayerId;
 use crate::model::{Phase, PlayerKind, Production};
 use crate::rng::Rng;
 use crate::visibility::{Observation, observe_with_rules};
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub trait Policy {
-    /// Select only from the supplied legal commands, using the actor's observation.
+    /// Select from the structured action space using only actor knowledge.
     fn choose(&mut self, observation: &Observation, decision: &Decision) -> Option<Command>;
 }
 
@@ -44,38 +44,6 @@ impl Activation {
         self.count += 1;
     }
 }
-fn kind(c: &Command) -> &'static str {
-    match c {
-        Command::MoveUnit { .. } => "move",
-        Command::Attack { .. } => "attack",
-        Command::FoundCity { .. } => "settle",
-        Command::SkipUnit { .. } => "skip",
-        Command::FortifyUnit { .. } => "fortify",
-        Command::PromoteUnit { .. } => "promote",
-        Command::UpgradeUnit { .. } => "upgrade",
-        Command::ImproveTile { .. } => "improve",
-        Command::RepairTile { .. } => "repair",
-        Command::RemoveFeature { .. } => "remove",
-        Command::SetProduction { .. } => "production",
-        Command::Purchase { .. } => "purchase",
-        Command::ChooseResearch { .. } => "research",
-        Command::ChooseCivic { .. } => "civic",
-        Command::AssignCitizen { .. } => "citizen",
-        Command::SetCitizenFocus { .. } => "focus",
-        Command::SetGovernment { .. } => "government",
-        Command::SetPolicies { .. } => "policies",
-        Command::System(system) => match system {
-            crate::systems::SystemCommand::Religion(_) => "religion",
-            crate::systems::SystemCommand::Culture(_) => "culture",
-            crate::systems::SystemCommand::Diplomacy(_) => "diplomacy",
-            crate::systems::SystemCommand::Environment(_) => "environment",
-            crate::systems::SystemCommand::Tactics(_) => "tactics",
-            _ => "system",
-        },
-        Command::EndTurn => "end",
-    }
-}
-
 /// Placeholder major-player AI: random action families, then random members.
 /// Mandatory decisions precede optional actions. Activations always end explicitly.
 pub struct RandomPolicy {
@@ -92,61 +60,60 @@ impl RandomPolicy {
             activation: Activation::new(budget),
         }
     }
-    fn sample<'a>(&mut self, commands: &[&'a Command]) -> Option<&'a Command> {
-        self.rng
-            .below(commands.len() as u32)
-            .map(|i| commands[i as usize])
-    }
 }
 impl Policy for RandomPolicy {
     fn choose(&mut self, _: &Observation, decision: &Decision) -> Option<Command> {
         self.activation.begin(decision);
-        let required: Vec<_> = decision
-            .legal_commands
-            .iter()
-            .filter(|c| decision.is_required_command(c))
-            .collect();
-        let selected = if !required.is_empty() {
-            self.sample(&required).cloned()
-        } else if self.activation.count >= self.activation.budget {
-            decision
-                .legal_commands
-                .iter()
-                .find(|c| matches!(c, Command::EndTurn))
-                .cloned()
-        } else {
-            let mut groups: BTreeMap<&str, Vec<&Command>> = BTreeMap::new();
-            for c in &decision.legal_commands {
-                if !matches!(
-                    c,
-                    Command::EndTurn
-                        | Command::SetProduction { .. }
-                        | Command::ChooseResearch { .. }
-                        | Command::ChooseCivic { .. }
-                ) && self.activation.unused(c)
-                {
-                    groups.entry(kind(c)).or_default().push(c);
+        let mut space = decision.action_space.clone();
+        space.obligations = decision.mandatory.clone();
+        if decision.mandatory.is_empty() && self.activation.count >= self.activation.budget {
+            return space
+                .contains(&Command::EndTurn)
+                .then_some(Command::EndTurn);
+        }
+        if decision.mandatory.is_empty() {
+            for family in &mut space.families {
+                if let crate::action_space::ActionFamily::Base(commands) = &mut family.choices {
+                    commands.retain(|c| {
+                        self.activation.unused(c)
+                            && !matches!(
+                                c,
+                                Command::ChooseResearch { .. }
+                                    | Command::ChooseCivic { .. }
+                                    | Command::SetProduction { .. }
+                            )
+                    });
                 }
             }
-            // Founding is a one-time structural action rather than one of many moves.
-            if let Some(settle) = groups.get("settle") {
-                self.sample(settle).cloned()
-            } else if groups.is_empty() {
-                decision
-                    .legal_commands
-                    .iter()
-                    .find(|c| matches!(c, Command::EndTurn))
-                    .cloned()
-            } else {
-                let index = self.rng.below(groups.len() as u32).unwrap() as usize;
-                let commands = groups.values().nth(index).unwrap();
-                self.sample(commands).cloned()
+            let founding: Vec<_> = space
+                .families
+                .iter()
+                .filter(|f| matches!(f.choices, crate::action_space::ActionFamily::FoundCity(_)))
+                .cloned()
+                .collect();
+            if !founding.is_empty() {
+                let founding = crate::action_space::ActionSpace {
+                    families: founding,
+                    ..Default::default()
+                };
+                if let Some(command) = founding.sample(&mut self.rng) {
+                    self.activation.record(&command);
+                    return Some(command);
+                }
             }
-        };
-        if let Some(c) = &selected {
-            self.activation.record(c);
         }
-        selected
+        for _ in 0..32 {
+            let Some(command) = space.sample(&mut self.rng) else {
+                break;
+            };
+            if !decision.mandatory.is_empty() || self.activation.unused(&command) {
+                self.activation.record(&command);
+                return Some(command);
+            }
+        }
+        space
+            .contains(&Command::EndTurn)
+            .then_some(Command::EndTurn)
     }
 }
 
@@ -163,29 +130,12 @@ impl NpcPolicy {
             activation: Activation::new(40),
         }
     }
-    fn distance(o: &Observation, a: PlotId, b: PlotId) -> i64 {
-        let coord = |p: PlotId| {
-            let r = i64::from(p.0 / o.width);
-            (i64::from(p.0 % o.width) - (r - (r & 1)) / 2, r)
-        };
-        let (aq, ar) = coord(a);
-        let (bq, br) = coord(b);
-        let shifts = if o.wrap_x {
-            [-i64::from(o.width), 0, i64::from(o.width)]
-        } else {
-            [0; 3]
-        };
-        shifts
-            .into_iter()
-            .map(|s| {
-                let q = aq - bq + s;
-                let r = ar - br;
-                (q.abs() + r.abs() + (q + r).abs()) / 2
-            })
-            .min()
-            .unwrap()
-    }
     fn score(o: &Observation, c: &Command) -> i64 {
+        let separation = |a, b| {
+            crate::action_space::distance(o, a, b)
+                .map(i64::from)
+                .unwrap_or(i64::MAX / 1024)
+        };
         match c {
             Command::FoundCity { .. } => {
                 if o.player.cities.is_empty() {
@@ -263,14 +213,10 @@ impl NpcPolicy {
                 if o.player.kind == PlayerKind::Barbarian && !scout && !enemies.is_empty() {
                     let before = enemies
                         .iter()
-                        .map(|p| Self::distance(o, own.plot, *p))
+                        .map(|p| separation(own.plot, *p))
                         .min()
                         .unwrap();
-                    let after = enemies
-                        .iter()
-                        .map(|p| Self::distance(o, *to, *p))
-                        .min()
-                        .unwrap();
+                    let after = enemies.iter().map(|p| separation(*to, *p)).min().unwrap();
                     4000 + (before - after) * 100
                 } else if matches!(
                     o.player.kind,
@@ -282,24 +228,20 @@ impl NpcPolicy {
                         .iter()
                         .filter(|(_, c)| c.owner == o.player_id)
                         .map(|(_, c)| c.plot)
-                        .min_by_key(|p| Self::distance(o, *to, *p));
+                        .min_by_key(|p| separation(*to, *p));
                     if let Some(home) = home {
-                        let distance = Self::distance(o, *to, home);
+                        let distance = separation(*to, home);
                         let threats: Vec<_> = enemies
                             .iter()
-                            .filter(|p| Self::distance(o, home, **p) <= 4)
+                            .filter(|p| separation(home, **p) <= 4)
                             .collect();
                         if !threats.is_empty() {
                             let before = threats
                                 .iter()
-                                .map(|p| Self::distance(o, own.plot, **p))
+                                .map(|p| separation(own.plot, **p))
                                 .min()
                                 .unwrap();
-                            let after = threats
-                                .iter()
-                                .map(|p| Self::distance(o, *to, **p))
-                                .min()
-                                .unwrap();
+                            let after = threats.iter().map(|p| separation(*to, **p)).min().unwrap();
                             3000 + (before - after) * 100 - distance * 10
                         } else {
                             500 - distance * 100
@@ -309,22 +251,8 @@ impl NpcPolicy {
                     }
                 } else {
                     // Reward expanding explored territory; public geometry is sufficient.
-                    let r = (to.0 / o.width) as i32;
-                    let q = (to.0 % o.width) as i32 - (r - (r & 1)) / 2;
-                    let frontier = crate::hex::Hex::DIRECTIONS
+                    let frontier = crate::action_space::neighbors(o, *to)
                         .into_iter()
-                        .filter_map(|d| {
-                            let nr = r + d.r;
-                            if nr < 0 || nr >= o.height as i32 {
-                                return None;
-                            }
-                            let mut col = q + d.q + (nr - (nr & 1)) / 2;
-                            if o.wrap_x {
-                                col = col.rem_euclid(o.width as i32);
-                            }
-                            (col >= 0 && col < o.width as i32)
-                                .then_some(PlotId(nr as u32 * o.width + col as u32))
-                        })
                         .filter(|p| !o.known_tiles.contains_key(p))
                         .count();
                     1000 + frontier as i64 * 100
@@ -352,9 +280,9 @@ impl NpcPolicy {
 impl Policy for NpcPolicy {
     fn choose(&mut self, o: &Observation, d: &Decision) -> Option<Command> {
         self.activation.begin(d);
-        let has_mandatory = d.legal_commands.iter().any(|c| d.is_required_command(c));
-        let choices: Vec<_> = d
-            .legal_commands
+        let representatives = d.action_space.representative_commands();
+        let has_mandatory = representatives.iter().any(|c| d.is_required_command(c));
+        let choices: Vec<_> = representatives
             .iter()
             .filter(|c| {
                 if has_mandatory {

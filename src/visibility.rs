@@ -53,9 +53,37 @@ impl UnitView {
         }
     }
 }
+/// Facts about a met player that are public or directly describe the observer's access.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct KnownPlayerView {
+    pub name: String,
+    pub kind: PlayerKind,
+    pub alive: bool,
+    pub at_war: bool,
+    pub open_borders: bool,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Observation {
     pub domains: DomainViews,
+    #[serde(default)]
+    pub construction: Option<crate::query::construction::ConstructionFacts>,
+    #[serde(default)]
+    pub owned_districts: Vec<(DistrictId, District)>,
+    #[serde(default)]
+    pub known_players: BTreeMap<PlayerId, KnownPlayerView>,
+    #[serde(default)]
+    pub known_river_edges: BTreeSet<(PlotId, PlotId)>,
+    #[serde(default)]
+    pub unit_movement: BTreeMap<UnitId, crate::query::MovementCapabilities>,
+    #[serde(default)]
+    pub owned_unit_stats: BTreeMap<UnitId, crate::query::UnitStats>,
+    #[serde(default)]
+    pub pending_obligations: Vec<crate::engine::Obligation>,
+    #[serde(default)]
+    pub congress_ballots: Vec<crate::congress::BallotOptions>,
+    /// Bounded primitive choices derived only from own state and visible local facts.
+    #[serde(default)]
+    pub action_choices: Option<Vec<crate::engine::Command>>,
     pub player_id: PlayerId,
     /// Own private state; knowledge maps are moved into the top-level fields below.
     pub player: Player,
@@ -79,6 +107,9 @@ pub struct Observation {
 /// by `observe_with_rules`; `None` explicitly means the view was not requested.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DomainViews {
+    pub ordinary_content: Option<crate::ordinary_content::PolicyLoadoutView>,
+    pub civilization: Option<crate::civilization::complete::Observation>,
+    pub congress: Option<crate::congress::PublicView>,
     pub trade: Option<crate::trade::Observation>,
     pub religion: Option<crate::religion::Observation>,
     pub tactics: Option<crate::tactics::Observation>,
@@ -87,6 +118,96 @@ pub struct DomainViews {
     pub diplomacy: Option<crate::diplomacy::Observation>,
     pub environment: Option<crate::environment::EnvironmentObservation>,
     pub rock_bands: Option<crate::rock_bands::State>,
+}
+
+/// Knowledge gained by an attempted step, with strategic resources still redacted.
+pub(crate) fn reveal_attempted_plot(
+    rules: &crate::rules::Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    plot: PlotId,
+) {
+    let Some(mut known) = game.board.get(plot).cloned() else {
+        return;
+    };
+    let Some(player) = game.players.get(actor) else {
+        return;
+    };
+    if known
+        .resource
+        .as_ref()
+        .and_then(|key| rules.resources.get(key))
+        .and_then(|r| r.reveal_technology.as_ref())
+        .is_some_and(|tech| !player.technologies.contains(tech))
+        && !known
+            .resource
+            .as_ref()
+            .is_some_and(|key| crate::culture::resource_revealed(game, actor, key))
+    {
+        known.resource = None;
+    }
+    let player = game.players.get_mut(actor).unwrap();
+    player.discovered.insert(plot);
+    player.visible.insert(plot);
+    player.known_plots.insert(plot, known);
+}
+
+/// Canonical foreign-unit visibility, shared by observations and target legality.
+pub fn unit_visible(
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    id: UnitId,
+) -> bool {
+    let Some(player) = game.players.get(actor) else {
+        return false;
+    };
+    unit_visible_in(rules, game, actor, id, &player.visible)
+}
+fn unit_visible_in(
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    id: UnitId,
+    visible: &BTreeSet<PlotId>,
+) -> bool {
+    let Some(unit) = game.units.get(id) else {
+        return false;
+    };
+    if unit.owner == actor {
+        return true;
+    }
+    if unit.kind == "spy" || !visible.contains(&unit.plot) {
+        return false;
+    }
+    if !crate::tactics::concealed(rules, game, id) {
+        return true;
+    }
+    // Naval raiders reveal themselves after firing until their next activation.
+    if rules
+        .units
+        .get(&unit.kind)
+        .is_some_and(|d| d.class == crate::rules::UnitClass::NavalRaider)
+        && unit.attacks_remaining < crate::tactics::attacks_per_turn(game, id)
+    {
+        return true;
+    }
+    game.units.iter().any(|(detector, own)| {
+        if own.owner != actor || own.kind == "spy" {
+            return false;
+        }
+        let distance = game.board.distance(own.plot, unit.plot).unwrap_or(u32::MAX);
+        distance <= 1
+            || (crate::tactics::reveals_concealed(rules, game, detector)
+                && crate::query::unit_stats(rules, game, detector)
+                    .is_some_and(|stats| distance <= stats.sight)
+                && crate::geography::line_of_sight_with_woods(
+                    game,
+                    own.plot,
+                    unit.plot,
+                    crate::tactics::has(game, detector, "sentry"),
+                ))
+    })
 }
 
 /// Approximation: unit-defined sight without elevation occlusion, radius-three around cities.
@@ -141,7 +262,7 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
         let met: Vec<_> = game
             .units
             .iter()
-            .filter(|(_, u)| u.kind != "spy" && visible.contains(&u.plot))
+            .filter(|(unit, _)| unit_visible_in(rules, game, id, *unit, &visible))
             .map(|(_, u)| u.owner)
             .chain(
                 game.cities
@@ -203,9 +324,9 @@ pub fn observe(game: &Game, player_id: PlayerId) -> Result<Observation, String> 
     let units = game
         .units
         .iter()
-        .filter(|(_, u)| {
-            u.owner == player_id || u.kind != "spy" && player.visible.contains(&u.plot)
-        })
+        // Rule-free observation cannot determine promotion/class concealment.
+        // Foreign unit visibility is populated by observe_with_rules below.
+        .filter(|(_, u)| u.owner == player_id)
         .map(|(id, u)| (id, UnitView::from_unit(u, player_id)))
         .collect();
     let mut city_economy = game.systems.city_economy.clone();
@@ -219,6 +340,49 @@ pub fn observe(game: &Game, player_id: PlayerId) -> Result<Observation, String> 
     air.fallout.retain(|id, _| player.visible.contains(id));
     Ok(Observation {
         domains: DomainViews::default(),
+        construction: None,
+        owned_districts: game
+            .districts
+            .iter()
+            .filter(|(_, d)| {
+                game.cities
+                    .get(d.city)
+                    .is_some_and(|c| c.owner == player_id)
+            })
+            .map(|(id, d)| (id, d.clone()))
+            .collect(),
+        known_players: player
+            .met
+            .iter()
+            .filter_map(|id| {
+                game.players.get(*id).map(|p| {
+                    (
+                        *id,
+                        KnownPlayerView {
+                            name: p.name.clone(),
+                            kind: p.kind,
+                            alive: p.alive,
+                            at_war: crate::query::at_war(game, player_id, *id),
+                            open_borders: crate::diplomacy::has_open_borders(game, *id, player_id),
+                        },
+                    )
+                })
+            })
+            .collect(),
+        known_river_edges: game
+            .board
+            .river_edges
+            .iter()
+            .filter(|(a, b)| {
+                player.known_plots.contains_key(a) && player.known_plots.contains_key(b)
+            })
+            .copied()
+            .collect(),
+        unit_movement: BTreeMap::new(),
+        owned_unit_stats: BTreeMap::new(),
+        pending_obligations: Vec::new(),
+        congress_ballots: Vec::new(),
+        action_choices: None,
         player_id,
         turn: game.turn,
         width: game.board.width,
@@ -243,13 +407,72 @@ pub fn observe_with_rules(
     actor: PlayerId,
 ) -> Result<Observation, String> {
     let mut view = observe(game, actor)?;
+    view.units = game
+        .units
+        .iter()
+        .filter(|(id, _)| unit_visible(rules, game, actor, *id))
+        .map(|(id, u)| (id, UnitView::from_unit(u, actor)))
+        .collect();
+    let visible_owners: BTreeSet<_> = view
+        .units
+        .iter()
+        .map(|(_, u)| u.owner)
+        .chain(view.cities.iter().map(|(_, c)| c.owner))
+        .filter(|id| *id != actor)
+        .collect();
+    for id in visible_owners {
+        if let Some(p) = game.players.get(id) {
+            view.known_players
+                .entry(id)
+                .or_insert_with(|| KnownPlayerView {
+                    name: p.name.clone(),
+                    kind: p.kind,
+                    alive: p.alive,
+                    at_war: crate::query::at_war(game, actor, id),
+                    open_borders: crate::diplomacy::has_open_borders(game, id, actor),
+                });
+        }
+    }
+    // Both WMD and environmental radiation share the same visible cleanup facts.
+    for (&plot, hazard) in &game.systems.environment.hazards {
+        if view.visible.contains(&plot) && hazard.fallout_until > game.turn {
+            view.air
+                .fallout
+                .entry(plot)
+                .and_modify(|until| *until = (*until).max(hazard.fallout_until))
+                .or_insert(hazard.fallout_until);
+        }
+    }
+    view.construction = Some(crate::query::construction::observe_facts(
+        rules, game, actor,
+    ));
+    view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);
+    view.congress_ballots = crate::congress::ballot_options(rules, game, actor);
+    view.unit_movement = game
+        .units
+        .iter()
+        .filter(|(_, u)| u.owner == actor)
+        .filter_map(|(id, _)| crate::query::movement_capabilities(rules, game, id).map(|c| (id, c)))
+        .collect();
+    view.owned_unit_stats = game
+        .units
+        .iter()
+        .filter(|(_, u)| u.owner == actor)
+        .filter_map(|(id, _)| crate::query::unit_stats(rules, game, id).map(|c| (id, c)))
+        .collect();
+    view.action_choices = Some(crate::engine::observed_primitive_choices(
+        rules, game, &view,
+    ));
     view.domains = DomainViews {
+        ordinary_content: Some(crate::ordinary_content::policy_loadout(rules, game, actor)?),
+        civilization: Some(crate::civilization::complete::observe(game, actor)),
+        congress: Some(crate::congress::observe(rules, game, actor)),
         trade: Some(crate::trade::observe(rules, game, actor)),
         religion: crate::religion::observe(rules, game, actor),
         tactics: Some(crate::tactics::observe(rules, game, actor)),
         culture: Some(crate::culture::observation_with_rules(rules, game, actor)),
         people: Some(crate::culture::observe_people(game, actor)),
-        diplomacy: Some(crate::diplomacy::observe(game, actor)),
+        diplomacy: Some(crate::diplomacy::observe_with_rules(rules, game, actor)),
         environment: Some(crate::environment::observation(game, actor)),
         rock_bands: Some(crate::rock_bands::observation(game, actor)),
     };

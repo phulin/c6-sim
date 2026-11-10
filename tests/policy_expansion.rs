@@ -8,13 +8,19 @@ use c6_sim::{
     visibility::observe,
 };
 
+fn refresh(d: &mut Decision) {
+    d.action_space = Default::default();
+    d.action_space
+        .extend_finite(d.legal_commands.clone(), &d.mandatory);
+}
+
 #[test]
 fn free_cities_defend_without_conquering_a_second_city() {
     let rules = stock_ruleset();
     let game = new_game(&rules, GameConfig::default()).unwrap();
     let mut observation = observe(&game, PlayerId(0)).unwrap();
     observation.player.kind = PlayerKind::FreeCities;
-    let d = Decision {
+    let mut d = Decision {
         player: PlayerId(0),
         turn: 1,
         mandatory: vec![],
@@ -25,7 +31,10 @@ fn free_cities_defend_without_conquering_a_second_city() {
             },
             Command::EndTurn,
         ],
+
+        action_space: Default::default(),
     };
+    refresh(&mut d);
     assert_eq!(
         NpcPolicy::new(7).choose(&observation, &d),
         Some(Command::EndTurn)
@@ -61,12 +70,15 @@ fn all_supplied_domain_choices_are_supported_by_both_policies() {
     // from hidden authoritative state. Each new domain must remain selectable.
     for system in commands {
         let command = Command::System(system);
-        let d = Decision {
+        let mut d = Decision {
             player: PlayerId(0),
             turn: 1,
             mandatory: vec![],
             legal_commands: vec![command.clone()],
+
+            action_space: Default::default(),
         };
+        refresh(&mut d);
         assert_eq!(
             RandomPolicy::new(3).choose(&observation, &d),
             Some(command.clone())
@@ -92,21 +104,29 @@ fn mandatory_selection_survives_budget_exhaustion_and_optional_domain_actions() 
         turn: 1,
         mandatory: vec![],
         legal_commands: vec![dedication.clone()],
+
+        action_space: Default::default(),
     };
+    refresh(&mut d);
     assert_eq!(policy.choose(&observation, &d), Some(dedication.clone()));
     d.mandatory = vec![Obligation::Dedication];
+    refresh(&mut d);
     d.legal_commands = vec![dedication.clone(), Command::EndTurn];
+    refresh(&mut d);
     assert!(d.is_required_command(&dedication));
     assert_eq!(policy.choose(&observation, &d), Some(dedication));
     let research = Command::ChooseResearch {
         technology: "pottery".into(),
     };
     d.legal_commands = vec![research.clone(), Command::EndTurn];
+    refresh(&mut d);
     d.mandatory = vec![Obligation::Research];
+    refresh(&mut d);
     assert!(d.is_required_command(&research));
     assert!(!d.is_required_command(&Command::EndTurn));
     assert_eq!(policy.choose(&observation, &d), Some(research));
     d.mandatory.clear();
+    refresh(&mut d);
     assert_eq!(policy.choose(&observation, &d), Some(Command::EndTurn));
 }
 
@@ -184,7 +204,7 @@ fn barbarian_pillages_before_moving_away_from_the_target() {
         unit: *unit,
         target: PillageTarget::Improvement,
     }));
-    let d = Decision {
+    let mut d = Decision {
         player: PlayerId(0),
         turn: 1,
         mandatory: vec![],
@@ -196,6 +216,9 @@ fn barbarian_pillages_before_moving_away_from_the_target() {
             pillage.clone(),
             Command::EndTurn,
         ],
+
+        action_space: Default::default(),
     };
+    refresh(&mut d);
     assert_eq!(NpcPolicy::new(2).choose(&observation, &d), Some(pillage));
 }

@@ -9,6 +9,15 @@ use std::collections::{BTreeMap, BTreeSet};
 fn observation(kind: PlayerKind) -> Observation {
     Observation {
         domains: Default::default(),
+        construction: None,
+        owned_districts: Default::default(),
+        known_players: Default::default(),
+        known_river_edges: Default::default(),
+        unit_movement: Default::default(),
+        owned_unit_stats: Default::default(),
+        pending_obligations: Default::default(),
+        congress_ballots: Default::default(),
+        action_choices: None,
         geography: Default::default(),
         air: Default::default(),
         city_economy: Default::default(),
@@ -32,13 +41,21 @@ fn observation(kind: PlayerKind) -> Observation {
         units: vec![],
     }
 }
+fn refresh(d: &mut Decision) {
+    d.action_space = Default::default();
+    d.action_space
+        .extend_finite(d.legal_commands.clone(), &d.mandatory);
+}
 fn decision(commands: Vec<Command>) -> Decision {
-    Decision {
+    let mut d = Decision {
         player: PlayerId(0),
         turn: 1,
         mandatory: vec![],
         legal_commands: commands,
-    }
+        action_space: Default::default(),
+    };
+    refresh(&mut d);
+    d
 }
 #[test]
 fn random_is_seeded_legal_and_explicitly_ends() {
@@ -71,6 +88,7 @@ fn mandatory_choices_precede_budget_and_end_turn() {
         Command::EndTurn,
     ]);
     d.mandatory = vec![Obligation::Research];
+    refresh(&mut d);
     for _ in 0..3 {
         assert!(matches!(
             p.choose(&o, &d),
@@ -78,6 +96,7 @@ fn mandatory_choices_precede_budget_and_end_turn() {
         ));
     }
     d.mandatory.clear();
+    refresh(&mut d);
     assert_eq!(p.choose(&o, &d), Some(Command::EndTurn));
 }
 #[test]
@@ -141,6 +160,7 @@ fn city_state_develops_instead_of_expanding() {
         Command::EndTurn,
     ]);
     d.mandatory = vec![Obligation::Production(CityId(0))];
+    refresh(&mut d);
     assert_eq!(NpcPolicy::new(12).choose(&o, &d), Some(build));
 }
 #[test]
