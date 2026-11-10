@@ -331,7 +331,7 @@ pub fn citizen_tiles(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> 
         (
             std::cmp::Reverse(focus_score(
                 c.focus,
-                crate::query::tile_yields(rules, game, *p),
+                crate::query::worked_plot_yields(rules, game, city, *p),
             )),
             *p,
         )
@@ -401,7 +401,7 @@ pub fn improvement_housing_hundredths(rules: &Ruleset, game: &Game, city: CityId
                 .unwrap_or(&i.kind);
             if matches!(
                 base,
-                "farm" | "pasture" | "plantation" | "camp" | "fishing_boats"
+                "farm" | "pasture" | "plantation" | "camp" | "fishing_boats" | "fishery"
             ) {
                 50
             } else {
@@ -446,8 +446,16 @@ pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
             .and_then(|id| game.cities.get(*id))
             .is_some_and(|source| source.owner == c.owner),
     ) * 15;
-    housing * amenity * (100 + gardens + crate::religion::population_growth_percent(game, city))
-        / 10_000
+    let bonus = gardens
+        + crate::religion::population_growth_percent(game, city)
+        + crate::diplomacy::growth_percent(game, city)
+        + crate::diplomacy::citystate_growth_percent(game, city);
+    (i64::from(housing)
+        * i64::from(amenity)
+        * i64::from((100 + bonus).max(0))
+        * i64::from((100 + crate::diplomacy::loyalty_growth_percent(game, city)).max(0))
+        / 1_000_000)
+        .min(i64::from(i32::MAX)) as i32
 }
 pub fn advance_growth(
     rules: &Ruleset,
