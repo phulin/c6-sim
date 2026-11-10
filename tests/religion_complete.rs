@@ -935,3 +935,132 @@ fn unseen_remembered_deployment_owner_is_conditional() {
     o.visible.remove(&hidden);
     assert!(religion::action_options(&r,&o).iter().any(|f|matches!(f.availability,Availability::Conditional{..})&&matches!(&f.choices,ActionFamily::Religion(commands)if commands.contains(&Command::SelectPantheon{belief:"fertility_rites".into()}))));
 }
+
+#[test]
+fn congress_religion_resolution_controls_combat_and_foreign_condemnation() {
+    use c6_sim::{
+        action_space::{ActionFamily, Availability},
+        congress::{Enactment, Resolution, Side, Target},
+    };
+    let (r, mut g, a, _) = fixture();
+    let faith = found(&r, &mut g, a);
+    assert_eq!(
+        religion::founded_worship_building(&r, &g, PlayerId(0)),
+        None
+    );
+    g.world
+        .religions
+        .get_mut(faith)
+        .unwrap()
+        .beliefs
+        .insert("mosque".into());
+    assert_eq!(
+        religion::founded_worship_building(&r, &g, PlayerId(0)),
+        Some("mosque")
+    );
+    assert_eq!(
+        religion::founded_worship_building(&r, &g, PlayerId(1)),
+        None
+    );
+    let rival = g.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        name: "Rival".into(),
+        beliefs: Default::default(),
+        holy_city: None,
+    });
+    let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    let defender = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(rival), 3);
+    let combat = Command::TheologicalCombat {
+        attacker: apostle,
+        defender,
+    };
+    assert!(religion::validate(&r, &g, PlayerId(0), &combat).is_ok());
+    let mut ordinary = g.clone();
+    religion::apply(&r, &mut ordinary, PlayerId(0), combat.clone());
+    g.systems.congress.active.push(Enactment {
+        resolution: Resolution::WorldReligion,
+        side: Side::A,
+        target: Target::Religion(faith),
+        expires: g.turn + 20,
+    });
+    let mut favored = g.clone();
+    religion::apply(&r, &mut favored, PlayerId(0), combat);
+    assert!(favored.units.get(defender).unwrap().hp < ordinary.units.get(defender).unwrap().hp);
+    let military = add_unit(&mut g, PlayerId(0), PlotId(10), "warrior", None, 0);
+    let condemn = Command::Condemn {
+        military,
+        religious: defender,
+    };
+    assert!(religion::validate(&r, &g, PlayerId(0), &condemn).is_err());
+    g.systems.congress.active.push(Enactment {
+        resolution: Resolution::WorldReligion,
+        side: Side::B,
+        target: Target::Religion(rival),
+        expires: g.turn + 20,
+    });
+    assert!(religion::validate(&r, &g, PlayerId(0), &condemn).is_ok());
+    let o = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
+    assert!(religion::action_options(&r, &o).iter().any(|f| matches!(
+        f.availability,
+        Availability::Conditional { .. }
+    ) && matches!(&f.choices,ActionFamily::Religion(cs) if cs.contains(&condemn))));
+    let own = add_unit(
+        &mut g,
+        PlayerId(0),
+        PlotId(10),
+        "missionary",
+        Some(rival),
+        3,
+    );
+    assert!(
+        religion::validate(
+            &r,
+            &g,
+            PlayerId(0),
+            &Command::Condemn {
+                military,
+                religious: own
+            }
+        )
+        .is_err()
+    );
+    let before = g.players.get(PlayerId(0)).unwrap().diplomatic_favor;
+    religion::apply(&r, &mut g, PlayerId(0), condemn);
+    assert_eq!(
+        g.players.get(PlayerId(0)).unwrap().diplomatic_favor,
+        before + 25
+    );
+    assert!(!g.units.contains(defender));
+}
+
+#[test]
+fn active_spread_reports_actual_actor_when_converting_a_holy_city() {
+    use c6_sim::congress::EmergencyKind;
+    let (r, mut g, a, b) = fixture();
+    let faith = found(&r, &mut g, a);
+    let rival = g.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        name: "Rival".into(),
+        beliefs: Default::default(),
+        holy_city: Some(b),
+    });
+    let actor = g.players.insert(Player {
+        alive: true,
+        kind: PlayerKind::Major,
+        ..Default::default()
+    });
+    g.players.get_mut(actor).unwrap().visible.insert(PlotId(11));
+    let c = g.cities.get_mut(b).unwrap();
+    c.population = 1;
+    c.religious_pressure = [(rival, 10)].into();
+    c.religion_followers = [(rival, 1)].into();
+    let missionary = add_unit(&mut g, actor, PlotId(10), "missionary", Some(faith), 3);
+    let spread = Command::Spread {
+        unit: missionary,
+        city: b,
+    };
+    assert!(religion::validate(&r, &g, actor, &spread).is_ok());
+    religion::apply(&r, &mut g, actor, spread);
+    assert_eq!(religion::majority(g.cities.get(b).unwrap()), Some(faith));
+    assert!(g.systems.congress.opportunities.iter().any(|o|matches!(o.kind,EmergencyKind::Religious{city,victim,aggressor,religion}if city==b&&victim==PlayerId(1)&&aggressor==actor&&religion==faith)));
+}

@@ -96,6 +96,26 @@ pub enum Command {
 fn definition(key: &str) -> Option<Belief> {
     beliefs().into_iter().find(|b| b.key == key)
 }
+/// Canonical worship building selected by the religion's original founder.
+/// Ownership of a city or the founder's current empire majority does not alter it.
+pub fn founded_worship_building<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    founder: PlayerId,
+) -> Option<&'a str> {
+    game.world
+        .religions
+        .iter()
+        .find(|(_, religion)| religion.founder == founder)?
+        .1
+        .beliefs
+        .iter()
+        .find(|key| {
+            definition(key).is_some_and(|belief| belief.category == Category::Worship)
+                && rules.buildings.contains_key(*key)
+        })
+        .map(String::as_str)
+}
 fn has(game: &Game, religion: ReligionId, key: &str) -> bool {
     game.world
         .religions
@@ -757,6 +777,16 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             }
             if before != Some(id) && majority(game.cities.get(city).unwrap()) == Some(id) {
                 crate::diplomacy::record_conversion(game, actor, city);
+                let victims: Vec<_> = game
+                    .world
+                    .religions
+                    .iter()
+                    .filter(|(rid, r)| *rid != id && r.holy_city == Some(city))
+                    .map(|(_, r)| r.founder)
+                    .collect();
+                for victim in victims {
+                    crate::congress::holy_city_converted(game, city, victim, actor, id);
+                }
             }
             if before != Some(id)
                 && majority(game.cities.get(city).unwrap()) == Some(id)

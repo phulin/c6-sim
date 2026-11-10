@@ -359,7 +359,9 @@ pub(super) fn tactical_strength(
 ) -> i32 {
     let u = game.units.get(id).unwrap();
     let enemy = game.units.get(target).unwrap();
-    let mut n = 0;
+    let mut n = u
+        .religion
+        .map_or(0, |r| crate::congress::religious_combat_modifier(game, r));
     let adjacent = game
         .units
         .iter()

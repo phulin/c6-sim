@@ -200,17 +200,23 @@ pub(super) fn validate_condemn(
             b.kind.as_str(),
             "apostle" | "missionary" | "inquisitor" | "guru"
         )
-        || !crate::systems::is_at_war(game, actor, b.owner)
+        || b.owner == actor
+        || (!crate::systems::is_at_war(game, actor, b.owner)
+            && !b.religion.is_some_and(|religion| {
+                crate::congress::can_condemn_at_peace(game, actor, religion)
+            }))
         || !near(game, a.plot, b.plot, 1)
         || !game.players.get(actor).unwrap().visible.contains(&b.plot)
     {
-        return Err("adjacent visible wartime religious unit and military action required".into());
+        return Err("adjacent visible enemy religious unit, war or Congress authorization, and military action required".into());
     }
     Ok(())
 }
 pub(super) fn condemn(game: &mut Game, m: UnitId, r: UnitId) {
     let u = game.units.get(r).unwrap().clone();
     if let Some(religion) = u.religion {
+        let actor = game.units.get(m).unwrap().owner;
+        crate::congress::on_condemn(game, actor, religion);
         let cities: Vec<_> = game
             .cities
             .iter()

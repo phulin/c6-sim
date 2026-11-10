@@ -32,6 +32,8 @@ pub struct Observation {
     pub cities: BTreeMap<CityId, CityReligionFacts>,
     pub allied_players: BTreeSet<PlayerId>,
     pub religious_allies: BTreeSet<PlayerId>,
+    /// Public World Religion resolutions permitting condemnation without war.
+    pub peace_condemn_religions: BTreeSet<ReligionId>,
     /// Public, currently visible city centers/defensive districts that bar entry.
     pub visible_sanctuaries: BTreeSet<PlotId>,
 }
@@ -228,6 +230,13 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<Observat
                 other != actor
                     && crate::diplomacy::alliance_no_religious_pressure(game, actor, other)
             })
+            .collect(),
+        peace_condemn_religions: game
+            .world
+            .religions
+            .iter()
+            .filter(|(id, _)| crate::congress::can_condemn_at_peace(game, actor, *id))
+            .map(|(id, _)| id)
             .collect(),
         visible_sanctuaries: game
             .board
@@ -475,6 +484,13 @@ pub fn action_options(
                         false,
                     ),
                     None => add(
+                        Command::Condemn {
+                            military: *id,
+                            religious: *target,
+                        },
+                        true,
+                    ),
+                    Some(_) if !v.peace_condemn_religions.is_empty() => add(
                         Command::Condemn {
                             military: *id,
                             religious: *target,
