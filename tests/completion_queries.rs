@@ -530,3 +530,48 @@ fn unit_acquisition_context_preserves_shared_checks_and_currency_restrictions() 
     assert!(query::can_produce(&rules, &game, city_id, &item).is_err());
     assert!(query::can_purchase(&rules, &game, city_id, &item, false).is_err());
 }
+
+#[test]
+fn escorts_use_both_derived_speeds_and_both_terrain_costs() {
+    let (rules, mut game, a, _) = fixture();
+    let scout = game.units.insert(Unit {
+        owner: a,
+        kind: "scout".into(),
+        plot: PlotId(20),
+        hp: 100,
+        movement: 3,
+        promotions: ["ranger".into()].into(),
+        ..Default::default()
+    });
+    let builder = game.units.insert(Unit {
+        owner: a,
+        kind: "builder".into(),
+        plot: PlotId(20),
+        hp: 100,
+        movement: 2,
+        ..Default::default()
+    });
+    game.systems.tactics.units.entry(scout).or_default().escort = Some(builder);
+    game.systems
+        .tactics
+        .units
+        .entry(builder)
+        .or_default()
+        .escort = Some(scout);
+    assert_eq!(query::unit_stats(&rules, &game, scout).unwrap().movement, 2);
+    game.systems
+        .culture
+        .people_effects
+        .unit_movement
+        .insert(builder, 1);
+    assert_eq!(query::unit_stats(&rules, &game, scout).unwrap().movement, 3);
+    game.board.get_mut(PlotId(21)).unwrap().feature = Some(Feature::Woods);
+    assert_eq!(
+        query::movement_cost(&rules, &game, scout, PlotId(21)).unwrap(),
+        2
+    );
+    assert_eq!(
+        query::movement_cost(&rules, &game, builder, PlotId(21)).unwrap(),
+        2
+    );
+}

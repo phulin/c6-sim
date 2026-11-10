@@ -284,20 +284,12 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
             y += d.yields;
         }
     }
-    for (_, route) in game
-        .trade_routes
-        .iter()
-        .filter(|(_, r)| r.remaining_turns > 0)
-    {
+    for (_, route) in game.trade_routes.iter() {
         if route.origin == id {
             y += trade_route_yields(rules, game, route);
         }
-        if route.destination == id
-            && let Some(origin) = game.cities.get(route.origin)
-        {
-            y += crate::diplomacy::alliance_incoming_yields(game, c.owner, origin.owner);
-        }
     }
+    y += crate::trade::incoming_yields(game, id);
     y += crate::diplomacy::citystate_extra_city_yields(rules, game, id);
     y += crate::religion::city_yields(rules, game, id);
     y += crate::civilization::traits::city_yields(rules, game, id);
@@ -380,6 +372,22 @@ pub struct UnitStats {
     pub sight: u32,
 }
 pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats> {
+    let mut own = unescorted_unit_stats(rules, game, id)?;
+    if let Some(peer) = crate::tactics::escort(game, id)
+        && let Some(other) = unescorted_unit_stats(rules, game, peer)
+    {
+        own.movement = if crate::tactics::has(game, id, "escort_mobility") {
+            own.movement
+        } else if crate::tactics::has(game, peer, "escort_mobility") {
+            other.movement
+        } else {
+            own.movement.min(other.movement)
+        };
+    }
+    Some(own)
+}
+
+fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats> {
     let unit = game.units.get(id)?;
     let d = rules.units.get(&unit.kind)?;
     let wounded = if crate::tactics::ignores_wounded_penalty(game, id) {
@@ -420,22 +428,16 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
             }
         }
     }
-    movement = crate::tactics::escort_movement(
-        rules,
-        game,
-        id,
-        movement
-            + aura_movement
-            + crate::diplomacy::levied_movement_bonus(game, id)
-            + retired_movement
-            + crate::civilization::complete::movement_bonus(rules, game, id)
-            + crate::geography::movement_bonus(game, id)
-            + crate::environment::naval_movement_bonus(rules, game, id)
-            + crate::tactics::movement_bonus(rules, game, id)
-            + crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind)
-            + crate::rock_bands::movement_bonus(game, id)
-            + crate::religion::movement_bonus(game, unit),
-    );
+    movement += aura_movement
+        + crate::diplomacy::levied_movement_bonus(game, id)
+        + retired_movement
+        + crate::civilization::complete::movement_bonus(rules, game, id)
+        + crate::geography::movement_bonus(game, id)
+        + crate::environment::naval_movement_bonus(rules, game, id)
+        + crate::tactics::movement_bonus(rules, game, id)
+        + crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind)
+        + crate::rock_bands::movement_bonus(game, id)
+        + crate::religion::movement_bonus(game, unit);
     Some(UnitStats {
         melee: if d.melee > 0 {
             (d.melee - wounded + strength).max(0)
@@ -559,6 +561,19 @@ pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
     })
 }
 pub fn movement_cost(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Result<i32, String> {
+    let own = unescorted_movement_cost(rules, game, id, to)?;
+    if let Some(peer) = crate::tactics::escort(game, id) {
+        return Ok(own.max(unescorted_movement_cost(rules, game, peer, to)?));
+    }
+    Ok(own)
+}
+
+fn unescorted_movement_cost(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+) -> Result<i32, String> {
     let u = game.units.get(id).ok_or("unknown unit")?;
     if !game.board.neighbors(u.plot).contains(&to) {
         return Err("destination is not adjacent".into());
@@ -579,7 +594,11 @@ pub fn movement_cost(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Re
     if !crate::tactics::ignores_zoc(game, id)
         && !matches!(
             rules.units[&u.kind].class,
-            UnitClass::LightCavalry | UnitClass::HeavyCavalry
+            UnitClass::LightCavalry
+                | UnitClass::HeavyCavalry
+                | UnitClass::Civilian
+                | UnitClass::Support
+                | UnitClass::Religious
         )
         && zone_of_control(rules, game, u.owner, to)
     {
@@ -1413,51 +1432,9 @@ pub fn diplomatic_combat_bonus(game: &Game, attacker: PlayerId, defender: Player
         - crate::espionage::diplomatic_visibility(game, defender, attacker))
 }
 
-/// Current route output. Stored route yields contain only the creation-time base;
-/// world, owner and destination effects are evaluated from current state.
+/// Current route output from the canonical trade model.
 pub fn trade_route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields {
-    if route.remaining_turns == 0 {
-        return Yields::ZERO;
-    }
-    let (Some(origin), Some(destination)) = (
-        game.cities.get(route.origin),
-        game.cities.get(route.destination),
-    ) else {
-        return Yields::ZERO;
-    };
-    let mut y = route.yields
-        + crate::civilization::traits::contextual_trade_yields(
-            rules,
-            game,
-            route.origin,
-            route.destination,
-        )
-        + crate::culture::person_trade_yields(
-            rules,
-            game,
-            origin.owner,
-            route.origin,
-            route.destination,
-        )
-        + crate::diplomacy::alliance_trade_yields(game, origin.owner, destination.owner)
-        + crate::diplomacy::citystate_route_yields(game, route.origin, route.destination)
-        + crate::diplomacy::citystate_route_resource_yields(
-            rules,
-            game,
-            route.origin,
-            route.destination,
-        )
-        + crate::environment::dedication_trade_yields(rules, game, origin.owner, route.destination)
-        + crate::congress::trade_yields(game, destination.owner);
-    if origin.owner != destination.owner {
-        y.gold += crate::geography::trade_gold_bonus(game, route.origin);
-    }
-    y.scale_percent(crate::civilization::complete::trade_percent(
-        rules,
-        game,
-        route.origin,
-        route.destination,
-    ))
+    crate::trade::route_yields(rules, game, route)
 }
 
 /// Tile output in the context of a city's citizen assignment.
