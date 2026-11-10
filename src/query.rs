@@ -1482,10 +1482,10 @@ pub fn production_cost_in_city(
     }
 }
 
-/// Approximate combat strength from active listening-post visibility differences.
+/// Signed strength difference from each actor's canonical diplomatic visibility bonus.
 pub fn diplomatic_combat_bonus(game: &Game, attacker: PlayerId, defender: PlayerId) -> i32 {
-    3 * (crate::espionage::diplomatic_visibility(game, attacker, defender)
-        - crate::espionage::diplomatic_visibility(game, defender, attacker))
+    crate::diplomacy::visibility_combat_bonus(game, attacker, defender)
+        - crate::diplomacy::visibility_combat_bonus(game, defender, attacker)
 }
 
 /// Current route output from the canonical trade model.
