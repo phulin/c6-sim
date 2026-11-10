@@ -489,3 +489,18 @@ fn custom_granted_luxuries_use_definition_capacity_and_one_source_per_type() {
     assert_eq!(query::luxury_amenities(&rules, &game, small), 1);
     assert_eq!(query::luxury_amenities(&rules, &game, middle), 0);
 }
+
+#[test]
+fn warrior_monks_cannot_bypass_religion_purchase_by_training() {
+    let (rules, mut game, a, _) = fixture();
+    let city_id = city(&mut game, a, PlotId(20));
+    assert!(
+        query::can_produce(
+            &rules,
+            &game,
+            city_id,
+            &Production::Unit("warrior_monk".into())
+        )
+        .is_err()
+    );
+}

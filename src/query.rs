@@ -892,7 +892,9 @@ pub fn can_produce(
             if !crate::culture::unit_available(game, city, k) {
                 return Err("unit requires its domain recruitment or building".into());
             }
-            if d.class == UnitClass::Religious || k == "great_prophet" || k == "naturalist" {
+            if d.class == UnitClass::Religious
+                || matches!(k.as_str(), "great_prophet" | "naturalist" | "warrior_monk")
+            {
                 return Err(
                     "religious units require explicit faith purchase or great person recruitment"
                         .into(),
