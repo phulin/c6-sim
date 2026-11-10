@@ -251,3 +251,68 @@ fn renewable_dispatch_precedes_clean_fuels_and_respects_pillage() {
     on_player_turn(&rules, &mut g, p);
     assert_eq!(before, g.rng);
 }
+
+#[test]
+fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
+    use c6_sim::congress::{EmergencyCommand, EmergencyKind};
+    let (rules, mut g, p, c) = fixture();
+    let center = g.cities.get(c).unwrap().plot;
+    g.board.get_mut(center).unwrap().river = true;
+    g.board.get_mut(center).unwrap().owner = Some(p);
+    g.board.get_mut(center).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    let count = g.systems.congress.opportunities.len();
+    let before = g.rng.clone();
+    resolve_disaster(&mut g, DisasterKind::Flood, center, 2);
+    assert_eq!(before, g.rng);
+    let opportunities = &g.systems.congress.opportunities[count..];
+    assert_eq!(
+        opportunities
+            .iter()
+            .filter(|o| o.kind == EmergencyKind::Aid { victim: p })
+            .count(),
+        1
+    );
+    g.players.get_mut(p).unwrap().diplomatic_favor = 30;
+    let opportunity = g
+        .systems
+        .congress
+        .opportunities
+        .iter()
+        .position(|o| o.kind == EmergencyKind::Aid { victim: p })
+        .unwrap();
+    assert!(
+        c6_sim::congress::validate(
+            &rules,
+            &g,
+            p,
+            &c6_sim::congress::Command::Emergency(EmergencyCommand::Propose { opportunity })
+        )
+        .is_ok()
+    );
+
+    let (_, mut empty, _, _) = fixture();
+    empty.units = Default::default();
+    empty.cities = Default::default();
+    empty.districts = Default::default();
+    for plot in &mut empty.board.plots {
+        *plot = Plot {
+            owner: Some(p),
+            ..Plot::default()
+        };
+    }
+    empty.systems.congress.opportunities.clear();
+    let before = empty.rng.clone();
+    // Storm with no infrastructure, units or cities changes no victim gameplay assets.
+    resolve_disaster(&mut empty, DisasterKind::Storm, PlotId(0), 3);
+    assert!(empty.systems.congress.opportunities.is_empty());
+    assert_eq!(before, empty.rng);
+    empty.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: true,
+    });
+    resolve_disaster(&mut empty, DisasterKind::Drought, PlotId(0), 1);
+    assert!(empty.systems.congress.opportunities.is_empty());
+}

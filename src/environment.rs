@@ -509,6 +509,7 @@ pub fn resolve_disaster(game: &mut Game, kind: DisasterKind, epicenter: PlotId, 
             DisasterKind::Storm | DisasterKind::Volcano => true,
         })
     });
+    let mut victims = BTreeSet::new();
     for &id in &affected {
         let protected = kind == DisasterKind::Flood
             && game.cities.iter().any(|(cid, c)| {
@@ -523,10 +524,20 @@ pub fn resolve_disaster(game: &mut Game, kind: DisasterKind, epicenter: PlotId, 
         }
         let p = game.board.get_mut(id).unwrap();
         if let Some(i) = p.improvement.as_mut() {
+            if (!i.pillaged || (kind == DisasterKind::Volcano && severity == 3))
+                && let Some(owner) = p.owner
+            {
+                victims.insert(owner);
+            }
             i.pillaged = true;
         }
         p.pillaged = true;
         if let Some(d) = p.district.and_then(|d| game.districts.get_mut(d)) {
+            if !d.pillaged
+                && let Some(city) = game.cities.get(d.city)
+            {
+                victims.insert(city.owner);
+            }
             d.pillaged = true;
         }
         if kind == DisasterKind::Volcano && severity == 3 {
@@ -552,17 +563,24 @@ pub fn resolve_disaster(game: &mut Game, kind: DisasterKind, epicenter: PlotId, 
         if kind != DisasterKind::Drought
             && let Some(city) = p.city.and_then(|c| game.cities.get_mut(c))
         {
+            let before = (city.hp, city.population, city.food);
             city.hp = (city.hp - severity as i32 * 15).max(1);
             if severity >= 2 {
                 city.population = city.population.saturating_sub(1).max(1);
             }
             city.food = city.food.max(0) / 2;
+            if city.hp < before.0 || city.population < before.1 || city.food < before.2 {
+                victims.insert(city.owner);
+            }
         }
         for (_, u) in game
             .units
             .iter_mut()
             .filter(|(_, u)| kind != DisasterKind::Drought && u.plot == id)
         {
+            if u.hp > 0 {
+                victims.insert(u.owner);
+            }
             u.hp -= severity as i32 * 20;
         }
     }
@@ -577,6 +595,9 @@ pub fn resolve_disaster(game: &mut Game, kind: DisasterKind, epicenter: PlotId, 
         if let Some(p) = game.players.get_mut(owner) {
             p.units.retain(|id| *id != unit);
         }
+    }
+    for victim in victims {
+        crate::congress::disaster(game, victim);
     }
     game.systems.environment.events.push(Event::Disaster {
         turn: game.turn,
