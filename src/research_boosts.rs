@@ -235,6 +235,7 @@ pub enum InputRequirement {
     GreatPeople,
     Culture,
     Research,
+    Geography,
     Unsupported(&'static str),
     ExternalReward(&'static str),
 }
@@ -266,7 +267,10 @@ pub fn input_requirements(condition: &Condition) -> Vec<InputRequirement> {
         Condition::Alliance => vec![I::Contacts],
         Condition::WonderEraAtLeast(_) => vec![I::Event(Historical::WonderBuilt)],
         Condition::UniversityByMountain => vec![I::Buildings, I::Districts],
-        Condition::BreathtakingNeighborhood => vec![I::Districts],
+        Condition::BreathtakingNeighborhood => vec![I::Districts, I::Geography],
+        Condition::ForeignContinentAirfield => {
+            vec![I::Cities, I::Districts, I::Improvements, I::Geography]
+        }
         Condition::ThemedBuilding => vec![I::Culture],
         Condition::All(items) => items.iter().flat_map(input_requirements).collect(),
         Condition::ExternalOnly(reason) => vec![I::ExternalReward(reason)],
@@ -294,6 +298,16 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
         }
         C::Technology(key) => (!rules.technologies.contains_key(*key)).then_some(*key),
         C::Civic(key) => (!rules.civics.contains_key(*key)).then_some(*key),
+        C::ForeignContinentAirfield => {
+            return [
+                (!rules.districts.contains_key("aerodrome"), "aerodrome"),
+                (!rules.improvements.contains_key("airstrip"), "airstrip"),
+            ]
+            .into_iter()
+            .filter(|(missing, _)| *missing)
+            .map(|(_, key)| key.to_string())
+            .collect();
+        }
         C::All(items) => {
             return items
                 .iter()

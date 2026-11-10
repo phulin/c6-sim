@@ -1,0 +1,1278 @@
+//! Publicly documented geography with independent deterministic map geometry and LOS.
+mod catalog;
+use crate::{
+    hex::{Board, Hex},
+    ids::*,
+    model::*,
+    rules::{Domain, Ruleset},
+    yields::Yields,
+};
+pub use catalog::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ContinentId(pub u32);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct WonderId(pub u32);
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WonderInstance {
+    pub kind: NaturalWonder,
+    pub tiles: BTreeSet<PlotId>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Knowledge {
+    pub continents: BTreeSet<ContinentId>,
+    pub wonders: BTreeSet<WonderId>,
+    pub home_continent: Option<ContinentId>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Discovery {
+    Continent {
+        player: PlayerId,
+        continent: ContinentId,
+        foreign: bool,
+    },
+    NaturalWonder {
+        player: PlayerId,
+        wonder: WonderId,
+        first: bool,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Gift {
+    SpearOfFionn,
+    AlpineTraining,
+    EverestTraining,
+    WaterOfLife,
+    MysteriousCurrents,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct State {
+    #[serde(default)]
+    pub initialized: bool,
+    #[serde(default)]
+    pub pamukkale_amenities: BTreeMap<CityId, i32>,
+    #[serde(default)]
+    pub foreign_airfields_built: BTreeSet<PlayerId>,
+    pub continents: BTreeMap<PlotId, ContinentId>,
+    pub continent_names: BTreeMap<ContinentId, String>,
+    pub wonders: BTreeMap<WonderId, WonderInstance>,
+    pub knowledge: BTreeMap<PlayerId, Knowledge>,
+    pub first_discoverers: BTreeMap<WonderId, PlayerId>,
+    pub discoveries: Vec<Discovery>,
+    pub unit_gifts: BTreeMap<UnitId, BTreeSet<Gift>>,
+    /// Once-per-unit, once-per-fjord XP grants.
+    pub fjord_visits: BTreeMap<UnitId, BTreeSet<String>>,
+}
+pub fn natural_wonder_at(game: &Game, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
+    game.systems
+        .geography
+        .wonders
+        .iter()
+        .find(|(_, w)| w.tiles.contains(&plot))
+        .map(|(id, w)| (*id, w.kind))
+}
+fn water(t: Terrain) -> bool {
+    matches!(t, Terrain::Coast | Terrain::Ocean)
+}
+pub fn continent(game: &Game, plot: PlotId) -> Option<ContinentId> {
+    game.systems.geography.continents.get(&plot).copied()
+}
+/// Explicit footprint placement never destroys units, settlements, resources or improvements.
+pub fn place_wonder(
+    game: &mut Game,
+    kind: NaturalWonder,
+    tiles: BTreeSet<PlotId>,
+) -> Result<WonderId, String> {
+    let d = definition(kind);
+    if tiles.len() != d.shape.offsets().len() {
+        return Err("wrong natural wonder footprint size".into());
+    }
+    if game
+        .systems
+        .geography
+        .wonders
+        .values()
+        .any(|w| w.kind == kind)
+    {
+        return Err("natural wonder already exists".into());
+    }
+    if !footprint_valid(&game.board, &tiles, d.shape) {
+        return Err("invalid natural wonder footprint geometry".into());
+    }
+    for p in &tiles {
+        let t = game.board.get(*p).ok_or("natural wonder outside board")?;
+        if t.city.is_some()
+            || t.district.is_some()
+            || t.wonder.is_some()
+            || t.improvement.is_some()
+            || t.resource.is_some()
+            || t.owner.is_some()
+            || game.units.iter().any(|(_, u)| u.plot == *p)
+            || natural_wonder_at(game, *p).is_some()
+        {
+            return Err("natural wonder footprint occupied".into());
+        }
+        let valid = match d.habitat {
+            Habitat::Land => !water(t.terrain),
+            Habitat::Desert => t.terrain == Terrain::Desert,
+            Habitat::Tundra => matches!(t.terrain, Terrain::Tundra | Terrain::Snow),
+            Habitat::Coast => t.terrain == Terrain::Coast,
+            Habitat::Ocean => t.terrain == Terrain::Ocean,
+            Habitat::CoastalLand => {
+                !water(t.terrain)
+                    && game
+                        .board
+                        .neighbors(*p)
+                        .iter()
+                        .any(|n| water(game.board.get(*n).unwrap().terrain))
+            }
+            Habitat::InlandLake => {
+                !water(t.terrain)
+                    && !game
+                        .board
+                        .neighbors(*p)
+                        .iter()
+                        .any(|n| water(game.board.get(*n).unwrap().terrain))
+            }
+        };
+        if !valid {
+            return Err("natural wonder habitat mismatch".into());
+        }
+    }
+    let id = WonderId(
+        game.systems
+            .geography
+            .wonders
+            .keys()
+            .next_back()
+            .map_or(0, |x| x.0 + 1),
+    );
+    for p in &tiles {
+        let t = game.board.get_mut(*p).unwrap();
+        t.feature = None;
+        // A wonder is a feature identity; retain its underlying terrain for beliefs and civ traits.
+        if d.habitat == Habitat::InlandLake {
+            t.terrain = Terrain::Coast;
+        }
+    }
+    if d.habitat == Habitat::InlandLake {
+        for p in &tiles {
+            game.systems.geography.continents.remove(p);
+        }
+    }
+    game.systems
+        .geography
+        .wonders
+        .insert(id, WonderInstance { kind, tiles });
+    Ok(id)
+}
+fn rotated((q, r): (i32, i32), turn: u32) -> (i32, i32) {
+    let (mut q, mut r) = (q, r);
+    for _ in 0..turn {
+        (q, r) = (-r, q + r);
+    }
+    (q, r)
+}
+fn footprint(
+    board: &Board,
+    anchor: PlotId,
+    shape: Shape,
+    rotation: u32,
+) -> Option<BTreeSet<PlotId>> {
+    let h = board.hex(anchor)?;
+    let tiles: Option<BTreeSet<_>> = shape
+        .offsets()
+        .iter()
+        .map(|&v| {
+            let (q, r) = rotated(v, rotation);
+            board.id_at(Hex {
+                q: h.q + q,
+                r: h.r + r,
+            })
+        })
+        .collect();
+    tiles.filter(|v| v.len() == shape.offsets().len())
+}
+fn footprint_valid(board: &Board, tiles: &BTreeSet<PlotId>, shape: Shape) -> bool {
+    tiles
+        .iter()
+        .any(|p| (0..6).any(|r| footprint(board, *p, shape, r).as_ref() == Some(tiles)))
+}
+/// Independent map script: land components, split large landmasses by two seeded Voronoi regions.
+pub fn initialize(_rules: &Ruleset, game: &mut Game) {
+    if game.systems.geography.initialized {
+        return;
+    }
+    game.systems.geography.initialized = true;
+    let mut remaining: BTreeSet<_> = game
+        .board
+        .ids()
+        .filter(|p| !water(game.board.get(*p).unwrap().terrain))
+        .collect();
+    let mut next = 0;
+    while let Some(start) = remaining.first().copied() {
+        let mut component = Vec::new();
+        let mut queue = VecDeque::from([start]);
+        remaining.remove(&start);
+        while let Some(p) = queue.pop_front() {
+            component.push(p);
+            for n in game.board.neighbors(p) {
+                if remaining.remove(&n) {
+                    queue.push_back(n)
+                }
+            }
+        }
+        component.sort();
+        let seeds = if component.len() >= 80 {
+            let i = game.rng.map.below(component.len() as u32).unwrap() as usize;
+            let a = component[i];
+            let b = *component
+                .iter()
+                .max_by_key(|p| game.board.distance(a, **p))
+                .unwrap();
+            vec![a, b]
+        } else {
+            vec![start]
+        };
+        for p in component {
+            let region = seeds
+                .iter()
+                .enumerate()
+                .min_by_key(|(i, s)| (game.board.distance(p, **s), *i))
+                .unwrap()
+                .0 as u32;
+            game.systems
+                .geography
+                .continents
+                .insert(p, ContinentId(next + region));
+        }
+        for i in 0..seeds.len() {
+            let id = ContinentId(next + i as u32);
+            game.systems
+                .geography
+                .continent_names
+                .insert(id, format!("Continent {}", id.0 + 1));
+        }
+        next += seeds.len() as u32;
+    }
+    let count = (game.board.plots.len() / 180).clamp(1, 7);
+    let defs = natural_wonder_defs();
+    let mut available: Vec<_> = (0..defs.len()).collect();
+    let mut placed = 0;
+    while placed < count && !available.is_empty() {
+        let i = game.rng.map.below(available.len() as u32).unwrap() as usize;
+        let d = &defs[available.remove(i)];
+        let offset = game.rng.map.below(game.board.plots.len() as u32).unwrap();
+        for step in 0..game.board.plots.len() as u32 {
+            let anchor = PlotId((offset + step) % game.board.plots.len() as u32);
+            if let Some(v) = footprint(&game.board, anchor, d.shape, 0) {
+                if v.iter().any(|p| {
+                    game.systems.geography.wonders.values().any(|w| {
+                        w.tiles
+                            .iter()
+                            .any(|n| game.board.distance(*p, *n).is_some_and(|d| d < 4))
+                    })
+                }) {
+                    continue;
+                }
+                if place_wonder(game, d.kind, v).is_ok() {
+                    placed += 1;
+                    break;
+                }
+            }
+        }
+    }
+}
+pub fn passable(game: &Game, plot: PlotId) -> bool {
+    natural_wonder_at(game, plot).is_none_or(|(_, k)| definition(k).passable)
+}
+pub fn freshwater(game: &Game, plot: PlotId) -> bool {
+    game.board
+        .neighbors(plot)
+        .into_iter()
+        .chain([plot])
+        .any(|p| natural_wonder_at(game, p).is_some_and(|(_, k)| definition(k).freshwater))
+}
+fn adjacent_instances(game: &Game, plot: PlotId) -> Vec<(WonderId, &WonderInstance, usize)> {
+    let ns = game.board.neighbors(plot);
+    game.systems
+        .geography
+        .wonders
+        .iter()
+        .filter_map(|(id, w)| {
+            let n = ns.iter().filter(|p| w.tiles.contains(p)).count();
+            (n > 0).then_some((*id, w, n))
+        })
+        .collect()
+}
+pub fn tile_yields(_rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
+    let mut y = natural_wonder_at(game, plot).map_or(Yields::ZERO, |(_, k)| definition(k).yields);
+    if natural_wonder_at(game, plot).is_some_and(|(_, k)| k == NaturalWonder::EyeOfTheSahara)
+        && game.world.era as u8 >= Era::Atomic as u8
+    {
+        y.production += 100;
+        y.science += 300;
+    }
+    for (_, w, n) in adjacent_instances(game, plot) {
+        if w.tiles.contains(&plot) {
+            continue;
+        }
+        y += definition(w.kind)
+            .adjacent_yields
+            .scale_percent(n as i32 * 100);
+        if w.kind == NaturalWonder::TorresDelPaine {
+            let t = game.board.get(plot).unwrap();
+            let (base_food, base_prod) = match t.terrain {
+                Terrain::Grassland => (2, 0),
+                Terrain::Plains => (1, 1),
+                Terrain::Tundra => (1, 0),
+                Terrain::Coast | Terrain::Ocean => (1, 0),
+                _ => (0, 0),
+            };
+            y.food += base_food * 100;
+            if t.terrain == Terrain::Coast {
+                y.gold += 100;
+            }
+            y.production += (base_prod + i32::from(t.hills)) * 100;
+        }
+    }
+    y
+}
+pub fn district_adjacency(game: &Game, plot: PlotId, kind: &str) -> i32 {
+    let mut total = 0;
+    for (_, w, n) in adjacent_instances(game, plot) {
+        total += match kind {
+            "holy_site" => {
+                if w.kind == NaturalWonder::Pamukkale {
+                    n as i32 * 300
+                } else {
+                    n as i32 * 200
+                }
+            }
+            "campus" if w.kind == NaturalWonder::GreatBarrierReef => n as i32 * 200,
+            "campus" | "theater_square" | "commercial_hub"
+                if w.kind == NaturalWonder::Pamukkale =>
+            {
+                n as i32 * 200
+            }
+            _ => 0,
+        };
+    }
+    total
+}
+pub fn production_bonus(game: &Game, plot: PlotId) -> i32 {
+    if adjacent_instances(game, plot)
+        .iter()
+        .any(|(_, w, _)| w.kind == NaturalWonder::IkKil)
+    {
+        50
+    } else {
+        0
+    }
+}
+pub fn trade_gold_bonus(game: &Game, origin: CityId) -> i32 {
+    game.cities.get(origin).map_or(0, |c| {
+        if c.territory
+            .iter()
+            .any(|p| natural_wonder_at(game, *p).is_some_and(|(_, k)| k == NaturalWonder::Paititi))
+        {
+            400
+        } else {
+            0
+        }
+    })
+}
+fn current_city_amenities(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let own = game.systems.geography.wonders.values().any(|w| {
+        w.kind == NaturalWonder::Pamukkale && w.tiles.iter().any(|p| c.territory.contains(p))
+    });
+    if !own {
+        return 0;
+    }
+    1 + i32::from(
+        c.districts
+            .iter()
+            .filter_map(|d| game.districts.get(*d))
+            .any(|d| {
+                d.kind == "entertainment_complex"
+                    && adjacent_instances(game, d.plot)
+                        .iter()
+                        .any(|(_, w, _)| w.kind == NaturalWonder::Pamukkale)
+            }),
+    )
+}
+pub fn city_amenities(game: &Game, city: CityId) -> i32 {
+    current_city_amenities(game, city).max(
+        game.systems
+            .geography
+            .pamukkale_amenities
+            .get(&city)
+            .copied()
+            .unwrap_or(0),
+    )
+}
+pub fn refresh_city_effects(game: &mut Game) {
+    let rewards: Vec<_> = game
+        .cities
+        .ids()
+        .map(|c| (c, current_city_amenities(game, c)))
+        .collect();
+    for (c, n) in rewards {
+        if n > 0 {
+            let stored = game
+                .systems
+                .geography
+                .pamukkale_amenities
+                .entry(c)
+                .or_default();
+            *stored = (*stored).max(n);
+        }
+    }
+    game.systems
+        .geography
+        .pamukkale_amenities
+        .retain(|id, _| game.cities.get(*id).is_some());
+}
+/// Source hills and endpoint elevation matter; ray tie handling accepts either straight hex ray.
+/// This independent geometric model is deterministic and is not a reconstruction of native LOS.
+pub fn line_of_sight(game: &Game, from: PlotId, to: PlotId) -> bool {
+    line_of_sight_with_woods(game, from, to, false)
+}
+pub fn line_of_sight_with_woods(game: &Game, from: PlotId, to: PlotId, ignore_woods: bool) -> bool {
+    let Some(a) = game.board.hex(from) else {
+        return false;
+    };
+    let Some(mut b) = game.board.hex(to) else {
+        return false;
+    };
+    if game.board.wrap_x {
+        b = [
+            b,
+            Hex {
+                q: b.q + game.board.width as i32,
+                r: b.r,
+            },
+            Hex {
+                q: b.q - game.board.width as i32,
+                r: b.r,
+            },
+        ]
+        .into_iter()
+        .min_by_key(|h| a.distance(*h))
+        .unwrap();
+    }
+    let steps = a.distance(b);
+    if steps < 2 {
+        return true;
+    }
+    let source = game.board.get(from).unwrap();
+    let target = game.board.get(to).unwrap();
+    let eye = if source.hills
+        || source.terrain == Terrain::Mountain
+        || natural_wonder_at(game, from).is_some_and(|(_, k)| definition(k).mountain)
+    {
+        4
+    } else {
+        1
+    };
+    let endpoint = if target.terrain == Terrain::Mountain
+        || natural_wonder_at(game, to).is_some_and(|(_, k)| definition(k).mountain)
+    {
+        4
+    } else if target.hills {
+        2
+    } else {
+        1
+    };
+    [-0.000001, 0.000001].iter().any(|&epsilon| {
+        (1..steps).all(|i| {
+            let t = f64::from(i) / f64::from(steps);
+            let q = f64::from(a.q) + (f64::from(b.q - a.q)) * t + epsilon;
+            let r = f64::from(a.r) + (f64::from(b.r - a.r)) * t + epsilon;
+            let s = -q - r;
+            let (mut rq, mut rr, rs) = (q.round(), r.round(), s.round());
+            let (dq, dr, ds) = ((rq - q).abs(), (rr - r).abs(), (rs - s).abs());
+            if dq > dr && dq > ds {
+                rq = -rr - rs
+            } else if dr > ds {
+                rr = -rq - rs
+            }
+            let Some(p) = game.board.id_at(Hex {
+                q: rq as i32,
+                r: rr as i32,
+            }) else {
+                return false;
+            };
+            let tile = game.board.get(p).unwrap();
+            let obstruction = if tile.terrain == Terrain::Mountain
+                || natural_wonder_at(game, p).is_some_and(|(_, k)| definition(k).mountain)
+            {
+                4
+            } else {
+                i32::from(tile.hills) * 2
+                    + i32::from(
+                        !ignore_woods
+                            && matches!(tile.feature, Some(Feature::Woods | Feature::Rainforest)),
+                    ) * 2
+            };
+            f64::from(obstruction) < f64::from(eye) * (1.0 - t) + f64::from(endpoint) * t
+        })
+    })
+}
+/// Pure appeal calculation. The legacy Plot.appeal is an explicit external/local modifier.
+pub fn appeal(_rules: &Ruleset, game: &Game, plot: PlotId) -> i16 {
+    appeal_value(game, plot)
+}
+pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
+    let Some(p) = game.board.get(plot) else {
+        return 0;
+    };
+    let fixed = if natural_wonder_at(game, plot).is_some() {
+        Some(5)
+    } else if p.terrain == Terrain::Mountain {
+        Some(4)
+    } else {
+        None
+    };
+    let mut score = i32::from(p.appeal) + fixed.unwrap_or(0);
+    if fixed.is_none() {
+        score += i32::from(p.river);
+        if game
+            .board
+            .neighbors(plot)
+            .iter()
+            .any(|n| water(game.board.get(*n).unwrap().terrain))
+        {
+            score += 1
+        }
+        for n in game.board.neighbors(plot) {
+            let t = game.board.get(n).unwrap();
+            if let Some((_, k)) = natural_wonder_at(game, n) {
+                score += i32::from(definition(k).adjacent_appeal);
+                continue;
+            }
+            if t.terrain == Terrain::Mountain {
+                score += 1
+            }
+            score += match t.feature {
+                Some(Feature::Woods | Feature::Oasis) => 1,
+                Some(Feature::Rainforest | Feature::Marsh | Feature::Floodplains) => -1,
+                _ => 0,
+            };
+            if let Some(i) = &t.improvement
+                && !i.pillaged
+            {
+                score += match i.kind.as_str() {
+                    "mine" | "quarry" | "oil_well" | "offshore_oil_rig" | "airstrip" => -1,
+                    "city_park" => 2,
+                    "sphinx" => 2,
+                    "golf_course" => 1,
+                    "pairidaeza" | "chateau" | "nazca_line" => 1,
+                    "rock_hewn_church" => 1,
+                    "ice_hockey_rink" => 2,
+                    _ => 0,
+                };
+            }
+            if t.wonder.is_some() {
+                score += 1
+            }
+            if let Some(d) = t.district.and_then(|id| game.districts.get(id)) {
+                score += match d.kind.as_str() {
+                    "holy_site"
+                    | "theater_square"
+                    | "entertainment_complex"
+                    | "water_park"
+                    | "preserve" => 1,
+                    "industrial_zone" | "encampment" | "aerodrome" | "spaceport" => -1,
+                    _ => 0,
+                };
+            }
+        }
+    }
+    if let Some(owner) = p.owner.and_then(|o| game.players.get(o)) {
+        if fixed.is_none() && owner.civilization == "brazil" {
+            score += 2 * game
+                .board
+                .neighbors(plot)
+                .iter()
+                .filter(|n| {
+                    game.board
+                        .get(**n)
+                        .is_some_and(|t| t.feature == Some(Feature::Rainforest))
+                })
+                .count() as i32;
+        }
+        if fixed.is_none()
+            && (owner.leader == "cleopatra_ptolemaic" || owner.leader == "ptolemaic_cleopatra")
+        {
+            score += 2 * game
+                .board
+                .neighbors(plot)
+                .iter()
+                .filter(|n| {
+                    game.board
+                        .get(**n)
+                        .is_some_and(|t| t.feature == Some(Feature::Floodplains))
+                })
+                .count() as i32;
+        }
+        if owner.civics.contains("conservation") && p.feature == Some(Feature::Woods) {
+            score += 1;
+        }
+        if matches!(
+            owner.leader.as_str(),
+            "teddy_roosevelt" | "rough_rider_teddy"
+        ) && game.systems.culture.parks.iter().any(|park| {
+            game.cities
+                .get(park.city)
+                .is_some_and(|c| c.territory.contains(&plot))
+        }) {
+            score += 1;
+        }
+        for (key, bonus) in [("eiffel_tower", 2), ("golden_gate_bridge", 4)] {
+            if game
+                .world
+                .wonders
+                .get(key)
+                .and_then(|c| game.cities.get(*c))
+                .is_some_and(|c| {
+                    Some(c.owner) == p.owner
+                        && (key != "golden_gate_bridge" || c.territory.contains(&plot))
+                })
+            {
+                score += bonus
+            }
+        }
+        let city = game
+            .cities
+            .iter()
+            .find(|(_, c)| c.territory.contains(&plot))
+            .map(|(_, c)| c);
+        if city.is_some_and(|c| {
+            owner.governors.iter().any(|g| {
+                g.city
+                    .is_some_and(|id| game.cities.get(id).is_some_and(|v| v.plot == c.plot))
+                    && g.kind == "reyna"
+                    && g.promotions.contains("forestry_management")
+                    && game.turn >= g.established_turn
+            })
+        }) && p.improvement.is_none()
+            && p.feature
+                .is_some_and(|f| matches!(f, Feature::Woods | Feature::Rainforest | Feature::Marsh))
+        {
+            score += 1;
+        }
+    }
+    score.clamp(i16::MIN as i32, i16::MAX as i32) as i16
+}
+fn has_gift(game: &Game, unit: UnitId, gift: Gift) -> bool {
+    game.systems
+        .geography
+        .unit_gifts
+        .get(&unit)
+        .is_some_and(|g| g.contains(&gift))
+}
+pub fn ignores_hills(game: &Game, unit: UnitId) -> bool {
+    has_gift(game, unit, Gift::AlpineTraining) || has_gift(game, unit, Gift::EverestTraining)
+}
+pub fn combat_bonus(game: &Game, unit: UnitId) -> i32 {
+    i32::from(has_gift(game, unit, Gift::SpearOfFionn)) * 5
+        + i32::from(
+            has_gift(game, unit, Gift::AlpineTraining)
+                && game
+                    .units
+                    .get(unit)
+                    .and_then(|u| game.board.get(u.plot))
+                    .is_some_and(|p| p.hills),
+        ) * 3
+}
+pub fn movement_bonus(game: &Game, unit: UnitId) -> i32 {
+    i32::from(has_gift(game, unit, Gift::MysteriousCurrents))
+}
+pub fn healing_bonus(game: &Game, unit: UnitId) -> i32 {
+    let Some(u) = game.units.get(unit) else {
+        return 0;
+    };
+    if adjacent_instances(game, u.plot)
+        .iter()
+        .any(|(_, w, _)| w.kind == NaturalWonder::DeadSea)
+    {
+        100
+    } else {
+        i32::from(has_gift(game, unit, Gift::WaterOfLife)) * 10
+    }
+}
+pub fn defense_bonus(game: &Game, plot: PlotId) -> i32 {
+    natural_wonder_at(game, plot).map_or(0, |(_, k)| match k {
+        NaturalWonder::HaLongBay => 10,
+        NaturalWonder::Gobustan | NaturalWonder::ChocolateHills => 3,
+        NaturalWonder::Pantanal | NaturalWonder::UbsunurHollow => -2,
+        _ => 0,
+    })
+}
+pub fn terrain_movement_cost(game: &Game, plot: PlotId) -> i32 {
+    natural_wonder_at(game, plot).map_or(0, |(_, k)| {
+        if matches!(
+            k,
+            NaturalWonder::Gobustan
+                | NaturalWonder::ChocolateHills
+                | NaturalWonder::Pantanal
+                | NaturalWonder::UbsunurHollow
+        ) {
+            1
+        } else {
+            0
+        }
+    })
+}
+/// Grants semantic permanent abilities. Lysefjord supplies XP sufficient for the next external promotion decision.
+pub fn unit_moved(rules: &Ruleset, game: &mut Game, unit: UnitId) {
+    grant_unit_abilities(rules, game, unit, true);
+}
+fn grant_unit_abilities(rules: &Ruleset, game: &mut Game, unit: UnitId, entered: bool) {
+    let Some(u) = game.units.get(unit).cloned() else {
+        return;
+    };
+    let Some(def) = rules.units.get(&u.kind) else {
+        return;
+    };
+    let land_combat = def.domain == Domain::Land && def.melee > 0;
+    let naval = def.domain == Domain::Sea && def.melee > 0;
+    let religious = def.class == crate::rules::UnitClass::Religious;
+    let adj: Vec<_> = adjacent_instances(game, u.plot)
+        .into_iter()
+        .map(|(id, w, _)| (id, w.kind))
+        .collect();
+    let mut gifts = Vec::new();
+    for (id, k) in adj {
+        match k {
+            NaturalWonder::GiantsCauseway if land_combat => gifts.push(Gift::SpearOfFionn),
+            NaturalWonder::Matterhorn if land_combat => gifts.push(Gift::AlpineTraining),
+            NaturalWonder::MountEverest if religious => gifts.push(Gift::EverestTraining),
+            NaturalWonder::Lysefjord if naval => {
+                if game
+                    .systems
+                    .geography
+                    .fjord_visits
+                    .entry(unit)
+                    .or_default()
+                    .insert(format!("{}:{}", id.0, u.kind))
+                {
+                    let u = game.units.get_mut(unit).unwrap();
+                    u.experience = u.experience.max(15 * (u.promotions.len() as u32 + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some((_, k)) = natural_wonder_at(game, u.plot) {
+        match k {
+            NaturalWonder::FountainOfYouth if land_combat => gifts.push(Gift::WaterOfLife),
+            NaturalWonder::BermudaTriangle if entered => {
+                if naval {
+                    gifts.push(Gift::MysteriousCurrents)
+                }
+                let mut candidates: Vec<_> = game
+                    .board
+                    .ids()
+                    .filter(|p| {
+                        game.board
+                            .get(*p)
+                            .is_some_and(|t| t.terrain == Terrain::Ocean)
+                            && natural_wonder_at(game, *p).is_none()
+                            && !game.units.iter().any(|(_, u)| u.plot == *p)
+                    })
+                    .collect();
+                // Destination distribution is this simulator's explicit approximation; gameplay RNG only.
+                candidates.sort_by_key(|p| {
+                    (
+                        std::cmp::Reverse(game.board.distance(u.plot, *p).unwrap_or(0)),
+                        *p,
+                    )
+                });
+                let far = candidates.len().div_ceil(4);
+                if far > 0 {
+                    let n = game.rng.gameplay.below(far as u32).unwrap();
+                    game.units.get_mut(unit).unwrap().plot = candidates[n as usize];
+                }
+            }
+            _ => {}
+        }
+    }
+    game.systems
+        .geography
+        .unit_gifts
+        .entry(unit)
+        .or_default()
+        .extend(gifts);
+}
+pub fn refresh_discoveries(rules: &Ruleset, game: &mut Game) {
+    refresh_city_effects(game);
+    let units: Vec<_> = game.units.ids().collect();
+    for unit in units {
+        grant_unit_abilities(rules, game, unit, false);
+    }
+    game.systems
+        .geography
+        .unit_gifts
+        .retain(|id, _| game.units.get(*id).is_some());
+    game.systems
+        .geography
+        .fjord_visits
+        .retain(|id, _| game.units.get(*id).is_some());
+    let players: Vec<_> = game.players.ids().collect();
+    for actor in players {
+        let p = game.players.get(actor).unwrap();
+        let visible = p.visible.clone();
+        let home = p
+            .capital
+            .and_then(|c| game.cities.get(c))
+            .map(|c| c.plot)
+            .or_else(|| {
+                game.units
+                    .iter()
+                    .find(|(_, u)| u.owner == actor)
+                    .map(|(_, u)| u.plot)
+            });
+        let home = home.and_then(|p| continent(game, p));
+        if game
+            .systems
+            .geography
+            .knowledge
+            .entry(actor)
+            .or_default()
+            .home_continent
+            .is_none()
+        {
+            game.systems
+                .geography
+                .knowledge
+                .entry(actor)
+                .or_default()
+                .home_continent = home;
+        }
+        let seen: BTreeSet<_> = visible.iter().filter_map(|p| continent(game, *p)).collect();
+        // Ocean starts may first see a continent without standing on land.
+        if game.systems.geography.knowledge[&actor]
+            .home_continent
+            .is_none()
+        {
+            game.systems
+                .geography
+                .knowledge
+                .entry(actor)
+                .or_default()
+                .home_continent = seen.first().copied();
+        }
+        let home = game.systems.geography.knowledge[&actor].home_continent;
+        for id in seen {
+            if game
+                .systems
+                .geography
+                .knowledge
+                .entry(actor)
+                .or_default()
+                .continents
+                .insert(id)
+            {
+                let foreign = home.is_some_and(|h| h != id);
+                if game
+                    .players
+                    .get(actor)
+                    .is_some_and(|p| p.kind == PlayerKind::Major)
+                {
+                    crate::environment::historic_moment(
+                        game,
+                        actor,
+                        crate::environment::HistoricMoment::Continent { id: id.0 },
+                    );
+                }
+                game.systems
+                    .geography
+                    .discoveries
+                    .push(Discovery::Continent {
+                        player: actor,
+                        continent: id,
+                        foreign,
+                    });
+                if foreign {
+                    crate::research_boosts::record(
+                        game,
+                        actor,
+                        crate::research_boosts::Event::Occurred(
+                            crate::research_boosts::Historical::ContinentDiscovered,
+                        ),
+                    );
+                }
+            }
+        }
+        let seen: Vec<_> = game
+            .systems
+            .geography
+            .wonders
+            .iter()
+            .filter(|(_, w)| w.tiles.iter().any(|p| visible.contains(p)))
+            .map(|(id, w)| (*id, w.tiles.clone()))
+            .collect();
+        for (id, tiles) in seen {
+            if !game
+                .systems
+                .geography
+                .knowledge
+                .entry(actor)
+                .or_default()
+                .wonders
+                .insert(id)
+            {
+                continue;
+            }
+            let major = game
+                .players
+                .get(actor)
+                .is_some_and(|p| p.kind == PlayerKind::Major);
+            let first = major && !game.systems.geography.first_discoverers.contains_key(&id);
+            if major {
+                game.systems
+                    .geography
+                    .first_discoverers
+                    .entry(id)
+                    .or_insert(actor);
+            }
+            game.systems
+                .geography
+                .discoveries
+                .push(Discovery::NaturalWonder {
+                    player: actor,
+                    wonder: id,
+                    first,
+                });
+            if major {
+                let kind = game.systems.geography.wonders[&id].kind;
+                crate::environment::historic_moment(
+                    game,
+                    actor,
+                    crate::environment::HistoricMoment::NaturalWonder {
+                        key: definition(kind).key.into(),
+                    },
+                );
+            }
+            crate::diplomacy::on_natural_wonder_discovered(rules, game, actor);
+            crate::research_boosts::record(
+                game,
+                actor,
+                crate::research_boosts::Event::Occurred(
+                    crate::research_boosts::Historical::NaturalWonderDiscovered,
+                ),
+            );
+            let explorer = game
+                .units
+                .iter()
+                .filter(|(_, u)| {
+                    u.owner == actor
+                        && rules
+                            .units
+                            .get(&u.kind)
+                            .is_some_and(|d| d.class == crate::rules::UnitClass::Recon)
+                })
+                .find(|(_, u)| {
+                    tiles.iter().any(|p| {
+                        game.board
+                            .distance(u.plot, *p)
+                            .is_some_and(|d| d <= rules.units[&u.kind].sight)
+                            && line_of_sight(game, u.plot, *p)
+                    })
+                })
+                .map(|(id, _)| id);
+            if let Some(unit) = explorer {
+                let xp = if game
+                    .players
+                    .get(actor)
+                    .is_some_and(|p| p.policies.contains("survey"))
+                {
+                    20
+                } else {
+                    10
+                };
+                game.units.get_mut(unit).unwrap().experience += xp;
+            }
+        }
+    }
+}
+pub fn turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    refresh_city_effects(game);
+    let zhangye = game.systems.geography.wonders.values().any(|w| {
+        w.kind == NaturalWonder::ZhangyeDanxia
+            && w.tiles
+                .iter()
+                .any(|p| game.board.get(*p).is_some_and(|t| t.owner == Some(actor)))
+    });
+    if zhangye {
+        let p = game.players.get_mut(actor).unwrap();
+        for key in ["general", "merchant"] {
+            *p.great_people_points.entry(key.into()).or_default() += 200;
+        }
+    }
+    let units: Vec<_> = game
+        .units
+        .iter()
+        .filter(|(_, u)| u.owner == actor)
+        .map(|(id, _)| id)
+        .collect();
+    for u in units {
+        grant_unit_abilities(rules, game, u, false)
+    }
+    game.systems
+        .geography
+        .unit_gifts
+        .retain(|id, _| game.units.get(*id).is_some());
+    game.systems
+        .geography
+        .fjord_visits
+        .retain(|id, _| game.units.get(*id).is_some());
+}
+pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
+    let s = &game.systems.geography;
+    let mut plots = BTreeSet::new();
+    let mut kinds = BTreeSet::new();
+    for (p, c) in &s.continents {
+        if game.board.get(*p).is_none() || !s.continent_names.contains_key(c) {
+            return Err("invalid continent identity".into());
+        }
+    }
+    for w in s.wonders.values() {
+        let d = definition(w.kind);
+        if !kinds.insert(w.kind)
+            || w.tiles.len() != d.shape.offsets().len()
+            || !footprint_valid(&game.board, &w.tiles, d.shape)
+        {
+            return Err("invalid natural wonder instance".into());
+        }
+        for p in &w.tiles {
+            if game.board.get(*p).is_none() || !plots.insert(*p) {
+                return Err("overlapping/outside natural wonder".into());
+            }
+        }
+    }
+    for (p, k) in &s.knowledge {
+        if game.players.get(*p).is_none()
+            || k.continents
+                .iter()
+                .any(|c| !s.continent_names.contains_key(c))
+            || k.wonders.iter().any(|w| !s.wonders.contains_key(w))
+            || k.home_continent
+                .is_some_and(|c| !s.continent_names.contains_key(&c))
+        {
+            return Err("invalid geography knowledge".into());
+        }
+    }
+    if s.foreign_airfields_built
+        .iter()
+        .any(|p| game.players.get(*p).is_none())
+    {
+        return Err("orphan airfield construction history".into());
+    }
+    if s.first_discoverers
+        .iter()
+        .any(|(w, p)| !s.wonders.contains_key(w) || game.players.get(*p).is_none())
+        || s.unit_gifts.keys().any(|u| game.units.get(*u).is_none())
+        || s.fjord_visits.keys().any(|u| game.units.get(*u).is_none())
+        || s.pamukkale_amenities
+            .iter()
+            .any(|(c, n)| game.cities.get(*c).is_none() || !(1..=2).contains(n))
+    {
+        return Err("orphan geography effect reference".into());
+    }
+    Ok(())
+}
+/// Public qualitative volcano differences mapped to explicit simulator quantities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VolcanoProfile {
+    pub active: bool,
+    pub fertility_food: i32,
+    pub fertility_production: i32,
+    pub population_loss: u32,
+    pub eruption_weight: u32,
+    pub district_damage: bool,
+}
+pub fn volcano_profile(game: &Game, plot: PlotId) -> Option<VolcanoProfile> {
+    natural_wonder_at(game, plot).and_then(|(_, kind)| match kind {
+        NaturalWonder::MountVesuvius => Some(VolcanoProfile {
+            active: true,
+            fertility_food: 200,
+            fertility_production: 200,
+            population_loss: 3,
+            eruption_weight: 3,
+            district_damage: false,
+        }),
+        NaturalWonder::Eyjafjallajokull => Some(VolcanoProfile {
+            active: true,
+            fertility_food: 100,
+            fertility_production: 100,
+            population_loss: 1,
+            eruption_weight: 1,
+            district_damage: true,
+        }),
+        NaturalWonder::MountKilimanjaro => Some(VolcanoProfile {
+            active: true,
+            fertility_food: 100,
+            fertility_production: 0,
+            population_loss: 1,
+            eruption_weight: 1,
+            district_damage: false,
+        }),
+        _ => None,
+    })
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Observation {
+    pub knowledge: Knowledge,
+    pub foreign_airfield_built: bool,
+    pub continents: BTreeMap<PlotId, ContinentId>,
+    pub continent_names: BTreeMap<ContinentId, String>,
+    pub wonders: BTreeMap<WonderId, WonderInstance>,
+    pub discoveries: Vec<Discovery>,
+    pub unit_gifts: BTreeMap<UnitId, BTreeSet<Gift>>,
+}
+pub fn observe(game: &Game, actor: PlayerId) -> Observation {
+    let Some(player) = game.players.get(actor) else {
+        return Observation::default();
+    };
+    let s = &game.systems.geography;
+    let knowledge = s.knowledge.get(&actor).cloned().unwrap_or_default();
+    Observation {
+        foreign_airfield_built: s.foreign_airfields_built.contains(&actor),
+        continent_names: s
+            .continent_names
+            .iter()
+            .filter(|(id, _)| knowledge.continents.contains(id))
+            .map(|(id, n)| (*id, n.clone()))
+            .collect(),
+        continents: s
+            .continents
+            .iter()
+            .filter(|(p, _)| player.discovered.contains(p))
+            .map(|(p, c)| (*p, *c))
+            .collect(),
+        wonders: s
+            .wonders
+            .iter()
+            .filter(|(id, _)| knowledge.wonders.contains(id))
+            .map(|(id, w)| {
+                (
+                    *id,
+                    WonderInstance {
+                        kind: w.kind,
+                        tiles: w.tiles.intersection(&player.discovered).copied().collect(),
+                    },
+                )
+            })
+            .collect(),
+        discoveries: s
+            .discoveries
+            .iter()
+            .filter(|d| match d {
+                Discovery::Continent { player, .. } | Discovery::NaturalWonder { player, .. } => {
+                    *player == actor
+                }
+            })
+            .cloned()
+            .collect(),
+        unit_gifts: s
+            .unit_gifts
+            .iter()
+            .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
+            .map(|(id, v)| (*id, v.clone()))
+            .collect(),
+        knowledge,
+    }
+}
+pub fn combat_bonus_at(game: &Game, unit: UnitId, plot: PlotId) -> i32 {
+    i32::from(has_gift(game, unit, Gift::SpearOfFionn)) * 5
+        + i32::from(
+            has_gift(game, unit, Gift::AlpineTraining)
+                && game.board.get(plot).is_some_and(|p| p.hills),
+        ) * 3
+}
+/// Formation creation preserves the surviving formation's permanent wonder gifts.
+pub fn merge_unit_effects(game: &mut Game, survivor: UnitId, consumed: UnitId) {
+    if let Some(gifts) = game.systems.geography.unit_gifts.remove(&consumed) {
+        game.systems
+            .geography
+            .unit_gifts
+            .entry(survivor)
+            .or_default()
+            .extend(gifts);
+    }
+    // The surviving unit's own visit identity controls whether the formation may revisit Lysefjord.
+    game.systems.geography.fjord_visits.remove(&consumed);
+}
+/// Capital-continent identity follows the original capital even after its capture.
+pub fn original_capital_continent(game: &Game, actor: PlayerId) -> Option<ContinentId> {
+    let original = game
+        .cities
+        .iter()
+        .find(|(_, c)| c.founder == actor && c.capital)
+        .map(|(_, c)| c.plot);
+    original
+        .or_else(|| {
+            game.players
+                .get(actor)
+                .and_then(|p| p.capital)
+                .and_then(|c| game.cities.get(c))
+                .map(|c| c.plot)
+        })
+        .and_then(|p| continent(game, p))
+        .or_else(|| {
+            game.systems
+                .geography
+                .knowledge
+                .get(&actor)
+                .and_then(|k| k.home_continent)
+        })
+}
+fn family<'a>(rules: &'a Ruleset, key: &'a str) -> &'a str {
+    rules
+        .unique_content
+        .get(key)
+        .and_then(|d| d.replaces.as_deref())
+        .unwrap_or(key)
+}
+/// Only actual construction events create Rapid Deployment history; ownership and capture do not.
+pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
+    use crate::engine::GameEvent;
+    let (actor, plot) = match event {
+        GameEvent::ProductionCompleted {
+            actor,
+            city,
+            item: Production::District { kind, plot },
+            ..
+        } if family(rules, kind) == "aerodrome"
+            && game.cities.get(*city).is_some_and(|c| c.owner == *actor)
+            && game.districts.iter().any(|(_, d)| {
+                d.city == *city && d.plot == *plot && family(rules, &d.kind) == "aerodrome"
+            }) =>
+        {
+            (*actor, *plot)
+        }
+        GameEvent::ImprovementBuilt { actor, plot, kind }
+            if family(rules, kind) == "airstrip"
+                && game
+                    .board
+                    .get(*plot)
+                    .and_then(|p| p.improvement.as_ref())
+                    .is_some_and(|i| family(rules, &i.kind) == "airstrip") =>
+        {
+            (*actor, *plot)
+        }
+        _ => return,
+    };
+    if let Some(home) = original_capital_continent(game, actor)
+        && continent(game, plot).is_some_and(|id| id != home)
+    {
+        game.systems.geography.foreign_airfields_built.insert(actor);
+    }
+}

@@ -320,11 +320,16 @@ pub(super) fn matches(
                         .is_some_and(|p| p.terrain == Terrain::Mountain)
                 })
         }),
+        Condition::ForeignContinentAirfield => game
+            .systems
+            .geography
+            .foreign_airfields_built
+            .contains(&actor),
         Condition::BreathtakingNeighborhood => game.districts.iter().any(|(_, d)| {
             !d.pillaged
                 && base(rules, &d.kind) == "neighborhood"
                 && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
-                && game.board.get(d.plot).is_some_and(|p| p.appeal >= 4)
+                && crate::geography::appeal_value(game, d.plot) >= 4
         }),
         Condition::ThemedBuilding => game.cities.iter().any(|(id, c)| {
             c.owner == actor

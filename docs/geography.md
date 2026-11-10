@@ -1,0 +1,68 @@
+# Geography
+
+This module implements the 34 ordinary natural wonders available with Gathering Storm and the New Frontier Pass, continent identities, player discoveries, derived appeal, and elevation/vegetation line of sight. It is an independent simulation based on public descriptions. It does not reconstruct native map scripts, native LOS internals, or binary saves. Kakadu, Pinnacles and Vinland belong to scenarios and are excluded from this ordinary-game catalog.
+
+`Game.systems.geography` stores stable `ContinentId` and `WonderId` identities, per-plot continent membership, multi-hex wonder instances, first discoverers, per-player knowledge, semantic discovery events, permanent unit gifts and Lysefjord visits. `natural_wonder_defs()` returns immutable typed definitions. Natural wonders are distinct from constructed `Plot.wonder` objects. Passable wonder tiles can be worked but cannot be improved or settled. A footprint has a specific rotation of its declared shape; invalid, occupied, overlapping and wrong-habitat placements reject before mutation.
+
+The map script uses connected land components and splits large landmasses into two seeded Voronoi regions. This approximates map geography; continent identities and same/different-continent queries are authoritative gameplay state. A smaller island receives its own identity. Placement uses only the map RNG, performs a bounded deterministic search for legal footprints, and can place fewer wonders when the selected habitats have no legal positions. The general land/desert/tundra/coastal/ocean/lake habitat restrictions are implemented; the official map generator's detailed latitude, surrounding-terrain, cliff-edge and exclusion-distance rules are not reproduced. No arbitrary tile or unit is destroyed to force placement.
+
+## Natural wonders
+
+All tile yields use hundredths internally. Adjacent grants stack for each adjacent tile of the instance. Torres del Paine doubles the underlying terrain/hill contribution once, excluding feature/resource/improvement contributions. The atomic-era Eye of the Sahara upgrade is checked against the world era.
+
+| Wonder | Tiles | Worked yields or adjacent effect |
+|---|---:|---|
+| Bermuda Triangle | 3 | Adjacent +5 science; entry teleports to distant ocean, naval unit permanently +1 movement |
+| Chocolate Hills | 4 | +1 food, +2 production, +1 science |
+| Cliffs of Dover | 2 | +2 food, +3 gold, +3 culture; adjacent +4 appeal |
+| Crater Lake | 1 | +1 science, +5 faith; freshwater |
+| Dead Sea | 2 | +2 faith, +2 culture; adjacent healing fully restores HP; saltwater |
+| Delicate Arch | 1 | Adjacent +1 gold, +2 faith |
+| Eye of the Sahara | 3 | +2 production, +1 science; Atomic adds +1 production, +3 science |
+| Eyjafjallajökull | 2 | Adjacent +1 food, +1 culture; volcanic profile |
+| Fountain of Youth | 1 | +4 science, +4 faith; freshwater; entering land combat units permanently +10 healing |
+| Galápagos Islands | 2 | Adjacent +2 science |
+| Giant's Causeway | 2 | Adjacent +1 culture; land combat units permanently +5 strength |
+| Gobustan | 3 | +1 production, +3 culture |
+| Great Barrier Reef | 2 | +3 food, +2 science; major Campus adjacency |
+| Hạ Long Bay | 2 | +1 food, +1 production, +2 culture; +10 defense |
+| Ik-Kil | 1 | +50% production for districts/wonders built adjacent; freshwater |
+| Lake Retba | 2 | +1 production, +2 gold, +2 culture; saltwater |
+| Lysefjord | 3 | Adjacent +1 production; naval combat units become eligible for their next external promotion |
+| Mato Tipila | 1 | Adjacent +1 production, +1 faith |
+| Matterhorn | 1 | Adjacent +1 culture; land combat units permanently ignore hills and +3 strength in hills |
+| Mount Everest | 3 | Adjacent +1 faith; religious units permanently ignore hills |
+| Mount Kilimanjaro | 1 | Adjacent +2 food; volcanic profile |
+| Mount Roraima | 4 | Adjacent +1 science, +1 faith |
+| Mount Vesuvius | 1 | Adjacent +1 production; volcanic profile |
+| Païtiti | 3 | Adjacent +3 gold, +2 culture; +4 gold on international routes from a city owning a tile |
+| Pamukkale | 2 | Freshwater, permanent city entitlement upon ownership; owning city +1 amenity (+1 with adjacent Entertainment Complex); major Campus/Theater/Commercial adjacency, extra standard Holy Site adjacency (+3 total) |
+| Pantanal | 4 | +2 food, +2 culture |
+| Piopiotahi | 3 | Adjacent +1 gold, +1 culture |
+| Sahara el Beyda | 4 | +4 gold, +1 science, +1 culture |
+| Torres del Paine | 2 | Doubles adjacent terrain yields |
+| Tsingy de Bemaraha | 1 | Adjacent +1 science, +1 culture |
+| Ubsunur Hollow | 4 | +1 food, +1 production, +2 faith |
+| Uluru | 1 | Adjacent +2 culture, +2 faith and +4 appeal |
+| Yosemite | 2 | Adjacent +1 gold, +1 science |
+| Zhangye Danxia | 3 | Owning any tile grants +2 General and +2 Merchant points per turn |
+
+Natural-wonder adjacency supplies Holy Sites +2 faith per adjacent wonder tile, with Pamukkale adding its extra standard +1 for +3 total. Every wonder supplies adjacent appeal +2, except Dover/Uluru +4. Permanent unit abilities are typed metadata, not selected promotions. Lysefjord grants enough XP for the next promotion under this simulator's XP system, without choosing the promotion; upgrades permit another visit. Bermuda's destination is sampled from the furthest quarter of currently unoccupied ocean tiles, consuming the gameplay RNG once per entry. That destination distribution and naval upgrade/formation interactions are independent simulator choices. Each definition exposes its Civilopedia `source_url()` for the full catalog. Volcano profiles translate the public qualitative differences into explicit independent fertility/damage weights; the environment system performs eruptions.
+
+## Discoveries and knowledge
+
+Visibility refresh records each continent and whole wonder instance once per player. Seeing multiple wonder tiles does not repeat discovery rewards. The first discoverer gains 3 era score and later discoverers 1; a recon unit with sight of the newly discovered wonder gains 10 XP. The typed research history records NaturalWonderDiscovered and foreign ContinentDiscovered, enabling Astrology and Foreign Trade. Ocean starts record their first seen continent before recognizing a second. Actual Aerodrome/Airstrip construction events on another continent persist a Rapid Deployment construction record; captured infrastructure alone does not qualify. The player's home continent comes from their capital or first starting unit. Discovery does not consume RNG. A geography observation contains only discovered plot identities, known wonder tiles, own gifts and own events. Undiscovered footprint coordinates and other players' knowledge remain hidden. Kandy's discovery callback uses the diplomacy/culture relic mechanism and available relic slots.
+
+## Appeal and sight
+
+Mountains have fixed base appeal 4 and natural-wonder tiles 5; empire/city/engineer modifiers still apply. Appeal elsewhere is derived from adjacent woods/oasis/mountains, rainforest/marsh/floodplains, mines/quarries/oil/airstrips, parks and unique improvements, districts, constructed/natural wonders, rivers/coasts, Conservation, Reyna, Brazil rainforest reversal, Ptolemaic Cleopatra floodplains and Teddy's park city bonus. Eiffel Tower and Golden Gate Bridge use their empire/city scopes. `Plot.appeal` remains an explicit local modifier for fixtures; callers should not write the derived total into it. Removing/pillaging improvements changes the next query immediately.
+
+LOS evaluates two tie-breaking straight hex rays across horizontal wrapping, with hills raising the observer and woods/rainforest/mountains obstructing intervening rays. Adjacent obstacles themselves remain visible. Sentry can ignore vegetation. This deterministic elevation interpolation is a declared geometric approximation, not a claim about hidden native thresholds. Unit/city ranges and hidden-unit policies belong to visibility integration. Queries consume no RNG and return no hidden resources.
+
+## Public references
+
+The [Civilopedia feature index](https://www.civilopedia.net/en-US/gathering-storm/features/intro/) identifies all 34 ordinary wonders and links each description. Representative descriptions directly consulted include [Gobustan](https://www.civilopedia.net/en-US/gathering-storm/features/feature_gobustan/), [Dover](https://www.civilopedia.net/en-US/gathering-storm/features/feature_cliffs_dover/), [Eye](https://www.civilopedia.net/en-US/gathering-storm/features/feature_eye_of_the_sahara/), [Bermuda](https://www.civilopedia.net/en-US/gathering-storm/features/feature_bermuda_triangle/), [Pamukkale](https://www.civilopedia.net/en-US/gathering-storm/features/feature_pamukkale/), [Matterhorn](https://www.civilopedia.net/en-US/gathering-storm/features/feature_matterhorn/), [Everest](https://www.civilopedia.net/en-US/gathering-storm/features/feature_everest/), [Fountain](https://www.civilopedia.net/en-US/gathering-storm/features/feature_fountain_of_youth/), [Causeway](https://www.civilopedia.net/en-US/gathering-storm/features/feature_giants_causeway/), [Dead Sea](https://www.civilopedia.net/en-US/gathering-storm/features/feature_dead_sea/), [Sahara](https://www.civilopedia.net/en-US/gathering-storm/features/feature_whitedesert/), [Ubsunur](https://www.civilopedia.net/en-US/gathering-storm/features/feature_ubsunur_hollow/), [Delicate Arch](https://www.civilopedia.net/en-US/gathering-storm/features/feature_delicate_arch/), [Retba](https://www.civilopedia.net/en-US/gathering-storm/features/feature_lake_retba/), [Chocolate Hills](https://www.civilopedia.net/en-US/gathering-storm/features/feature_chocolatehills/), [Eyjafjallajökull](https://www.civilopedia.net/en-US/gathering-storm/features/feature_eyjafjallajokull/), [Galápagos](https://www.civilopedia.net/en-US/gathering-storm/features/feature_galapagos/) and [Barrier Reef](https://www.civilopedia.net/en-US/gathering-storm/features/feature_barrier_reef/). The [Gathering Storm manual](https://cdn.2kgames.com/manuals/civilization-vi/gathering_storm/2KGMKT_CIV6_Gathering_Storm_PC_Online_Manual_V7_US.pdf) describes the seven expansion wonders. [Lysefjord](https://civilization.fandom.com/wiki/Lysefjord_(Civ6)) documents the per-upgrade promotion behavior; [Païtiti](https://civilization.fandom.com/wiki/Pa%C3%AFtiti_(Civ6)) documents its trade bonus. [Discovery](https://www.civilopedia.net/en-US/gathering-storm/moments/moment_find_natural_wonder/) and [first discovery](https://www.civilopedia.net/en-US/gathering-storm/moments/moment_find_natural_wonder_first_in_world/) describe the era-score rewards.
+
+[Neighborhoods and Appeal](https://www.civilopedia.net/en-US/standard-rules/concepts/cities_11/) and the [Eiffel Tower](https://civilization.fandom.com/wiki/Eiffel_Tower_(Civ6)) explain fixed terrain appeal and global bonuses.
+
+Public references consulted 2026-11-10. Tests establish catalog closure, footprint/state consistency, implemented effects, deterministic streams, discovery deduplication, hidden-knowledge filtering and snapshot round trips; they do not establish native equivalence.

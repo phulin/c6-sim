@@ -40,8 +40,17 @@ This is not a separate accumulated research-credit model and does not claim nati
 overflow behavior. Babylon's full Eureka behavior belongs to the civilization/core
 completion hook.
 
-Explicit unavailable ordinary conditions are Astrology (natural-wonder identities),
-Foreign Trade and Rapid Deployment (continent identities), Chemistry (level-two
+Geography now enables Astrology from an actual natural-wonder discovery and Foreign
+Trade from discovery of a second continent. Both use persistent typed discovery
+history, including ocean-start first-continent handling. Rapid Deployment requires
+actual construction of **one Aerodrome or Airstrip on a foreign continent**, relative
+to the original capital's continent. `geography::on_event` records successful district
+or improvement construction; simply owning/capturing an existing foreign airfield
+does not qualify. The persistent construction record survives pillage, loss and
+snapshot restoration. Three Airports or three distinct continents are not this
+requirement. Geography state is an explicit input requirement for this condition.
+
+Explicit unavailable ordinary conditions include Chemistry (level-two
 alliance progression), Nationalism (the modeled diplomacy commands do not implement
 the required casus belli) and Distributed Sovereignty (Rock Bands). Their real
 requirements are not replaced with easier substitute actions. Animal Husbandry,
@@ -61,6 +70,7 @@ Public sources (read 2026-11-10):
 - [Public technology list](https://civilization.fandom.com/wiki/List_of_technologies_in_Civ6), [civic list](https://civilization.fandom.com/wiki/List_of_civics_in_Civ6), and [boost list](https://civilization.fandom.com/wiki/List_of_boosts_in_Civ6) distinguish expansion and historical requirements; no original-game files were consulted.
 - Concrete later-game references: [Electricity: two Privateers](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_electricity/), [Advanced Flight: two Biplanes](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_advanced_flight/), [Combined Arms: three Armies/Armadas](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_combined_arms/), [Siege Tactics: two Trebuchets](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_siege_tactics/), [Replaceable Parts: three Line Infantry](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_replaceable_parts/).
 - [Civil Engineering: seven different specialty districts](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_civil_engineering/), [Conservation: Breathtaking Neighborhood](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_conservation/), [Cultural Heritage: themed building](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_cultural_heritage/), [Professional Sports: two Entertainment Complexes](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_professional_sports/), [Environmentalism: two Solar Farms](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_environmentalism/), [Globalization: two Airports](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_globalization/).
+- Geography-trigger references: [Astrology: find a natural wonder](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_astrology/), [Foreign Trade: discover a second continent](https://civilization.fandom.com/wiki/Foreign_Trade_(Civ6)), and [Rapid Deployment: build an Aerodrome or Airstrip on a foreign continent](https://civilization.fandom.com/wiki/Rapid_Deployment_(Civ6)).
 - [Distributed Sovereignty: Rock Band](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_digital_democracy/), [Venture Politics: Uranium mine](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_corporate_libertarianism/), [Optimization Imperative: Robotics](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_synthetic_technocracy/), [Near Future Governance: ten inherent slots](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_near_future_governance/).
 
 Civilopedia/search copies can retain older expansion or patch text. The catalog
@@ -69,7 +79,7 @@ requirements, with one Oil Power Plant for Advanced Ballistics, rather than olde
 three-unit/two-generic-Power-Plant descriptions. It makes no version-specific
 original-engine acceptance claim.
 
-Focused validation: `cargo test --test research_boosts`. Tests cover every declared
+Focused validation: `cargo test --test research_boosts --test geography`. Tests cover every declared
 content reference, negative thresholds, history serialization, repeat suppression,
 RNG preservation, captured replacements, pillage, cross-domain inputs, wonder eras,
 and a public-engine resource-farm action which completes selected Irrigation and

@@ -47,6 +47,8 @@ pub enum Condition {
     WonderEraAtLeast(Era),
     UniversityByMountain,
     BreathtakingNeighborhood,
+    /// Historical construction of an Aerodrome or Airstrip on a foreign continent.
+    ForeignContinentAirfield,
     ThemedBuilding,
     All(Vec<Condition>),
     /// No automatic trigger exists. Explicit great-person/spy rewards use their own APIs.
@@ -67,7 +69,7 @@ pub fn condition(key: &str, civic: bool) -> Condition {
     if !civic {
         match key {
             "archery" => n(Kills("slinger"), 1),
-            "astrology" => Unavailable("natural-wonder identities and discovery are not modeled"),
+            "astrology" => n(Historical(H::NaturalWonderDiscovered), 1),
             "bronze_working" => n(Historical(H::BarbarianKills), 3),
             "irrigation" => n(Historical(H::ResourceFarmBuilt), 1),
             "masonry" => n(Historical(H::QuarryBuilt), 1),
@@ -152,7 +154,7 @@ pub fn condition(key: &str, civic: bool) -> Condition {
         match key {
             "craftsmanship" => n(ImprovementsTotal, 3),
             "early_empire" => n(CityPopulation, 6),
-            "foreign_trade" => Unavailable("continent identities and discovery are not modeled"),
+            "foreign_trade" => n(Historical(H::ContinentDiscovered), 1),
             "military_tradition" => n(Historical(H::CampCleared), 1),
             "mysticism" => Pantheon,
             "state_workforce" => n(DistrictsTotal, 1),
@@ -194,9 +196,7 @@ pub fn condition(key: &str, civic: bool) -> Condition {
             "cold_war" => Technology("nuclear_fission"),
             "cultural_heritage" => ThemedBuilding,
             "professional_sports" => n(Districts("entertainment_complex"), 2),
-            "rapid_deployment" => {
-                Unavailable("foreign-continent aerodrome or airstrip requires continent identities")
-            }
+            "rapid_deployment" => ForeignContinentAirfield,
             "space_race" => n(Districts("spaceport"), 1),
             "environmentalism" => n(Improvements("solar_farm"), 2),
             "globalization" => n(Buildings("airport"), 2),

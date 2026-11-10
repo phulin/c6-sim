@@ -1,0 +1,568 @@
+use c6_sim::{
+    geography::*,
+    hex::{Board, Hex},
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    store::Store,
+};
+use std::collections::BTreeSet;
+fn fixture() -> (Ruleset, Game, PlayerId) {
+    let r = Ruleset::stock();
+    let mut g = new_game(&r, GameConfig::default()).unwrap();
+    let p = g.active_player;
+    g.board = Board::new(12, 12, false, Plot::default());
+    g.units = Store::default();
+    g.cities = Store::default();
+    g.districts = Store::default();
+    g.systems.geography = State::default();
+    g.systems.research_boosts = Default::default();
+    g.systems.environment.historic_moments.clear();
+    g.systems.environment.world_firsts.clear();
+    for (_, v) in g.players.iter_mut() {
+        v.units.clear();
+        v.cities.clear();
+        v.capital = None;
+        v.visible.clear();
+        v.discovered.clear();
+        v.known_plots.clear();
+    }
+    (r, g, p)
+}
+fn at(g: &Game, q: i32, r: i32) -> PlotId {
+    g.board.id_at(Hex { q, r }).unwrap()
+}
+fn tiles(g: &Game, k: NaturalWonder) -> BTreeSet<PlotId> {
+    definition(k)
+        .shape
+        .offsets()
+        .iter()
+        .map(|(q, r)| at(g, 3 + q, 3 + r))
+        .collect()
+}
+fn put(g: &mut Game, k: NaturalWonder) -> WonderId {
+    let d = definition(k);
+    let ts = tiles(g, k);
+    for t in &mut g.board.plots {
+        t.terrain = match d.habitat {
+            Habitat::Desert => Terrain::Desert,
+            Habitat::Tundra => Terrain::Tundra,
+            Habitat::Coast => Terrain::Coast,
+            Habitat::Ocean => Terrain::Ocean,
+            _ => Terrain::Grassland,
+        };
+    }
+    if d.habitat == Habitat::CoastalLand {
+        for p in &ts {
+            let ns = g.board.neighbors(*p);
+            for n in ns {
+                if !ts.contains(&n) {
+                    g.board.get_mut(n).unwrap().terrain = Terrain::Coast;
+                }
+            }
+        }
+    }
+    place_wonder(g, k, ts).unwrap()
+}
+fn unit(g: &mut Game, p: PlayerId, kind: &str, coords: (i32, i32)) -> UnitId {
+    let plot = at(g, coords.0, coords.1);
+    let id = g.units.insert(Unit {
+        owner: p,
+        kind: kind.into(),
+        plot,
+        hp: 50,
+        movement: 2,
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    g.players.get_mut(p).unwrap().units.push(id);
+    id
+}
+#[test]
+fn every_ordinary_wonder_has_executable_yields_footprint_and_passability() {
+    let defs = natural_wonder_defs();
+    assert_eq!(defs.len(), 34);
+    assert_eq!(
+        defs.iter().map(|d| d.key).collect::<BTreeSet<_>>().len(),
+        34
+    );
+    for d in defs {
+        let (r, mut g, _) = fixture();
+        let id = put(&mut g, d.kind);
+        assert_eq!(
+            g.systems.geography.wonders[&id].tiles.len(),
+            d.shape.offsets().len()
+        );
+        for p in &g.systems.geography.wonders[&id].tiles {
+            assert_eq!(passable(&g, *p), d.passable);
+            assert_eq!(tile_yields(&r, &g, *p), d.yields);
+        }
+        validate_state(&r, &g).unwrap();
+    }
+}
+#[test]
+fn illegal_footprints_habitats_and_occupied_tiles_reject_without_mutation() {
+    let (_, mut g, p) = fixture();
+    let bad = [at(&g, 1, 1), at(&g, 5, 5)].into();
+    let before = serde_json::to_string(&g.systems.geography).unwrap();
+    assert!(place_wonder(&mut g, NaturalWonder::Yosemite, bad).is_err());
+    let ts = tiles(&g, NaturalWonder::DelicateArch);
+    assert!(place_wonder(&mut g, NaturalWonder::DelicateArch, ts).is_err());
+    let a = at(&g, 3, 3);
+    g.board.get_mut(a).unwrap().owner = Some(p);
+    assert!(place_wonder(&mut g, NaturalWonder::Matterhorn, [a].into()).is_err());
+    assert_eq!(before, serde_json::to_string(&g.systems.geography).unwrap());
+}
+#[test]
+fn map_generation_is_deterministic_and_only_map_stream_advances() {
+    let (r, mut g, _) = fixture();
+    let mut b = g.clone();
+    let rng = g.rng.clone();
+    initialize(&r, &mut g);
+    initialize(&r, &mut b);
+    assert_eq!(
+        serde_json::to_string(&g.systems.geography).unwrap(),
+        serde_json::to_string(&b.systems.geography).unwrap()
+    );
+    assert_eq!(g.rng.gameplay, rng.gameplay);
+    assert_eq!(g.rng.policy, rng.policy);
+    assert_ne!(g.rng.map, rng.map);
+    assert!(g.systems.geography.continent_names.len() >= 2);
+    assert!(!g.systems.geography.wonders.is_empty());
+    let rng = g.rng.clone();
+    initialize(&r, &mut g);
+    assert_eq!(g.rng, rng);
+}
+#[test]
+fn wonder_adjacency_stacks_per_tile_and_unique_conditional_yields_apply() {
+    let (r, mut g, _) = fixture();
+    let id = put(&mut g, NaturalWonder::MountRoraima);
+    let p = at(&g, 2, 4);
+    let n = g
+        .board
+        .neighbors(p)
+        .iter()
+        .filter(|p| g.systems.geography.wonders[&id].tiles.contains(p))
+        .count() as i32;
+    let y = tile_yields(&r, &g, p);
+    assert!(n > 1);
+    assert_eq!(y.science, n * 100);
+    assert_eq!(district_adjacency(&g, p, "holy_site"), n * 200);
+    let (r, mut g, _) = fixture();
+    put(&mut g, NaturalWonder::EyeOfTheSahara);
+    let p = at(&g, 3, 3);
+    assert_eq!(tile_yields(&r, &g, p).science, 100);
+    g.world.era = Era::Atomic;
+    let y = tile_yields(&r, &g, p);
+    assert_eq!((y.production, y.science), (300, 400));
+    let (r, mut g, _) = fixture();
+    put(&mut g, NaturalWonder::TorresDelPaine);
+    let p = at(&g, 2, 3);
+    g.board.get_mut(p).unwrap().hills = true;
+    g.board.get_mut(p).unwrap().feature = Some(Feature::Woods);
+    assert_eq!(
+        (
+            tile_yields(&r, &g, p).food,
+            tile_yields(&r, &g, p).production
+        ),
+        (200, 100)
+    );
+}
+#[test]
+fn discover_instances_once_not_tiles_and_record_foreign_continents() {
+    let (r, mut g, p) = fixture();
+    let id = put(&mut g, NaturalWonder::ChocolateHills);
+    let scout = unit(&mut g, p, "scout", (2, 3));
+    let home = at(&g, 2, 3);
+    let foreign = at(&g, 1, 3);
+    g.systems
+        .geography
+        .continent_names
+        .insert(ContinentId(0), "Home".into());
+    g.systems
+        .geography
+        .continent_names
+        .insert(ContinentId(1), "Foreign".into());
+    g.systems.geography.continents.insert(home, ContinentId(0));
+    g.systems
+        .geography
+        .continents
+        .insert(foreign, ContinentId(1));
+    let mut seen = g.systems.geography.wonders[&id].tiles.clone();
+    seen.extend([home, foreign]);
+    g.players.get_mut(p).unwrap().visible = seen.clone();
+    g.players.get_mut(p).unwrap().discovered = seen;
+    let rng = g.rng.clone();
+    let score = g.players.get(p).unwrap().era_score;
+    refresh_discoveries(&r, &mut g);
+    refresh_discoveries(&r, &mut g);
+    assert_eq!(g.players.get(p).unwrap().era_score, score + 3);
+    assert_eq!(g.units.get(scout).unwrap().experience, 10);
+    let h = &g.systems.research_boosts.players[&p].counters;
+    assert_eq!(
+        h[&c6_sim::research_boosts::Historical::NaturalWonderDiscovered],
+        1
+    );
+    assert_eq!(
+        h[&c6_sim::research_boosts::Historical::ContinentDiscovered],
+        1
+    );
+    assert_eq!(g.rng, rng);
+    assert_eq!(g.systems.geography.knowledge[&p].wonders.len(), 1);
+    let decoded: State =
+        serde_json::from_str(&serde_json::to_string(&g.systems.geography).unwrap()).unwrap();
+    assert_eq!(
+        decoded.wonders[&id].tiles,
+        g.systems.geography.wonders[&id].tiles
+    );
+}
+#[test]
+fn gifts_persist_and_bermuda_only_draws_on_entry() {
+    let (r, mut g, p) = fixture();
+    put(&mut g, NaturalWonder::Matterhorn);
+    let u = unit(&mut g, p, "warrior", (2, 3));
+    let rng = g.rng.clone();
+    unit_moved(&r, &mut g, u);
+    assert!(ignores_hills(&g, u));
+    let h = at(&g, 7, 4);
+    g.board.get_mut(h).unwrap().hills = true;
+    assert_eq!(combat_bonus_at(&g, u, h), 3);
+    g.units.get_mut(u).unwrap().plot = h;
+    assert!(ignores_hills(&g, u));
+    assert_eq!(g.rng, rng);
+    let (r, mut g, p) = fixture();
+    put(&mut g, NaturalWonder::FountainOfYouth);
+    let u = unit(&mut g, p, "warrior", (3, 3));
+    unit_moved(&r, &mut g, u);
+    assert_eq!(healing_bonus(&g, u), 10);
+    let (r, mut g, p) = fixture();
+    put(&mut g, NaturalWonder::BermudaTriangle);
+    let u = unit(&mut g, p, "galley", (3, 3));
+    let rng = g.rng.clone();
+    unit_moved(&r, &mut g, u);
+    assert_eq!(movement_bonus(&g, u), 1);
+    assert_ne!(g.units.get(u).unwrap().plot, at(&g, 3, 3));
+    assert_ne!(g.rng.gameplay, rng.gameplay);
+    assert_eq!(g.rng.map, rng.map);
+    let rng = g.rng.clone();
+    turn(&r, &mut g, p);
+    assert_eq!(g.rng, rng);
+}
+#[test]
+fn sight_blocks_forests_mountains_and_respects_high_ground_and_sentry() {
+    let (_, mut g, _) = fixture();
+    let a = at(&g, 1, 4);
+    let b = at(&g, 3, 4);
+    let mid = at(&g, 2, 4);
+    assert!(line_of_sight(&g, a, b));
+    g.board.get_mut(mid).unwrap().feature = Some(Feature::Woods);
+    assert!(!line_of_sight(&g, a, b));
+    assert!(line_of_sight_with_woods(&g, a, b, true));
+    g.board.get_mut(a).unwrap().hills = true;
+    assert!(line_of_sight(&g, a, b));
+    g.board.get_mut(mid).unwrap().terrain = Terrain::Mountain;
+    assert!(!line_of_sight(&g, a, b));
+    assert!(line_of_sight(&g, a, mid));
+    assert!(!line_of_sight(&g, PlotId(u32::MAX), b));
+}
+#[test]
+fn appeal_is_pure_and_changes_after_adjacent_development() {
+    let (r, mut g, _) = fixture();
+    let a = at(&g, 2, 3);
+    let n = at(&g, 3, 3);
+    let rng = g.rng.clone();
+    assert_eq!(appeal(&r, &g, a), 0);
+    g.board.get_mut(n).unwrap().feature = Some(Feature::Woods);
+    assert_eq!(appeal(&r, &g, a), 1);
+    g.board.get_mut(n).unwrap().feature = Some(Feature::Rainforest);
+    assert_eq!(appeal(&r, &g, a), -1);
+    g.board.get_mut(n).unwrap().feature = None;
+    g.board.get_mut(n).unwrap().improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    assert_eq!(appeal(&r, &g, a), -1);
+    assert_eq!(g.rng, rng);
+    let (r, mut g, _) = fixture();
+    put(&mut g, NaturalWonder::CliffsOfDover);
+    assert!(appeal(&r, &g, at(&g, 2, 3)) >= 4);
+    assert_eq!(appeal(&r, &g, at(&g, 3, 3)), 5);
+}
+#[test]
+fn observer_does_not_leak_hidden_continents_or_wonder_footprints() {
+    let (_, mut g, p) = fixture();
+    let id = put(&mut g, NaturalWonder::ChocolateHills);
+    let seen = at(&g, 3, 3);
+    g.players.get_mut(p).unwrap().discovered.insert(seen);
+    g.systems
+        .geography
+        .knowledge
+        .entry(p)
+        .or_default()
+        .wonders
+        .insert(id);
+    let o = observe(&g, p);
+    assert_eq!(o.wonders[&id].tiles, [seen].into());
+    assert!(o.continents.is_empty());
+}
+#[test]
+fn distinct_wonder_effects_city_scope_and_freshwater() {
+    let (r, mut g, p) = fixture();
+    put(&mut g, NaturalWonder::ZhangyeDanxia);
+    let a = at(&g, 3, 3);
+    g.board.get_mut(a).unwrap().owner = Some(p);
+    turn(&r, &mut g, p);
+    assert_eq!(
+        g.players.get(p).unwrap().great_people_points["general"],
+        200
+    );
+    assert_eq!(
+        g.players.get(p).unwrap().great_people_points["merchant"],
+        200
+    );
+    let (_, mut g, p) = fixture();
+    put(&mut g, NaturalWonder::Paititi);
+    let a = at(&g, 3, 3);
+    let city = g.cities.insert(City {
+        owner: p,
+        territory: [a].into(),
+        ..Default::default()
+    });
+    assert_eq!(trade_gold_bonus(&g, city), 400);
+    let (_, mut g, _) = fixture();
+    put(&mut g, NaturalWonder::IkKil);
+    let a = at(&g, 2, 3);
+    assert_eq!(production_bonus(&g, a), 50);
+    assert!(freshwater(&g, a));
+    let (_, mut g, _) = fixture();
+    put(&mut g, NaturalWonder::DeadSea);
+    assert!(!freshwater(&g, at(&g, 2, 3)));
+}
+#[test]
+fn pamukkale_extra_adjacency_and_permanent_amenities_survive_tile_transfer() {
+    let (_, mut g, p) = fixture();
+    let id = put(&mut g, NaturalWonder::Pamukkale);
+    let a = *g.systems.geography.wonders[&id].tiles.first().unwrap();
+    let c = g.cities.insert(City {
+        owner: p,
+        territory: [a].into(),
+        ..Default::default()
+    });
+    assert_eq!(district_adjacency(&g, at(&g, 2, 3), "holy_site"), 300);
+    assert_eq!(city_amenities(&g, c), 1);
+    refresh_city_effects(&mut g);
+    let site = at(&g, 2, 3);
+    let d = g.districts.insert(District {
+        city: c,
+        kind: "entertainment_complex".into(),
+        plot: site,
+        ..Default::default()
+    });
+    g.cities.get_mut(c).unwrap().districts.push(d);
+    refresh_city_effects(&mut g);
+    assert_eq!(city_amenities(&g, c), 2);
+    g.cities.get_mut(c).unwrap().territory.clear();
+    g.cities.get_mut(c).unwrap().districts.clear();
+    refresh_city_effects(&mut g);
+    assert_eq!(city_amenities(&g, c), 2);
+}
+#[test]
+fn mountain_and_wonder_base_appeal_ignore_neighbors_but_accept_empire_bonus() {
+    let (r, mut g, p) = fixture();
+    let id = put(&mut g, NaturalWonder::Uluru);
+    let tile = *g.systems.geography.wonders[&id].tiles.first().unwrap();
+    g.board.get_mut(tile).unwrap().owner = Some(p);
+    let c = g.cities.insert(City {
+        owner: p,
+        territory: [tile].into(),
+        ..Default::default()
+    });
+    g.world.wonders.insert("eiffel_tower".into(), c);
+    assert_eq!(appeal(&r, &g, tile), 7);
+    let a = at(&g, 7, 4);
+    g.board.get_mut(a).unwrap().terrain = Terrain::Mountain;
+    g.board.get_mut(a).unwrap().owner = Some(p);
+    for n in g.board.neighbors(a) {
+        g.board.get_mut(n).unwrap().feature = Some(Feature::Marsh);
+    }
+    assert_eq!(appeal(&r, &g, a), 6);
+}
+#[test]
+fn full_game_snapshot_preserves_geography_ids_knowledge_and_streams() {
+    use c6_sim::engine::Simulator;
+    use std::sync::Arc;
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let sim = Simulator::new(rules.clone(), game).unwrap();
+    let json = sim.snapshot_json().unwrap();
+    let resumed = Simulator::from_snapshot_json(rules, &json).unwrap();
+    assert_eq!(sim.game.rng, resumed.game.rng);
+    assert_eq!(
+        serde_json::to_string(&sim.game.systems.geography).unwrap(),
+        serde_json::to_string(&resumed.game.systems.geography).unwrap()
+    );
+    assert_eq!(json, resumed.snapshot_json().unwrap());
+}
+fn has_boost(r: &Ruleset, g: &Game, p: PlayerId, key: &str, civic: bool) -> bool {
+    c6_sim::research_boosts::eligible(r, g, p)
+        .iter()
+        .any(|b| b.key == key && b.civic == civic)
+}
+#[test]
+fn astrology_and_foreign_trade_require_real_discovery_and_ocean_start_learns_first_continent() {
+    let (r, mut g, p) = fixture();
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .technologies
+        .remove("astrology");
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .boosted_techs
+        .remove("astrology");
+    g.players.get_mut(p).unwrap().civics.remove("foreign_trade");
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .boosted_civics
+        .remove("foreign_trade");
+    assert!(!has_boost(&r, &g, p, "astrology", false));
+    let id = put(&mut g, NaturalWonder::ChocolateHills);
+    let seen = *g.systems.geography.wonders[&id].tiles.first().unwrap();
+    g.players.get_mut(p).unwrap().visible.insert(seen);
+    refresh_discoveries(&r, &mut g);
+    assert!(has_boost(&r, &g, p, "astrology", false));
+    g.players.get_mut(p).unwrap().visible.clear();
+    assert!(has_boost(&r, &g, p, "astrology", false));
+    let (r, mut g, p) = fixture();
+    for t in &mut g.board.plots {
+        t.terrain = Terrain::Ocean;
+    }
+    let home = at(&g, 2, 3);
+    let foreign = at(&g, 7, 3);
+    for (tile, id) in [(home, ContinentId(0)), (foreign, ContinentId(1))] {
+        g.board.get_mut(tile).unwrap().terrain = Terrain::Grassland;
+        g.systems.geography.continents.insert(tile, id);
+        g.systems
+            .geography
+            .continent_names
+            .insert(id, format!("{}", id.0));
+    }
+    let ocean = at(&g, 1, 3);
+    unit(&mut g, p, "scout", (1, 3));
+    assert!(
+        g.board
+            .get(ocean)
+            .is_some_and(|t| t.terrain == Terrain::Ocean)
+    );
+    let rng = g.rng.clone();
+    g.players.get_mut(p).unwrap().visible = [home].into();
+    refresh_discoveries(&r, &mut g);
+    assert!(!has_boost(&r, &g, p, "foreign_trade", true));
+    assert_eq!(
+        g.systems.geography.knowledge[&p].home_continent,
+        Some(ContinentId(0))
+    );
+    g.players.get_mut(p).unwrap().visible = [foreign].into();
+    refresh_discoveries(&r, &mut g);
+    assert!(has_boost(&r, &g, p, "foreign_trade", true));
+    assert_eq!(g.rng, rng);
+}
+#[test]
+fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_history() {
+    use c6_sim::engine::{GameEvent, ProductionSource};
+    let (r, mut g, p) = fixture();
+    let home = at(&g, 1, 3);
+    let away = at(&g, 7, 3);
+    g.systems
+        .geography
+        .continent_names
+        .insert(ContinentId(0), "Home".into());
+    g.systems
+        .geography
+        .continent_names
+        .insert(ContinentId(1), "Away".into());
+    g.systems.geography.continents.insert(home, ContinentId(0));
+    g.systems.geography.continents.insert(away, ContinentId(1));
+    let c = g.cities.insert(City {
+        owner: p,
+        founder: p,
+        plot: home,
+        capital: true,
+        ..Default::default()
+    });
+    g.players.get_mut(p).unwrap().capital = Some(c);
+    for plot in [home, away] {
+        g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+            kind: "airstrip".into(),
+            pillaged: false,
+        });
+    }
+    assert!(!has_boost(&r, &g, p, "rapid_deployment", true));
+    on_event(
+        &r,
+        &mut g,
+        &GameEvent::ImprovementBuilt {
+            actor: p,
+            plot: home,
+            kind: "airstrip".into(),
+        },
+    );
+    assert!(!has_boost(&r, &g, p, "rapid_deployment", true));
+    let rng = g.rng.clone();
+    on_event(
+        &r,
+        &mut g,
+        &GameEvent::ImprovementBuilt {
+            actor: p,
+            plot: away,
+            kind: "airstrip".into(),
+        },
+    );
+    assert!(has_boost(&r, &g, p, "rapid_deployment", true));
+    g.board.get_mut(away).unwrap().improvement = None;
+    assert!(has_boost(&r, &g, p, "rapid_deployment", true));
+    assert_eq!(g.rng, rng);
+    let snapshot = serde_json::to_string(&g.systems.geography).unwrap();
+    g.systems.geography = serde_json::from_str(&snapshot).unwrap();
+    assert!(has_boost(&r, &g, p, "rapid_deployment", true));
+    g.systems.geography.foreign_airfields_built.clear();
+    let d = g.districts.insert(District {
+        city: c,
+        plot: away,
+        kind: "aerodrome".into(),
+        ..Default::default()
+    });
+    g.cities.get_mut(c).unwrap().districts.push(d);
+    on_event(
+        &r,
+        &mut g,
+        &GameEvent::ProductionCompleted {
+            actor: p,
+            city: c,
+            item: Production::District {
+                kind: "aerodrome".into(),
+                plot: away,
+            },
+            source: ProductionSource::Production,
+        },
+    );
+    assert!(has_boost(&r, &g, p, "rapid_deployment", true));
+}
+#[test]
+fn geography_boost_conditions_declare_real_inputs_and_current_content_references() {
+    use c6_sim::research_boosts::{self as boosts, Condition};
+    let r = Ruleset::stock();
+    for (key, civic) in [
+        ("astrology", false),
+        ("foreign_trade", true),
+        ("rapid_deployment", true),
+    ] {
+        let c = boosts::catalog::condition(key, civic);
+        assert!(!matches!(c, Condition::Unavailable(_)));
+        assert!(!boosts::input_requirements(&c).is_empty());
+        assert!(boosts::missing_references(&r, &c).is_empty());
+    }
+}
