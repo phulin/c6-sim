@@ -1,0 +1,29 @@
+# Unit economy
+
+This is an independent approximate Gathering Storm model at Standard speed. It does not use original-engine code or claim parity. This document currently describes the proposed module; it is not yet exported or connected to commands/upkeep.
+
+## Canonical state and costs
+
+Each `UnitDef` has one optional `UnitResourceCost` describing its strategic resource, acquisition amount, and per-turn upkeep. Gold maintenance stays on `UnitDef`. `Player.resources` is the only stockpile. Quotes are pure and do not reserve resources or create stock entries. `pay_resource` checks the whole charge before subtracting it.
+
+A production investment must retain its resource payment in the canonical production bank. Choosing another item preserves that investment and its receipt. Resuming it does not spend again; completing it removes the investment, and the next copy needs a new payment. Purchasing a unit charges separately. Grants and captures bypass acquisition costs by their explicit source, but incur upkeep unless the source explicitly grants exemption. The existing civilization `resource_exempt` provider is respected for resource upkeep and upgrade charges.
+
+Public documentation places acquisition payment when training starts or a purchase occurs. That is distinct from simply requiring an available resource and distinct from resource maintenance. Same-resource upgrades require no new strategic payment. Corps/army upgrade gold and initial-resource costs multiply by formation size; ongoing strategic upkeep stays the same as one unit. [Resource overview](https://civilization.fandom.com/wiki/Resource_%28Civ6%29), [unit formation and upgrades](https://civilization.fandom.com/wiki/Unit_%28Civ6%29).
+
+The canonical installation uses 20 resource for normal material-cost units, 10 for resource-dependent uniques, and 1 upfront for fuel-upkeep units. Ordinary late-game fuel maintenance is one resource per turn, while the Giant Death Robot consumes three Uranium. These quantities are whole resources, while gold is hundredths. [Swordsman](https://www.civilopedia.net/en-US/gathering-storm/units/unit_swordsman/), [Fighter](https://www.civilopedia.net/en-US/gathering-storm/units/unit_fighter/), [Berserker](https://www.civilopedia.net/en-US/gathering-storm/units/unit_norwegian_berserker/), [Giant Death Robot](https://www.civilopedia.net/en-US/gathering-storm/units/unit_giant_death_robot/).
+
+## Discounts and upkeep
+
+Acquisition quotes use the established governor strategic-resource percentage, including Magnus's Black Marketeer. Upgrade quotes consume ordinary gold/resource upgrade policy effects and the established levied-unit upgrade discount. Maintenance applies formation maintenance, flat ordinary military surcharges, ordinary per-unit reductions, and the civilization maintenance reduction, clamped at zero. Gold/faith purchase pricing remains in the shared production query boundary. [Black Marketeer](https://civilization.fandom.com/wiki/Black_Marketeer_%28Civ6%29).
+
+The proposed upkeep order is resource collection, unit fuel payment, then power fuel allocation. Collection merges base extraction, ordinary policy effects, civilization/governor/age extraction bonuses, wonder grants, and spaceport grants. It replaces the old separate engine and ordinary-content resource loops. Fuel deposits (Coal, Oil, Uranium) extract three per turn; material deposits extract two. [Uranium](https://civilization.fandom.com/wiki/Uranium_%28Civ6%29), [Coal](https://civilization.fandom.com/wiki/Coal_%28Civ6%29). Capacity comes from the existing typed ordinary capacity provider. Covered deposits under a city/district/wonder are connected after revelation; normal deposits need a working appropriate improvement. The stock cap is 50 plus military-building capacity. [Resource overview](https://civilization.fandom.com/wiki/Resource_%28Civ6%29).
+
+`UpkeepFact` stores demand and amount actually paid for each player/resource. It is a paid-turn fact used for shortage effects, not another resource balance. Units sharing a resource share the shortage ratio; no stable-ID ordering can privilege the first unit. Normal healing requires available material stock or fully paid ongoing fuel. Resource-exempt units are unaffected. [Consumable resources](https://www.civilopedia.net/en-US/gathering-storm/concepts/consumeable_resources/) establishes that deficient needs reduce combat effectiveness.
+
+## Explicit approximations and pending integration
+
+The draft uses a proportional fuel shortage penalty up to ten strength; the public sources consulted establish the penalty but not this numeric interpolation. Normal material units without stock cannot heal but receive no fuel combat penalty. Upgrade gold uses the independently chosen approximation `10 + 1.5 * production difference`, rounded up to five gold before discounts. The historical public formula is described by its mod author in [RB Mod](https://sullla.com/Civ6/rbmod.html); it is not a current-engine validation.
+
+No game-speed scaling is implemented. Arbitrary modded units with different acquisition and upkeep resource types are not expressible in the initial one-resource schema. Exact discount stacking/rounding, cap-reduction handling, and within-turn collection/consumption ordering are deterministic simulator conventions. Rough Rider explicitly overrides its resource-dependent template and needs no strategic resource. [Rough Rider](https://civilization.fandom.com/wiki/Rough_Rider_%28Civ6%29). Other catalog exceptions still need public-description review; an inherited template alone is not evidence of a unique unit's resource rule.
+
+At this checkpoint the module is unexported, depends on proposed shared schema, and has not been built or tested. Command hooks, production-bank integration, shortage-aware combat/healing, source-aware grants, serialization validation, and regressions remain necessary before delivery.
