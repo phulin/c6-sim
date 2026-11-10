@@ -807,11 +807,6 @@ pub fn register(r: &mut Ruleset) {
     install_units(r);
     install_infrastructure(r);
     install_generated_content(r);
-    for key in ["marae", "chemamull", "open_air_museum"] {
-        // No currently implemented yield/slot effect: reject the build rather
-        // than consuming production/charges for an inert registered identity.
-        r.unique_content.get_mut(key).unwrap().constructible = false;
-    }
     crate::civilization::traits::install(r);
 }
 
@@ -2604,7 +2599,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             "",
             "craftsmanship",
             0,
-            0,
+            1,
             0,
             0,
             0,

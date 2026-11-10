@@ -100,9 +100,6 @@ fn unique_replacements_and_generated_content_are_semantic() {
         "feitoria",
         "comandante_general",
         "queens_bibliotheque",
-        "marae",
-        "chemamull",
-        "open_air_museum",
     ] {
         let u = &r.unique_content[key];
         assert!(!u.constructible);
@@ -116,6 +113,10 @@ fn unique_replacements_and_generated_content_are_semantic() {
             ..Player::default()
         };
         assert!(!civilization::content_available(&r, &player, u.kind, key));
+    }
+    assert_eq!(r.improvements["chemamull"].yields.production, 100);
+    for key in ["marae", "chemamull", "open_air_museum"] {
+        assert!(r.unique_content[key].constructible);
     }
     for (id, u) in &r.unique_content {
         let exists = match u.kind {
