@@ -1,0 +1,71 @@
+# c6-sim
+
+An independent, approximate Civilization VI-inspired strategy simulator in Rust, built as a headless arena for external policies. This is a separate project from the exact `c6` effort. It uses independently written rules and public gameplay descriptions; it has no original-engine dependency and makes no native parity claim.
+
+The first implementation aims for broad playable games: generated hex maps, cities and production, research and civics, units and combat, district development, diplomacy, trade, religion, city-states, and victory progression. Mechanics and balance are simplified. See [coverage and approximations](docs/coverage.md) and the [stock rules catalog](docs/rules.md) before relying on a particular mechanic. Catalog presence alone does not establish complete behavior.
+
+## Run
+
+Install stable Rust with edition 2024 support, then:
+
+```sh
+cargo run --release -- --seed 42 --turns 50 --players 4 --city-states 3
+cargo run --release -- --seed 42 --turns 10 --width 16 --height 12 --players 2 --city-states 1 --barbarians false --json
+cargo run --release -- --seed 42 --turns 50 --save game.json
+cargo run --release -- --load game.json --json
+cargo run -- --help
+```
+
+Self-play gives major civilizations a placeholder random policy with mandatory-choice priority and an action budget. City-states and barbarians use explicit development, defense, exploration and raiding heuristics. These policies exercise the simulator; they are not competitive agents or replicas of the game's AI. Library users can supply their own policy for every major-player decision, including ending a turn.
+
+`--games N` runs sequential seeds starting at `--seed`. `--json` emits a batch summary. `--benchmark` adds human-readable timing when JSON is disabled; JSON summaries always include timing. `--load` and `--save` each support one game. Loaded snapshots supply their own game configuration. Saving occurs after self-play finishes, so reloading that CLI output normally reports an already finished game.
+
+Snapshots are versioned JSON for this simulator and require a matching ruleset identity. They are **not Civilization VI saves**. Library callers can snapshot between commands. Gameplay, map generation and policy RNG state are separate; external policy objects also have private state, which callers must persist themselves to reproduce a mid-activation policy continuation.
+
+## Library
+
+Add `c6-sim` as a path dependency or use the checked-in example:
+
+```sh
+cargo run --release --example self_play
+```
+
+The example's core is:
+
+```rust
+use c6_sim::{
+    content::stock_ruleset,
+    engine::Simulator,
+    policy::run_self_play,
+    setup::{GameConfig, new_game},
+};
+use std::sync::Arc;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let rules = Arc::new(stock_ruleset());
+    let game = new_game(&rules, GameConfig {
+        seed: 42,
+        turn_limit: 50,
+        ..GameConfig::default()
+    })?;
+    let mut sim = Simulator::new(rules, game)?;
+    println!("{}", serde_json::to_string_pretty(&run_self_play(&mut sim)?)?);
+    Ok(())
+}
+```
+
+For your own decision loop, obtain `sim.decision()`, build the actor's observation with `visibility::observe(&sim.game, decision.player)`, select a command from `decision.legal_commands`, and call `sim.execute(decision.player, command)`. `Simulator::validate` checks a proposed command without applying it. The `Policy` trait accepts an observation and decision; `run_self_play` is the supplied orchestration example. A `Simulator` exposes authoritative state for trusted hosts, so policies should receive observations rather than unrestricted access to `Game`.
+
+## Build and develop
+
+```sh
+cargo build --release
+cargo test --all-targets
+cargo clippy --all-targets -- -D warnings
+```
+
+No proprietary binaries, private repositories, game installation or native oracle are required. CI runs tests and Clippy on Ubuntu. Format only files you own with `rustfmt --edition 2024 --config skip_children=true path/to/file.rs`; do not run workspace-wide formatting in a shared checkout.
+
+The [architecture](docs/design.md) explains authoritative state, stable IDs, pure queries, modifiers and deterministic turn flow. The [development guide](docs/development.md) maps those responsibilities to source files, describes content changes and gives a reproducible benchmark command. See [testing](docs/testing.md) for validation scope and [the API contract](docs/api-contract.md) for foundational types and units.
+
+Licensed under [MIT](LICENSE). Civilization VI is the inspiration, not a compatibility or accuracy guarantee.
