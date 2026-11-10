@@ -27,6 +27,8 @@ pub enum Resolution {
     DeforestationTreaty,
     PublicRelations,
     EspionagePact,
+    /// A yes/no proposal to start the specifically targeted competition.
+    ScoredCompetition,
 }
 /// Ordinary resolutions, excluding the separately scheduled victory and competition ballots.
 pub const ROSTER: &[Resolution] = &[
@@ -62,6 +64,7 @@ impl Resolution {
                 (Modern, Future)
             }
             ArmsControl => (Atomic, Future),
+            ScoredCompetition => (Industrial, Future),
             PublicWorks | DeforestationTreaty => (Atomic, Information),
             MigrationTreaty => (Industrial, Future),
             EspionagePact => (Industrial, Atomic),
@@ -177,4 +180,27 @@ mod tests {
         assert!(ScoredKind::NobelPeace.available_in(Era::Industrial, true));
         assert!(!ScoredKind::WorldGames.available_in(Era::Industrial, true));
     }
+}
+
+/// Full parameter domains use stable typed identities. Registry-defined targets
+/// remain keys and must be checked against the current immutable Ruleset.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Target {
+    Player(crate::ids::PlayerId),
+    UnitClass(String),
+    District(String),
+    Currency(String),
+    GreatPersonClass(String),
+    Resource(String),
+    Project(String),
+    Policy(String),
+    Religion(crate::ids::ReligionId),
+    Governor(crate::diplomacy::GovernorKind),
+    Work(WorkType),
+    Government(String),
+    CityState(CityStateType),
+    Feature(ClearableFeature),
+    Mission(crate::espionage::Mission),
+    Building(String),
+    Competition(ScoredKind),
 }
