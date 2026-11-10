@@ -623,9 +623,6 @@ pub fn citystate_route_yields(game: &Game, origin: CityId, destination: CityId) 
     if has_suzerain_ability(game, o.owner, SuzerainAbility::Chinguetti) {
         out.faith += (o.population as i32) * 100;
     }
-    if o.owner != d.owner && has_suzerain_ability(game, o.owner, SuzerainAbility::Hunza) {
-        out.gold += game.board.distance(o.plot, d.plot).unwrap_or(0) as i32 / 5 * 100;
-    }
     out
 }
 pub fn citystate_growth_percent(game: &Game, city: CityId) -> i32 {
@@ -1127,6 +1124,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
         cost: 20000,
         gold_cost: 0,
         faith_cost: 20000,
+        acquisition: crate::rules::UnitAcquisition::PurchaseOnly,
         maintenance: 200,
         movement: 2,
         sight: 2,
@@ -2153,4 +2151,9 @@ pub fn on_unit_acquired(rules: &Ruleset, game: &mut Game, actor: PlayerId, kind:
     for cs in quests {
         complete_quest(rules, game, cs, actor);
     }
+}
+
+/// Permanent unit-specific base strength; tactical modifiers are applied afterward.
+pub fn unit_melee_override(game: &Game, kind: &str, owner: PlayerId) -> Option<i32> {
+    (kind == "nihang").then(|| nihang_strength(game, owner))
 }

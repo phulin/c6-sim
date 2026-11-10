@@ -319,18 +319,5 @@ pub(super) fn advance_loyalty(_rules: &Ruleset, game: &mut Game) -> Vec<String> 
             u.hp = 100;
         }
     }
-    for (_, u) in game.units.iter_mut() {
-        if u.religion.is_some()
-            && u.attacks_remaining > 0
-            && game.board.get(u.plot).is_some_and(|p| {
-                p.owner == Some(u.owner)
-                    && p.improvement
-                        .as_ref()
-                        .is_some_and(|i| !i.pillaged && i.kind == "monastery")
-            })
-        {
-            u.hp = u.hp.saturating_add(15).min(100);
-        }
-    }
     events
 }
