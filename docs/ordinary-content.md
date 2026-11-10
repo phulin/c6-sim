@@ -48,6 +48,20 @@ Dramatic Ages golden cards and its four extra dark cards remain inspectable
 metadata. `policy_allowed` explicitly rejects them because this simulator has no
 Dramatic Ages mode. They are not ordinary playable cards or completion evidence.
 
+
+Known missing whole-card consumers are also explicit `unsupported_reason` fields
+in `PolicyRule`. `policy_allowed` rejects those commands while their domain
+implementations are pending. For example, an upgrade discount is not accepted
+merely because its typed amount is present. The responsible owner removes a
+specific reason only when its runtime consumer is connected and checked.
+
+`policy_loadout`, `policy_slots`, and `policy_loadout_allowed` share one eligibility
+and capacity formula. The redacted `PolicyLoadoutView` contains only the player's
+current cards, resulting slots, and public card definitions with own-player
+unavailability explanations. Its action-space consumer selects only cards without
+an unavailable reason. Dark-card ranges use the public world era; original-capital
+flags do not substitute for the player's current capital identity.
+
 The [Rationalism](https://civilization.fandom.com/wiki/Rationalism_%28Civ6%29)
 family receives separate 50% bonuses for population 15 and effective district
 adjacency four. These affect the relevant building yields. The Wiki policy list

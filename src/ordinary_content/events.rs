@@ -174,7 +174,6 @@ fn complete_wonder(
     key: &str,
     trace: &mut Vec<String>,
 ) {
-    let Some(w) = wonder_rule(key) else { return };
     if !game
         .systems
         .ordinary_content
@@ -183,15 +182,16 @@ fn complete_wonder(
     {
         return;
     }
+    let apadana = game.world.wonders.get("apadana") == Some(&city);
+    if apadana {
+        game.players.get_mut(actor).unwrap().unassigned_envoys += 2;
+    }
+    let Some(w) = wonder_rule(key) else { return };
     if w.effects
         .iter()
         .any(|e| matches!(e, WonderEffect::BuilderCharges(_)))
     {
         grant_existing_builder_charges(rules, game, actor);
-    }
-    let apadana = game.world.wonders.get("apadana") == Some(&city);
-    if apadana {
-        game.players.get_mut(actor).unwrap().unassigned_envoys += 2;
     }
     for grant in w.grants {
         match grant {

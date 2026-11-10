@@ -1126,7 +1126,12 @@ pub fn wonder_allowed(
             AdjacentDistrict(k) => district(k),
             AdjacentBuilding(k) => building(k),
             AdjacentBuildingEither(a, b) => building(a) || building(b),
-            AdjacentCapital => c.capital && adjacent.contains(&c.plot),
+            AdjacentCapital => {
+                game.players
+                    .get(c.owner)
+                    .is_some_and(|p| p.capital == Some(city))
+                    && adjacent.contains(&c.plot)
+            }
             AdjacentResource(k) => adjacent.iter().any(|n| {
                 game.board
                     .get(*n)

@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 mod buildings;
 mod effects;
+mod eligibility;
 pub use buildings::*;
+pub use eligibility::*;
 mod events;
 mod infrastructure;
 mod policies;
@@ -211,6 +213,7 @@ pub struct PolicyRule {
     pub dark_age: bool,
     pub golden_age: bool,
     pub dramatic_age_only: bool,
+    pub unsupported_reason: Option<&'static str>,
     pub obsolete_by: &'static [&'static str],
     pub effects: Vec<PolicyEffect>,
 }
@@ -393,69 +396,7 @@ pub fn install_rules(rules: &mut Ruleset) {
     wonders::install(rules);
     infrastructure::install(rules);
 }
-pub fn policy_allowed(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    key: &str,
-) -> Result<(), String> {
-    let p = game.players.get(actor).ok_or("unknown policy player")?;
-    let Some(card) = policy_rule(key) else {
-        return if rules.policies.contains_key(key) {
-            Ok(())
-        } else {
-            Err("unknown policy".into())
-        };
-    };
-    if p.era < card.min_era || p.era > card.max_era {
-        return Err("policy outside era range".into());
-    }
-    if card.dark_age
-        && !game
-            .systems
-            .environment
-            .eras
-            .get(&actor)
-            .is_some_and(|e| e.age == crate::environment::Age::Dark)
-    {
-        return Err("policy requires a Dark Age".into());
-    }
-    if card.dramatic_age_only {
-        return Err("policy requires the unsupported Dramatic Ages mode".into());
-    }
-    if card.golden_age {
-        return Err("Golden Age cards are dedication effects, not slottable policies".into());
-    }
-    if card.civic.is_some_and(|k| !p.civics.contains(k)) {
-        return Err("policy civic locked".into());
-    }
-    if card.government.is_some_and(|k| p.government != k) {
-        return Err("policy requires its government".into());
-    }
-    if card
-        .obsolete_by
-        .iter()
-        .filter_map(|k| policy_rule(k))
-        .any(|c| c.civic.is_some_and(|k| p.civics.contains(k)))
-    {
-        return Err("policy is obsolete".into());
-    }
-    if let Some(PolicyEffect::LegacyGovernment(government)) = card
-        .effects
-        .iter()
-        .find(|e| matches!(e, PolicyEffect::LegacyGovernment(_)))
-        && (p.government == *government
-            || !game
-                .systems
-                .ordinary_content
-                .legacy_cards
-                .get(&actor)
-                .is_some_and(|s| s.contains(key)))
-    {
-        return Err("legacy policy has not been earned by government building".into());
-    }
-    Ok(())
-}
+
 pub fn active_policy_effects(
     game: &Game,
     actor: PlayerId,

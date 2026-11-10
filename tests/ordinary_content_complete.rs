@@ -143,6 +143,7 @@ fn public_catalog_has_closed_unlocks_and_nonempty_semantic_rules() {
 fn dark_eligibility_is_pure_and_obsolete_cards_cannot_be_slotted() {
     let (r, mut g, _) = fixture();
     g.players.get_mut(PlayerId(0)).unwrap().era = Era::Classical;
+    g.world.era = Era::Classical;
     let rng = g.rng.clone();
     assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "monasticism").is_err());
     g.systems
@@ -153,6 +154,7 @@ fn dark_eligibility_is_pure_and_obsolete_cards_cannot_be_slotted() {
         .age = c6_sim::environment::Age::Dark;
     assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "monasticism").is_ok());
     g.players.get_mut(PlayerId(0)).unwrap().era = Era::Industrial;
+    g.world.era = Era::Industrial;
     assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "monasticism").is_err());
     assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "monumentality").is_err());
     let p = g.players.get_mut(PlayerId(0)).unwrap();
@@ -489,4 +491,154 @@ fn kotoku_is_constructible_and_its_conditional_monks_use_the_religion_factory() 
     assert!(g.units.iter().all(|(_, u)| u.kind != "warrior_monk"));
     assert!(ordinary::pending_unit_grants(&g, PlayerId(0)).is_empty());
     assert_eq!(ordinary::city_yield_percent(&r, &g, c).faith, 20);
+}
+#[test]
+fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reasons() {
+    let (r, mut g, c) = fixture();
+    let p = g.players.get_mut(PlayerId(0)).unwrap();
+    p.civics.extend(["code_of_laws".into(), "cold_war".into()]);
+    let rng = g.rng.clone();
+    let view = ordinary::policy_loadout(&r, &g, PlayerId(0)).unwrap();
+    assert!(
+        view.cards
+            .iter()
+            .find(|p| p.key == "cryptography")
+            .unwrap()
+            .unavailable_reason
+            .as_deref()
+            .unwrap()
+            .contains("unsupported policy")
+    );
+    assert!(
+        ordinary::policy_loadout_allowed(&r, &g, PlayerId(0), &["cryptography".into()]).is_err()
+    );
+    assert!(
+        ordinary::policy_loadout_allowed(
+            &r,
+            &g,
+            PlayerId(0),
+            &["discipline".into(), "urban_planning".into()]
+        )
+        .is_ok()
+    );
+    assert!(
+        ordinary::policy_loadout_allowed(
+            &r,
+            &g,
+            PlayerId(0),
+            &["urban_planning".into(), "discipline".into()]
+        )
+        .is_ok()
+    );
+    assert!(
+        ordinary::policy_loadout_allowed(
+            &r,
+            &g,
+            PlayerId(0),
+            &[
+                "discipline".into(),
+                "urban_planning".into(),
+                "god_king".into()
+            ]
+        )
+        .is_err()
+    );
+    assert!(
+        ordinary::policy_loadout_allowed(
+            &r,
+            &g,
+            PlayerId(0),
+            &["discipline".into(), "discipline".into()]
+        )
+        .is_err()
+    );
+    let p = g.players.get_mut(PlayerId(0)).unwrap();
+    p.civilization = "america".into();
+    p.leader = "teddy_roosevelt".into();
+    p.government = "democracy".into();
+    for key in ["alhambra", "big_ben", "potala_palace", "forbidden_city"] {
+        g.world.wonders.insert(key.into(), c);
+    }
+    let gov = &r.governments["democracy"];
+    assert_eq!(
+        ordinary::policy_slots(&r, &g, PlayerId(0)).unwrap(),
+        [
+            gov.military_slots + 1,
+            gov.economic_slots + 1,
+            0,
+            gov.wildcard_slots + gov.diplomatic_slots + 2
+        ]
+    );
+    assert_eq!(rng, g.rng);
+}
+#[test]
+fn projected_policy_status_does_not_reveal_hidden_opponent_state() {
+    let (r, g, _) = fixture();
+    let mut other = g.clone();
+    let opponent = other.players.get_mut(PlayerId(1)).unwrap();
+    opponent.gold = 123456;
+    opponent.faith = 98765;
+    opponent.policies.insert("cryptography".into());
+    opponent.civics.extend(r.civics.keys().cloned());
+    assert_eq!(
+        ordinary::policy_loadout(&r, &g, PlayerId(0)).unwrap(),
+        ordinary::policy_loadout(&r, &other, PlayerId(0)).unwrap()
+    );
+}
+#[test]
+fn dark_cards_use_world_era_and_capital_effects_use_current_capital_identity() {
+    let (r, mut g, c) = fixture();
+    g.world.era = Era::Classical;
+    g.players.get_mut(PlayerId(0)).unwrap().era = Era::Future;
+    g.systems
+        .environment
+        .eras
+        .entry(PlayerId(0))
+        .or_default()
+        .age = c6_sim::environment::Age::Dark;
+    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "monasticism").is_ok());
+    g.world.era = Era::Industrial;
+    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "monasticism").is_err());
+    let former = g.cities.insert(City {
+        owner: PlayerId(0),
+        founder: PlayerId(1),
+        capital: true,
+        plot: PlotId(3),
+        ..City::default()
+    });
+    g.players.get_mut(PlayerId(0)).unwrap().cities.push(former);
+    policies(&mut g, &["god_king"]);
+    assert_eq!(ordinary::city_yields(&r, &g, c).gold, 100);
+    assert_eq!(ordinary::city_yields(&r, &g, former).gold, 0);
+}
+#[test]
+fn custom_wonder_history_survives_raze_and_still_triggers_apadana() {
+    let (mut r, mut g, c) = fixture();
+    r.wonders.insert(
+        "fixture_wonder".into(),
+        c6_sim::rules::WonderDef {
+            name: "Fixture".into(),
+            cost: 100,
+            ..Default::default()
+        },
+    );
+    g.world.wonders.insert("apadana".into(), c);
+    completion(&mut g, &r, c, "fixture_wonder", PlotId(4));
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().unassigned_envoys, 2);
+    g.world.wonders.remove("fixture_wonder");
+    assert!(ordinary::wonder_previously_built(&g, "fixture_wonder"));
+    ordinary::on_event(
+        &r,
+        &mut g,
+        &GameEvent::ProductionCompleted {
+            actor: PlayerId(0),
+            city: c,
+            item: Production::Wonder {
+                kind: "fixture_wonder".into(),
+                plot: PlotId(4),
+            },
+            source: ProductionSource::Production,
+        },
+    );
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().unassigned_envoys, 2);
 }
