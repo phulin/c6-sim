@@ -230,3 +230,12 @@ The seed-1 match exited with status 2 after 21.07 seconds of wall time. The
 policy selected a conditionally advertised city-state levy that command
 validation rejected with `no eligible army or insufficient levy gold`. The CLI
 emitted no terminal outcome, accepted-command count, or throughput summary.
+
+The same match at `a702270aabfeffd913ae392e8eed7a51fe773d8e` completed with
+status 0 after the district purchase and levy assessments changed. The release
+binary was built with `cargo build --locked --release --bin c6-sim` from a
+temporary export of that commit. It ran 50 rounds and accepted 6,331 commands in
+21.59 seconds (293.20 actions/s). Player 3 won by Score. The final state had six
+cities and eighteen units. This run includes setup, policies, observations,
+action discovery and simulation. Its command trajectory differs from the
+failed run.
