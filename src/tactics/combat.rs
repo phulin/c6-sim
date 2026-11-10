@@ -43,6 +43,11 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
     } else {
         0
     };
+    if u.kind == "warrior_monk"
+        && let Some(religion) = u.religion
+    {
+        bonus += crate::congress::religious_combat_modifier(game, religion);
+    }
     for key in &u.promotions {
         bonus += match key.as_str() {
             "battlecry"

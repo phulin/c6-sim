@@ -39,7 +39,8 @@ pub fn experience_gain(rules: &Ruleset, game: &Game, id: UnitId, context: Experi
             barbarian_or_free_city: true,
             ..
         }
-    ) && (u.experience >= 15 || !u.promotions.is_empty())
+    ) && (u.experience >= 15 || promotion_level(game, id) > 0)
+        && !crate::civilization::complete::full_barbarian_experience(rules, game, u.owner)
     {
         return 1;
     }
@@ -71,9 +72,7 @@ pub fn experience_gain(rules: &Ruleset, game: &Game, id: UnitId, context: Experi
         Experience::CityDefense => (2.0, false),
     };
     let mut percent = 100
-        + u.training_experience_percent
-        + crate::civilization::complete::experience_percent(rules, game, id)
-        + crate::culture::unit_retirement_bonuses(rules, game, id).2
+        + inherited_experience_percent(rules, game, id)
         + 20 * i32::from(p.government == "oligarchy")
         + crate::ordinary_content::active_policy_effects(game, u.owner)
             .filter_map(|e| {
@@ -163,4 +162,14 @@ pub fn training_experience_percent(rules: &Ruleset, game: &Game, city: CityId, k
         }
         _ => 0,
     }
+}
+
+/// The transferable experience modifier is one complete source, not independent
+/// maxima of its construction, civilization and retired-person components.
+pub fn inherited_experience_percent(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
+    game.units
+        .get(id)
+        .map_or(0, |u| u.training_experience_percent)
+        + crate::civilization::complete::experience_percent(rules, game, id)
+        + crate::culture::unit_retirement_bonuses(rules, game, id).2
 }

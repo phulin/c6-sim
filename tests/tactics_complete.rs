@@ -419,6 +419,8 @@ fn engine_attack_replay_and_queries_preserve_independent_rng() {
     a.execute(PlayerId(0), command.clone()).unwrap();
     b.execute(PlayerId(0), command).unwrap();
     assert_eq!(a.snapshot_json().unwrap(), b.snapshot_json().unwrap());
+    assert!(a.game.units.get(attacker).unwrap().experience > 999);
+    assert!(a.game.units.get(defender).unwrap().experience > 999);
     assert_eq!(a.game.rng.policy, before.policy);
     assert_eq!(a.game.rng.map, before.map);
     assert_ne!(a.game.rng.gameplay, before.gameplay);
@@ -657,4 +659,262 @@ fn tactical_observation_families_preserve_unknown_targets_and_gate_owned_choices
             unit: military, promotion: "battlecry".into()
         }))
     ));
+}
+
+#[test]
+fn formation_preserves_consumed_levels_and_one_complete_experience_source() {
+    let (r, mut g) = fixture();
+    let survivor = unit(&mut g, 0, "warrior", PlotId(0));
+    let consumed = unit(&mut g, 0, "warrior", PlotId(1));
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .civics
+        .insert("nationalism".into());
+    {
+        let a = g.units.get_mut(survivor).unwrap();
+        a.hp = 20;
+        a.experience = 45;
+        a.training_experience_percent = 50;
+        a.promotions.insert("battlecry".into());
+    }
+    {
+        let b = g.units.get_mut(consumed).unwrap();
+        b.hp = 80;
+        b.experience = 30;
+        b.training_experience_percent = 25;
+        b.promotions.insert("tortoise".into());
+    }
+    g.systems
+        .culture
+        .people_effects
+        .unit_experience_percent
+        .insert(consumed, 50);
+    g.systems
+        .culture
+        .people_effects
+        .unit_movement
+        .insert(survivor, 1);
+    g.systems
+        .culture
+        .people_effects
+        .unit_movement
+        .insert(consumed, 2);
+    g.systems
+        .civilization
+        .units
+        .entry(consumed)
+        .or_default()
+        .permanent_strength = 7;
+    let rng = g.rng.clone();
+    let mut s = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    execute(
+        &mut s,
+        Command::FormFormation {
+            unit: survivor,
+            other: consumed,
+        },
+    );
+    assert!(!s.game.units.contains(consumed));
+    let merged = s.game.units.get(survivor).unwrap();
+    assert_eq!(
+        (
+            merged.hp,
+            merged.experience,
+            merged.training_experience_percent
+        ),
+        (50, 45, 25)
+    );
+    assert_eq!(merged.promotions.len(), 2);
+    assert_eq!(tactics::promotion_level(&s.game, survivor), 1);
+    assert_eq!(
+        s.game
+            .systems
+            .culture
+            .people_effects
+            .unit_experience_percent[&survivor],
+        50
+    );
+    assert_eq!(
+        s.game.systems.culture.people_effects.unit_movement[&survivor],
+        2
+    );
+    assert!(
+        !s.game
+            .systems
+            .culture
+            .people_effects
+            .unit_experience_percent
+            .contains_key(&consumed)
+    );
+    assert_eq!(
+        s.game.systems.civilization.units[&survivor].permanent_strength,
+        7
+    );
+    assert!(!s.game.systems.civilization.units.contains_key(&consumed));
+    s.game.units.get_mut(survivor).unwrap().movement = 2;
+    execute(
+        &mut s,
+        Command::Promote {
+            unit: survivor,
+            promotion: "commando".into(),
+        },
+    );
+    assert_eq!(tactics::promotion_level(&s.game, survivor), 2);
+    assert_eq!(s.game.units.get(survivor).unwrap().promotions.len(), 3);
+    assert_eq!(
+        serde_json::to_string(&rng).unwrap(),
+        serde_json::to_string(&s.game.rng).unwrap()
+    );
+    tactics::validate_state(&s.rules, &s.game).unwrap();
+}
+
+#[test]
+fn experience_uses_strength_ratio_training_and_city_and_barbarian_boundaries() {
+    let (r, mut g) = fixture();
+    let id = unit(&mut g, 0, "warrior", PlotId(0));
+    g.units.get_mut(id).unwrap().experience = 0;
+    let encounter =
+        |enemy_strength, defeated_enemy, barbarian_or_free_city| tactics::Experience::Unit {
+            own_strength: 20,
+            enemy_strength,
+            ranged: false,
+            initiated: true,
+            defeated_enemy,
+            barbarian_or_free_city,
+        };
+    let before = g.rng.clone();
+    assert_eq!(
+        tactics::experience_gain(&r, &g, id, encounter(20, false, false)),
+        4
+    );
+    assert_eq!(
+        tactics::experience_gain(&r, &g, id, encounter(40, true, false)),
+        7
+    );
+    g.units.get_mut(id).unwrap().training_experience_percent = 50;
+    assert_eq!(
+        tactics::experience_gain(&r, &g, id, encounter(20, false, false)),
+        6
+    );
+    assert_eq!(
+        tactics::experience_gain(&r, &g, id, encounter(100, true, false)),
+        8
+    );
+    assert_eq!(
+        tactics::experience_gain(
+            &r,
+            &g,
+            id,
+            tactics::Experience::CityAttack {
+                reduced_to_zero: true,
+                already_zero: false,
+            }
+        ),
+        15
+    );
+    assert_eq!(
+        tactics::experience_gain(
+            &r,
+            &g,
+            id,
+            tactics::Experience::CityAttack {
+                reduced_to_zero: false,
+                already_zero: true,
+            }
+        ),
+        0
+    );
+    g.units.get_mut(id).unwrap().experience = 15;
+    assert_eq!(
+        tactics::experience_gain(&r, &g, id, encounter(100, true, true)),
+        1
+    );
+    assert_eq!(
+        serde_json::to_string(&before).unwrap(),
+        serde_json::to_string(&g.rng).unwrap()
+    );
+}
+
+#[test]
+fn hostile_movement_destroys_support_and_nontransferable_civilians_without_capture_bypass() {
+    for kind in [
+        "battering_ram",
+        "naturalist",
+        "archaeologist",
+        "rock_band",
+        "great_prophet",
+    ] {
+        let (r, mut g) = fixture();
+        let attacker = unit(&mut g, 0, "warrior", PlotId(0));
+        let target = unit(&mut g, 1, kind, PlotId(1));
+        c6_sim::visibility::refresh_visibility(&r, &mut g);
+        let mut s = Simulator {
+            rules: Arc::new(r),
+            game: g,
+        };
+        let before = serde_json::to_string(&s.game).unwrap();
+        assert!(
+            s.execute(
+                PlayerId(0),
+                EngineCommand::System(SystemCommand::Tactics(Command::CaptureCivilian {
+                    unit: attacker,
+                    target
+                }))
+            )
+            .is_err(),
+            "{kind} must not transfer through CaptureCivilian"
+        );
+        assert_eq!(before, serde_json::to_string(&s.game).unwrap());
+        s.execute(
+            PlayerId(0),
+            EngineCommand::MoveUnit {
+                unit: attacker,
+                to: PlotId(1),
+            },
+        )
+        .unwrap();
+        assert_eq!(s.game.units.get(attacker).unwrap().plot, PlotId(1));
+        assert!(
+            !s.game.units.contains(target),
+            "{kind} remains after hostile entry"
+        );
+        assert!(
+            !s.game
+                .players
+                .get(PlayerId(1))
+                .unwrap()
+                .units
+                .contains(&target)
+        );
+        tactics::validate_state(&s.rules, &s.game).unwrap();
+    }
+}
+
+#[test]
+fn protected_support_cannot_bypass_the_defending_military_unit() {
+    let (r, mut g) = fixture();
+    let attacker = unit(&mut g, 0, "warrior", PlotId(0));
+    let support = unit(&mut g, 1, "battering_ram", PlotId(1));
+    unit(&mut g, 1, "warrior", PlotId(1));
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
+    let mut s = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let before = serde_json::to_string(&s.game).unwrap();
+    assert!(
+        s.execute(
+            PlayerId(0),
+            EngineCommand::Attack {
+                attacker,
+                target: c6_sim::engine::AttackTarget::Unit(support)
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(before, serde_json::to_string(&s.game).unwrap());
 }

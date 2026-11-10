@@ -173,7 +173,13 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
         if u.movement <= 0 {
             continue;
         }
-        if u.experience >= experience_required(u.promotions.len())
+        if u.experience
+            >= experience_required(
+                s.promotion_levels
+                    .get(id)
+                    .copied()
+                    .unwrap_or(u.promotions.len() as u32) as usize,
+            )
             || s.free_promotions.get(id).copied().unwrap_or(0) > 0
         {
             known.extend(
@@ -204,8 +210,9 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
             let mut targets: Vec<_> = o
                 .units
                 .iter()
-                .filter(|(_, v)| {
+                .filter(|(target, v)| {
                     at_war(o, v.owner)
+                        && support_attack_allowed_observed(rules, o, *id, *target)
                         && rules.units.get(&v.kind).is_some_and(|d| {
                             d.domain != Domain::Air
                                 && !matches!(d.class, UnitClass::Civilian | UnitClass::Religious)

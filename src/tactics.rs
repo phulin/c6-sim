@@ -14,6 +14,8 @@ pub struct TacticsState {
     pub liberation: BTreeMap<UnitId, PlayerId>,
     #[serde(default)]
     pub free_promotions: BTreeMap<UnitId, u32>,
+    #[serde(default)]
+    pub promotion_levels: BTreeMap<UnitId, u32>,
     pub units: BTreeMap<UnitId, UnitTactics>,
     pub city_attacks: BTreeSet<CityId>,
     #[serde(default)]
@@ -353,13 +355,14 @@ pub fn validate(
                 && own(*m).is_some_and(|u| {
                     military(rules, u)
                         && own(*c).is_some_and(|v| civilian(rules, v) && u.plot == v.plot)
+                        && !crate::trade::is_active_trader(game, *c)
                         && escort(game, *m).is_none()
                         && escort(game, *c).is_none()
                 })
         }
         Command::UnlinkEscort { unit } => own(*unit).is_some() && escort(game, *unit).is_some(),
         Command::Promote { unit, promotion } => ready(*unit).is_some_and(|u| {
-            (u.experience >= experience_required(u.promotions.len())
+            (u.experience >= experience_required(promotion_level(game, *unit) as usize)
                 || free_promotion_count(game, *unit) > 0)
                 && promotion_choices(rules, u).contains(&promotion.as_str())
                 && !u.promotions.contains(promotion)
@@ -448,6 +451,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
         Command::FormFormation { unit, other } => {
             let n = formation(game, unit) + formation(game, other);
+            let level = promotion_level(game, unit).max(promotion_level(game, other));
+            let keep_source_experience = inherited_experience_percent(rules, game, other)
+                > inherited_experience_percent(rules, game, unit);
             let source = game.units.get(other).unwrap().clone();
             let dest = game.units.get_mut(unit).unwrap();
             dest.promotions.extend(source.promotions);
@@ -458,7 +464,15 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             if credits > 0 {
                 game.systems.tactics.free_promotions.insert(unit, credits);
             }
+            game.systems.tactics.promotion_levels.insert(unit, level);
             unlink(game, unit);
+            crate::civilization::complete::merge_unit_effects(
+                game,
+                unit,
+                other,
+                keep_source_experience,
+            );
+            crate::culture::merge_unit_effects(game, unit, other, keep_source_experience);
             crate::geography::merge_unit_effects(game, unit, other);
             remove_unit(game, other);
             grant_formation(
@@ -497,6 +511,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 *credits = credits.saturating_sub(1);
             }
             game.systems.tactics.free_promotions.retain(|_, n| *n > 0);
+            let level = promotion_level(game, unit).saturating_add(1);
+            game.systems.tactics.promotion_levels.insert(unit, level);
             let u = game.units.get_mut(unit).unwrap();
             u.promotions.insert(promotion);
             u.hp = (u.hp + 50).min(100);
@@ -614,7 +630,6 @@ fn apply_pillage(
     }
 }
 fn capture(_rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
-    unlink(game, id);
     let old = game.units.get(id).unwrap().owner;
     let original = *game
         .systems
@@ -622,34 +637,55 @@ fn capture(_rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
         .civilian_origins
         .entry(id)
         .or_insert(old);
+    crate::engine::transfer_unit(game, id, actor).expect("validated civilian recipient");
     if original != old && original != actor && !crate::systems::is_at_war(game, actor, original) {
         game.systems.tactics.liberation.insert(id, original);
     }
-    let u = game.units.get_mut(id).unwrap();
-    u.owner = actor;
-    u.movement = 0;
-    u.asleep = false;
-    u.fortified = false;
-    game.players
-        .get_mut(old)
-        .unwrap()
-        .units
-        .retain(|&i| i != id);
-    game.players.get_mut(actor).unwrap().units.push(id);
 }
+
 pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String> {
     let Some(u) = game.units.get(id) else {
         return vec![];
     };
-    if !military(rules, u) || u.embarked {
-        return vec![];
-    }
-    let (actor, plot) = (u.owner, u.plot);
+    let (actor, plot, is_military, land, embarked) = (
+        u.owner,
+        u.plot,
+        military(rules, u),
+        rules
+            .units
+            .get(&u.kind)
+            .is_some_and(|d| d.domain == Domain::Land),
+        u.embarked,
+    );
     let mut events = vec![];
-    if clear_outpost(rules, game, id, plot) {
+    if land && !embarked && clear_outpost(rules, game, id, plot) {
         events.push("barbarian camp cleared".into());
     }
-    crate::culture::on_hostile_person_entry(game, actor, plot);
+    if !is_military || embarked {
+        return events;
+    }
+    events.extend(crate::culture::on_hostile_person_entry(game, actor, plot));
+    let destroyed: Vec<_> = game
+        .units
+        .iter()
+        .filter(|(_, v)| {
+            v.plot == plot
+                && crate::systems::is_at_war(game, actor, v.owner)
+                && (rules
+                    .units
+                    .get(&v.kind)
+                    .is_some_and(|d| d.class == UnitClass::Support)
+                    || matches!(
+                        v.kind.as_str(),
+                        "naturalist" | "archaeologist" | "rock_band"
+                    ))
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for target in destroyed {
+        remove_unit(game, target);
+        events.push("hostile noncapturable unit destroyed".into());
+    }
     let targets: Vec<_> = game
         .units
         .iter()
@@ -677,15 +713,10 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
 }
 fn remove_unit(game: &mut Game, id: UnitId) {
     unlink(game, id);
-    if let Some(u) = game.units.remove(id) {
-        game.players
-            .get_mut(u.owner)
-            .unwrap()
-            .units
-            .retain(|&i| i != id);
-    }
-    game.systems.tactics.units.remove(&id);
+    crate::engine::remove_unit(game, id);
+    cleanup(game);
 }
+
 pub fn escort(game: &Game, id: UnitId) -> Option<UnitId> {
     game.systems.tactics.units.get(&id).and_then(|s| s.escort)
 }
@@ -700,6 +731,10 @@ fn unlink(game: &mut Game, id: UnitId) {
     }
 }
 pub fn cleanup(game: &mut Game) {
+    game.systems
+        .tactics
+        .promotion_levels
+        .retain(|id, _| game.units.contains(*id));
     game.systems
         .tactics
         .free_promotions
@@ -764,7 +799,9 @@ pub use observation::{action_options, concealed, reveals_concealed};
 mod cities;
 pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
 mod experience;
-pub use experience::{Experience, experience_gain, training_experience_percent};
+pub use experience::{
+    Experience, experience_gain, inherited_experience_percent, training_experience_percent,
+};
 mod pillage;
 pub use pillage::{Plunder, pillage_reward, plunder, scaled_pillage_amount};
 mod repair;
@@ -952,6 +989,19 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     if game
         .systems
         .tactics
+        .promotion_levels
+        .iter()
+        .any(|(id, level)| {
+            game.units
+                .get(*id)
+                .is_none_or(|u| *level as usize > u.promotions.len())
+        })
+    {
+        return Err("invalid consumed promotion level".into());
+    }
+    if game
+        .systems
+        .tactics
         .free_promotions
         .iter()
         .any(|(id, n)| *n == 0 || !game.units.get(*id).is_some_and(|u| military(rules, u)))
@@ -1060,6 +1110,8 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Observation {
     pub units: BTreeMap<UnitId, UnitTactics>,
+    #[serde(default)]
+    pub promotion_levels: BTreeMap<UnitId, u32>,
     pub free_promotions: BTreeMap<UnitId, u32>,
     pub promotion_choices: BTreeMap<UnitId, Vec<String>>,
     pub liberation: BTreeMap<UnitId, PlayerId>,
@@ -1089,6 +1141,12 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
         return Observation::default();
     };
     Observation {
+        promotion_levels: game
+            .units
+            .iter()
+            .filter(|(_, u)| u.owner == actor)
+            .map(|(id, _)| (id, promotion_level(game, id)))
+            .collect(),
         city_attacks_remaining: game
             .cities
             .iter()
@@ -1341,6 +1399,12 @@ pub fn grant_free_promotion(
     if count == 0 || promotion_choices(rules, u).is_empty() {
         return Err("unit cannot receive a free promotion".into());
     }
+    let level = promotion_level(game, id);
+    game.systems
+        .tactics
+        .promotion_levels
+        .entry(id)
+        .or_insert(level);
     let credits = game.systems.tactics.free_promotions.entry(id).or_default();
     *credits = credits.saturating_add(count);
     Ok(())
@@ -1380,4 +1444,132 @@ pub fn maintenance_percent(game: &Game, id: UnitId) -> i32 {
 }
 pub fn formation_anti_air_bonus(game: &Game, id: UnitId) -> i32 {
     7 * i32::from(formation(game, id) > 1)
+}
+
+/// Selected promotion levels differ from unioned abilities after a formation merge.
+/// Missing state falls back only for legacy snapshots and synthetic fixtures.
+pub fn promotion_level(game: &Game, id: UnitId) -> u32 {
+    game.systems
+        .tactics
+        .promotion_levels
+        .get(&id)
+        .copied()
+        .unwrap_or_else(|| game.units.get(id).map_or(0, |u| u.promotions.len() as u32))
+}
+
+fn hostile_entry_kind(rules: &Ruleset, mover: &Unit, target_kind: &str) -> bool {
+    military(rules, mover)
+        && !mover.embarked
+        && target_kind != "spy"
+        && target_kind != "trader"
+        && rules.units.get(target_kind).is_some_and(|d| {
+            d.class == UnitClass::Support
+                || d.class == UnitClass::Civilian
+                    && (d.can_found
+                        || d.can_improve
+                        || matches!(
+                            target_kind,
+                            "great_prophet" | "naturalist" | "archaeologist" | "rock_band"
+                        ))
+        })
+}
+/// Military movement reaches the shared capture, destruction and retreat
+/// transition. Any protecting military occupant still blocks entry separately.
+pub fn hostile_entry_allowed(rules: &Ruleset, game: &Game, mover: UnitId, target: UnitId) -> bool {
+    game.units
+        .get(mover)
+        .zip(game.units.get(target))
+        .is_some_and(|(u, v)| {
+            crate::systems::is_at_war(game, u.owner, v.owner)
+                && hostile_entry_kind(rules, u, &v.kind)
+        })
+}
+pub fn hostile_entry_allowed_observed(
+    rules: &Ruleset,
+    o: &crate::visibility::Observation,
+    mover: UnitId,
+    target: UnitId,
+) -> bool {
+    o.units
+        .iter()
+        .find(|(id, _)| *id == mover)
+        .and_then(|(_, v)| v.owned.as_ref())
+        .zip(o.units.iter().find(|(id, _)| *id == target).map(|(_, v)| v))
+        .is_some_and(|(u, v)| {
+            o.known_players.get(&v.owner).is_some_and(|p| p.at_war)
+                && hostile_entry_kind(rules, u, &v.kind)
+        })
+}
+
+fn targets_guarded_support(rules: &Ruleset, u: &Unit) -> bool {
+    rules
+        .unique_content
+        .get(&u.kind)
+        .and_then(|d| d.replaces.as_deref())
+        .unwrap_or(&u.kind)
+        == "spec_ops"
+}
+/// Ordinary attacks must engage the military defender protecting a support unit.
+/// Spec Ops' documented unit ability permits selecting the protected support.
+pub fn support_attack_allowed(
+    rules: &Ruleset,
+    game: &Game,
+    attacker: UnitId,
+    target: UnitId,
+) -> bool {
+    let Some(u) = game.units.get(attacker) else {
+        return false;
+    };
+    let Some(v) = game.units.get(target) else {
+        return false;
+    };
+    !rules
+        .units
+        .get(&v.kind)
+        .is_some_and(|d| d.class == UnitClass::Support)
+        || targets_guarded_support(rules, u)
+        || !game.units.iter().any(|(_, guard)| {
+            guard.owner == v.owner
+                && guard.plot == v.plot
+                && military(rules, guard)
+                && rules
+                    .units
+                    .get(&guard.kind)
+                    .is_some_and(|d| d.domain != Domain::Air)
+        })
+}
+pub fn support_attack_allowed_observed(
+    rules: &Ruleset,
+    o: &crate::visibility::Observation,
+    attacker: UnitId,
+    target: UnitId,
+) -> bool {
+    let Some(u) = o
+        .units
+        .iter()
+        .find(|(id, _)| *id == attacker)
+        .and_then(|(_, v)| v.owned.as_ref())
+    else {
+        return false;
+    };
+    let Some((_, v)) = o.units.iter().find(|(id, _)| *id == target) else {
+        return false;
+    };
+    !rules
+        .units
+        .get(&v.kind)
+        .is_some_and(|d| d.class == UnitClass::Support)
+        || targets_guarded_support(rules, u)
+        || !o.units.iter().any(|(_, guard)| {
+            guard.owner == v.owner
+                && guard.plot == v.plot
+                && rules.units.get(&guard.kind).is_some_and(|d| {
+                    d.domain != Domain::Air
+                        && d.melee > 0
+                        && !matches!(
+                            d.class,
+                            UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
+                        )
+                })
+        })
 }

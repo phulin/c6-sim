@@ -614,14 +614,11 @@ fn intercept(
     damage
 }
 fn remove_unit(game: &mut Game, id: UnitId) {
-    if let Some(u) = game.units.remove(id)
-        && let Some(p) = game.players.get_mut(u.owner)
-    {
-        p.units.retain(|i| *i != id);
-    }
+    crate::engine::remove_unit(game, id);
     game.systems.air.aircraft.remove(&id);
     crate::tactics::cleanup(game);
 }
+
 /// Synchronizes cargo after carrier movement; loss/capture of home base destroys its aircraft.
 pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let ids: Vec<_> = game.systems.air.aircraft.keys().copied().collect();
