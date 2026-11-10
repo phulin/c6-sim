@@ -357,3 +357,83 @@ fn barbarian_capture_of_last_major_city_finishes_without_a_winner() {
     );
     Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
 }
+#[test]
+fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent_moves() {
+    let mut s = sim();
+    let city = found(&mut s);
+    let actor = s.game.active_player;
+    let other = PlayerId(1);
+    s.game.players.get_mut(other).unwrap().kind = c6_sim::model::PlayerKind::CityState;
+    let warrior = s
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|id| s.game.units.get(*id).unwrap().kind == "warrior")
+        .unwrap();
+    let base = s.rules.units["warrior"].movement;
+    s.game.units.get_mut(warrior).unwrap().movement = 0;
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("mercenaries".into());
+    s.execute(
+        actor,
+        Command::SetPolicies {
+            policies: vec!["logistics".into()],
+        },
+    )
+    .unwrap();
+    assert_eq!(s.game.units.get(warrior).unwrap().movement, 0);
+    s.game.players.get_mut(actor).unwrap().gold = 100_000;
+    let old = s.game.units.ids().collect::<Vec<_>>();
+    s.execute(
+        actor,
+        Command::Purchase {
+            city,
+            item: Production::Unit("warrior".into()),
+            currency: Currency::Gold,
+        },
+    )
+    .unwrap();
+    let purchased = s.game.units.ids().find(|id| !old.contains(id)).unwrap();
+    assert_eq!(s.game.units.get(purchased).unwrap().movement, base + 1);
+    s.game.units.get_mut(purchased).unwrap().hp = 80;
+    s.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    s.execute(
+        actor,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        actor,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    s.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(s.game.units.get(warrior).unwrap().movement, base + 1);
+    assert_eq!(s.game.units.get(purchased).unwrap().hp, 90);
+    s.execute(other, Command::EndTurn).unwrap();
+    s.execute(actor, Command::SetPolicies { policies: vec![] })
+        .unwrap();
+    assert_eq!(s.game.units.get(warrior).unwrap().movement, base + 1);
+    s.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(s.game.units.get(warrior).unwrap().movement, base);
+    assert_eq!(s.game.units.get(purchased).unwrap().movement, base);
+}

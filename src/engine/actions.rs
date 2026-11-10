@@ -613,6 +613,10 @@ pub(super) fn spawn_unit(
         ..Unit::default()
     });
     game.players.get_mut(actor).unwrap().units.push(id);
+    let allowance = query::unit_stats(rules, game, id)
+        .expect("spawned unit has rule definition")
+        .movement;
+    game.units.get_mut(id).unwrap().movement = allowance;
     id
 }
 fn combat(
