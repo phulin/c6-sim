@@ -1,0 +1,585 @@
+//! Structural validation at snapshot boundaries, independent of decision legality.
+use crate::{
+    ids::*,
+    model::*,
+    modifier::{Condition, Modifier},
+    rules::{Requirements, Ruleset},
+};
+use std::collections::BTreeSet;
+
+fn require(valid: bool, message: impl Into<String>) -> Result<(), String> {
+    if valid { Ok(()) } else { Err(message.into()) }
+}
+
+/// Checks owned state and references before imported state reaches engine indexing.
+/// Historical fog-of-war plot copies may retain references to removed objects.
+pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    require(game.schema_version == 1, "unsupported game schema")?;
+    require(
+        !rules.id.is_empty() && game.ruleset_id == rules.id,
+        "ruleset identity mismatch",
+    )?;
+    validate_rules(rules)?;
+    validate_board(rules, game)?;
+    validate_players(rules, game)?;
+    validate_entities(rules, game)?;
+    validate_world(rules, game)
+}
+
+fn validate_board(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    let b = &game.board;
+    let area = b
+        .width
+        .checked_mul(b.height)
+        .ok_or("board area overflows plot IDs")?;
+    require(
+        b.width > 0
+            && b.height > 0
+            && b.width <= i32::MAX as u32
+            && b.height <= i32::MAX as u32
+            && area as usize == b.plots.len(),
+        "invalid board dimensions or plot count",
+    )?;
+    let mut river_plots = BTreeSet::new();
+    for &(a, z) in &b.river_edges {
+        require(
+            a < z && b.get(a).is_some() && b.get(z).is_some() && b.neighbors(a).contains(&z),
+            "river edge must be canonical and adjacent",
+        )?;
+        river_plots.insert(a);
+        river_plots.insert(z);
+    }
+    for (i, plot) in b.plots.iter().enumerate() {
+        let id = PlotId(i as u32);
+        require(
+            plot.river == river_plots.contains(&id),
+            format!("plot {i}: inconsistent river flag"),
+        )?;
+        if let Some(owner) = plot.owner {
+            require(
+                game.players.contains(owner),
+                format!("plot {i}: missing owner"),
+            )?;
+        }
+        if let Some(city) = plot.city {
+            require(
+                game.cities
+                    .get(city)
+                    .is_some_and(|c| c.plot == id && Some(c.owner) == plot.owner),
+                format!("plot {i}: invalid city link"),
+            )?;
+        }
+        if let Some(district) = plot.district {
+            require(
+                game.districts.get(district).is_some_and(|d| d.plot == id),
+                format!("plot {i}: invalid district link"),
+            )?;
+        }
+        validate_plot_keys(rules, plot)?;
+    }
+    Ok(())
+}
+fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
+    if let Some(k) = &plot.resource {
+        require(
+            rules.resources.contains_key(k),
+            format!("unknown resource {k}"),
+        )?;
+    }
+    if let Some(i) = &plot.improvement {
+        require(
+            rules.improvements.contains_key(&i.kind)
+                || i.kind == "barbarian_camp"
+                || i.kind
+                    .strip_prefix("wonder:")
+                    .is_some_and(|k| rules.wonders.contains_key(k)),
+            format!("unknown improvement {}", i.kind),
+        )?;
+    }
+    Ok(())
+}
+fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    require(
+        game.turn > 0 && game.world.turn_limit > 0,
+        "turn and turn limit must be positive",
+    )?;
+    require(
+        game.players
+            .get(game.active_player)
+            .is_some_and(|p| p.alive),
+        "active player must exist and be alive",
+    )?;
+    require(
+        (game.phase == Phase::Finished) == game.world.winner.is_some(),
+        "finished phase and winner must agree",
+    )?;
+    let mut cities = BTreeSet::new();
+    let mut units = BTreeSet::new();
+    for (id, p) in game.players.iter() {
+        for &city in &p.cities {
+            require(
+                cities.insert(city) && game.cities.get(city).is_some_and(|c| c.owner == id),
+                format!("player {}: duplicate or invalid city membership", id.0),
+            )?;
+        }
+        for &unit in &p.units {
+            require(
+                units.insert(unit) && game.units.get(unit).is_some_and(|u| u.owner == id),
+                format!("player {}: duplicate or invalid unit membership", id.0),
+            )?;
+        }
+        // Capital references preserve the original capital after conquest.
+        if let Some(city) = p.capital {
+            require(game.cities.contains(city), "missing capital city")?;
+        }
+        require(
+            (p.kind == PlayerKind::Barbarian && p.government.is_empty())
+                || rules.governments.contains_key(&p.government),
+            "unknown player government",
+        )?;
+        for k in p
+            .technologies
+            .iter()
+            .chain(&p.boosted_techs)
+            .chain(p.researching.iter())
+        {
+            require(
+                rules.technologies.contains_key(k),
+                format!("unknown technology {k}"),
+            )?;
+        }
+        for k in p
+            .civics
+            .iter()
+            .chain(&p.boosted_civics)
+            .chain(p.civic.iter())
+        {
+            require(rules.civics.contains_key(k), format!("unknown civic {k}"))?;
+        }
+        for k in &p.policies {
+            require(
+                rules.policies.contains_key(k),
+                format!("unknown policy {k}"),
+            )?;
+        }
+        for (&plot, remembered) in &p.known_plots {
+            require(game.board.get(plot).is_some(), "invalid remembered plot ID")?;
+            validate_plot_keys(rules, remembered)?;
+        }
+        for &plot in p.discovered.iter().chain(&p.visible) {
+            require(game.board.get(plot).is_some(), "invalid visibility plot ID")?;
+        }
+        for &player in p.met.iter().chain(p.envoys.keys()) {
+            require(
+                game.players.contains(player),
+                "missing player contact or envoy target",
+            )?;
+        }
+        for k in p.resources.keys() {
+            require(
+                rules.resources.contains_key(k),
+                format!("unknown stock resource {k}"),
+            )?;
+        }
+        require(
+            p.faith >= 0
+                && p.science_progress >= 0
+                && p.culture_progress >= 0
+                && p.resources.values().all(|n| *n >= 0)
+                && p.great_people_points.values().all(|n| *n >= 0),
+            "negative player progress or stock",
+        )?;
+        if let Some(r) = p.religion {
+            require(game.world.religions.contains(r), "missing player religion")?;
+        }
+        for governor in &p.governors {
+            if let Some(city) = governor.city {
+                require(game.cities.contains(city), "missing governor city")?;
+            }
+        }
+        validate_modifiers(rules, &p.modifiers)?;
+    }
+    require(
+        cities.len() == game.cities.len() && units.len() == game.units.len(),
+        "city or unit absent from owner membership",
+    )
+}
+fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    let mut districts = BTreeSet::new();
+    let mut centers = BTreeSet::new();
+    for (id, c) in game.cities.iter() {
+        require(
+            game.players.contains(c.owner) && game.players.contains(c.founder),
+            "missing city owner or founder",
+        )?;
+        require(
+            centers.insert(c.plot)
+                && game
+                    .board
+                    .get(c.plot)
+                    .is_some_and(|p| p.city == Some(id) && p.owner == Some(c.owner)),
+            "invalid city center link",
+        )?;
+        require(
+            c.population > 0
+                && c.population <= i32::MAX as u32
+                && (1..=200).contains(&c.hp)
+                && c.walls >= 0
+                && c.food >= 0
+                && c.production_progress >= 0,
+            "invalid city population, health or progress",
+        )?;
+        require(
+            c.territory.contains(&c.plot),
+            "city center absent from territory",
+        )?;
+        for &plot in &c.territory {
+            require(
+                game.board
+                    .get(plot)
+                    .is_some_and(|p| p.owner == Some(c.owner)),
+                "city territory has invalid plot or owner",
+            )?;
+        }
+        require(
+            c.worked_plots.len() <= c.population as usize,
+            "more worked plots than citizens",
+        )?;
+        for &plot in &c.worked_plots {
+            require(
+                plot != c.plot
+                    && c.territory.contains(&plot)
+                    && game.board.distance(c.plot, plot).is_some_and(|d| d <= 3),
+                "invalid worked plot assignment",
+            )?;
+        }
+        for &district in &c.districts {
+            require(
+                districts.insert(district)
+                    && game.districts.get(district).is_some_and(|d| d.city == id),
+                "duplicate or invalid city district membership",
+            )?;
+        }
+        require(
+            c.districts.iter().any(|d| {
+                game.districts
+                    .get(*d)
+                    .is_some_and(|d| d.kind == "city_center" && d.plot == c.plot)
+            }),
+            "city missing center district",
+        )?;
+        for r in c
+            .religion_followers
+            .keys()
+            .chain(c.religious_pressure.keys())
+        {
+            require(game.world.religions.contains(*r), "missing city religion")?;
+        }
+        require(
+            c.religion_followers
+                .values()
+                .map(|&n| u64::from(n))
+                .sum::<u64>()
+                <= u64::from(c.population)
+                && c.religious_pressure.values().all(|n| *n >= 0),
+            "invalid religious population or pressure",
+        )?;
+        for k in c.completed_projects.keys() {
+            require(rules.projects.contains_key(k), "unknown completed project")?;
+        }
+        if let Some(p) = &c.production {
+            validate_production(rules, game, id, c, p)?;
+        }
+        validate_modifiers(rules, &c.modifiers)?;
+    }
+    require(
+        districts.len() == game.districts.len(),
+        "district absent from city membership",
+    )?;
+    for (id, d) in game.districts.iter() {
+        let city = game.cities.get(d.city).ok_or("missing district city")?;
+        require(
+            rules.districts.contains_key(&d.kind)
+                && city.territory.contains(&d.plot)
+                && game
+                    .board
+                    .get(d.plot)
+                    .is_some_and(|p| p.district == Some(id)),
+            "invalid district kind or plot link",
+        )?;
+        for k in &d.buildings {
+            require(
+                rules.buildings.get(k).is_some_and(|b| b.district == d.kind),
+                "unknown or mismatched district building",
+            )?;
+        }
+    }
+    for (_, u) in game.units.iter() {
+        require(
+            game.players.contains(u.owner)
+                && game.board.get(u.plot).is_some()
+                && rules.units.contains_key(&u.kind),
+            "invalid unit owner, plot or kind",
+        )?;
+        require(
+            (1..=100).contains(&u.hp) && u.movement >= 0 && u.religious_strength >= 0,
+            "invalid unit health, movement or religious strength",
+        )?;
+        if let Some(r) = u.religion {
+            require(game.world.religions.contains(r), "missing unit religion")?;
+        }
+    }
+    Ok(())
+}
+fn validate_production(
+    rules: &Ruleset,
+    game: &Game,
+    city_id: CityId,
+    city: &City,
+    p: &Production,
+) -> Result<(), String> {
+    match p {
+        Production::Unit(k) => require(rules.units.contains_key(k), "unknown production unit"),
+        Production::Building(k) => require(
+            rules.buildings.get(k).is_some_and(|b| {
+                city.districts.iter().any(|id| {
+                    game.districts
+                        .get(*id)
+                        .is_some_and(|d| d.city == city_id && d.kind == b.district)
+                })
+            }),
+            "unknown production building or missing district",
+        ),
+        Production::District { kind, plot } => require(
+            rules.districts.contains_key(kind) && city.territory.contains(plot),
+            "invalid district production kind or plot",
+        ),
+        Production::Wonder { kind, plot } => require(
+            rules.wonders.contains_key(kind) && city.territory.contains(plot),
+            "invalid wonder production kind or plot",
+        ),
+        Production::Project(k) => {
+            require(rules.projects.contains_key(k), "unknown production project")
+        }
+    }
+}
+fn validate_pair(game: &Game, key: u64) -> Result<(), String> {
+    let a = PlayerId((key >> 32) as u32);
+    let b = PlayerId(key as u32);
+    require(
+        a < b && game.players.contains(a) && game.players.contains(b),
+        "invalid canonical diplomacy pair",
+    )
+}
+fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    if let Some(w) = &game.world.winner {
+        require(
+            game.players.get(w.player).is_some_and(|p| p.alive) && w.turn <= game.turn,
+            "invalid winner player or turn",
+        )?;
+    }
+    for &key in game
+        .diplomacy
+        .relations
+        .keys()
+        .chain(game.systems.border_expiry.keys())
+    {
+        validate_pair(game, key)?;
+    }
+    for d in &game.diplomacy.deals {
+        require(
+            d.from != d.to && game.players.contains(d.from) && game.players.contains(d.to),
+            "invalid deal participants",
+        )?;
+    }
+    for d in &game.systems.proposals {
+        require(
+            d.proposer != d.target
+                && game.players.contains(d.proposer)
+                && game.players.contains(d.target)
+                && d.gold >= 0,
+            "invalid proposal participants or gold",
+        )?;
+    }
+    for (_, r) in game.trade_routes.iter() {
+        require(
+            game.players.contains(r.owner)
+                && game
+                    .cities
+                    .get(r.origin)
+                    .is_some_and(|c| c.owner == r.owner)
+                && game.cities.contains(r.destination)
+                && r.origin != r.destination,
+            "invalid trade route references",
+        )?;
+    }
+    for (_, r) in game.world.religions.iter() {
+        require(
+            game.players.contains(r.founder) && r.holy_city.is_none_or(|c| game.cities.contains(c)),
+            "invalid religion founder or holy city",
+        )?;
+        for k in &r.beliefs {
+            require(rules.beliefs.contains_key(k), "unknown religion belief")?;
+        }
+    }
+    for &plot in game.world.camps.keys() {
+        require(game.board.get(plot).is_some(), "invalid camp plot")?;
+    }
+    for (k, &city) in &game.world.wonders {
+        require(
+            rules.wonders.contains_key(k) && game.cities.contains(city),
+            "invalid world wonder",
+        )?;
+    }
+    if let Some(c) = &game.world.congress {
+        for &player in c.votes.keys() {
+            require(game.players.contains(player), "invalid congress voter")?;
+        }
+    }
+    for (&voter, &(candidate, _)) in &game.systems.congress_votes {
+        require(
+            game.players.contains(voter) && game.players.contains(candidate),
+            "invalid congress vote references",
+        )?;
+    }
+    for (&player, s) in &game.systems.players {
+        require(game.players.contains(player), "invalid systems player")?;
+        for &target in s.tourism_by_target.keys() {
+            require(game.players.contains(target), "invalid tourism target")?;
+        }
+    }
+    for &city in game.systems.governor_established.keys() {
+        require(
+            game.cities.contains(city),
+            "invalid established governor city",
+        )?;
+    }
+    Ok(())
+}
+fn validate_modifiers(rules: &Ruleset, modifiers: &[Modifier]) -> Result<(), String> {
+    for m in modifiers {
+        match &m.condition {
+            Condition::HasTechnology(k) => require(
+                rules.technologies.contains_key(k),
+                "unknown modifier technology",
+            )?,
+            Condition::HasCivic(k) => {
+                require(rules.civics.contains_key(k), "unknown modifier civic")?
+            }
+            Condition::District(k) => {
+                require(rules.districts.contains_key(k), "unknown modifier district")?
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+fn validate_requirements(rules: &Ruleset, r: &Requirements) -> Result<(), String> {
+    require(
+        r.technology
+            .as_ref()
+            .is_none_or(|k| rules.technologies.contains_key(k))
+            && r.civic
+                .as_ref()
+                .is_none_or(|k| rules.civics.contains_key(k))
+            && r.resource
+                .as_ref()
+                .is_none_or(|k| rules.resources.contains_key(k)),
+        "unknown rules requirement",
+    )
+}
+fn validate_rules(rules: &Ruleset) -> Result<(), String> {
+    require(
+        rules.units.contains_key("settler")
+            && rules.units.contains_key("warrior")
+            && rules.districts.contains_key("city_center")
+            && rules.governments.contains_key("chiefdom"),
+        "rules missing required starting definitions",
+    )?;
+    for map in [&rules.technologies, &rules.civics] {
+        for (key, def) in map {
+            require(
+                def.cost > 0
+                    && def
+                        .prerequisites
+                        .iter()
+                        .all(|p| p != key && map.contains_key(p)),
+                "invalid research cost or prerequisite",
+            )?;
+        }
+    }
+    for d in rules.units.values() {
+        require(
+            d.cost >= 0
+                && d.movement > 0
+                && d.maintenance >= 0
+                && d.upgrades_to
+                    .as_ref()
+                    .is_none_or(|k| rules.units.contains_key(k)),
+            "invalid unit definition",
+        )?;
+        validate_requirements(rules, &d.requirements)?;
+    }
+    for d in rules.districts.values() {
+        require(d.cost >= 0, "negative district cost")?;
+        validate_requirements(rules, &d.requirements)?;
+    }
+    for d in rules.buildings.values() {
+        require(
+            d.cost >= 0
+                && d.maintenance >= 0
+                && rules.districts.contains_key(&d.district)
+                && d.prerequisite_building
+                    .as_ref()
+                    .is_none_or(|k| rules.buildings.contains_key(k)),
+            "invalid building definition",
+        )?;
+        validate_requirements(rules, &d.requirements)?;
+        validate_modifiers(rules, &d.modifiers)?;
+    }
+    for d in rules.improvements.values() {
+        validate_requirements(rules, &d.requirements)?;
+        for k in &d.valid_resources {
+            require(
+                rules.resources.contains_key(k),
+                "unknown improvement resource",
+            )?;
+        }
+    }
+    for d in rules.resources.values() {
+        require(
+            rules.improvements.contains_key(&d.improvement)
+                && d.reveal_technology
+                    .as_ref()
+                    .is_none_or(|k| rules.technologies.contains_key(k)),
+            "invalid resource definition",
+        )?;
+    }
+    for d in rules.governments.values() {
+        validate_requirements(rules, &d.requirements)?;
+        validate_modifiers(rules, &d.modifiers)?;
+    }
+    for d in rules.policies.values() {
+        validate_requirements(rules, &d.requirements)?;
+        validate_modifiers(rules, &d.modifiers)?;
+    }
+    for d in rules.wonders.values() {
+        require(d.cost > 0, "invalid wonder cost")?;
+        validate_requirements(rules, &d.requirements)?;
+        validate_modifiers(rules, &d.modifiers)?;
+    }
+    for d in rules.projects.values() {
+        require(
+            d.cost > 0
+                && d.district
+                    .as_ref()
+                    .is_none_or(|k| rules.districts.contains_key(k)),
+            "invalid project cost or district",
+        )?;
+        validate_requirements(rules, &d.requirements)?;
+    }
+    for d in rules.beliefs.values() {
+        validate_modifiers(rules, &d.modifiers)?;
+    }
+    Ok(())
+}
