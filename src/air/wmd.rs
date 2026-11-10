@@ -1,0 +1,393 @@
+use super::*;
+use crate::rules::{BuildingDef, DistrictDef, ImprovementDef, ProjectDef, Requirements};
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Device {
+    Nuclear,
+    Thermonuclear,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Launcher {
+    Bomber(UnitId),
+    NuclearSubmarine(UnitId),
+    MissileSilo(PlotId),
+}
+pub fn validate_project(game: &Game, actor: PlayerId, key: &str) -> Result<(), String> {
+    let a = game.systems.air.arsenals.get(&actor);
+    let uranium = game
+        .players
+        .get(actor)
+        .and_then(|p| p.resources.get("uranium"))
+        .copied()
+        .unwrap_or(0);
+    let valid = match key {
+        "manhattan_project" => a.is_none_or(|a| !a.manhattan),
+        "operation_ivy" => a.is_some_and(|a| a.manhattan && !a.ivy),
+        "build_nuclear_device" => {
+            a.is_some_and(|a| a.manhattan && a.nuclear < u32::MAX && uranium >= 10)
+        }
+        "build_thermonuclear_device" => {
+            a.is_some_and(|a| a.ivy && a.thermonuclear < u32::MAX && uranium >= 20)
+        }
+        _ => true,
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err("nuclear project prerequisites unmet or already completed".into())
+    }
+}
+pub fn on_project_completed(game: &mut Game, actor: PlayerId, key: &str) {
+    if !matches!(
+        key,
+        "manhattan_project"
+            | "operation_ivy"
+            | "build_nuclear_device"
+            | "build_thermonuclear_device"
+    ) {
+        return;
+    }
+    let cost = match key {
+        "build_nuclear_device" => 10,
+        "build_thermonuclear_device" => 20,
+        _ => 0,
+    };
+    if cost > 0 {
+        let stock = game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .resources
+            .entry("uranium".into())
+            .or_default();
+        *stock = stock.saturating_sub(cost);
+    }
+    let a = game.systems.air.arsenals.entry(actor).or_default();
+    match key {
+        "manhattan_project" => a.manhattan = true,
+        "operation_ivy" => a.ivy = true,
+        "build_nuclear_device" => a.nuclear = a.nuclear.saturating_add(1),
+        "build_thermonuclear_device" => a.thermonuclear = a.thermonuclear.saturating_add(1),
+        _ => {}
+    }
+}
+fn origin(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    l: Launcher,
+) -> Result<(PlotId, u32), String> {
+    match l {
+        Launcher::Bomber(id) => {
+            let u = ready(rules, game, actor, id)?;
+            if rules.units[&u.kind].class != UnitClass::AirBomber || u.attacks_remaining == 0 {
+                return Err("nuclear delivery requires ready bomber".into());
+            }
+            Ok((u.plot, rules.units[&u.kind].range))
+        }
+        Launcher::NuclearSubmarine(id) => {
+            let u = game
+                .units
+                .get(id)
+                .filter(|u| {
+                    u.owner == actor
+                        && u.hp > 0
+                        && u.movement > 0
+                        && u.attacks_remaining > 0
+                        && u.kind == "nuclear_submarine"
+                })
+                .ok_or("nuclear submarine is not ready")?;
+            Ok((u.plot, 12))
+        }
+        Launcher::MissileSilo(plot) => {
+            if !game.board.get(plot).is_some_and(|p| {
+                p.owner == Some(actor)
+                    && p.improvement
+                        .as_ref()
+                        .is_some_and(|i| i.kind == "missile_silo" && !i.pillaged)
+            }) {
+                return Err("launcher requires owned operational missile silo".into());
+            }
+            Ok((plot, 12))
+        }
+    }
+}
+pub(super) fn validate_launch(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    l: Launcher,
+    d: Device,
+    plot: PlotId,
+) -> Result<(), String> {
+    let a = game
+        .systems
+        .air
+        .arsenals
+        .get(&actor)
+        .ok_or("no nuclear arsenal")?;
+    if match d {
+        Device::Nuclear => a.nuclear == 0,
+        Device::Thermonuclear => a.thermonuclear == 0,
+    } {
+        return Err("nuclear device stock exhausted".into());
+    }
+    let (from, range) = origin(rules, game, actor, l)?;
+    if !game.players.get(actor).unwrap().visible.contains(&plot)
+        || !game
+            .board
+            .distance(from, plot)
+            .is_some_and(|d| d > 0 && d <= range)
+    {
+        return Err("nuclear target must be visible and in range".into());
+    }
+    let radius = if d == Device::Nuclear { 1 } else { 2 };
+    let victims = victims(game, plot, radius);
+    if victims.iter().any(|&p| {
+        p != actor
+            && game
+                .diplomacy
+                .relation(actor, p)
+                .is_some_and(|r| r.friendship || r.alliance || r.peace_until > game.turn)
+    }) {
+        return Err("nuclear blast would violate protected diplomatic relationship".into());
+    }
+    Ok(())
+}
+fn affected(game: &Game, plot: PlotId, radius: u32) -> Vec<PlotId> {
+    game.board
+        .ids()
+        .filter(|&p| game.board.distance(plot, p).is_some_and(|d| d <= radius))
+        .collect()
+}
+fn victims(game: &Game, plot: PlotId, radius: u32) -> BTreeSet<PlayerId> {
+    let tiles: BTreeSet<_> = affected(game, plot, radius).into_iter().collect();
+    game.units
+        .iter()
+        .filter(|(_, u)| tiles.contains(&u.plot))
+        .map(|(_, u)| u.owner)
+        .chain(
+            tiles
+                .iter()
+                .filter_map(|&p| game.board.get(p).unwrap().owner),
+        )
+        .collect()
+}
+pub(super) fn launch(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    l: Launcher,
+    d: Device,
+    plot: PlotId,
+) {
+    let a = game.systems.air.arsenals.get_mut(&actor).unwrap();
+    match d {
+        Device::Nuclear => a.nuclear -= 1,
+        Device::Thermonuclear => a.thermonuclear -= 1,
+    }
+    let radius = if d == Device::Nuclear { 1 } else { 2 };
+    for v in victims(game, plot, radius) {
+        if v != actor {
+            let r = game.diplomacy.relation_mut(actor, v);
+            r.at_war = true;
+            r.open_borders = false;
+            r.grievances =
+                r.grievances
+                    .saturating_add(if d == Device::Nuclear { 250 } else { 500 });
+        }
+    }
+    let mut intercepted = false;
+    match l {
+        Launcher::Bomber(id) => {
+            let damage = intercept(rules, game, actor, id, plot);
+            intercepted = damage >= 50 || !game.units.contains(id);
+            if let Some(u) = game.units.get_mut(id) {
+                u.movement = 0;
+                u.attacks_remaining -= 1;
+            }
+        }
+        Launcher::NuclearSubmarine(id) => {
+            let u = game.units.get_mut(id).unwrap();
+            u.movement = 0;
+            u.attacks_remaining -= 1;
+        }
+        Launcher::MissileSilo(_) => {}
+    }
+    if !matches!(l, Launcher::Bomber(_)) {
+        // Approximation: strongest hostile anti-air battery grants one 40% missile interception attempt.
+        let defended = game.units.iter().any(|(_, u)| {
+            crate::systems::is_at_war(game, actor, u.owner)
+                && aa_strength(rules, u) > 0
+                && game.board.distance(u.plot, plot).is_some_and(|d| d <= 1)
+        });
+        if defended {
+            intercepted = game.rng.gameplay.below(100).unwrap() < 40;
+        }
+    }
+    if intercepted {
+        return;
+    }
+    let radius = if d == Device::Nuclear { 1 } else { 2 };
+    let duration = if d == Device::Nuclear { 10 } else { 20 };
+    let plots = affected(game, plot, radius);
+    let tiles: BTreeSet<_> = plots.iter().copied().collect();
+    let dead: Vec<_> = game
+        .units
+        .iter()
+        .filter(|(_, u)| tiles.contains(&u.plot))
+        .map(|(id, _)| id)
+        .collect();
+    for id in dead {
+        remove_unit(game, id)
+    }
+    let city_ids: Vec<_> = game
+        .cities
+        .iter()
+        .filter(|(_, c)| tiles.contains(&c.plot))
+        .map(|(id, _)| id)
+        .collect();
+    for id in city_ids {
+        let c = game.cities.get_mut(id).unwrap();
+        c.population = (c.population / 2).max(1);
+        c.hp = 1;
+        c.walls = 0;
+    }
+    for p in plots {
+        let tile = game.board.get_mut(p).unwrap();
+        tile.pillaged = true;
+        if let Some(i) = &mut tile.improvement {
+            i.pillaged = true
+        }
+        if let Some(id) = tile.district
+            && let Some(d) = game.districts.get_mut(id)
+            && d.kind != "city_center"
+        {
+            d.pillaged = true;
+        }
+        game.systems
+            .air
+            .fallout
+            .insert(p, game.turn.saturating_add(duration));
+    }
+    game.systems.air.detonations = game.systems.air.detonations.saturating_add(1);
+    game.world.co2 = game
+        .world
+        .co2
+        .saturating_add(if d == Device::Nuclear { 100 } else { 200 });
+}
+pub(super) fn legal_candidates(game: &Game, actor: PlayerId, out: &mut Vec<Command>) {
+    let Some(p) = game.players.get(actor) else {
+        return;
+    };
+    let Some(a) = game.systems.air.arsenals.get(&actor) else {
+        return;
+    };
+    if a.nuclear == 0 && a.thermonuclear == 0 {
+        return;
+    }
+    let mut launchers = vec![];
+    for &id in &p.units {
+        if let Some(u) = game.units.get(id) {
+            if game.systems.air.aircraft.contains_key(&id) {
+                launchers.push(Launcher::Bomber(id))
+            }
+            if u.kind == "nuclear_submarine" {
+                launchers.push(Launcher::NuclearSubmarine(id))
+            }
+        }
+    }
+    for plot in game.board.ids() {
+        if game.board.get(plot).is_some_and(|p| {
+            p.owner == Some(actor)
+                && p.improvement
+                    .as_ref()
+                    .is_some_and(|i| i.kind == "missile_silo")
+        }) {
+            launchers.push(Launcher::MissileSilo(plot))
+        }
+    }
+    for launcher in launchers {
+        for &plot in &p.visible {
+            for device in [Device::Nuclear, Device::Thermonuclear] {
+                out.push(Command::Launch {
+                    launcher,
+                    device,
+                    plot,
+                })
+            }
+        }
+    }
+}
+pub(super) fn install_rules(rules: &mut Ruleset) {
+    for (key, tech, cost) in [
+        ("manhattan_project", "nuclear_fission", 100000),
+        ("operation_ivy", "nuclear_fusion", 100000),
+        ("build_nuclear_device", "nuclear_fission", 80000),
+        ("build_thermonuclear_device", "nuclear_fusion", 100000),
+    ] {
+        rules.projects.entry(key.into()).or_insert(ProjectDef {
+            name: key.replace('_', " "),
+            cost,
+            requirements: Requirements {
+                technology: Some(tech.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+    rules
+        .districts
+        .entry("aerodrome".into())
+        .or_insert(DistrictDef {
+            name: "Aerodrome".into(),
+            cost: 54000,
+            specialty: true,
+            population_required: 1,
+            requirements: Requirements {
+                technology: Some("flight".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    for (key, cost, pre) in [("hangar", 12000, None), ("airport", 44000, Some("hangar"))] {
+        rules.buildings.entry(key.into()).or_insert(BuildingDef {
+            name: key.into(),
+            district: "aerodrome".into(),
+            cost,
+            gold_cost: cost * 4,
+            prerequisite_building: pre.map(str::to_owned),
+            requirements: Requirements {
+                technology: Some(
+                    if key == "hangar" {
+                        "flight"
+                    } else {
+                        "advanced_flight"
+                    }
+                    .into(),
+                ),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+    for (key, tech) in [("airstrip", "flight"), ("missile_silo", "rocketry")] {
+        rules
+            .improvements
+            .entry(key.into())
+            .or_insert(ImprovementDef {
+                name: key.replace('_', " "),
+                valid_terrains: vec![
+                    Terrain::Grassland,
+                    Terrain::Plains,
+                    Terrain::Desert,
+                    Terrain::Tundra,
+                    Terrain::Snow,
+                ],
+                requirements: Requirements {
+                    technology: Some(tech.into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+    }
+}

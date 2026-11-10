@@ -1,0 +1,605 @@
+//! Approximate, public-documentation-inspired air operations. Decisions are external.
+mod wmd;
+use crate::{
+    ids::*,
+    model::*,
+    rules::{Domain, Ruleset, UnitClass},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+pub use wmd::{Device, Launcher, on_project_completed, validate_project};
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Base {
+    City(CityId),
+    Aerodrome(DistrictId),
+    Airstrip(PlotId),
+    Carrier(UnitId),
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Aircraft {
+    pub base: Base,
+    pub patrol: Option<PlotId>,
+    pub intercepted: bool,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Arsenal {
+    pub manhattan: bool,
+    pub ivy: bool,
+    pub nuclear: u32,
+    pub thermonuclear: u32,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct State {
+    pub aircraft: BTreeMap<UnitId, Aircraft>,
+    pub arsenals: BTreeMap<PlayerId, Arsenal>,
+    pub fallout: BTreeMap<PlotId, u32>,
+    pub detonations: u32,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Target {
+    Unit(UnitId),
+    City(CityId),
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Command {
+    Rebase {
+        unit: UnitId,
+        base: Base,
+    },
+    Patrol {
+        unit: UnitId,
+        plot: PlotId,
+    },
+    ReturnToBase {
+        unit: UnitId,
+    },
+    Strike {
+        unit: UnitId,
+        target: Target,
+    },
+    Launch {
+        launcher: Launcher,
+        device: Device,
+        plot: PlotId,
+    },
+    CleanFallout {
+        unit: UnitId,
+    },
+}
+pub fn base_info(rules: &Ruleset, game: &Game, base: Base) -> Option<(PlayerId, PlotId, usize)> {
+    match base {
+        Base::City(id) => game.cities.get(id).map(|c| (c.owner, c.plot, 1)),
+        Base::Aerodrome(id) => game
+            .districts
+            .get(id)
+            .filter(|d| d.kind == "aerodrome" && !d.pillaged)
+            .and_then(|d| {
+                game.cities.get(d.city).map(|c| {
+                    (
+                        c.owner,
+                        d.plot,
+                        2 + 3 * usize::from(d.buildings.contains("hangar"))
+                            + 3 * usize::from(d.buildings.contains("airport")),
+                    )
+                })
+            }),
+        Base::Airstrip(id) => game
+            .board
+            .get(id)
+            .filter(|p| {
+                p.improvement
+                    .as_ref()
+                    .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
+            })
+            .and_then(|p| p.owner.map(|o| (o, id, 3))),
+        Base::Carrier(id) => game
+            .units
+            .get(id)
+            .filter(|u| {
+                rules
+                    .units
+                    .get(&u.kind)
+                    .is_some_and(|d| d.class == UnitClass::NavalCarrier)
+            })
+            .map(|u| (u.owner, u.plot, 2)),
+    }
+}
+pub fn bases(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Base> {
+    let mut out: Vec<_> = game
+        .cities
+        .iter()
+        .map(|(i, _)| Base::City(i))
+        .chain(game.districts.iter().map(|(i, _)| Base::Aerodrome(i)))
+        .chain(game.board.ids().map(Base::Airstrip))
+        .chain(game.units.iter().map(|(i, _)| Base::Carrier(i)))
+        .collect();
+    out.retain(|b| base_info(rules, game, *b).is_some_and(|(o, _, _)| o == actor));
+    out
+}
+fn occupancy(game: &Game, base: Base) -> usize {
+    game.systems
+        .air
+        .aircraft
+        .values()
+        .filter(|a| a.base == base)
+        .count()
+}
+pub fn can_deploy(rules: &Ruleset, game: &Game, actor: PlayerId, plot: PlotId) -> bool {
+    bases(rules, game, actor).into_iter().any(|b| {
+        base_info(rules, game, b).is_some_and(|(_, p, n)| p == plot && occupancy(game, b) < n)
+    })
+}
+fn ready<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    id: UnitId,
+) -> Result<&'a Unit, String> {
+    let u = game
+        .units
+        .get(id)
+        .filter(|u| u.owner == actor && u.hp > 0 && u.movement > 0)
+        .ok_or("aircraft not ready")?;
+    if !rules
+        .units
+        .get(&u.kind)
+        .is_some_and(|d| d.domain == Domain::Air)
+        || !game.systems.air.aircraft.contains_key(&id)
+    {
+        return Err("unit is not a based aircraft".into());
+    }
+    Ok(u)
+}
+fn target_info(game: &Game, t: &Target) -> Option<(PlayerId, PlotId)> {
+    match t {
+        Target::Unit(id) => game.units.get(*id).map(|u| (u.owner, u.plot)),
+        Target::City(id) => game.cities.get(*id).map(|c| (c.owner, c.plot)),
+    }
+}
+pub fn validate(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<(), String> {
+    if !game.players.get(actor).is_some_and(|p| p.alive) {
+        return Err("unknown or eliminated player".into());
+    }
+    match cmd {
+        Command::Launch {
+            launcher,
+            device,
+            plot,
+        } => return wmd::validate_launch(rules, game, actor, *launcher, *device, *plot),
+        Command::CleanFallout { unit } => {
+            let u = game.units.get(*unit).ok_or("missing cleanup unit")?;
+            if u.owner == actor
+                && u.movement > 0
+                && u.charges > 0
+                && matches!(u.kind.as_str(), "builder" | "military_engineer")
+                && game.systems.air.fallout.contains_key(&u.plot)
+                && game
+                    .board
+                    .get(u.plot)
+                    .is_some_and(|p| p.owner == Some(actor))
+            {
+                return Ok(());
+            }
+            return Err("cleanup requires charged builder or engineer on owned fallout".into());
+        }
+        Command::Rebase { unit, base } => {
+            let u = ready(rules, game, actor, *unit)?;
+            let (owner, plot, cap) = base_info(rules, game, *base).ok_or("invalid air base")?;
+            if owner != actor
+                || occupancy(game, *base) >= cap
+                || game.systems.air.aircraft[unit].base == *base
+                || !game
+                    .board
+                    .distance(u.plot, plot)
+                    .is_some_and(|d| d <= rules.units[&u.kind].movement.max(0) as u32 * 2)
+            {
+                return Err("rebase capacity, ownership or range failed".into());
+            }
+        }
+        Command::Patrol { unit, plot } => {
+            let u = ready(rules, game, actor, *unit)?;
+            let (_, home, _) = base_info(rules, game, game.systems.air.aircraft[unit].base)
+                .ok_or("missing base")?;
+            if rules.units[&u.kind].class != UnitClass::AirFighter
+                || !game.players.get(actor).unwrap().visible.contains(plot)
+                || !game
+                    .board
+                    .distance(home, *plot)
+                    .is_some_and(|d| d <= rules.units[&u.kind].movement.max(0) as u32)
+            {
+                return Err("fighter patrol needs visible destination in range".into());
+            }
+        }
+        Command::ReturnToBase { unit } => {
+            let u = game.units.get(*unit).ok_or("missing aircraft")?;
+            if u.owner != actor
+                || !game
+                    .systems
+                    .air
+                    .aircraft
+                    .get(unit)
+                    .is_some_and(|a| a.patrol.is_some())
+            {
+                return Err("aircraft is not patrolling".into());
+            }
+        }
+        Command::Strike { unit, target } => {
+            let u = ready(rules, game, actor, *unit)?;
+            let (owner, plot) = target_info(game, target).ok_or("missing strike target")?;
+            if u.attacks_remaining == 0
+                || !crate::systems::is_at_war(game, actor, owner)
+                || !game.players.get(actor).unwrap().visible.contains(&plot)
+                || !game
+                    .board
+                    .distance(u.plot, plot)
+                    .is_some_and(|d| d <= rules.units[&u.kind].range)
+                || matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|v|rules.units[&v.kind].domain==Domain::Air))
+            {
+                return Err("invalid strike target or range".into());
+            }
+        }
+    }
+    Ok(())
+}
+pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+    if let Err(e) = validate(rules, game, actor, &cmd) {
+        return vec![e];
+    }
+    match cmd {
+        Command::Rebase { unit, base } => {
+            let plot = base_info(rules, game, base).unwrap().1;
+            let u = game.units.get_mut(unit).unwrap();
+            u.plot = plot;
+            u.movement = 0;
+            let a = game.systems.air.aircraft.get_mut(&unit).unwrap();
+            a.base = base;
+            a.patrol = None;
+        }
+        Command::Patrol { unit, plot } => {
+            game.units.get_mut(unit).unwrap().plot = plot;
+            game.units.get_mut(unit).unwrap().movement = 0;
+            game.systems.air.aircraft.get_mut(&unit).unwrap().patrol = Some(plot);
+        }
+        Command::ReturnToBase { unit } => {
+            let base = game.systems.air.aircraft[&unit].base;
+            let plot = base_info(rules, game, base).unwrap().1;
+            game.units.get_mut(unit).unwrap().plot = plot;
+            game.systems.air.aircraft.get_mut(&unit).unwrap().patrol = None;
+        }
+        Command::Strike { unit, target } => {
+            let plot = target_info(game, &target).unwrap().1;
+            intercept(rules, game, actor, unit, plot);
+            if let Some(u) = game.units.get(unit) {
+                let def = &rules.units[&u.kind];
+                let attack = def.ranged.max(def.bombard);
+                let defense = match target {
+                    Target::Unit(id) => {
+                        rules.units[&game.units.get(id).unwrap().kind].melee.max(10)
+                    }
+                    Target::City(id) => 35 + game.cities.get(id).unwrap().walls / 10,
+                };
+                let roll = game.rng.gameplay.below(11).unwrap() as i32 - 5;
+                let damage =
+                    ((30.0 * ((attack - defense) as f64 * 0.04).exp()) as i32 + roll).clamp(1, 100);
+                match target {
+                    Target::Unit(id) => {
+                        game.units.get_mut(id).unwrap().hp -= damage;
+                        if game.units.get(id).unwrap().hp <= 0 {
+                            remove_unit(game, id)
+                        }
+                    }
+                    Target::City(id) => {
+                        let c = game.cities.get_mut(id).unwrap();
+                        let wall = damage.min(c.walls);
+                        c.walls -= wall;
+                        c.hp = (c.hp - (damage - wall)).max(1)
+                    }
+                }
+                let u = game.units.get_mut(unit).unwrap();
+                u.attacks_remaining -= 1;
+                u.movement = 0;
+            }
+        }
+        Command::Launch {
+            launcher,
+            device,
+            plot,
+        } => wmd::launch(rules, game, actor, launcher, device, plot),
+        Command::CleanFallout { unit } => {
+            let u = game.units.get_mut(unit).unwrap();
+            game.systems.air.fallout.remove(&u.plot);
+            u.charges -= 1;
+            u.movement = 0;
+            if u.charges == 0 {
+                remove_unit(game, unit)
+            }
+        }
+    }
+    let mut e = reconcile(rules, game);
+    e.push("air operation completed (approximate rules)".into());
+    e
+}
+fn aa_strength(rules: &Ruleset, u: &Unit) -> i32 {
+    match u.kind.as_str() {
+        "anti_air_gun" => 90,
+        "mobile_sam" => 100,
+        "battleship" => 70,
+        "missile_cruiser" => 110,
+        "destroyer" => 90,
+        _ => {
+            if rules
+                .units
+                .get(&u.kind)
+                .is_some_and(|d| d.class == UnitClass::GiantDeathRobot)
+            {
+                130
+            } else {
+                0
+            }
+        }
+    }
+}
+/// One strongest eligible defender, stable ID tie order; a single explicit gameplay draw.
+fn intercept(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    attacker: UnitId,
+    plot: PlotId,
+) -> i32 {
+    let mut best = None;
+    for (id, u) in game.units.iter() {
+        if !crate::systems::is_at_war(game, actor, u.owner) {
+            continue;
+        }
+        let patrol = game
+            .systems
+            .air
+            .aircraft
+            .get(&id)
+            .filter(|a| a.patrol.is_some() && !a.intercepted);
+        let strength = patrol.map_or_else(|| aa_strength(rules, u), |_| rules.units[&u.kind].melee);
+        if strength > 0
+            && game.board.distance(u.plot, plot).is_some_and(|d| d <= 1)
+            && best.is_none_or(|(_, s)| strength > s)
+        {
+            best = Some((id, strength));
+        }
+    }
+    let Some((id, strength)) = best else { return 0 };
+    let Some(u) = game.units.get(attacker) else {
+        return 0;
+    };
+    let defense = rules.units[&u.kind].melee.max(10);
+    let damage = ((30.0 * ((strength - defense) as f64 * 0.04).exp()) as i32
+        + game.rng.gameplay.below(11).unwrap() as i32
+        - 5)
+    .clamp(1, 100);
+    if let Some(a) = game.systems.air.aircraft.get_mut(&id) {
+        a.intercepted = true
+    }
+    game.units.get_mut(attacker).unwrap().hp -= damage;
+    if game.units.get(attacker).unwrap().hp <= 0 {
+        remove_unit(game, attacker)
+    }
+    damage
+}
+fn remove_unit(game: &mut Game, id: UnitId) {
+    if let Some(u) = game.units.remove(id)
+        && let Some(p) = game.players.get_mut(u.owner)
+    {
+        p.units.retain(|i| *i != id);
+    }
+    game.systems.air.aircraft.remove(&id);
+    crate::tactics::cleanup(game);
+}
+/// Synchronizes cargo after carrier movement; loss/capture of home base destroys its aircraft.
+pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let ids: Vec<_> = game.systems.air.aircraft.keys().copied().collect();
+    let mut e = vec![];
+    let mut occupied: BTreeMap<Base, usize> = BTreeMap::new();
+    for id in ids {
+        let a = game.systems.air.aircraft[&id].clone();
+        let Some(u) = game.units.get(id) else {
+            game.systems.air.aircraft.remove(&id);
+            continue;
+        };
+        let owner = u.owner;
+        match base_info(rules, game, a.base) {
+            Some((o, p, capacity)) if o == owner => {
+                let count = occupied.entry(a.base).or_default();
+                if *count >= capacity {
+                    remove_unit(game, id);
+                    e.push("aircraft lost after air base capacity reduction".into());
+                    continue;
+                }
+                *count += 1;
+                if a.patrol.is_none() {
+                    game.units.get_mut(id).unwrap().plot = p
+                } else if matches!(a.base, Base::Carrier(_))
+                    && !game
+                        .board
+                        .distance(p, u.plot)
+                        .is_some_and(|d| d <= rules.units[&u.kind].movement.max(0) as u32)
+                {
+                    game.units.get_mut(id).unwrap().plot = p;
+                    game.systems.air.aircraft.get_mut(&id).unwrap().patrol = None;
+                }
+            }
+            _ => {
+                remove_unit(game, id);
+                e.push("aircraft lost with air base".into())
+            }
+        }
+    }
+    let unbased: Vec<_> = game
+        .units
+        .iter()
+        .filter(|(id, u)| {
+            rules
+                .units
+                .get(&u.kind)
+                .is_some_and(|d| d.domain == Domain::Air)
+                && !game.systems.air.aircraft.contains_key(id)
+        })
+        .map(|(id, u)| (id, u.owner, u.plot))
+        .collect();
+    for (id, owner, plot) in unbased {
+        if let Some(base) = bases(rules, game, owner).into_iter().find(|b| {
+            base_info(rules, game, *b).is_some_and(|(_, p, n)| p == plot && occupancy(game, *b) < n)
+        }) {
+            game.systems.air.aircraft.insert(
+                id,
+                Aircraft {
+                    base,
+                    patrol: None,
+                    intercepted: false,
+                },
+            );
+        } else {
+            remove_unit(game, id);
+            e.push("unbased aircraft lost: no available air slot".into())
+        }
+    }
+    e
+}
+pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    let e = reconcile(rules, game);
+    if let Some(a) = game.systems.air.arsenals.get(&actor) {
+        let maintenance = i64::from(a.nuclear) * 1400 + i64::from(a.thermonuclear) * 1600;
+        if let Some(p) = game.players.get_mut(actor) {
+            p.gold = (i64::from(p.gold) - maintenance)
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        }
+    }
+    for (&id, a) in &mut game.systems.air.aircraft {
+        if game.units.get(id).is_some_and(|u| u.owner == actor) {
+            a.intercepted = false;
+        }
+    }
+    let ids: Vec<_> = game
+        .units
+        .iter()
+        .filter(|(_, u)| u.owner == actor && game.systems.air.fallout.contains_key(&u.plot))
+        .map(|(id, _)| id)
+        .collect();
+    for id in ids {
+        let u = game.units.get_mut(id).unwrap();
+        u.hp -= 50;
+        if u.hp <= 0 {
+            remove_unit(game, id)
+        }
+    }
+    e
+}
+pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    game.systems
+        .air
+        .fallout
+        .retain(|_, until| *until > game.turn);
+    reconcile(rules, game)
+}
+pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
+    let Some(p) = game.players.get(actor) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    let bs = bases(rules, game, actor);
+    for &unit in &p.units {
+        out.push(Command::CleanFallout { unit });
+        out.push(Command::ReturnToBase { unit });
+        if game.systems.air.aircraft.contains_key(&unit) {
+            out.extend(bs.iter().map(|&base| Command::Rebase { unit, base }));
+            out.extend(p.visible.iter().map(|&plot| Command::Patrol { unit, plot }));
+            for (target, u) in game.units.iter() {
+                if p.visible.contains(&u.plot) {
+                    out.push(Command::Strike {
+                        unit,
+                        target: Target::Unit(target),
+                    })
+                }
+            }
+            for (target, c) in game.cities.iter() {
+                if p.visible.contains(&c.plot) {
+                    out.push(Command::Strike {
+                        unit,
+                        target: Target::City(target),
+                    })
+                }
+            }
+        }
+    }
+    wmd::legal_candidates(game, actor, &mut out);
+    out.retain(|c| validate(rules, game, actor, c).is_ok());
+    out
+}
+pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    for (id, u) in game.units.iter() {
+        if rules
+            .units
+            .get(&u.kind)
+            .is_some_and(|d| d.domain == Domain::Air)
+            && !game.systems.air.aircraft.contains_key(&id)
+        {
+            return Err("aircraft missing typed basing state".into());
+        }
+    }
+    for (&id, a) in &game.systems.air.aircraft {
+        let u = game
+            .units
+            .get(id)
+            .ok_or("aircraft state references missing unit")?;
+        let (o, p, n) = base_info(rules, game, a.base).ok_or("aircraft references invalid base")?;
+        if rules.units[&u.kind].domain != Domain::Air
+            || o != u.owner
+            || occupancy(game, a.base) > n
+            || a.patrol.unwrap_or(p) != u.plot
+        {
+            return Err("invalid aircraft basing or capacity".into());
+        }
+        if let Some(patrol) = a.patrol
+            && (rules.units[&u.kind].class != UnitClass::AirFighter
+                || !game
+                    .board
+                    .distance(p, patrol)
+                    .is_some_and(|d| d <= rules.units[&u.kind].movement.max(0) as u32))
+        {
+            return Err("invalid fighter patrol".into());
+        }
+    }
+    for (&p, &until) in &game.systems.air.fallout {
+        if game.board.get(p).is_none() || until <= game.turn {
+            return Err("invalid fallout lifetime or tile".into());
+        }
+    }
+    for a in game.systems.air.arsenals.values() {
+        if a.ivy && !a.manhattan || a.nuclear > 0 && !a.manhattan || a.thermonuclear > 0 && !a.ivy {
+            return Err("nuclear inventory missing project prerequisites".into());
+        }
+    }
+    if game
+        .systems
+        .air
+        .arsenals
+        .keys()
+        .any(|p| !game.players.contains(*p))
+    {
+        return Err("arsenal references missing player".into());
+    }
+    Ok(())
+}
+pub fn install_rules(rules: &mut Ruleset) {
+    wmd::install_rules(rules);
+}
+pub fn fallout_at(game: &Game, plot: PlotId) -> bool {
+    game.systems
+        .air
+        .fallout
+        .get(&plot)
+        .is_some_and(|until| *until > game.turn)
+}
