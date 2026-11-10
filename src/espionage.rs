@@ -1,0 +1,622 @@
+//! Approximate espionage with external mission, escape and promotion decisions.
+mod turns;
+use crate::{ids::*, model::*, rules::*};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+pub use turns::{on_player_turn, on_round, reconcile, success_probability, validate_state};
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct State {
+    pub spies: BTreeMap<UnitId, Spy>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Spy {
+    pub owner: PlayerId,
+    pub level: u8,
+    pub promotions: BTreeSet<Promotion>,
+    pub promotion_pending: bool,
+    pub sources_until: u32,
+    pub status: MissionState,
+    pub intel: Vec<DistrictIntel>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DistrictIntel {
+    pub district: DistrictId,
+    pub kind: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MissionState {
+    Home,
+    Traveling {
+        city: CityId,
+        owner: PlayerId,
+        due: u32,
+    },
+    Ready {
+        city: CityId,
+        owner: PlayerId,
+    },
+    Active {
+        city: CityId,
+        owner: PlayerId,
+        mission: Mission,
+        district: Option<DistrictId>,
+        due: u32,
+    },
+    EscapeChoice {
+        city: CityId,
+        captor: PlayerId,
+    },
+    Captured {
+        captor: PlayerId,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Mission {
+    GainSources,
+    ListeningPost,
+    Counterspy,
+    SiphonFunds,
+    StealTechBoost,
+    GreatWorkHeist,
+    DisruptRocketry,
+    BreachDam,
+    SabotageProduction,
+    RecruitPartisans,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct MissionDef {
+    pub mission: Mission,
+    pub duration: u32,
+    pub base_success: u8,
+    pub district: Option<&'static str>,
+}
+pub const MISSIONS: [MissionDef; 10] = [
+    MissionDef {
+        mission: Mission::GainSources,
+        duration: 8,
+        base_success: 100,
+        district: None,
+    },
+    MissionDef {
+        mission: Mission::ListeningPost,
+        duration: 8,
+        base_success: 100,
+        district: None,
+    },
+    MissionDef {
+        mission: Mission::Counterspy,
+        duration: 16,
+        base_success: 100,
+        district: None,
+    },
+    MissionDef {
+        mission: Mission::SiphonFunds,
+        duration: 8,
+        base_success: 56,
+        district: Some("commercial_hub"),
+    },
+    MissionDef {
+        mission: Mission::StealTechBoost,
+        duration: 8,
+        base_success: 35,
+        district: Some("campus"),
+    },
+    MissionDef {
+        mission: Mission::GreatWorkHeist,
+        duration: 8,
+        base_success: 20,
+        district: Some("theater_square"),
+    },
+    MissionDef {
+        mission: Mission::DisruptRocketry,
+        duration: 8,
+        base_success: 20,
+        district: Some("spaceport"),
+    },
+    MissionDef {
+        mission: Mission::BreachDam,
+        duration: 8,
+        base_success: 35,
+        district: Some("dam"),
+    },
+    MissionDef {
+        mission: Mission::SabotageProduction,
+        duration: 8,
+        base_success: 35,
+        district: Some("industrial_zone"),
+    },
+    MissionDef {
+        mission: Mission::RecruitPartisans,
+        duration: 8,
+        base_success: 10,
+        district: Some("neighborhood"),
+    },
+];
+pub fn mission_def(m: Mission) -> &'static MissionDef {
+    MISSIONS.iter().find(|d| d.mission == m).unwrap()
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Promotion {
+    AceDriver,
+    CatBurglar,
+    ConArtist,
+    Demolitions,
+    Disguise,
+    GuerillaLeader,
+    RocketScientist,
+    Seduction,
+    Technologist,
+    Quartermaster,
+}
+pub const PROMOTIONS: [Promotion; 10] = [
+    Promotion::AceDriver,
+    Promotion::CatBurglar,
+    Promotion::ConArtist,
+    Promotion::Demolitions,
+    Promotion::Disguise,
+    Promotion::GuerillaLeader,
+    Promotion::RocketScientist,
+    Promotion::Seduction,
+    Promotion::Technologist,
+    Promotion::Quartermaster,
+];
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EscapeRoute {
+    Foot,
+    Vehicle,
+    Boat,
+    Air,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Command {
+    Travel {
+        spy: UnitId,
+        city: CityId,
+    },
+    Start {
+        spy: UnitId,
+        mission: Mission,
+        district: Option<DistrictId>,
+    },
+    Recall {
+        spy: UnitId,
+    },
+    Escape {
+        spy: UnitId,
+        route: EscapeRoute,
+    },
+    Promote {
+        spy: UnitId,
+        promotion: Promotion,
+    },
+    Release {
+        spy: UnitId,
+    },
+}
+pub fn install_rules(rules: &mut Ruleset) {
+    rules.units.insert(
+        "spy".into(),
+        UnitDef {
+            name: "Spy".into(),
+            era: Era::Renaissance,
+            class: UnitClass::Civilian,
+            cost: 22500,
+            maintenance: 400,
+            movement: 1,
+            sight: 0,
+            requirements: Requirements {
+                civic: Some("diplomatic_service".into()),
+                ..Requirements::default()
+            },
+            ..UnitDef::default()
+        },
+    );
+}
+pub fn capacity(game: &Game, actor: PlayerId) -> usize {
+    let Some(p) = game.players.get(actor) else {
+        return 0;
+    };
+    if !p.civics.contains("diplomatic_service") {
+        return 0;
+    }
+    1 + ["nationalism", "ideology", "cold_war", "computers"]
+        .iter()
+        .filter(|k| p.civics.contains(**k) || p.technologies.contains(**k))
+        .count()
+        + usize::from(game.districts.iter().any(|(_, d)| {
+            game.cities.get(d.city).is_some_and(|c| c.owner == actor)
+                && d.buildings.contains("intelligence_agency")
+        }))
+}
+pub fn can_produce_spy(game: &Game, actor: PlayerId) -> bool {
+    let living = game
+        .units
+        .iter()
+        .filter(|(_, u)| u.owner == actor && u.kind == "spy")
+        .count();
+    let queued = game
+        .cities
+        .iter()
+        .filter(|(_, c)| c.owner == actor && c.production == Some(Production::Unit("spy".into())))
+        .count();
+    living + queued < capacity(game, actor)
+}
+pub fn is_covert_unit(game: &Game, unit: UnitId) -> bool {
+    game.units.get(unit).is_some_and(|u| u.kind == "spy")
+}
+pub fn is_deployed(game: &Game, unit: UnitId) -> bool {
+    is_covert_unit(game, unit)
+}
+fn known_city(game: &Game, actor: PlayerId, city: CityId) -> bool {
+    let Some(c) = game.cities.get(city) else {
+        return false;
+    };
+    c.owner == actor
+        || game.players.get(actor).is_some_and(|p| {
+            p.met.contains(&c.owner)
+                && p.known_plots
+                    .get(&c.plot)
+                    .is_some_and(|v| v.city == Some(city))
+        })
+}
+fn own_spy(game: &Game, actor: PlayerId, id: UnitId) -> bool {
+    game.units
+        .get(id)
+        .is_some_and(|u| u.kind == "spy" && u.owner == actor)
+}
+fn location(s: &MissionState) -> Option<(CityId, PlayerId)> {
+    match *s {
+        MissionState::Ready { city, owner }
+        | MissionState::Traveling { city, owner, .. }
+        | MissionState::Active { city, owner, .. } => Some((city, owner)),
+        _ => None,
+    }
+}
+pub fn validate(
+    _rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<(), String> {
+    if !game
+        .players
+        .get(actor)
+        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+    {
+        return Err("living major civilization required".into());
+    }
+    if let Command::Release { spy } = cmd {
+        return if game
+            .systems
+            .espionage
+            .spies
+            .get(spy)
+            .is_some_and(|s| matches!(s.status,MissionState::Captured{captor} if captor==actor))
+        {
+            Ok(())
+        } else {
+            Err("not your prisoner".into())
+        };
+    }
+    let id = match *cmd {
+        Command::Travel { spy, .. }
+        | Command::Start { spy, .. }
+        | Command::Recall { spy }
+        | Command::Escape { spy, .. }
+        | Command::Promote { spy, .. }
+        | Command::Release { spy } => spy,
+    };
+    if !own_spy(game, actor, id) {
+        return Err("owned spy required".into());
+    }
+    let s = game.systems.espionage.spies.get(&id);
+    match cmd {
+        Command::Travel { city, .. } => {
+            if !known_city(game, actor, *city) {
+                return Err("known city required".into());
+            }
+            let c = game.cities.get(*city).unwrap();
+            if !game
+                .players
+                .get(c.owner)
+                .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+                || game
+                    .diplomacy
+                    .relation(actor, c.owner)
+                    .is_some_and(|r| r.alliance)
+            {
+                return Err("cannot deploy to allied or non-major city".into());
+            }
+            if s.is_some_and(|s| {
+                !matches!(s.status, MissionState::Home | MissionState::Ready { .. })
+            }) {
+                return Err("spy is busy".into());
+            }
+        }
+        Command::Start {
+            mission, district, ..
+        } => {
+            let s = s.ok_or("deploy spy first")?;
+            let MissionState::Ready { city, owner } = s.status else {
+                return Err("spy must be established".into());
+            };
+            if game.cities.get(city).is_none_or(|c| c.owner != owner) {
+                return Err("city control changed".into());
+            }
+            if (*mission == Mission::Counterspy) != (owner == actor) {
+                return Err("counterspy in own city; other missions in foreign cities".into());
+            }
+            if *mission == Mission::Counterspy {
+                if !district.is_some_and(|id| {
+                    game.districts
+                        .get(id)
+                        .is_some_and(|d| d.city == city && !d.pillaged)
+                }) {
+                    return Err("own functioning district required".into());
+                }
+            } else if let Some(kind) = mission_def(*mission).district {
+                if !district
+                    .is_some_and(|id| s.intel.iter().any(|d| d.district == id && d.kind == kind))
+                {
+                    return Err("reconnoitered mission district required".into());
+                }
+            } else if district.is_some() {
+                return Err("mission does not target a district".into());
+            }
+        }
+        Command::Recall { .. } => {
+            if s.is_none_or(|s| {
+                matches!(
+                    s.status,
+                    MissionState::Captured { .. } | MissionState::EscapeChoice { .. }
+                )
+            }) {
+                return Err("spy cannot recall".into());
+            }
+        }
+        Command::Escape { route, .. } => {
+            let s = s.ok_or("spy not deployed")?;
+            let MissionState::EscapeChoice { city, .. } = s.status else {
+                return Err("no pending escape".into());
+            };
+            if *route == EscapeRoute::Boat
+                && !game.cities.get(city).is_some_and(|c| {
+                    game.board.neighbors(c.plot).iter().any(|p| {
+                        game.board
+                            .plots
+                            .get(p.0 as usize)
+                            .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
+                    })
+                })
+            {
+                return Err("boat escape requires coastal city".into());
+            }
+            if *route == EscapeRoute::Air
+                && !game
+                    .players
+                    .get(actor)
+                    .unwrap()
+                    .technologies
+                    .contains("flight")
+            {
+                return Err("air escape requires Flight".into());
+            }
+        }
+        Command::Promote { promotion, .. } => {
+            if s.is_none_or(|s| {
+                !s.promotion_pending
+                    || s.promotions.contains(promotion)
+                    || s.promotions.len() >= 3
+                    || !matches!(s.status, MissionState::Home | MissionState::Ready { .. })
+            }) {
+                return Err("promotion unavailable".into());
+            }
+        }
+        Command::Release { .. } => unreachable!(),
+    }
+    Ok(())
+}
+fn fresh(owner: PlayerId) -> Spy {
+    Spy {
+        owner,
+        level: 0,
+        promotions: BTreeSet::new(),
+        promotion_pending: false,
+        sources_until: 0,
+        status: MissionState::Home,
+        intel: vec![],
+    }
+}
+pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+    match cmd {
+        Command::Travel { spy, city } => {
+            let owner = game.cities.get(city).unwrap().owner;
+            let due = game.turn
+                + if game
+                    .systems
+                    .espionage
+                    .spies
+                    .get(&spy)
+                    .is_some_and(|s| s.promotions.contains(&Promotion::Disguise))
+                {
+                    1
+                } else {
+                    3
+                };
+            let s = game
+                .systems
+                .espionage
+                .spies
+                .entry(spy)
+                .or_insert_with(|| fresh(actor));
+            s.sources_until = 0;
+            s.intel.clear();
+            s.status = MissionState::Traveling { city, owner, due };
+        }
+        Command::Start {
+            spy,
+            mission,
+            district,
+        } => {
+            let s = game.systems.espionage.spies.get_mut(&spy).unwrap();
+            let (city, owner) = location(&s.status).unwrap();
+            s.status = MissionState::Active {
+                city,
+                owner,
+                mission,
+                district,
+                due: game.turn + mission_def(mission).duration,
+            };
+        }
+        Command::Recall { spy } => {
+            let s = game.systems.espionage.spies.get_mut(&spy).unwrap();
+            s.status = MissionState::Home;
+            s.intel.clear();
+            s.sources_until = 0;
+        }
+        Command::Promote { spy, promotion } => {
+            let s = game.systems.espionage.spies.get_mut(&spy).unwrap();
+            s.promotions.insert(promotion);
+            s.promotion_pending = s.promotions.len() < usize::from(s.level);
+        }
+        Command::Release { spy } => {
+            let s = game.systems.espionage.spies.get_mut(&spy).unwrap();
+            s.status = MissionState::Home;
+            s.intel.clear();
+        }
+        Command::Escape { spy, route } => {
+            let s = &game.systems.espionage.spies[&spy];
+            let MissionState::EscapeChoice { captor, .. } = s.status else {
+                unreachable!()
+            };
+            let chance = (match route {
+                EscapeRoute::Foot => 80,
+                EscapeRoute::Vehicle => 65,
+                EscapeRoute::Boat => 70,
+                EscapeRoute::Air => 50,
+            }) + if s.promotions.contains(&Promotion::AceDriver) {
+                15
+            } else {
+                0
+            };
+            let roll = game.rng.gameplay.below(100).unwrap();
+            if roll < chance {
+                let city = game.players.get(actor).unwrap().capital;
+                let turn = game.turn;
+                let s = game.systems.espionage.spies.get_mut(&spy).unwrap();
+                s.status = city.map_or(MissionState::Home, |city| MissionState::Traveling {
+                    city,
+                    owner: actor,
+                    due: turn
+                        + match route {
+                            EscapeRoute::Foot => 6,
+                            EscapeRoute::Vehicle => 3,
+                            EscapeRoute::Boat => 4,
+                            EscapeRoute::Air => 1,
+                        },
+                });
+                s.intel.clear();
+                s.sources_until = 0;
+            } else if roll < 95 {
+                game.systems.espionage.spies.get_mut(&spy).unwrap().status =
+                    MissionState::Captured { captor };
+            } else {
+                turns::kill(game, spy);
+            }
+        }
+    }
+    vec!["espionage decision applied".into()]
+}
+pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
+    let mut out = vec![];
+    for (id, u) in game
+        .units
+        .iter()
+        .filter(|(_, u)| u.owner == actor && u.kind == "spy")
+    {
+        let _ = u;
+        for (city, _) in game.cities.iter() {
+            out.push(Command::Travel { spy: id, city });
+        }
+        out.push(Command::Recall { spy: id });
+        for route in [
+            EscapeRoute::Foot,
+            EscapeRoute::Vehicle,
+            EscapeRoute::Boat,
+            EscapeRoute::Air,
+        ] {
+            out.push(Command::Escape { spy: id, route });
+        }
+        for promotion in PROMOTIONS {
+            out.push(Command::Promote { spy: id, promotion });
+        }
+        if let Some(s) = game.systems.espionage.spies.get(&id) {
+            for d in MISSIONS {
+                out.push(Command::Start {
+                    spy: id,
+                    mission: d.mission,
+                    district: None,
+                });
+                for intel in &s.intel {
+                    out.push(Command::Start {
+                        spy: id,
+                        mission: d.mission,
+                        district: Some(intel.district),
+                    });
+                }
+            }
+        }
+    }
+    for &spy in game.systems.espionage.spies.keys() {
+        out.push(Command::Release { spy });
+    }
+    out.retain(|c| validate(rules, game, actor, c).is_ok());
+    out
+}
+pub fn diplomatic_visibility(game: &Game, observer: PlayerId, target: PlayerId) -> i32 {
+    game.systems.espionage.spies.values().filter(|s|s.owner==observer&&matches!(s.status,MissionState::Active{owner,mission:Mission::ListeningPost,..} if owner==target)).map(|s|if s.level>=2{2}else{1}).max().unwrap_or(0)
+}
+/// Policy projection: only owned agents and prisoners held by the observer.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Observation {
+    pub agents: BTreeMap<UnitId, Spy>,
+    pub prisoners: BTreeMap<UnitId, PlayerId>,
+    pub capacity: usize,
+}
+pub fn observe(game: &Game, actor: PlayerId) -> Observation {
+    Observation {
+        agents: game
+            .systems
+            .espionage
+            .spies
+            .iter()
+            .filter(|(_, s)| s.owner == actor)
+            .map(|(&id, s)| (id, s.clone()))
+            .collect(),
+        prisoners: game
+            .systems
+            .espionage
+            .spies
+            .iter()
+            .filter(|(_, s)| matches!(s.status,MissionState::Captured{captor} if captor==actor))
+            .map(|(&id, s)| (id, s.owner))
+            .collect(),
+        capacity: capacity(game, actor),
+    }
+}
+/// Rechecking production must not count the selected city's own queued agent twice.
+pub fn can_produce_spy_in_city(game: &Game, actor: PlayerId, city: CityId) -> bool {
+    let living = game
+        .units
+        .iter()
+        .filter(|(_, u)| u.owner == actor && u.kind == "spy")
+        .count();
+    let queued_elsewhere = game
+        .cities
+        .iter()
+        .filter(|(id, c)| {
+            *id != city && c.owner == actor && c.production == Some(Production::Unit("spy".into()))
+        })
+        .count();
+    living + queued_elsewhere < capacity(game, actor)
+}
