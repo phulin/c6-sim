@@ -30,7 +30,8 @@ can affect timings. Rules identity is `c6-sim-stock-v1`. Date: 2026-11-10.
 
 All compiled sources and benchmark code were committed at
 `268d7f0f2bc4c32b7ca6c5761413116329711083`; only this report was untracked during
-measurement. There were no source changes during the build or runs. CLI binary
+measurement. There were no source changes during the build or runs. Later production fixes
+may be descendants of this measured pin; timings are tied to this pin. CLI binary
 SHA-256: `9dd11bf67b2e80252a78f586685b877059883f436742fb34ee15cbe32ad177e6`.
 
 | Rounds/game | Games | Total commands | Elapsed seconds, run 1 / 2 | Commands/s, run 1 / 2 |
@@ -54,7 +55,7 @@ changes that would make timing comparisons misleading:
 
 Query timings below are microseconds per call, from one sequential probe run
 following self-play. Every actor knows the full board; there are five players,
-eight starting units, and no cities in these setup-only stress fixtures.
+eight starting units, and two city-state cities in these setup-only stress fixtures.
 
 | Board | Total units | Legal commands | Decision µs | Observe µs | Refresh all players µs | JSON snapshot µs |
 | --- | --- | --- | --- | --- | --- | --- |
