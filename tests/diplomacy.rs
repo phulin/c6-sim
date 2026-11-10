@@ -56,6 +56,15 @@ fn offers_require_acceptance_have_directional_access_and_ten_installments() {
     let (rules, mut game) = fixture();
     let a = PlayerId(0);
     let b = PlayerId(1);
+    // Both sides must unlock border agreements; the assertions exercise a grant,
+    // rather than the freely open borders of the pre-Early-Empire game.
+    for actor in [a, b] {
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert("early_empire".into());
+    }
     act(
         &rules,
         &mut game,
@@ -380,6 +389,15 @@ fn friendship_and_alliance_expire_without_allowing_early_war() {
     let (rules, mut game) = fixture();
     let a = PlayerId(0);
     let b = PlayerId(1);
+    // Civil Service enables alliances in both empires. Early Empire ensures
+    // expired alliance access is tested against closed ordinary borders.
+    for actor in [a, b] {
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .extend(["early_empire".into(), "civil_service".into()]);
+    }
     let terms = Terms {
         friendship: true,
         ..Terms::default()
@@ -484,21 +502,41 @@ fn envoy_tiers_and_supported_suzerain_bonus_change_city_yields() {
     let (rules, mut game) = fixture();
     let a = PlayerId(0);
     let cs = PlayerId(2);
+    // This test concerns Geneva, independent of the configured roster's first
+    // identity (Akkad in the complete ordinary city-state catalog).
+    let state = game.systems.diplomacy.city_states.get_mut(&cs).unwrap();
+    state.identity = d::CityStateIdentity::Geneva;
+    state.category = d::CityStateCategory::Scientific;
+    game.players.get_mut(cs).unwrap().civilization = "geneva".into();
+    game.players.get_mut(cs).unwrap().name = "Geneva".into();
     let capital = city(&mut game, a, PlotId(1), 2);
     game.players.get_mut(a).unwrap().capital = Some(capital);
     let campus = game.districts.insert(District {
         city: capital,
         kind: "campus".into(),
         plot: PlotId(2),
+        buildings: ["library".into()].into(),
         ..District::default()
     });
     game.cities.get_mut(capital).unwrap().districts.push(campus);
     game.players.get_mut(a).unwrap().envoys.insert(cs, 1);
     assert_eq!(d::city_yields(&rules, &game, capital).science, 200);
+    // Ethiopia-pack tiers attach +1/+2/+3 to the corresponding buildings.
+    // Geneva adds its peaceful +15% once suzerainty begins at three envoys.
+    game.districts
+        .get_mut(campus)
+        .unwrap()
+        .buildings
+        .insert("university".into());
     game.players.get_mut(a).unwrap().envoys.insert(cs, 3);
     assert_eq!(d::city_yields(&rules, &game, capital).science, 460);
+    game.districts
+        .get_mut(campus)
+        .unwrap()
+        .buildings
+        .insert("research_lab".into());
     game.players.get_mut(a).unwrap().envoys.insert(cs, 6);
-    assert_eq!(d::city_yields(&rules, &game, capital).science, 690);
+    assert_eq!(d::city_yields(&rules, &game, capital).science, 805);
 }
 #[test]
 fn training_and_harvest_hooks_follow_establishment_and_promotions() {

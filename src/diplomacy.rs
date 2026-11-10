@@ -47,6 +47,9 @@ pub struct State {
     pub city_states: BTreeMap<PlayerId, CityState>,
     pub quest_completed_era: std::collections::BTreeSet<(PlayerId, PlayerId, Era)>,
 }
+// Preserve the public by-value Terms constructors; boxing proposal fields belongs
+// to a deliberate API migration rather than this mechanical lint cleanup.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
     Withdraw {

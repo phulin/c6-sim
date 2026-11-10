@@ -317,14 +317,14 @@ pub(super) fn validate_offer(
     {
         return Err("an alliance requires an existing friendship".into());
     }
-    if let Some(kind) = give.alliance {
-        if game.systems.diplomacy.alliances.values().any(|a| {
+    if let Some(kind) = give.alliance
+        && game.systems.diplomacy.alliances.values().any(|a| {
             a.until > game.turn
                 && a.kind == kind
                 && (a.partner(actor).is_some() || a.partner(target).is_some())
-        }) {
-            return Err("each alliance type may be active with only one partner".into());
-        }
+        })
+    {
+        return Err("each alliance type may be active with only one partner".into());
     }
     for (from, to, terms) in [(actor, target, give), (target, actor, receive)] {
         if terms.open_borders
@@ -969,12 +969,11 @@ fn apply_extended_terms(game: &mut Game, from: PlayerId, to: PlayerId, t: &Terms
             .and_then(|p| p.capital)
             .and_then(|id| game.cities.get(id))
             .map(|c| c.plot)
+            && let Some(tile) = game.board.get(plot).cloned()
         {
-            if let Some(tile) = game.board.get(plot).cloned() {
-                let p = game.players.get_mut(from).unwrap();
-                p.discovered.insert(plot);
-                p.known_plots.insert(plot, tile);
-            }
+            let p = game.players.get_mut(from).unwrap();
+            p.discovered.insert(plot);
+            p.known_plots.insert(plot, tile);
         }
         game.systems.diplomacy.missions.insert(
             directed_key(from, to),
