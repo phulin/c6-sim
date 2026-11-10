@@ -1,0 +1,76 @@
+# Research triggers
+
+This is an approximate, public-documentation-based Gathering Storm trigger layer.
+It is not original-engine parity or a complete Civ VI implementation. Every one
+of the stock 77 technologies and 61 civics has a typed `Condition` returned by
+`research_boosts::definitions`. No localized description is interpreted at runtime.
+`input_requirements` identifies the authoritative domain or historical event needed;
+`missing_references` reports missing content IDs for partial/custom rulesets.
+
+The executable catalog covers unit ownership, exact unit-kind kills and barbarian
+kills, city and empire population, different specialty districts, buildings,
+improvements, improved resources, contacted civilizations/city-states, routes,
+religion, alliances, inherent government slots, recruited great people, parks,
+museum theming, mountain-adjacent universities, appeal and wonder completion eras.
+Unique replacements follow `Ruleset.unique_content.replaces` irrespective of the
+current civilization, including captured foreign infrastructure. Current counts
+require owned, unpillaged infrastructure; this usability interpretation and
+endpoint-count interpretation of construction requirements are simulation choices.
+Historical triggers remain recorded after the builder dies or the object is lost.
+
+`SystemsState.research_boosts` stores serializable per-player history. `record`
+accepts typed events emitted after successful actions; `CombatKill` records both
+actual unit kinds and attacker class. It does not roll RNG or select a policy.
+Callers importing an endpoint must also supply relevant history; absent history is
+zero and is never inferred from removed objects. `WonderCompleted` records both
+the general completion and era-specific completion; do not additionally record
+`WonderBuilt` for that same completion.
+
+`eligible` is a pure query. `apply` inserts only previously absent boost IDs for
+unfinished research, preserving existing boosted sets and progress. Technology
+keys precede civic keys and both use `BTreeMap` key order. Core integration applies
+triggers after commands and handles selected research completion through the normal
+completion callback; it never chooses the next research. Multiple newly eligible
+boosts are deterministic. The simulator's existing cost-discount representation
+remains: effective cost is base cost times `(100 - boost_percent) / 100` using
+integer hundredths. The contextual query supplies civilization and era/dedication
+bonuses; normal Gathering Storm baseline is 40%, China's additional benefit is
+10 percentage points, and applicable dedication bonuses are supplied by environment.
+This is not a separate accumulated research-credit model and does not claim native
+overflow behavior. Babylon's full Eureka behavior belongs to the civilization/core
+completion hook.
+
+Explicit unavailable ordinary conditions are Astrology (natural-wonder identities),
+Foreign Trade and Rapid Deployment (continent identities), Chemistry (level-two
+alliance progression), Nationalism (the modeled diplomacy commands do not implement
+the required casus belli) and Distributed Sovereignty (Rock Bands). Their real
+requirements are not replaced with easier substitute actions. Animal Husbandry,
+Mining, Pottery, Code of Laws and Ideology have no ordinary trigger. Future Tech,
+Future Civic and the five late future civics have no ordinary trigger in this
+catalog; the future layout itself remains fixed/approximate.
+
+Rocketry, Nuclear Fission, Stealth Technology and Telecommunications require an
+explicit great-person/spy reward rather than generic recruitment or an automatic
+state threshold. The seven nonrepeatable future technologies similarly declare
+external spy rewards; this does not implement the randomized future tree. Existing
+culture and espionage reward paths retain their own legal selections and RNG.
+
+Public sources (read 2026-11-10):
+
+- [Civilopedia Gathering Storm technology tree](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_archery/) and [civic tree](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_diplomatic_service/): each linked entry exposes its boost requirement.
+- [Public technology list](https://civilization.fandom.com/wiki/List_of_technologies_in_Civ6), [civic list](https://civilization.fandom.com/wiki/List_of_civics_in_Civ6), and [boost list](https://civilization.fandom.com/wiki/List_of_boosts_in_Civ6) distinguish expansion and historical requirements; no original-game files were consulted.
+- Concrete later-game references: [Electricity: two Privateers](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_electricity/), [Advanced Flight: two Biplanes](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_advanced_flight/), [Combined Arms: three Armies/Armadas](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_combined_arms/), [Siege Tactics: two Trebuchets](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_siege_tactics/), [Replaceable Parts: three Line Infantry](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_replaceable_parts/).
+- [Civil Engineering: seven different specialty districts](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_civil_engineering/), [Conservation: Breathtaking Neighborhood](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_conservation/), [Cultural Heritage: themed building](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_cultural_heritage/), [Professional Sports: two Entertainment Complexes](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_professional_sports/), [Environmentalism: two Solar Farms](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_environmentalism/), [Globalization: two Airports](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_globalization/).
+- [Distributed Sovereignty: Rock Band](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_digital_democracy/), [Venture Politics: Uranium mine](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_corporate_libertarianism/), [Optimization Imperative: Robotics](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_synthetic_technocracy/), [Near Future Governance: ten inherent slots](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_near_future_governance/).
+
+Civilopedia/search copies can retain older expansion or patch text. The catalog
+uses the current public two-Biplane/two-Privateer and Line Infantry/Trebuchet
+requirements, with one Oil Power Plant for Advanced Ballistics, rather than older
+three-unit/two-generic-Power-Plant descriptions. It makes no version-specific
+original-engine acceptance claim.
+
+Focused validation: `cargo test --test research_boosts`. Tests cover every declared
+content reference, negative thresholds, history serialization, repeat suppression,
+RNG preservation, captured replacements, pillage, cross-domain inputs, wonder eras,
+and a public-engine resource-farm action which completes selected Irrigation and
+removes an exhausted builder while retaining the historical trigger.

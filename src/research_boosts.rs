@@ -1,0 +1,306 @@
+//! Typed, deterministic research triggers for the approximate Gathering Storm rules.
+use crate::{ids::PlayerId, model::Game, rules::Ruleset};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct State {
+    pub players: BTreeMap<PlayerId, History>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct History {
+    pub counters: BTreeMap<Historical, u32>,
+    pub kills_by_unit: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub kills_by_class: Vec<(crate::rules::UnitClass, u32)>,
+    #[serde(default)]
+    pub victims_by_unit: BTreeMap<String, u32>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Historical {
+    GovernmentWithSixPolicies,
+    AllianceLevelTwo,
+    WarDeclaredWithCasusBelli,
+    ClassicalWonderBuilt,
+    ModernWonderBuilt,
+    AtomicWonderBuilt,
+    InformationWonderBuilt,
+    BarbarianKills,
+    CampCleared,
+    NaturalWonderDiscovered,
+    ContinentDiscovered,
+    CoastalCityFounded,
+    ResourceFarmBuilt,
+    QuarryBuilt,
+    PastureBuilt,
+    IronMineBuilt,
+    ResourceMineBuilt,
+    SeaResourceImproved,
+    FortBuilt,
+    NiterMineBuilt,
+    OilWellBuilt,
+    CoalMineBuilt,
+    AluminumMineBuilt,
+    NationalParkCreated,
+    ArtifactExtracted,
+    DeclarationOfWarReceived,
+    UnitPromoted,
+    WonderBuilt,
+    AncientWonderBuilt,
+    MedievalWonderBuilt,
+    RenaissanceWonderBuilt,
+    IndustrialWonderBuilt,
+    GreatScientistRecruited,
+    GreatArtistRecruited,
+    GreatMusicianRecruited,
+    GreatMerchantRecruited,
+    GreatProphetRecruited,
+    AircraftUsedInCombat,
+    FighterKill,
+    KnightKill,
+    MusketmanKill,
+    PrivateerKill,
+    SpearmanKill,
+    NuclearDeviceDetonated,
+    SatelliteLaunched,
+    MoonLanding,
+    MarsColony,
+    SpySucceeded,
+    SpyKilled,
+    AllianceFormed,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Event {
+    WonderCompleted {
+        era: crate::model::Era,
+    },
+    CombatKill {
+        attacker_kind: String,
+        attacker_class: crate::rules::UnitClass,
+        victim_kind: String,
+        victim_class: crate::rules::UnitClass,
+        victim_barbarian: bool,
+    },
+    Occurred(Historical),
+    UnitKilled {
+        attacker_kind: String,
+        victim_barbarian: bool,
+    },
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Boost {
+    pub key: String,
+    pub civic: bool,
+}
+
+pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
+    let history = game
+        .systems
+        .research_boosts
+        .players
+        .entry(actor)
+        .or_default();
+    match event {
+        Event::WonderCompleted { era } => {
+            let kind = match era {
+                crate::model::Era::Ancient => Historical::AncientWonderBuilt,
+                crate::model::Era::Classical => Historical::ClassicalWonderBuilt,
+                crate::model::Era::Medieval => Historical::MedievalWonderBuilt,
+                crate::model::Era::Renaissance => Historical::RenaissanceWonderBuilt,
+                crate::model::Era::Industrial => Historical::IndustrialWonderBuilt,
+                crate::model::Era::Modern => Historical::ModernWonderBuilt,
+                crate::model::Era::Atomic => Historical::AtomicWonderBuilt,
+                _ => Historical::InformationWonderBuilt,
+            };
+            let count = history.counters.entry(kind).or_default();
+            *count = count.saturating_add(1);
+            let count = history.counters.entry(Historical::WonderBuilt).or_default();
+            *count = count.saturating_add(1);
+        }
+        Event::CombatKill {
+            attacker_kind,
+            attacker_class,
+            victim_kind,
+            victim_class: _,
+            victim_barbarian,
+        } => {
+            let count = history.victims_by_unit.entry(victim_kind).or_default();
+            *count = count.saturating_add(1);
+            if let Some((_, n)) = history
+                .kills_by_class
+                .iter_mut()
+                .find(|(c, _)| *c == attacker_class)
+            {
+                *n = n.saturating_add(1);
+            } else {
+                history.kills_by_class.push((attacker_class, 1));
+            }
+            record(
+                game,
+                actor,
+                Event::UnitKilled {
+                    attacker_kind,
+                    victim_barbarian,
+                },
+            );
+        }
+        Event::Occurred(kind) => {
+            let count = history.counters.entry(kind).or_default();
+            *count = count.saturating_add(1);
+        }
+        Event::UnitKilled {
+            attacker_kind,
+            victim_barbarian,
+        } => {
+            let count = history.kills_by_unit.entry(attacker_kind).or_default();
+            *count = count.saturating_add(1);
+            if victim_barbarian {
+                let count = history
+                    .counters
+                    .entry(Historical::BarbarianKills)
+                    .or_default();
+                *count = count.saturating_add(1);
+            }
+        }
+    }
+}
+pub mod catalog;
+mod evaluate;
+pub use catalog::{Condition, Definition, Metric};
+/// Every research entry gets a typed condition or an explicit unavailable reason.
+pub fn definitions(rules: &Ruleset) -> Vec<Definition> {
+    [(false, &rules.technologies), (true, &rules.civics)]
+        .into_iter()
+        .flat_map(|(civic, tree)| {
+            tree.keys().map(move |key| Definition {
+                key: key.clone(),
+                civic,
+                condition: catalog::condition(key, civic),
+            })
+        })
+        .collect()
+}
+pub fn eligible(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Boost> {
+    let Some(p) = game.players.get(actor) else {
+        return vec![];
+    };
+    definitions(rules)
+        .into_iter()
+        .filter(|d| {
+            let (complete, boosted) = if d.civic {
+                (&p.civics, &p.boosted_civics)
+            } else {
+                (&p.technologies, &p.boosted_techs)
+            };
+            !complete.contains(&d.key)
+                && !boosted.contains(&d.key)
+                && evaluate::matches(rules, game, actor, &d.condition)
+        })
+        .map(|d| Boost {
+            key: d.key,
+            civic: d.civic,
+        })
+        .collect()
+}
+pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<Boost> {
+    let boosts = eligible(rules, game, actor);
+    if let Some(p) = game.players.get_mut(actor) {
+        for b in &boosts {
+            if b.civic {
+                p.boosted_civics.insert(b.key.clone());
+            } else {
+                p.boosted_techs.insert(b.key.clone());
+            }
+        }
+    }
+    boosts
+}
+
+/// Named authoritative inputs needed by a condition. Historical inputs cannot be
+/// reconstructed from an endpoint snapshot after the triggering objects vanish.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InputRequirement {
+    Event(Historical),
+    KillHistory,
+    VictimHistory,
+    Units,
+    Buildings,
+    Districts,
+    Improvements,
+    Cities,
+    Contacts,
+    TradeRoutes,
+    Religion,
+    Government,
+    GreatPeople,
+    Culture,
+    Research,
+    Unsupported(&'static str),
+    ExternalReward(&'static str),
+}
+pub fn input_requirements(condition: &Condition) -> Vec<InputRequirement> {
+    use InputRequirement as I;
+    use Metric as M;
+    let mut result = match condition {
+        Condition::AtLeast(metric, _) => vec![match metric {
+            M::Historical(h) => I::Event(*h),
+            M::Kills(_) => I::KillHistory,
+            M::Victims(_) => I::VictimHistory,
+            M::Units(_) | M::ClassUnits(_) | M::LandCombatUnits | M::Corps | M::Armies => I::Units,
+            M::Buildings(_) | M::PowerPlants => I::Buildings,
+            M::Districts(_) | M::SpecialtyKinds | M::DistrictsTotal => I::Districts,
+            M::Improvements(_)
+            | M::ImprovementsTotal
+            | M::ImprovementResources(_)
+            | M::ResourceImproved(_) => I::Improvements,
+            M::CityPopulation | M::MaximumPopulation => I::Cities,
+            M::MetMajors | M::MetCityStates => I::Contacts,
+            M::TradeRoutes | M::ForeignTradeRoutes => I::TradeRoutes,
+            M::ReligionCities => I::Religion,
+            M::GreatPeople | M::GreatPeopleClass(_) => I::GreatPeople,
+            M::Artifacts | M::Works | M::Parks => I::Culture,
+            M::GovernmentSlots | M::GovernmentTier | M::Policies => I::Government,
+        }],
+        Condition::Technology(_) | Condition::Civic(_) => vec![I::Research],
+        Condition::Pantheon | Condition::Religion => vec![I::Religion],
+        Condition::Alliance => vec![I::Contacts],
+        Condition::WonderEraAtLeast(_) => vec![I::Event(Historical::WonderBuilt)],
+        Condition::UniversityByMountain => vec![I::Buildings, I::Districts],
+        Condition::BreathtakingNeighborhood => vec![I::Districts],
+        Condition::ThemedBuilding => vec![I::Culture],
+        Condition::All(items) => items.iter().flat_map(input_requirements).collect(),
+        Condition::ExternalOnly(reason) => vec![I::ExternalReward(reason)],
+        Condition::Unavailable(reason) => vec![I::Unsupported(reason)],
+    };
+    result.dedup();
+    result
+}
+
+/// Missing stable IDs are reported explicitly for custom/partial rulesets.
+pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String> {
+    use Condition as C;
+    use Metric as M;
+    let absent = match condition {
+        C::AtLeast(M::Units(key) | M::Kills(key) | M::Victims(key), _) => {
+            (!rules.units.contains_key(*key)).then_some(*key)
+        }
+        C::AtLeast(M::Buildings(key), _) => (!rules.buildings.contains_key(*key)).then_some(*key),
+        C::AtLeast(M::Districts(key), _) => (!rules.districts.contains_key(*key)).then_some(*key),
+        C::AtLeast(M::Improvements(key) | M::ImprovementResources(key), _) => {
+            (!rules.improvements.contains_key(*key)).then_some(*key)
+        }
+        C::AtLeast(M::ResourceImproved(key), _) => {
+            (!rules.resources.contains_key(*key)).then_some(*key)
+        }
+        C::Technology(key) => (!rules.technologies.contains_key(*key)).then_some(*key),
+        C::Civic(key) => (!rules.civics.contains_key(*key)).then_some(*key),
+        C::All(items) => {
+            return items
+                .iter()
+                .flat_map(|c| missing_references(rules, c))
+                .collect();
+        }
+        _ => None,
+    };
+    absent.into_iter().map(str::to_string).collect()
+}

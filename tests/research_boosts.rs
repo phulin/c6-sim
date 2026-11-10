@@ -1,0 +1,276 @@
+use c6_sim::{
+    content::stock_ruleset,
+    ids::*,
+    model::*,
+    research_boosts::{self as boosts, Condition, Event, Historical},
+    rules::{Ruleset, UnitClass},
+    setup::{GameConfig, new_game},
+};
+fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
+    let r = stock_ruleset();
+    let mut g = new_game(
+        &r,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let actor = PlayerId(0);
+    let city = g.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot: PlotId(0),
+        population: 1,
+        ..City::default()
+    });
+    g.players.get_mut(actor).unwrap().cities.push(city);
+    (r, g, actor, city)
+}
+fn has(r: &Ruleset, g: &Game, a: PlayerId, key: &str, civic: bool) -> bool {
+    boosts::eligible(r, g, a)
+        .iter()
+        .any(|b| b.key == key && b.civic == civic)
+}
+fn district(
+    g: &mut Game,
+    city: CityId,
+    kind: &str,
+    buildings: &[&str],
+    plot: PlotId,
+) -> DistrictId {
+    let id = g.districts.insert(District {
+        city,
+        kind: kind.into(),
+        plot,
+        buildings: buildings.iter().map(|s| (*s).into()).collect(),
+        ..District::default()
+    });
+    g.cities.get_mut(city).unwrap().districts.push(id);
+    id
+}
+#[test]
+fn every_full_tree_condition_has_valid_references_and_declared_inputs() {
+    let r = stock_ruleset();
+    let defs = boosts::definitions(&r);
+    assert_eq!(defs.iter().filter(|d| !d.civic).count(), 77);
+    assert_eq!(defs.iter().filter(|d| d.civic).count(), 61);
+    for d in defs {
+        assert!(
+            boosts::missing_references(&r, &d.condition).is_empty(),
+            "{} {:?}",
+            d.key,
+            boosts::missing_references(&r, &d.condition)
+        );
+        assert!(
+            !boosts::input_requirements(&d.condition).is_empty(),
+            "{}",
+            d.key
+        );
+    }
+    assert!(matches!(
+        boosts::catalog::condition("future_tech", false),
+        Condition::Unavailable(_)
+    ));
+    assert!(matches!(
+        boosts::catalog::condition("advanced_ai", false),
+        Condition::ExternalOnly(_)
+    ));
+}
+#[test]
+fn combat_history_survives_death_and_serialization_and_triggers_only_once() {
+    let (r, mut g, a, _) = fixture();
+    assert!(!has(&r, &g, a, "archery", false));
+    for _ in 0..3 {
+        boosts::record(
+            &mut g,
+            a,
+            Event::CombatKill {
+                attacker_kind: "slinger".into(),
+                attacker_class: UnitClass::Ranged,
+                victim_kind: "warrior".into(),
+                victim_class: UnitClass::Melee,
+                victim_barbarian: true,
+            },
+        );
+    }
+    assert!(has(&r, &g, a, "archery", false));
+    assert!(has(&r, &g, a, "bronze_working", false));
+    assert_eq!(
+        g.systems.research_boosts.players[&a].kills_by_class,
+        [(UnitClass::Ranged, 3)]
+    );
+    let encoded = serde_json::to_string(&g).unwrap();
+    let mut restored: Game = serde_json::from_str(&encoded).unwrap();
+    let rng = serde_json::to_string(&restored.rng).unwrap();
+    let result = boosts::apply(&r, &mut restored, a);
+    assert!(result.iter().any(|b| b.key == "archery"));
+    assert!(boosts::apply(&r, &mut restored, a).is_empty());
+    assert_eq!(rng, serde_json::to_string(&restored.rng).unwrap());
+}
+#[test]
+fn improvements_require_threshold_and_historical_farm_requires_resource() {
+    let (r, mut g, a, _) = fixture();
+    for n in 0..2 {
+        let t = &mut g.board.plots[n];
+        t.owner = Some(a);
+        t.improvement = Some(Improvement {
+            kind: "mine".into(),
+            pillaged: false,
+        });
+    }
+    assert!(!has(&r, &g, a, "apprenticeship", false));
+    g.board.plots[2].owner = Some(a);
+    g.board.plots[2].improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    assert!(has(&r, &g, a, "apprenticeship", false));
+    assert!(has(&r, &g, a, "craftsmanship", true));
+    assert!(!has(&r, &g, a, "irrigation", false));
+    boosts::record(&mut g, a, Event::Occurred(Historical::ResourceFarmBuilt));
+    assert!(has(&r, &g, a, "irrigation", false));
+    boosts::apply(&r, &mut g, a);
+    g.board.plots[2].improvement = None;
+    assert!(
+        g.players
+            .get(a)
+            .unwrap()
+            .boosted_techs
+            .contains("apprenticeship")
+    );
+}
+#[test]
+fn captured_unique_replacements_count_and_pillage_does_not() {
+    let (r, mut g, a, city) = fixture();
+    let unique = r
+        .unique_content
+        .iter()
+        .find(|(_, u)| u.replaces.as_deref() == Some("university"))
+        .map(|(k, _)| k.clone())
+        .expect("unique university");
+    district(&mut g, city, "campus", &[&unique], PlotId(0));
+    let d = district(&mut g, city, "campus", &["university"], PlotId(1));
+    assert!(has(&r, &g, a, "printing", false));
+    g.districts.get_mut(d).unwrap().pillaged = true;
+    assert!(!has(&r, &g, a, "printing", false));
+}
+#[test]
+fn contacts_religion_government_and_terrain_are_cross_domain_inputs() {
+    let (r, mut g, a, city) = fixture();
+    g.players.get_mut(a).unwrap().met.insert(PlayerId(1));
+    assert!(has(&r, &g, a, "writing", false));
+    g.players.get_mut(a).unwrap().government = "democracy".into();
+    assert!(has(&r, &g, a, "castles", false));
+    assert!(has(&r, &g, a, "computers", false));
+    g.players.get_mut(a).unwrap().pantheon = Some("divine_spark".into());
+    assert!(has(&r, &g, a, "mysticism", true));
+    district(&mut g, city, "campus", &["university"], PlotId(0));
+    let adjacent = g.board.neighbors(PlotId(0))[0];
+    g.board.get_mut(adjacent).unwrap().terrain = Terrain::Mountain;
+    assert!(has(&r, &g, a, "astronomy", false));
+    g.board.get_mut(adjacent).unwrap().terrain = Terrain::Plains;
+    assert!(!has(&r, &g, a, "astronomy", false));
+}
+#[test]
+fn wonder_era_history_is_not_inferred_from_current_owner() {
+    let (r, mut g, a, _) = fixture();
+    boosts::record(&mut g, a, Event::WonderCompleted { era: Era::Ancient });
+    assert!(has(&r, &g, a, "drama_and_poetry", true));
+    assert!(!has(&r, &g, a, "buttress", false));
+    boosts::record(
+        &mut g,
+        a,
+        Event::WonderCompleted {
+            era: Era::Classical,
+        },
+    );
+    assert!(has(&r, &g, a, "buttress", false));
+    assert!(!has(&r, &g, a, "flight", false));
+}
+
+#[test]
+fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
+    use c6_sim::{
+        engine::{Command, Simulator},
+        setup::new_game,
+    };
+    use std::sync::Arc;
+    let rules = Arc::new(stock_ruleset());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let plot = *sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .find(|p| **p != center)
+        .unwrap();
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Grassland;
+    tile.hills = false;
+    tile.feature = None;
+    tile.resource = Some("wheat".into());
+    tile.improvement = None;
+    let builder = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "builder".into(),
+        plot,
+        hp: 100,
+        movement: 2,
+        charges: 1,
+        ..Unit::default()
+    });
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.units.push(builder);
+    p.technologies.insert("pottery".into());
+    p.researching = Some("irrigation".into());
+    p.science_progress = sim.rules.technologies["irrigation"].cost * 60 / 100;
+    let report = sim
+        .execute(
+            actor,
+            Command::ImproveTile {
+                builder,
+                improvement: "farm".into(),
+            },
+        )
+        .unwrap();
+    let p = sim.game.players.get(actor).unwrap();
+    assert!(p.boosted_techs.contains("irrigation"));
+    assert!(p.technologies.contains("irrigation"));
+    assert!(p.researching.is_none());
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|s| s == "Research boost: irrigation")
+    );
+    assert!(!sim.game.units.contains(builder));
+    assert_eq!(
+        sim.game.systems.research_boosts.players[&actor].counters[&Historical::ResourceFarmBuilt],
+        1
+    );
+}
