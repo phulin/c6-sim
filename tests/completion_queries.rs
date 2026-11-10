@@ -113,7 +113,20 @@ fn current_alliance_changes_both_route_endpoints_and_expires() {
         hp: 100,
         ..Default::default()
     });
-    let path = c6_sim::trade::find_path(&rules, &game, a, origin, destination).unwrap();
+    let known: std::collections::BTreeMap<_, _> = game
+        .board
+        .ids()
+        .map(|id| (id, game.board.get(id).unwrap().clone()))
+        .collect();
+    let player = game.players.get_mut(a).unwrap();
+    player.units.push(trader);
+    player.discovered = known.keys().copied().collect();
+    player.visible = player.discovered.clone();
+    player.known_plots = known;
+    player.met.insert(b);
+    game.players.get_mut(b).unwrap().met.insert(a);
+    let path = c6_sim::trade::find_path(&rules, &game, a, origin, destination)
+        .expect("revealed land route within range");
     let route = c6_sim::trade::TradeRoute {
         owner: a,
         origin,
