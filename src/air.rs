@@ -276,7 +276,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             intercept(rules, game, actor, unit, plot);
             if let Some(u) = game.units.get(unit) {
                 let def = &rules.units[&u.kind];
-                let attack = def.ranged.max(def.bombard);
+                let defender_owner = target_info(game, &target).unwrap().0;
+                let attack = def.ranged.max(def.bombard)
+                    + crate::query::diplomatic_combat_bonus(game, actor, defender_owner);
                 let defense = match target {
                     Target::Unit(id) => {
                         rules.units[&game.units.get(id).unwrap().kind].melee.max(10)

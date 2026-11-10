@@ -168,6 +168,12 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     assert!(air::validate_project(&g, PlayerId(0), "manhattan_project").is_err());
     air::on_project_completed(&mut g, PlayerId(0), "build_nuclear_device");
     let enemy_city = city(&mut g, 1, 3);
+    let religion = g.world.religions.insert(Religion::default());
+    g.cities
+        .get_mut(enemy_city)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 8);
     let dead = unit(&mut g, 1, "warrior", 4);
     let safe = unit(&mut g, 1, "warrior", 5);
     let p = g.board.get_mut(PlotId(0)).unwrap();
@@ -187,6 +193,10 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     assert!(!g.units.contains(dead));
     assert!(g.units.contains(safe));
     assert_eq!(g.cities.get(enemy_city).unwrap().population, 4);
+    assert_eq!(
+        g.cities.get(enemy_city).unwrap().religion_followers[&religion],
+        4
+    );
     assert_eq!(g.cities.get(enemy_city).unwrap().hp, 1);
     assert!(air::fallout_at(&g, PlotId(4)));
     assert!(!air::fallout_at(&g, PlotId(5)));
