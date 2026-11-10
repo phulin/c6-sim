@@ -1,0 +1,337 @@
+use super::*;
+use crate::civilization::{ContentKind, is_kind};
+use crate::ordinary_content::{PolicyEffect, TradeScope, WonderEffect};
+use crate::yields::Yields;
+fn family(rules: &Ruleset, actual: &str, base: &str) -> bool {
+    is_kind(rules, ContentKind::District, actual, base)
+}
+fn districts(rules: &Ruleset, game: &Game, city: CityId, foreign: bool) -> Yields {
+    let mut out = if foreign {
+        Yields {
+            gold: 300,
+            ..Yields::ZERO
+        }
+    } else {
+        Yields {
+            food: 100,
+            production: 100,
+            ..Yields::ZERO
+        }
+    };
+    let Some(c) = game.cities.get(city) else {
+        return Yields::ZERO;
+    };
+    for d in c
+        .districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .filter(|d| !d.pillaged)
+    {
+        let is = |key| family(rules, &d.kind, key);
+        if foreign {
+            if is("campus") {
+                out.science += 100;
+            } else if is("holy_site") {
+                out.faith += 100;
+            } else if is("theater_square") {
+                out.culture += 100;
+            } else if is("commercial_hub") || is("harbor") {
+                out.gold += 300;
+            } else if is("industrial_zone") || is("encampment") {
+                out.production += 100;
+            } else if is("entertainment_complex") || is("water_park") {
+                out.food += 100;
+            } else if is("government_plaza") {
+                out.gold += 200;
+            } else if is("diplomatic_quarter") {
+                out.culture += 100;
+            }
+        } else {
+            if is("campus")
+                || is("holy_site")
+                || is("theater_square")
+                || is("entertainment_complex")
+                || is("water_park")
+            {
+                out.food += 100;
+            } else if is("industrial_zone")
+                || is("encampment")
+                || is("commercial_hub")
+                || is("harbor")
+            {
+                out.production += 100;
+            } else if is("government_plaza") || is("diplomatic_quarter") {
+                out.food += 100;
+                out.production += 100;
+            }
+        }
+    }
+    out
+}
+fn friendly_trade(game: &Game, owner: PlayerId, destination: PlayerId) -> bool {
+    crate::diplomacy::alliance(game, owner, destination).is_some()
+        || crate::diplomacy::suzerain(game, destination) == Some(owner)
+}
+fn scope_matches(game: &Game, owner: PlayerId, destination: PlayerId, scope: TradeScope) -> bool {
+    match scope {
+        TradeScope::All => true,
+        TradeScope::Domestic => owner == destination,
+        TradeScope::International => owner != destination,
+        TradeScope::Ally => crate::diplomacy::alliance(game, owner, destination).is_some(),
+        TradeScope::AllyOrSuzerain => friendly_trade(game, owner, destination),
+        TradeScope::CityState => game
+            .players
+            .get(destination)
+            .is_some_and(|p| p.kind == PlayerKind::CityState),
+    }
+}
+fn shared_policy_yields(
+    game: &Game,
+    owner: PlayerId,
+    destination: PlayerId,
+    incoming: bool,
+) -> Yields {
+    let mut out = Yields::ZERO;
+    for e in crate::ordinary_content::active_policy_effects(game, owner) {
+        if let PolicyEffect::TradeYields {
+            scope,
+            origin,
+            destination: target,
+        } = e
+            && scope_matches(game, owner, destination, scope)
+        {
+            out += if incoming { target } else { origin };
+        }
+    }
+    if owner != destination
+        && friendly_trade(game, owner, destination)
+        && game
+            .players
+            .get(owner)
+            .is_some_and(|p| p.government == "democracy")
+    {
+        out.food += 400;
+        out.production += 400;
+    }
+    out
+}
+/// Current district yields and modifiers are recomputed, rather than frozen when selected.
+pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields {
+    let (Some(a), Some(b), Some(p)) = (
+        game.cities.get(route.origin),
+        game.cities.get(route.destination),
+        game.players.get(route.owner),
+    ) else {
+        return Yields::ZERO;
+    };
+    if crate::systems::is_at_war(game, route.owner, b.owner) {
+        return Yields::ZERO;
+    }
+    let foreign = a.owner != b.owner;
+    let mut out = districts(rules, game, route.destination, foreign);
+    if foreign && !route.path.is_empty() {
+        let score: usize = route
+            .path
+            .iter()
+            .skip(1)
+            .filter_map(|id| game.board.get(*id))
+            .map(|t| {
+                if t.improvement.as_ref().is_some_and(|i| {
+                    !i.pillaged && matches!(i.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
+                }) {
+                    15
+                } else if matches!(t.terrain, Terrain::Coast | Terrain::Ocean)
+                    || t.road >= 4
+                    || t.district
+                        .and_then(|id| game.districts.get(id))
+                        .is_some_and(|d| !d.pillaged && family(rules, &d.kind, "canal"))
+                {
+                    2
+                } else {
+                    0
+                }
+            })
+            .sum();
+        let percent = (100 * score / (route.path.len() - 1).max(1)).min(100) as i32;
+        out.gold = out.gold * (100 + percent) / 100;
+    }
+    // A post contributes once per distinct visited city, including the destination.
+    let posts: BTreeSet<_> = route
+        .path
+        .iter()
+        .skip(1)
+        .filter_map(|plot| game.board.get(*plot)?.city)
+        .filter(|city| {
+            game.systems
+                .trade
+                .trading_posts
+                .get(city)
+                .is_some_and(|owners| owners.contains(&route.owner))
+        })
+        .collect();
+    out.gold += posts.len() as i32
+        * if crate::civilization::traits::has(
+            rules,
+            p,
+            crate::civilization::traits::Trait::RoadsRome,
+        ) {
+            200
+        } else {
+            100
+        };
+    out += crate::civilization::trade_yields(rules, p, foreign);
+    out += crate::civilization::traits::contextual_trade_yields(
+        rules,
+        game,
+        route.origin,
+        route.destination,
+    );
+    out +=
+        crate::culture::person_trade_yields(rules, game, a.owner, route.origin, route.destination);
+    out += crate::diplomacy::alliance_trade_yields(game, a.owner, b.owner);
+    out += crate::diplomacy::citystate_route_yields(game, route.origin, route.destination);
+    out += crate::diplomacy::citystate_route_resource_yields(
+        rules,
+        game,
+        route.origin,
+        route.destination,
+    );
+    out += crate::environment::dedication_trade_yields(rules, game, a.owner, route.destination);
+    out += crate::congress::trade_yields(game, b.owner);
+    out += shared_policy_yields(game, a.owner, b.owner, false);
+    if foreign {
+        out.gold += crate::geography::trade_gold_bonus(game, route.origin);
+    }
+    for effect in crate::ordinary_content::active_policy_effects(game, route.owner) {
+        match effect {
+            PolicyEffect::TradeResourceGold(amount) if foreign => {
+                out.gold += amount
+                    * b.territory
+                        .iter()
+                        .filter_map(|id| game.board.get(*id))
+                        .filter(|t| {
+                            !t.pillaged
+                                && t.improvement.as_ref().is_some_and(|i| !i.pillaged)
+                                && t.resource
+                                    .as_ref()
+                                    .and_then(|key| rules.resources.get(key))
+                                    .is_some_and(|r| {
+                                        matches!(
+                                            r.class,
+                                            crate::rules::ResourceClass::Luxury
+                                                | crate::rules::ResourceClass::Strategic
+                                        )
+                                    })
+                        })
+                        .count() as i32
+            }
+            PolicyEffect::TradeDestinationDistrictGold(amount) => {
+                out.gold += amount
+                    * b.districts
+                        .iter()
+                        .filter_map(|id| game.districts.get(*id))
+                        .filter(|d| {
+                            !d.pillaged && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
+                        })
+                        .count() as i32
+            }
+            _ => {}
+        }
+    }
+    for (city, effect) in crate::ordinary_content::wonder_effects(game, route.owner) {
+        if city != route.origin {
+            continue;
+        }
+        match effect {
+            WonderEffect::CityTradeGoldPerBonus(amount) => {
+                out.gold += amount
+                    * a.territory
+                        .iter()
+                        .filter_map(|id| game.board.get(*id))
+                        .filter(|t| {
+                            t.resource
+                                .as_ref()
+                                .and_then(|key| rules.resources.get(key))
+                                .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
+                        })
+                        .count() as i32
+            }
+            WonderEffect::CityTradeGoldPerDestinationLuxury(amount) if foreign => {
+                out.gold += amount
+                    * b.territory
+                        .iter()
+                        .filter_map(|id| game.board.get(*id))
+                        .filter(|t| {
+                            t.improvement.as_ref().is_some_and(|i| !i.pillaged)
+                                && t.resource
+                                    .as_ref()
+                                    .and_then(|key| rules.resources.get(key))
+                                    .is_some_and(|r| r.class == crate::rules::ResourceClass::Luxury)
+                        })
+                        .count() as i32
+            }
+            _ => {}
+        }
+    }
+    if foreign {
+        for (city, effect) in crate::ordinary_content::wonder_effects(game, b.owner) {
+            if city == route.destination
+                && let WonderEffect::CityTradeIncomingForeign(yields) = effect
+            {
+                out += yields;
+            }
+        }
+    }
+    if !foreign
+        && game.players.get(b.owner).is_some_and(|p| {
+            p.governors.iter().any(|g| {
+                g.city == Some(route.destination)
+                    && g.kind == "magnus"
+                    && g.established_turn <= game.turn
+                    && g.promotions.contains("surplus_logistics")
+            })
+        })
+    {
+        out.food += 200;
+    }
+    out.scale_percent(crate::civilization::complete::trade_percent(
+        rules,
+        game,
+        route.origin,
+        route.destination,
+    ))
+}
+/// Yield effects paid to destination and intermediate cities, once per route.
+pub fn incoming_yields(game: &Game, city: CityId) -> Yields {
+    let Some(c) = game.cities.get(city) else {
+        return Yields::ZERO;
+    };
+    let mut out = Yields::ZERO;
+    for (_, r) in game.trade_routes.iter() {
+        if r.destination == city {
+            for (wonder_city, effect) in crate::ordinary_content::wonder_effects(game, c.owner) {
+                if wonder_city != city {
+                    continue;
+                }
+                match effect {
+                    WonderEffect::CityTradeIncoming(yields) => out += yields,
+                    WonderEffect::CityTradeIncomingDomestic(yields) if r.owner == c.owner => {
+                        out += yields
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if r.owner == c.owner {
+            continue;
+        }
+        if r.destination == city {
+            out += crate::diplomacy::alliance_incoming_yields(game, c.owner, r.owner);
+            out += shared_policy_yields(game, r.owner, c.owner, true);
+        }
+        if r.path.iter().skip(1).any(|plot| *plot == c.plot) {
+            out.gold += 100;
+        }
+    }
+    out
+}

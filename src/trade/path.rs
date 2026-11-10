@@ -1,0 +1,146 @@
+use super::*;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
+fn water(game: &Game, plot: PlotId) -> bool {
+    game.board
+        .get(plot)
+        .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
+}
+fn port_city(rules: &Ruleset, game: &Game, plot: PlotId) -> Option<CityId> {
+    let tile = game.board.get(plot)?;
+    tile.city.or_else(|| {
+        tile.district
+            .and_then(|id| game.districts.get(id))
+            .filter(|d| {
+                !d.pillaged
+                    && ["harbor", "canal"].iter().any(|key| {
+                        crate::civilization::is_kind(
+                            rules,
+                            crate::civilization::ContentKind::District,
+                            &d.kind,
+                            key,
+                        )
+                    })
+            })
+            .map(|d| d.city)
+    })
+}
+/// Shortest deterministic path, with domain-specific range reset at owned trading posts.
+/// Range state is part of pathfinding; reaching a tile by a shorter exhausted leg
+/// cannot incorrectly suppress a later route through a useful trading post.
+pub fn find_path(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    from: CityId,
+    to: CityId,
+) -> Option<Vec<PlotId>> {
+    let player = game.players.get(actor)?;
+    let start = game.cities.get(from)?.plot;
+    let goal = game.cities.get(to)?.plot;
+    let portuguese = player.civilization == "portugal";
+    let can_embark = portuguese
+        || player.technologies.contains("celestial_navigation")
+        || player.technologies.contains("shipbuilding");
+    let ocean = player.technologies.contains("cartography");
+    type Node = (PlotId, bool, u8);
+    let extra: u8 = crate::ordinary_content::wonder_effects(game, actor)
+        .filter_map(|(_, e)| {
+            if let crate::ordinary_content::WonderEffect::TradeRange(n) = e {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .sum::<i32>()
+        .clamp(0, 100) as u8;
+    let first = (start, false, 15 + extra);
+    let mut queue = BinaryHeap::from([Reverse((0_u32, first))]);
+    let mut costs = BTreeMap::from([(first, 0_u32)]);
+    let mut previous: BTreeMap<Node, Option<Node>> = BTreeMap::from([(first, None)]);
+    while let Some(Reverse((cost, node))) = queue.pop() {
+        if costs.get(&node) != Some(&cost) {
+            continue;
+        }
+        let (plot, sea, remaining) = node;
+        if plot == goal {
+            let mut path = vec![plot];
+            let mut cursor = node;
+            while let Some(Some(prior)) = previous.get(&cursor) {
+                path.push(prior.0);
+                cursor = *prior;
+            }
+            path.reverse();
+            return Some(path);
+        }
+        let mut neighbors = game.board.neighbors(plot);
+        neighbors.sort();
+        for next in neighbors {
+            let tile = game.board.get(next)?;
+            if !player.discovered.contains(&next) && next != goal {
+                continue;
+            }
+            let tunnel = tile.improvement.as_ref().is_some_and(|i| {
+                !i.pillaged && matches!(i.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
+            });
+            if tile.terrain == Terrain::Mountain && !tunnel {
+                continue;
+            }
+            let next_sea = water(game, next);
+            if next_sea && (!can_embark || tile.terrain == Terrain::Ocean && !ocean) {
+                continue;
+            }
+            let switch = sea != next_sea;
+            if switch {
+                let port = port_city(rules, game, plot).or_else(|| port_city(rules, game, next));
+                if !port
+                    .is_some_and(|city| city == from || city == to || has_post(game, city, actor))
+                {
+                    continue;
+                }
+            }
+            let post = tile.city.is_some_and(|city| {
+                game.systems
+                    .trade
+                    .trading_posts
+                    .get(&city)
+                    .is_some_and(|owners| owners.contains(&actor))
+            });
+            let capacity = if next_sea {
+                if portuguese { 45 + extra } else { 30 + extra }
+            } else {
+                15 + extra
+            };
+            let available = if switch { capacity } else { remaining };
+            if available == 0 {
+                continue;
+            }
+            let budget = if post { capacity } else { available - 1 };
+            let state = (next, next_sea, budget);
+            let foreign = game.cities.get(to).is_some_and(|c| c.owner != actor);
+            let step = if foreign && (next_sea || tile.road >= 4 || tunnel) {
+                50
+            } else if tile.road > 0 {
+                50
+            } else {
+                100 + if tile.hills { 100 } else { 0 }
+                    + if matches!(
+                        tile.feature,
+                        Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
+                    ) {
+                        100
+                    } else {
+                        0
+                    }
+            };
+            let next_cost = cost + step;
+            if costs.get(&state).is_some_and(|prior| *prior <= next_cost) {
+                continue;
+            }
+            costs.insert(state, next_cost);
+            previous.insert(state, Some(node));
+            queue.push(Reverse((next_cost, state)));
+        }
+    }
+    None
+}

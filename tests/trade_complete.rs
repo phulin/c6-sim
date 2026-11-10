@@ -1,0 +1,362 @@
+use c6_sim::{
+    content::stock_ruleset,
+    hex::Board,
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    trade::{self, Command},
+    yields::Yields,
+};
+fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
+    let rules = stock_ruleset();
+    let mut g = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    g.board = Board::new(width, 1, false, Plot::default());
+    g.units = Default::default();
+    g.cities = Default::default();
+    g.districts = Default::default();
+    g.trade_routes = Default::default();
+    g.systems.trade = Default::default();
+    for (id, p) in g.players.iter_mut() {
+        p.units.clear();
+        p.cities.clear();
+        p.capital = None;
+        p.civilization = "america".into();
+        p.leader = "teddy_roosevelt".into();
+        p.visible = g.board.ids().collect();
+        p.discovered = p.visible.clone();
+        p.civics.insert("foreign_trade".into());
+        p.met.insert(PlayerId(1 - id.0));
+    }
+    let a = city(&mut g, PlayerId(0), PlotId(0));
+    let b = city(&mut g, PlayerId(0), PlotId(width - 1));
+    let u = g.units.insert(Unit {
+        owner: PlayerId(0),
+        kind: "trader".into(),
+        plot: PlotId(0),
+        hp: 100,
+        movement: 2,
+        ..Default::default()
+    });
+    g.players.get_mut(PlayerId(0)).unwrap().units.push(u);
+    (rules, g, a, b, u)
+}
+fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
+    let id = g.cities.insert(City {
+        owner,
+        founder: owner,
+        plot,
+        population: 1,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    g.board.get_mut(plot).unwrap().city = Some(id);
+    g.board.get_mut(plot).unwrap().owner = Some(owner);
+    g.players.get_mut(owner).unwrap().cities.push(id);
+    id
+}
+fn start(r: &Ruleset, g: &mut Game, u: UnitId, b: CityId) -> TradeRouteId {
+    let c = Command::Establish {
+        trader: u,
+        destination: b,
+    };
+    trade::validate(r, g, PlayerId(0), &c).unwrap();
+    trade::apply(r, g, PlayerId(0), c);
+    g.trade_routes.iter().next().unwrap().0
+}
+#[test]
+fn live_trader_moves_builds_roads_and_returns_same_id() {
+    let (r, mut g, a, b, u) = fixture(5);
+    let id = start(&r, &mut g, u, b);
+    assert!(g.units.contains(u));
+    assert_eq!(g.units.get(u).unwrap().plot, PlotId(0));
+    assert_eq!(
+        trade::remaining_turns(&g, g.trade_routes.get(id).unwrap()),
+        24
+    );
+    assert_eq!(
+        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()),
+        Yields {
+            food: 100,
+            production: 100,
+            ..Yields::ZERO
+        }
+    );
+    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    assert_eq!(g.units.get(u).unwrap().plot, PlotId(1));
+    assert_eq!(g.board.get(PlotId(1)).unwrap().road, 1);
+    assert!(!trade::has_post(&g, b, PlayerId(0)));
+    assert!(trade::is_active_trader(&g, u));
+    for _ in 1..24 {
+        trade::on_player_turn(&r, &mut g, PlayerId(0));
+    }
+    assert!(!g.trade_routes.contains(id));
+    assert!(trade::has_post(&g, a, PlayerId(0)));
+    assert!(trade::has_post(&g, b, PlayerId(0)));
+    assert_eq!(g.units.get(u).unwrap().plot, PlotId(0));
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().units, vec![u]);
+    assert!(g.units.get(u).unwrap().movement > 0);
+}
+#[test]
+fn posts_extend_range_and_expiry_waits_for_home() {
+    let (r, mut g, a, b, u) = fixture(25);
+    assert!(trade::find_path(&r, &g, PlayerId(0), a, b).is_none());
+    let relay = city(&mut g, PlayerId(0), PlotId(12));
+    trade::establish_post(&r, &mut g, relay, PlayerId(0));
+    let path = trade::find_path(&r, &g, PlayerId(0), a, b).unwrap();
+    assert_eq!(path.len(), 25);
+    let id = start(&r, &mut g, u, b);
+    for _ in 0..47 {
+        trade::on_player_turn(&r, &mut g, PlayerId(0));
+    }
+    assert!(g.trade_routes.contains(id));
+    assert!(!trade::has_post(&g, b, PlayerId(0)));
+    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    assert!(!g.trade_routes.contains(id));
+    assert_eq!(g.units.get(u).unwrap().plot, PlotId(0));
+}
+#[test]
+fn sea_routes_require_technology_and_port_change() {
+    let (r, mut g, a, b, _) = fixture(20);
+    for i in 1..19 {
+        g.board.get_mut(PlotId(i)).unwrap().terrain = Terrain::Coast;
+    }
+    assert!(trade::find_path(&r, &g, PlayerId(0), a, b).is_none());
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .insert("celestial_navigation".into());
+    assert_eq!(
+        trade::find_path(&r, &g, PlayerId(0), a, b).unwrap().len(),
+        20
+    );
+    g.board.get_mut(PlotId(10)).unwrap().terrain = Terrain::Ocean;
+    assert!(trade::find_path(&r, &g, PlayerId(0), a, b).is_none());
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .insert("cartography".into());
+    assert!(trade::find_path(&r, &g, PlayerId(0), a, b).is_some());
+}
+#[test]
+fn discovered_path_is_required_and_queries_do_not_draw_rng() {
+    let (r, mut g, a, b, _) = fixture(6);
+    let rng = serde_json::to_value(&g.rng).unwrap();
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .discovered
+        .remove(&PlotId(2));
+    assert!(trade::find_path(&r, &g, PlayerId(0), a, b).is_none());
+    assert_eq!(serde_json::to_value(&g.rng).unwrap(), rng);
+}
+#[test]
+fn current_destination_districts_change_domestic_and_foreign_yields() {
+    let (r, mut g, _, b, u) = fixture(5);
+    let id = start(&r, &mut g, u, b);
+    let d = g.districts.insert(District {
+        city: b,
+        kind: "campus".into(),
+        plot: PlotId(3),
+        ..Default::default()
+    });
+    g.cities.get_mut(b).unwrap().districts.push(d);
+    assert_eq!(
+        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).food,
+        200
+    );
+    g.cities.get_mut(b).unwrap().owner = PlayerId(1);
+    let y = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap());
+    assert_eq!(y.gold, 300);
+    assert_eq!(y.science, 100);
+    assert_eq!(y.culture, 0);
+    g.districts.get_mut(d).unwrap().pillaged = true;
+    assert_eq!(
+        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).science,
+        0
+    );
+}
+#[test]
+fn cancellation_returns_unit_without_creating_a_post() {
+    let (r, mut g, a, b, u) = fixture(5);
+    let id = start(&r, &mut g, u, b);
+    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    trade::cancel(&mut g, id);
+    assert!(g.units.contains(u));
+    assert_eq!(g.units.get(u).unwrap().plot, g.cities.get(a).unwrap().plot);
+    assert!(!trade::has_post(&g, b, PlayerId(0)));
+    assert!(!trade::is_active_trader(&g, u));
+}
+#[test]
+fn active_snapshot_roundtrip_preserves_unit_path_progress() {
+    let (r, mut g, _, b, u) = fixture(5);
+    start(&r, &mut g, u, b);
+    for _ in 0..6 {
+        trade::on_player_turn(&r, &mut g, PlayerId(0));
+    }
+    let mut restored: Game = serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap();
+    trade::validate_state(&restored).unwrap();
+    for _ in 0..18 {
+        trade::on_player_turn(&r, &mut restored, PlayerId(0));
+        trade::on_player_turn(&r, &mut g, PlayerId(0));
+    }
+    assert_eq!(
+        serde_json::to_value(restored).unwrap(),
+        serde_json::to_value(g).unwrap()
+    );
+}
+#[test]
+fn plunder_uses_current_trader_position_and_destroys_that_unit() {
+    let (r, mut g, _, b, u) = fixture(5);
+    let id = start(&r, &mut g, u, b);
+    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    let raider = g.units.insert(Unit {
+        owner: PlayerId(1),
+        kind: "warrior".into(),
+        plot: PlotId(0),
+        hp: 100,
+        movement: 2,
+        ..Default::default()
+    });
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    assert!(trade::validate_plunder(&r, &g, PlayerId(1), raider, id).is_err());
+    g.units.get_mut(raider).unwrap().plot = PlotId(1);
+    trade::validate_plunder(&r, &g, PlayerId(1), raider, id).unwrap();
+    let gold = g.players.get(PlayerId(1)).unwrap().gold;
+    trade::plunder(&r, &mut g, PlayerId(1), raider, id);
+    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold - gold, 10000);
+    assert!(!g.units.contains(u));
+    assert!(!g.trade_routes.contains(id));
+    assert_eq!(g.units.get(raider).unwrap().movement, 0);
+}
+#[test]
+fn world_era_extends_running_route() {
+    let (r, mut g, _, b, u) = fixture(5);
+    let id = start(&r, &mut g, u, b);
+    for _ in 0..16 {
+        trade::on_player_turn(&r, &mut g, PlayerId(0));
+    }
+    g.world.era = Era::Medieval;
+    assert_eq!(
+        trade::remaining_turns(&g, g.trade_routes.get(id).unwrap()),
+        16
+    );
+    for _ in 0..15 {
+        trade::on_player_turn(&r, &mut g, PlayerId(0));
+    }
+    assert!(g.trade_routes.contains(id));
+    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    assert!(!g.trade_routes.contains(id));
+}
+#[test]
+fn foreign_views_never_include_an_itinerary() {
+    let (r, mut g, _, b, u) = fixture(5);
+    start(&r, &mut g, u, b);
+    let foreign = trade::visible_routes(&r, &g, PlayerId(1));
+    assert_eq!(foreign.len(), 1);
+    assert!(foreign[0].owned.is_none());
+    g.players.get_mut(PlayerId(1)).unwrap().visible.clear();
+    assert!(trade::visible_routes(&r, &g, PlayerId(1)).is_empty());
+    assert!(
+        trade::visible_routes(&r, &g, PlayerId(0))[0]
+            .owned
+            .is_some()
+    );
+}
+#[test]
+fn sea_plunder_bonus_and_reform_immunity_affect_route_action() {
+    let (r, mut g, _, b, u) = fixture(5);
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .insert("celestial_navigation".into());
+    for i in 1..4 {
+        g.board.get_mut(PlotId(i)).unwrap().terrain = Terrain::Coast;
+    }
+    let id = start(&r, &mut g, u, b);
+    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    let ship = g.units.insert(Unit {
+        owner: PlayerId(1),
+        kind: "galley".into(),
+        plot: PlotId(1),
+        hp: 100,
+        movement: 3,
+        ..Default::default()
+    });
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    let era = g.systems.environment.eras.entry(PlayerId(0)).or_default();
+    era.age = c6_sim::environment::Age::Golden;
+    era.dedication = Some(c6_sim::environment::Dedication::ReformTheCoinage);
+    era.dedications
+        .insert(c6_sim::environment::Dedication::ReformTheCoinage);
+    assert!(trade::validate_plunder(&r, &g, PlayerId(1), ship, id).is_err());
+    g.systems
+        .environment
+        .eras
+        .get_mut(&PlayerId(0))
+        .unwrap()
+        .age = c6_sim::environment::Age::Normal;
+    g.systems
+        .culture
+        .people_effects
+        .empire
+        .entry(PlayerId(1))
+        .or_default()
+        .insert(c6_sim::culture::EmpireBonusKind::SeaPlunder, 110);
+    trade::validate_plunder(&r, &g, PlayerId(1), ship, id).unwrap();
+    let before = g.players.get(PlayerId(1)).unwrap().gold;
+    trade::plunder(&r, &mut g, PlayerId(1), ship, id);
+    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold - before, 21000);
+}
+#[test]
+fn district_gold_alone_receives_transport_multiplier() {
+    let (r, mut g, _, b, u) = fixture(5);
+    for i in 1..4 {
+        g.board.get_mut(PlotId(i)).unwrap().terrain = Terrain::Coast;
+    }
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .insert("celestial_navigation".into());
+    let id = start(&r, &mut g, u, b);
+    g.cities.get_mut(b).unwrap().owner = PlayerId(1);
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .policies
+        .insert("caravansaries".into());
+    let out = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap());
+    assert_eq!(out.gold, 800);
+}
+#[test]
+fn malformed_snapshot_cannot_detach_trader_from_route() {
+    let (r, mut g, _, b, u) = fixture(5);
+    start(&r, &mut g, u, b);
+    g.units.get_mut(u).unwrap().plot = PlotId(2);
+    assert!(trade::validate_state(&g).is_err());
+}
+#[test]
+fn captured_origin_recalls_to_another_city_and_preserves_its_posts() {
+    let (r, mut g, a, b, u) = fixture(5);
+    let id = start(&r, &mut g, u, b);
+    trade::establish_post(&r, &mut g, a, PlayerId(0));
+    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    trade::city_owner_changed(&mut g, a);
+    g.cities.get_mut(a).unwrap().owner = PlayerId(1);
+    assert!(!g.trade_routes.contains(id));
+    assert_eq!(g.units.get(u).unwrap().plot, g.cities.get(b).unwrap().plot);
+    assert!(trade::has_post(&g, a, PlayerId(0)));
+}

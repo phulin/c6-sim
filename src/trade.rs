@@ -1,0 +1,622 @@
+//! Deterministic ordinary trade routes. The unit store owns every Trader's position.
+mod path;
+mod yields;
+use crate::{
+    ids::*,
+    model::*,
+    rules::{Ruleset, UnitClass},
+};
+pub use path::find_path;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+pub use yields::{incoming_yields, route_yields};
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct State {
+    pub trading_posts: BTreeMap<CityId, BTreeSet<PlayerId>>,
+}
+pub fn has_post(game: &Game, city: CityId, actor: PlayerId) -> bool {
+    game.systems
+        .trade
+        .trading_posts
+        .get(&city)
+        .is_some_and(|owners| owners.contains(&actor))
+}
+pub fn establish_post(rules: &Ruleset, game: &mut Game, city: CityId, actor: PlayerId) -> bool {
+    if !game.cities.contains(city) || !game.players.contains(actor) {
+        return false;
+    }
+    let first = game
+        .systems
+        .trade
+        .trading_posts
+        .entry(city)
+        .or_default()
+        .insert(actor);
+    if first {
+        crate::civilization::complete::trading_post_established(rules, game, actor, city);
+        if let Some(target) = game
+            .cities
+            .get(city)
+            .map(|c| c.owner)
+            .filter(|owner| *owner != actor)
+        {
+            crate::environment::historic_moment(
+                game,
+                actor,
+                crate::environment::HistoricMoment::TradingPost { player: target },
+            );
+        }
+    }
+    first
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TradeRoute {
+    pub owner: PlayerId,
+    pub origin: CityId,
+    pub destination: CityId,
+    pub trader: UnitId,
+    pub path: Vec<PlotId>,
+    pub path_index: usize,
+    pub returning: bool,
+    pub elapsed_turns: u32,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Command {
+    Establish { trader: UnitId, destination: CityId },
+    ChangeOrigin { trader: UnitId, city: CityId },
+}
+pub fn unit_route(game: &Game, unit: UnitId) -> Option<TradeRouteId> {
+    game.trade_routes
+        .iter()
+        .find_map(|(id, r)| (r.trader == unit).then_some(id))
+}
+pub fn is_active_trader(game: &Game, unit: UnitId) -> bool {
+    unit_route(game, unit).is_some()
+}
+fn origin(game: &Game, actor: PlayerId, trader: UnitId) -> Result<CityId, String> {
+    let u = game.units.get(trader).ok_or("unknown Trader")?;
+    if u.owner != actor || u.kind != "trader" || is_active_trader(game, trader) || u.movement <= 0 {
+        return Err("Trader must be owned, idle and have movement".into());
+    }
+    game.cities
+        .iter()
+        .find_map(|(id, c)| (c.owner == actor && c.plot == u.plot).then_some(id))
+        .ok_or("Trader must be in an owned city".into())
+}
+pub fn validate(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<(), String> {
+    let trader = match *cmd {
+        Command::Establish { trader, .. } | Command::ChangeOrigin { trader, .. } => trader,
+    };
+    let from = origin(game, actor, trader)?;
+    match *cmd {
+        Command::Establish { destination, .. } => {
+            let p = game.players.get(actor).ok_or("unknown owner")?;
+            let to = game.cities.get(destination).ok_or("unknown destination")?;
+            if p.kind != PlayerKind::Major
+                || from == destination
+                || crate::systems::is_at_war(game, actor, to.owner)
+                || !crate::congress::trade_allowed(game, actor, to.owner)
+            {
+                return Err("invalid trade destination".into());
+            }
+            if to.owner != actor
+                && (!p.met.contains(&to.owner)
+                    || !p
+                        .known_plots
+                        .get(&to.plot)
+                        .is_some_and(|t| t.city == Some(destination)))
+            {
+                return Err("destination city must be discovered".into());
+            }
+            if game
+                .trade_routes
+                .iter()
+                .any(|(_, r)| r.owner == actor && r.origin == from && r.destination == destination)
+            {
+                return Err("this origin already trades with destination".into());
+            }
+            if game
+                .trade_routes
+                .iter()
+                .filter(|(_, r)| r.owner == actor)
+                .count()
+                >= crate::query::trade_capacity(rules, game, actor)
+            {
+                return Err("trade capacity reached".into());
+            }
+            crate::civilization::complete::trade_allowed(rules, game, from, destination)?;
+            find_path(rules, game, actor, from, destination)
+                .ok_or_else(|| "no trade path within refuelling range".into())
+                .map(|_| ())
+        }
+        Command::ChangeOrigin { city, .. } => {
+            if city != from && game.cities.get(city).is_some_and(|c| c.owner == actor) {
+                Ok(())
+            } else {
+                Err("choose another owned city".into())
+            }
+        }
+    }
+}
+pub fn legacy_command(
+    game: &Game,
+    actor: PlayerId,
+    from: CityId,
+    to: CityId,
+) -> Result<Command, String> {
+    let plot = game
+        .cities
+        .get(from)
+        .filter(|c| c.owner == actor)
+        .ok_or("unknown owned origin")?
+        .plot;
+    let trader = game
+        .units
+        .iter()
+        .find_map(|(id, u)| {
+            (u.owner == actor
+                && u.kind == "trader"
+                && u.plot == plot
+                && !is_active_trader(game, id))
+            .then_some(id)
+        })
+        .ok_or("no idle Trader at origin")?;
+    Ok(Command::Establish {
+        trader,
+        destination: to,
+    })
+}
+pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+    match cmd {
+        Command::ChangeOrigin { trader, city } => {
+            let plot = game.cities.get(city).unwrap().plot;
+            let u = game.units.get_mut(trader).unwrap();
+            u.plot = plot;
+            u.movement = 0;
+        }
+        Command::Establish {
+            trader,
+            destination,
+        } => {
+            let from = origin(game, actor, trader).unwrap();
+            let path = find_path(rules, game, actor, from, destination).unwrap();
+            crate::tactics::detach_unit(game, trader);
+            game.units.get_mut(trader).unwrap().movement = 0;
+            game.trade_routes.insert(TradeRoute {
+                owner: actor,
+                origin: from,
+                destination,
+                trader,
+                path,
+                path_index: 0,
+                returning: false,
+                elapsed_turns: 0,
+            });
+            crate::engine::emit_game_event(
+                game,
+                crate::engine::GameEvent::TradeEstablished {
+                    actor,
+                    origin: from,
+                    destination,
+                },
+            );
+        }
+    }
+    vec!["Trade order completed".into()]
+}
+pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
+    let mut out = Vec::new();
+    for (trader, u) in game
+        .units
+        .iter()
+        .filter(|(_, u)| u.owner == actor && u.kind == "trader")
+    {
+        let _ = u;
+        for (destination, c) in game.cities.iter() {
+            out.push(Command::Establish {
+                trader,
+                destination,
+            });
+            if c.owner == actor {
+                out.push(Command::ChangeOrigin {
+                    trader,
+                    city: destination,
+                });
+            }
+        }
+    }
+    out.retain(|c| validate(rules, game, actor, c).is_ok());
+    out
+}
+/// Cancelled routes return the original unit to a surviving owned city; no new unit is minted.
+pub fn cancel(game: &mut Game, id: TradeRouteId) {
+    cancel_except(game, id, None);
+}
+fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
+    let Some(r) = game.trade_routes.remove(id) else {
+        return;
+    };
+    let home = game
+        .cities
+        .get(r.origin)
+        .filter(|c| c.owner == r.owner && excluded != Some(r.origin))
+        .map(|c| c.plot)
+        .or_else(|| {
+            game.cities
+                .iter()
+                .find_map(|(id, c)| (c.owner == r.owner && excluded != Some(id)).then_some(c.plot))
+        });
+    if let Some(u) = game.units.get_mut(r.trader) {
+        if let Some(plot) = home {
+            u.plot = plot;
+            u.embarked = false;
+        }
+        u.movement = 0;
+    }
+}
+pub fn city_owner_changed(game: &mut Game, city: CityId) {
+    cancel_city_routes(game, city);
+}
+fn cancel_city_routes(game: &mut Game, city: CityId) {
+    let ids: Vec<_> = game
+        .trade_routes
+        .iter()
+        .filter_map(|(id, r)| (r.origin == city || r.destination == city).then_some(id))
+        .collect();
+    for id in ids {
+        cancel_except(game, id, Some(city));
+    }
+}
+pub fn city_removed(game: &mut Game, city: CityId) {
+    cancel_city_routes(game, city);
+    game.systems.trade.trading_posts.remove(&city);
+}
+pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    let ids: Vec<_> = game
+        .trade_routes
+        .iter()
+        .filter_map(|(id, r)| (r.owner == actor).then_some(id))
+        .collect();
+    let mut events = Vec::new();
+    for id in ids {
+        let mut r = game.trade_routes.get(id).unwrap().clone();
+        if game.units.get(r.trader).is_none() {
+            game.trade_routes.remove(id);
+            continue;
+        }
+        if game.cities.get(r.origin).is_none_or(|c| c.owner != actor)
+            || game.cities.get(r.destination).is_none_or(|c| {
+                crate::systems::is_at_war(game, actor, c.owner)
+                    || !crate::congress::trade_allowed(game, actor, c.owner)
+            })
+        {
+            cancel(game, id);
+            continue;
+        }
+        r.elapsed_turns += 1;
+        if r.returning {
+            r.path_index -= 1;
+        } else {
+            r.path_index += 1;
+        }
+        let previous = game.units.get(r.trader).unwrap().plot;
+        let plot = r.path[r.path_index];
+        let water = game
+            .board
+            .get(plot)
+            .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean));
+        let u = game.units.get_mut(r.trader).unwrap();
+        u.plot = plot;
+        u.embarked = water;
+        u.movement = 0;
+        if crate::civilization::traits::has(
+            rules,
+            game.players.get(actor).unwrap(),
+            crate::civilization::traits::Trait::Nihithaw,
+        ) && game.board.get(plot).is_some_and(|p| p.owner.is_none())
+        {
+            let city = game
+                .cities
+                .iter()
+                .filter(|(_, c)| c.owner == actor)
+                .filter_map(|(id, c)| {
+                    game.board
+                        .distance(c.plot, plot)
+                        .filter(|d| *d <= 3)
+                        .map(|distance| (distance, id))
+                })
+                .min()
+                .map(|(_, id)| id);
+            if let Some(city) = city {
+                game.board.get_mut(plot).unwrap().owner = Some(actor);
+                game.cities.get_mut(city).unwrap().territory.insert(plot);
+            }
+        }
+        crate::engine::emit_game_event(
+            game,
+            crate::engine::GameEvent::UnitMoved {
+                actor,
+                unit: r.trader,
+                from: previous,
+                to: plot,
+            },
+        );
+        if !water && let Some(tile) = game.board.get_mut(plot) {
+            let era = game.players.get(actor).unwrap().era;
+            tile.road = tile.road.max(if era >= Era::Industrial {
+                3
+            } else if era >= Era::Classical {
+                2
+            } else {
+                1
+            });
+        }
+        if r.path_index == r.path.len() - 1 {
+            r.returning = true;
+        }
+        if r.path_index == 0 {
+            r.returning = false;
+            if r.elapsed_turns >= minimum_duration(game.world.era) {
+                for city in [r.origin, r.destination] {
+                    establish_post(rules, game, city, actor);
+                }
+                crate::environment::historic_moment(
+                    game,
+                    actor,
+                    crate::environment::HistoricMoment::TradeCompleted {
+                        route: u64::from(id.0),
+                    },
+                );
+                game.trade_routes.remove(id);
+                game.units.get_mut(r.trader).unwrap().movement =
+                    rules.units.get("trader").map_or(2, |u| u.movement);
+                events.push("Trade route completed; Trader awaits a destination".into());
+                continue;
+            }
+        }
+        *game.trade_routes.get_mut(id).unwrap() = r;
+    }
+    events
+}
+pub fn remaining_turns(game: &Game, route: &TradeRoute) -> u32 {
+    let length = route.path.len().saturating_sub(1) as u32;
+    if length == 0 {
+        return 0;
+    }
+    let trip = 2 * length;
+    let minimum = minimum_duration(game.world.era);
+    let target = minimum.div_ceil(trip) * trip;
+    target.saturating_sub(route.elapsed_turns)
+}
+fn minimum_duration(era: Era) -> u32 {
+    match era {
+        Era::Ancient | Era::Classical => 21,
+        Era::Medieval | Era::Renaissance => 31,
+        Era::Industrial | Era::Modern | Era::Atomic => 41,
+        Era::Information | Era::Future => 51,
+    }
+}
+pub fn validate_state(game: &Game) -> Result<(), String> {
+    for (city, owners) in &game.systems.trade.trading_posts {
+        if !game.cities.contains(*city) || owners.iter().any(|p| !game.players.contains(*p)) {
+            return Err("invalid trading post references".into());
+        }
+    }
+    let mut traders = BTreeSet::new();
+    let mut pairs = BTreeSet::new();
+    for (_, r) in game.trade_routes.iter() {
+        let u = game.units.get(r.trader).ok_or("route Trader missing")?;
+        let length = r.path.len().saturating_sub(1);
+        let progress = if r.returning {
+            2 * length - r.path_index.min(2 * length)
+        } else {
+            r.path_index
+        };
+        if length > 0 && r.elapsed_turns as usize % (2 * length) != progress
+            || !pairs.insert((r.origin, r.destination))
+            || r.returning && r.path_index == 0
+            || !r.returning && r.path_index + 1 == r.path.len()
+            || u.owner != r.owner
+            || u.kind != "trader"
+            || !traders.insert(r.trader)
+            || r.path.len() < 2
+            || r.path_index >= r.path.len()
+            || r.path[r.path_index] != u.plot
+            || r.path.first().copied() != game.cities.get(r.origin).map(|c| c.plot)
+            || r.path.last().copied() != game.cities.get(r.destination).map(|c| c.plot)
+            || r.path
+                .windows(2)
+                .any(|w| !game.board.neighbors(w[0]).contains(&w[1]))
+        {
+            return Err("invalid trade route unit/path references".into());
+        }
+    }
+    Ok(())
+}
+pub fn validate_plunder(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    unit: UnitId,
+    route: TradeRouteId,
+) -> Result<(), String> {
+    let r = game.trade_routes.get(route).ok_or("unknown route")?;
+    let trader = game.units.get(r.trader).ok_or("missing Trader")?;
+    let u = game.units.get(unit).ok_or("unknown plundering unit")?;
+    let d = rules.units.get(&u.kind).ok_or("unknown unit type")?;
+    if u.owner != actor
+        || u.movement <= 0
+        || u.embarked
+        || d.melee <= 0
+        || !crate::systems::is_at_war(game, actor, r.owner)
+        || !game
+            .players
+            .get(actor)
+            .is_some_and(|p| p.visible.contains(&trader.plot))
+        || crate::ordinary_content::active_policy_effects(game, r.owner)
+            .any(|e| e == crate::ordinary_content::PolicyEffect::TraderImmune)
+        || crate::environment::trader_plunder_immune(game, r.owner)
+        || (game
+            .board
+            .get(trader.plot)
+            .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
+            && crate::diplomacy::citystate_trade_pillage_immune(game, r.owner))
+    {
+        return Err("cannot plunder this route".into());
+    }
+    let same = u.plot == trader.plot;
+    let coastal = !game
+        .board
+        .get(trader.plot)
+        .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
+        && (d.class == UnitClass::NavalRaider
+            || crate::civilization::complete::can_coastal_raid(rules, game, unit))
+        && game.board.neighbors(u.plot).contains(&trader.plot);
+    if !same && !coastal {
+        return Err("plundering unit must reach the Trader".into());
+    }
+    Ok(())
+}
+pub fn plunder(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    unit: UnitId,
+    route: TradeRouteId,
+) -> Vec<String> {
+    let r = game.trade_routes.remove(route).unwrap();
+    let sea = game.units.get(r.trader).is_some_and(|u| {
+        game.board
+            .get(u.plot)
+            .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
+    });
+    let percent = if sea {
+        crate::culture::empire_bonus(game, actor, crate::culture::EmpireBonusKind::SeaPlunder)
+    } else {
+        0
+    };
+    let amount = 10000 * (100 + percent) / 100;
+    game.players.get_mut(actor).unwrap().gold += amount;
+    game.units.get_mut(unit).unwrap().movement = 0;
+    crate::tactics::detach_unit(game, r.trader);
+    game.units.remove(r.trader);
+    game.players
+        .get_mut(r.owner)
+        .unwrap()
+        .units
+        .retain(|u| *u != r.trader);
+    let _ = rules;
+    vec![format!("Trade route plundered for {} Gold", amount / 100)]
+}
+/// Foreign observations reveal a currently visible traveller, never its hidden itinerary.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RouteView {
+    pub id: TradeRouteId,
+    pub owner: PlayerId,
+    pub trader: UnitId,
+    pub plot: PlotId,
+    pub owned: Option<OwnedRouteView>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OwnedRouteView {
+    pub origin: CityId,
+    pub destination: CityId,
+    pub path: Vec<PlotId>,
+    pub returning: bool,
+    pub remaining_turns: u32,
+    pub yields: crate::yields::Yields,
+}
+pub fn visible_routes(rules: &Ruleset, game: &Game, viewer: PlayerId) -> Vec<RouteView> {
+    let Some(p) = game.players.get(viewer) else {
+        return Vec::new();
+    };
+    game.trade_routes
+        .iter()
+        .filter_map(|(id, r)| {
+            let unit = game.units.get(r.trader)?;
+            if r.owner != viewer && !p.visible.contains(&unit.plot) {
+                return None;
+            }
+            Some(RouteView {
+                id,
+                owner: r.owner,
+                trader: r.trader,
+                plot: unit.plot,
+                owned: (r.owner == viewer).then(|| OwnedRouteView {
+                    origin: r.origin,
+                    destination: r.destination,
+                    path: r.path.clone(),
+                    returning: r.returning,
+                    remaining_turns: remaining_turns(game, r),
+                    yields: route_yields(rules, game, r),
+                }),
+            })
+        })
+        .collect()
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Observation {
+    pub routes: Vec<RouteView>,
+    pub trading_posts: Vec<CityId>,
+}
+pub fn observe(rules: &Ruleset, game: &Game, viewer: PlayerId) -> Observation {
+    Observation {
+        routes: visible_routes(rules, game, viewer),
+        trading_posts: game
+            .systems
+            .trade
+            .trading_posts
+            .iter()
+            .filter_map(|(city, owners)| owners.contains(&viewer).then_some(*city))
+            .collect(),
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Preview {
+    pub origin: CityId,
+    pub destination: CityId,
+    pub path: Vec<PlotId>,
+    pub duration: u32,
+    pub yields: crate::yields::Yields,
+}
+/// Read-only legal destination preview, with the same path and yields as establishment.
+pub fn preview(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    trader: UnitId,
+    destination: CityId,
+) -> Result<Preview, String> {
+    validate(
+        rules,
+        game,
+        actor,
+        &Command::Establish {
+            trader,
+            destination,
+        },
+    )?;
+    let origin = origin(game, actor, trader)?;
+    let route = TradeRoute {
+        owner: actor,
+        origin,
+        destination,
+        trader,
+        path: find_path(rules, game, actor, origin, destination).unwrap(),
+        path_index: 0,
+        returning: false,
+        elapsed_turns: 0,
+    };
+    Ok(Preview {
+        origin,
+        destination,
+        path: route.path.clone(),
+        duration: remaining_turns(game, &route),
+        yields: route_yields(rules, game, &route),
+    })
+}
