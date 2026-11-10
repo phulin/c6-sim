@@ -1,0 +1,135 @@
+# Ordinary content rules
+
+This module is an independently authored, approximate Gathering Storm simulation.
+It uses public Civilopedia and Civilization Wiki descriptions. It does not use
+original game code, reproduce its ordering or RNG, or establish native parity.
+
+`ordinary_content::install_rules` runs after the ordinary base catalog and before
+civilization replacements are derived. Religion and Great People retain ownership
+of their specialized wonder definitions and grants. Immutable `PolicyRule`,
+`WonderRule`, `InfrastructureRule`, and `BuildingAbility` tables describe bounded
+selectors and typed effects. They are not an entity/component system or an
+interpreter for arbitrary statistics. Player choices remain external commands.
+
+## Sources and profile
+
+Sources were consulted on 2026-11-10. Production, purchase costs, and yields use
+Standard speed base numbers; simulator yield/currency amounts are hundredths.
+
+- [Public GS Civilopedia policy roster](https://www.civilopedia.net/en-US/gathering-storm/governments/policy_raid/)
+- [Public GS Civilopedia wonder roster](https://www.civilopedia.net/en-US/gathering-storm/wonders/building_pyramids/)
+- [Public GS Civilopedia building roster](https://www.civilopedia.net/en-US/gathering-storm/buildings/building_consulate/)
+- [Policy list and expansion/mode distinctions](https://civilization.fandom.com/wiki/List_of_policy_cards_in_Civ6)
+- [Wonder list and placement notes](https://civilization.fandom.com/wiki/List_of_wonders_in_Civ6)
+
+Individual policy pages use `/en-US/gathering-storm/governments/policy_ID/`;
+wonders use `/wonders/building_ID/`, and buildings use `/buildings/building_ID/`.
+Display-name aliases in this simulator include `mausoleum_at_halicarnassus`
+(`halicarnassus_mausoleum`), `statue_of_liberty` (`statue_liberty`),
+`temple_of_artemis` (`temple_artemis`), and `university_of_sankore`
+(`university_sankore`). The Civilopedia internal `nobel_prize` policy is displayed
+as Science Foundations. `future_*` and `gov_*` policy keys preserve that site's
+internal IDs; names show their public titles.
+
+Civilopedia's current GS policy pages include Dramatic Ages descriptions even
+when the ability differs from ordinary play. Ordinary dark-card definitions use
+the Wiki's explicitly separated normal effects. In particular:
+
+- [Monasticism](https://civilization.fandom.com/wiki/Monasticism_%28Civ6%29): culture penalty applies to every city.
+- [Inquisition](https://civilization.fandom.com/wiki/Inquisition_%28Civ6%29): ordinary science penalty is 25%.
+- [Isolationism](https://civilization.fandom.com/wiki/Isolationism_%28Civ6%29): domestic routes gain two food and production, without the Dramatic Ages gold.
+- [Collectivism](https://civilization.fandom.com/wiki/Collectivism_%28Civ6%29): farm food and Industrial Zone adjacency, without the Dramatic Ages conversion.
+- [Robber Barons](https://civilization.fandom.com/wiki/Robber_Barons_%28Civ6%29): Stock Exchange gold and Factory production are separate conditions.
+- [Elite Forces](https://civilization.fandom.com/wiki/Elite_Forces_%28Civ6%29): Industrial through Future in GS, with two gold military upkeep.
+- [Twilight Valor](https://civilization.fandom.com/wiki/Twilight_Valor_%28Civ6%29) and [Letters of Marque](https://civilization.fandom.com/wiki/Letters_of_Marque_%28Civ6%29) remain ordinary dark cards; Dramatic Ages removes them.
+- [Flower Power](https://civilization.fandom.com/wiki/Flower_Power_%28Civ6%29): increases land-unit production/purchase **cost**, rather than stopping their production.
+
+Dramatic Ages golden cards and its four extra dark cards remain inspectable
+metadata. `policy_allowed` explicitly rejects them because this simulator has no
+Dramatic Ages mode. They are not ordinary playable cards or completion evidence.
+
+The [Rationalism](https://civilization.fandom.com/wiki/Rationalism_%28Civ6%29)
+family receives separate 50% bonuses for population 15 and effective district
+adjacency four. These affect the relevant building yields. The Wiki policy list
+also identifies After Action Reports' actual 50% experience effect as mislabeled
+25% in the game text; this implementation uses 50%.
+
+## Runtime boundaries
+
+Pure query helpers add city, building, plot, housing, amenity, growth, adjacency,
+production, purchase and movement effects to the existing formulas. Policies have
+empty legacy generic modifier lists, preventing route, production and adjacency
+abilities from also becoming unconditional city bonuses. Building-yield policies
+scale building output; citywide modifiers act at the city layer. Kilwa's
+Industrial and Militaristic bonuses select construction and military-unit
+production separately.
+
+Regional effects measure from the actual wonder or district tile. Persistent
+wonder effects follow the current city owner. Capture does not replay construction
+grants. Destroyed-wonder historical claims remain separate from their live map
+locations, so razing a wonder does not make it buildable again.
+
+Canonical production facts resolve grants once: units, envoys, governor titles,
+population/housing, treasury bonuses, research, and free promotion **choices**.
+Free units retain `Grant` acquisition origin. Venetian Arsenal rewards production
+rather than purchases or grants. If deployment is blocked, `PendingUnitGrant`
+retains the reward in authoritative state and exposes it to its owner; activation
+retries deployment. No reward disappears because a tile is occupied. Promotion,
+research and policy choices are not silently filled by an AI.
+
+Pyramids adds one charge to existing builders and to subsequent builders through
+the unit factory. Per-unit grant provenance prevents repeating the existing-unit
+grant. See [Pyramids](https://civilization.fandom.com/wiki/Pyramids_%28Civ6%29).
+[Kotoku-in](https://www.civilopedia.net/en-US/gathering-storm/wonders/building_kotoku_in/)
+adds 20% faith in its city and grants four Warrior Monks through the origin-aware
+unit factory. Its monk grant requires a founded religion, an empire majority
+religion, or a city majority religion at completion; the faith bonus is independent
+of that condition.
+
+The Great Library's foreign-scientist callback uses the canonical recruitment
+fact; its random boost uses gameplay RNG, leaving policy/map RNG independent.
+See [Great Library](https://civilization.fandom.com/wiki/Great_Library_%28Civ6%29).
+
+All nine ordinary Government Plaza buildings have tier gates, alternative lower
+building prerequisites and exclusions. Queen's Bibliotheque is an additional
+Swedish tier-two option owned by the civilization catalog. It shares tier/exclusion
+and one-title completion handling; it does not inherit Intelligence Agency spies.
+The [public Queen entry](https://www.civilopedia.net/en-US/gathering-storm/buildings/building_queens_bibliotheque/)
+lists 217 production and one governor title.
+
+Ordinary building abilities include Monument's full-loyalty culture, Water Mill
+farm-resource food and river gate, Lighthouse's coast food/conditional housing,
+Shipyard adjacency production/unimproved coast production, Seaport coast gold,
+Zoo/Aquarium plot science and nonstacking regional amenities, population/coastal
+wonder tourism, and strategic stockpile capacity. These read active buildings,
+including individual building pillage state. Preserve buildings use effective
+appeal and require unimproved adjacent tiles. Base building yields, powered
+bonuses, training experience, great-person points, and Great Work slots remain
+with their respective existing consumers.
+
+## Simulator parameters and limits
+
+Public text does not specify engine callback order, random technology selection
+ordering, or blocked free-unit deployment search order. This implementation uses
+sorted stable keys, its explicit gameplay PRNG, and nearest owned legal deployment
+within three tiles. These are simulator choices. A reward whose source city is
+lost remains pending; it is not silently reassigned to a foreign owner.
+
+`INFRASTRUCTURE_PARAMETERS` explicitly holds the Chapel pillage defaults: 15 faith
+for an improvement and 30 for a district, before the tactics system's scaling.
+The allowed public Civilopedia/Wiki descriptions say only “bonus Faith”; those
+two numeric defaults are simulation parameters, **not verified public facts**.
+
+The connected domain systems own military combat/experience, trade routes,
+espionage, diplomacy, religion, power/disasters, tourism and Great People.
+An immutable effect declaration is not proof that a downstream branch is complete.
+In particular, the Panama footprint/canal construction and Golden Gate transport
+orientation need their actual shared movement/construction consumers; declaring
+those effects does not establish them. Completion reports must identify remaining
+consumer gaps rather than infer completeness from roster size or empty modifiers.
+
+The ordinary-content tests exercise closed references, policy eligibility without
+RNG mutation, scoped selectors, threshold effects, placement, failed-wonder-race
+investment preservation, one-time grants, pending-reward serialization, government
+chains, capture ownership, and active building effects. They do not claim parity
+with the original game or complete all-game coverage.

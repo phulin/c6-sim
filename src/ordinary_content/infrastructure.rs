@@ -1,0 +1,614 @@
+//! Government and diplomatic infrastructure: public Standard-speed facts.
+use super::*;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InfrastructureEffect {
+    GovernorTitle,
+    SettlerProduction(i32),
+    NewCityBuilder,
+    GovernorHousing(i32),
+    GovernorAmenities(i32),
+    UngovernedLoyalty(i32),
+    CaptureProduction { percent: i32, turns: u32 },
+    Favor(i32),
+    LevyDiscount(i32),
+    LevyCombat(i32),
+    FaithLandPurchase,
+    PillageFaith,
+    SpyCapacity(u32),
+    SpyOffense(i32),
+    KillHealing(i32),
+    BuilderProject,
+    GreatWorkSlots(u32),
+    Influence(i32),
+    EnemySpyLevel(i32),
+    CapturedSpyScience(i32),
+    PreserveGrove,
+    PreserveSanctuary,
+}
+#[derive(Clone, Debug)]
+pub struct InfrastructureRule {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub district: &'static str,
+    pub cost: i32,
+    pub purchase: i32,
+    pub maintenance: i32,
+    pub tier: u8,
+    pub technology: Option<&'static str>,
+    pub civic: Option<&'static str>,
+    pub prerequisites: &'static [&'static str],
+    pub exclusive: &'static [&'static str],
+    pub effects: &'static [InfrastructureEffect],
+}
+use InfrastructureEffect::*;
+const T1: &[&str] = &["ancestral_hall", "audience_chamber", "warlords_throne"];
+const T2: &[&str] = &[
+    "foreign_ministry",
+    "grand_masters_chapel",
+    "intelligence_agency",
+    "queens_bibliotheque",
+];
+const T3: &[&str] = &["royal_society", "war_department", "national_history_museum"];
+pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
+    InfrastructureRule {
+        key: "queens_bibliotheque",
+        name: "Queen's Bibliotheque",
+        district: "government_plaza",
+        cost: 21700,
+        purchase: 0,
+        maintenance: 200,
+        tier: 2,
+        technology: None,
+        civic: None,
+        prerequisites: T1,
+        exclusive: T2,
+        effects: &[GovernorTitle],
+    },
+    InfrastructureRule {
+        key: "ancestral_hall",
+        name: "Ancestral Hall",
+        district: "government_plaza",
+        cost: 15000,
+        purchase: 0,
+        maintenance: 100,
+        tier: 1,
+        technology: None,
+        civic: None,
+        prerequisites: &[],
+        exclusive: T1,
+        effects: &[GovernorTitle, SettlerProduction(50), NewCityBuilder],
+    },
+    InfrastructureRule {
+        key: "audience_chamber",
+        name: "Audience Chamber",
+        district: "government_plaza",
+        cost: 15000,
+        purchase: 0,
+        maintenance: 100,
+        tier: 1,
+        technology: None,
+        civic: None,
+        prerequisites: &[],
+        exclusive: T1,
+        effects: &[
+            GovernorTitle,
+            GovernorHousing(4),
+            GovernorAmenities(2),
+            UngovernedLoyalty(-2),
+        ],
+    },
+    InfrastructureRule {
+        key: "warlords_throne",
+        name: "Warlord's Throne",
+        district: "government_plaza",
+        cost: 15000,
+        purchase: 0,
+        maintenance: 100,
+        tier: 1,
+        technology: None,
+        civic: None,
+        prerequisites: &[],
+        exclusive: T1,
+        effects: &[
+            GovernorTitle,
+            CaptureProduction {
+                percent: 20,
+                turns: 5,
+            },
+        ],
+    },
+    InfrastructureRule {
+        key: "foreign_ministry",
+        name: "Foreign Ministry",
+        district: "government_plaza",
+        cost: 29000,
+        purchase: 0,
+        maintenance: 200,
+        tier: 2,
+        technology: None,
+        civic: None,
+        prerequisites: T1,
+        exclusive: T2,
+        effects: &[GovernorTitle, Favor(3), LevyDiscount(50), LevyCombat(4)],
+    },
+    InfrastructureRule {
+        key: "grand_masters_chapel",
+        name: "Grand Master's Chapel",
+        district: "government_plaza",
+        cost: 29000,
+        purchase: 0,
+        maintenance: 200,
+        tier: 2,
+        technology: None,
+        civic: None,
+        prerequisites: T1,
+        exclusive: T2,
+        effects: &[GovernorTitle, FaithLandPurchase, PillageFaith],
+    },
+    InfrastructureRule {
+        key: "intelligence_agency",
+        name: "Intelligence Agency",
+        district: "government_plaza",
+        cost: 29000,
+        purchase: 0,
+        maintenance: 200,
+        tier: 2,
+        technology: None,
+        civic: None,
+        prerequisites: T1,
+        exclusive: T2,
+        effects: &[GovernorTitle, SpyCapacity(1), SpyOffense(1)],
+    },
+    InfrastructureRule {
+        key: "royal_society",
+        name: "Royal Society",
+        district: "government_plaza",
+        cost: 44000,
+        purchase: 0,
+        maintenance: 300,
+        tier: 3,
+        technology: None,
+        civic: None,
+        prerequisites: T2,
+        exclusive: T3,
+        effects: &[GovernorTitle, BuilderProject],
+    },
+    InfrastructureRule {
+        key: "war_department",
+        name: "War Department",
+        district: "government_plaza",
+        cost: 44000,
+        purchase: 0,
+        maintenance: 300,
+        tier: 3,
+        technology: None,
+        civic: None,
+        prerequisites: T2,
+        exclusive: T3,
+        effects: &[GovernorTitle, KillHealing(20)],
+    },
+    InfrastructureRule {
+        key: "national_history_museum",
+        name: "National History Museum",
+        district: "government_plaza",
+        cost: 44000,
+        purchase: 0,
+        maintenance: 300,
+        tier: 3,
+        technology: None,
+        civic: None,
+        prerequisites: T2,
+        exclusive: T3,
+        effects: &[GovernorTitle, GreatWorkSlots(4)],
+    },
+    InfrastructureRule {
+        key: "consulate",
+        name: "Consulate",
+        district: "diplomatic_quarter",
+        cost: 15000,
+        purchase: 60000,
+        maintenance: 100,
+        tier: 0,
+        technology: Some("mathematics"),
+        civic: None,
+        prerequisites: &[],
+        exclusive: &[],
+        effects: &[Influence(200), EnemySpyLevel(1)],
+    },
+    InfrastructureRule {
+        key: "chancery",
+        name: "Chancery",
+        district: "diplomatic_quarter",
+        cost: 29000,
+        purchase: 116000,
+        maintenance: 200,
+        tier: 0,
+        technology: None,
+        civic: Some("diplomatic_service"),
+        prerequisites: &["consulate"],
+        exclusive: &[],
+        effects: &[Influence(300), CapturedSpyScience(5000)],
+    },
+    InfrastructureRule {
+        key: "grove",
+        name: "Grove",
+        district: "preserve",
+        cost: 15000,
+        purchase: 60000,
+        maintenance: 0,
+        tier: 0,
+        technology: None,
+        civic: Some("mysticism"),
+        prerequisites: &[],
+        exclusive: &[],
+        effects: &[PreserveGrove],
+    },
+    InfrastructureRule {
+        key: "sanctuary",
+        name: "Sanctuary",
+        district: "preserve",
+        cost: 44000,
+        purchase: 176000,
+        maintenance: 0,
+        tier: 0,
+        technology: None,
+        civic: Some("conservation"),
+        prerequisites: &["grove"],
+        exclusive: &[],
+        effects: &[PreserveSanctuary],
+    },
+];
+pub fn infrastructure_rule(key: &str) -> Option<&'static InfrastructureRule> {
+    INFRASTRUCTURE.iter().find(|r| r.key == key)
+}
+pub(super) fn install(rules: &mut Ruleset) {
+    for d in INFRASTRUCTURE {
+        if d.key == "queens_bibliotheque" {
+            continue;
+        }
+        rules.buildings.insert(
+            d.key.into(),
+            BuildingDef {
+                name: d.name.into(),
+                district: d.district.into(),
+                cost: d.cost,
+                gold_cost: d.purchase,
+                maintenance: d.maintenance,
+                prerequisite_building: if d.prerequisites.len() == 1 {
+                    Some(d.prerequisites[0].into())
+                } else {
+                    None
+                },
+                prerequisite_building_any: if d.prerequisites.len() > 1 {
+                    d.prerequisites.iter().map(|s| (*s).into()).collect()
+                } else {
+                    Vec::new()
+                },
+                mutually_exclusive_buildings: d
+                    .exclusive
+                    .iter()
+                    .filter(|s| **s != d.key)
+                    .map(|s| (*s).into())
+                    .collect(),
+                requirements: Requirements {
+                    technology: d.technology.map(Into::into),
+                    civic: d.civic.map(Into::into),
+                    resource: None,
+                },
+                ..BuildingDef::default()
+            },
+        );
+    }
+}
+pub fn government_tier(key: &str) -> u8 {
+    match key {
+        "autocracy" | "oligarchy" | "classical_republic" => 1,
+        "monarchy" | "merchant_republic" | "theocracy" => 2,
+        "democracy" | "fascism" | "communism" => 3,
+        "digital_democracy" | "corporate_libertarianism" | "synthetic_technocracy" => 4,
+        _ => 0,
+    }
+}
+pub fn building_allowed(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    key: &str,
+) -> Result<(), String> {
+    super::ordinary_building_allowed(rules, game, city, key)?;
+    let Some(d) = infrastructure_rule(key) else {
+        return Ok(());
+    };
+    let c = game.cities.get(city).ok_or("unknown infrastructure city")?;
+    if d.tier
+        > government_tier(
+            &game
+                .players
+                .get(c.owner)
+                .ok_or("unknown infrastructure owner")?
+                .government,
+        )
+    {
+        return Err("government tier too low for building".into());
+    }
+    if d.tier > 0
+        && game
+            .cities
+            .iter()
+            .filter(|(id, other)| *id != city && other.owner == c.owner)
+            .any(|(id, _)| super::has_building(rules, game, id, key))
+    {
+        return Err("government building already exists in empire".into());
+    }
+    Ok(())
+}
+pub fn infrastructure_effects<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = (CityId, InfrastructureEffect)> + 'a {
+    game.cities
+        .iter()
+        .filter(move |(_, c)| c.owner == actor)
+        .flat_map(move |(id, _)| {
+            INFRASTRUCTURE
+                .iter()
+                .filter(move |d| super::has_building(rules, game, id, d.key))
+                .flat_map(move |d| d.effects.iter().copied().map(move |e| (id, e)))
+        })
+}
+pub fn infrastructure_housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if c.governor.is_none() {
+        return 0;
+    }
+    infrastructure_effects(rules, game, c.owner)
+        .filter_map(|(_, e)| {
+            if let GovernorHousing(n) = e {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+pub fn infrastructure_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if c.governor.is_none() {
+        return 0;
+    }
+    infrastructure_effects(rules, game, c.owner)
+        .filter_map(|(_, e)| {
+            if let GovernorAmenities(n) = e {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+pub fn infrastructure_loyalty(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if c.governor.is_none()
+        && game.players.get(c.owner).is_some_and(|p| {
+            p.cities.iter().any(|id| {
+                game.cities.get(*id).is_some_and(|c| {
+                    c.districts.iter().any(|d| {
+                        game.districts.get(*d).is_some_and(|d| {
+                            !d.pillaged && d.buildings.contains("audience_chamber")
+                        })
+                    })
+                })
+            })
+        })
+    {
+        -2
+    } else {
+        0
+    }
+}
+pub fn infrastructure_production_percent(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let mut n = 0;
+    if matches!(item,Production::Unit(k)if k=="settler") {
+        n += infrastructure_effects(rules, game, c.owner)
+            .filter_map(|(id, e)| match e {
+                SettlerProduction(n) if id == city => Some(n),
+                _ => None,
+            })
+            .sum::<i32>()
+    }
+    if game
+        .systems
+        .ordinary_content
+        .capture_production_until
+        .get(&c.owner)
+        .is_some_and(|until| *until > game.turn)
+    {
+        n += 20
+    }
+    n
+}
+pub fn infrastructure_plot_yields(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    plot: PlotId,
+) -> Yields {
+    let Some(c) = game.cities.get(city) else {
+        return Yields::ZERO;
+    };
+    let Some(p) = game.board.get(plot) else {
+        return Yields::ZERO;
+    };
+    if p.improvement.is_some() || p.district.is_some() || p.city.is_some() || p.wonder.is_some() {
+        return Yields::ZERO;
+    }
+    let mut out = Yields::ZERO;
+    for d in c
+        .districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .filter(|d| {
+            !d.pillaged
+                && crate::civilization::is_kind(
+                    rules,
+                    crate::civilization::ContentKind::District,
+                    &d.kind,
+                    "preserve",
+                )
+                && game.board.distance(d.plot, plot) == Some(1)
+        })
+    {
+        if d.buildings.contains("grove") {
+            if crate::geography::appeal_value(game, plot) >= 4 {
+                out += Yields {
+                    food: 200,
+                    faith: 200,
+                    culture: 200,
+                    ..Yields::ZERO
+                }
+            } else if crate::geography::appeal_value(game, plot) >= 2 {
+                out += Yields {
+                    food: 100,
+                    faith: 100,
+                    ..Yields::ZERO
+                }
+            }
+        }
+        if d.buildings.contains("sanctuary") {
+            if crate::geography::appeal_value(game, plot) >= 4 {
+                out += Yields {
+                    science: 200,
+                    gold: 200,
+                    production: 200,
+                    ..Yields::ZERO
+                }
+            } else if crate::geography::appeal_value(game, plot) >= 2 {
+                out += Yields {
+                    science: 100,
+                    gold: 100,
+                    ..Yields::ZERO
+                }
+            }
+        }
+    }
+    out
+}
+/// Explicit simulator parameters where the public ability text omits an amount.
+/// These are independently selected defaults, not claims about an executable game.
+#[derive(Clone, Copy, Debug)]
+pub struct InfrastructureParameters {
+    pub chapel_improvement_faith: i32,
+    pub chapel_district_faith: i32,
+}
+pub const INFRASTRUCTURE_PARAMETERS: InfrastructureParameters = InfrastructureParameters {
+    chapel_improvement_faith: 1500,
+    chapel_district_faith: 3000,
+};
+pub fn chapel_pillage_faith(rules: &Ruleset, game: &Game, actor: PlayerId, district: bool) -> i32 {
+    if !infrastructure_effects(rules, game, actor)
+        .any(|(_, e)| e == InfrastructureEffect::PillageFaith)
+    {
+        return 0;
+    }
+    if district {
+        INFRASTRUCTURE_PARAMETERS.chapel_district_faith
+    } else {
+        INFRASTRUCTURE_PARAMETERS.chapel_improvement_faith
+    }
+}
+
+// Intelligence Agency and Consulate have no ordinary civilization replacements.
+// Read their typed ability table without requiring a Ruleset in public spy queries.
+fn active_spy_infrastructure(
+    game: &Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = (CityId, InfrastructureEffect)> + '_ {
+    game.districts
+        .iter()
+        .filter(move |(_, d)| {
+            !d.pillaged && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
+        })
+        .flat_map(move |(id, d)| {
+            d.buildings
+                .iter()
+                .filter(move |key| {
+                    !game
+                        .systems
+                        .tactics
+                        .pillaged_buildings
+                        .get(&id)
+                        .is_some_and(|set| set.contains(*key))
+                })
+                .filter_map(|key| infrastructure_rule(key))
+                .flat_map(move |definition| {
+                    definition
+                        .effects
+                        .iter()
+                        .copied()
+                        .map(move |effect| (d.city, effect))
+                })
+        })
+}
+/// Extra offensive spy levels from active infrastructure, excluding policy levels.
+pub fn spy_building_offense(game: &Game, actor: PlayerId) -> i32 {
+    active_spy_infrastructure(game, actor)
+        .filter_map(|(_, effect)| {
+            if let InfrastructureEffect::SpyOffense(levels) = effect {
+                Some(levels)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+/// Consulate security in its own city and the owner's cities with Encampments.
+/// The Diplomatic Quarter's separate district-adjacency protection belongs to espionage.
+pub fn spy_city_security(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let encampment = c
+        .districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .any(|d| !d.pillaged && d.kind == "encampment");
+    active_spy_infrastructure(game, c.owner)
+        .filter_map(|(source, effect)| match effect {
+            InfrastructureEffect::EnemySpyLevel(levels) if source == city || encampment => {
+                Some(levels)
+            }
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+}
+/// Science hundredths awarded for a captured/killed spy; rank zero is a Recruit.
+/// The authoritative espionage transition applies this amount once.
+pub fn spy_capture_science(game: &Game, captor: PlayerId, rank: u8) -> i32 {
+    active_spy_infrastructure(game, captor)
+        .filter_map(|(_, effect)| {
+            if let InfrastructureEffect::CapturedSpyScience(science) = effect {
+                Some(science)
+            } else {
+                None
+            }
+        })
+        .max()
+        .unwrap_or(0)
+        .saturating_mul(i32::from(rank) + 1)
+}

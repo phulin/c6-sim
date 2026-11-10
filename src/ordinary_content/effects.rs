@@ -1,0 +1,1136 @@
+//! Pure consumers of immutable ordinary rules. All values retain hundredths.
+use super::*;
+pub fn wonder_effects(
+    game: &Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = (CityId, WonderEffect)> + '_ {
+    game.world
+        .wonders
+        .iter()
+        .filter(move |(_, c)| game.cities.get(**c).is_some_and(|c| c.owner == actor))
+        .filter_map(|(k, c)| wonder_rule(k).map(|w| (*c, w)))
+        .flat_map(|(c, w)| w.effects.into_iter().map(move |e| (c, e)))
+}
+pub fn has_building(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> bool {
+    game.cities
+        .get(city)
+        .into_iter()
+        .flat_map(|c| c.districts.iter())
+        .filter_map(|id| game.districts.get(*id).map(|d| (*id, d)))
+        .filter(|(_, d)| !d.pillaged)
+        .any(|(id, d)| {
+            d.buildings.iter().any(|k| {
+                !game
+                    .systems
+                    .tactics
+                    .pillaged_buildings
+                    .get(&id)
+                    .is_some_and(|set| set.contains(k))
+                    && crate::civilization::is_kind(
+                        rules,
+                        crate::civilization::ContentKind::Building,
+                        k,
+                        kind,
+                    )
+            })
+        })
+}
+
+pub fn city_condition(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    condition: CityCondition,
+) -> bool {
+    let Some(c) = game.cities.get(city) else {
+        return false;
+    };
+    let specialty = || {
+        c.districts
+            .iter()
+            .filter_map(|d| game.districts.get(*d))
+            .filter(|d| !d.pillaged && rules.districts.get(&d.kind).is_some_and(|d| d.specialty))
+            .count() as u32
+    };
+    let district = |k: &str| {
+        c.districts
+            .iter()
+            .filter_map(|d| game.districts.get(*d))
+            .any(|d| {
+                !d.pillaged
+                    && crate::civilization::is_kind(
+                        rules,
+                        crate::civilization::ContentKind::District,
+                        &d.kind,
+                        k,
+                    )
+            })
+    };
+    match condition {
+        CityCondition::All => true,
+        CityCondition::Capital => c.capital,
+        CityCondition::SpecialtyDistricts(n) => specialty() >= n,
+        CityCondition::PopulationAtLeast(n) => c.population >= n,
+        CityCondition::PopulationAtMost(n) => c.population <= n,
+        CityCondition::Garrison => game.units.iter().any(|(_, u)| {
+            u.owner == c.owner
+                && u.plot == c.plot
+                && rules
+                    .units
+                    .get(&u.kind)
+                    .is_some_and(|d| d.melee > 0 && d.domain == Domain::Land)
+        }),
+        CityCondition::Governor => c.governor.is_some(),
+        CityCondition::EstablishedGovernor => {
+            crate::diplomacy::established_governor(game, city).is_some()
+        }
+        CityCondition::NoEstablishedGovernor => {
+            crate::diplomacy::established_governor(game, city).is_none()
+        }
+        CityCondition::GovernorPromotions(n) => crate::diplomacy::established_governor(game, city)
+            .is_some_and(|g| g.promotions.len() as u32 >= n),
+        CityCondition::District(k) => district(k),
+        CityCondition::NoDistrict(k) => !district(k),
+        CityCondition::Building(k) => has_building(rules, game, city, k),
+        CityCondition::BuildingEither(a, b) => {
+            has_building(rules, game, city, a) || has_building(rules, game, city, b)
+        }
+        CityCondition::ForeignContinent => crate::geography::continent(game, c.plot)
+            .zip(crate::geography::original_capital_continent(game, c.owner))
+            .is_some_and(|(a, b)| a != b),
+    }
+}
+fn suzerains(game: &Game, actor: PlayerId) -> i32 {
+    game.players
+        .iter()
+        .filter(|(id, p)| {
+            p.kind == PlayerKind::CityState && crate::diplomacy::suzerain(game, *id) == Some(actor)
+        })
+        .count() as i32
+}
+fn times(y: Yields, n: i32) -> Yields {
+    y.scale_percent(n.saturating_mul(100))
+}
+pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
+    let Some(c) = game.cities.get(city) else {
+        return Yields::ZERO;
+    };
+    let mut out = Yields::ZERO;
+    for effect in active_policy_effects(game, c.owner) {
+        match effect {
+            PolicyEffect::CityYields(cond, y) if city_condition(rules, game, city, cond) => {
+                out += y
+            }
+            PolicyEffect::BuildingYields(kinds, y) => {
+                for k in kinds {
+                    if has_building(rules, game, city, k) {
+                        out += y
+                    }
+                }
+            }
+            PolicyEffect::CulturePerSpecialtyDistrict(n) => {
+                out.culture += n * c
+                    .districts
+                    .iter()
+                    .filter_map(|d| game.districts.get(*d))
+                    .filter(|d| {
+                        !d.pillaged && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
+                    })
+                    .count() as i32
+            }
+            PolicyEffect::GovernorCitizenYields(y)
+                if city_condition(rules, game, city, CityCondition::Governor) =>
+            {
+                out += times(y, c.population as i32)
+            }
+            PolicyEffect::GovernmentBuildingYields(y) => {
+                let n = c
+                    .districts
+                    .iter()
+                    .filter_map(|d| game.districts.get(*d))
+                    .filter(|d| {
+                        !d.pillaged
+                            && matches!(d.kind.as_str(), "government_plaza" | "diplomatic_quarter")
+                    })
+                    .map(|d| d.buildings.len() as i32)
+                    .sum::<i32>()
+                    + i32::from(c.capital);
+                out += times(y, n)
+            }
+            PolicyEffect::WonderCulture(n) => {
+                out.culture += n * game
+                    .world
+                    .wonders
+                    .values()
+                    .filter(|id| **id == city)
+                    .count() as i32
+            }
+            PolicyEffect::SuzerainYields(y) if c.capital => {
+                out += times(y, suzerains(game, c.owner))
+            }
+            PolicyEffect::EnvoyGold(n) if c.capital => {
+                out.gold += n * game
+                    .players
+                    .get(c.owner)
+                    .map(|p| p.envoys.values().sum::<u32>())
+                    .unwrap_or(0) as i32
+            }
+            PolicyEffect::PublicTransport => {
+                for d in c
+                    .districts
+                    .iter()
+                    .filter_map(|d| game.districts.get(*d))
+                    .filter(|d| !d.pillaged && d.kind == "neighborhood")
+                {
+                    let appeal = crate::geography::appeal_value(game, d.plot);
+                    out.gold += 100;
+                    if appeal >= 2 {
+                        out.food += 300;
+                        out.production += 100
+                    }
+                    if appeal >= 4 {
+                        out.food += 100;
+                        out.production += 100
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for (source, effect) in wonder_effects(game, c.owner) {
+        match effect {
+            WonderEffect::CityYields(cond, y)
+                if source == city && city_condition(rules, game, city, cond) =>
+            {
+                out += y
+            }
+            WonderEffect::RegionalYields { radius, yields, .. }
+                if regional_wonder(game, source, city, "colosseum", radius) =>
+            {
+                out += yields
+            }
+            WonderEffect::RegionalFaith { radius, faith }
+                if regional_wonder(game, source, city, "jebel_barkal", radius) =>
+            {
+                out.faith += faith
+            }
+            _ => {}
+        }
+    }
+    out + ordinary_building_yields(rules, game, city)
+}
+pub fn regional_wonder(
+    game: &Game,
+    source: CityId,
+    target: CityId,
+    key: &str,
+    radius: u32,
+) -> bool {
+    let Some(c) = game.cities.get(target) else {
+        return false;
+    };
+    game.world
+        .wonders
+        .iter()
+        .filter(|(k, id)| k.as_str() == key && **id == source)
+        .any(|(key, _)| {
+            game.board.plots.iter().enumerate().any(|(i, p)| {
+                p.wonder.as_deref() == Some(key.as_str())
+                    && game
+                        .board
+                        .distance(PlotId(i as u32), c.plot)
+                        .is_some_and(|d| d <= radius)
+            })
+        })
+}
+pub fn city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
+    let Some(c) = game.cities.get(city) else {
+        return Yields::ZERO;
+    };
+    let mut out = Yields::ZERO;
+    for effect in active_policy_effects(game, c.owner) {
+        match effect {
+            PolicyEffect::CityYieldPercent(cond, y) if city_condition(rules, game, city, cond) => {
+                out += y
+            }
+            PolicyEffect::SuzerainYieldPercent(y) => out += times(y, suzerains(game, c.owner)),
+            _ => {}
+        }
+    }
+    for (source, effect) in wonder_effects(game, c.owner) {
+        match effect {
+            WonderEffect::CityYieldPercent(cond, y)
+                if source == city && city_condition(rules, game, city, cond) =>
+            {
+                out += y
+            }
+            WonderEffect::GovernorForeignContinentPercent(y)
+                if city_condition(rules, game, city, CityCondition::Governor)
+                    && city_condition(rules, game, city, CityCondition::ForeignContinent) =>
+            {
+                out += y
+            }
+            WonderEffect::SnowScienceProduction => {
+                let n = c
+                    .territory
+                    .iter()
+                    .filter(|p| {
+                        game.board.distance(c.plot, **p).is_some_and(|d| d <= 3)
+                            && game
+                                .board
+                                .get(**p)
+                                .is_some_and(|p| p.terrain == Terrain::Snow)
+                    })
+                    .count();
+                out.science += if n >= 5 { 40 } else { 20 };
+                out.production += if n >= 5 { 20 } else { 10 }
+            }
+            _ => {}
+        }
+    }
+    out + kilwa_city_yield_percent(game, city)
+}
+pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    active_policy_effects(game, c.owner)
+        .map(|e| match e {
+            PolicyEffect::Housing(cond, n) if city_condition(rules, game, city, cond) => n,
+            PolicyEffect::WallHousing(n) => {
+                ["ancient_walls", "medieval_walls", "renaissance_walls"]
+                    .iter()
+                    .filter(|k| has_building(rules, game, city, k))
+                    .count() as i32
+                    * n
+            }
+            _ => 0,
+        })
+        .sum::<i32>()
+        + infrastructure_housing(rules, game, city)
+        + ordinary_building_housing(rules, game, city)
+}
+pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let mut n = active_policy_effects(game, c.owner)
+        .map(|e| match e {
+            PolicyEffect::Amenities(cond, n) if city_condition(rules, game, city, cond) => n,
+            _ => 0,
+        })
+        .sum::<i32>();
+    for (source, e) in wonder_effects(game, c.owner) {
+        n += match e {
+            WonderEffect::EmpireAmenities(n) => n,
+            WonderEffect::RegionalYields {
+                radius, amenities, ..
+            } if regional_wonder(game, source, city, "colosseum", radius) => amenities,
+            WonderEffect::ImprovementAmenities {
+                radius,
+                kinds,
+                amount,
+            } => {
+                let wp = wonder_plot(game, source, "temple_of_artemis");
+                c.territory
+                    .iter()
+                    .filter(|p| {
+                        wp.and_then(|w| game.board.distance(w, **p))
+                            .is_some_and(|d| d <= radius)
+                            && game
+                                .board
+                                .get(**p)
+                                .and_then(|p| p.improvement.as_ref())
+                                .is_some_and(|i| !i.pillaged && kinds.contains(&i.kind.as_str()))
+                    })
+                    .count() as i32
+                    * amount
+            }
+            WonderEffect::LakeAmenities if source == city => {
+                wonder_plot(game, source, "huey_teocalli")
+                    .map(|p| {
+                        game.board
+                            .neighbors(p)
+                            .iter()
+                            .filter(|p| super::wonders::is_lake(game, **p))
+                            .count() as i32
+                    })
+                    .unwrap_or(0)
+            }
+            _ => 0,
+        };
+    }
+    n + infrastructure_amenities(rules, game, city) + ordinary_building_amenities(rules, game, city)
+}
+pub fn wonder_plot(game: &Game, city: CityId, key: &str) -> Option<PlotId> {
+    if game.world.wonders.get(key) != Some(&city) {
+        return None;
+    }
+    game.board
+        .plots
+        .iter()
+        .position(|p| p.wonder.as_deref() == Some(key))
+        .map(|i| PlotId(i as u32))
+}
+pub fn district_adjacency_percent(game: &Game, actor: PlayerId, kind: &str) -> i32 {
+    active_policy_effects(game, actor)
+        .filter_map(|e| {
+            if let PolicyEffect::Adjacency(k, n) = e {
+                (kind == k).then_some(n)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+pub fn unit_maintenance_reduction(game: &Game, actor: PlayerId) -> i32 {
+    active_policy_effects(game, actor)
+        .map(|e| {
+            if let PolicyEffect::UnitMaintenanceReduction(n) = e {
+                n
+            } else {
+                0
+            }
+        })
+        .sum()
+}
+pub fn builder_charges(game: &Game, actor: PlayerId) -> u32 {
+    wonder_effects(game, actor)
+        .filter_map(|(_, e)| {
+            if let WonderEffect::BuilderCharges(n) = e {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+pub fn trained_builder_charges(game: &Game, actor: PlayerId) -> u32 {
+    active_policy_effects(game, actor)
+        .filter_map(|e| {
+            if let PolicyEffect::BuilderCharges(n) = e {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+
+pub fn production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &Production) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let mut n = 0;
+    for e in active_policy_effects(game, c.owner) {
+        if let PolicyEffect::Production(selector, percent) = e
+            && production_matches(rules, game, city, item, selector)
+        {
+            n += percent
+        }
+    }
+    if let Production::Unit(k) = item
+        && let Some(u) = rules.units.get(k)
+    {
+        for (_, e) in wonder_effects(game, c.owner) {
+            if let WonderEffect::UnitProduction { class, percent } = e
+                && u.class == class
+            {
+                n += percent
+            }
+        }
+    }
+    n + infrastructure_production_percent(rules, game, city, item)
+        + kilwa_production_percent(rules, game, city, item)
+}
+fn production_matches(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+    s: ProductionSelector,
+) -> bool {
+    use ProductionSelector::*;
+    let unit = if let Production::Unit(k) = item {
+        rules.units.get(k)
+    } else {
+        None
+    };
+    match s {
+        Unit(k) => matches!(item,Production::Unit(key)if key==k),
+        Classes(classes, max) => unit.is_some_and(|u| classes.contains(&u.class) && u.era <= max),
+        Military => unit.is_some_and(|u| u.melee > 0 || u.ranged > 0 || u.bombard > 0),
+        Naval(max) => unit.is_some_and(|u| {
+            u.domain == Domain::Sea && u.class != UnitClass::NavalCarrier && u.era <= max
+        }),
+        AircraftAndCarriers => {
+            unit.is_some_and(|u| u.domain == Domain::Air || u.class == UnitClass::NavalCarrier)
+        }
+        DefensiveBuildings => {
+            matches!(item,Production::Building(k)if rules.buildings.get(k).is_some_and(|b|b.defense>0))
+        }
+        DistrictsAndBuildings(ks) => match item {
+            Production::District { kind, .. } => ks.iter().any(|base| {
+                crate::civilization::is_kind(
+                    rules,
+                    crate::civilization::ContentKind::District,
+                    kind,
+                    base,
+                )
+            }),
+            Production::Building(k) => rules.buildings.get(k).is_some_and(|b| {
+                ks.iter().any(|base| {
+                    crate::civilization::is_kind(
+                        rules,
+                        crate::civilization::ContentKind::District,
+                        &b.district,
+                        base,
+                    )
+                })
+            }),
+            _ => false,
+        },
+        Districts(ks) => {
+            matches!(item,Production::District{kind,..}if ks.iter().any(|base|crate::civilization::is_kind(rules,crate::civilization::ContentKind::District,kind,base)))
+        }
+        NonSpecialtyDistricts => {
+            matches!(item,Production::District{kind,..}if rules.districts.get(kind).is_some_and(|d|!d.specialty))
+        }
+        Wonders(min, max) => {
+            if let Production::Wonder { kind, .. } = item {
+                rules
+                    .wonders
+                    .get(kind)
+                    .and_then(|w| {
+                        w.requirements
+                            .technology
+                            .as_ref()
+                            .and_then(|k| rules.technologies.get(k))
+                            .or_else(|| {
+                                w.requirements
+                                    .civic
+                                    .as_ref()
+                                    .and_then(|k| rules.civics.get(k))
+                            })
+                    })
+                    .is_some_and(|r| r.era >= min && r.era <= max)
+            } else {
+                false
+            }
+        }
+        Projects => matches!(item, Production::Project(_)),
+        SpaceProjectsWithInfrastructure => {
+            matches!(item,Production::Project(k)if rules.projects.get(k).is_some_and(|d|d.science_victory_step.is_some()||k.contains("laser_station")))
+                && (has_building(rules, game, city, "military_academy")
+                    || has_building(rules, game, city, "seaport"))
+        }
+        Nuclear => {
+            matches!(item,Production::Project(k)if matches!(k.as_str(),"manhattan_project"|"operation_ivy"|"build_nuclear_device"|"build_thermonuclear_device"))
+        }
+        AllUnitsExceptRockBands => matches!(item,Production::Unit(k)if k!="rock_band"),
+    }
+}
+pub fn plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Yields {
+    let Some(c) = game.cities.get(city) else {
+        return Yields::ZERO;
+    };
+    let Some(p) = game.board.get(plot) else {
+        return Yields::ZERO;
+    };
+    let mut out = Yields::ZERO;
+    if let Some(i) = p.improvement.as_ref().filter(|i| !i.pillaged) {
+        for e in active_policy_effects(game, c.owner) {
+            if let PolicyEffect::ImprovementYields(k, y) = e
+                && i.kind == k
+            {
+                out += y
+            }
+        }
+    }
+    for (source, e) in wonder_effects(game, c.owner) {
+        match e {
+            WonderEffect::PlotYields {
+                empire,
+                terrain,
+                feature,
+                improvement,
+                hills,
+                exclude_floodplains,
+                yields,
+            } if (empire || source == city)
+                && terrain.is_none_or(|t| p.terrain == t)
+                && feature.is_none_or(|f| p.feature == Some(f))
+                && hills.is_none_or(|h| p.hills == h)
+                && (!exclude_floodplains || p.feature != Some(Feature::Floodplains))
+                && improvement.is_none_or(|k| {
+                    p.improvement
+                        .as_ref()
+                        .is_some_and(|i| !i.pillaged && i.kind == k)
+                }) =>
+            {
+                out += yields
+            }
+            WonderEffect::MineQuarryProduction(n)
+                if source == city
+                    && p.improvement.as_ref().is_some_and(|i| {
+                        !i.pillaged && matches!(i.kind.as_str(), "mine" | "quarry")
+                    }) =>
+            {
+                out.production += n
+            }
+            WonderEffect::TundraYields(y) if source == city && p.terrain == Terrain::Tundra => {
+                out += y
+            }
+            WonderEffect::LakeYields(y) if super::wonders::is_lake(game, plot) => out += y,
+            _ => {}
+        }
+    }
+    out + infrastructure_plot_yields(rules, game, city, plot)
+        + ordinary_building_plot_yields(rules, game, city, plot)
+}
+pub fn building_yield_percent(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    district: &str,
+) -> Yields {
+    let Some(c) = game.cities.get(city) else {
+        return Yields::ZERO;
+    };
+    let mut out = Yields::ZERO;
+    for e in active_policy_effects(game, c.owner) {
+        if let PolicyEffect::BuildingYieldPercent(k, y) = e
+            && k == district
+        {
+            let adjacency = c
+                .districts
+                .iter()
+                .filter_map(|id| game.districts.get(*id))
+                .filter(|d| {
+                    !d.pillaged
+                        && crate::civilization::is_kind(
+                            rules,
+                            crate::civilization::ContentKind::District,
+                            &d.kind,
+                            k,
+                        )
+                })
+                .map(|d| crate::query::district_adjacency(rules, game, d.plot, k))
+                .map(|y| match k {
+                    "campus" => y.science,
+                    "holy_site" => y.faith,
+                    "commercial_hub" => y.gold,
+                    "theater_square" => y.culture,
+                    _ => 0,
+                })
+                .max()
+                .unwrap_or(0);
+            let percent = 50 * i32::from(c.population >= 15) + 50 * i32::from(adjacency >= 400);
+            out += y.scale_percent(percent);
+        }
+    }
+    out
+}
+pub fn extra_district_adjacency(game: &Game, plot: PlotId, kind: &str) -> Yields {
+    let Some(actor) = game.board.get(plot).and_then(|p| p.owner) else {
+        return Yields::ZERO;
+    };
+    if !wonder_effects(game, actor).any(|(_, e)| matches!(e, WonderEffect::MountainAdjacency)) {
+        return Yields::ZERO;
+    }
+    let n = game
+        .board
+        .neighbors(plot)
+        .iter()
+        .filter(|n| {
+            game.board
+                .get(**n)
+                .is_some_and(|p| p.terrain == Terrain::Mountain)
+        })
+        .count() as i32
+        * 100;
+    match kind {
+        "commercial_hub" => Yields {
+            gold: n,
+            ..Yields::ZERO
+        },
+        "theater_square" => Yields {
+            culture: n,
+            ..Yields::ZERO
+        },
+        "industrial_zone" => Yields {
+            production: n,
+            ..Yields::ZERO
+        },
+        _ => Yields::ZERO,
+    }
+}
+
+pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    active_policy_effects(game, c.owner)
+        .filter_map(|e| {
+            if let PolicyEffect::Growth(cond, n) = e {
+                city_condition(rules, game, city, cond).then_some(n)
+            } else {
+                None
+            }
+        })
+        .sum::<i32>()
+        + wonder_effects(game, c.owner)
+            .filter_map(|(_, e)| {
+                if let WonderEffect::Growth(n) = e {
+                    Some(n)
+                } else {
+                    None
+                }
+            })
+            .sum::<i32>()
+}
+pub fn loyalty_per_turn(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    active_policy_effects(game, c.owner)
+        .map(|e| match e {
+            PolicyEffect::Loyalty(cond, n) if city_condition(rules, game, city, cond) => n,
+            PolicyEffect::GovernorLoyaltyPerPromotion(n) => {
+                crate::diplomacy::established_governor(game, city)
+                    .map(|g| g.promotions.len() as i32 * n)
+                    .unwrap_or(0)
+            }
+            _ => 0,
+        })
+        .sum::<i32>()
+        + wonder_effects(game, c.owner)
+            .map(|(source, e)| match e {
+                WonderEffect::RegionalYields {
+                    radius, loyalty, ..
+                } if regional_wonder(game, source, city, "colosseum", radius) => loyalty,
+                _ => 0,
+            })
+            .sum::<i32>()
+        + infrastructure_loyalty(game, city)
+}
+pub fn trade_capacity_bonus(game: &Game, actor: PlayerId) -> usize {
+    wonder_effects(game, actor)
+        .filter_map(|(_, e)| {
+            if let WonderEffect::TradeCapacity(n) = e {
+                Some(n as usize)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+pub fn unit_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
+    let Some(u) = game.units.get(unit) else {
+        return 0;
+    };
+    let Some(d) = rules.units.get(&u.kind) else {
+        return 0;
+    };
+    // Friendly/enemy start bonuses are granted once by TurnStarted; class movement is continuous.
+    active_policy_effects(game, u.owner)
+        .map(|e| match e {
+            PolicyEffect::MovementClass(c, n) if c == d.class => n,
+            PolicyEffect::MovementUnit(k, n) if k == u.kind => n,
+            _ => 0,
+        })
+        .sum::<i32>()
+        + if d.domain == Domain::Sea {
+            wonder_effects(game, u.owner)
+                .filter_map(|(_, e)| {
+                    if let WonderEffect::NavalMovement(n) = e {
+                        Some(n)
+                    } else {
+                        None
+                    }
+                })
+                .sum()
+        } else {
+            0
+        }
+}
+pub fn influence_bonus(game: &Game, actor: PlayerId) -> Option<i32> {
+    if active_policy_effects(game, actor).any(|e| e == PolicyEffect::NoInfluence) {
+        return None;
+    }
+    Some(
+        active_policy_effects(game, actor)
+            .filter_map(|e| {
+                if let PolicyEffect::Influence(n) = e {
+                    Some(n)
+                } else {
+                    None
+                }
+            })
+            .sum(),
+    )
+}
+pub fn loyalty_immune(game: &Game, city: CityId) -> bool {
+    let Some(c) = game.cities.get(city) else {
+        return false;
+    };
+    wonder_effects(game,c.owner).any(|(source,e)|matches!(e,WonderEffect::LoyaltyAlways{radius}if regional_wonder(game,source,city,"statue_of_liberty",radius)))
+}
+pub fn suzerain_favor_percent(game: &Game, actor: PlayerId) -> i32 {
+    wonder_effects(game, actor)
+        .filter_map(|(_, e)| {
+            if let WonderEffect::FavorSuzeraintyPercent(n) = e {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+pub fn governors_disabled(game: &Game, actor: PlayerId) -> bool {
+    active_policy_effects(game, actor).any(|e| e == PolicyEffect::GovernorsDisabled)
+}
+pub fn no_settlers(game: &Game, actor: PlayerId) -> bool {
+    active_policy_effects(game, actor).any(|e| e == PolicyEffect::NoSettlers)
+}
+pub fn policy_slot_bonus(game: &Game, actor: PlayerId, slot: PolicySlot) -> u32 {
+    wonder_effects(game, actor)
+        .filter(|(_, e)| matches!(e,WonderEffect::PolicySlot(s)if *s==slot))
+        .count() as u32
+}
+pub fn faith_purchase_allowed(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    item: &Production,
+) -> bool {
+    let policy = active_policy_effects(game, actor).any(|e| match (e, item) {
+        (PolicyEffect::FaithCivilianPurchase, Production::Unit(k)) => rules
+            .units
+            .get(k)
+            .is_some_and(|d| d.class == UnitClass::Civilian),
+        (PolicyEffect::FaithEntertainmentPurchase, Production::Building(k)) => rules
+            .buildings
+            .get(k)
+            .is_some_and(|d| matches!(d.district.as_str(), "entertainment_complex" | "water_park")),
+        _ => false,
+    });
+    policy
+        || infrastructure_effects(rules, game, actor)
+            .any(|(_, e)| e == InfrastructureEffect::FaithLandPurchase)
+            && matches!(item,Production::Unit(k)if rules.units.get(k).is_some_and(|d|d.domain==Domain::Land&&d.class!=UnitClass::Religious&&d.melee.max(d.ranged).max(d.bombard)>0))
+}
+pub fn purchase_percent(rules: &Ruleset, game: &Game, actor: PlayerId, item: &Production) -> i32 {
+    let Production::Unit(key) = item else {
+        return 0;
+    };
+    let discount = if key == "builder" {
+        active_policy_effects(game, actor)
+            .filter_map(|e| {
+                if let PolicyEffect::BuilderPurchaseDiscount(n) = e {
+                    Some(-n)
+                } else {
+                    None
+                }
+            })
+            .sum()
+    } else {
+        0
+    };
+    discount + unit_production_cost_percent(rules, game, actor, key)
+}
+
+/// Additional channels produced by a district's already computed adjacency.
+pub fn adjacency_conversion(game: &Game, actor: PlayerId, kind: &str, adjacency: Yields) -> Yields {
+    let mut out = Yields::ZERO;
+    for e in active_policy_effects(game, actor) {
+        match e {
+            PolicyEffect::IndustrialAdjacencyFood if kind == "industrial_zone" => {
+                out.food += adjacency.production
+            }
+            PolicyEffect::CampusAdjacencyProduction if kind == "campus" => {
+                out.production += adjacency.science
+            }
+            PolicyEffect::CommercialAdjacencyScience
+                if matches!(kind, "commercial_hub" | "harbor") =>
+            {
+                out.science += adjacency.gold
+            }
+            PolicyEffect::CampusAdjacencyGold if kind == "campus" => out.gold += adjacency.science,
+            _ => {}
+        }
+    }
+    out
+}
+pub fn plot_purchase_discount(game: &Game, actor: PlayerId) -> i32 {
+    active_policy_effects(game, actor)
+        .filter_map(|e| {
+            if let PolicyEffect::PlotPurchaseDiscount(n) = e {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+pub fn resource_accumulation_bonus(game: &Game, actor: PlayerId, key: &str) -> i32 {
+    active_policy_effects(game, actor)
+        .filter_map(|e| {
+            if let PolicyEffect::ResourceAccumulation(ks, n) = e {
+                ks.contains(&key).then_some(n)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+pub fn spaceport_resource_and_power(game: &Game, city: CityId) -> u32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if active_policy_effects(game, c.owner).any(|e| e == PolicyEffect::SpaceportResourcesAndPower)
+        && c.districts
+            .iter()
+            .filter_map(|d| game.districts.get(*d))
+            .any(|d| !d.pillaged && d.kind == "spaceport")
+    {
+        3
+    } else {
+        0
+    }
+}
+pub fn spy_offensive_levels(game: &Game, actor: PlayerId) -> i32 {
+    active_policy_effects(game, actor)
+        .filter_map(|e| {
+            if let PolicyEffect::SpyOffense(n) = e {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+pub fn spy_defensive_levels(game: &Game, actor: PlayerId) -> i32 {
+    active_policy_effects(game, actor)
+        .filter_map(|e| {
+            if let PolicyEffect::SpyDefense(n) = e {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+pub fn spy_duration_percent(game: &Game, actor: PlayerId) -> i32 {
+    active_policy_effects(game, actor)
+        .filter_map(|e| {
+            if let PolicyEffect::SpyTimePercent(n) = e {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+pub fn spy_extra_boost(game: &Game, actor: PlayerId) -> bool {
+    active_policy_effects(game, actor).any(|e| e == PolicyEffect::ExtraUndetectedTechBoost)
+}
+pub fn alliance_points_per_turn(game: &Game, actor: PlayerId) -> i32 {
+    active_policy_effects(game, actor)
+        .filter_map(|e| {
+            if let PolicyEffect::AlliancePoints(n) = e {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+pub fn grievances_do_not_decay(game: &Game, actor: PlayerId) -> bool {
+    active_policy_effects(game, actor).any(|e| e == PolicyEffect::NoGrievanceDecay)
+}
+pub fn appeal_bonus(game: &Game, plot: PlotId) -> i16 {
+    let Some(p) = game.board.get(plot) else {
+        return 0;
+    };
+    let Some(actor) = p.owner else { return 0 };
+    let city = game
+        .cities
+        .iter()
+        .find(|(_, c)| c.owner == actor && c.territory.contains(&plot))
+        .map(|(id, _)| id);
+    wonder_effects(game, actor)
+        .map(|(source, e)| match e {
+            WonderEffect::Appeal(n) => n,
+            WonderEffect::CityAppeal(n) if city == Some(source) => n,
+            WonderEffect::MarshAdjacentAppeal(n)
+                if game.board.neighbors(plot).iter().any(|n| {
+                    game.board.get(*n).is_some_and(|p| {
+                        matches!(p.feature, Some(Feature::Marsh | Feature::Rainforest))
+                    })
+                }) =>
+            {
+                n
+            }
+            _ => 0,
+        })
+        .sum::<i32>()
+        .clamp(i16::MIN as i32, i16::MAX as i32) as i16
+}
+pub fn tourism_percent(game: &Game, actor: PlayerId, city: CityId, source: TourismSource) -> i32 {
+    let mut n = active_policy_effects(game, actor)
+        .filter_map(|e| {
+            if let PolicyEffect::Tourism(s, n) = e {
+                (s == source).then_some(n)
+            } else {
+                None
+            }
+        })
+        .sum::<i32>();
+    for (wcity, e) in wonder_effects(game, actor) {
+        n += match e {
+            WonderEffect::Tourism(s, n) if s == source && wcity == city => n,
+            WonderEffect::ReligiousTourism(n)
+                if wcity == city && source == TourismSource::Relics =>
+            {
+                n
+            }
+            WonderEffect::SeasideResortTourism(n) if source == TourismSource::SeasideResorts => n,
+            _ => 0,
+        }
+    }
+    n
+}
+pub fn no_religious_tourism_penalty(game: &Game, actor: PlayerId) -> bool {
+    wonder_effects(game, actor).any(|(_, e)| e == WonderEffect::NoReligiousTourismPenalty)
+}
+pub fn archaeologist_open_borders(game: &Game, actor: PlayerId) -> bool {
+    wonder_effects(game, actor).any(|(_, e)| e == WonderEffect::ArchaeologistBorders)
+}
+pub fn blocks_foreign_rock_bands(game: &Game, actor: PlayerId) -> bool {
+    active_policy_effects(game, actor).any(|e| e == PolicyEffect::BlockForeignRockBands)
+}
+pub fn all_rock_band_promotions(game: &Game, actor: PlayerId) -> bool {
+    active_policy_effects(game, actor).any(|e| e == PolicyEffect::AllRockBandPromotions)
+}
+/// Kilwa stacks its local +15 with the empire +15 when two city states share a type.
+pub fn kilwa_city_yield_percent(game: &Game, city: CityId) -> Yields {
+    let Some(c) = game.cities.get(city) else {
+        return Yields::ZERO;
+    };
+    let Some(wcity) = wonder_effects(game, c.owner)
+        .find_map(|(id, e)| matches!(e, WonderEffect::SuzerainYieldPercent(_)).then_some(id))
+    else {
+        return Yields::ZERO;
+    };
+    let mut counts: Vec<(crate::diplomacy::CityStateCategory, u32)> = Vec::new();
+    for (&id, state) in &game.systems.diplomacy.city_states {
+        if crate::diplomacy::suzerain(game, id) == Some(c.owner)
+            && let Some(def) = crate::diplomacy::city_state_definition(state.identity.key())
+        {
+            if let Some((_, count)) = counts.iter_mut().find(|(k, _)| *k == def.category) {
+                *count += 1
+            } else {
+                counts.push((def.category, 1))
+            }
+        }
+    }
+    let mut out = Yields::ZERO;
+    for (kind, count) in counts {
+        let n = if count >= 2 { 15 } else { 0 } + if wcity == city { 15 } else { 0 };
+        use crate::diplomacy::CityStateCategory;
+        match kind {
+            CityStateCategory::Scientific => out.science += n,
+            CityStateCategory::Cultural => out.culture += n,
+            CityStateCategory::Religious => out.faith += n,
+            CityStateCategory::Trade => out.gold += n,
+            CityStateCategory::Industrial | CityStateCategory::Militaristic => {}
+        }
+    }
+    out
+}
+
+fn kilwa_production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &Production) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let Some((wcity, _)) = wonder_effects(game, c.owner)
+        .find(|(_, e)| matches!(e, WonderEffect::SuzerainYieldPercent(_)))
+    else {
+        return 0;
+    };
+    let category = match item {
+        Production::Unit(k)
+            if rules
+                .units
+                .get(k)
+                .is_some_and(|u| u.melee.max(u.ranged).max(u.bombard) > 0) =>
+        {
+            crate::diplomacy::CityStateCategory::Militaristic
+        }
+        Production::Building(_) | Production::District { .. } | Production::Wonder { .. } => {
+            crate::diplomacy::CityStateCategory::Industrial
+        }
+        _ => return 0,
+    };
+    let count = game
+        .systems
+        .diplomacy
+        .city_states
+        .iter()
+        .filter(|(id, s)| {
+            crate::diplomacy::suzerain(game, **id) == Some(c.owner)
+                && crate::diplomacy::city_state_definition(s.identity.key())
+                    .is_some_and(|d| d.category == category)
+        })
+        .count();
+    if count == 0 {
+        0
+    } else {
+        i32::from(wcity == city) * 15 + i32::from(count >= 2) * 15
+    }
+}
+pub fn unit_production_cost_percent(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    key: &str,
+) -> i32 {
+    if key == "rock_band"
+        || !rules
+            .units
+            .get(key)
+            .is_some_and(|u| u.domain == Domain::Land)
+    {
+        return 0;
+    }
+    active_policy_effects(game, actor)
+        .filter_map(|e| {
+            if let PolicyEffect::UnitProductionCostPercent(n) = e {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .sum()
+}
+/// One activation's territory-dependent movement allowance, without mutating units.
+/// Apply after computing the ordinary allowance, on activation and initial deployment.
+pub fn turn_start_movement_bonus(game: &Game, unit: UnitId) -> i32 {
+    let Some(u) = game.units.get(unit) else {
+        return 0;
+    };
+    let territory = game.board.get(u.plot).and_then(|p| p.owner);
+    active_policy_effects(game, u.owner)
+        .map(|effect| match effect {
+            PolicyEffect::MovementFriendly(amount) if territory == Some(u.owner) => amount,
+            PolicyEffect::MovementEnemy(amount)
+                if territory
+                    .is_some_and(|owner| crate::systems::is_at_war(game, u.owner, owner)) =>
+            {
+                amount
+            }
+            _ => 0,
+        })
+        .sum()
+}
