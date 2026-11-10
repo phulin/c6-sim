@@ -1,0 +1,1390 @@
+//! Construction predicates shared by execution and observation-only choices.
+use super::*;
+use crate::action_space::{ActionFamily, Availability, Family};
+use crate::engine::{Command, Currency, Obligation};
+use crate::geography::ContinentId;
+use crate::hex::{Board, HexGeometry};
+use crate::model::Terrain as TileTerrain;
+use crate::ordinary_content::WonderPlacement;
+use crate::visibility::Observation;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PurchaseItem {
+    Unit(Key),
+    Building(Key),
+    District(Key),
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PurchasePrices {
+    pub gold: Option<i32>,
+    pub faith: Option<i32>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CityConstructionFacts {
+    pub extra_specialty_districts: u32,
+    pub unit_recruitment: BTreeMap<Key, Result<(), String>>,
+    pub building_restrictions: BTreeMap<Key, Result<(), String>>,
+    pub project_restrictions: BTreeMap<Key, Result<(), String>>,
+    #[serde(with = "price_entries")]
+    pub prices: BTreeMap<PurchaseItem, PurchasePrices>,
+    pub air_deployment_plots: BTreeSet<PlotId>,
+    pub pillaged_buildings: BTreeMap<DistrictId, BTreeSet<Key>>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ConstructionFacts {
+    pub cities: BTreeMap<CityId, CityConstructionFacts>,
+    pub protected_plots: BTreeSet<PlotId>,
+    /// Public completion claim keys, without builder identities or locations.
+    pub completed_wonders: BTreeSet<Key>,
+    pub completed_wonders_known: bool,
+    pub blocked_production: BTreeSet<PurchaseItem>,
+    pub blocked_projects: BTreeSet<Key>,
+    pub original_capital_continent: Option<ContinentId>,
+}
+
+fn unit_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(), String> {
+    let owner = game.cities.get(city).ok_or("unknown city")?.owner;
+    if kind == "spy" && !crate::espionage::can_produce_spy_in_city(game, owner, city) {
+        return Err("spy capacity reached".into());
+    }
+    if kind == "nihang" && !crate::diplomacy::citystate_unit_available(game, owner, kind) {
+        return Err("unit requires its city-state recruitment ability".into());
+    }
+    if !crate::culture::unit_available(game, city, kind) {
+        return Err("unit requires its domain recruitment or building".into());
+    }
+    let _ = rules;
+    Ok(())
+}
+fn building_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(), String> {
+    crate::ordinary_content::building_allowed(rules, game, city, kind)?;
+    if game.cities.get(city).is_some_and(|c| {
+        c.districts.iter().any(|id| {
+            game.systems
+                .tactics
+                .pillaged_buildings
+                .get(id)
+                .is_some_and(|keys| keys.contains(kind))
+        })
+    }) {
+        return Err("pillaged building requires repair production".into());
+    }
+    if kind == "flood_barrier" && crate::environment::coastal_lowland_count(game, city) == 0 {
+        return Err("flood barrier requires unsubmerged coastal lowland territory".into());
+    }
+    if !crate::religion::worship_building_allowed(rules, game, city, kind) {
+        return Err("worship building requires its selected belief".into());
+    }
+    Ok(())
+}
+fn project_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(), String> {
+    crate::civilization::complete::validate_project(rules, game, city, kind)?;
+    crate::air::validate_project(
+        game,
+        game.cities.get(city).ok_or("unknown city")?.owner,
+        kind,
+    )?;
+    if !crate::environment::project_allowed(game, city, kind) {
+        return Err("project requires an operating power plant".into());
+    }
+    Ok(())
+}
+fn city_facts(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    items: &[Production],
+) -> Option<CityConstructionFacts> {
+    let c = game.cities.get(city)?;
+    let mut facts = CityConstructionFacts {
+        extra_specialty_districts: crate::culture::city_bonus(
+            game,
+            city,
+            crate::culture::CityBonusKind::ExtraDistricts,
+        )
+        .max(0) as u32,
+        ..Default::default()
+    };
+    for id in &c.districts {
+        if let Some(keys) = game.systems.tactics.pillaged_buildings.get(id) {
+            facts.pillaged_buildings.insert(*id, keys.clone());
+        }
+    }
+    for item in items {
+        let key = match item {
+            Production::Unit(k) => {
+                facts
+                    .unit_recruitment
+                    .insert(k.clone(), unit_gate(rules, game, city, k));
+                Some(PurchaseItem::Unit(k.clone()))
+            }
+            Production::Building(k) => {
+                facts
+                    .building_restrictions
+                    .insert(k.clone(), building_gate(rules, game, city, k));
+                Some(PurchaseItem::Building(k.clone()))
+            }
+            Production::Project(k) => {
+                facts
+                    .project_restrictions
+                    .insert(k.clone(), project_gate(rules, game, city, k));
+                None
+            }
+            Production::District { kind, .. } => Some(PurchaseItem::District(kind.clone())),
+            _ => None,
+        };
+        if let Some(key) = key {
+            facts.prices.insert(
+                key,
+                PurchasePrices {
+                    gold: super::purchase_cost(rules, game, c.owner, city, item, false),
+                    faith: super::purchase_cost(rules, game, c.owner, city, item, true),
+                },
+            );
+        }
+    }
+    for plot in std::iter::once(c.plot).chain(game.board.neighbors(c.plot)) {
+        if crate::air::can_deploy(rules, game, c.owner, plot) {
+            facts.air_deployment_plots.insert(plot);
+        }
+    }
+    Some(facts)
+}
+mod price_entries {
+    use super::{PurchaseItem, PurchasePrices};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+    pub(super) fn serialize<S: Serializer>(
+        prices: &BTreeMap<PurchaseItem, PurchasePrices>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        prices.iter().collect::<Vec<_>>().serialize(serializer)
+    }
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<PurchaseItem, PurchasePrices>, D::Error> {
+        Vec::<(PurchaseItem, PurchasePrices)>::deserialize(deserializer)
+            .map(|entries| entries.into_iter().collect())
+    }
+}
+
+/// Projects only own restrictions/prices and globally public wonder completion claims.
+/// This never calls can_produce/can_purchase or validates a spatial target.
+pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> ConstructionFacts {
+    let mut facts = ConstructionFacts {
+        completed_wonders: game
+            .systems
+            .ordinary_content
+            .completed_wonder_grants
+            .clone(),
+        completed_wonders_known: true,
+        original_capital_continent: crate::geography::original_capital_continent(game, actor),
+        ..Default::default()
+    };
+    facts
+        .completed_wonders
+        .extend(game.world.wonders.keys().cloned());
+    for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
+        let items: Vec<_> = rules
+            .units
+            .keys()
+            .cloned()
+            .map(Production::Unit)
+            .chain(rules.buildings.keys().cloned().map(Production::Building))
+            .chain(rules.projects.keys().cloned().map(Production::Project))
+            .chain(
+                rules
+                    .districts
+                    .keys()
+                    .cloned()
+                    .map(|kind| Production::District { kind, plot: c.plot }),
+            )
+            .collect();
+        if let Some(city) = city_facts(rules, game, id, &items) {
+            facts.cities.insert(id, city);
+        }
+        facts.protected_plots.extend(
+            c.territory
+                .iter()
+                .copied()
+                .filter(|p| crate::culture::protected_plot(game, *p)),
+        );
+    }
+    for (kind, item) in rules
+        .units
+        .keys()
+        .map(|k| (PurchaseItem::Unit(k.clone()), Production::Unit(k.clone())))
+        .chain(rules.buildings.keys().map(|k| {
+            (
+                PurchaseItem::Building(k.clone()),
+                Production::Building(k.clone()),
+            )
+        }))
+    {
+        if !crate::congress::production_allowed(rules, game, &item) {
+            facts.blocked_production.insert(kind);
+        }
+    }
+    for k in rules.projects.keys() {
+        if !crate::congress::production_allowed(rules, game, &Production::Project(k.clone())) {
+            facts.blocked_projects.insert(k.clone());
+        }
+    }
+    facts
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Check {
+    Yes,
+    No,
+    Unknown,
+}
+impl Check {
+    fn from(value: bool) -> Self {
+        if value { Self::Yes } else { Self::No }
+    }
+    fn and(self, other: Self) -> Self {
+        if self == Self::No || other == Self::No {
+            Self::No
+        } else if self == Self::Unknown || other == Self::Unknown {
+            Self::Unknown
+        } else {
+            Self::Yes
+        }
+    }
+    fn or(self, other: Self) -> Self {
+        if self == Self::Yes || other == Self::Yes {
+            Self::Yes
+        } else if self == Self::Unknown || other == Self::Unknown {
+            Self::Unknown
+        } else {
+            Self::No
+        }
+    }
+    fn not(self) -> Self {
+        match self {
+            Self::Yes => Self::No,
+            Self::No => Self::Yes,
+            Self::Unknown => Self::Unknown,
+        }
+    }
+}
+fn require(check: Check, message: &str, uncertain: &mut Option<String>) -> Result<(), String> {
+    match check {
+        Check::Yes => Ok(()),
+        Check::No => Err(message.into()),
+        Check::Unknown => {
+            if uncertain.is_none() {
+                *uncertain = Some(message.into());
+            }
+            Ok(())
+        }
+    }
+}
+fn gate(gate: Option<&Result<(), String>>, uncertain: &mut Option<String>) -> Result<(), String> {
+    match gate {
+        Some(result) => result.clone(),
+        None => {
+            uncertain.get_or_insert("own construction context unavailable".into());
+            Ok(())
+        }
+    }
+}
+#[derive(Clone, Copy)]
+enum Tiles<'a> {
+    Truth(&'a Board),
+    Known(&'a BTreeMap<PlotId, Plot>, &'a BTreeSet<PlotId>),
+}
+struct DistrictFacts<'a> {
+    city: CityId,
+    kind: &'a str,
+    pillaged: bool,
+    buildings: Option<&'a BTreeSet<Key>>,
+    plot: PlotId,
+}
+struct PlacementMap<'a> {
+    geometry: HexGeometry,
+    tiles: Tiles<'a>,
+    districts: BTreeMap<DistrictId, DistrictFacts<'a>>,
+    natural_wonders: BTreeSet<PlotId>,
+    continents: &'a BTreeMap<PlotId, ContinentId>,
+    contaminated: BTreeSet<PlotId>,
+}
+impl<'a> PlacementMap<'a> {
+    fn tile(&self, id: PlotId) -> Option<&Plot> {
+        match self.tiles {
+            Tiles::Truth(board) => board.get(id),
+            Tiles::Known(plots, visible) => visible.contains(&id).then(|| plots.get(&id)).flatten(),
+        }
+    }
+    fn check(&self, id: PlotId, predicate: impl FnOnce(&Plot) -> bool) -> Check {
+        self.tile(id)
+            .map_or(Check::Unknown, |p| Check::from(predicate(p)))
+    }
+    fn any(
+        &self,
+        ids: impl IntoIterator<Item = PlotId>,
+        mut predicate: impl FnMut(PlotId) -> Check,
+    ) -> Check {
+        ids.into_iter()
+            .fold(Check::No, |result, id| result.or(predicate(id)))
+    }
+    fn lake(&self, plot: PlotId) -> Check {
+        match self.check(plot, |p| p.terrain == TileTerrain::Coast) {
+            Check::No => return Check::No,
+            Check::Unknown => return Check::Unknown,
+            Check::Yes => {}
+        }
+        let mut seen = BTreeSet::from([plot]);
+        let mut pending = vec![plot];
+        let mut unknown = false;
+        while let Some(at) = pending.pop() {
+            for next in self.geometry.neighbors(at) {
+                let Some(tile) = self.tile(next) else {
+                    unknown = true;
+                    continue;
+                };
+                if tile.terrain == TileTerrain::Ocean {
+                    return Check::No;
+                }
+                if tile.terrain == TileTerrain::Coast && seen.insert(next) {
+                    if seen.len() > 9 {
+                        return Check::No;
+                    }
+                    pending.push(next);
+                }
+            }
+        }
+        if unknown { Check::Unknown } else { Check::Yes }
+    }
+    fn district(
+        &self,
+        rules: &Ruleset,
+        city: CityId,
+        plot: PlotId,
+        kind: &str,
+        building: bool,
+    ) -> Check {
+        let Some(tile) = self.tile(plot) else {
+            return Check::Unknown;
+        };
+        let Some(id) = tile.district else {
+            return Check::No;
+        };
+        let Some(d) = self.districts.get(&id) else {
+            return Check::Unknown;
+        };
+        if d.city != city || d.pillaged {
+            return Check::No;
+        }
+        if building {
+            d.buildings.map_or(Check::Unknown, |keys| {
+                Check::from(
+                    keys.iter()
+                        .any(|k| civilization::is_kind(rules, ContentKind::Building, k, kind)),
+                )
+            })
+        } else {
+            Check::from(civilization::is_kind(
+                rules,
+                ContentKind::District,
+                d.kind,
+                kind,
+            ))
+        }
+    }
+}
+fn truth_map(game: &Game) -> PlacementMap<'_> {
+    PlacementMap {
+        geometry: game.board.geometry(),
+        tiles: Tiles::Truth(&game.board),
+        districts: game
+            .districts
+            .iter()
+            .map(|(id, d)| {
+                (
+                    id,
+                    DistrictFacts {
+                        city: d.city,
+                        kind: &d.kind,
+                        pillaged: d.pillaged,
+                        buildings: Some(&d.buildings),
+                        plot: d.plot,
+                    },
+                )
+            })
+            .collect(),
+        natural_wonders: game
+            .systems
+            .geography
+            .wonders
+            .values()
+            .flat_map(|w| w.tiles.iter().copied())
+            .collect(),
+        continents: &game.systems.geography.continents,
+        contaminated: game
+            .systems
+            .air
+            .fallout
+            .iter()
+            .filter(|(_, until)| **until > game.turn)
+            .map(|(id, _)| *id)
+            .chain(
+                game.systems
+                    .environment
+                    .hazards
+                    .iter()
+                    .filter(|(_, h)| h.fallout_until > game.turn)
+                    .map(|(id, _)| *id),
+            )
+            .collect(),
+    }
+}
+fn observed_map(o: &Observation) -> Option<PlacementMap<'_>> {
+    let mut districts: BTreeMap<_, _> = o
+        .owned_districts
+        .iter()
+        .map(|(id, d)| {
+            (
+                *id,
+                DistrictFacts {
+                    city: d.city,
+                    kind: &d.kind,
+                    pillaged: d.pillaged,
+                    buildings: Some(&d.buildings),
+                    plot: d.plot,
+                },
+            )
+        })
+        .collect();
+    if let Some(tactics) = &o.domains.tactics {
+        for (id, d) in &tactics.visible_districts {
+            districts.entry(*id).or_insert(DistrictFacts {
+                city: d.city,
+                kind: &d.kind,
+                pillaged: d.pillaged,
+                buildings: None,
+                plot: d.plot,
+            });
+        }
+    }
+    let mut contaminated: BTreeSet<_> = o
+        .air
+        .fallout
+        .iter()
+        .filter(|(_, until)| **until > o.turn)
+        .map(|(id, _)| *id)
+        .collect();
+    if let Some(e) = &o.domains.environment {
+        contaminated.extend(
+            e.known_hazards
+                .iter()
+                .filter(|(_, h)| h.fallout_until > o.turn)
+                .map(|(id, _)| *id),
+        );
+    }
+    Some(PlacementMap {
+        geometry: HexGeometry::new(o.width, o.height, o.wrap_x)?,
+        tiles: Tiles::Known(&o.known_tiles, &o.visible),
+        districts,
+        natural_wonders: o
+            .geography
+            .wonders
+            .values()
+            .flat_map(|w| w.tiles.iter().copied())
+            .collect(),
+        continents: &o.geography.continents,
+        contaminated,
+    })
+}
+
+#[derive(Clone, Copy)]
+struct ConstructionContext<'a> {
+    rules: &'a Ruleset,
+    player: &'a Player,
+    city_id: CityId,
+    city: &'a City,
+    city_facts: &'a CityConstructionFacts,
+    facts: &'a ConstructionFacts,
+    map: &'a PlacementMap<'a>,
+}
+
+fn district_placement(
+    context: &ConstructionContext<'_>,
+    plot: PlotId,
+    kind: &str,
+    uncertain: &mut Option<String>,
+) -> Result<(), String> {
+    let ConstructionContext {
+        rules,
+        player,
+        city_id: city,
+        city: c,
+        city_facts,
+        facts,
+        map,
+    } = *context;
+    let def = rules.districts.get(kind).ok_or("unknown district")?;
+    if !civilization::content_available(rules, player, ContentKind::District, kind) {
+        return Err("district unavailable to this civilization".into());
+    }
+    if !super::requirements_met(player, &def.requirements) {
+        return Err("district prerequisites unmet".into());
+    }
+    if kind == "city_center"
+        || !c.territory.contains(&plot)
+        || map.geometry.distance(c.plot, plot).is_none_or(|d| d > 3)
+    {
+        return Err("invalid district plot".into());
+    }
+    if facts.protected_plots.contains(&plot) {
+        return Err("national park plot protected".into());
+    }
+    let existing: Vec<_> = map.districts.values().filter(|d| d.city == city).collect();
+    if existing.iter().any(|d| {
+        civilization::is_kind(rules, ContentKind::District, d.kind, kind)
+            || civilization::is_kind(rules, ContentKind::District, kind, d.kind)
+    }) {
+        return Err("district already present".into());
+    }
+    if def.specialty
+        && existing
+            .iter()
+            .filter(|d| rules.districts.get(d.kind).is_some_and(|d| d.specialty))
+            .count()
+            >= crate::city_economy::specialty_district_cap(c.population)
+                + crate::civilization::traits::specialty_district_capacity_bonus(rules, player)
+                    as usize
+                + city_facts.extra_specialty_districts as usize
+    {
+        return Err("specialty district population limit".into());
+    }
+    if c.population < def.population_required {
+        return Err("district population requirement unmet".into());
+    }
+    use crate::civilization::traits::{Trait, has};
+    if has(rules, player, Trait::Hallstatt)
+        && def.specialty
+        && map.geometry.distance(c.plot, plot) == Some(1)
+    {
+        return Err("Gaul specialty districts cannot adjoin a City Center".into());
+    }
+    if has(rules, player, Trait::ReligiousConvert)
+        && civilization::is_kind(rules, ContentKind::District, kind, "holy_site")
+    {
+        return Err("Mvemba cannot construct Holy Sites".into());
+    }
+    require(
+        map.check(plot, |p| {
+            p.owner == Some(c.owner)
+                && p.city.is_none()
+                && p.district.is_none()
+                && p.wonder.is_none()
+                && p.terrain != TileTerrain::Mountain
+                && !map.natural_wonders.contains(&plot)
+        }),
+        "invalid district plot",
+        uncertain,
+    )?;
+    require(
+        map.check(plot, |p| def.coastal == super::is_water(p)),
+        "district land/coast placement mismatch",
+        uncertain,
+    )?;
+    if has(rules, player, Trait::NineDragonRiverDelta)
+        && def.specialty
+        && !def.coastal
+        && kind != "thanh"
+    {
+        require(
+            map.check(plot, |p| {
+                matches!(
+                    p.feature,
+                    Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
+                )
+            }),
+            "Vietnam specialty districts require Woods, Rainforest, or Marsh",
+            uncertain,
+        )?;
+    }
+    if matches!(kind, "seowon" | "acropolis") {
+        require(
+            map.check(plot, |p| p.hills),
+            "unique district requires hills",
+            uncertain,
+        )?;
+    }
+    Ok(())
+}
+fn wonder_placement(
+    context: &ConstructionContext<'_>,
+    plot: PlotId,
+    kind: &str,
+    uncertain: &mut Option<String>,
+) -> Result<(), String> {
+    let ConstructionContext {
+        rules,
+        player,
+        city_id: city,
+        city: c,
+        facts,
+        map,
+        ..
+    } = *context;
+    let def = rules.wonders.get(kind).ok_or("unknown wonder")?;
+    if facts.completed_wonders.contains(kind) {
+        return Err("wonder already completed".into());
+    }
+    if !facts.completed_wonders_known {
+        uncertain.get_or_insert("world wonder completion claims unavailable".into());
+    }
+    if !c.territory.contains(&plot) || facts.protected_plots.contains(&plot) {
+        return Err("invalid wonder placement".into());
+    }
+    let metadata = crate::ordinary_content::wonder_rule(kind);
+    let mountain = metadata
+        .as_ref()
+        .is_some_and(|w| w.placement.contains(&WonderPlacement::Mountain));
+    require(
+        map.check(plot, |p| {
+            p.owner == Some(c.owner)
+                && p.city.is_none()
+                && p.district.is_none()
+                && p.wonder.is_none()
+                && (p.terrain != TileTerrain::Mountain || mountain)
+                && !map.natural_wonders.contains(&plot)
+                && def.required_terrain.is_none_or(|t| t == p.terrain)
+                && def.required_feature.is_none_or(|f| p.feature == Some(f))
+        }),
+        "invalid wonder placement",
+        uncertain,
+    )?;
+    let adjacent = map.geometry.neighbors(plot);
+    if def.coastal {
+        require(
+            map.any(adjacent.iter().copied(), |id| {
+                map.check(id, super::is_water)
+            }),
+            "wonder requires adjacent water",
+            uncertain,
+        )?;
+    }
+    if matches!(
+        kind,
+        "hagia_sophia" | "meenakshi_temple" | "mahabodhi_temple"
+    ) {
+        if player.religion.is_none() {
+            return Err("religious wonder requires a founded religion".into());
+        }
+        require(
+            map.any(adjacent.iter().copied(), |id| {
+                map.district(rules, city, id, "holy_site", false).and(
+                    if kind == "mahabodhi_temple" {
+                        map.district(rules, city, id, "temple", true)
+                    } else {
+                        Check::Yes
+                    },
+                )
+            }),
+            "adjacent Holy Site (with temple for Mahabodhi) required",
+            uncertain,
+        )?;
+        if kind == "mahabodhi_temple" {
+            require(
+                map.check(plot, |p| p.feature == Some(Feature::Woods)),
+                "Mahabodhi Temple requires woods",
+                uncertain,
+            )?;
+        }
+        if kind == "hagia_sophia" {
+            require(
+                map.check(plot, |p| !p.hills),
+                "Hagia Sophia requires flat land",
+                uncertain,
+            )?;
+        }
+    }
+    if kind == "mont_st_michel" {
+        require(
+            map.check(plot, |p| {
+                matches!(p.feature, Some(Feature::Marsh | Feature::Floodplains))
+            }),
+            "Mont St. Michel requires marsh or floodplains",
+            uncertain,
+        )?;
+    }
+    if kind == "mausoleum_at_halicarnassus" {
+        require(
+            map.check(plot, |p| !super::is_water(p))
+                .and(map.any(adjacent.iter().copied(), |id| {
+                    map.district(rules, city, id, "harbor", false)
+                })),
+            "Mausoleum requires land adjacent to an owned Harbor",
+            uncertain,
+        )?;
+    }
+    if let Some(w) = metadata {
+        for placement in w.placement {
+            use WonderPlacement::*;
+            let check = match placement {
+                Land => map.check(plot, |p| {
+                    !super::is_water(p) && p.terrain != TileTerrain::Mountain
+                }),
+                Flat => map.check(plot, |p| !p.hills),
+                Hills => map.check(plot, |p| p.hills),
+                Water => map.check(plot, super::is_water),
+                Coast => map
+                    .check(plot, |p| p.terrain == TileTerrain::Coast)
+                    .and(map.lake(plot).not()),
+                Lake => map.lake(plot),
+                Mountain => map.check(plot, |p| p.terrain == TileTerrain::Mountain),
+                AdjacentLand => map.any(adjacent.iter().copied(), |id| {
+                    map.check(id, |p| !super::is_water(p))
+                }),
+                AdjacentCoast => map.any(adjacent.iter().copied(), |id| {
+                    map.check(id, super::is_water).and(map.lake(id).not())
+                }),
+                River | AdjacentRiver => map.check(plot, |p| p.river),
+                AdjacentMountain => map.any(adjacent.iter().copied(), |id| {
+                    map.check(id, |p| p.terrain == TileTerrain::Mountain)
+                }),
+                AdjacentDistrict(k) => map.any(adjacent.iter().copied(), |id| {
+                    if k == "city_center" {
+                        Check::from(id == c.plot)
+                    } else {
+                        map.district(rules, city, id, k, false)
+                    }
+                }),
+                AdjacentBuilding(k) => map.any(adjacent.iter().copied(), |id| {
+                    map.district(rules, city, id, k, true)
+                }),
+                AdjacentBuildingEither(a, b) => map.any(adjacent.iter().copied(), |id| {
+                    map.district(rules, city, id, a, true)
+                        .or(map.district(rules, city, id, b, true))
+                }),
+                AdjacentCapital => {
+                    Check::from(player.capital == Some(city) && adjacent.contains(&c.plot))
+                }
+                AdjacentResource(k) => {
+                    if rules
+                        .resources
+                        .get(k)
+                        .and_then(|r| r.reveal_technology.as_ref())
+                        .is_some_and(|t| !player.technologies.contains(t))
+                    {
+                        Check::Unknown
+                    } else {
+                        map.any(adjacent.iter().copied(), |id| {
+                            map.check(id, |p| p.resource.as_deref() == Some(k))
+                        })
+                    }
+                }
+                AdjacentImprovement(k) => map.any(adjacent.iter().copied(), |id| {
+                    map.check(id, |p| {
+                        p.improvement
+                            .as_ref()
+                            .is_some_and(|i| i.kind == k && !i.pillaged)
+                    })
+                }),
+                Feature(f) => map.check(plot, |p| p.feature == Some(f)),
+                FeatureEither(a, b) => {
+                    map.check(plot, |p| p.feature == Some(a) || p.feature == Some(b))
+                }
+                Terrain(t) => map.check(plot, |p| p.terrain == t),
+                GrasslandOrPlains => map.check(plot, |p| {
+                    matches!(p.terrain, TileTerrain::Grassland | TileTerrain::Plains)
+                }),
+                TundraOrSnow => map.check(plot, |p| {
+                    matches!(p.terrain, TileTerrain::Tundra | TileTerrain::Snow)
+                }),
+                NotTundraSnow => map.check(plot, |p| {
+                    !matches!(p.terrain, TileTerrain::Tundra | TileTerrain::Snow)
+                }),
+                ContinentDifferent => {
+                    match (map.continents.get(&plot), facts.original_capital_continent) {
+                        (Some(a), Some(b)) => Check::from(*a != b),
+                        _ => Check::Unknown,
+                    }
+                }
+                AdjacentTwoHarbors => {
+                    let (mut count, mut unknown) = (0, 0);
+                    for id in &adjacent {
+                        match map.tile(*id) {
+                            Some(p) => {
+                                if let Some(d) = p.district {
+                                    match map.districts.get(&d) {
+                                        Some(d) if d.kind == "harbor" => count += 1,
+                                        None => unknown += 1,
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            None => unknown += 1,
+                        }
+                    }
+                    if count >= 2 {
+                        Check::Yes
+                    } else if count + unknown >= 2 {
+                        Check::Unknown
+                    } else {
+                        Check::No
+                    }
+                }
+                Bridge | Canal => {
+                    let h = map.geometry.hex(plot).ok_or("invalid wonder plot")?;
+                    map.any((0..3).map(PlotId), |direction| {
+                        let a = map.geometry.id_at(h.neighbor(direction.0 as usize));
+                        let b = map.geometry.id_at(h.neighbor(direction.0 as usize + 3));
+                        match (a, b) {
+                            (Some(a), Some(b)) => {
+                                if matches!(placement, Canal) {
+                                    let end = |id| match map.tile(id) {
+                                        None => Check::Unknown,
+                                        Some(p) if super::is_water(p) || p.city.is_some() => {
+                                            Check::Yes
+                                        }
+                                        Some(p) => p.district.map_or(Check::No, |id| {
+                                            map.districts.get(&id).map_or(Check::Unknown, |d| {
+                                                Check::from(d.kind == "canal")
+                                            })
+                                        }),
+                                    };
+                                    end(a).and(end(b))
+                                } else {
+                                    map.check(a, |p| !super::is_water(p))
+                                        .and(map.check(b, |p| !super::is_water(p)))
+                                        .and(map.any(
+                                            (1..3).filter_map(|j| {
+                                                map.geometry.id_at(
+                                                    h.neighbor((direction.0 as usize + j) % 6),
+                                                )
+                                            }),
+                                            |id| map.check(id, super::is_water),
+                                        ))
+                                        .and(map.any(
+                                            (4..6).filter_map(|j| {
+                                                map.geometry.id_at(
+                                                    h.neighbor((direction.0 as usize + j) % 6),
+                                                )
+                                            }),
+                                            |id| map.check(id, super::is_water),
+                                        ))
+                                }
+                            }
+                            _ => Check::No,
+                        }
+                    })
+                }
+            };
+            require(
+                check,
+                &format!("wonder {kind} placement requirement {placement:?} unmet"),
+                uncertain,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn item_key(item: &Production) -> Option<PurchaseItem> {
+    match item {
+        Production::Unit(k) => Some(PurchaseItem::Unit(k.clone())),
+        Production::Building(k) => Some(PurchaseItem::Building(k.clone())),
+        Production::District { kind, .. } => Some(PurchaseItem::District(kind.clone())),
+        _ => None,
+    }
+}
+fn eligibility(
+    context: &ConstructionContext<'_>,
+    item: &Production,
+    method: AcquisitionMethod,
+) -> Result<Option<String>, String> {
+    let ConstructionContext {
+        rules,
+        player,
+        city_id: city,
+        city: c,
+        city_facts: cf,
+        facts,
+        map,
+    } = *context;
+    let mut unknown = None;
+    if item_key(item).is_some_and(|key| facts.blocked_production.contains(&key)) {
+        return Err("production blocked by world congress".into());
+    }
+    let requirements = match item {
+        Production::Unit(k) => {
+            let d = rules.units.get(k).ok_or("unknown unit")?;
+            match (d.acquisition, method) {
+                (UnitAcquisition::GrantedOnly, _) => {
+                    return Err("unit requires its explicit grant or recruitment action".into());
+                }
+                (UnitAcquisition::PurchaseOnly, AcquisitionMethod::Production) => {
+                    return Err("unit is available only through purchase".into());
+                }
+                _ => {}
+            }
+            gate(cf.unit_recruitment.get(k), &mut unknown)?;
+            if d.class == UnitClass::Religious
+                || matches!(k.as_str(), "great_prophet" | "naturalist" | "warrior_monk")
+            {
+                return Err(
+                    "religious units require explicit faith purchase or great person recruitment"
+                        .into(),
+                );
+            }
+            if !civilization::content_available(rules, player, ContentKind::Unit, k) {
+                return Err("unit unavailable to this civilization".into());
+            }
+            if d.can_found && (player.kind != PlayerKind::Major || c.population < 2) {
+                return Err("settler requires major civilization and population two".into());
+            }
+            if d.domain == Domain::Sea {
+                require(
+                    map.any(map.geometry.neighbors(c.plot), |id| {
+                        map.check(id, super::is_water)
+                    }),
+                    "naval unit requires coastal city",
+                    &mut unknown,
+                )?;
+            }
+            &d.requirements
+        }
+        Production::Building(k) => {
+            let d = rules.buildings.get(k).ok_or("unknown building")?;
+            gate(cf.building_restrictions.get(k), &mut unknown)?;
+            if let Some(center) = map.tile(c.plot) {
+                crate::civilization::complete::building_placement(rules, center, k)?;
+            } else {
+                unknown.get_or_insert("city center terrain unavailable".into());
+            }
+            if !civilization::content_available(rules, player, ContentKind::Building, k) {
+                return Err("building unavailable to this civilization".into());
+            }
+            let district = map
+                .districts
+                .values()
+                .find(|district| {
+                    district.city == city
+                        && !district.pillaged
+                        && civilization::is_kind(
+                            rules,
+                            ContentKind::District,
+                            district.kind,
+                            &d.district,
+                        )
+                })
+                .ok_or("building district missing")?;
+            if map.contaminated.contains(&district.plot) {
+                return Err("building district is contaminated by fallout".into());
+            }
+            let buildings = district.buildings.ok_or("own building state unavailable")?;
+            if buildings.contains(k) {
+                return Err("building already present".into());
+            }
+            if d.prerequisite_building.as_ref().is_some_and(|key| {
+                !buildings
+                    .iter()
+                    .any(|actual| civilization::is_kind(rules, ContentKind::Building, actual, key))
+            }) {
+                return Err("prerequisite building missing".into());
+            }
+            if !d.prerequisite_building_any.is_empty()
+                && !d.prerequisite_building_any.iter().any(|base| {
+                    buildings.iter().any(|actual| {
+                        civilization::is_kind(rules, ContentKind::Building, actual, base)
+                    })
+                })
+            {
+                return Err("alternative prerequisite building missing".into());
+            }
+            if d.mutually_exclusive_buildings.iter().any(|base| {
+                buildings
+                    .iter()
+                    .any(|actual| civilization::is_kind(rules, ContentKind::Building, actual, base))
+            }) {
+                return Err("mutually exclusive building already present".into());
+            }
+            &d.requirements
+        }
+        Production::District { kind, plot } => {
+            district_placement(context, *plot, kind, &mut unknown)?;
+            &rules.districts[kind].requirements
+        }
+        Production::Wonder { kind, plot } => {
+            wonder_placement(context, *plot, kind, &mut unknown)?;
+            &rules.wonders[kind].requirements
+        }
+        Production::Project(k) => {
+            let d = rules.projects.get(k).ok_or("unknown project")?;
+            if facts.blocked_projects.contains(k) {
+                return Err("production blocked by world congress".into());
+            }
+            gate(cf.project_restrictions.get(k), &mut unknown)?;
+            if d.district.as_ref().is_some_and(|base| {
+                !map.districts.values().any(|district| {
+                    district.city == city
+                        && !district.pillaged
+                        && civilization::is_kind(rules, ContentKind::District, district.kind, base)
+                })
+            }) {
+                return Err("project district missing".into());
+            }
+            if d.science_victory_step
+                .is_some_and(|s| s != player.science_victory_steps + 1)
+            {
+                return Err("space project sequence unmet".into());
+            }
+            &d.requirements
+        }
+        Production::Repair(target) => {
+            if matches!(method, AcquisitionMethod::Purchase { .. }) {
+                return Err("repairs require city production".into());
+            }
+            let id = target.district();
+            let district = map
+                .districts
+                .get(&id)
+                .filter(|d| d.city == city && c.districts.contains(&id))
+                .ok_or("repair target belongs to another city")?;
+            if map.contaminated.contains(&district.plot) {
+                return Err("repair district is contaminated by fallout".into());
+            }
+            match target {
+                crate::tactics::RepairTarget::District(_) if district.pillaged => {}
+                crate::tactics::RepairTarget::District(_) => {
+                    return Err("district is intact".into());
+                }
+                crate::tactics::RepairTarget::Building { building, .. } => {
+                    if district.pillaged {
+                        return Err("repair district before its buildings".into());
+                    }
+                    if !cf
+                        .pillaged_buildings
+                        .get(&id)
+                        .is_some_and(|keys| keys.contains(building))
+                    {
+                        return Err("building is intact or not present".into());
+                    }
+                    let def = rules
+                        .buildings
+                        .get(building)
+                        .ok_or("unknown repair building")?;
+                    let active = district.buildings.ok_or("own building state unavailable")?;
+                    if def
+                        .prerequisite_building
+                        .as_ref()
+                        .is_some_and(|key| !active.contains(key))
+                        || !def.prerequisite_building_any.is_empty()
+                            && !def
+                                .prerequisite_building_any
+                                .iter()
+                                .any(|key| active.contains(key))
+                    {
+                        return Err("repair prerequisite building first".into());
+                    }
+                }
+            }
+            return Ok(unknown);
+        }
+    };
+    if !super::requirements_met(player, requirements) {
+        return Err("acquisition prerequisites unmet".into());
+    }
+    if let AcquisitionMethod::Purchase { faith } = method {
+        let key = item_key(item).ok_or("item cannot be purchased")?;
+        match cf.prices.get(&key) {
+            Some(price) => {
+                if (if faith { price.faith } else { price.gold }).is_none() {
+                    return Err("item cannot be purchased with this currency".into());
+                }
+            }
+            None => {
+                unknown.get_or_insert("purchase price unavailable".into());
+            }
+        }
+    }
+    Ok(unknown)
+}
+fn deployment_class(class: UnitClass) -> bool {
+    matches!(
+        class,
+        UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+    )
+}
+fn deployment_slot(
+    rules: &Ruleset,
+    c: &City,
+    key: &str,
+    cf: &CityConstructionFacts,
+    map: &PlacementMap<'_>,
+    occupants: &[(PlayerId, &str, PlotId)],
+    plot: PlotId,
+) -> Check {
+    if key == "spy" {
+        return Check::from(plot == c.plot);
+    }
+    let Some(d) = rules.units.get(key) else {
+        return Check::No;
+    };
+    if occupants.iter().any(|(owner, kind, at)| {
+        *kind != "spy"
+            && *at == plot
+            && (*owner != c.owner
+                || d.domain != Domain::Air
+                    && rules.units.get(*kind).is_some_and(|other| {
+                        deployment_class(other.class) == deployment_class(d.class)
+                    }))
+    }) {
+        return Check::No;
+    }
+    map.check(plot, |p| {
+        p.owner.is_none_or(|owner| owner == c.owner)
+            && match d.domain {
+                Domain::Land => !matches!(
+                    p.terrain,
+                    TileTerrain::Coast | TileTerrain::Ocean | TileTerrain::Mountain
+                ),
+                Domain::Sea => super::is_water(p) || p.city.is_some(),
+                Domain::Air => cf.air_deployment_plots.contains(&plot),
+            }
+    })
+}
+fn deployment(
+    rules: &Ruleset,
+    c: &City,
+    key: &str,
+    cf: &CityConstructionFacts,
+    map: &PlacementMap<'_>,
+    occupants: &[(PlayerId, &str, PlotId)],
+) -> Check {
+    map.any(
+        std::iter::once(c.plot).chain(map.geometry.neighbors(c.plot)),
+        |plot| deployment_slot(rules, c, key, cf, map, occupants, plot),
+    )
+}
+
+pub(super) fn truth_can_acquire(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+    method: AcquisitionMethod,
+) -> Result<(), String> {
+    let c = game.cities.get(city).ok_or("unknown city")?;
+    let player = game.players.get(c.owner).ok_or("unknown owner")?;
+    let cf = city_facts(rules, game, city, std::slice::from_ref(item)).ok_or("unknown city")?;
+    let facts = ConstructionFacts {
+        completed_wonders: game
+            .systems
+            .ordinary_content
+            .completed_wonder_grants
+            .iter()
+            .cloned()
+            .chain(game.world.wonders.keys().cloned())
+            .collect(),
+        completed_wonders_known: true,
+        protected_plots: c
+            .territory
+            .iter()
+            .copied()
+            .filter(|p| crate::culture::protected_plot(game, *p))
+            .collect(),
+        original_capital_continent: crate::geography::original_capital_continent(game, c.owner),
+        ..Default::default()
+    };
+    if !crate::congress::production_allowed(rules, game, item) {
+        return Err("production blocked by world congress".into());
+    }
+    let map = truth_map(game);
+    let context = ConstructionContext {
+        rules,
+        player,
+        city_id: city,
+        city: c,
+        city_facts: &cf,
+        facts: &facts,
+        map: &map,
+    };
+    eligibility(&context, item, method).and_then(|unknown| {
+        unknown.map_or(Ok(()), |reason| {
+            Err(format!("incomplete placement context: {reason}"))
+        })
+    })
+}
+pub(super) fn truth_can_place_district(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    plot: PlotId,
+    kind: &str,
+) -> Result<(), String> {
+    truth_can_acquire(
+        rules,
+        game,
+        city,
+        &Production::District {
+            kind: kind.into(),
+            plot,
+        },
+        AcquisitionMethod::Production,
+    )
+}
+pub(super) fn truth_deployment(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    key: &str,
+) -> Option<PlotId> {
+    let c = game.cities.get(city)?;
+    let cf = city_facts(rules, game, city, &[])?;
+    let map = truth_map(game);
+    let occupants: Vec<_> = game
+        .units
+        .iter()
+        .map(|(_, u)| (u.owner, u.kind.as_str(), u.plot))
+        .collect();
+    std::iter::once(c.plot)
+        .chain(map.geometry.neighbors(c.plot))
+        .find(|plot| deployment_slot(rules, c, key, &cf, &map, &occupants, *plot) == Check::Yes)
+}
+
+/// Complete finite production and purchase commands from own facts and known map data.
+pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
+    let Some(facts) = o.construction.as_ref() else {
+        return Vec::new();
+    };
+    let Some(map) = observed_map(o) else {
+        return Vec::new();
+    };
+    let occupants: Vec<_> = o
+        .units
+        .iter()
+        .map(|(_, u)| (u.owner, u.kind.as_str(), u.plot))
+        .collect();
+    let mut out = Vec::new();
+    for (city, view) in &o.cities {
+        let Some(c) = view.owned.as_ref().filter(|c| c.owner == o.player_id) else {
+            continue;
+        };
+        let Some(cf) = facts.cities.get(city) else {
+            continue;
+        };
+        let items: Vec<_> = rules
+            .units
+            .keys()
+            .cloned()
+            .map(Production::Unit)
+            .chain(rules.buildings.keys().cloned().map(Production::Building))
+            .chain(rules.projects.keys().cloned().map(Production::Project))
+            .chain(c.territory.iter().copied().flat_map(|plot| {
+                rules
+                    .districts
+                    .keys()
+                    .cloned()
+                    .map(move |kind| Production::District { kind, plot })
+            }))
+            .chain(c.territory.iter().copied().flat_map(|plot| {
+                rules
+                    .wonders
+                    .keys()
+                    .cloned()
+                    .map(move |kind| Production::Wonder { kind, plot })
+            }))
+            .collect();
+        let mut items = items;
+        for (id, d) in &map.districts {
+            if d.city == *city && d.pillaged {
+                items.push(Production::Repair(crate::tactics::RepairTarget::District(
+                    *id,
+                )));
+            }
+        }
+        for (id, keys) in &cf.pillaged_buildings {
+            for building in keys {
+                items.push(Production::Repair(crate::tactics::RepairTarget::Building {
+                    district: *id,
+                    building: building.clone(),
+                }));
+            }
+        }
+        let context = ConstructionContext {
+            rules,
+            player: &o.player,
+            city_id: *city,
+            city: c,
+            city_facts: cf,
+            facts,
+            map: &map,
+        };
+        for item in items {
+            for method in [
+                AcquisitionMethod::Production,
+                AcquisitionMethod::Purchase { faith: false },
+                AcquisitionMethod::Purchase { faith: true },
+            ] {
+                if matches!(method, AcquisitionMethod::Production)
+                    && c.production.as_ref() == Some(&item)
+                {
+                    continue;
+                }
+                let Ok(mut uncertain) = eligibility(&context, &item, method) else {
+                    continue;
+                };
+                let command = match method {
+                    AcquisitionMethod::Production => Command::SetProduction {
+                        city: *city,
+                        production: item.clone(),
+                    },
+                    AcquisitionMethod::Purchase { faith } => {
+                        if let Some(price) = item_key(&item)
+                            .and_then(|key| cf.prices.get(&key))
+                            .and_then(|prices| if faith { prices.faith } else { prices.gold })
+                            && price > if faith { o.player.faith } else { o.player.gold }
+                        {
+                            continue;
+                        }
+                        if let Production::Unit(key) = &item {
+                            match deployment(rules, c, key, cf, &map, &occupants) {
+                                Check::No => continue,
+                                Check::Unknown => {
+                                    uncertain.get_or_insert(
+                                        "unit deployment depends on stale or unknown plots".into(),
+                                    );
+                                }
+                                Check::Yes => {}
+                            }
+                        }
+                        Command::Purchase {
+                            city: *city,
+                            item: item.clone(),
+                            currency: if faith {
+                                Currency::Faith
+                            } else {
+                                Currency::Gold
+                            },
+                        }
+                    }
+                };
+                let resolves = if matches!(command, Command::SetProduction { .. })
+                    && o.pending_obligations
+                        .contains(&Obligation::Production(*city))
+                {
+                    vec![Obligation::Production(*city)]
+                } else {
+                    Vec::new()
+                };
+                out.push(Family {
+                    availability: uncertain.map_or(Availability::Known, |reason| {
+                        Availability::Conditional { reason }
+                    }),
+                    resolves,
+                    choices: ActionFamily::Base(vec![command]),
+                });
+            }
+        }
+    }
+    out
+}

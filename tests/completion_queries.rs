@@ -779,3 +779,234 @@ fn shared_terrain_capabilities_preserve_entry_rules_without_implying_border_acce
     game.board.get_mut(PlotId(21)).unwrap().owner = None;
     assert!(query::can_enter(&rules, &game, unit, PlotId(21)));
 }
+
+fn construction_fixture() -> (Ruleset, Game, PlayerId, CityId) {
+    let (rules, mut game, actor, _) = fixture();
+    let center = PlotId(65);
+    let id = city(&mut game, actor, center);
+    game.cities.get_mut(id).unwrap().population = 7;
+    game.cities.get_mut(id).unwrap().capital = true;
+    let district = game.districts.insert(District {
+        city: id,
+        plot: center,
+        kind: "city_center".into(),
+        ..Default::default()
+    });
+    game.cities.get_mut(id).unwrap().districts.push(district);
+    let territory = game.board.neighbors(center);
+    for plot in territory {
+        game.cities.get_mut(id).unwrap().territory.insert(plot);
+        game.board.get_mut(plot).unwrap().owner = Some(actor);
+    }
+    game.board.get_mut(center).unwrap().district = Some(district);
+    game.board.get_mut(center).unwrap().river = true;
+    let target = game.board.neighbors(center)[0];
+    game.board.get_mut(target).unwrap().hills = true;
+    let ids: Vec<_> = game.board.ids().collect();
+    game.systems.geography.continents = ids
+        .iter()
+        .map(|id| (*id, c6_sim::geography::ContinentId(1)))
+        .collect();
+    let player = game.players.get_mut(actor).unwrap();
+    player.capital = Some(id);
+    player.technologies = rules.technologies.keys().cloned().collect();
+    player.civics = rules.civics.keys().cloned().collect();
+    player.gold = 1_000_000;
+    player.faith = 1_000_000;
+    reveal_construction_fixture(&mut game, actor);
+    (rules, game, actor, id)
+}
+fn reveal_construction_fixture(game: &mut Game, actor: PlayerId) {
+    let known: std::collections::BTreeMap<_, _> = game
+        .board
+        .ids()
+        .map(|id| (id, game.board.get(id).unwrap().clone()))
+        .collect();
+    let player = game.players.get_mut(actor).unwrap();
+    player.visible = known.keys().copied().collect();
+    player.discovered = player.visible.clone();
+    player.known_plots = known;
+}
+fn construction_commands(
+    rules: &Ruleset,
+    o: &c6_sim::visibility::Observation,
+) -> Vec<c6_sim::Command> {
+    c6_sim::query::construction::observed_production_options(rules, o)
+        .into_iter()
+        .flat_map(|f| match f.choices {
+            c6_sim::action_space::ActionFamily::Base(commands) => commands,
+            _ => vec![],
+        })
+        .collect()
+}
+
+#[test]
+fn observed_construction_has_spatial_production_and_unit_purchases_with_known_matching() {
+    use c6_sim::Command;
+    let (rules, mut game, actor, city) = construction_fixture();
+    let o = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    let commands = construction_commands(&rules, &o);
+    assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::District{kind,..},..}if kind=="campus")));
+    assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::Wonder{kind,..},..}if kind=="oracle")));
+    assert!(commands.iter().any(|c|matches!(c,Command::Purchase{item:Production::Unit(kind),currency:c6_sim::engine::Currency::Gold,..}if kind=="warrior")));
+    for command in &commands {
+        match command {
+            Command::SetProduction { city, production } => assert!(
+                query::can_produce(&rules, &game, *city, production).is_ok(),
+                "{command:?}"
+            ),
+            Command::Purchase {
+                city,
+                item,
+                currency,
+            } => assert!(
+                query::can_purchase(
+                    &rules,
+                    &game,
+                    *city,
+                    item,
+                    *currency == c6_sim::engine::Currency::Faith
+                )
+                .is_ok(),
+                "{command:?}"
+            ),
+            _ => panic!("unexpected construction command"),
+        }
+    }
+    for plot in &game.cities.get(city).unwrap().territory {
+        for kind in rules.districts.keys() {
+            let item = Production::District {
+                kind: kind.clone(),
+                plot: *plot,
+            };
+            let command = Command::SetProduction {
+                city,
+                production: item.clone(),
+            };
+            assert_eq!(
+                commands.contains(&command),
+                query::can_produce(&rules, &game, city, &item).is_ok(),
+                "{command:?}"
+            );
+        }
+        for kind in rules.wonders.keys() {
+            let item = Production::Wonder {
+                kind: kind.clone(),
+                plot: *plot,
+            };
+            let command = Command::SetProduction {
+                city,
+                production: item.clone(),
+            };
+            assert_eq!(
+                commands.contains(&command),
+                query::can_produce(&rules, &game, city, &item).is_ok(),
+                "{command:?}"
+            );
+        }
+    }
+    let selected = commands
+        .iter()
+        .find_map(|command| match command {
+            Command::SetProduction {
+                production: Production::District { kind, plot },
+                ..
+            } if kind == "campus" => Some(Production::District {
+                kind: kind.clone(),
+                plot: *plot,
+            }),
+            _ => None,
+        })
+        .unwrap();
+    game.cities.get_mut(city).unwrap().production = Some(selected.clone());
+    let observed = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    assert!(
+        !construction_commands(&rules, &observed).contains(&Command::SetProduction {
+            city,
+            production: selected
+        })
+    );
+}
+
+#[test]
+fn construction_is_hidden_state_equivalent_and_stale_placement_is_conditional() {
+    let (rules, mut game, actor, city) = construction_fixture();
+    let target = *game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .find(|id| **id != game.cities.get(city).unwrap().plot)
+        .unwrap();
+    game.players.get_mut(actor).unwrap().visible.remove(&target);
+    let before = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    let encoded = serde_json::to_string(&before)
+        .expect("construction observations serialize typed price entries");
+    let roundtrip: c6_sim::visibility::Observation = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(
+        serde_json::to_string(&construction_commands(&rules, &before)).unwrap(),
+        serde_json::to_string(&construction_commands(&rules, &roundtrip)).unwrap()
+    );
+    let families = c6_sim::query::construction::observed_production_options(&rules, &before);
+    assert!(families.iter().any(|f|matches!(&f.availability,c6_sim::action_space::Availability::Conditional{..})&&matches!(&f.choices,c6_sim::action_space::ActionFamily::Base(commands)if commands.iter().any(|c|matches!(c,c6_sim::Command::SetProduction{production:Production::District{kind,plot},..}if kind=="campus"&&*plot==target)))));
+    let foreign = game.players.ids().find(|id| *id != actor).unwrap();
+    let tile = game.board.get_mut(target).unwrap();
+    tile.owner = Some(foreign);
+    tile.resource = Some("uranium".into());
+    tile.terrain = Terrain::Mountain;
+    game.units.insert(Unit {
+        owner: foreign,
+        kind: "warrior".into(),
+        plot: target,
+        hp: 100,
+        ..Default::default()
+    });
+    let after = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    assert_eq!(
+        serde_json::to_string(&families).unwrap(),
+        serde_json::to_string(&c6_sim::query::construction::observed_production_options(
+            &rules, &after
+        ))
+        .unwrap()
+    );
+    game.players.get_mut(actor).unwrap().visible.insert(target);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(target, game.board.get(target).unwrap().clone());
+    let current = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    assert!(!construction_commands(&rules,&current).iter().any(|c|matches!(c,c6_sim::Command::SetProduction{production:Production::District{plot,..}|Production::Wonder{plot,..},..}if *plot==target)));
+}
+
+#[test]
+fn observed_purchases_prune_known_cost_and_deployment_blockers() {
+    let (rules, mut game, actor, city) = construction_fixture();
+    game.players.get_mut(actor).unwrap().gold = 0;
+    game.players.get_mut(actor).unwrap().faith = 0;
+    let o = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    assert!(
+        !construction_commands(&rules, &o)
+            .iter()
+            .any(|c| matches!(c, c6_sim::Command::Purchase { .. }))
+    );
+    game.players.get_mut(actor).unwrap().gold = 1_000_000;
+    let c = game.cities.get(city).unwrap();
+    let slots: Vec<_> = std::iter::once(c.plot)
+        .chain(game.board.neighbors(c.plot))
+        .collect();
+    for plot in slots {
+        game.units.insert(Unit {
+            owner: actor,
+            kind: "warrior".into(),
+            plot,
+            hp: 100,
+            ..Default::default()
+        });
+    }
+    let o = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    assert!(!construction_commands(&rules, &o).iter().any(
+        |c| matches!(c,c6_sim::Command::Purchase{item:Production::Unit(kind),..}if kind=="warrior")
+    ));
+}
