@@ -130,9 +130,17 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
             .is_some_and(|p| p.alive),
         "active player must exist and be alive",
     )?;
+    let has_alive_major = game
+        .players
+        .iter()
+        .any(|(_, p)| p.alive && p.kind == PlayerKind::Major);
+    let phase_valid = match game.phase {
+        Phase::Decisions => game.world.winner.is_none() && has_alive_major,
+        Phase::Finished => game.world.winner.is_some() || !has_alive_major,
+    };
     require(
-        (game.phase == Phase::Finished) == game.world.winner.is_some(),
-        "finished phase and winner must agree",
+        phase_valid,
+        "phase inconsistent with winner or surviving major players",
     )?;
     let mut cities = BTreeSet::new();
     let mut units = BTreeSet::new();

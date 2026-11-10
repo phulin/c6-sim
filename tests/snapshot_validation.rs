@@ -226,3 +226,41 @@ fn placed_wonders_require_consistent_unique_city_links() {
     });
     assert!(validate_game(&sim.rules, &game).is_err());
 }
+
+#[test]
+fn no_surviving_major_is_a_terminal_snapshot_without_a_winner() {
+    use c6_sim::model::{Phase, PlayerKind};
+    let mut sim = simulator();
+    let majors: Vec<_> = sim
+        .game
+        .players
+        .iter()
+        .filter(|(_, p)| p.kind == PlayerKind::Major)
+        .map(|(id, _)| id)
+        .collect();
+    for id in majors {
+        let units = std::mem::take(&mut sim.game.players.get_mut(id).unwrap().units);
+        for unit in units {
+            sim.game.units.remove(unit);
+        }
+        sim.game.players.get_mut(id).unwrap().alive = false;
+    }
+    sim.game.active_player = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, p)| p.alive)
+        .map(|(id, _)| id)
+        .unwrap();
+    assert!(validate_game(&sim.rules, &sim.game).is_err());
+    sim.game.phase = Phase::Finished;
+    validate_game(&sim.rules, &sim.game).unwrap();
+    let restored =
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    assert_eq!(restored.game.phase, Phase::Finished);
+    assert!(restored.game.world.winner.is_none());
+    assert!(restored.decision().legal_commands.is_empty());
+
+    sim.game.players.get_mut(PlayerId(0)).unwrap().alive = true;
+    assert!(validate_game(&sim.rules, &sim.game).is_err());
+}
