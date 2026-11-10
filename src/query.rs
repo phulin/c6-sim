@@ -588,6 +588,9 @@ pub fn movement_cost(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Re
     if crate::religion::movement_ignores_terrain(game, u) {
         return Ok(1);
     }
+    if let Some(cost) = crate::civilization::complete::unique_terrain_cost(game, id, to) {
+        return Ok(cost);
+    }
     Ok(crate::tactics::terrain_movement_cost(
         game,
         id,
@@ -859,11 +862,43 @@ pub fn can_place_district(
     }
     Ok(())
 }
+#[derive(Clone, Copy)]
+enum AcquisitionMethod {
+    Production,
+    Purchase { faith: bool },
+}
+
 pub fn can_produce(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
+    item: &Production,
+) -> Result<(), String> {
+    can_acquire(rules, game, city, item, AcquisitionMethod::Production)
+}
+
+pub fn can_purchase(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+    faith: bool,
+) -> Result<(), String> {
+    can_acquire(
+        rules,
+        game,
+        city,
+        item,
+        AcquisitionMethod::Purchase { faith },
+    )
+}
+
+fn can_acquire(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
     p: &Production,
+    method: AcquisitionMethod,
 ) -> Result<(), String> {
     let c = game.cities.get(city).ok_or("unknown city")?;
     let player = game.players.get(c.owner).ok_or("unknown owner")?;
@@ -872,6 +907,9 @@ pub fn can_produce(
     }
     let requirements = match p {
         Production::Repair(target) => {
+            if matches!(method, AcquisitionMethod::Purchase { .. }) {
+                return Err("repairs require city production".into());
+            }
             if game
                 .districts
                 .get(target.district())
@@ -883,6 +921,15 @@ pub fn can_produce(
         }
         Production::Unit(k) => {
             let d = rules.units.get(k).ok_or("unknown unit")?;
+            match (d.acquisition, method) {
+                (UnitAcquisition::GrantedOnly, _) => {
+                    return Err("unit requires its explicit grant or recruitment action".into());
+                }
+                (UnitAcquisition::PurchaseOnly, AcquisitionMethod::Production) => {
+                    return Err("unit is available only through purchase".into());
+                }
+                _ => {}
+            }
             if k == "spy" && !crate::espionage::can_produce_spy_in_city(game, c.owner, city) {
                 return Err("spy capacity reached".into());
             }
@@ -988,6 +1035,7 @@ pub fn can_produce(
         }
         Production::Wonder { kind, plot } => {
             crate::religion::wonder_allowed(game, city, kind, *plot)?;
+            crate::culture::great_people_wonder_allowed(game, city, kind, *plot)?;
             let d = rules.wonders.get(kind).ok_or("unknown wonder")?;
             let p = game.board.get(*plot).ok_or("unknown plot")?;
             if crate::culture::protected_plot(game, *plot)
@@ -1037,11 +1085,15 @@ pub fn can_produce(
             &d.requirements
         }
     };
-    if requirements_met(player, requirements) {
-        Ok(())
-    } else {
-        Err("production prerequisites unmet".into())
+    if !requirements_met(player, requirements) {
+        return Err("acquisition prerequisites unmet".into());
     }
+    if let AcquisitionMethod::Purchase { faith } = method
+        && purchase_cost(rules, game, c.owner, city, p, faith).is_none()
+    {
+        return Err("item cannot be purchased with this currency".into());
+    }
+    Ok(())
 }
 
 fn apply_percent(value: i32, percent: i32) -> i32 {
@@ -1427,6 +1479,7 @@ pub fn worked_plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: Plot
     tile_yields(rules, game, plot)
         + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
         + crate::diplomacy::special_improvement_yields(rules, game, city, plot)
+        + crate::culture::mausoleum_coast_yields(game, city, plot)
 }
 
 /// Civilization restrictions on a potential route; action validation adds trader,

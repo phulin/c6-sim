@@ -504,3 +504,29 @@ fn warrior_monks_cannot_bypass_religion_purchase_by_training() {
         .is_err()
     );
 }
+
+#[test]
+fn unit_acquisition_context_preserves_shared_checks_and_currency_restrictions() {
+    use c6_sim::rules::UnitAcquisition;
+    let (mut rules, mut game, a, _) = fixture();
+    let city_id = city(&mut game, a, PlotId(20));
+    let mut unit = rules.units["warrior"].clone();
+    unit.acquisition = UnitAcquisition::PurchaseOnly;
+    rules.units.insert("hired_guard".into(), unit);
+    let item = Production::Unit("hired_guard".into());
+    assert!(query::can_produce(&rules, &game, city_id, &item).is_err());
+    assert!(query::can_purchase(&rules, &game, city_id, &item, false).is_ok());
+    assert!(query::can_purchase(&rules, &game, city_id, &item, true).is_err());
+    rules.units.get_mut("hired_guard").unwrap().acquisition = UnitAcquisition::GrantedOnly;
+    assert!(query::can_purchase(&rules, &game, city_id, &item, false).is_err());
+    rules.units.get_mut("hired_guard").unwrap().acquisition = UnitAcquisition::Trainable;
+    assert!(query::can_produce(&rules, &game, city_id, &item).is_ok());
+    rules
+        .units
+        .get_mut("hired_guard")
+        .unwrap()
+        .requirements
+        .technology = Some("robotics".into());
+    assert!(query::can_produce(&rules, &game, city_id, &item).is_err());
+    assert!(query::can_purchase(&rules, &game, city_id, &item, false).is_err());
+}
