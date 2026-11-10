@@ -1,4 +1,4 @@
-//! A compact, approximate, independently authored Civilization VI-inspired catalog.
+//! A broad, approximate, independently authored Civilization VI-inspired catalog.
 //!
 //! This is a playable representative ruleset, not an official game database or a
 //! claim of native parity. See `docs/rules.md` for scope and public references.
@@ -1264,7 +1264,7 @@ fn research(row: &ResearchRow) -> ResearchDef {
 pub fn stock_ruleset() -> Ruleset {
     let mut rules = Ruleset {
         id: "c6-sim-stock-v1".into(),
-        name: "Compact Civ VI-inspired rules".into(),
+        name: "Broad Civ VI-inspired approximate rules".into(),
         ..Ruleset::default()
     };
     rules.technologies = TECHS.iter().map(|r| (r.0.into(), research(r))).collect();
@@ -1359,6 +1359,8 @@ pub fn stock_ruleset() -> Ruleset {
     crate::culture::install_rules(&mut rules);
     crate::diplomacy::install_rules(&mut rules);
     crate::environment::install_rules(&mut rules);
+    crate::air::install_rules(&mut rules);
+    crate::espionage::install_rules(&mut rules);
     crate::civilization::catalog::register(&mut rules);
     rules
 }

@@ -100,8 +100,22 @@ fn unique_replacements_and_generated_content_are_semantic() {
         "feitoria",
         "comandante_general",
         "queens_bibliotheque",
+        "marae",
+        "chemamull",
+        "open_air_museum",
     ] {
-        assert!(!r.unique_content[key].constructible);
+        let u = &r.unique_content[key];
+        assert!(!u.constructible);
+        let civ = u.civilization.as_deref().unwrap_or("sweden");
+        let player = Player {
+            civilization: civ.into(),
+            leader: u
+                .leader
+                .clone()
+                .unwrap_or_else(|| r.civilizations[civ].default_leader.clone()),
+            ..Player::default()
+        };
+        assert!(!civilization::content_available(&r, &player, u.kind, key));
     }
     for (id, u) in &r.unique_content {
         let exists = match u.kind {
@@ -111,6 +125,15 @@ fn unique_replacements_and_generated_content_are_semantic() {
             ContentKind::Improvement => r.improvements.contains_key(id),
         };
         assert!(exists, "catalog entry {id} has concrete typed definition");
+        if let Some(base) = &u.replaces {
+            let base_exists = match u.kind {
+                ContentKind::Unit => r.units.contains_key(base),
+                ContentKind::Building => r.buildings.contains_key(base),
+                ContentKind::District => r.districts.contains_key(base),
+                ContentKind::Improvement => r.improvements.contains_key(base),
+            };
+            assert!(base_exists, "replacement base {base} for {id}");
+        }
     }
 }
 #[test]

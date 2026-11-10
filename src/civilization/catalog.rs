@@ -807,6 +807,12 @@ pub fn register(r: &mut Ruleset) {
     install_units(r);
     install_infrastructure(r);
     install_generated_content(r);
+    for key in ["marae", "chemamull", "open_air_museum"] {
+        // No currently implemented yield/slot effect: reject the build rather
+        // than consuming production/charges for an inert registered identity.
+        r.unique_content.get_mut(key).unwrap().constructible = false;
+    }
+    crate::civilization::traits::install(r);
 }
 
 fn install_traits(r: &mut Ruleset) {
@@ -1247,7 +1253,7 @@ fn install_units(r: &mut Ruleset) {
             "",
         ),
         (
-            "okichitaw",
+            "okihtcitaw",
             "Okihtcitaw",
             "cree",
             "",
@@ -1879,7 +1885,22 @@ fn install_units(r: &mut Ruleset) {
         d.melee = melee;
         d.ranged = ranged;
         d.range = range;
+        let inherited_resource = d.requirements.resource.clone();
         d.requirements = req(tech, civic);
+        d.requirements.resource = inherited_resource;
+        match id {
+            "rough_rider" | "keshig" => d.requirements.resource = Some("horses".into()),
+            "digger"
+            | "varu"
+            | "toa"
+            | "saka_horse_archer"
+            | "mountie"
+            | "war_cart"
+            | "maryannu_chariot_archer"
+            | "malon_raider"
+            | "u_boat" => d.requirements.resource = None,
+            _ => {}
+        }
         d.era = r
             .technologies
             .get(tech)
@@ -2736,7 +2757,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         unique(r, id, ContentKind::Improvement, civ, "", "");
     }
     for c in r.civilizations.values_mut() {
-        c.unsupported.push("Unique infrastructure models listed base yields/costs/housing/amenities only; conditional adjacency, placement exceptions, tourism, regional effects, scaling and special actions remain unsupported".into());
+        c.unsupported.push("Unique infrastructure beyond explicitly registered contextual trait rules: remaining conditional adjacency, special placement, tourism, regional effects, scaling and special actions remain unsupported".into());
     }
 }
 
