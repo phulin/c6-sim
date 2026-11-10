@@ -162,6 +162,7 @@ pub fn legacy_command(
             (u.owner == actor
                 && u.kind == "trader"
                 && u.plot == plot
+                && u.movement > 0
                 && !is_active_trader(game, id))
             .then_some(id)
         })
@@ -175,9 +176,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     match cmd {
         Command::ChangeOrigin { trader, city } => {
             let plot = game.cities.get(city).unwrap().plot;
+            crate::tactics::detach_unit(game, trader);
             let u = game.units.get_mut(trader).unwrap();
             u.plot = plot;
             u.movement = 0;
+            u.asleep = false;
+            u.fortified = false;
         }
         Command::Establish {
             trader,
@@ -298,6 +302,24 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
             cancel(game, id);
             continue;
         }
+        let next_index = if r.returning {
+            r.path_index - 1
+        } else {
+            r.path_index + 1
+        };
+        if !path::step_allowed(
+            rules,
+            game,
+            actor,
+            r.origin,
+            r.destination,
+            r.path[r.path_index],
+            r.path[next_index],
+        ) {
+            cancel(game, id);
+            events.push("Trade route interrupted by an impassable route segment".into());
+            continue;
+        }
         r.elapsed_turns += 1;
         if r.returning {
             r.path_index -= 1;
@@ -361,7 +383,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         }
         if r.path_index == 0 {
             r.returning = false;
-            if r.elapsed_turns >= minimum_duration(game.world.era) {
+            if r.elapsed_turns >= minimum_duration(game) {
                 for city in [r.origin, r.destination] {
                     establish_post(rules, game, city, actor);
                 }
@@ -373,8 +395,10 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                     },
                 );
                 game.trade_routes.remove(id);
-                game.units.get_mut(r.trader).unwrap().movement =
-                    rules.units.get("trader").map_or(2, |u| u.movement);
+                let movement = crate::query::unit_stats(rules, game, r.trader)
+                    .expect("live Trader has registered unit stats")
+                    .movement;
+                game.units.get_mut(r.trader).unwrap().movement = movement;
                 events.push("Trade route completed; Trader awaits a destination".into());
                 continue;
             }
@@ -389,17 +413,18 @@ pub fn remaining_turns(game: &Game, route: &TradeRoute) -> u32 {
         return 0;
     }
     let trip = 2 * length;
-    let minimum = minimum_duration(game.world.era);
+    let minimum = minimum_duration(game);
     let target = minimum.div_ceil(trip) * trip;
     target.saturating_sub(route.elapsed_turns)
 }
-fn minimum_duration(era: Era) -> u32 {
-    match era {
+fn minimum_duration(game: &Game) -> u32 {
+    let standard = match game.world.era {
         Era::Ancient | Era::Classical => 21,
         Era::Medieval | Era::Renaissance => 31,
         Era::Industrial | Era::Modern | Era::Atomic => 41,
         Era::Information | Era::Future => 51,
-    }
+    };
+    1 + (standard - 1) * crate::environment::speed_percent(game) / 100
 }
 pub fn validate_state(game: &Game) -> Result<(), String> {
     for (city, owners) in &game.systems.trade.trading_posts {
@@ -411,7 +436,10 @@ pub fn validate_state(game: &Game) -> Result<(), String> {
     let mut pairs = BTreeSet::new();
     for (_, r) in game.trade_routes.iter() {
         let u = game.units.get(r.trader).ok_or("route Trader missing")?;
-        let length = r.path.len().saturating_sub(1);
+        if r.path.len() < 2 || r.path_index >= r.path.len() {
+            return Err("invalid trade route path/progress".into());
+        }
+        let length = r.path.len() - 1;
         let progress = if r.returning {
             2 * length - r.path_index.min(2 * length)
         } else {
@@ -495,12 +523,39 @@ pub fn plunder(
             .get(u.plot)
             .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
     });
-    let percent = if sea {
+    let mut percent = if sea {
         crate::culture::empire_bonus(game, actor, crate::culture::EmpireBonusKind::SeaPlunder)
     } else {
         0
     };
-    let amount = 10000 * (100 + percent) / 100;
+    for effect in crate::ordinary_content::active_policy_effects(game, actor) {
+        match effect {
+            crate::ordinary_content::PolicyEffect::PillageYieldPercent {
+                percent: bonus,
+                trade_routes: true,
+            }
+            | crate::ordinary_content::PolicyEffect::TradePlunderYieldPercent(bonus) => {
+                percent += bonus
+            }
+            _ => {}
+        }
+    }
+    if game
+        .units
+        .get(unit)
+        .and_then(|u| rules.units.get(&u.kind))
+        .is_some_and(|d| d.domain == crate::rules::Domain::Sea)
+        && game.players.get(actor).is_some_and(|p| {
+            crate::civilization::traits::has(
+                rules,
+                p,
+                crate::civilization::traits::Trait::DrakeLegacy,
+            )
+        })
+    {
+        percent += 100;
+    }
+    let amount = (100_i64 * i64::from((100 + percent).max(0))).min(i64::from(i32::MAX)) as i32;
     game.players.get_mut(actor).unwrap().gold += amount;
     game.units.get_mut(unit).unwrap().movement = 0;
     crate::tactics::detach_unit(game, r.trader);
@@ -510,7 +565,7 @@ pub fn plunder(
         .unwrap()
         .units
         .retain(|u| *u != r.trader);
-    let _ = rules;
+    crate::tactics::cleanup(game);
     vec![format!("Trade route plundered for {} Gold", amount / 100)]
 }
 /// Foreign observations reveal a currently visible traveller, never its hidden itinerary.
@@ -619,4 +674,31 @@ pub fn preview(
         duration: remaining_turns(game, &route),
         yields: route_yields(rules, game, &route),
     })
+}
+/// Called before destroying a unit through combat or another shared unit-removal path.
+/// Destruction ends its contract; it does not recall or recreate the Trader.
+pub fn unit_removed(game: &mut Game, unit: UnitId) {
+    let ids: Vec<_> = game
+        .trade_routes
+        .iter()
+        .filter_map(|(id, r)| (r.trader == unit).then_some(id))
+        .collect();
+    for id in ids {
+        game.trade_routes.remove(id);
+    }
+}
+/// Defensive cleanup for removed units, separate from command legality.
+pub fn reconcile(game: &mut Game) {
+    let missing: Vec<_> = game
+        .trade_routes
+        .iter()
+        .filter_map(|(id, r)| (!game.units.contains(r.trader)).then_some(id))
+        .collect();
+    for id in missing {
+        game.trade_routes.remove(id);
+    }
+    game.systems.trade.trading_posts.retain(|city, owners| {
+        owners.retain(|owner| game.players.contains(*owner));
+        game.cities.contains(*city) && !owners.is_empty()
+    });
 }

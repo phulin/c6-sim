@@ -25,6 +25,47 @@ fn port_city(rules: &Ruleset, game: &Game, plot: PlotId) -> Option<CityId> {
             .map(|d| d.city)
     })
 }
+pub(super) fn step_allowed(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    from: CityId,
+    to: CityId,
+    current: PlotId,
+    next: PlotId,
+) -> bool {
+    let Some(tile) = game.board.get(next) else {
+        return false;
+    };
+    let Some(player) = game.players.get(actor) else {
+        return false;
+    };
+    if tile.terrain == Terrain::Mountain
+        && !tile.improvement.as_ref().is_some_and(|i| {
+            !i.pillaged && matches!(i.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
+        })
+    {
+        return false;
+    }
+    let sea = water(game, next);
+    if sea
+        && player.civilization != "portugal"
+        && !player.technologies.contains("celestial_navigation")
+        && !player.technologies.contains("shipbuilding")
+    {
+        return false;
+    }
+    if tile.terrain == Terrain::Ocean && !player.technologies.contains("cartography") {
+        return false;
+    }
+    if water(game, current) != sea {
+        let port = port_city(rules, game, current).or_else(|| port_city(rules, game, next));
+        if !port.is_some_and(|city| city == from || city == to || has_post(game, city, actor)) {
+            return false;
+        }
+    }
+    true
+}
 /// Shortest deterministic path, with domain-specific range reset at owned trading posts.
 /// Range state is part of pathfinding; reaching a tile by a shorter exhausted leg
 /// cannot incorrectly suppress a later route through a useful trading post.
@@ -39,10 +80,6 @@ pub fn find_path(
     let start = game.cities.get(from)?.plot;
     let goal = game.cities.get(to)?.plot;
     let portuguese = player.civilization == "portugal";
-    let can_embark = portuguese
-        || player.technologies.contains("celestial_navigation")
-        || player.technologies.contains("shipbuilding");
-    let ocean = player.technologies.contains("cartography");
     type Node = (PlotId, bool, u8);
     let extra: u8 = crate::ordinary_content::wonder_effects(game, actor)
         .filter_map(|(_, e)| {
@@ -83,22 +120,11 @@ pub fn find_path(
             let tunnel = tile.improvement.as_ref().is_some_and(|i| {
                 !i.pillaged && matches!(i.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
             });
-            if tile.terrain == Terrain::Mountain && !tunnel {
+            if !step_allowed(rules, game, actor, from, to, plot, next) {
                 continue;
             }
             let next_sea = water(game, next);
-            if next_sea && (!can_embark || tile.terrain == Terrain::Ocean && !ocean) {
-                continue;
-            }
             let switch = sea != next_sea;
-            if switch {
-                let port = port_city(rules, game, plot).or_else(|| port_city(rules, game, next));
-                if !port
-                    .is_some_and(|city| city == from || city == to || has_post(game, city, actor))
-                {
-                    continue;
-                }
-            }
             let post = tile.city.is_some_and(|city| {
                 game.systems
                     .trade
@@ -118,9 +144,7 @@ pub fn find_path(
             let budget = if post { capacity } else { available - 1 };
             let state = (next, next_sea, budget);
             let foreign = game.cities.get(to).is_some_and(|c| c.owner != actor);
-            let step = if foreign && (next_sea || tile.road >= 4 || tunnel) {
-                50
-            } else if tile.road > 0 {
+            let step = if tile.road > 0 || foreign && (next_sea || tunnel) {
                 50
             } else {
                 100 + if tile.hills { 100 } else { 0 }

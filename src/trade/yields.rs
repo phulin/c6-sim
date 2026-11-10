@@ -46,24 +46,19 @@ fn districts(rules: &Ruleset, game: &Game, city: CityId, foreign: bool) -> Yield
             } else if is("diplomatic_quarter") {
                 out.culture += 100;
             }
-        } else {
-            if is("campus")
-                || is("holy_site")
-                || is("theater_square")
-                || is("entertainment_complex")
-                || is("water_park")
-            {
-                out.food += 100;
-            } else if is("industrial_zone")
-                || is("encampment")
-                || is("commercial_hub")
-                || is("harbor")
-            {
-                out.production += 100;
-            } else if is("government_plaza") || is("diplomatic_quarter") {
-                out.food += 100;
-                out.production += 100;
-            }
+        } else if is("campus")
+            || is("holy_site")
+            || is("theater_square")
+            || is("entertainment_complex")
+            || is("water_park")
+        {
+            out.food += 100;
+        } else if is("industrial_zone") || is("encampment") || is("commercial_hub") || is("harbor")
+        {
+            out.production += 100;
+        } else if is("government_plaza") || is("diplomatic_quarter") {
+            out.food += 100;
+            out.production += 100;
         }
     }
     out
@@ -179,6 +174,28 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
         } else {
             100
         };
+    if crate::diplomacy::has_suzerain_ability(
+        game,
+        route.owner,
+        crate::diplomacy::SuzerainAbility::BandarBrunei,
+    ) {
+        out.gold += 100
+            * posts
+                .iter()
+                .filter(|city| {
+                    game.cities
+                        .get(**city)
+                        .is_some_and(|c| c.owner != route.owner)
+                })
+                .count() as i32;
+    }
+    if crate::diplomacy::has_suzerain_ability(
+        game,
+        route.owner,
+        crate::diplomacy::SuzerainAbility::Hunza,
+    ) {
+        out.gold += 100 * (route.path.len().saturating_sub(1) / 5) as i32;
+    }
     out += crate::civilization::trade_yields(rules, p, foreign);
     out += crate::civilization::traits::contextual_trade_yields(
         rules,
@@ -294,12 +311,24 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
     {
         out.food += 200;
     }
-    out.scale_percent(crate::civilization::complete::trade_percent(
-        rules,
-        game,
-        route.origin,
-        route.destination,
-    ))
+    let policy_percent: i32 = crate::ordinary_content::active_policy_effects(game, route.owner)
+        .filter_map(|effect| {
+            if let PolicyEffect::TradeYieldPercent { scope, percent } = effect
+                && scope_matches(game, route.owner, b.owner, scope)
+            {
+                Some(percent)
+            } else {
+                None
+            }
+        })
+        .sum();
+    out.scale_percent((100 + policy_percent).max(0))
+        .scale_percent(crate::civilization::complete::trade_percent(
+            rules,
+            game,
+            route.origin,
+            route.destination,
+        ))
 }
 /// Yield effects paid to destination and intermediate cities, once per route.
 pub fn incoming_yields(game: &Game, city: CityId) -> Yields {

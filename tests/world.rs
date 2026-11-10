@@ -225,30 +225,96 @@ fn theater_adjacency_counts_actual_wonder_tiles_and_respects_placement() {
 }
 
 #[test]
-fn expired_trade_routes_do_not_pay_income_while_trader_return_is_blocked() {
+fn completed_trade_routes_stop_income_and_keep_the_live_trader() {
     let rules = stock_ruleset();
-    let mut game = new_game(&rules, GameConfig::default()).unwrap();
-    let (city, owner) = game
-        .cities
-        .iter()
-        .next()
-        .map(|(id, c)| (id, c.owner))
-        .unwrap();
-    let baseline = query::city_yields(&rules, &game, city);
-    let yields = c6_sim::yields::Yields {
-        gold: 700,
-        ..c6_sim::yields::Yields::ZERO
-    };
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let owner = PlayerId(0);
+    game.systems.geography = Default::default();
+    let mut cities = Vec::new();
+    for plot in [PlotId(0), PlotId(2)] {
+        let city = game.cities.insert(City {
+            owner,
+            founder: owner,
+            plot,
+            population: 1,
+            territory: [plot].into(),
+            hp: 200,
+            loyalty: 100,
+            ..City::default()
+        });
+        game.players.get_mut(owner).unwrap().cities.push(city);
+        let capital = game.players.get(owner).unwrap().capital.is_none();
+        let center = game.districts.insert(District {
+            city,
+            kind: "city_center".into(),
+            plot,
+            ..Default::default()
+        });
+        let c = game.cities.get_mut(city).unwrap();
+        c.districts.push(center);
+        c.capital = capital;
+        if capital {
+            game.players.get_mut(owner).unwrap().capital = Some(city);
+        }
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.city = Some(city);
+        tile.district = Some(center);
+        cities.push(city);
+    }
+    for plot in [PlotId(0), PlotId(1), PlotId(2)] {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.hills = false;
+        tile.feature = None;
+        tile.owner = Some(owner);
+    }
+    let known: Vec<_> = game
+        .board
+        .ids()
+        .map(|id| (id, game.board.get(id).unwrap().clone()))
+        .collect();
+    let p = game.players.get_mut(owner).unwrap();
+    p.discovered.extend(known.iter().map(|(id, _)| *id));
+    p.known_plots.extend(known);
+    let baseline = query::city_yields(&rules, &game, cities[0]);
+    let trader = game.units.insert(Unit {
+        owner,
+        kind: "trader".into(),
+        plot: PlotId(1),
+        hp: 100,
+        ..Unit::default()
+    });
+    game.players.get_mut(owner).unwrap().units.push(trader);
     let route = game.trade_routes.insert(TradeRoute {
         owner,
-        origin: city,
-        destination: city,
-        remaining_turns: 0,
-        yields,
+        origin: cities[0],
+        destination: cities[1],
+        trader,
+        path: vec![PlotId(0), PlotId(1), PlotId(2)],
+        path_index: 1,
+        returning: true,
+        elapsed_turns: 23,
     });
-    assert_eq!(query::city_yields(&rules, &game, city), baseline);
-    game.trade_routes.get_mut(route).unwrap().remaining_turns = 1;
-    assert_eq!(query::city_yields(&rules, &game, city), baseline + yields);
+    let expected =
+        c6_sim::trade::route_yields(&rules, &game, game.trade_routes.get(route).unwrap());
+    assert_ne!(expected, c6_sim::yields::Yields::ZERO);
+    assert_eq!(
+        query::city_yields(&rules, &game, cities[0]),
+        baseline + expected
+    );
+    c6_sim::trade::on_player_turn(&rules, &mut game, owner);
+    assert!(!game.trade_routes.contains(route));
+    assert_eq!(query::city_yields(&rules, &game, cities[0]), baseline);
+    assert_eq!(game.units.get(trader).unwrap().plot, PlotId(0));
+    assert!(game.players.get(owner).unwrap().units.contains(&trader));
 }
 
 #[test]
@@ -263,29 +329,74 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
         .map(|(id, c)| (id, c.owner))
         .unwrap();
     assert_eq!(query::trade_capacity(&rules, &game, owner), 1);
-    game.players.get_mut(owner).unwrap().government = "merchant_republic".into();
+    // A synthetic global modifier isolates accumulation from named policy balance.
     game.players
         .get_mut(owner)
         .unwrap()
-        .policies
-        .insert("charismatic_leader".into());
+        .modifiers
+        .push(Modifier {
+            target: Target::Player,
+            condition: Condition::Always,
+            effect: Effect::TradeCapacity(3),
+        });
     assert_eq!(query::trade_capacity(&rules, &game, owner), 4);
-    // More cities must not multiply government or policy contributions.
+    // More cities must not multiply an empire-wide contribution.
+    let extra_plot = game
+        .board
+        .ids()
+        .find(|plot| {
+            game.board.get(*plot).is_some_and(|t| {
+                t.owner.is_none() && t.city.is_none() && t.district.is_none() && t.wonder.is_none()
+            })
+        })
+        .unwrap();
     let extra = game.cities.insert(City {
         owner,
-        plot: PlotId(0),
+        founder: owner,
+        plot: extra_plot,
+        population: 1,
+        hp: 200,
+        loyalty: 100,
+        territory: [extra_plot].into(),
         ..City::default()
     });
+    let center = game.districts.insert(District {
+        city: extra,
+        kind: "city_center".into(),
+        plot: extra_plot,
+        ..Default::default()
+    });
+    game.cities.get_mut(extra).unwrap().districts.push(center);
+    let tile = game.board.get_mut(extra_plot).unwrap();
+    tile.city = Some(extra);
+    tile.district = Some(center);
+    tile.owner = Some(owner);
+    tile.terrain = Terrain::Grassland;
     game.players.get_mut(owner).unwrap().cities.push(extra);
     assert_eq!(query::trade_capacity(&rules, &game, owner), 4);
+    let district_plot = game
+        .board
+        .ids()
+        .find(|plot| {
+            game.board.get(*plot).is_some_and(|t| {
+                t.owner.is_none() && t.city.is_none() && t.district.is_none() && t.wonder.is_none()
+            })
+        })
+        .unwrap();
     let district = game.districts.insert(District {
         city,
         kind: "commercial_hub".into(),
-        plot: PlotId(1),
+        plot: district_plot,
         buildings: ["market".into()].into(),
         ..District::default()
     });
-    game.cities.get_mut(city).unwrap().districts.push(district);
+    let c = game.cities.get_mut(city).unwrap();
+    c.districts.push(district);
+    c.territory.insert(district_plot);
+    let tile = game.board.get_mut(district_plot).unwrap();
+    tile.district = Some(district);
+    tile.owner = Some(owner);
+    tile.terrain = Terrain::Grassland;
     // The district grants capacity once; its market does not grant a second route.
     assert_eq!(query::trade_capacity(&rules, &game, owner), 5);
     game.districts.get_mut(district).unwrap().pillaged = true;
@@ -306,6 +417,7 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
     game.world.wonders.insert("pyramids".into(), city);
     assert_eq!(query::trade_capacity(&rules, &game, owner), 9);
     game.world.wonders.clear();
+    game.players.get_mut(owner).unwrap().modifiers.clear();
     game.players.get_mut(owner).unwrap().policies.clear();
     game.players.get_mut(owner).unwrap().government = "chiefdom".into();
     assert_eq!(query::trade_capacity(&rules, &game, owner), 2);

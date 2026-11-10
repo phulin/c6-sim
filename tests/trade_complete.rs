@@ -26,8 +26,12 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
     g.districts = Default::default();
     g.trade_routes = Default::default();
     g.systems.trade = Default::default();
+    g.systems.geography = Default::default();
+    g.systems.environment = Default::default();
+    g.systems.civilization = Default::default();
     for (id, p) in g.players.iter_mut() {
         p.units.clear();
+        p.known_plots.clear();
         p.cities.clear();
         p.capital = None;
         p.civilization = "america".into();
@@ -56,12 +60,29 @@ fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
         founder: owner,
         plot,
         population: 1,
+        hp: 200,
+        loyalty: 100,
         territory: [plot].into(),
         ..Default::default()
     });
+    let capital = g.players.get(owner).unwrap().capital.is_none();
+    let center = g.districts.insert(District {
+        city: id,
+        kind: "city_center".into(),
+        plot,
+        ..Default::default()
+    });
+    let c = g.cities.get_mut(id).unwrap();
+    c.districts.push(center);
+    c.capital = capital;
     g.board.get_mut(plot).unwrap().city = Some(id);
+    g.board.get_mut(plot).unwrap().district = Some(center);
     g.board.get_mut(plot).unwrap().owner = Some(owner);
-    g.players.get_mut(owner).unwrap().cities.push(id);
+    let p = g.players.get_mut(owner).unwrap();
+    p.cities.push(id);
+    if capital {
+        p.capital = Some(id);
+    }
     id
 }
 fn start(r: &Ruleset, g: &mut Game, u: UnitId, b: CityId) -> TradeRouteId {
@@ -340,6 +361,15 @@ fn district_gold_alone_receives_transport_multiplier() {
         .insert("caravansaries".into());
     let out = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap());
     assert_eq!(out.gold, 800);
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .policies
+        .insert("letters_of_marque".into());
+    assert_eq!(
+        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold,
+        400
+    );
 }
 #[test]
 fn malformed_snapshot_cannot_detach_trader_from_route() {
@@ -359,4 +389,223 @@ fn captured_origin_recalls_to_another_city_and_preserves_its_posts() {
     assert!(!g.trade_routes.contains(id));
     assert_eq!(g.units.get(u).unwrap().plot, g.cities.get(b).unwrap().plot);
     assert!(trade::has_post(&g, a, PlayerId(0)));
+}
+#[test]
+fn total_war_and_elizabeth_naval_plunder_modifiers_are_scoped() {
+    let (r, mut g, _, b, u) = fixture(5);
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .insert("celestial_navigation".into());
+    for i in 1..4 {
+        g.board.get_mut(PlotId(i)).unwrap().terrain = Terrain::Coast;
+    }
+    let id = start(&r, &mut g, u, b);
+    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    let ship = g.units.insert(Unit {
+        owner: PlayerId(1),
+        kind: "galley".into(),
+        plot: PlotId(1),
+        movement: 3,
+        hp: 100,
+        ..Default::default()
+    });
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    let p = g.players.get_mut(PlayerId(1)).unwrap();
+    p.civilization = "england".into();
+    p.leader = "elizabeth_i".into();
+    p.policies.insert("total_war".into());
+    let before = p.gold;
+    trade::validate_plunder(&r, &g, PlayerId(1), ship, id).unwrap();
+    let mut letters = g.clone();
+    letters
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .policies
+        .insert("letters_of_marque".into());
+    trade::plunder(&r, &mut letters, PlayerId(1), ship, id);
+    assert_eq!(
+        letters.players.get(PlayerId(1)).unwrap().gold - before,
+        35000
+    );
+    trade::plunder(&r, &mut g, PlayerId(1), ship, id);
+    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold - before, 25000);
+}
+fn suzerain(g: &mut Game, key: &str) -> PlayerId {
+    let id = g.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        name: key.into(),
+        ..Default::default()
+    });
+    g.systems.diplomacy.city_states.insert(
+        id,
+        c6_sim::diplomacy::CityState {
+            identity: c6_sim::diplomacy::CityStateIdentity::Other(key.into()),
+            category: c6_sim::diplomacy::CityStateCategory::Trade,
+            quests: Default::default(),
+        },
+    );
+    g.players.get_mut(PlayerId(0)).unwrap().envoys.insert(id, 3);
+    id
+}
+#[test]
+fn citystate_route_bonuses_use_actual_traversal_and_foreign_posts() {
+    let (r, mut g, _, b, u) = fixture(11);
+    let id = start(&r, &mut g, u, b);
+    let base = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold;
+    suzerain(&mut g, "hunza");
+    assert_eq!(
+        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold - base,
+        200
+    );
+    // A valid detour changes traversed distance without changing city coordinates.
+    let path = &mut g.trade_routes.get_mut(id).unwrap().path;
+    path.splice(
+        2..2,
+        [
+            PlotId(0),
+            PlotId(1),
+            PlotId(0),
+            PlotId(1),
+            PlotId(0),
+            PlotId(1),
+        ],
+    );
+    assert_eq!(
+        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold - base,
+        300
+    );
+    let _ = suzerain(&mut g, "bandar_brunei");
+    g.cities.get_mut(b).unwrap().owner = PlayerId(1);
+    trade::establish_post(&r, &mut g, b, PlayerId(0));
+    let with = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold;
+    g.systems.trade.trading_posts.remove(&b);
+    let without = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold;
+    assert_eq!(with - without, 200);
+}
+#[test]
+fn city_economy_collects_current_route_income_once() {
+    let (r, mut g, a, b, u) = fixture(5);
+    let before = c6_sim::query::city_yields(&r, &g, a);
+    let id = start(&r, &mut g, u, b);
+    let route = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap());
+    let after = c6_sim::query::city_yields(&r, &g, a);
+    assert_eq!(after.food - before.food, route.food);
+    assert_eq!(after.production - before.production, route.production);
+}
+#[test]
+fn nonstandard_speed_scales_duration_before_round_trip_completion() {
+    let (r, mut g, _, b, u) = fixture(5);
+    g.systems.environment.speed_percent = 50;
+    let id = start(&r, &mut g, u, b);
+    assert_eq!(
+        trade::remaining_turns(&g, g.trade_routes.get(id).unwrap()),
+        16
+    );
+    for _ in 0..15 {
+        trade::on_player_turn(&r, &mut g, PlayerId(0));
+    }
+    assert!(g.trade_routes.contains(id));
+    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    assert!(!g.trade_routes.contains(id));
+}
+#[test]
+fn pillaged_tunnel_interrupts_a_live_route_and_returns_its_trader() {
+    let (r, mut g, _, b, u) = fixture(5);
+    let tile = g.board.get_mut(PlotId(2)).unwrap();
+    tile.terrain = Terrain::Mountain;
+    tile.improvement = Some(Improvement {
+        kind: "mountain_tunnel".into(),
+        pillaged: false,
+    });
+    let id = start(&r, &mut g, u, b);
+    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    g.board
+        .get_mut(PlotId(2))
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    let events = trade::on_player_turn(&r, &mut g, PlayerId(0));
+    assert!(!g.trade_routes.contains(id));
+    assert_eq!(g.units.get(u).unwrap().plot, PlotId(0));
+    assert!(!trade::has_post(&g, b, PlayerId(0)));
+    assert!(events.iter().any(|e| e.contains("interrupted")));
+}
+#[test]
+fn active_route_trader_cannot_be_captured_as_an_idle_civilian() {
+    let (r, mut g, _, b, u) = fixture(5);
+    start(&r, &mut g, u, b);
+    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    let attacker = g.units.insert(Unit {
+        owner: PlayerId(1),
+        kind: "warrior".into(),
+        plot: PlotId(2),
+        movement: 2,
+        hp: 100,
+        ..Default::default()
+    });
+    g.players.get_mut(PlayerId(1)).unwrap().units.push(attacker);
+    c6_sim::validation::validate_game(&r, &g).unwrap();
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    let before = serde_json::to_value(&g).unwrap();
+    assert!(
+        c6_sim::tactics::validate(
+            &r,
+            &g,
+            PlayerId(1),
+            &c6_sim::tactics::Command::CaptureCivilian {
+                unit: attacker,
+                target: u
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(before, serde_json::to_value(&g).unwrap());
+    assert_eq!(g.units.get(u).unwrap().owner, PlayerId(0));
+    c6_sim::validation::validate_game(&r, &g).unwrap();
+}
+#[test]
+fn destruction_hook_ends_contract_without_creating_or_recalling_a_unit() {
+    let (r, mut g, _, b, u) = fixture(5);
+    let id = start(&r, &mut g, u, b);
+    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    trade::unit_removed(&mut g, u);
+    assert!(!g.trade_routes.contains(id));
+    assert_eq!(g.units.get(u).unwrap().plot, PlotId(1));
+    g.units.remove(u);
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .units
+        .retain(|id| *id != u);
+    trade::validate_state(&g).unwrap();
+    assert!(!trade::has_post(&g, b, PlayerId(0)));
+}
+#[test]
+fn origin_transfer_preserves_idle_trader_and_spends_its_turn() {
+    let (r, mut g, a, b, u) = fixture(5);
+    let command = Command::ChangeOrigin { trader: u, city: b };
+    trade::validate(&r, &g, PlayerId(0), &command).unwrap();
+    trade::apply(&r, &mut g, PlayerId(0), command);
+    assert_eq!(g.units.get(u).unwrap().plot, g.cities.get(b).unwrap().plot);
+    assert_eq!(g.units.get(u).unwrap().movement, 0);
+    assert!(g.trade_routes.is_empty());
+    assert!(
+        trade::validate(
+            &r,
+            &g,
+            PlayerId(0),
+            &Command::Establish {
+                trader: u,
+                destination: a
+            }
+        )
+        .is_err()
+    );
+    c6_sim::validation::validate_game(&r, &g).unwrap();
 }

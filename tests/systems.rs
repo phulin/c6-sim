@@ -142,14 +142,22 @@ fn legal_targets_do_not_reveal_hidden_foreign_cities() {
     let other = PlayerId(1);
     let a = game.cities.insert(City {
         owner: actor,
+        founder: actor,
+        territory: [PlotId(0)].into(),
         plot: PlotId(0),
         population: 1,
+        hp: 200,
+        loyalty: 100,
         ..City::default()
     });
     let b = game.cities.insert(City {
         owner: other,
+        founder: other,
+        territory: [PlotId(1)].into(),
         plot: PlotId(1),
         population: 1,
+        hp: 200,
+        loyalty: 100,
         ..City::default()
     });
     game.board.get_mut(PlotId(0)).unwrap().city = Some(a);
@@ -157,10 +165,14 @@ fn legal_targets_do_not_reveal_hidden_foreign_cities() {
     game.players.get_mut(actor).unwrap().cities.push(a);
     game.players.get_mut(other).unwrap().cities.push(b);
     game.players.get_mut(actor).unwrap().met.insert(other);
+    ensure_trade_center(&mut game, a);
+    ensure_trade_center(&mut game, b);
     let trader = game.units.insert(Unit {
         owner: actor,
         kind: "trader".into(),
         plot: PlotId(0),
+        hp: 100,
+        movement: rules.units["trader"].movement,
         ..Unit::default()
     });
     game.players.get_mut(actor).unwrap().units.push(trader);
@@ -185,6 +197,17 @@ fn legal_targets_do_not_reveal_hidden_foreign_cities() {
         .unwrap()
         .visible
         .remove(&PlotId(1));
+    for plot in [PlotId(0), PlotId(1)] {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.feature = None;
+        tile.hills = false;
+    }
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .discovered
+        .extend([PlotId(0), PlotId(1)]);
     let trade = SystemCommand::EstablishTradeRoute { from: a, to: b };
     let spread = SystemCommand::SpreadReligion {
         unit: missionary,
@@ -535,12 +558,83 @@ fn score_waits_for_limit_and_breaks_ties_by_player_id() {
     assert!(won(&game, b, VictoryKind::Score));
     assert!(!won(&game, a, VictoryKind::Score));
 }
+fn ensure_trade_center(game: &mut Game, city: CityId) {
+    let (owner, plot) = game.cities.get(city).map(|c| (c.owner, c.plot)).unwrap();
+    let capital = game.players.get(owner).unwrap().capital.is_none();
+    let center = game
+        .cities
+        .get(city)
+        .unwrap()
+        .districts
+        .iter()
+        .copied()
+        .find(|id| {
+            game.districts
+                .get(*id)
+                .is_some_and(|d| d.kind == "city_center")
+        });
+    let center = center.unwrap_or_else(|| {
+        let id = game.districts.insert(District {
+            city,
+            kind: "city_center".into(),
+            plot,
+            ..Default::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(id);
+        id
+    });
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.district = Some(center);
+    tile.owner = Some(owner);
+    tile.city = Some(city);
+    game.cities.get_mut(city).unwrap().territory.insert(plot);
+    if capital {
+        game.players.get_mut(owner).unwrap().capital = Some(city);
+        game.cities.get_mut(city).unwrap().capital = true;
+    }
+}
+fn returning_trade_fixture(
+    game: &mut Game,
+    actor: PlayerId,
+    origin: CityId,
+    destination: CityId,
+) -> (TradeRouteId, UnitId) {
+    ensure_trade_center(game, origin);
+    ensure_trade_center(game, destination);
+    let known: Vec<_> = game
+        .board
+        .ids()
+        .filter_map(|id| game.board.get(id).cloned().map(|p| (id, p)))
+        .collect();
+    let p = game.players.get_mut(actor).unwrap();
+    p.discovered.extend(known.iter().map(|(id, _)| *id));
+    p.known_plots.extend(known);
+    let trader = game.units.insert(Unit {
+        owner: actor,
+        kind: "trader".into(),
+        plot: PlotId(1),
+        hp: 100,
+        ..Unit::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(trader);
+    let route = game.trade_routes.insert(TradeRoute {
+        owner: actor,
+        origin,
+        destination,
+        trader,
+        path: (0..=4).map(PlotId).collect(),
+        path_index: 1,
+        returning: true,
+        elapsed_turns: 23,
+    });
+    (route, trader)
+}
 #[test]
-fn expired_route_restores_trader_with_rules_movement_and_membership() {
+fn completed_route_retains_trader_identity_and_rules_movement() {
     let (rules, mut game) = empty_world();
-    let a = PlayerId(0);
+    let actor = PlayerId(0);
     game.players
-        .get_mut(a)
+        .get_mut(actor)
         .unwrap()
         .modifiers
         .push(c6_sim::modifier::Modifier {
@@ -548,25 +642,16 @@ fn expired_route_restores_trader_with_rules_movement_and_membership() {
             condition: c6_sim::modifier::Condition::Always,
             effect: c6_sim::modifier::Effect::Movement(1),
         });
-    let origin = add_city(&mut game, a, a, PlotId(0), true);
-    let destination = add_city(&mut game, a, a, PlotId(4), false);
-    let route = game.trade_routes.insert(TradeRoute {
-        owner: a,
-        origin,
-        destination,
-        remaining_turns: 1,
-        yields: c6_sim::yields::Yields {
-            gold: 300,
-            ..Default::default()
-        },
-    });
-    systems::on_player_turn(&rules, &mut game, a);
+    let origin = add_city(&mut game, actor, actor, PlotId(0), true);
+    let destination = add_city(&mut game, actor, actor, PlotId(4), false);
+    let (route, trader) = returning_trade_fixture(&mut game, actor, origin, destination);
+    systems::on_player_turn(&rules, &mut game, actor);
     assert!(!game.trade_routes.contains(route));
-    let (id, trader) = game.units.iter().find(|(_, u)| u.kind == "trader").unwrap();
-    assert_eq!(trader.plot, PlotId(0));
-    assert_eq!(trader.movement, rules.units["trader"].movement + 1);
-    assert!(game.players.get(a).unwrap().units.contains(&id));
-    systems::on_player_turn(&rules, &mut game, a);
+    let unit = game.units.get(trader).unwrap();
+    assert_eq!(unit.plot, PlotId(0));
+    assert_eq!(unit.movement, rules.units["trader"].movement + 1);
+    assert!(game.players.get(actor).unwrap().units.contains(&trader));
+    systems::on_player_turn(&rules, &mut game, actor);
     assert_eq!(
         game.units
             .iter()
@@ -576,59 +661,37 @@ fn expired_route_restores_trader_with_rules_movement_and_membership() {
     );
 }
 #[test]
-fn blocked_expired_route_waits_without_income_then_returns_when_space_opens() {
+fn returning_route_preserves_live_trader_without_respawning_through_deployment() {
     let (rules, mut game) = empty_world();
-    let a = PlayerId(0);
-    let origin = add_city(&mut game, a, a, PlotId(0), true);
-    let destination = add_city(&mut game, a, a, PlotId(4), false);
-    let route = game.trade_routes.insert(TradeRoute {
-        owner: a,
-        origin,
-        destination,
-        remaining_turns: 1,
-        yields: c6_sim::yields::Yields {
-            gold: 300,
-            ..Default::default()
-        },
-    });
-    let plots: Vec<_> = std::iter::once(PlotId(0))
-        .chain(game.board.neighbors(PlotId(0)))
-        .collect();
-    let mut blockers = vec![];
-    for plot in plots {
+    let actor = PlayerId(0);
+    let origin = add_city(&mut game, actor, actor, PlotId(0), true);
+    let destination = add_city(&mut game, actor, actor, PlotId(4), false);
+    let (route, trader) = returning_trade_fixture(&mut game, actor, origin, destination);
+    for plot in std::iter::once(PlotId(0)).chain(game.board.neighbors(PlotId(0))) {
         let id = game.units.insert(Unit {
-            owner: a,
+            owner: actor,
             kind: "builder".into(),
             plot,
             hp: 100,
             charges: 3,
             ..Unit::default()
         });
-        game.players.get_mut(a).unwrap().units.push(id);
-        blockers.push(id);
+        game.players.get_mut(actor).unwrap().units.push(id);
     }
-    systems::on_player_turn(&rules, &mut game, a);
-    assert_eq!(game.trade_routes.get(route).unwrap().remaining_turns, 0);
-    assert!(!game.units.iter().any(|(_, u)| u.kind == "trader"));
-    let income = c6_sim::query::city_yields(&rules, &game, origin);
-    game.trade_routes.get_mut(route).unwrap().yields.gold = 999_999;
-    assert_eq!(
-        c6_sim::query::city_yields(&rules, &game, origin).gold,
-        income.gold
-    );
-    let released = blockers[0];
-    game.units.remove(released);
-    game.players
-        .get_mut(a)
-        .unwrap()
-        .units
-        .retain(|&id| id != released);
-    systems::on_player_turn(&rules, &mut game, a);
+    let before = game.units.len();
+    systems::on_player_turn(&rules, &mut game, actor);
     assert!(!game.trade_routes.contains(route));
-    assert!(
+    assert_eq!(game.units.len(), before);
+    assert_eq!(game.units.get(trader).unwrap().plot, PlotId(0));
+    let income = c6_sim::query::city_yields(&rules, &game, origin);
+    systems::on_player_turn(&rules, &mut game, actor);
+    assert_eq!(c6_sim::query::city_yields(&rules, &game, origin), income);
+    assert_eq!(
         game.units
             .iter()
-            .any(|(_, u)| u.kind == "trader" && u.plot == PlotId(0))
+            .filter(|(_, u)| u.kind == "trader")
+            .count(),
+        1
     );
 }
 
@@ -693,24 +756,21 @@ fn trade_capacity_modifiers_change_command_eligibility() {
     let actor = PlayerId(0);
     let origin = add_city(&mut game, actor, actor, PlotId(0), true);
     let destination = add_city(&mut game, actor, actor, PlotId(4), false);
-    game.trade_routes.insert(TradeRoute {
-        owner: actor,
-        origin,
-        destination,
-        remaining_turns: 20,
-        yields: Default::default(),
-    });
+    let _ = returning_trade_fixture(&mut game, actor, origin, destination);
+    let second_destination = add_city(&mut game, actor, actor, PlotId(8), false);
+    ensure_trade_center(&mut game, second_destination);
     let unit = game.units.insert(Unit {
         owner: actor,
         kind: "trader".into(),
         plot: PlotId(0),
         hp: 100,
+        movement: rules.units["trader"].movement,
         ..Unit::default()
     });
     game.players.get_mut(actor).unwrap().units.push(unit);
     let command = SystemCommand::EstablishTradeRoute {
         from: origin,
-        to: destination,
+        to: second_destination,
     };
     assert_eq!(systems::trade_capacity(&rules, &game, actor), 1);
     assert!(systems::validate(&rules, &game, actor, &command).is_err());
@@ -725,5 +785,5 @@ fn trade_capacity_modifiers_change_command_eligibility() {
         });
     assert_eq!(systems::trade_capacity(&rules, &game, actor), 2);
     assert!(systems::validate(&rules, &game, actor, &command).is_ok());
-    assert!(systems::legal_commands(&rules, &game, actor).contains(&command));
+    assert!(systems::legal_commands(&rules, &game, actor).iter().any(|c|matches!(c,SystemCommand::Trade(c6_sim::trade::Command::Establish{trader,destination:to}) if *trader==unit && *to==second_destination)));
 }
