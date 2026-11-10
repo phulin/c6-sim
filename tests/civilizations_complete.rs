@@ -452,3 +452,91 @@ fn comandante_observation_exposes_owned_identity_and_external_targets_only() {
         civ::validate(&r, &g, a, command).unwrap();
     }
 }
+
+#[test]
+fn civilization_starting_research_is_available_before_any_city_is_founded() {
+    let rules = Ruleset::stock();
+    let roster: Vec<_> = [("maori", "kupe"), ("phoenicia", "dido"), ("rome", "trajan")]
+        .into_iter()
+        .map(
+            |(civilization, leader)| civilization::CivilizationSelection {
+                civilization: civilization.into(),
+                leader: leader.into(),
+            },
+        )
+        .collect();
+    let game = setup::new_game_with_roster(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 12,
+            major_players: 3,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+        &roster,
+    )
+    .unwrap();
+    assert!(game.cities.is_empty());
+    let maori = game.players.get(PlayerId(0)).unwrap();
+    assert!(maori.technologies.contains("sailing"));
+    assert!(maori.technologies.contains("shipbuilding"));
+    assert!(!maori.boosted_techs.contains("writing"));
+    let phoenician = game.players.get(PlayerId(1)).unwrap();
+    assert!(phoenician.boosted_techs.contains("writing"));
+    assert!(!phoenician.technologies.contains("writing"));
+    let roman = game.players.get(PlayerId(2)).unwrap();
+    assert!(!roman.technologies.contains("sailing"));
+    assert!(!roman.boosted_techs.contains("writing"));
+}
+
+#[test]
+fn palgum_city_placement_requires_a_river_in_addition_to_its_research() {
+    let (r, mut g, a, c) = fixture("babylon", "hammurabi");
+    g.players
+        .get_mut(a)
+        .unwrap()
+        .technologies
+        .insert("irrigation".into());
+    let item = Production::Building("palgum".into());
+    assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
+    let center = g.cities.get(c).unwrap().plot;
+    g.board.get_mut(center).unwrap().river = true;
+    c6_sim::query::can_produce(&r, &g, c, &item).unwrap();
+    assert!(
+        c6_sim::query::can_produce(&r, &g, c, &Production::Building("water_mill".into())).is_err()
+    );
+}
+
+#[test]
+fn queens_bibliotheque_obeys_real_government_tiers_prerequisites_and_exclusion() {
+    let (r, mut g, a, c) = fixture("sweden", "kristina");
+    let plaza = add_district(&mut g, c, "government_plaza");
+    let item = Production::Building("queens_bibliotheque".into());
+    g.players.get_mut(a).unwrap().government = "monarchy".into();
+    assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
+    g.districts
+        .get_mut(plaza)
+        .unwrap()
+        .buildings
+        .insert("ancestral_hall".into());
+    g.players.get_mut(a).unwrap().government = "classical_republic".into();
+    assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
+    g.players.get_mut(a).unwrap().government = "monarchy".into();
+    c6_sim::query::can_produce(&r, &g, c, &item).unwrap();
+    g.districts
+        .get_mut(plaza)
+        .unwrap()
+        .buildings
+        .insert("intelligence_agency".into());
+    assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
+    g.districts
+        .get_mut(plaza)
+        .unwrap()
+        .buildings
+        .remove("intelligence_agency");
+    g.players.get_mut(a).unwrap().civilization = "france".into();
+    g.players.get_mut(a).unwrap().leader = "catherine_de_medici".into();
+    assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
+}

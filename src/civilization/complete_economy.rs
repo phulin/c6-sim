@@ -664,6 +664,14 @@ pub fn purchase_percent(
     n
 }
 
+/// Unique building placement constraints shared by truth and observed construction.
+pub fn building_placement(_r: &Ruleset, center: &Plot, kind: &str) -> Result<(), String> {
+    if kind == "palgum" && !center.river {
+        return Err("Palgum requires a city center adjacent to a river".into());
+    }
+    Ok(())
+}
+
 pub fn validate_district(
     r: &Ruleset,
     g: &Game,

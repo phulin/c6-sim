@@ -1,6 +1,24 @@
 //! Contextual civilization history rules.
 use super::*;
 
+/// Research known before the first player decision, independent of city founding.
+pub fn starting_technologies(r: &Ruleset, player: &Player) -> &'static [&'static str] {
+    if has(r, player, Trait::Mana) {
+        &["sailing", "shipbuilding"]
+    } else {
+        &[]
+    }
+}
+
+/// Initial Eurekas are distinct from discoveries and do not require a city.
+pub fn starting_technology_boosts(r: &Ruleset, player: &Player) -> &'static [&'static str] {
+    if has(r, player, Trait::MediterraneanColonies) {
+        &["writing"]
+    } else {
+        &[]
+    }
+}
+
 /// Apply a concrete history event once at its engine boundary. Callers own event ordering.
 pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
     let mut log = Vec::new();
@@ -32,9 +50,6 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 && capital_distance(g, actor, c.plot).is_some_and(|d| d <= 6)
             {
                 spawn(r, g, actor, "builder", c.plot);
-            }
-            if owns(r, g, actor, Trait::MediterraneanColonies) {
-                grant_boost(r, g, actor, "writing", false);
             }
             if let Some(continent) = crate::geography::continent(g, c.plot) {
                 let foreign =
