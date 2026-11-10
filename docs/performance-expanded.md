@@ -199,3 +199,34 @@ preserved the terminal summary and produced byte-identical JSON (`cmp` exit 0).
 Temporary snapshots were removed after comparison. The larger matches and query
 probe were not rerun on this final pin; their tables remain explicitly pinned to
 the predecessor.
+
+## Decision frame measurement
+
+Measured source `9870f4eded8b96278d915092f8f02f45a0f09ffe` used the stock ruleset,
+the optimized release profile, and the host and compiler above. The query probe
+used 200 iterations per case and preserved serialized state and all RNG streams.
+
+```sh
+cargo run --release --example expansion_bench -- 200
+```
+
+| Board | Added units | Decision frame (µs) | Compatibility decision plus rules-aware observation (µs) |
+| --- | --- | --- | --- |
+| 24×16 | 0 | 2,800.454 | 4,061.189 |
+| 24×16 | 128 | 3,820.711 | 5,331.433 |
+| 36×24 | 0 | 2,958.929 | 4,452.396 |
+| 36×24 | 128 | 3,872.216 | 5,687.797 |
+
+Frame construction took 28–34% less time in these synthetic query fixtures.
+The compatibility pair materializes representative commands and builds a second
+rules-aware observation. Both timings exclude policy selection and execution.
+
+```sh
+cargo build --release --bin c6-sim
+/usr/bin/time -f 'wall_seconds=%e exit=%x' target/release/c6-sim --seed 1 --turns 50 --width 24 --height 16 --players 4 --civilizations rome,russia,korea,japan --city-states 2 --barbarians true --games 1 --benchmark --json
+```
+
+The seed-1 match exited with status 2 after 21.07 seconds of wall time. The
+policy selected a conditionally advertised city-state levy that command
+validation rejected with `no eligible army or insufficient levy gold`. The CLI
+emitted no terminal outcome, accepted-command count, or throughput summary.
