@@ -352,8 +352,8 @@ fn founder_benefits_and_worship_category_are_exclusive() {
     let before = g.players.get(PlayerId(0)).unwrap().gold;
     religion::on_player_turn(&r, &mut g, PlayerId(0));
     assert!(g.players.get(PlayerId(0)).unwrap().gold > before);
-    assert!(!religion::worship_building_allowed(&g, a, "wat"));
-    assert!(religion::worship_building_allowed(&g, a, "mosque"));
+    assert!(!religion::worship_building_allowed(&r, &g, a, "wat"));
+    assert!(religion::worship_building_allowed(&r, &g, a, "mosque"));
 }
 #[test]
 fn gathering_storm_beliefs_use_adjacency_housing_and_city_income() {
@@ -383,7 +383,7 @@ fn gathering_storm_beliefs_use_adjacency_housing_and_city_income() {
         .unwrap()
         .beliefs
         .insert("feed_the_world".into());
-    assert_eq!(religion::housing(&g, a), 4);
+    assert_eq!(religion::housing(&r, &g, a), 4);
     assert_eq!(religion::city_yields(&r, &g, a).food, 600);
     let gold = g.players.get(PlayerId(0)).unwrap().gold;
     religion::on_player_turn(&r, &mut g, PlayerId(0));
@@ -429,7 +429,7 @@ fn religious_community_routes_replace_historical_housing() {
         .unwrap()
         .beliefs
         .insert("religious_community".into());
-    assert_eq!(religion::housing(&g, a), 0);
+    assert_eq!(religion::housing(&r, &g, a), 0);
     let trader = add_unit(&mut g, PlayerId(0), PlotId(10), "trader", None, 0);
     g.trade_routes.insert(TradeRoute {
         owner: PlayerId(0),

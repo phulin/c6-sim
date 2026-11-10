@@ -2,12 +2,14 @@
 mod beliefs;
 mod effects;
 mod promotions;
+mod view;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
 pub use effects::*;
 pub use promotions::{apostle_promotions, promotion_choices};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+pub use view::{CityReligionFacts, Observation, action_options, observe};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub inquisitions: BTreeSet<ReligionId>,
@@ -121,21 +123,52 @@ pub fn majority(city: &City) -> Option<ReligionId> {
 fn near(game: &Game, a: PlotId, b: PlotId, radius: u32) -> bool {
     game.board.distance(a, b).is_some_and(|n| n <= radius)
 }
-fn building(game: &Game, city: CityId, key: &str) -> bool {
+fn district_is(rules: &Ruleset, key: &str, base: &str) -> bool {
+    crate::civilization::is_kind(rules, crate::civilization::ContentKind::District, key, base)
+}
+fn building_faith(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> i32 {
+    game.cities
+        .get(city)
+        .into_iter()
+        .flat_map(|c| c.districts.iter())
+        .filter_map(|id| game.districts.get(*id))
+        .filter(|d| !d.pillaged)
+        .flat_map(|d| d.buildings.iter())
+        .filter(|actual| {
+            crate::civilization::is_kind(
+                rules,
+                crate::civilization::ContentKind::Building,
+                actual,
+                key,
+            )
+        })
+        .filter_map(|actual| rules.buildings.get(actual))
+        .map(|b| b.yields.faith)
+        .sum()
+}
+fn building(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
     game.cities.get(city).is_some_and(|c| {
         c.districts.iter().any(|id| {
-            game.districts
-                .get(*id)
-                .is_some_and(|d| !d.pillaged && d.buildings.contains(key))
+            game.districts.get(*id).is_some_and(|d| {
+                !d.pillaged
+                    && d.buildings.iter().any(|actual| {
+                        crate::civilization::is_kind(
+                            rules,
+                            crate::civilization::ContentKind::Building,
+                            actual,
+                            key,
+                        )
+                    })
+            })
         })
     })
 }
-fn holy_site(game: &Game, city: CityId) -> bool {
+fn holy_site(rules: &Ruleset, game: &Game, city: CityId) -> bool {
     game.cities.get(city).is_some_and(|c| {
         c.districts.iter().any(|id| {
             game.districts
                 .get(*id)
-                .is_some_and(|d| d.kind == "holy_site" && !d.pillaged)
+                .is_some_and(|d| district_is(rules, &d.kind, "holy_site") && !d.pillaged)
         })
     })
 }
@@ -150,17 +183,20 @@ fn unit<'a>(
         .filter(|u| u.owner == actor && u.hp > 0 && kind.is_none_or(|k| u.kind == k))
         .ok_or_else(|| "owned living religious unit required".into())
 }
-pub fn purchase_cost(game: &Game, city: CityId, kind: &str) -> Option<i32> {
+pub fn purchase_cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Option<i32> {
     let c = game.cities.get(city)?;
     let religion = majority(c)?;
     let actor = c.owner;
-    let base: i64 = match kind {
-        "missionary" => 15000,
-        "apostle" => 40000,
-        "guru" | "inquisitor" => 10000,
-        "warrior_monk" => 20000,
-        _ => return None,
-    };
+    if !matches!(
+        kind,
+        "missionary" | "apostle" | "guru" | "inquisitor" | "warrior_monk"
+    ) {
+        return None;
+    }
+    let base = i64::from(rules.units.get(kind)?.faith_cost);
+    if base <= 0 {
+        return None;
+    }
     let count = i64::from(
         game.systems
             .religion
@@ -215,8 +251,9 @@ pub fn purchase_allowed(
         .filter(|c| c.owner == actor)
         .ok_or("owned city required")?;
     let religion = majority(c).ok_or("city requires a majority religion")?;
-    if !holy_site(game, city)
+    if !holy_site(rules, game, city)
         || !building(
+            rules,
             game,
             city,
             if kind == "missionary" {
@@ -234,7 +271,7 @@ pub fn purchase_allowed(
     if kind == "warrior_monk" && !beliefs::follower_belief_active(game, city, "warrior_monks") {
         return Err("Warrior Monks belief required".into());
     }
-    let cost = purchase_cost(game, city, kind).ok_or("unsupported religious unit")?;
+    let cost = purchase_cost(rules, game, city, kind).ok_or("unsupported religious unit")?;
     if game.players.get(actor).is_none_or(|p| p.faith < cost) {
         return Err("insufficient faith".into());
     }
@@ -316,9 +353,9 @@ pub fn validate(
                     .get(u.plot)
                     .is_some_and(|p| p.wonder.as_deref() == Some("stonehenge")))
                 || c.districts.iter().any(|id| {
-                    game.districts
-                        .get(*id)
-                        .is_some_and(|d| d.kind == "holy_site" && !d.pillaged && d.plot == u.plot)
+                    game.districts.get(*id).is_some_and(|d| {
+                        district_is(rules, &d.kind, "holy_site") && !d.pillaged && d.plot == u.plot
+                    })
                 });
             let cap = religion_limit(game);
             if !crate::civilization::complete::can_found_religion(rules, game, actor)
@@ -449,7 +486,7 @@ pub fn validate(
                         || p.district
                             .and_then(|id| game.districts.get(id))
                             .is_some_and(|d| {
-                                d.kind == "encampment"
+                                district_is(rules, &d.kind, "encampment")
                                     && game.cities.get(d.city).is_some_and(|c| c.owner != actor)
                             })
                 })
@@ -635,7 +672,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let cities: Vec<_> = game
                 .cities
                 .iter()
-                .filter(|(cid, c)| c.owner == actor && (*cid == city || holy_site(game, *cid)))
+                .filter(|(cid, c)| {
+                    c.owner == actor && (*cid == city || holy_site(rules, game, *cid))
+                })
                 .map(|(id, _)| id)
                 .collect();
             for cid in cities {
@@ -780,7 +819,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             );
             let delta = strength(&a) + civ_a - civ_b
                 + strength_bonus(rules, game, &a)
-                + tactical_strength(game, attacker, defender, false)
+                + tactical_strength(rules, game, attacker, defender, false)
                 + crate::diplomacy::alliance_religious_combat_bonus(
                     game,
                     a.owner,
@@ -793,7 +832,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                     a.religion.unwrap(),
                 )
                 - strength_bonus(rules, game, &b)
-                - tactical_strength(game, defender, attacker, true);
+                - tactical_strength(rules, game, defender, attacker, true);
             let roll = 24 + game.rng.gameplay.below(13).unwrap();
             let counterroll = 24 + game.rng.gameplay.below(13).unwrap();
             let damage = crate::tactics::combat_damage(delta, roll);
@@ -847,7 +886,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             );
         }
         Command::Purchase { city, kind } => {
-            let cost = purchase_cost(game, city, &kind).unwrap();
+            let cost = purchase_cost(rules, game, city, &kind).unwrap();
             let c = game.cities.get(city).unwrap();
             let religion = majority(c).unwrap();
             let plot = if kind == "warrior_monk" {
@@ -867,7 +906,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .or_default()
                 .entry(kind.clone())
                 .or_default() += 1;
-            unit_created(game, id, city);
+            unit_created(rules, game, id, city);
 
             if let Some(stats) = crate::query::unit_stats(rules, game, id) {
                 game.units.get_mut(id).unwrap().movement = stats.movement;
@@ -876,10 +915,10 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     }
     vec!["religion command completed".into()]
 }
-pub fn on_round(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
+pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     reconcile(game);
     promotions::refresh_pilgrims(game);
-    grant_pending_wonder_units(_rules, game);
+    grant_pending_wonder_units(rules, game);
     let sources: Vec<_> = game
         .cities
         .iter()
@@ -913,10 +952,11 @@ pub fn on_round(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
             .players
             .get(source_owner)
             .is_some_and(|p| p.religion == Some(religion))
-            && holy_site(game, source);
+            && holy_site(rules, game, source);
         let holy =
             game.world.religions.get(religion).unwrap().holy_city == Some(source) || jerusalem;
-        let base = 100 * if holy { 4 } else { 1 } * if holy_site(game, source) { 2 } else { 1 };
+        let base =
+            100 * if holy { 4 } else { 1 } * if holy_site(rules, game, source) { 2 } else { 1 };
         let amount =
             base * percent / 100 * crate::diplomacy::religious_pressure_percent(game, source) / 100;
         for &city in &cities {
@@ -1157,7 +1197,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     let favor = game
         .cities
         .iter()
-        .filter(|(id, c)| c.owner == actor && building(game, *id, "pagoda"))
+        .filter(|(id, c)| c.owner == actor && building(rules, game, *id, "pagoda"))
         .count() as i32;
     if let Some(p) = game.players.get_mut(actor) {
         p.diplomatic_favor = p.diplomatic_favor.saturating_add(favor);
@@ -1206,18 +1246,18 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         for id in &c.districts {
             if let Some(d) = game.districts.get(*id).filter(|d| !d.pillaged) {
                 if has(game, religion, "stewardship") {
-                    if d.kind == "campus" {
+                    if district_is(rules, &d.kind, "campus") {
                         extra.science += 100;
                     }
-                    if d.kind == "commercial_hub" {
+                    if district_is(rules, &d.kind, "commercial_hub") {
                         extra.gold += 100;
                     }
                 }
                 if has(game, religion, "lay_ministry") {
-                    if d.kind == "theater_square" {
+                    if district_is(rules, &d.kind, "theater_square") {
                         extra.culture += 100;
                     }
-                    if d.kind == "holy_site" {
+                    if district_is(rules, &d.kind, "holy_site") {
                         extra.faith += 100;
                     }
                 }
@@ -1346,6 +1386,9 @@ pub fn building_completed(game: &mut Game, city: CityId, key: &str) {
     }
 }
 pub fn building_repaired(game: &mut Game, city: CityId, key: &str) {
+    if key == "dar_e_mehr" && game.systems.religion.surviving_dar_e_mehr.remove(&city) {
+        return;
+    }
     building_completed(game, city, key);
 }
 fn strength_bonus(rules: &Ruleset, game: &Game, u: &Unit) -> i32 {

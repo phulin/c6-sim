@@ -307,7 +307,7 @@ pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
     if surviving {
         y.faith += 300;
     }
-    if (building(game, city, "dar_e_mehr") || surviving)
+    if (building(rules, game, city, "dar_e_mehr") || surviving)
         && let Some(since) = game.systems.religion.dar_e_mehr_since.get(&city)
     {
         y.faith += (game.world.era as i32 - *since as i32).max(0) * 100;
@@ -329,20 +329,21 @@ fn follower_yields(rules: &Ruleset, game: &Game, city: CityId, religion: Religio
             .count() as i32
             * 400;
     }
-    let temples = i32::from(building(game, city, "temple"));
-    let shrines = i32::from(building(game, city, "shrine"));
+    let temples = i32::from(building(rules, game, city, "temple"));
+    let shrines = i32::from(building(rules, game, city, "shrine"));
     if has(game, religion, "feed_the_world") {
         y.food += (shrines + temples) * 300;
     }
     if has(game, religion, "choral_music") {
-        y.culture += shrines * 200 + temples * 400;
+        y.culture += building_faith(rules, game, city, "shrine")
+            + building_faith(rules, game, city, "temple");
     }
     if has(game, religion, "work_ethic") {
         for &id in &c.districts {
             if let Some(d) = game
                 .districts
                 .get(id)
-                .filter(|d| d.kind == "holy_site" && !d.pillaged)
+                .filter(|d| district_is(rules, &d.kind, "holy_site") && !d.pillaged)
             {
                 let normal = crate::query::district_adjacency(rules, game, d.plot, &d.kind).faith;
                 y.production += normal;
@@ -354,7 +355,7 @@ fn follower_yields(rules: &Ruleset, game: &Game, city: CityId, religion: Religio
             .districts
             .iter()
             .filter_map(|id| game.districts.get(*id))
-            .filter(|d| d.kind == "holy_site" && !d.pillaged)
+            .filter(|d| district_is(rules, &d.kind, "holy_site") && !d.pillaged)
             .collect();
         let per_route: i32 = holy
             .iter()
@@ -376,7 +377,7 @@ fn follower_yields(rules: &Ruleset, game: &Game, city: CityId, religion: Religio
     y
 }
 /// Auxiliary contextual effects used by the shared yield/economy layer.
-pub fn housing(game: &Game, city: CityId) -> i32 {
+pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
@@ -384,7 +385,7 @@ pub fn housing(game: &Game, city: CityId) -> i32 {
         && c.districts.iter().any(|id| {
             game.districts.get(*id).is_some_and(|d| {
                 !d.pillaged
-                    && d.kind == "holy_site"
+                    && district_is(rules, &d.kind, "holy_site")
                     && game.board.get(d.plot).is_some_and(|p| p.river)
             })
         });
@@ -393,24 +394,39 @@ pub fn housing(game: &Game, city: CityId) -> i32 {
             .iter()
             .any(|&r| has(game, r, "feed_the_world"))
         {
-            (i32::from(building(game, city, "shrine")) + i32::from(building(game, city, "temple")))
+            (i32::from(building(rules, game, city, "shrine"))
+                + i32::from(building(rules, game, city, "temple")))
                 * 2
         } else {
             0
         }
 }
-pub fn amenities(game: &Game, city: CityId) -> i32 {
+pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let river = pantheon(game, c.owner, "river_goddess") && housing(game, city) >= 2;
+    let river = pantheon(game, c.owner, "river_goddess")
+        && c.districts.iter().any(|id| {
+            game.districts.get(*id).is_some_and(|d| {
+                !d.pillaged
+                    && district_is(rules, &d.kind, "holy_site")
+                    && game.board.get(d.plot).is_some_and(|p| p.river)
+            })
+        });
     i32::from(river) * 2
         + if follower_religions(game, city)
             .iter()
             .any(|&r| has(game, r, "zen_meditation"))
             && c.districts
                 .iter()
-                .filter(|id| game.districts.get(**id).is_some_and(|d| !d.pillaged))
+                .filter(|id| {
+                    game.districts.get(**id).is_some_and(|d| {
+                        rules
+                            .districts
+                            .get(&d.kind)
+                            .is_some_and(|def| def.specialty)
+                    })
+                })
                 .count()
                 >= 2
         {
@@ -419,15 +435,15 @@ pub fn amenities(game: &Game, city: CityId) -> i32 {
             0
         }
 }
-pub fn great_person_bonus(game: &Game, city: CityId, class: &str) -> i32 {
+pub fn great_person_bonus(rules: &Ruleset, game: &Game, city: CityId, class: &str) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
     if pantheon(game, c.owner, "divine_spark")
         && match class {
-            "great_prophet" | "prophet" => holy_site(game, city),
-            "great_scientist" | "scientist" => building(game, city, "library"),
-            "great_writer" | "writer" => building(game, city, "amphitheater"),
+            "great_prophet" | "prophet" => holy_site(rules, game, city),
+            "great_scientist" | "scientist" => building(rules, game, city, "library"),
+            "great_writer" | "writer" => building(rules, game, city, "amphitheater"),
             _ => false,
         }
     {
@@ -454,36 +470,57 @@ pub fn population_growth_percent(game: &Game, city: CityId) -> i32 {
         0
     }
 }
-pub fn allows_building_faith_purchase(game: &Game, city: CityId, building_key: &str) -> bool {
+pub fn allows_building_faith_purchase(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    building_key: &str,
+) -> bool {
     if !game.cities.contains(city) {
         return false;
     }
-    if definition(building_key).is_some_and(|b| b.category == Category::Worship) {
-        return worship_building_allowed(game, city, building_key);
+    if worship_base(rules, building_key).is_some() {
+        return worship_building_allowed(rules, game, city, building_key);
     }
-
     follower_religions(game, city)
         .iter()
         .any(|&r| has(game, r, "jesuit_education"))
-        && matches!(
-            building_key,
-            "library"
-                | "university"
-                | "research_lab"
-                | "amphitheater"
-                | "art_museum"
-                | "archaeological_museum"
-                | "broadcast_center"
-        )
+        && [
+            "library",
+            "university",
+            "research_lab",
+            "amphitheater",
+            "art_museum",
+            "archaeological_museum",
+            "broadcast_center",
+        ]
+        .iter()
+        .any(|base| {
+            crate::civilization::is_kind(
+                rules,
+                crate::civilization::ContentKind::Building,
+                building_key,
+                base,
+            )
+        })
 }
-pub fn worship_building_allowed(game: &Game, city: CityId, key: &str) -> bool {
-    definition(key).is_none_or(|b| {
-        b.category != Category::Worship
-            || game
-                .cities
-                .get(city)
-                .and_then(majority)
-                .is_some_and(|r| has(game, r, key))
+fn worship_base(rules: &Ruleset, key: &str) -> Option<Belief> {
+    beliefs().into_iter().find(|b| {
+        b.category == Category::Worship
+            && crate::civilization::is_kind(
+                rules,
+                crate::civilization::ContentKind::Building,
+                key,
+                b.key,
+            )
+    })
+}
+pub fn worship_building_allowed(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
+    worship_base(rules, key).is_none_or(|belief| {
+        game.cities
+            .get(city)
+            .and_then(majority)
+            .is_some_and(|r| has(game, r, belief.key))
     })
 }
 

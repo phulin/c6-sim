@@ -138,7 +138,7 @@ fn full_gathering_storm_catalog_and_remaining_belief_consumers() {
     );
     g.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("god_of_healing".into());
     let u = add_unit(&mut g, PlayerId(0), PlotId(10), "warrior", None, 0);
-    assert_eq!(religion::healing_bonus(&g, g.units.get(u).unwrap()), 30);
+    assert_eq!(religion::healing_bonus(&r, &g, g.units.get(u).unwrap()), 30);
     g.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("initiation_rites".into());
     g.units.get_mut(u).unwrap().hp = 1;
     let faith = g.players.get(PlayerId(0)).unwrap().faith;
@@ -186,7 +186,7 @@ fn apostle_promotion_offer_is_persistent_external_and_serialized() {
     assert!(loaded.units.get(id).unwrap().promotions.contains(&chosen));
     assert_eq!(loaded.units.get(id).unwrap().religion, Some(faith));
     assert!(religion::promotion_choices(&loaded, id).is_empty());
-    assert!(religion::purchase_cost(&loaded, a, "apostle").unwrap() > 40000);
+    assert!(religion::purchase_cost(&r, &loaded, a, "apostle").unwrap() > 40000);
 }
 #[test]
 fn translators_proselytizers_and_indulgence_rewards_are_atomic() {
@@ -281,7 +281,10 @@ fn remaining_enhancer_follower_and_founder_beliefs_have_effects() {
         &g,
         g.units.get(id).unwrap()
     ));
-    assert_eq!(religion::healing_bonus(&g, g.units.get(id).unwrap()), 10);
+    assert_eq!(
+        religion::healing_bonus(&r, &g, g.units.get(id).unwrap()),
+        10
+    );
     assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "warrior_monk").is_ok());
     religion::apply(
         &r,
@@ -459,11 +462,11 @@ fn pilgrim_chaplain_and_heathen_conversion_have_live_effects() {
     assert_eq!(g.units.get(apostle).unwrap().charges, 6);
     let warrior = add_unit(&mut g, PlayerId(0), PlotId(11), "warrior", None, 0);
     assert_eq!(
-        religion::healing_bonus(&g, g.units.get(warrior).unwrap()),
+        religion::healing_bonus(&r, &g, g.units.get(warrior).unwrap()),
         20
     );
     assert_eq!(
-        religion::healing_bonus(&g, g.units.get(apostle).unwrap()),
+        religion::healing_bonus(&r, &g, g.units.get(apostle).unwrap()),
         0
     );
     let barb = g.players.insert(Player {
@@ -504,7 +507,7 @@ fn papal_primacy_and_dharma_consume_real_pressure_and_minority_beliefs() {
         .religion_followers
         .insert(minority, 1);
     g.players.get_mut(PlayerId(0)).unwrap().civilization = "india".into();
-    assert_eq!(religion::housing(&g, a), 4);
+    assert_eq!(religion::housing(&r, &g, a), 4);
     assert_eq!(religion::city_yields(&r, &g, a).food, 600);
 }
 #[test]
@@ -528,7 +531,7 @@ fn warrior_monk_holy_sites_claim_eligible_natural_wonders_and_preserve_world_won
         g.cities.get_mut(b).unwrap().territory.insert(plot);
     }
     g.world.wonders.insert("pyramids".into(), b);
-    religion::district_completed(&mut g, a, site);
+    religion::district_completed(&r, &mut g, a, site);
     assert_eq!(g.board.get(natural).unwrap().owner, Some(PlayerId(0)));
     assert!(!g.cities.get(b).unwrap().territory.contains(&natural));
     assert_eq!(g.board.get(world).unwrap().owner, Some(PlayerId(1)));
@@ -588,7 +591,7 @@ fn religious_wonders_grant_units_charges_promotions_and_guru_auras_once() {
             .count(),
         2
     );
-    assert_eq!(religion::purchase_cost(&g, a, "guru"), Some(7000));
+    assert_eq!(religion::purchase_cost(&r, &g, a, "guru"), Some(7000));
     assert_eq!(
         religion::movement_bonus(&g, g.units.get(apostle).unwrap()),
         1
@@ -744,4 +747,191 @@ fn monastery_healing_checks_friendly_tile_and_prior_attack_before_turn_refresh()
     religion::on_unit_turn(&r, &mut g, id);
     assert_eq!(g.units.get(id).unwrap().hp, 65);
     assert_eq!(rng, g.rng);
+}
+#[test]
+fn unique_and_custom_holy_site_metadata_support_founding_and_religious_purchases() {
+    use c6_sim::civilization::{ContentKind, UniqueContent};
+    for kind in ["lavra", "future_holy_site"] {
+        let (mut r, mut g, a, _) = fixture();
+        if kind == "future_holy_site" {
+            r.districts
+                .insert(kind.into(), r.districts["holy_site"].clone());
+            r.unique_content.insert(
+                kind.into(),
+                UniqueContent {
+                    constructible: true,
+                    kind: ContentKind::District,
+                    civilization: None,
+                    leader: None,
+                    replaces: Some("holy_site".into()),
+                },
+            );
+        }
+        let site = g.cities.get(a).unwrap().districts[0];
+        g.districts.get_mut(site).unwrap().kind = kind.into();
+        let faith = found(&r, &mut g, a);
+        assert_eq!(religion::majority(g.cities.get(a).unwrap()), Some(faith));
+        assert!(
+            religion::purchase_allowed(&r, &g, PlayerId(0), a, "apostle").is_ok(),
+            "{kind}"
+        );
+        religion::apply(
+            &r,
+            &mut g,
+            PlayerId(0),
+            Command::Purchase {
+                city: a,
+                kind: "apostle".into(),
+            },
+        );
+        assert!(
+            g.units
+                .iter()
+                .any(|(_, u)| u.kind == "apostle" && u.religion == Some(faith))
+        );
+    }
+}
+#[test]
+fn unique_temple_families_preserve_prerequisites_intrinsic_choir_and_feed_the_world() {
+    for kind in ["prasat", "stave_church"] {
+        let (r, mut g, a, _) = fixture();
+        let faith = found(&r, &mut g, a);
+        let site = g.cities.get(a).unwrap().districts[0];
+        let d = g.districts.get_mut(site).unwrap();
+        d.buildings.remove("temple");
+        d.buildings.insert(kind.into());
+        assert!(
+            religion::purchase_allowed(&r, &g, PlayerId(0), a, "apostle").is_ok(),
+            "{kind}"
+        );
+        assert_eq!(
+            religion::city_yields(&r, &g, a).culture,
+            r.buildings["shrine"].yields.faith + r.buildings[kind].yields.faith
+        );
+        let beliefs = &mut g.world.religions.get_mut(faith).unwrap().beliefs;
+        beliefs.remove("choral_music");
+        beliefs.insert("feed_the_world".into());
+        assert_eq!(religion::city_yields(&r, &g, a).food, 600);
+        assert_eq!(religion::housing(&r, &g, a), 4);
+    }
+}
+#[test]
+fn unique_founder_districts_use_their_registered_base_families() {
+    let (r, mut g, a, _) = fixture();
+    let faith = found(&r, &mut g, a);
+    let site = g.cities.get(a).unwrap().districts[0];
+    g.districts.get_mut(site).unwrap().kind = "lavra".into();
+    for (kind, plot) in [("seowon", 12), ("suguba", 13), ("acropolis", 14)] {
+        let id = g.districts.insert(District {
+            city: a,
+            kind: kind.into(),
+            plot: PlotId(plot),
+            ..Default::default()
+        });
+        g.cities.get_mut(a).unwrap().districts.push(id);
+    }
+    let beliefs = &mut g.world.religions.get_mut(faith).unwrap().beliefs;
+    beliefs.remove("tithe");
+    beliefs.insert("stewardship".into());
+    let before = g.players.get(PlayerId(0)).unwrap().clone();
+    religion::on_player_turn(&r, &mut g, PlayerId(0));
+    let p = g.players.get(PlayerId(0)).unwrap();
+    assert_eq!(p.gold - before.gold, 100);
+    assert_eq!(p.science_progress - before.science_progress, 100);
+    let beliefs = &mut g.world.religions.get_mut(faith).unwrap().beliefs;
+    beliefs.remove("stewardship");
+    beliefs.insert("lay_ministry".into());
+    let before = g.players.get(PlayerId(0)).unwrap().clone();
+    religion::on_player_turn(&r, &mut g, PlayerId(0));
+    let p = g.players.get(PlayerId(0)).unwrap();
+    assert_eq!(p.faith - before.faith, 100);
+    assert_eq!(p.culture_progress - before.culture_progress, 100);
+}
+
+#[test]
+fn observed_religion_choices_do_not_read_foreign_unit_faith_or_rng() {
+    use c6_sim::action_space::{ActionFamily, Availability};
+    let (r, mut g, a, _) = fixture();
+    let faith = found(&r, &mut g, a);
+    let own = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    let enemy = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(faith), 3);
+    let state = serde_json::to_value(&g).unwrap();
+    let first = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
+    let choices = religion::action_options(&r, &first);
+    assert!(choices.iter().any(|f|matches!(f.availability,Availability::Conditional{..})&&matches!(&f.choices,ActionFamily::Religion(commands) if commands.contains(&Command::TheologicalCombat{attacker:own,defender:enemy}))));
+    assert_eq!(state, serde_json::to_value(&g).unwrap());
+    let u = g.units.get_mut(enemy).unwrap();
+    u.religion = None;
+    u.charges = 0;
+    u.promotions.insert("debater".into());
+    let second = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
+    assert_eq!(
+        serde_json::to_value(&first.domains.religion).unwrap(),
+        serde_json::to_value(&second.domains.religion).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(choices).unwrap(),
+        serde_json::to_value(religion::action_options(&r, &second)).unwrap()
+    );
+}
+
+#[test]
+fn observed_founding_exposes_full_additional_categories_and_name_constraints() {
+    use c6_sim::action_space::ActionFamily;
+    let (r, mut g, a, _) = fixture();
+    religion::apply(
+        &r,
+        &mut g,
+        PlayerId(0),
+        Command::SelectPantheon {
+            belief: "god_of_the_sea".into(),
+        },
+    );
+    let prophet = add_unit(&mut g, PlayerId(0), PlotId(10), "great_prophet", None, 0);
+    let o = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
+    let families = religion::action_options(&r, &o);
+    let options = families
+        .iter()
+        .find_map(|f| match &f.choices {
+            ActionFamily::FoundReligion(x) if x.prophet == prophet => Some(x),
+            _ => None,
+        })
+        .unwrap();
+    for additional in ["tithe", "mosque", "holy_order"] {
+        let cmd = Command::Found {
+            prophet,
+            city: a,
+            name: "Policy chooses this name".into(),
+            additional_belief: additional.into(),
+            follower: "choral_music".into(),
+        };
+        assert!(options.contains(&cmd));
+        assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
+    }
+    assert!(!options.name.contains(" "));
+}
+
+#[test]
+fn unseen_remembered_deployment_owner_is_conditional() {
+    use c6_sim::action_space::{ActionFamily, Availability};
+    let (r, mut g, a, _) = fixture();
+    g.players.get_mut(PlayerId(0)).unwrap().capital = Some(a);
+    let mut o = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
+    let center = g.cities.get(a).unwrap().plot;
+    let candidates = g.board.neighbors(center);
+    for plot in std::iter::once(center).chain(candidates.iter().copied()) {
+        o.known_tiles.insert(
+            plot,
+            Plot {
+                terrain: Terrain::Mountain,
+                ..Default::default()
+            },
+        );
+        o.visible.insert(plot);
+    }
+    let hidden = candidates[0];
+    o.known_tiles.get_mut(&hidden).unwrap().terrain = Terrain::Grassland;
+    o.known_tiles.get_mut(&hidden).unwrap().owner = Some(PlayerId(1));
+    o.visible.remove(&hidden);
+    assert!(religion::action_options(&r,&o).iter().any(|f|matches!(f.availability,Availability::Conditional{..})&&matches!(&f.choices,ActionFamily::Religion(commands)if commands.contains(&Command::SelectPantheon{belief:"fertility_rites".into()}))));
 }
