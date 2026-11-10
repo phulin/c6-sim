@@ -1,0 +1,739 @@
+//! Approximate, deterministic diplomatic rules. Decisions are external commands.
+mod governors;
+mod loyalty;
+mod treaties;
+use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
+pub use governors::*;
+pub use loyalty::*;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+pub use treaties::*;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {
+    pub offers: Vec<Offer>,
+    pub defections: BTreeMap<CityId, PlayerId>,
+    pub treaties: Vec<Treaty>,
+    pub denouncements: BTreeMap<u64, Denouncement>,
+    pub wars: BTreeMap<u64, War>,
+    pub aligned_wars: BTreeMap<u64, PlayerId>,
+    pub city_states: BTreeMap<PlayerId, CityState>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Command {
+    Propose {
+        target: PlayerId,
+        give: Terms,
+        receive: Terms,
+        duration: u32,
+    },
+    Respond {
+        offer: u32,
+        accept: bool,
+    },
+    Denounce {
+        target: PlayerId,
+    },
+    DeclareWar {
+        target: PlayerId,
+        casus_belli: CasusBelli,
+    },
+    AppointGovernor {
+        kind: GovernorKind,
+        city: CityId,
+    },
+    AssignGovernor {
+        kind: GovernorKind,
+        city: Option<CityId>,
+    },
+    PromoteGovernor {
+        kind: GovernorKind,
+        promotion: Promotion,
+    },
+    SendEnvoy {
+        city_state: PlayerId,
+    },
+    IssueQuest {
+        target: PlayerId,
+        quest: Quest,
+    },
+    RespondDefection {
+        city: CityId,
+        accept: bool,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CityStateCategory {
+    Scientific,
+    Cultural,
+    Religious,
+    Militaristic,
+    Industrial,
+    Trade,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CityStateIdentity {
+    Geneva,
+    Kumasi,
+    Jerusalem,
+    Kabul,
+    Brussels,
+    Zanzibar,
+    Antananarivo,
+    Other(String),
+}
+impl CityStateIdentity {
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Geneva => "geneva",
+            Self::Kumasi => "kumasi",
+            Self::Jerusalem => "jerusalem",
+            Self::Kabul => "kabul",
+            Self::Brussels => "brussels",
+            Self::Zanzibar => "zanzibar",
+            Self::Antananarivo => "antananarivo",
+            Self::Other(key) => key,
+        }
+    }
+    fn from_key(key: String) -> Self {
+        match key.as_str() {
+            "geneva" => Self::Geneva,
+            "kumasi" => Self::Kumasi,
+            "jerusalem" => Self::Jerusalem,
+            "kabul" => Self::Kabul,
+            "brussels" => Self::Brussels,
+            "zanzibar" => Self::Zanzibar,
+            "antananarivo" => Self::Antananarivo,
+            _ => Self::Other(key),
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CityState {
+    pub identity: CityStateIdentity,
+    pub category: CityStateCategory,
+    pub quests: BTreeMap<PlayerId, Quest>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Quest {
+    Research(String),
+    ConstructDistrict(String),
+    TradeRoute,
+}
+
+pub fn install_rules(_rules: &mut Ruleset) {}
+fn contact(game: &Game, actor: PlayerId, target: PlayerId) -> bool {
+    target != actor
+        && game
+            .players
+            .get(actor)
+            .is_some_and(|p| p.met.contains(&target))
+        && game
+            .players
+            .get(target)
+            .is_some_and(|p| p.alive && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
+}
+pub fn validate(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<(), String> {
+    let p = game.players.get(actor).ok_or("unknown diplomatic actor")?;
+    if !p.alive {
+        return Err("eliminated diplomatic actor".into());
+    }
+    if let Command::IssueQuest { target, quest } = cmd {
+        if p.kind != PlayerKind::CityState
+            || !contact(game, actor, *target)
+            || game
+                .players
+                .get(*target)
+                .is_none_or(|q| q.kind != PlayerKind::Major)
+            || crate::systems::is_at_war(game, actor, *target)
+            || game
+                .systems
+                .diplomacy
+                .city_states
+                .get(&actor)
+                .is_some_and(|s| s.quests.contains_key(target))
+        {
+            return Err("city-state quest prerequisites unmet".into());
+        }
+        let valid = match quest {
+            Quest::Research(k) => {
+                rules.technologies.contains_key(k)
+                    && !game.players.get(*target).unwrap().technologies.contains(k)
+            }
+            Quest::ConstructDistrict(k) => {
+                rules.districts.contains_key(k) && !has_district(game, *target, k)
+            }
+            Quest::TradeRoute => !has_route(game, *target, actor),
+        };
+        return if valid {
+            Ok(())
+        } else {
+            Err("quest is unknown or already completed".into())
+        };
+    }
+    if p.kind != PlayerKind::Major
+        && !(p.kind == PlayerKind::CityState && matches!(cmd, Command::Respond { .. }))
+    {
+        return Err("major civilization required, except city-state treaty responses".into());
+    }
+    match cmd {
+        Command::RespondDefection { city, .. } => {
+            if game.systems.diplomacy.defections.get(city) != Some(&actor)
+                || game.cities.get(*city).is_none_or(|c| {
+                    game.players
+                        .get(c.owner)
+                        .is_none_or(|p| p.kind != PlayerKind::FreeCities)
+                })
+            {
+                Err("no pending city defection".into())
+            } else {
+                Ok(())
+            }
+        }
+        Command::Propose {
+            target,
+            give,
+            receive,
+            duration,
+        } => {
+            if game.systems.diplomacy.offers.iter().any(|d| {
+                !d.resolved && d.expires > game.turn && d.proposer == actor && d.target == *target
+            }) {
+                return Err("an offer is already pending for this pair".into());
+            }
+            validate_offer(rules, game, actor, *target, give, receive, *duration)
+        }
+        Command::Respond { offer, accept } => {
+            let d = game
+                .systems
+                .diplomacy
+                .offers
+                .get(*offer as usize)
+                .ok_or("unknown offer")?;
+            if d.target != actor
+                || d.resolved
+                || d.expires <= game.turn
+                || !contact(game, actor, d.proposer)
+            {
+                return Err("offer is not pending for this player".into());
+            }
+            if *accept {
+                validate_offer(
+                    rules, game, d.proposer, actor, &d.give, &d.receive, d.duration,
+                )?;
+            }
+            Ok(())
+        }
+        Command::Denounce { target } => {
+            if !contact(game, actor, *target)
+                || crate::systems::is_at_war(game, actor, *target)
+                || game.players.get(*target).unwrap().kind != PlayerKind::Major
+                || game
+                    .diplomacy
+                    .relation(actor, *target)
+                    .is_some_and(|r| r.friendship || r.alliance)
+                || game
+                    .systems
+                    .diplomacy
+                    .denouncements
+                    .get(&Diplomacy::key(actor, *target))
+                    .is_some_and(|d| d.until > game.turn)
+            {
+                Err("cannot denounce this player".into())
+            } else {
+                Ok(())
+            }
+        }
+        Command::DeclareWar {
+            target,
+            casus_belli,
+        } => validate_war(game, actor, *target, *casus_belli),
+        Command::AppointGovernor { kind, city } => validate_appointment(game, actor, *kind, *city),
+        Command::AssignGovernor { kind, city } => validate_assignment(game, actor, *kind, *city),
+        Command::PromoteGovernor { kind, promotion } => {
+            validate_promotion(game, actor, *kind, *promotion)
+        }
+        Command::SendEnvoy { city_state } => {
+            if p.unassigned_envoys == 0
+                || !contact(game, actor, *city_state)
+                || game.players.get(*city_state).unwrap().kind != PlayerKind::CityState
+                || crate::systems::is_at_war(game, actor, *city_state)
+            {
+                Err("cannot send envoy".into())
+            } else {
+                Ok(())
+            }
+        }
+        Command::IssueQuest { .. } => unreachable!(),
+    }
+}
+pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+    match cmd {
+        Command::RespondDefection { city, accept } => {
+            game.systems.diplomacy.defections.remove(&city);
+            if accept {
+                crate::engine::transfer_city(game, city, actor).expect("validated city defection");
+            }
+            if let Some(c) = game.cities.get_mut(city) {
+                c.loyalty = 100;
+                c.occupied = false;
+            }
+        }
+        Command::Propose {
+            target,
+            give,
+            receive,
+            duration,
+        } => {
+            game.systems.diplomacy.offers.push(Offer {
+                proposer: actor,
+                target,
+                give,
+                receive,
+                duration,
+                expires: game.turn.saturating_add(10),
+                resolved: false,
+            });
+        }
+        Command::Respond { offer, accept } => {
+            let index = offer as usize;
+            let offer = game.systems.diplomacy.offers[index].clone();
+            game.systems.diplomacy.offers[index].resolved = true;
+            if accept {
+                accept_offer(game, offer);
+            }
+        }
+        Command::Denounce { target } => {
+            game.systems.diplomacy.denouncements.insert(
+                Diplomacy::key(actor, target),
+                Denouncement {
+                    by: actor,
+                    since: game.turn,
+                    until: game.turn.saturating_add(30),
+                },
+            );
+        }
+        Command::DeclareWar {
+            target,
+            casus_belli,
+        } => declare_war(game, actor, target, casus_belli),
+        Command::AppointGovernor { kind, city } => {
+            let turn = game.turn;
+            let p = game.players.get_mut(actor).unwrap();
+            p.governor_titles -= 1;
+            p.governors.push(Governor {
+                kind: kind.key().into(),
+                city: Some(city),
+                established_turn: turn.saturating_add(kind.establishment()),
+                ..Governor::default()
+            });
+            if game.cities.get(city).unwrap().owner == actor {
+                game.cities.get_mut(city).unwrap().governor = Some(kind.key().into());
+            }
+        }
+        Command::AssignGovernor { kind, city } => assign_governor(game, actor, kind, city),
+        Command::PromoteGovernor { kind, promotion } => {
+            let p = game.players.get_mut(actor).unwrap();
+            p.governor_titles -= 1;
+            p.governors
+                .iter_mut()
+                .find(|g| g.kind == kind.key())
+                .unwrap()
+                .promotions
+                .insert(promotion.key().into());
+        }
+        Command::SendEnvoy { city_state } => {
+            let p = game.players.get_mut(actor).unwrap();
+            p.unassigned_envoys -= 1;
+            *p.envoys.entry(city_state).or_default() += 1;
+        }
+        Command::IssueQuest { target, quest } => {
+            ensure_city_states(game);
+            game.systems
+                .diplomacy
+                .city_states
+                .get_mut(&actor)
+                .unwrap()
+                .quests
+                .insert(target, quest);
+        }
+    }
+    align_city_state_wars(game);
+    vec!["Diplomatic action completed".into()]
+}
+fn has_district(game: &Game, actor: PlayerId, kind: &str) -> bool {
+    game.districts
+        .iter()
+        .any(|(_, d)| d.kind == kind && game.cities.get(d.city).is_some_and(|c| c.owner == actor))
+}
+fn has_route(game: &Game, actor: PlayerId, target: PlayerId) -> bool {
+    game.trade_routes.iter().any(|(_, r)| {
+        r.owner == actor
+            && game
+                .cities
+                .get(r.destination)
+                .is_some_and(|c| c.owner == target)
+    })
+}
+pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
+    let Some(p) = game.players.get(actor) else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    if p.kind == PlayerKind::CityState {
+        for (index, offer) in game.systems.diplomacy.offers.iter().enumerate() {
+            if offer.target == actor && !offer.resolved {
+                for accept in [false, true] {
+                    out.push(Command::Respond {
+                        offer: index as u32,
+                        accept,
+                    });
+                }
+            }
+        }
+        for &target in &p.met {
+            out.push(Command::IssueQuest {
+                target,
+                quest: Quest::TradeRoute,
+            });
+            for key in rules.technologies.keys() {
+                out.push(Command::IssueQuest {
+                    target,
+                    quest: Quest::Research(key.clone()),
+                });
+            }
+            for key in rules.districts.keys() {
+                out.push(Command::IssueQuest {
+                    target,
+                    quest: Quest::ConstructDistrict(key.clone()),
+                });
+            }
+        }
+        out.retain(|cmd| validate(rules, game, actor, cmd).is_ok());
+        return out;
+    }
+    for target in p.met.iter().copied() {
+        out.push(Command::SendEnvoy { city_state: target });
+        out.push(Command::Denounce { target });
+        for casus_belli in [CasusBelli::Surprise, CasusBelli::Formal] {
+            out.push(Command::DeclareWar {
+                target,
+                casus_belli,
+            });
+        }
+        for terms in [
+            Terms {
+                friendship: true,
+                ..Terms::default()
+            },
+            Terms {
+                alliance: Some(AllianceKind::Research),
+                ..Terms::default()
+            },
+            Terms {
+                open_borders: true,
+                ..Terms::default()
+            },
+            Terms {
+                peace: true,
+                ..Terms::default()
+            },
+        ] {
+            out.push(Command::Propose {
+                target,
+                give: terms.clone(),
+                receive: terms,
+                duration: 30,
+            });
+        }
+    }
+    for (i, d) in game.systems.diplomacy.offers.iter().enumerate() {
+        if d.target == actor && !d.resolved {
+            for accept in [false, true] {
+                out.push(Command::Respond {
+                    offer: i as u32,
+                    accept,
+                });
+            }
+        }
+    }
+    for (&city, &target) in &game.systems.diplomacy.defections {
+        if target == actor {
+            for accept in [false, true] {
+                out.push(Command::RespondDefection { city, accept });
+            }
+        }
+    }
+    for kind in GovernorKind::ALL {
+        for &city in &p.cities {
+            out.push(Command::AppointGovernor { kind, city });
+            out.push(Command::AssignGovernor {
+                kind,
+                city: Some(city),
+            });
+        }
+        if kind == GovernorKind::Amani {
+            for target in &p.met {
+                if let Some(q) = game.players.get(*target) {
+                    for &city in &q.cities {
+                        out.push(Command::AppointGovernor { kind, city });
+                        out.push(Command::AssignGovernor {
+                            kind,
+                            city: Some(city),
+                        });
+                    }
+                }
+            }
+        }
+        out.push(Command::AssignGovernor { kind, city: None });
+        for promotion in Promotion::ALL {
+            out.push(Command::PromoteGovernor { kind, promotion });
+        }
+    }
+    out.retain(|cmd| validate(rules, game, actor, cmd).is_ok());
+    out
+}
+pub fn on_player_turn(_rules: &Ruleset, _game: &mut Game, _actor: PlayerId) -> Vec<String> {
+    vec![]
+}
+pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    ensure_city_states(game);
+    let valid_defections: Vec<_> = game
+        .systems
+        .diplomacy
+        .defections
+        .iter()
+        .filter(|(city, player)| {
+            game.cities.get(**city).is_some_and(|c| {
+                game.players
+                    .get(c.owner)
+                    .is_some_and(|p| p.kind == PlayerKind::FreeCities)
+            }) && game.players.get(**player).is_some_and(|p| p.alive)
+        })
+        .map(|(&city, &player)| (city, player))
+        .collect();
+    game.systems.diplomacy.defections = valid_defections.into_iter().collect();
+    let mut events = expire_and_pay(game);
+    let quests: Vec<_> = game
+        .systems
+        .diplomacy
+        .city_states
+        .iter()
+        .flat_map(|(&cs, s)| s.quests.iter().map(move |(&p, q)| (cs, p, q.clone())))
+        .collect();
+    for (cs, p, q) in quests {
+        if crate::systems::is_at_war(game, p, cs) {
+            continue;
+        }
+        let done = match q {
+            Quest::Research(k) => game
+                .players
+                .get(p)
+                .is_some_and(|p| p.technologies.contains(&k)),
+            Quest::ConstructDistrict(k) => has_district(game, p, &k),
+            Quest::TradeRoute => has_route(game, p, cs),
+        };
+        if done {
+            game.systems
+                .diplomacy
+                .city_states
+                .get_mut(&cs)
+                .unwrap()
+                .quests
+                .remove(&p);
+            if let Some(player) = game.players.get_mut(p) {
+                *player.envoys.entry(cs).or_default() += 1;
+            }
+            events.push(format!("Quest completed for city-state {}", cs.0));
+        }
+    }
+    align_city_state_wars(game);
+    events.extend(advance_loyalty(rules, game));
+    events
+}
+pub fn ensure_city_states(game: &mut Game) {
+    let states: Vec<_> = game
+        .players
+        .iter()
+        .filter(|(_, p)| p.kind == PlayerKind::CityState)
+        .map(|(id, p)| (id, p.civilization.clone(), p.name.clone()))
+        .collect();
+    for (index, (id, civ, name)) in states.into_iter().enumerate() {
+        let generic = civ == "city_state";
+        let key = if generic {
+            [
+                "geneva",
+                "kumasi",
+                "jerusalem",
+                "kabul",
+                "brussels",
+                "zanzibar",
+            ][index % 6]
+                .to_string()
+        } else if civ.is_empty() {
+            name.to_lowercase().replace(' ', "_")
+        } else {
+            civ
+        };
+        let category = match key.as_str() {
+            "geneva" | "bologna" | "hattusa" | "seoul" | "stockholm" => {
+                CityStateCategory::Scientific
+            }
+            "kumasi" | "nan_madol" | "antananarivo" | "vilnius" => CityStateCategory::Cultural,
+            "jerusalem" | "yerevan" | "kandy" | "la_venta" => CityStateCategory::Religious,
+            "kabul" | "valletta" | "preslav" | "granada" => CityStateCategory::Militaristic,
+            "brussels" | "hong_kong" | "auckland" | "mexico_city" => CityStateCategory::Industrial,
+            _ => CityStateCategory::Trade,
+        };
+        if generic && !game.systems.diplomacy.city_states.contains_key(&id) {
+            let p = game.players.get_mut(id).unwrap();
+            p.civilization = key.clone();
+            p.name = match key.as_str() {
+                "geneva" => "Geneva",
+                "kumasi" => "Kumasi",
+                "jerusalem" => "Jerusalem",
+                "kabul" => "Kabul",
+                "brussels" => "Brussels",
+                _ => "Zanzibar",
+            }
+            .into();
+        }
+        game.systems
+            .diplomacy
+            .city_states
+            .entry(id)
+            .or_insert(CityState {
+                identity: CityStateIdentity::from_key(key),
+                category,
+                quests: BTreeMap::new(),
+            });
+    }
+}
+/// Counts real envoys plus an established Amani; no policy is selected.
+pub fn effective_envoys(game: &Game, actor: PlayerId, city_state: PlayerId) -> u32 {
+    let Some(p) = game.players.get(actor) else {
+        return 0;
+    };
+    let bonus = p.governors.iter().any(|g| {
+        g.kind == "amani"
+            && g.established_turn <= game.turn
+            && g.city
+                .and_then(|id| game.cities.get(id))
+                .is_some_and(|c| c.owner == city_state)
+    }) as u32
+        * 2;
+    p.envoys
+        .get(&city_state)
+        .copied()
+        .unwrap_or(0)
+        .saturating_add(bonus)
+}
+pub fn suzerain(game: &Game, city_state: PlayerId) -> Option<PlayerId> {
+    let mut ranks: Vec<_> = game
+        .players
+        .iter()
+        .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
+        .map(|(id, _)| (effective_envoys(game, id, city_state), id))
+        .collect();
+    ranks.sort_by(|a, b| b.cmp(a));
+    let &(n, id) = ranks.first()?;
+    (n >= 3 && ranks.get(1).is_none_or(|x| x.0 < n)).then_some(id)
+}
+pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
+    for (actor, p) in game.players.iter() {
+        let mut assigned = std::collections::BTreeSet::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for g in &p.governors {
+            let kind = GovernorKind::ALL
+                .into_iter()
+                .find(|k| k.key() == g.kind)
+                .ok_or("unknown governor kind")?;
+            if !seen.insert(kind) {
+                return Err("duplicate governor".into());
+            }
+            if let Some(city) = g.city {
+                valid_governor_city(game, actor, kind, city)?;
+                if !assigned.insert(city) {
+                    return Err("two governors assigned to one city".into());
+                }
+                if game.cities.get(city).unwrap().owner == actor
+                    && game.cities.get(city).unwrap().governor.as_deref() != Some(kind.key())
+                {
+                    return Err("city governor marker disagrees with assignment".into());
+                }
+            }
+            for promotion in &g.promotions {
+                if !Promotion::ALL
+                    .iter()
+                    .any(|q| q.key() == promotion && q.kind() == kind)
+                {
+                    return Err("invalid governor promotion".into());
+                }
+            }
+        }
+    }
+    for d in &game.systems.diplomacy.offers {
+        if d.proposer == d.target
+            || game.players.get(d.proposer).is_none()
+            || game.players.get(d.target).is_none()
+            || !(10..=30).contains(&d.duration)
+        {
+            return Err("invalid persisted diplomatic offer".into());
+        }
+        for terms in [&d.give, &d.receive] {
+            validate_persisted_terms(_rules, terms)?;
+        }
+    }
+    for t in &game.systems.diplomacy.treaties {
+        if t.from == t.to || game.players.get(t.from).is_none() || game.players.get(t.to).is_none()
+        {
+            return Err("treaty references invalid player".into());
+        }
+        validate_persisted_terms(_rules, &t.terms)?;
+    }
+    for (&key, w) in &game.systems.diplomacy.wars {
+        let a = PlayerId((key >> 32) as u32);
+        let b = PlayerId(key as u32);
+        if a == b
+            || game.players.get(a).is_none()
+            || game.players.get(b).is_none()
+            || w.aggressor != a && w.aggressor != b
+        {
+            return Err("invalid war record".into());
+        }
+    }
+    for (&city, &player) in &game.systems.diplomacy.defections {
+        if game.cities.get(city).is_none()
+            || game
+                .players
+                .get(player)
+                .is_none_or(|p| p.kind != PlayerKind::Major)
+        {
+            return Err("invalid city defection invitation".into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_persisted_terms(rules: &Ruleset, terms: &Terms) -> Result<(), String> {
+    if terms.gold < 0
+        || terms.gold_per_turn < 0
+        || terms.resources.iter().any(|(key, &n)| {
+            n <= 0
+                || rules
+                    .resources
+                    .get(key)
+                    .is_none_or(|r| r.class != crate::rules::ResourceClass::Strategic)
+        })
+    {
+        Err("invalid persisted diplomatic terms".into())
+    } else {
+        Ok(())
+    }
+}

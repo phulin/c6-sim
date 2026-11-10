@@ -1,0 +1,561 @@
+use c6_sim::{
+    content::stock_ruleset,
+    diplomacy::{self as d, CasusBelli, Command, GovernorKind, Promotion, Terms},
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    yields::Yields,
+};
+fn fixture() -> (Ruleset, Game) {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 1,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    game.turn = 0;
+    for a in [PlayerId(0), PlayerId(1), PlayerId(2)] {
+        for b in [PlayerId(0), PlayerId(1), PlayerId(2)] {
+            if a != b {
+                game.players.get_mut(a).unwrap().met.insert(b);
+            }
+        }
+    }
+    game.players.get_mut(PlayerId(0)).unwrap().gold = 10000;
+    game.players.get_mut(PlayerId(1)).unwrap().gold = 10000;
+    (rules, game)
+}
+fn act(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) {
+    d::validate(rules, game, actor, &cmd).unwrap();
+    d::apply(rules, game, actor, cmd);
+}
+fn city(game: &mut Game, owner: PlayerId, plot: PlotId, population: u32) -> CityId {
+    let id = game.cities.insert(City {
+        owner,
+        founder: owner,
+        plot,
+        population,
+        loyalty: 100,
+        territory: [plot].into(),
+        ..City::default()
+    });
+    game.players.get_mut(owner).unwrap().cities.push(id);
+    let p = game.board.get_mut(plot).unwrap();
+    p.owner = Some(owner);
+    p.city = Some(id);
+    id
+}
+#[test]
+fn offers_require_acceptance_have_directional_access_and_ten_installments() {
+    let (rules, mut game) = fixture();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::Propose {
+            target: b,
+            give: Terms {
+                gold: 1000,
+                gold_per_turn: 100,
+                open_borders: true,
+                ..Terms::default()
+            },
+            receive: Terms::default(),
+            duration: 10,
+        },
+    );
+    assert_eq!(game.players.get(a).unwrap().gold, 10000);
+    assert!(!d::has_open_borders(&game, a, b));
+    act(
+        &rules,
+        &mut game,
+        b,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    assert_eq!(game.players.get(a).unwrap().gold, 9000);
+    assert!(d::has_open_borders(&game, a, b));
+    assert!(!d::has_open_borders(&game, b, a));
+    for turn in 1..=10 {
+        game.turn = turn;
+        d::on_round(&rules, &mut game);
+    }
+    assert_eq!(game.players.get(a).unwrap().gold, 8000);
+    assert_eq!(game.players.get(b).unwrap().gold, 12000);
+    assert!(!d::has_open_borders(&game, a, b));
+    game.turn = 11;
+    d::on_round(&rules, &mut game);
+    assert_eq!(game.players.get(a).unwrap().gold, 8000);
+}
+#[test]
+fn acceptance_rechecks_resource_and_cash_affordability() {
+    let (rules, mut game) = fixture();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .resources
+        .insert("iron".into(), 10);
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::Propose {
+            target: b,
+            give: Terms {
+                gold: 9000,
+                resources: [("iron".into(), 10)].into(),
+                ..Terms::default()
+            },
+            receive: Terms::default(),
+            duration: 30,
+        },
+    );
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .resources
+        .insert("iron".into(), 0);
+    assert!(
+        d::validate(
+            &rules,
+            &game,
+            b,
+            &Command::Respond {
+                offer: 0,
+                accept: true
+            }
+        )
+        .is_err()
+    );
+    act(
+        &rules,
+        &mut game,
+        b,
+        Command::Respond {
+            offer: 0,
+            accept: false,
+        },
+    );
+    assert_eq!(game.players.get(a).unwrap().gold, 10000);
+}
+#[test]
+fn governors_establish_promote_and_lose_effects_when_reassigned() {
+    let (rules, mut game) = fixture();
+    let a = PlayerId(0);
+    let first = city(&mut game, a, PlotId(1), 3);
+    let second = city(&mut game, a, PlotId(2), 2);
+    game.players.get_mut(a).unwrap().governor_titles = 4;
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::AppointGovernor {
+            kind: GovernorKind::Pingala,
+            city: first,
+        },
+    );
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::PromoteGovernor {
+            kind: GovernorKind::Pingala,
+            promotion: Promotion::Researcher,
+        },
+    );
+    let base = Yields {
+        science: 1000,
+        ..Yields::ZERO
+    };
+    assert_eq!(d::modify_city_yields(&game, first, base).science, 1000);
+    game.turn = 5;
+    assert_eq!(d::modify_city_yields(&game, first, base).science, 1495);
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::AssignGovernor {
+            kind: GovernorKind::Pingala,
+            city: Some(second),
+        },
+    );
+    assert_eq!(d::modify_city_yields(&game, first, base).science, 1000);
+    assert_eq!(d::modify_city_yields(&game, second, base).science, 1000);
+    game.turn = 10;
+    assert_eq!(d::modify_city_yields(&game, second, base).science, 1380);
+    assert!(
+        d::validate(
+            &rules,
+            &game,
+            a,
+            &Command::AssignGovernor {
+                kind: GovernorKind::Pingala,
+                city: Some(second)
+            }
+        )
+        .is_err()
+    );
+}
+#[test]
+fn rebellion_preserves_city_and_district_identity_then_defection_is_external() {
+    let (rules, mut game) = fixture();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    let weak = city(&mut game, a, PlotId(5), 1);
+    let _strong = city(&mut game, b, PlotId(6), 30);
+    let district = game.districts.insert(District {
+        city: weak,
+        kind: "campus".into(),
+        plot: PlotId(7),
+        ..District::default()
+    });
+    game.cities.get_mut(weak).unwrap().districts.push(district);
+    game.cities.get_mut(weak).unwrap().loyalty = 1;
+    assert!(d::loyalty_change(&game, weak) < 0);
+    d::on_round(&rules, &mut game);
+    let free = game.cities.get(weak).unwrap().owner;
+    assert_eq!(game.players.get(free).unwrap().kind, PlayerKind::FreeCities);
+    assert_eq!(game.cities.get(weak).unwrap().districts, vec![district]);
+    assert_eq!(game.districts.get(district).unwrap().city, weak);
+    game.cities.get_mut(weak).unwrap().loyalty = 0;
+    d::on_round(&rules, &mut game);
+    assert_eq!(game.systems.diplomacy.defections.get(&weak), Some(&b));
+    assert_eq!(game.cities.get(weak).unwrap().owner, free);
+    act(
+        &rules,
+        &mut game,
+        b,
+        Command::RespondDefection {
+            city: weak,
+            accept: true,
+        },
+    );
+    assert_eq!(game.cities.get(weak).unwrap().owner, b);
+}
+#[test]
+fn envoy_threshold_and_amani_ties_are_deterministic() {
+    let (rules, mut game) = fixture();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    let cs = PlayerId(2);
+    let state_city = game.players.get(cs).unwrap().cities[0];
+    let plot = game.cities.get(state_city).unwrap().plot;
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .known_plots
+        .insert(plot, game.board.get(plot).unwrap().clone());
+    game.players.get_mut(a).unwrap().governor_titles = 1;
+    game.players.get_mut(a).unwrap().envoys.insert(cs, 1);
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::AppointGovernor {
+            kind: GovernorKind::Amani,
+            city: state_city,
+        },
+    );
+    assert_eq!(d::suzerain(&game, cs), None);
+    game.turn = 5;
+    assert_eq!(d::effective_envoys(&game, a, cs), 3);
+    assert_eq!(d::suzerain(&game, cs), Some(a));
+    game.players.get_mut(b).unwrap().envoys.insert(cs, 3);
+    assert_eq!(d::suzerain(&game, cs), None);
+}
+#[test]
+fn formal_war_waits_five_turns_and_peace_requires_ten_turns() {
+    let (rules, mut game) = fixture();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    act(&rules, &mut game, a, Command::Denounce { target: b });
+    let war = Command::DeclareWar {
+        target: b,
+        casus_belli: CasusBelli::Formal,
+    };
+    assert!(d::validate(&rules, &game, a, &war).is_err());
+    game.turn = 5;
+    act(&rules, &mut game, a, war);
+    let peace = Command::Propose {
+        target: b,
+        give: Terms {
+            peace: true,
+            ..Terms::default()
+        },
+        receive: Terms {
+            peace: true,
+            ..Terms::default()
+        },
+        duration: 10,
+    };
+    assert!(d::validate(&rules, &game, a, &peace).is_err());
+    game.turn = 15;
+    act(&rules, &mut game, a, peace);
+    act(
+        &rules,
+        &mut game,
+        b,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    assert!(!c6_sim::systems::is_at_war(&game, a, b));
+    assert!(
+        d::validate(
+            &rules,
+            &game,
+            a,
+            &Command::DeclareWar {
+                target: b,
+                casus_belli: CasusBelli::Surprise
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn citystate_quest_completion_awards_exactly_one_envoy() {
+    let (rules, mut game) = fixture();
+    let a = PlayerId(0);
+    let cs = PlayerId(2);
+    let tech = rules.technologies.keys().next().unwrap().clone();
+    act(
+        &rules,
+        &mut game,
+        cs,
+        Command::IssueQuest {
+            target: a,
+            quest: d::Quest::Research(tech.clone()),
+        },
+    );
+    assert!(
+        d::validate(
+            &rules,
+            &game,
+            cs,
+            &Command::IssueQuest {
+                target: a,
+                quest: d::Quest::TradeRoute
+            }
+        )
+        .is_err()
+    );
+    game.players.get_mut(a).unwrap().technologies.insert(tech);
+    game.turn = 1;
+    d::on_round(&rules, &mut game);
+    assert_eq!(d::effective_envoys(&game, a, cs), 1);
+    game.turn = 2;
+    d::on_round(&rules, &mut game);
+    assert_eq!(d::effective_envoys(&game, a, cs), 1);
+}
+#[test]
+fn friendship_and_alliance_expire_without_allowing_early_war() {
+    let (rules, mut game) = fixture();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    let terms = Terms {
+        friendship: true,
+        ..Terms::default()
+    };
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::Propose {
+            target: b,
+            give: terms.clone(),
+            receive: terms,
+            duration: 10,
+        },
+    );
+    act(
+        &rules,
+        &mut game,
+        b,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    assert!(
+        d::validate(
+            &rules,
+            &game,
+            a,
+            &Command::DeclareWar {
+                target: b,
+                casus_belli: CasusBelli::Surprise
+            }
+        )
+        .is_err()
+    );
+    let terms = Terms {
+        alliance: Some(d::AllianceKind::Research),
+        ..Terms::default()
+    };
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::Propose {
+            target: b,
+            give: terms.clone(),
+            receive: terms,
+            duration: 10,
+        },
+    );
+    act(
+        &rules,
+        &mut game,
+        b,
+        Command::Respond {
+            offer: 1,
+            accept: true,
+        },
+    );
+    assert!(d::has_open_borders(&game, a, b));
+    assert!(d::has_open_borders(&game, b, a));
+    for turn in 1..=10 {
+        game.turn = turn;
+        d::on_round(&rules, &mut game);
+    }
+    assert!(!d::has_open_borders(&game, a, b));
+    assert!(
+        d::validate(
+            &rules,
+            &game,
+            a,
+            &Command::DeclareWar {
+                target: b,
+                casus_belli: CasusBelli::Surprise
+            }
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn envoy_tiers_and_supported_suzerain_bonus_change_city_yields() {
+    let (rules, mut game) = fixture();
+    let a = PlayerId(0);
+    let cs = PlayerId(2);
+    let capital = city(&mut game, a, PlotId(1), 2);
+    game.players.get_mut(a).unwrap().capital = Some(capital);
+    let campus = game.districts.insert(District {
+        city: capital,
+        kind: "campus".into(),
+        plot: PlotId(2),
+        ..District::default()
+    });
+    game.cities.get_mut(capital).unwrap().districts.push(campus);
+    game.players.get_mut(a).unwrap().envoys.insert(cs, 1);
+    assert_eq!(d::city_yields(&rules, &game, capital).science, 200);
+    game.players.get_mut(a).unwrap().envoys.insert(cs, 3);
+    assert_eq!(d::city_yields(&rules, &game, capital).science, 460);
+    game.players.get_mut(a).unwrap().envoys.insert(cs, 6);
+    assert_eq!(d::city_yields(&rules, &game, capital).science, 690);
+}
+#[test]
+fn training_and_harvest_hooks_follow_establishment_and_promotions() {
+    let (rules, mut game) = fixture();
+    let a = PlayerId(0);
+    let first = city(&mut game, a, PlotId(1), 3);
+    let second = city(&mut game, a, PlotId(2), 3);
+    game.players.get_mut(a).unwrap().governor_titles = 3;
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::AppointGovernor {
+            kind: GovernorKind::Magnus,
+            city: first,
+        },
+    );
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::PromoteGovernor {
+            kind: GovernorKind::Magnus,
+            promotion: Promotion::Provision,
+        },
+    );
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::AppointGovernor {
+            kind: GovernorKind::Liang,
+            city: second,
+        },
+    );
+    assert_eq!(d::harvest_percent(&game, first), 0);
+    assert_eq!(d::builder_charges(&game, second), 0);
+    game.turn = 5;
+    assert_eq!(d::harvest_percent(&game, first), 50);
+    assert_eq!(d::builder_charges(&game, second), 1);
+    assert!(!d::settler_consumes_population(&game, first));
+}
+
+#[test]
+fn independent_citystate_peace_requires_explicit_citystate_response() {
+    let (rules, mut game) = fixture();
+    let a = PlayerId(0);
+    let cs = PlayerId(2);
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::DeclareWar {
+            target: cs,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    game.turn = 10;
+    let terms = Terms {
+        peace: true,
+        ..Terms::default()
+    };
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::Propose {
+            target: cs,
+            give: terms.clone(),
+            receive: terms,
+            duration: 10,
+        },
+    );
+    assert!(
+        d::legal_commands(&rules, &game, cs).contains(&Command::Respond {
+            offer: 0,
+            accept: true
+        })
+    );
+    assert!(c6_sim::systems::is_at_war(&game, a, cs));
+    act(
+        &rules,
+        &mut game,
+        cs,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    assert!(!c6_sim::systems::is_at_war(&game, a, cs));
+}
