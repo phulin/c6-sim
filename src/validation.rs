@@ -223,23 +223,14 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 || rules.governments.contains_key(&p.government),
             "unknown player government",
         )?;
-        for k in p
-            .technologies
-            .iter()
-            .chain(&p.boosted_techs)
-            .chain(p.researching.iter())
-        {
+        crate::research::validate_player(rules, p)?;
+        for k in p.technologies.iter().chain(&p.boosted_techs) {
             require(
                 rules.technologies.contains_key(k),
                 format!("unknown technology {k}"),
             )?;
         }
-        for k in p
-            .civics
-            .iter()
-            .chain(&p.boosted_civics)
-            .chain(p.civic.iter())
-        {
+        for k in p.civics.iter().chain(&p.boosted_civics) {
             require(rules.civics.contains_key(k), format!("unknown civic {k}"))?;
         }
         for k in &p.policies {
@@ -269,8 +260,6 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
         require(
             p.faith >= 0
-                && p.science_progress >= 0
-                && p.culture_progress >= 0
                 && p.resources.values().all(|n| *n >= 0)
                 && p.great_people_points.values().all(|n| *n >= 0),
             "negative player progress or stock",

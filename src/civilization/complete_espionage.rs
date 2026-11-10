@@ -35,6 +35,7 @@ pub fn spy_mission_succeeded(r: &Ruleset, g: &mut Game, actor: PlayerId, target:
 pub fn spy_mission_succeeded_yields(r: &Ruleset, g: &mut Game, actor: PlayerId, output: Yields) {
     if owns(r, g, actor, Trait::Entrapment) {
         reward(
+            r,
             g,
             actor,
             Yields {

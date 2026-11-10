@@ -1580,20 +1580,8 @@ pub fn on_citystate_event(
                     .cloned()
                     .collect();
                 if let Some(i) = game.rng.gameplay.below(choices.len() as u32) {
-                    let key = choices[i as usize].clone();
-                    let p = game.players.get_mut(*actor).unwrap();
-                    p.technologies.insert(key.clone());
-                    p.era = p.era.max(rules.technologies[&key].era);
-                    if p.researching.as_ref() == Some(&key) {
-                        p.researching = None;
-                    }
-                    game.flow
-                        .pending_events
-                        .push_back(GameEvent::ResearchCompleted {
-                            actor: *actor,
-                            key,
-                            civic: false,
-                        });
+                    crate::engine::grant_research(rules, game, *actor, &choices[i as usize], false)
+                        .expect("eligible Nalanda technology");
                 }
             }
         }
@@ -1608,8 +1596,8 @@ pub fn on_citystate_event(
             let bonus = citystate_building_completion_yields(game, *city, cost);
             let faith = building_completion_faith(game, *city, cost);
             if let Some(p) = game.players.get_mut(*actor) {
-                p.culture_progress = p.culture_progress.saturating_add(bonus.culture);
                 p.faith = p.faith.saturating_add(faith);
+                crate::research::credit_yields(rules, game, *actor, 0, bonus.culture);
             }
         }
         GameEvent::UnitKilled {
@@ -1653,9 +1641,7 @@ pub fn on_citystate_event(
             let amount = game.cities.get(*city).map_or(0, |c| {
                 c.population.min(i32::MAX as u32 / 2000) as i32 * 2000
             });
-            if let Some(p) = game.players.get_mut(*actor) {
-                p.science_progress = p.science_progress.saturating_add(amount);
-            }
+            crate::research::credit_yields(rules, game, *actor, amount, 0);
         }
         _ => {}
     }

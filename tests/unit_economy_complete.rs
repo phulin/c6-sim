@@ -273,8 +273,8 @@ fn purchasing_a_separate_copy_requires_its_own_stock_and_gold() {
 
 fn ready_to_settle(sim: &mut Simulator, actor: PlayerId, city: CityId) {
     let p = sim.game.players.get_mut(actor).unwrap();
-    p.researching = Some("pottery".into());
-    p.civic = Some("code_of_laws".into());
+    p.research.selected = Some("pottery".into());
+    p.civic_research.selected = Some("code_of_laws".into());
     if sim.game.cities.get(city).unwrap().production.is_none() {
         sim.execute(
             actor,

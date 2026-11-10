@@ -133,6 +133,13 @@ pub fn emit_game_event(game: &mut Game, event: GameEvent) {
 pub(super) fn resolve_events(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
     game.flow.phase = ResolutionPhase::SemanticEffects;
     while let Some(event) = game.flow.pending_events.pop_front() {
+        if let GameEvent::ResearchCompleted { key, civic, .. } = &event {
+            trace.push(if *civic {
+                format!("Completed civic {key}")
+            } else {
+                format!("Researched {key}")
+            });
+        }
         trace.extend(crate::ordinary_content::on_event(rules, game, &event));
         crate::culture::on_great_people_event(rules, game, &event);
         crate::geography::on_event(rules, game, &event);
@@ -168,16 +175,7 @@ pub(super) fn resolve_transition(rules: &Ruleset, game: &mut Game, trace: &mut V
         for owner in players {
             for boost in crate::research_boosts::apply(rules, game, owner) {
                 changed = true;
-                crate::environment::research_boosted(game, owner, &boost.key, boost.civic);
                 trace.push(format!("Research boost: {}", boost.key));
-                super::turn::finish_boosted_research(
-                    rules,
-                    game,
-                    owner,
-                    &boost.key,
-                    boost.civic,
-                    trace,
-                );
             }
         }
         if !changed && game.flow.pending_events.is_empty() {

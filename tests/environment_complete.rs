@@ -379,8 +379,8 @@ fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.insert("electricity".into());
     player.resources.insert("coal".into(), 1);
-    player.researching = Some("pottery".into());
-    player.civic = Some("code_of_laws".into());
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
     let hydro = Production::Building("hydroelectric_dam".into());
     production::select(&rules, &mut sim.game, first, hydro.clone()).unwrap();
     let cost = query::production_cost_in_city(&rules, &sim.game, first, &hydro).unwrap();
@@ -399,7 +399,13 @@ fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
     assert_eq!(effective_power(&projected, second).supplied, 1);
     let pre_completion_science = query::city_yields(&rules, &projected, first).science
         + query::city_yields(&rules, &projected, second).science;
-    let initial_science = sim.game.players.get(actor).unwrap().science_progress;
+    let initial_science = sim
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .research
+        .invested("pottery");
     assert!(pre_completion_science + initial_science < rules.technologies["pottery"].cost);
 
     sim.execute(actor, Command::EndTurn).unwrap();
@@ -414,7 +420,13 @@ fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
     );
     assert_eq!(effective_power(&sim.game, second).supplied, 3);
     assert_eq!(
-        sim.game.players.get(actor).unwrap().science_progress - initial_science,
+        sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .research
+            .invested("pottery")
+            - initial_science,
         pre_completion_science
     );
     assert_eq!(sim.game.world.co2, 3280);

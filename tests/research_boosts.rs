@@ -247,8 +247,11 @@ fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
     let p = sim.game.players.get_mut(actor).unwrap();
     p.units.push(builder);
     p.technologies.insert("pottery".into());
-    p.researching = Some("irrigation".into());
-    p.science_progress = sim.rules.technologies["irrigation"].cost * 60 / 100;
+    p.research.selected = Some("irrigation".into());
+    p.research.investments.insert(
+        "irrigation".into(),
+        sim.rules.technologies["irrigation"].cost * 60 / 100,
+    );
     let report = sim
         .execute(
             actor,
@@ -261,7 +264,7 @@ fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
     let p = sim.game.players.get(actor).unwrap();
     assert!(p.boosted_techs.contains("irrigation"));
     assert!(p.technologies.contains("irrigation"));
-    assert!(p.researching.is_none());
+    assert!(p.research.selected.is_none());
     assert!(
         report
             .events

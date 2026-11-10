@@ -25,7 +25,7 @@ pub(crate) fn settle_recurring_yields(r: &Ruleset, g: &mut Game, actor: PlayerId
         return;
     };
     if has(r, &p, Trait::Kupe) && p.cities.is_empty() {
-        reward(g, actor, y(0, 0, 0, 2, 2, 0));
+        reward(r, g, actor, y(0, 0, 0, 2, 2, 0));
     }
     if has(r, &p, Trait::FoundingFathers) {
         let slots = r
@@ -134,6 +134,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         && owns(r, g, actor, Trait::KingEburones)
                     {
                         reward(
+                            r,
                             g,
                             actor,
                             Yields {
@@ -147,6 +148,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         && d.class != UnitClass::Civilian
                     {
                         reward(
+                            r,
                             g,
                             actor,
                             Yields {
@@ -230,6 +232,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         && let Some(d) = r.buildings.get(kind)
                     {
                         reward(
+                            r,
                             g,
                             actor,
                             Yields {
@@ -261,6 +264,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         && let Some(d) = r.wonders.get(kind)
                     {
                         reward(
+                            r,
                             g,
                             actor,
                             Yields {
@@ -379,6 +383,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     })
                     .unwrap_or(0);
                 reward(
+                    r,
                     g,
                     actor,
                     Yields {
@@ -443,6 +448,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         .max(0)
                         * 50;
                     reward(
+                        r,
                         g,
                         actor,
                         Yields {
@@ -455,6 +461,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 }
                 if unit.kind == "mandekalu_cavalry" {
                     reward(
+                        r,
                         g,
                         actor,
                         y(
@@ -548,7 +555,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     .conquered_cities
                     .insert(city)
             {
-                reward(g, actor, y(0, 0, caesar_gold(g, actor), 0, 0, 0));
+                reward(r, g, actor, y(0, 0, caesar_gold(g, actor), 0, 0, 0));
             }
         }
         Event::TradeEstablished {
@@ -597,12 +604,12 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
         Event::UnitMoved { .. } => {}
         Event::OutpostCleared { actor, plot: _ } => {
             if owns(r, g, actor, Trait::VeniVidiVici) {
-                reward(g, actor, y(0, 0, caesar_gold(g, actor), 0, 0, 0));
+                reward(r, g, actor, y(0, 0, caesar_gold(g, actor), 0, 0, 0));
             }
             if owns(r, g, actor, Trait::EpicQuest) {
                 match g.rng.gameplay.below(4).unwrap() {
-                    0 => reward(g, actor, y(0, 0, 40, 0, 0, 0)),
-                    1 => reward(g, actor, y(0, 0, 0, 0, 0, 20)),
+                    0 => reward(r, g, actor, y(0, 0, 40, 0, 0, 0)),
+                    1 => reward(r, g, actor, y(0, 0, 0, 0, 0, 20)),
                     2 => random_boost(r, g, actor, false, None),
                     _ => random_boost(r, g, actor, true, None),
                 }
@@ -675,52 +682,13 @@ pub fn spawn(
 }
 /// Grant a boost once. Babylon directly discovers technologies, including completion callbacks.
 pub fn grant_boost(r: &Ruleset, g: &mut Game, actor: PlayerId, key: &str, civic: bool) {
-    let Some(def) = (if civic {
-        r.civics.get(key)
-    } else {
-        r.technologies.get(key)
-    }) else {
-        return;
-    };
-    let Some(p) = g.players.get(actor) else {
-        return;
-    };
-    if if civic {
-        p.civics.contains(key) || p.boosted_civics.contains(key)
-    } else {
-        p.technologies.contains(key) || p.boosted_techs.contains(key)
-    } {
-        return;
-    }
-    let percent = crate::civilization::research_boost_percent(r, p, civic);
-    let babylon = !civic && has(r, p, Trait::EnumaAnuEnlil);
-    let p = g.players.get_mut(actor).unwrap();
-    if civic {
-        p.boosted_civics.insert(key.into());
-        if p.civic.as_deref() == Some(key) {
-            p.culture_progress += def.cost * percent / 100;
-        }
-    } else {
-        p.boosted_techs.insert(key.into());
-        if babylon {
-            p.technologies.insert(key.into());
-            if p.researching.as_deref() == Some(key) {
-                p.researching = None;
-            }
-        } else if p.researching.as_deref() == Some(key) {
-            p.science_progress += def.cost * percent / 100;
-        }
-    }
-    if babylon {
-        crate::engine::emit_game_event(
-            g,
-            Event::ResearchCompleted {
-                actor,
-                key: key.into(),
-                civic: false,
-            },
-        );
-    }
+    let _ = crate::research::grant_boost(
+        r,
+        g,
+        actor,
+        key,
+        crate::research::ResearchKind::from_civic(civic),
+    );
 }
 
 pub fn unit_created(

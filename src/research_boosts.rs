@@ -203,17 +203,19 @@ pub fn eligible(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Boost> {
         .collect()
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<Boost> {
-    let boosts = eligible(rules, game, actor);
-    if let Some(p) = game.players.get_mut(actor) {
-        for b in &boosts {
-            if b.civic {
-                p.boosted_civics.insert(b.key.clone());
-            } else {
-                p.boosted_techs.insert(b.key.clone());
-            }
-        }
-    }
-    boosts
+    eligible(rules, game, actor)
+        .into_iter()
+        .filter(|boost| {
+            crate::research::grant_boost(
+                rules,
+                game,
+                actor,
+                &boost.key,
+                crate::research::ResearchKind::from_civic(boost.civic),
+            )
+            .expect("eligible boost references known research")
+        })
+        .collect()
 }
 
 /// Named authoritative inputs needed by a condition. Historical inputs cannot be

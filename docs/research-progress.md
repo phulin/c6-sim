@@ -1,0 +1,15 @@
+# Research investment
+
+The simulator keeps separate science and culture tracks. Each track stores the selected item, work invested by item, and unspent ordinary income. Changing the selection preserves work on the previous item. Discoveries and one-time boost history remain separate from both tracks.
+
+Ordinary income goes to the selected item up to its current price. Income received without a selection and income left after completion stay in that track's overflow. The next external selection spends the overflow. Completion never chooses a successor. Direct research grants discard any investment in the granted item and clear a selection only when it matches that item. Other work and banked income remain available.
+
+Eurekas and Inspirations credit their named item even when it is paused or unavailable for selection. Gathering Storm's ordinary credit is 40% of the current full price. Civilization and dedication bonuses can increase that percentage, and Near Future Governance starts at 90%. A boost credits up to the remaining price. Babylon immediately discovers the technology from a Eureka, including when prerequisites are missing. Other boosts can complete an item when its prerequisites are met. The simulator records a boost once, including when it completes the item. [Public boost overview](https://civilization.fandom.com/wiki/Boost_(Civ6)) · [Official Babylon Pack](https://store.steampowered.com/app/1388850/Sid_Meiers_Civilization_VI__Babylon_Pack/)
+
+Earlier-era items cost 80% of their base price, current-era items cost 100%, and later-era items cost 120%. Boost credit uses the full era-adjusted price when earned. An era change alters the remaining price and preserves the earlier investment. The next allocation or selection can finish an item whose price has fallen to or below its investment. Prices round down with a minimum of one simulator unit. Boost credit and historical investment above a reduced price cannot create overflow. [Public era overview](https://civilization.fandom.com/wiki/Era_(Civ6)) · [Official June 2019 patch notes](https://support.civilization.com/hc/en-us/articles/37662399287443-Patch-Notes-June-18-2019)
+
+Culture spent on a civic and Inspiration credit count once toward domestic tourism. Banked culture contributes when it is allocated to a civic. Completion advances the player's era and queues one semantic research-completed event. The engine resolves that event before handing back control. [Official June 2019 patch notes](https://support.civilization.com/hc/en-us/articles/37662399287443-Patch-Notes-June-18-2019) · [Public tourism overview](https://civilization.fandom.com/wiki/Tourism_(Civ6))
+
+Known-civilization discounts, alternative game-speed research prices, shuffled trees, and repeatable Future Tech and Future Civic effects are outside this approximation. Future Tech and Future Civic complete once. Research commands require prerequisites, and scripted full grants can bypass them.
+
+Snapshot schema 6 stores both tracks. Schema 5 and earlier snapshots reject because their shared progress pools do not preserve which item earned the work. Start a new game to use the new model.

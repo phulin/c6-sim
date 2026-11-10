@@ -197,8 +197,18 @@ fn buildings_pillaged_before_district_and_persist_repair() {
         let city = sim.game.cities.get_mut(c).unwrap();
         city.production = None;
         city.production_bank = Default::default();
-        sim.game.players.get_mut(PlayerId(0)).unwrap().researching = Some("pottery".into());
-        sim.game.players.get_mut(PlayerId(0)).unwrap().civic = Some("code_of_laws".into());
+        loop {
+            let decision = sim.decision();
+            let choice = decision.legal_commands.iter().find(|command| {
+                matches!(
+                    command,
+                    c6_sim::engine::Command::ChooseResearch { .. }
+                        | c6_sim::engine::Command::ChooseCivic { .. }
+                ) && decision.is_required_command(command)
+            });
+            let Some(choice) = choice else { break };
+            sim.execute(PlayerId(0), choice.clone()).unwrap();
+        }
         let production = Production::Repair(target.clone());
         sim.execute(
             PlayerId(0),

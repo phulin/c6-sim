@@ -207,6 +207,7 @@ pub fn retire_general(
                 .get(&g.units.get(unit).unwrap().kind)
                 .map_or(0, |d| d.gold_cost / 2);
             reward(
+                r,
                 g,
                 actor,
                 Yields {

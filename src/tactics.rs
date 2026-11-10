@@ -625,8 +625,7 @@ fn apply_pillage(
         let p = game.players.get_mut(actor).unwrap();
         p.gold += reward.gold;
         p.faith += reward.faith;
-        p.science_progress += reward.science;
-        p.culture_progress += reward.culture;
+        crate::research::credit_yields(rules, game, actor, reward.science, reward.culture);
         let u = game.units.get_mut(unit).unwrap();
         u.hp = (u.hp + healing).min(100);
     }

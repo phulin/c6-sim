@@ -671,30 +671,21 @@ pub fn requirements_met(player: &Player, r: &Requirements) -> bool {
             .as_ref()
             .is_none_or(|k| player.resources.get(k).is_some_and(|n| *n > 0))
 }
+/// Remaining cost at the base price for callers that have only a player view.
 pub fn research_cost(rules: &Ruleset, player: &Player, key: &str, civic: bool) -> Option<i32> {
-    let (map, boosted) = if civic {
-        (&rules.civics, &player.boosted_civics)
+    let kind = crate::research::ResearchKind::from_civic(civic);
+    let definition = kind.definitions(rules).get(key)?;
+    Some(if kind.completed(player, key) {
+        0
     } else {
-        (&rules.technologies, &player.boosted_techs)
-    };
-    map.get(key).map(|d| {
-        if boosted.contains(key) {
-            d.cost * (100 - civilization::research_boost_percent(rules, player, civic)) / 100
-        } else {
-            d.cost
-        }
+        definition
+            .cost
+            .saturating_sub(kind.track(player).invested(key))
+            .max(0)
     })
 }
 pub fn can_research(rules: &Ruleset, player: &Player, key: &str, civic: bool) -> bool {
-    let (map, known) = if civic {
-        (&rules.civics, &player.civics)
-    } else {
-        (&rules.technologies, &player.technologies)
-    };
-    !known.contains(key)
-        && map
-            .get(key)
-            .is_some_and(|d| d.prerequisites.iter().all(|k| known.contains(k)))
+    crate::research::ResearchKind::from_civic(civic).available(rules, player, key)
 }
 pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
     match p {
@@ -1150,7 +1141,7 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
     apply_percent(base, percent)
 }
 
-/// Actual cost including world-state-dependent dedication bonuses.
+/// Remaining price after era pricing and the item's current investment.
 pub fn research_cost_in_game(
     rules: &Ruleset,
     game: &Game,
@@ -1158,22 +1149,13 @@ pub fn research_cost_in_game(
     key: &str,
     civic: bool,
 ) -> Option<i32> {
-    let p = game.players.get(owner)?;
-    let (defs, boosted) = if civic {
-        (&rules.civics, &p.boosted_civics)
-    } else {
-        (&rules.technologies, &p.boosted_techs)
-    };
-    defs.get(key).map(|d| {
-        if boosted.contains(key) {
-            let percent = (civilization::research_boost_percent(rules, p, civic)
-                + crate::environment::research_boost_bonus(game, owner, civic))
-            .clamp(0, 100);
-            d.cost * (100 - percent) / 100
-        } else {
-            d.cost
-        }
-    })
+    crate::research::remaining_cost(
+        rules,
+        game,
+        owner,
+        crate::research::ResearchKind::from_civic(civic),
+        key,
+    )
 }
 
 /// Contextual production costs, including research-scaled districts.

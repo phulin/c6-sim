@@ -69,6 +69,7 @@ pub fn project_completed(r: &Ruleset, g: &mut Game, actor: PlayerId, city: CityI
                 .unwrap_or(0);
             let amount = copies.saturating_mul(5000);
             reward(
+                r,
                 g,
                 actor,
                 Yields {

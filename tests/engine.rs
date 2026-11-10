@@ -136,8 +136,15 @@ fn production_research_growth_and_snapshot_resume() {
     )
     .unwrap();
     c6_sim::production::add(&s.rules, &mut s.game, city, cost).unwrap();
-    s.game.players.get_mut(actor).unwrap().science_progress = 100_000;
-    s.game.players.get_mut(actor).unwrap().culture_progress = 100_000;
+    let player = s.game.players.get_mut(actor).unwrap();
+    player
+        .research
+        .investments
+        .insert("pottery".into(), s.rules.technologies["pottery"].cost - 1);
+    player.civic_research.investments.insert(
+        "code_of_laws".into(),
+        s.rules.civics["code_of_laws"].cost - 1,
+    );
     for choice in [
         Command::ChooseResearch {
             technology: "pottery".into(),

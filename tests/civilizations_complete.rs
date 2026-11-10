@@ -135,7 +135,7 @@ fn scythian_training_double_excludes_purchases_and_ramses_uses_actual_build_cost
     assert_eq!(g.players.get(a).unwrap().units.len(), 1);
     g.players.get_mut(a).unwrap().civilization = "egypt".into();
     g.players.get_mut(a).unwrap().leader = "ramses_ii".into();
-    let old = g.players.get(a).unwrap().culture_progress;
+    let old = g.players.get(a).unwrap().civic_research.overflow;
     civ::on_event(
         &r,
         &mut g,
@@ -147,7 +147,7 @@ fn scythian_training_double_excludes_purchases_and_ramses_uses_actual_build_cost
         },
     );
     assert_eq!(
-        g.players.get(a).unwrap().culture_progress - old,
+        g.players.get(a).unwrap().civic_research.overflow - old,
         r.buildings["monument"].cost * 15 / 100
     );
 }
@@ -512,6 +512,10 @@ fn civilization_starting_research_is_available_before_any_city_is_founded() {
     let phoenician = game.players.get(PlayerId(1)).unwrap();
     assert!(phoenician.boosted_techs.contains("writing"));
     assert!(!phoenician.technologies.contains("writing"));
+    assert_eq!(
+        phoenician.research.invested("writing"),
+        rules.technologies["writing"].cost * 40 / 100,
+    );
     let roman = game.players.get(PlayerId(2)).unwrap();
     assert!(!roman.technologies.contains("sailing"));
     assert!(!roman.boosted_techs.contains("writing"));

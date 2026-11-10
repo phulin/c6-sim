@@ -445,7 +445,7 @@ fn boosts_randomness_uses_gameplay_only_and_science_adjacency_counts_actual_tile
         g.board.get_mut(*tile).unwrap().terrain = Terrain::Mountain;
     }
     activate(&r, &mut g, p, Target::Plot(PlotId(65)));
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().science_progress, 50000);
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().research.overflow, 50000);
 }
 #[test]
 fn race_rng_cost_snapshot_pass_discount_and_patronage_consumption() {

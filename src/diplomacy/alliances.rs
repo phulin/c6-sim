@@ -120,10 +120,11 @@ pub fn alliance_science_percent(game: &Game, actor: PlayerId) -> i32 {
             && a.partner(actor)
                 .and_then(|id| game.players.get(id))
                 .is_some_and(|q| {
-                    p.researching.as_ref().is_some_and(|t| {
-                        q.technologies.contains(t) || q.researching.as_ref() == Some(t)
+                    p.research.selected.as_ref().is_some_and(|t| {
+                        q.technologies.contains(t) || q.research.selected.as_ref() == Some(t)
                     }) || q
-                        .researching
+                        .research
+                        .selected
                         .as_ref()
                         .is_some_and(|t| p.technologies.contains(t))
                 })

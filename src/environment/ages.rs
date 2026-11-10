@@ -575,12 +575,14 @@ pub fn dedication_chosen(
         } else {
             vec!["satellites", "nuclear_fusion", "nanotechnology"]
         };
-        if let Some(p) = game.players.get_mut(actor) {
-            for key in keys {
-                if rules.technologies.contains_key(key) {
-                    p.boosted_techs.insert(key.into());
-                }
-            }
+        for key in keys {
+            let _ = crate::research::grant_boost(
+                rules,
+                game,
+                actor,
+                key,
+                crate::research::ResearchKind::Technology,
+            );
         }
     }
     if dedication == Dedication::AutomatonWarfare {

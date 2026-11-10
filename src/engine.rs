@@ -7,7 +7,7 @@ pub(crate) use knowledge::observed_primitive_choices;
 mod events;
 pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event};
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
-pub const SNAPSHOT_VERSION: u32 = 5;
+pub const SNAPSHOT_VERSION: u32 = 6;
 mod commands;
 mod turn;
 pub(crate) use turn::initialize_first_activation;
@@ -282,13 +282,9 @@ pub fn grant_research(
     if !changed {
         return Ok(false);
     }
-    if civic {
-        if p.civic.as_deref() == Some(key) {
-            p.civic = None
-        }
-    } else if p.researching.as_deref() == Some(key) {
-        p.researching = None
-    }
+    crate::research::ResearchKind::from_civic(civic)
+        .track_mut(p)
+        .clear_completed(key);
     p.era = p.era.max(definition.era);
     emit_game_event(
         game,

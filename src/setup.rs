@@ -309,14 +309,13 @@ pub fn new_game_with_roster(
                 game.players.get(owner).unwrap(),
             );
             for &key in boosts {
-                if !rules.technologies.contains_key(key) {
-                    return Err("missing civilization starting boost".into());
-                }
-                game.players
-                    .get_mut(owner)
-                    .unwrap()
-                    .boosted_techs
-                    .insert(key.into());
+                crate::research::grant_boost(
+                    rules,
+                    &mut game,
+                    owner,
+                    key,
+                    crate::research::ResearchKind::Technology,
+                )?;
             }
             for base in ["settler", "warrior"] {
                 let player = game.players.get(owner).unwrap();

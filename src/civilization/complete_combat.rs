@@ -566,7 +566,7 @@ pub fn on_pillage(r: &Ruleset, g: &mut Game, id: UnitId, _plot: PlotId, kind: &s
             },
             _ => Yields::ZERO,
         };
-        reward(g, actor, bonus);
+        reward(r, g, actor, bonus);
     }
 }
 

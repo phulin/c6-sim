@@ -136,8 +136,8 @@ fn incoming_activation_leaves_route_trader_under_automatic_control() {
     let (actor, other) = (PlayerId(0), PlayerId(1));
     let route = start(&rules, &mut game, trader, destination);
     for (_, player) in game.players.iter_mut() {
-        player.researching = Some("pottery".into());
-        player.civic = Some("code_of_laws".into());
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
     }
     let mut sim = Simulator {
         rules: Arc::new(rules),

@@ -37,7 +37,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
 fn cultural_expansion_escalates_and_serializes_without_changing_civic_progress() {
     let (rules, mut game, actor, city) = fixture();
     let before = game.cities.get(city).unwrap().territory.clone();
-    let civic = game.players.get(actor).unwrap().culture_progress;
+    let civic = game.players.get(actor).unwrap().civic_research.clone();
     let rng = serde_json::to_string(&game.rng).unwrap();
     economy::advance_borders(&rules, &mut game, city, 1000);
     let c = game.cities.get(city).unwrap();
@@ -49,7 +49,7 @@ fn cultural_expansion_escalates_and_serializes_without_changing_civic_progress()
     assert_eq!(s.culture_tiles, 1);
     assert_eq!(s.border_culture, 0);
     assert!(economy::border_culture_threshold(1) > economy::border_culture_threshold(0));
-    assert_eq!(game.players.get(actor).unwrap().culture_progress, civic);
+    assert_eq!(game.players.get(actor).unwrap().civic_research, civic);
     assert_eq!(serde_json::to_string(&game.rng).unwrap(), rng);
     let restored: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
     assert_eq!(restored.systems.city_economy.cities[&city].culture_tiles, 1);

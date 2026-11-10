@@ -842,7 +842,7 @@ fn unique_founder_districts_use_their_registered_base_families() {
     religion::on_player_turn(&r, &mut g, PlayerId(0));
     let p = g.players.get(PlayerId(0)).unwrap();
     assert_eq!(p.gold - before.gold, 100);
-    assert_eq!(p.science_progress - before.science_progress, 100);
+    assert_eq!(p.research.overflow - before.research.overflow, 100);
     let beliefs = &mut g.world.religions.get_mut(faith).unwrap().beliefs;
     beliefs.remove("stewardship");
     beliefs.insert("lay_ministry".into());
@@ -850,7 +850,10 @@ fn unique_founder_districts_use_their_registered_base_families() {
     religion::on_player_turn(&r, &mut g, PlayerId(0));
     let p = g.players.get(PlayerId(0)).unwrap();
     assert_eq!(p.faith - before.faith, 100);
-    assert_eq!(p.culture_progress - before.culture_progress, 100);
+    assert_eq!(
+        p.civic_research.overflow - before.civic_research.overflow,
+        100
+    );
 }
 
 #[test]

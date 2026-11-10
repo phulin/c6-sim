@@ -171,12 +171,11 @@ pub fn install(r: &mut Ruleset) {
     }
 }
 
-fn reward(g: &mut Game, actor: PlayerId, value: Yields) {
+fn reward(r: &Ruleset, g: &mut Game, actor: PlayerId, value: Yields) {
     if let Some(p) = g.players.get_mut(actor) {
         p.gold = p.gold.saturating_add(value.gold);
         p.faith = p.faith.saturating_add(value.faith);
-        p.science_progress = p.science_progress.saturating_add(value.science);
-        p.culture_progress = p.culture_progress.saturating_add(value.culture);
+        crate::research::credit_yields(r, g, actor, value.science, value.culture);
     }
 }
 

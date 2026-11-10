@@ -1,4 +1,5 @@
 use super::*;
+use crate::research::{self, ResearchKind};
 use crate::{
     civilization::{self, ContentKind},
     query,
@@ -426,27 +427,14 @@ pub(super) fn prepare<'r>(
                 placement,
             }));
         }
-        Command::ChooseResearch { technology } => {
-            let d = rules
-                .technologies
-                .get(technology)
-                .ok_or("unknown technology")?;
-            require(
-                !p.technologies.contains(technology)
-                    && p.researching.as_ref() != Some(technology)
-                    && d.prerequisites.iter().all(|k| p.technologies.contains(k)),
-                "technology unavailable",
-            )
-        }
-        Command::ChooseCivic { civic } => {
-            let d = rules.civics.get(civic).ok_or("unknown civic")?;
-            require(
-                !p.civics.contains(civic)
-                    && p.civic.as_ref() != Some(civic)
-                    && d.prerequisites.iter().all(|k| p.civics.contains(k)),
-                "civic unavailable",
-            )
-        }
+        Command::ChooseResearch { technology } => require(
+            ResearchKind::Technology.can_select(rules, p, technology),
+            "technology unavailable",
+        ),
+        Command::ChooseCivic { civic } => require(
+            ResearchKind::Civic.can_select(rules, p, civic),
+            "civic unavailable",
+        ),
         Command::AssignCitizen { city, plot, worked } => crate::city_economy::validate(
             rules,
             game,
@@ -533,20 +521,18 @@ pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
     {
         out.push(Obligation::Dedication);
     }
-    if p.researching.is_none()
-        && rules.technologies.iter().any(|(k, d)| {
-            !p.technologies.contains(k)
-                && d.prerequisites.iter().all(|x| p.technologies.contains(x))
-        })
-    {
-        out.push(Obligation::Research);
-    }
-    if p.civic.is_none()
-        && rules.civics.iter().any(|(k, d)| {
-            !p.civics.contains(k) && d.prerequisites.iter().all(|x| p.civics.contains(x))
-        })
-    {
-        out.push(Obligation::Civic);
+    for (kind, obligation) in [
+        (ResearchKind::Technology, Obligation::Research),
+        (ResearchKind::Civic, Obligation::Civic),
+    ] {
+        if kind.track(p).selected.is_none()
+            && kind
+                .definitions(rules)
+                .keys()
+                .any(|key| kind.available(rules, p, key))
+        {
+            out.push(obligation);
+        }
     }
     for id in &p.cities {
         if game.cities.get(*id).is_some_and(|c| c.production.is_none()) {
@@ -847,9 +833,13 @@ pub(super) fn apply(
             );
         }
         Command::ChooseResearch { technology } => {
-            game.players.get_mut(actor).unwrap().researching = Some(technology)
+            research::select(rules, game, actor, ResearchKind::Technology, technology)
+                .expect("validated technology selection");
         }
-        Command::ChooseCivic { civic } => game.players.get_mut(actor).unwrap().civic = Some(civic),
+        Command::ChooseCivic { civic } => {
+            research::select(rules, game, actor, ResearchKind::Civic, civic)
+                .expect("validated civic selection");
+        }
         Command::AssignCitizen { city, plot, worked } => events.extend(crate::city_economy::apply(
             rules,
             game,
@@ -1180,8 +1170,13 @@ fn combat(
                 let player = game.players.get_mut(attacker.owner).unwrap();
                 player.gold += reward.gold;
                 player.faith += reward.faith;
-                player.science_progress += reward.science;
-                player.culture_progress += reward.culture;
+                research::credit_yields(
+                    rules,
+                    game,
+                    attacker.owner,
+                    reward.science,
+                    reward.culture,
+                );
                 research_boosts::record(
                     game,
                     attacker.owner,
@@ -1483,11 +1478,16 @@ pub(super) fn complete_production(
             let p = game.players.get_mut(actor).unwrap();
             p.gold += d.completion_yields.gold;
             p.faith += d.completion_yields.faith;
-            p.science_progress += d.completion_yields.science;
-            p.culture_progress += d.completion_yields.culture;
             if let Some(class) = &d.great_person_class {
                 *p.great_people_points.entry(class.clone()).or_default() += d.great_person_points;
             }
+            research::credit_yields(
+                rules,
+                game,
+                actor,
+                d.completion_yields.science,
+                d.completion_yields.culture,
+            );
             game.cities.get_mut(city).unwrap().food += d.completion_yields.food;
             crate::production::add(rules, game, city, d.completion_yields.production)
                 .expect("valid production bank");

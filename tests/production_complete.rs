@@ -621,8 +621,8 @@ fn end_turn_migrates_an_unlocked_unit_and_pays_for_the_successor() {
     player
         .resources
         .insert(payment.resource.clone(), payment.amount);
-    player.researching = Some("pottery".into());
-    player.civic = Some("code_of_laws".into());
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let warrior = Production::Unit("warrior".into());
     sim.execute(

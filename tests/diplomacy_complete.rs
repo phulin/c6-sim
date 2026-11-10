@@ -677,7 +677,7 @@ fn all_five_alliance_kinds_have_distinct_effects() {
         .insert(own, 3);
     assert!(d::alliance_blocks_religious_pressure(&g, c, other));
     g.systems.diplomacy.alliances.get_mut(&key).unwrap().kind = AllianceKind::Research;
-    g.players.get_mut(a).unwrap().researching = Some("writing".into());
+    g.players.get_mut(a).unwrap().research.selected = Some("writing".into());
     g.players
         .get_mut(b)
         .unwrap()

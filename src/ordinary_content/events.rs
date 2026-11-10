@@ -87,40 +87,13 @@ fn retry_units(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     }
 }
 fn boost(rules: &Ruleset, game: &mut Game, actor: PlayerId, key: &str, civic: bool) {
-    let p = game.players.get_mut(actor).unwrap();
-    let changed = if civic {
-        !p.civics.contains(key) && p.boosted_civics.insert(key.into())
-    } else {
-        !p.technologies.contains(key) && p.boosted_techs.insert(key.into())
-    };
-    if !changed {
-        return;
-    }
-    crate::environment::research_boosted(game, actor, key, civic);
-    let p = game.players.get(actor).unwrap();
-    let selected = if civic {
-        p.civic.as_deref()
-    } else {
-        p.researching.as_deref()
-    } == Some(key);
-    let progress = if civic {
-        p.culture_progress
-    } else {
-        p.science_progress
-    };
-    if selected
-        && crate::query::research_cost_in_game(rules, game, actor, key, civic)
-            .is_some_and(|cost| progress >= cost)
-    {
-        let cost = crate::query::research_cost_in_game(rules, game, actor, key, civic).unwrap();
-        let p = game.players.get_mut(actor).unwrap();
-        if civic {
-            p.culture_progress -= cost
-        } else {
-            p.science_progress -= cost
-        }
-        let _ = crate::engine::grant_research(rules, game, actor, key, civic);
-    }
+    let _ = crate::research::grant_boost(
+        rules,
+        game,
+        actor,
+        key,
+        crate::research::ResearchKind::from_civic(civic),
+    );
 }
 fn random_research(
     rules: &Ruleset,

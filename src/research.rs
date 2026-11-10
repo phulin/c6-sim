@@ -1,0 +1,275 @@
+//! Item-specific science and culture investment for the approximate simulator.
+use std::{cmp::Ordering, collections::BTreeMap};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    ids::PlayerId,
+    model::{Game, Key, Player},
+    rules::{ResearchDef, Ruleset},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResearchKind {
+    Technology,
+    Civic,
+}
+
+impl ResearchKind {
+    pub const ALL: [Self; 2] = [Self::Technology, Self::Civic];
+
+    pub const fn from_civic(civic: bool) -> Self {
+        if civic { Self::Civic } else { Self::Technology }
+    }
+
+    pub const fn is_civic(self) -> bool {
+        matches!(self, Self::Civic)
+    }
+
+    pub fn definitions(self, rules: &Ruleset) -> &BTreeMap<Key, ResearchDef> {
+        match self {
+            Self::Technology => &rules.technologies,
+            Self::Civic => &rules.civics,
+        }
+    }
+
+    pub fn track(self, player: &Player) -> &ResearchTrack {
+        match self {
+            Self::Technology => &player.research,
+            Self::Civic => &player.civic_research,
+        }
+    }
+
+    pub(crate) fn track_mut(self, player: &mut Player) -> &mut ResearchTrack {
+        match self {
+            Self::Technology => &mut player.research,
+            Self::Civic => &mut player.civic_research,
+        }
+    }
+
+    pub fn completed(self, player: &Player, key: &str) -> bool {
+        match self {
+            Self::Technology => player.technologies.contains(key),
+            Self::Civic => player.civics.contains(key),
+        }
+    }
+
+    pub fn boosted(self, player: &Player, key: &str) -> bool {
+        match self {
+            Self::Technology => player.boosted_techs.contains(key),
+            Self::Civic => player.boosted_civics.contains(key),
+        }
+    }
+
+    pub fn available(self, rules: &Ruleset, player: &Player, key: &str) -> bool {
+        !self.completed(player, key)
+            && self.definitions(rules).get(key).is_some_and(|definition| {
+                definition
+                    .prerequisites
+                    .iter()
+                    .all(|prerequisite| self.completed(player, prerequisite))
+            })
+    }
+
+    pub(crate) fn can_select(self, rules: &Ruleset, player: &Player, key: &str) -> bool {
+        self.track(player).selected.as_deref() != Some(key) && self.available(rules, player, key)
+    }
+}
+
+/// Selection directs future income. Previously invested work stays with its item.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResearchTrack {
+    pub selected: Option<Key>,
+    pub investments: BTreeMap<Key, i32>,
+    pub overflow: i32,
+}
+
+impl ResearchTrack {
+    pub fn invested(&self, key: &str) -> i32 {
+        self.investments.get(key).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn clear_completed(&mut self, key: &str) {
+        self.investments.remove(key);
+        if self.selected.as_deref() == Some(key) {
+            self.selected = None;
+        }
+    }
+}
+
+/// Full world-era price before considering investment or banked overflow.
+pub fn full_cost(rules: &Ruleset, game: &Game, kind: ResearchKind, key: &str) -> Option<i32> {
+    let definition = kind.definitions(rules).get(key)?;
+    let percent = match definition.era.cmp(&game.world.era) {
+        Ordering::Less => 80,
+        Ordering::Equal => 100,
+        Ordering::Greater => 120,
+    };
+    Some((i64::from(definition.cost) * percent / 100).clamp(1, i64::from(i32::MAX)) as i32)
+}
+
+/// Current full price minus investment already committed to this item.
+pub fn remaining_cost(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    kind: ResearchKind,
+    key: &str,
+) -> Option<i32> {
+    let price = full_cost(rules, game, kind, key)?;
+    let player = game.players.get(actor)?;
+    Some(if kind.completed(player, key) {
+        0
+    } else {
+        price
+            .saturating_sub(kind.track(player).invested(key))
+            .max(0)
+    })
+}
+
+/// Choose the destination of future income and apply any banked ordinary income.
+pub fn select(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    kind: ResearchKind,
+    key: Key,
+) -> Result<(), String> {
+    let player = game.players.get_mut(actor).ok_or("unknown player")?;
+    if !kind.can_select(rules, player, &key) {
+        return Err("research unavailable".into());
+    }
+    kind.track_mut(player).selected = Some(key);
+    if kind.is_civic() && crate::congress::on_civic_selected(rules, game, actor) {
+        return Ok(());
+    }
+    credit_income(rules, game, actor, kind, 0)
+}
+
+/// Credit ordinary income and complete the selection when its price is paid.
+pub fn credit_income(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    kind: ResearchKind,
+    amount: i32,
+) -> Result<(), String> {
+    if amount < 0 {
+        return Err("negative research income".into());
+    }
+    let player = game.players.get(actor).ok_or("unknown player")?;
+    let track = kind.track(player);
+    let available = i64::from(track.overflow) + i64::from(amount);
+    let Some(key) = track.selected.clone() else {
+        kind.track_mut(game.players.get_mut(actor).unwrap())
+            .overflow = available.min(i64::from(i32::MAX)) as i32;
+        return Ok(());
+    };
+    if !kind.available(rules, player, &key) {
+        return Err("selected research unavailable".into());
+    }
+    let remaining = remaining_cost(rules, game, actor, kind, &key).expect("known research");
+    let spent = available.min(i64::from(remaining)) as i32;
+    let track = kind.track_mut(game.players.get_mut(actor).unwrap());
+    track.overflow = (available - i64::from(spent)).min(i64::from(i32::MAX)) as i32;
+    if spent > 0 {
+        *track.investments.entry(key.clone()).or_default() += spent;
+        if kind.is_civic() {
+            crate::culture::record_culture(game, actor, spent);
+        }
+    }
+    if spent == remaining {
+        crate::engine::grant_research(rules, game, actor, &key, kind.is_civic())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn credit_yields(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    science: i32,
+    culture: i32,
+) {
+    credit_income(rules, game, actor, ResearchKind::Technology, science.max(0))
+        .expect("valid technology track");
+    credit_income(rules, game, actor, ResearchKind::Civic, culture.max(0))
+        .expect("valid civic track");
+}
+
+/// Credit an item's one-time Eureka or Inspiration. Credit is capped by the
+/// current remaining price and can never transfer to another item.
+pub fn grant_boost(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    kind: ResearchKind,
+) -> Result<bool, String> {
+    let price = full_cost(rules, game, kind, key).ok_or("unknown research")?;
+    let player = game.players.get(actor).ok_or("unknown player")?;
+    if kind.completed(player, key) || kind.boosted(player, key) {
+        return Ok(false);
+    }
+    let civic = kind.is_civic();
+    let base = crate::civilization::research_boost_percent(rules, player, civic);
+    let percent = if civic && key == "near_future_governance" {
+        base + 50
+    } else {
+        base
+    };
+    let percent =
+        (percent + crate::environment::research_boost_bonus(game, actor, civic)).clamp(0, 100);
+    let babylon = !civic
+        && crate::civilization::traits::has(
+            rules,
+            player,
+            crate::civilization::traits::Trait::EnumaAnuEnlil,
+        );
+    let available = kind.available(rules, player, key);
+    let remaining = remaining_cost(rules, game, actor, kind, key).expect("known research");
+    let credit = ((i64::from(price) * i64::from(percent) / 100) as i32).min(remaining);
+    let player = game.players.get_mut(actor).unwrap();
+    match kind {
+        ResearchKind::Technology => player.boosted_techs.insert(key.into()),
+        ResearchKind::Civic => player.boosted_civics.insert(key.into()),
+    };
+    if credit > 0 && !babylon {
+        *kind
+            .track_mut(player)
+            .investments
+            .entry(key.into())
+            .or_default() += credit;
+        if civic {
+            crate::culture::record_culture(game, actor, credit);
+        }
+    }
+    crate::environment::research_boosted(game, actor, key, civic);
+    if babylon || (available && credit == remaining) {
+        crate::engine::grant_research(rules, game, actor, key, civic)?;
+    }
+    Ok(true)
+}
+
+pub(crate) fn validate_player(rules: &Ruleset, player: &Player) -> Result<(), String> {
+    for kind in ResearchKind::ALL {
+        let track = kind.track(player);
+        if track.overflow < 0 {
+            return Err("negative research overflow".into());
+        }
+        if let Some(key) = &track.selected
+            && !kind.available(rules, player, key)
+        {
+            return Err(format!("invalid selected research: {key}"));
+        }
+        for (key, amount) in &track.investments {
+            if *amount <= 0
+                || !kind.definitions(rules).contains_key(key)
+                || kind.completed(player, key)
+            {
+                return Err(format!("invalid research investment: {key}"));
+            }
+        }
+    }
+    Ok(())
+}

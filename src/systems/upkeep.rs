@@ -111,7 +111,7 @@ pub fn can_start_project(game: &Game, actor: PlayerId, key: &str) -> bool {
     }
 }
 pub fn project_completed(
-    _rules: &Ruleset,
+    rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     _city: CityId,
@@ -122,7 +122,7 @@ pub fn project_completed(
         "launch_earth_satellite" if p.science_victory_steps == 0 => p.science_victory_steps = 1,
         "launch_moon_landing" if p.science_victory_steps == 1 => {
             p.science_victory_steps = 2;
-            p.culture_progress += 10_000;
+            crate::research::credit_yields(rules, game, actor, 0, 10_000);
         }
         "launch_mars_colony" if p.science_victory_steps == 2 => p.science_victory_steps = 3,
         "launch_exoplanet_expedition" if p.science_victory_steps == 3 => {

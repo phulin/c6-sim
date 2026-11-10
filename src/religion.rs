@@ -1313,12 +1313,15 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     }
     let p = game.players.get_mut(actor).unwrap();
     p.gold += extra.gold;
-    p.science_progress += extra.science;
-    p.culture_progress += extra.culture;
     p.faith += pilgrimage + extra.faith;
     p.gold += gold;
-    p.science_progress += science;
-    p.culture_progress += culture;
+    crate::research::credit_yields(
+        rules,
+        game,
+        actor,
+        science.saturating_add(extra.science),
+        culture.saturating_add(extra.culture),
+    );
     vec![]
 }
 pub use beliefs::{

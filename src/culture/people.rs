@@ -578,18 +578,11 @@ pub(super) fn can_activate(
         _=>true,
     })
 }
-fn grant_yields(game: &mut Game, actor: PlayerId, y: Yields) {
+fn grant_yields(rules: &Ruleset, game: &mut Game, actor: PlayerId, y: Yields) {
     let p = game.players.get_mut(actor).unwrap();
     p.gold += y.gold;
     p.faith += y.faith;
-    p.science_progress += y.science;
-    p.culture_progress += y.culture;
-    *game
-        .systems
-        .culture
-        .lifetime_culture
-        .entry(actor)
-        .or_default() += i64::from(y.culture);
+    crate::research::credit_yields(rules, game, actor, y.science, y.culture);
 }
 fn spawn(
     rules: &Ruleset,
@@ -628,29 +621,14 @@ fn boost(
             .expect("public GP research key");
         return;
     }
-    let p = game.players.get_mut(actor).unwrap();
-    if civic {
-        p.boosted_civics.insert(key.clone());
-    } else {
-        p.boosted_techs.insert(key.clone());
-    }
-    let progress = if civic {
-        p.culture_progress
-    } else {
-        p.science_progress
-    };
-    let selected = if civic {
-        p.civic.as_deref()
-    } else {
-        p.researching.as_deref()
-    } == Some(key.as_str());
-    if selected
-        && crate::query::research_cost_in_game(rules, game, actor, &key, civic)
-            .is_some_and(|n| progress >= n)
-    {
-        crate::engine::grant_research(rules, game, actor, &key, civic)
-            .expect("boosted GP research");
-    }
+    crate::research::grant_boost(
+        rules,
+        game,
+        actor,
+        &key,
+        crate::research::ResearchKind::from_civic(civic),
+    )
+    .expect("public GP boost key");
 }
 
 pub(super) fn activate(
@@ -765,7 +743,7 @@ pub(super) fn activate(
                         .entry(building)
                         .or_default() += yields
                 }
-                PersonEffect::Yield(y) => grant_yields(game, actor, y),
+                PersonEffect::Yield(y) => grant_yields(rules, game, actor, y),
                 PersonEffect::AdjacentScience { feature, amount } => {
                     let count = match feature {
                         ScienceFeature::Artifact => game
@@ -799,6 +777,7 @@ pub(super) fn activate(
                             .count(),
                     };
                     grant_yields(
+                        rules,
                         game,
                         actor,
                         Yields {

@@ -415,7 +415,11 @@ pub fn on_civic_selected(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> b
     {
         return false;
     }
-    let Some(key) = game.players.get(actor).and_then(|p| p.civic.clone()) else {
+    let Some(key) = game
+        .players
+        .get(actor)
+        .and_then(|p| p.civic_research.selected.clone())
+    else {
         return false;
     };
     if crate::engine::grant_research(rules, game, actor, &key, true) == Ok(true) {

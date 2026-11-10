@@ -85,12 +85,14 @@ fn founding_purchase_boost_and_snapshot_use_identity_effects() {
         .unwrap()
         .1;
     assert_eq!(builder.charges, s.rules.units["builder"].charges + 2);
-    s.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .boosted_techs
-        .insert("pottery".into());
+    c6_sim::research::grant_boost(
+        &s.rules,
+        &mut s.game,
+        actor,
+        "pottery",
+        c6_sim::research::ResearchKind::Technology,
+    )
+    .unwrap();
     assert_eq!(
         c6_sim::query::research_cost(
             &s.rules,
@@ -232,6 +234,8 @@ fn spy_escape_is_a_mandatory_external_decision() {
     let p = s.game.players.get_mut(actor).unwrap();
     p.technologies = s.rules.technologies.keys().cloned().collect();
     p.civics = s.rules.civics.keys().cloned().collect();
+    p.research = Default::default();
+    p.civic_research = Default::default();
     let home = p.cities[0];
     s.execute(
         actor,

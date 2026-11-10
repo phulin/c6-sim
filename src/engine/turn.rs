@@ -165,65 +165,13 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
             }
         }
     }
-    crate::culture::record_culture(game, actor, total.culture);
-    let research_cost = game
-        .players
-        .get(actor)
-        .unwrap()
-        .researching
-        .as_deref()
-        .and_then(|k| query::research_cost_in_game(rules, game, actor, k, false));
-    let civic_cost = game
-        .players
-        .get(actor)
-        .unwrap()
-        .civic
-        .as_deref()
-        .and_then(|k| query::research_cost_in_game(rules, game, actor, k, true));
     let p = game.players.get_mut(actor).unwrap();
     p.gold = p
         .gold
         .saturating_add(total.gold)
         .saturating_sub(maintenance);
     p.faith = p.faith.saturating_add(total.faith);
-    p.science_progress += total.science;
-    p.culture_progress += total.culture;
-    if let Some(k) = p.researching.clone() {
-        let d = &rules.technologies[&k];
-        let cost = research_cost.unwrap();
-        if p.science_progress >= cost {
-            p.science_progress -= cost;
-            p.technologies.insert(k.clone());
-            p.researching = None;
-            p.era = p.era.max(d.era);
-            game.flow
-                .pending_events
-                .push_back(GameEvent::ResearchCompleted {
-                    actor,
-                    key: k.clone(),
-                    civic: false,
-                });
-            events.push(format!("Researched {k}"));
-        }
-    }
-    if let Some(k) = p.civic.clone() {
-        let d = &rules.civics[&k];
-        let cost = civic_cost.unwrap();
-        if p.culture_progress >= cost {
-            p.culture_progress -= cost;
-            p.civics.insert(k.clone());
-            p.civic = None;
-            p.era = p.era.max(d.era);
-            game.flow
-                .pending_events
-                .push_back(GameEvent::ResearchCompleted {
-                    actor,
-                    key: k.clone(),
-                    civic: true,
-                });
-            events.push(format!("Completed civic {k}"));
-        }
-    }
+    crate::research::credit_yields(rules, game, actor, total.science, total.culture);
 }
 
 fn settle_fortification(game: &mut Game, actor: PlayerId) {
@@ -280,67 +228,5 @@ fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId, movement: i32, att
     let rested = unit.movement == movement && unit.attacks_remaining == attacks;
     if can_heal && (rested || unit.fortified || active_heal) {
         unit.hp = (unit.hp + heal_base + heal_bonus).min(100);
-    }
-}
-
-/// A newly triggered boost can complete a selected research item immediately;
-/// subsequent selections remain external decisions.
-pub(super) fn finish_boosted_research(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    key: &str,
-    civic: bool,
-    events: &mut Vec<String>,
-) {
-    if !civic
-        && game.players.get(actor).is_some_and(|p| {
-            p.boosted_techs.contains(key)
-                && crate::civilization::traits::has(
-                    rules,
-                    p,
-                    crate::civilization::traits::Trait::EnumaAnuEnlil,
-                )
-        })
-    {
-        if super::grant_research(rules, game, actor, key, false)
-            .expect("boost references known research")
-        {
-            events.push(format!("Researched {key} from Babylon eureka"));
-        }
-        return;
-    }
-    let Some(cost) = query::research_cost_in_game(rules, game, actor, key, civic) else {
-        return;
-    };
-    let p = game.players.get_mut(actor).unwrap();
-    if civic {
-        if p.civic.as_deref() == Some(key) && p.culture_progress >= cost {
-            p.culture_progress -= cost;
-            p.civics.insert(key.into());
-            p.civic = None;
-            p.era = p.era.max(rules.civics[key].era);
-            game.flow
-                .pending_events
-                .push_back(GameEvent::ResearchCompleted {
-                    actor,
-                    key: key.into(),
-                    civic: true,
-                });
-            events.push(format!("Completed civic {key} after inspiration"));
-        }
-    } else if p.researching.as_deref() == Some(key) && p.science_progress >= cost {
-        p.science_progress -= cost;
-        p.technologies.insert(key.into());
-        p.researching = None;
-        p.era = p.era.max(rules.technologies[key].era);
-        game.flow
-            .pending_events
-            .push_back(GameEvent::ResearchCompleted {
-                actor,
-                key: key.into(),
-                civic: false,
-            });
-        events.push(format!("Researched {key} after eureka"));
     }
 }

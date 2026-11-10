@@ -26,19 +26,13 @@ zero and is never inferred from removed objects. `WonderCompleted` records both
 the general completion and era-specific completion; do not additionally record
 `WonderBuilt` for that same completion.
 
-`eligible` is a pure query. `apply` inserts only previously absent boost IDs for
-unfinished research, preserving existing boosted sets and progress. Technology
-keys precede civic keys and both use `BTreeMap` key order. Core integration applies
-triggers after commands and handles selected research completion through the normal
-completion callback; it never chooses the next research. Multiple newly eligible
-boosts are deterministic. The simulator's existing cost-discount representation
-remains: effective cost is base cost times `(100 - boost_percent) / 100` using
-integer hundredths. The contextual query supplies civilization and era/dedication
-bonuses; normal Gathering Storm baseline is 40%, China's additional benefit is
-10 percentage points, and applicable dedication bonuses are supplied by environment.
-This is not a separate accumulated research-credit model and does not claim native
-overflow behavior. Babylon's full Eureka behavior belongs to the civilization/core
-completion hook.
+`eligible` is a pure query. `apply` credits each newly eligible unfinished item
+through the same grant used by scripted Eureka and Inspiration rewards. Technology
+keys precede civic keys and both use `BTreeMap` key order. Historical boost IDs
+persist after completion. A boost may finish an item that already has enough work,
+including an unselected item, and the engine never chooses a successor. The
+[investment model](research-progress.md) defines era prices, boost credit, Babylon's
+full Eureka and ordinary overflow.
 
 Geography now enables Astrology from an actual natural-wonder discovery and Foreign
 Trade from discovery of a second continent. Both use persistent typed discovery
