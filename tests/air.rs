@@ -172,6 +172,11 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     g.cities
         .get_mut(enemy_city)
         .unwrap()
+        .religious_pressure
+        .insert(religion, 100000);
+    g.cities
+        .get_mut(enemy_city)
+        .unwrap()
         .religion_followers
         .insert(religion, 8);
     let dead = unit(&mut g, 1, "warrior", 4);

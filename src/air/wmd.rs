@@ -248,12 +248,8 @@ pub(super) fn launch(
         .collect();
     for id in city_ids {
         let c = game.cities.get_mut(id).unwrap();
-        let old_population = c.population;
         c.population = (c.population / 2).max(1);
-        for followers in c.religion_followers.values_mut() {
-            *followers = (u64::from(*followers) * u64::from(c.population)
-                / u64::from(old_population.max(1))) as u32;
-        }
+        crate::religion::recompute_followers(c);
         c.hp = 1;
         c.walls = 0;
         crate::city_economy::assign_citizens(rules, game, id);
