@@ -6,6 +6,15 @@ use c6_sim::{
     rules::Ruleset,
     setup::{GameConfig, new_game},
 };
+fn history(game: &Game, owner: u32, event: c6_sim::research_boosts::Historical) -> u32 {
+    game.systems
+        .research_boosts
+        .players
+        .get(&PlayerId(owner))
+        .and_then(|h| h.counters.get(&event))
+        .copied()
+        .unwrap_or(0)
+}
 fn fixture() -> (Ruleset, Game) {
     let mut r = stock_ruleset();
     air::install_rules(&mut r);
@@ -118,6 +127,7 @@ fn patrol_intercepts_once_and_queries_preserve_rng() {
     };
     air::validate(&r, &g, PlayerId(1), &c).unwrap();
     air::apply(&r, &mut g, PlayerId(1), c);
+    g.units.get_mut(bomber).unwrap().hp = 1;
     let before = g.rng.clone();
     let commands = air::legal_commands(&r, &g, PlayerId(0));
     assert!(commands.contains(&Command::Strike {
@@ -137,6 +147,12 @@ fn patrol_intercepts_once_and_queries_preserve_rng() {
     assert_eq!(before.map, g.rng.map);
     assert_eq!(before.policy, g.rng.policy);
     assert!(g.systems.air.aircraft[&fighter].intercepted);
+    use c6_sim::research_boosts::Historical::*;
+    assert_eq!(history(&g, 0, AircraftUsedInCombat), 1);
+    assert_eq!(history(&g, 1, AircraftUsedInCombat), 1);
+    assert_eq!(history(&g, 0, FighterKill), 0);
+    assert_eq!(history(&g, 1, FighterKill), 1);
+    assert!(g.units.contains(target));
     assert!(g.units.get(bomber).is_none_or(|u| u.hp < 100));
     air::on_player_turn(&r, &mut g, PlayerId(1));
     assert!(!g.systems.air.aircraft[&fighter].intercepted);
@@ -158,6 +174,44 @@ fn antiair_is_automatic_without_policy_command() {
         },
     );
     assert!(g.units.get(bomber).is_none_or(|u| u.hp < 100));
+    use c6_sim::research_boosts::Historical::*;
+    assert_eq!(history(&g, 0, AircraftUsedInCombat), 1);
+    assert_eq!(history(&g, 0, FighterKill), 0);
+
+    let (r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    let fighter = unit(&mut g, 0, "fighter", 0);
+    let target = unit(&mut g, 1, "tank", 3);
+    air::reconcile(&r, &mut g);
+    let mut expected = g.rng.clone();
+    expected.gameplay.below(11);
+    act(
+        &r,
+        &mut g,
+        Command::Strike {
+            unit: fighter,
+            target: Target::Unit(target),
+        },
+    );
+    assert!(g.units.contains(target));
+    assert_eq!(history(&g, 0, FighterKill), 0);
+    assert_eq!(g.rng, expected);
+    g.units.get_mut(target).unwrap().hp = 1;
+    g.units.get_mut(fighter).unwrap().movement = 10;
+    g.units.get_mut(fighter).unwrap().attacks_remaining = 1;
+    expected.gameplay.below(11);
+    act(
+        &r,
+        &mut g,
+        Command::Strike {
+            unit: fighter,
+            target: Target::Unit(target),
+        },
+    );
+    assert!(!g.units.contains(target));
+    assert_eq!(history(&g, 0, AircraftUsedInCombat), 2);
+    assert_eq!(history(&g, 0, FighterKill), 1);
+    assert_eq!(g.rng, expected);
 }
 #[test]
 fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
@@ -192,7 +246,18 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
         device: Device::Nuclear,
         plot: PlotId(3),
     };
+    let blast_rng = g.rng.clone();
     act(&r, &mut g, cmd.clone());
+    assert_eq!(g.rng, blast_rng);
+    assert_eq!(
+        history(
+            &g,
+            0,
+            c6_sim::research_boosts::Historical::NuclearDeviceDetonated
+        ),
+        1
+    );
+
     assert_eq!(g.systems.air.arsenals[&PlayerId(0)].nuclear, 0);
     assert!(air::validate(&r, &g, PlayerId(0), &cmd).is_err());
     assert!(!g.units.contains(dead));
@@ -223,6 +288,46 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     air::on_round(&r, &mut g);
     assert!(g.systems.air.fallout.is_empty());
     air::validate_state(&r, &g).unwrap();
+
+    // An intercepted bomber spends its device but never records a detonation.
+    let (r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    let bomber = unit(&mut g, 0, "bomber", 0);
+    g.units.get_mut(bomber).unwrap().hp = 1;
+    unit(&mut g, 1, "mobile_sam", 4);
+    air::reconcile(&r, &mut g);
+    air::on_project_completed(&mut g, PlayerId(0), "manhattan_project");
+    air::on_project_completed(&mut g, PlayerId(0), "build_nuclear_device");
+    let mut expected = g.rng.clone();
+    expected.gameplay.below(11);
+    act(
+        &r,
+        &mut g,
+        Command::Launch {
+            launcher: Launcher::Bomber(bomber),
+            device: Device::Nuclear,
+            plot: PlotId(3),
+        },
+    );
+    assert_eq!(g.systems.air.arsenals[&PlayerId(0)].nuclear, 0);
+    assert_eq!(g.systems.air.detonations, 0);
+    assert_eq!(
+        history(
+            &g,
+            0,
+            c6_sim::research_boosts::Historical::NuclearDeviceDetonated
+        ),
+        0
+    );
+    assert_eq!(
+        history(
+            &g,
+            0,
+            c6_sim::research_boosts::Historical::AircraftUsedInCombat
+        ),
+        1
+    );
+    assert_eq!(g.rng, expected);
 }
 #[test]
 fn thermonuclear_radius_and_fog_are_explicit() {

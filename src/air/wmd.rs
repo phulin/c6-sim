@@ -199,6 +199,11 @@ pub(super) fn launch(
     let mut intercepted = false;
     match l {
         Launcher::Bomber(id) => {
+            research_boosts::record(
+                game,
+                actor,
+                ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
+            );
             let damage = intercept(rules, game, actor, id, plot);
             intercepted = damage >= 50 || !game.units.contains(id);
             if let Some(u) = game.units.get_mut(id) {
@@ -272,6 +277,11 @@ pub(super) fn launch(
             .insert(p, game.turn.saturating_add(duration));
     }
     game.systems.air.detonations = game.systems.air.detonations.saturating_add(1);
+    research_boosts::record(
+        game,
+        actor,
+        ResearchEvent::Occurred(Historical::NuclearDeviceDetonated),
+    );
     game.world.co2 = game
         .world
         .co2

@@ -1,5 +1,6 @@
 //! Approximate, public-documentation-inspired air operations. Decisions are external.
 mod wmd;
+use crate::research_boosts::{self, Event as ResearchEvent, Historical};
 use crate::{
     ids::*,
     model::*,
@@ -272,6 +273,13 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             game.systems.air.aircraft.get_mut(&unit).unwrap().patrol = None;
         }
         Command::Strike { unit, target } => {
+            research_boosts::record(
+                game,
+                actor,
+                ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
+            );
+            let fighter =
+                rules.units[&game.units.get(unit).unwrap().kind].class == UnitClass::AirFighter;
             let plot = target_info(game, &target).unwrap().1;
             intercept(rules, game, actor, unit, plot);
             if let Some(u) = game.units.get(unit) {
@@ -292,7 +300,14 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                     Target::Unit(id) => {
                         game.units.get_mut(id).unwrap().hp -= damage;
                         if game.units.get(id).unwrap().hp <= 0 {
-                            remove_unit(game, id)
+                            remove_unit(game, id);
+                            if fighter {
+                                research_boosts::record(
+                                    game,
+                                    actor,
+                                    ResearchEvent::Occurred(Historical::FighterKill),
+                                );
+                            }
                         }
                     }
                     Target::City(id) => {
@@ -378,6 +393,18 @@ fn intercept(
         return 0;
     };
     let defense = rules.units[&u.kind].melee.max(10);
+    let defending_fighter = game
+        .units
+        .get(id)
+        .filter(|u| rules.units[&u.kind].class == UnitClass::AirFighter)
+        .map(|u| u.owner);
+    if let Some(owner) = defending_fighter {
+        research_boosts::record(
+            game,
+            owner,
+            ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
+        );
+    }
     let damage = ((30.0 * ((strength - defense) as f64 * 0.04).exp()) as i32
         + game.rng.gameplay.below(11).unwrap() as i32
         - 5)
@@ -387,7 +414,14 @@ fn intercept(
     }
     game.units.get_mut(attacker).unwrap().hp -= damage;
     if game.units.get(attacker).unwrap().hp <= 0 {
-        remove_unit(game, attacker)
+        remove_unit(game, attacker);
+        if let Some(owner) = defending_fighter {
+            research_boosts::record(
+                game,
+                owner,
+                ResearchEvent::Occurred(Historical::FighterKill),
+            );
+        }
     }
     damage
 }
