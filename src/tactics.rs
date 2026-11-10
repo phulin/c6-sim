@@ -463,10 +463,10 @@ pub fn escort(game: &Game, id: UnitId) -> Option<UnitId> {
     game.systems.tactics.units.get(&id).and_then(|s| s.escort)
 }
 fn unlink(game: &mut Game, id: UnitId) {
-    if let Some(other) = escort(game, id) {
-        if let Some(s) = game.systems.tactics.units.get_mut(&other) {
-            s.escort = None;
-        }
+    if let Some(other) = escort(game, id)
+        && let Some(s) = game.systems.tactics.units.get_mut(&other)
+    {
+        s.escort = None;
     }
     if let Some(s) = game.systems.tactics.units.get_mut(&id) {
         s.escort = None;
