@@ -444,8 +444,8 @@ pub fn production_percent(game: &Game, city: CityId, production: &Production) ->
     {
         return 20;
     }
-    if let Production::Project(key) = production {
-        if (matches!(
+    if let Production::Project(key) = production
+        && ((matches!(
             key.as_str(),
             "manhattan_project"
                 | "operation_ivy"
@@ -469,9 +469,9 @@ pub fn production_percent(game: &Game, city: CityId, production: &Production) ->
             city,
             GovernorKind::Pingala,
             Some(Promotion::SpaceInitiative),
-        )) {
-            return 30;
-        }
+        )))
+    {
+        return 30;
     }
     if matches!(production, Production::District { .. })
         && governor_has(

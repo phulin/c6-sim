@@ -1642,15 +1642,14 @@ pub fn on_citystate_event(
             }
         }
         GameEvent::ReligionConverted { actor, city, .. }
-            if has_suzerain_ability(game, *actor, SuzerainAbility::Fez) =>
+            if has_suzerain_ability(game, *actor, SuzerainAbility::Fez)
+                && game.systems.diplomacy.fez_converted.insert((*actor, *city)) =>
         {
-            if game.systems.diplomacy.fez_converted.insert((*actor, *city)) {
-                let amount = game.cities.get(*city).map_or(0, |c| {
-                    c.population.min(i32::MAX as u32 / 2000) as i32 * 2000
-                });
-                if let Some(p) = game.players.get_mut(*actor) {
-                    p.science_progress = p.science_progress.saturating_add(amount);
-                }
+            let amount = game.cities.get(*city).map_or(0, |c| {
+                c.population.min(i32::MAX as u32 / 2000) as i32 * 2000
+            });
+            if let Some(p) = game.players.get_mut(*actor) {
+                p.science_progress = p.science_progress.saturating_add(amount);
             }
         }
         _ => {}

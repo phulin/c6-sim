@@ -753,18 +753,18 @@ fn grant_unit_abilities(rules: &Ruleset, game: &mut Game, unit: UnitId, entered:
             NaturalWonder::GiantsCauseway if land_combat => gifts.push(Gift::SpearOfFionn),
             NaturalWonder::Matterhorn if land_combat => gifts.push(Gift::AlpineTraining),
             NaturalWonder::MountEverest if religious => gifts.push(Gift::EverestTraining),
-            NaturalWonder::Lysefjord if naval => {
-                if game
-                    .systems
-                    .geography
-                    .fjord_visits
-                    .entry(unit)
-                    .or_default()
-                    .insert(format!("{}:{}", id.0, u.kind))
-                {
-                    let u = game.units.get_mut(unit).unwrap();
-                    u.experience = u.experience.max(15 * (u.promotions.len() as u32 + 1));
-                }
+            NaturalWonder::Lysefjord
+                if naval
+                    && game
+                        .systems
+                        .geography
+                        .fjord_visits
+                        .entry(unit)
+                        .or_default()
+                        .insert(format!("{}:{}", id.0, u.kind)) =>
+            {
+                let u = game.units.get_mut(unit).unwrap();
+                u.experience = u.experience.max(15 * (u.promotions.len() as u32 + 1));
             }
             _ => {}
         }
