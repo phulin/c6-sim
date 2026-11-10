@@ -390,7 +390,7 @@ pub fn improvement_housing_hundredths(rules: &Ruleset, game: &Game, city: CityId
     c.territory
         .iter()
         .filter_map(|id| game.board.get(*id))
-        .filter(|p| !p.pillaged && p.owner == Some(c.owner))
+        .filter(|p| p.owner == Some(c.owner))
         .filter_map(|p| p.improvement.as_ref())
         .filter(|i| !i.pillaged)
         .map(|i| {

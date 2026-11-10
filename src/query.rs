@@ -254,7 +254,6 @@ pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
     }
     if let Some(i) = &p.improvement
         && !i.pillaged
-        && !p.pillaged
         && let Some(def) = rules.improvements.get(&i.kind)
     {
         y += def.yields;
@@ -270,9 +269,7 @@ pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
         y += crate::standard_rules::improvement_yield_bonus(player, p);
         y += crate::religion::plot_yields(rules, game, p.owner.unwrap(), plot);
     }
-    if !p.pillaged {
-        y += crate::culture::corporation_tile_yields(game, plot);
-    }
+    y += crate::culture::corporation_tile_yields(game, plot);
     y += crate::geography::tile_yields(rules, game, plot);
     y += crate::environment::plot_yield_adjustment(game, plot);
     y += crate::civilization::traits::contextual_plot_yields(rules, game, plot);
@@ -839,6 +836,7 @@ pub fn can_place_district(
         || p.district.is_some()
         || p.wonder.is_some()
         || p.terrain == Terrain::Mountain
+        || crate::geography::natural_wonder_at(game, plot).is_some()
         || game.board.distance(c.plot, plot).is_none_or(|d| d > 3)
     {
         return Err("invalid district plot".into());
@@ -1000,6 +998,7 @@ pub fn can_produce(
                 || p.district.is_some()
                 || p.wonder.is_some()
                 || p.terrain == Terrain::Mountain
+                || crate::geography::natural_wonder_at(game, *plot).is_some()
                 || d.required_terrain.is_some_and(|t| t != p.terrain)
                 || d.required_feature.is_some_and(|f| p.feature != Some(f))
                 || d.coastal

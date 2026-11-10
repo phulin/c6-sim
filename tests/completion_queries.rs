@@ -341,3 +341,38 @@ fn happiness_improves_nonfood_yields_and_earned_bonus_uses_current_amenities() {
     game.cities.get_mut(city_id).unwrap().amenities_bonus = 0;
     assert_eq!(query::city_yields(&rules, &game, city_id), ordinary);
 }
+
+#[test]
+fn pillaging_a_route_preserves_intact_improvement_yields_and_housing() {
+    let (rules, mut game, a, _) = fixture();
+    let city_id = city(&mut game, a, PlotId(20));
+    let plot = PlotId(21);
+    game.cities.get_mut(city_id).unwrap().territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(a);
+    tile.road = 1;
+    tile.improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    let yields = query::tile_yields(&rules, &game, plot);
+    let housing = c6_sim::city_economy::housing_hundredths(&rules, &game, city_id);
+    game.board.get_mut(plot).unwrap().pillaged = true;
+    assert_eq!(query::tile_yields(&rules, &game, plot), yields);
+    assert_eq!(
+        c6_sim::city_economy::housing_hundredths(&rules, &game, city_id),
+        housing
+    );
+    game.board
+        .get_mut(plot)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert!(query::tile_yields(&rules, &game, plot).food < yields.food);
+    assert_eq!(
+        c6_sim::city_economy::housing_hundredths(&rules, &game, city_id),
+        housing - 50
+    );
+}
