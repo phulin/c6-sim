@@ -97,9 +97,11 @@ fn science_projects_ordered_and_expedition_requires_travel() {
             .iter()
             .any(|v| v.kind == VictoryKind::Science)
     );
-    for _ in 0..50 {
+    for _ in 0..49 {
         systems::on_player_turn(&rules, &mut game, actor);
     }
+    assert!(!won(&game, actor, VictoryKind::Science));
+    systems::on_player_turn(&rules, &mut game, actor);
     assert!(
         systems::victories(&game)
             .iter()
@@ -261,4 +263,249 @@ fn congress_waits_for_explicit_votes_and_uses_favor_cost() {
     systems::on_round(&rules, &mut game);
     assert!(game.world.congress.is_none());
     assert_eq!(game.players.get(a).unwrap().diplomatic_victory_points, 2);
+}
+
+fn empty_world() -> (c6_sim::rules::Ruleset, Game) {
+    let (rules, mut game) = fixture();
+    let units: Vec<_> = game.units.ids().collect();
+    for id in units {
+        game.units.remove(id);
+    }
+    for (_, p) in game.players.iter_mut() {
+        p.units.clear();
+    }
+    for plot in game.board.plots.iter_mut().take(20) {
+        plot.terrain = Terrain::Grassland;
+        plot.hills = false;
+        plot.feature = None;
+    }
+    (rules, game)
+}
+fn add_city(
+    game: &mut Game,
+    owner: PlayerId,
+    founder: PlayerId,
+    plot: PlotId,
+    capital: bool,
+) -> CityId {
+    let id = game.cities.insert(City {
+        owner,
+        founder,
+        plot,
+        name: format!("City {}", plot.0),
+        population: 3,
+        capital,
+        loyalty: 100,
+        hp: 200,
+        territory: [plot].into(),
+        ..City::default()
+    });
+    let p = game.players.get_mut(owner).unwrap();
+    p.cities.push(id);
+    if capital && owner == founder {
+        p.capital = Some(id);
+    }
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.city = Some(id);
+    tile.owner = Some(owner);
+    id
+}
+fn won(game: &Game, player: PlayerId, kind: VictoryKind) -> bool {
+    systems::victories(game)
+        .iter()
+        .any(|v| v.player == player && v.kind == kind)
+}
+
+#[test]
+fn domination_needs_every_original_capital_including_unfounded_opponents() {
+    let (_, mut game) = empty_world();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    add_city(&mut game, a, a, PlotId(0), true);
+    assert!(
+        !won(&game, a, VictoryKind::Domination),
+        "an unfounded rival capital cannot be counted as conquered"
+    );
+    let rival = add_city(&mut game, b, b, PlotId(4), true);
+    assert!(!won(&game, a, VictoryKind::Domination));
+    game.cities.get_mut(rival).unwrap().owner = a;
+    game.board.get_mut(PlotId(4)).unwrap().owner = Some(a);
+    game.players.get_mut(b).unwrap().cities.clear();
+    game.players.get_mut(b).unwrap().capital = None;
+    game.players.get_mut(a).unwrap().cities.push(rival);
+    assert!(won(&game, a, VictoryKind::Domination));
+}
+#[test]
+fn religious_victory_requires_strict_majority_of_cities_in_each_major() {
+    let (_, mut game) = empty_world();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    let holy = add_city(&mut game, a, a, PlotId(0), true);
+    let religion = game.world.religions.insert(Religion {
+        founder: a,
+        holy_city: Some(holy),
+        name: "Faith".into(),
+        ..Religion::default()
+    });
+    game.players.get_mut(a).unwrap().religion = Some(religion);
+    game.cities
+        .get_mut(holy)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 2);
+    let first = add_city(&mut game, b, b, PlotId(4), true);
+    let second = add_city(&mut game, b, b, PlotId(8), false);
+    game.cities
+        .get_mut(first)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 2);
+    assert!(
+        !won(&game, a, VictoryKind::Religion),
+        "one of two rival cities is only half"
+    );
+    game.cities
+        .get_mut(second)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 1);
+    assert!(
+        !won(&game, a, VictoryKind::Religion),
+        "one follower out of three is not a city majority"
+    );
+    game.cities
+        .get_mut(second)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 2);
+    assert!(won(&game, a, VictoryKind::Religion));
+}
+#[test]
+fn culture_victory_must_exceed_largest_opponent_domestic_total() {
+    let (_, mut game) = empty_world();
+    let a = PlayerId(0);
+    game.players.get_mut(PlayerId(1)).unwrap().domestic_tourists = 10;
+    game.players.insert(Player {
+        name: "Third".into(),
+        alive: true,
+        domestic_tourists: 20,
+        ..Player::default()
+    });
+    game.players.get_mut(a).unwrap().visiting_tourists = 20;
+    assert!(!won(&game, a, VictoryKind::Culture));
+    game.players.get_mut(a).unwrap().visiting_tourists = 21;
+    assert!(won(&game, a, VictoryKind::Culture));
+}
+#[test]
+fn diplomatic_victory_requires_twenty_points() {
+    let (_, mut game) = empty_world();
+    let a = PlayerId(0);
+    game.players.get_mut(a).unwrap().diplomatic_victory_points = 19;
+    assert!(!won(&game, a, VictoryKind::Diplomacy));
+    game.players.get_mut(a).unwrap().diplomatic_victory_points = 20;
+    assert!(won(&game, a, VictoryKind::Diplomacy));
+}
+#[test]
+fn score_waits_for_limit_and_breaks_ties_by_player_id() {
+    let (_, mut game) = empty_world();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    add_city(&mut game, a, a, PlotId(0), true);
+    add_city(&mut game, b, b, PlotId(4), true);
+    game.turn = game.world.turn_limit - 1;
+    assert!(!won(&game, a, VictoryKind::Score));
+    assert!(!won(&game, b, VictoryKind::Score));
+    game.turn += 1;
+    assert!(won(&game, a, VictoryKind::Score));
+    assert!(!won(&game, b, VictoryKind::Score));
+    game.players.get_mut(b).unwrap().era_score += 1;
+    assert!(won(&game, b, VictoryKind::Score));
+    assert!(!won(&game, a, VictoryKind::Score));
+}
+#[test]
+fn expired_route_restores_trader_with_rules_movement_and_membership() {
+    let (rules, mut game) = empty_world();
+    let a = PlayerId(0);
+    let origin = add_city(&mut game, a, a, PlotId(0), true);
+    let destination = add_city(&mut game, a, a, PlotId(4), false);
+    let route = game.trade_routes.insert(TradeRoute {
+        owner: a,
+        origin,
+        destination,
+        remaining_turns: 1,
+        yields: c6_sim::yields::Yields {
+            gold: 300,
+            ..Default::default()
+        },
+    });
+    systems::on_player_turn(&rules, &mut game, a);
+    assert!(!game.trade_routes.contains(route));
+    let (id, trader) = game.units.iter().find(|(_, u)| u.kind == "trader").unwrap();
+    assert_eq!(trader.plot, PlotId(0));
+    assert_eq!(trader.movement, rules.units["trader"].movement);
+    assert!(game.players.get(a).unwrap().units.contains(&id));
+    systems::on_player_turn(&rules, &mut game, a);
+    assert_eq!(
+        game.units
+            .iter()
+            .filter(|(_, u)| u.kind == "trader")
+            .count(),
+        1
+    );
+}
+#[test]
+fn blocked_expired_route_waits_without_income_then_returns_when_space_opens() {
+    let (rules, mut game) = empty_world();
+    let a = PlayerId(0);
+    let origin = add_city(&mut game, a, a, PlotId(0), true);
+    let destination = add_city(&mut game, a, a, PlotId(4), false);
+    let route = game.trade_routes.insert(TradeRoute {
+        owner: a,
+        origin,
+        destination,
+        remaining_turns: 1,
+        yields: c6_sim::yields::Yields {
+            gold: 300,
+            ..Default::default()
+        },
+    });
+    let plots: Vec<_> = std::iter::once(PlotId(0))
+        .chain(game.board.neighbors(PlotId(0)))
+        .collect();
+    let mut blockers = vec![];
+    for plot in plots {
+        let id = game.units.insert(Unit {
+            owner: a,
+            kind: "builder".into(),
+            plot,
+            hp: 100,
+            charges: 3,
+            ..Unit::default()
+        });
+        game.players.get_mut(a).unwrap().units.push(id);
+        blockers.push(id);
+    }
+    systems::on_player_turn(&rules, &mut game, a);
+    assert_eq!(game.trade_routes.get(route).unwrap().remaining_turns, 0);
+    assert!(!game.units.iter().any(|(_, u)| u.kind == "trader"));
+    let income = c6_sim::query::city_yields(&rules, &game, origin);
+    game.trade_routes.get_mut(route).unwrap().yields.gold = 999_999;
+    assert_eq!(
+        c6_sim::query::city_yields(&rules, &game, origin).gold,
+        income.gold
+    );
+    let released = blockers[0];
+    game.units.remove(released);
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .units
+        .retain(|&id| id != released);
+    systems::on_player_turn(&rules, &mut game, a);
+    assert!(!game.trade_routes.contains(route));
+    assert!(
+        game.units
+            .iter()
+            .any(|(_, u)| u.kind == "trader" && u.plot == PlotId(0))
+    );
 }

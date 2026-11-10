@@ -39,6 +39,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         }
         if game.trade_routes.iter().any(|(_, r)| {
             r.owner == actor
+                && r.remaining_turns > 0
                 && game
                     .cities
                     .get(r.destination)
@@ -107,14 +108,17 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
             continue;
         }
         if r.remaining_turns <= 1 {
+            let Some(plot) = crate::engine::deployment_plot(rules, game, r.origin, "trader") else {
+                game.trade_routes.get_mut(id).unwrap().remaining_turns = 0;
+                continue;
+            };
             game.trade_routes.remove(id);
-            let plot = game.cities.get(r.origin).unwrap().plot;
             let unit = game.units.insert(Unit {
                 owner: actor,
                 kind: "trader".into(),
                 plot,
                 hp: 100,
-                movement: 200,
+                movement: rules.units["trader"].movement,
                 ..Unit::default()
             });
             game.players.get_mut(actor).unwrap().units.push(unit);
