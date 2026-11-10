@@ -8,8 +8,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TacticsState {
+    #[serde(default)]
+    pub civilian_origins: BTreeMap<UnitId, PlayerId>,
+    #[serde(default)]
+    pub liberation: BTreeMap<UnitId, PlayerId>,
+    #[serde(default)]
+    pub free_promotions: BTreeMap<UnitId, u32>,
     pub units: BTreeMap<UnitId, UnitTactics>,
     pub city_attacks: BTreeSet<CityId>,
+    #[serde(default)]
+    pub city_attack_counts: BTreeMap<CityId, u32>,
+    #[serde(default)]
+    pub strongest_ranged: BTreeMap<PlayerId, i32>,
+    #[serde(default)]
+    pub strongest_melee: BTreeMap<PlayerId, i32>,
     pub pillaged_buildings: BTreeMap<DistrictId, BTreeSet<String>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -27,6 +39,8 @@ impl Default for UnitTactics {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PillageTarget {
+    Civilian(UnitId),
+    Outpost,
     Improvement,
     Route,
     District,
@@ -34,14 +48,68 @@ pub enum PillageTarget {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
-    Pillage { unit: UnitId, target: PillageTarget },
-    Repair { unit: UnitId, target: PillageTarget },
-    CityRangedAttack { city: CityId, target: UnitId },
-    CaptureCivilian { unit: UnitId, target: UnitId },
-    FormFormation { unit: UnitId, other: UnitId },
-    LinkEscort { military: UnitId, civilian: UnitId },
-    UnlinkEscort { unit: UnitId },
-    Promote { unit: UnitId, promotion: String },
+    PlunderTradeRoute {
+        unit: UnitId,
+        route: TradeRouteId,
+    },
+    Jump {
+        unit: UnitId,
+        to: PlotId,
+    },
+    Pillage {
+        unit: UnitId,
+        target: PillageTarget,
+    },
+    Repair {
+        unit: UnitId,
+        target: PillageTarget,
+    },
+    CityRangedAttack {
+        city: CityId,
+        target: UnitId,
+    },
+    CaptureCivilian {
+        unit: UnitId,
+        target: UnitId,
+    },
+    FormFormation {
+        unit: UnitId,
+        other: UnitId,
+    },
+    LinkEscort {
+        military: UnitId,
+        civilian: UnitId,
+    },
+    UnlinkEscort {
+        unit: UnitId,
+    },
+    Promote {
+        unit: UnitId,
+        promotion: String,
+    },
+    CoastalRaid {
+        unit: UnitId,
+        plot: PlotId,
+        target: PillageTarget,
+    },
+    ResolveCivilian {
+        unit: UnitId,
+        liberate: bool,
+    },
+    Engineer {
+        unit: UnitId,
+        work: EngineerWork,
+    },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EngineerWork {
+    Fort,
+    Road,
+    MissileSilo,
+    Contribute { city: CityId },
+    Airstrip,
+    Railroad,
+    MountainTunnel { plot: PlotId },
 }
 fn military(rules: &Ruleset, u: &Unit) -> bool {
     rules.units.get(&u.kind).is_some_and(|d| {
@@ -75,9 +143,47 @@ pub fn validate(
     if !p.alive {
         return Err("player eliminated".into());
     }
+    if has_pending_decision(game, actor) && !matches!(cmd, Command::ResolveCivilian { .. }) {
+        return Err("resolve civilian liberation first".into());
+    }
     let own = |id| game.units.get(id).filter(|u| u.owner == actor && u.hp > 0);
     let ready = |id| own(id).filter(|u| u.movement > 0);
     let valid = match cmd {
+        Command::PlunderTradeRoute { unit, route } => {
+            crate::trade::validate_plunder(rules, game, actor, *unit, *route).is_ok()
+        }
+        Command::Jump { unit, to } => ready(*unit).is_some_and(|u| {
+            gdr_upgrade(rules, game, *unit, "cybernetics")
+                && game.board.distance(u.plot, *to) == Some(2)
+                && game
+                    .players
+                    .get(actor)
+                    .is_some_and(|p| p.discovered.contains(to))
+                && game.board.neighbors(u.plot).into_iter().any(|mid| {
+                    game.board
+                        .get(mid)
+                        .is_some_and(|p| p.terrain == Terrain::Mountain)
+                        && game.board.neighbors(mid).contains(to)
+                })
+                && crate::query::can_enter(rules, game, *unit, *to)
+        }),
+        Command::Engineer { unit, work } => {
+            engineers::validate(rules, game, actor, *unit, work).is_ok()
+        }
+        Command::ResolveCivilian { unit, liberate } => {
+            own(*unit).is_some()
+                && game
+                    .systems
+                    .tactics
+                    .liberation
+                    .get(unit)
+                    .is_some_and(|owner| {
+                        !*liberate || game.players.get(*owner).is_some_and(|p| p.alive)
+                    })
+        }
+        Command::CoastalRaid { unit, plot, target } => {
+            coastal::validate(rules, game, actor, *unit, *plot, target).is_ok()
+        }
         Command::Pillage { unit, target } | Command::Repair { unit, target } => ready(*unit)
             .is_some_and(|u| {
                 let repair = matches!(cmd, Command::Repair { .. });
@@ -85,7 +191,12 @@ pub fn validate(
                     return false;
                 };
                 if repair {
-                    if !rules.units.get(&u.kind).is_some_and(|d| d.can_improve)
+                    if matches!(
+                        target,
+                        PillageTarget::District
+                            | PillageTarget::Building(_)
+                            | PillageTarget::Outpost
+                    ) || !rules.units.get(&u.kind).is_some_and(|d| d.can_improve)
                         || u.charges == 0
                         || tile.owner != Some(actor)
                     {
@@ -93,13 +204,51 @@ pub fn validate(
                     }
                 } else if !military(rules, u)
                     || u.embarked
-                    || tile
-                        .owner
-                        .is_none_or(|o| !crate::systems::is_at_war(game, actor, o))
+                    || (!matches!(target, PillageTarget::Route)
+                        && tile
+                            .owner
+                            .is_none_or(|o| !crate::systems::is_at_war(game, actor, o)))
+                    || game.units.iter().any(|(id, v)| {
+                        id != *unit
+                            && v.plot == u.plot
+                            && military(rules, v)
+                            && crate::systems::is_at_war(game, actor, v.owner)
+                    })
                 {
                     return false;
                 }
+                if !repair {
+                    let (kind, district) = match target {
+                        PillageTarget::Improvement => {
+                            (tile.improvement.as_ref().map(|i| i.kind.as_str()), false)
+                        }
+                        PillageTarget::Route => (Some("route"), false),
+                        PillageTarget::District | PillageTarget::Building(_) => (
+                            tile.district
+                                .and_then(|id| game.districts.get(id))
+                                .map(|d| d.kind.as_str()),
+                            true,
+                        ),
+                        PillageTarget::Outpost | PillageTarget::Civilian(_) => (None, false),
+                    };
+                    if kind
+                        .and_then(|k| {
+                            plunder(
+                                rules
+                                    .unique_content
+                                    .get(k)
+                                    .and_then(|u| u.replaces.as_deref())
+                                    .unwrap_or(k),
+                                district,
+                            )
+                        })
+                        .is_none()
+                    {
+                        return false;
+                    }
+                }
                 match target {
+                    PillageTarget::Outpost | PillageTarget::Civilian(_) => false,
                     PillageTarget::Improvement => tile
                         .improvement
                         .as_ref()
@@ -109,7 +258,7 @@ pub fn validate(
                         .district
                         .and_then(|d| game.districts.get(d))
                         .is_some_and(|d| {
-                            d.kind != "city_center"
+                            !matches!(d.kind.as_str(), "city_center" | "encampment" | "oppidum")
                                 && d.pillaged == repair
                                 && (repair || d.buildings.is_empty())
                         }),
@@ -123,7 +272,7 @@ pub fn validate(
                         } else {
                             game.districts
                                 .get(id)
-                                .is_some_and(|d| !d.pillaged && d.buildings.contains(k))
+                                .is_some_and(|d| !d.pillaged && can_pillage_building(rules, d, k))
                         }
                     }),
                 }
@@ -131,12 +280,20 @@ pub fn validate(
         Command::CityRangedAttack { city, target } => game.cities.get(*city).is_some_and(|c| {
             c.owner == actor
                 && c.walls > 0
-                && !game.systems.tactics.city_attacks.contains(city)
+                && game
+                    .systems
+                    .tactics
+                    .city_attack_counts
+                    .get(city)
+                    .copied()
+                    .unwrap_or(u32::from(game.systems.tactics.city_attacks.contains(city)))
+                    < 1 + crate::diplomacy::extra_city_ranged_attacks(game, *city)
                 && game.units.get(*target).is_some_and(|u| {
                     military(rules, u)
                         && p.visible.contains(&u.plot)
                         && crate::systems::is_at_war(game, actor, u.owner)
                         && game.board.distance(c.plot, u.plot).is_some_and(|d| d <= 2)
+                        && crate::geography::line_of_sight(game, c.plot, u.plot)
                 })
         }),
         Command::CaptureCivilian { unit, target } => ready(*unit).is_some_and(|u| {
@@ -144,7 +301,7 @@ pub fn validate(
                 && !u.embarked
                 && escort(game, *unit).is_none()
                 && game.units.get(*target).is_some_and(|v| {
-                    civilian(rules, v)
+                    capturable_civilian(rules, game, *target)
                         && p.visible.contains(&v.plot)
                         && crate::systems::is_at_war(game, actor, v.owner)
                         && game.board.distance(u.plot, v.plot).is_some_and(|d| d <= 1)
@@ -170,18 +327,22 @@ pub fn validate(
                 && ready(*unit).is_some_and(|u| {
                     military(rules, u)
                         && rules.units[&u.kind].domain != Domain::Air
-                        && ready(*other).is_some_and(|v| {
+                        && rules.units[&u.kind].class != UnitClass::GiantDeathRobot
+                        && p.kind != PlayerKind::CityState
+                        && !crate::diplomacy::is_levied_unit(game, *unit)
+                        && !crate::diplomacy::is_levied_unit(game, *other)
+                        && own(*other).is_some_and(|v| {
                             v.kind == u.kind
                                 && game.board.distance(u.plot, v.plot).is_some_and(|d| d <= 1)
                                 && formation(game, *unit) + formation(game, *other) <= 3
                         })
-                        && p.civics.contains(
-                            if formation(game, *unit) + formation(game, *other) == 2 {
-                                "nationalism"
-                            } else {
-                                "mobilization"
-                            },
-                        )
+                        && p.civics
+                            .contains(crate::civilization::complete::formation_civic(
+                                rules,
+                                p,
+                                rules.units[&u.kind].domain == Domain::Sea,
+                                formation(game, *unit) + formation(game, *other),
+                            ))
                 })
         }
         Command::LinkEscort {
@@ -198,7 +359,8 @@ pub fn validate(
         }
         Command::UnlinkEscort { unit } => own(*unit).is_some() && escort(game, *unit).is_some(),
         Command::Promote { unit, promotion } => ready(*unit).is_some_and(|u| {
-            u.experience >= 15 * (u.promotions.len() as u32 + 1)
+            (u.experience >= experience_required(u.promotions.len())
+                || free_promotion_count(game, *unit) > 0)
                 && promotion_choices(rules, u).contains(&promotion.as_str())
                 && !u.promotions.contains(promotion)
         }),
@@ -216,93 +378,32 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     let mut events = vec![];
     let repair = matches!(cmd, Command::Repair { .. });
     match cmd {
+        Command::PlunderTradeRoute { unit, route } => {
+            events.extend(crate::trade::plunder(rules, game, actor, unit, route))
+        }
+        Command::Jump { unit, to } => {
+            let u = game.units.get_mut(unit).unwrap();
+            u.plot = to;
+            u.movement = 0;
+            u.fortified = false;
+            u.fortified_turns = 0;
+            events.extend(on_unit_enter(rules, game, unit));
+        }
+        Command::Engineer { unit, work } => engineers::apply(rules, game, actor, unit, work),
+        Command::CoastalRaid { unit, plot, target } => {
+            coastal::apply(rules, game, actor, unit, plot, target)
+        }
+        Command::ResolveCivilian { unit, liberate } => {
+            let original = game.systems.tactics.liberation.remove(&unit).unwrap();
+            if liberate {
+                capture(rules, game, original, unit);
+                game.systems.tactics.liberation.remove(&unit);
+                events.push("civilian liberated".into());
+            }
+        }
         Command::Pillage { unit, target } | Command::Repair { unit, target } => {
             let plot = game.units.get(unit).unwrap().plot;
-            let district = game.board.get(plot).unwrap().district;
-            let kind = match &target {
-                PillageTarget::Improvement => game
-                    .board
-                    .get(plot)
-                    .unwrap()
-                    .improvement
-                    .as_ref()
-                    .unwrap()
-                    .kind
-                    .clone(),
-                PillageTarget::District | PillageTarget::Building(_) => {
-                    game.districts.get(district.unwrap()).unwrap().kind.clone()
-                }
-                PillageTarget::Route => "route".into(),
-            };
-            let kind = rules
-                .unique_content
-                .get(&kind)
-                .and_then(|u| u.replaces.as_deref())
-                .unwrap_or(&kind)
-                .to_owned();
-            match target {
-                PillageTarget::Improvement => {
-                    game.board
-                        .get_mut(plot)
-                        .unwrap()
-                        .improvement
-                        .as_mut()
-                        .unwrap()
-                        .pillaged = !repair
-                }
-                PillageTarget::Route => game.board.get_mut(plot).unwrap().pillaged = !repair,
-                PillageTarget::District => {
-                    game.districts.get_mut(district.unwrap()).unwrap().pillaged = !repair
-                }
-                PillageTarget::Building(k) => {
-                    let id = district.unwrap();
-                    if repair {
-                        game.systems
-                            .tactics
-                            .pillaged_buildings
-                            .entry(id)
-                            .or_default()
-                            .remove(&k);
-                        game.districts.get_mut(id).unwrap().buildings.insert(k);
-                    } else {
-                        game.districts.get_mut(id).unwrap().buildings.remove(&k);
-                        game.systems
-                            .tactics
-                            .pillaged_buildings
-                            .entry(id)
-                            .or_default()
-                            .insert(k);
-                    }
-                }
-            }
-            let u = game.units.get_mut(unit).unwrap();
-            if repair {
-                u.movement = 0;
-            } else {
-                u.movement = (u.movement
-                    - if u.promotions.contains("depredation") {
-                        1
-                    } else {
-                        3
-                    })
-                .max(0);
-            }
-            if !repair {
-                let amount = 2500 + game.players.get(actor).unwrap().era as i32 * 500;
-                match kind.as_str() {
-                    "farm" | "pasture" | "fishing_boats" => {
-                        game.units.get_mut(unit).unwrap().hp =
-                            (game.units.get(unit).unwrap().hp + 50).min(100)
-                    }
-                    "campus" => game.players.get_mut(actor).unwrap().science_progress += amount,
-                    "theater_square" => {
-                        game.players.get_mut(actor).unwrap().culture_progress += amount
-                    }
-                    "holy_site" => game.players.get_mut(actor).unwrap().faith += amount,
-                    "route" => {}
-                    _ => game.players.get_mut(actor).unwrap().gold += amount,
-                }
-            }
+            apply_pillage(rules, game, actor, unit, plot, target, repair);
         }
         Command::CaptureCivilian { unit, target } => {
             let plot = game.units.get(target).unwrap().plot;
@@ -313,39 +414,37 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             events.extend(on_unit_enter(rules, game, unit));
         }
         Command::CityRangedAttack { city, target } => {
-            let c = game.cities.get(city).unwrap();
-            let garrison = game
-                .units
-                .iter()
-                .filter(|(_, u)| u.owner == actor && u.plot == c.plot)
-                .filter_map(|(_, u)| rules.units.get(&u.kind))
-                .map(|d| d.melee / 5)
-                .max()
-                .unwrap_or(0);
-            let strength = game
-                .players
-                .get(actor)
-                .unwrap()
-                .units
-                .iter()
-                .filter_map(|id| game.units.get(*id))
-                .filter_map(|u| rules.units.get(&u.kind))
-                .map(|d| d.ranged)
-                .max()
-                .unwrap_or(0)
-                .max(20)
-                + garrison;
+            let city_plot = game.cities.get(city).unwrap().plot;
+            let strength = city_ranged_strength(rules, game, city);
             let defender = game.units.get(target).unwrap();
-            let defense = rules.units[&defender.kind].melee
-                + combat_bonus(rules, game, target, None, false, true);
-            let roll = game.rng.gameplay.below(11).unwrap() as i32 - 5;
-            let damage =
-                ((30.0 * ((strength - defense) as f64 * 0.04).exp()) as i32 + roll).clamp(1, 100);
+            let defense = crate::query::unit_stats(rules, game, target).unwrap().melee
+                + combat_modifier(
+                    rules,
+                    game,
+                    target,
+                    &CombatContext {
+                        attacking: false,
+                        ranged: true,
+                        target_city: Some(city),
+                        opponent: None,
+                        from: city_plot,
+                        to: defender.plot,
+                    },
+                )
+                + crate::diplomacy::defensive_unit_bonus(game, defender.owner, defender.plot);
+            let roll = 24 + game.rng.gameplay.below(13).unwrap();
+            let damage = combat_damage(strength - defense, roll);
             game.units.get_mut(target).unwrap().hp -= damage;
             if game.units.get(target).unwrap().hp <= 0 {
                 remove_unit(game, target)
             }
             game.systems.tactics.city_attacks.insert(city);
+            *game
+                .systems
+                .tactics
+                .city_attack_counts
+                .entry(city)
+                .or_default() += 1;
         }
         Command::FormFormation { unit, other } => {
             let n = formation(game, unit) + formation(game, other);
@@ -353,16 +452,26 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let dest = game.units.get_mut(unit).unwrap();
             dest.promotions.extend(source.promotions);
             dest.experience = dest.experience.max(source.experience);
-            dest.hp = dest.hp.max(source.hp);
+            dest.hp = (dest.hp + source.hp + 1) / 2;
             dest.movement = 0;
+            let credits = free_promotion_count(game, unit).max(free_promotion_count(game, other));
+            if credits > 0 {
+                game.systems.tactics.free_promotions.insert(unit, credits);
+            }
             unlink(game, unit);
+            crate::geography::merge_unit_effects(game, unit, other);
             remove_unit(game, other);
-            game.systems
-                .tactics
-                .units
-                .entry(unit)
-                .or_default()
-                .formation = n;
+            grant_formation(
+                rules,
+                game,
+                unit,
+                if n == 2 {
+                    Formation::CorpsOrFleet
+                } else {
+                    Formation::ArmyOrArmada
+                },
+            )
+            .expect("validated unit formation");
         }
         Command::LinkEscort { military, civilian } => {
             game.systems
@@ -380,10 +489,20 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
         Command::UnlinkEscort { unit } => unlink(game, unit),
         Command::Promote { unit, promotion } => {
+            let ends_movement = crate::civilization::complete::promotion_ends_movement(
+                rules,
+                game.players.get(actor).unwrap(),
+            );
+            if let Some(credits) = game.systems.tactics.free_promotions.get_mut(&unit) {
+                *credits = credits.saturating_sub(1);
+            }
+            game.systems.tactics.free_promotions.retain(|_, n| *n > 0);
             let u = game.units.get_mut(unit).unwrap();
             u.promotions.insert(promotion);
             u.hp = (u.hp + 50).min(100);
-            u.movement = 0;
+            if ends_movement {
+                u.movement = 0;
+            }
             crate::research_boosts::record(
                 game,
                 actor,
@@ -397,10 +516,116 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     events.push("tactical action completed".into());
     events
 }
+fn apply_pillage(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    unit: UnitId,
+    plot: PlotId,
+    target: PillageTarget,
+    repair: bool,
+) {
+    let district = game.board.get(plot).unwrap().district;
+    let district_target = matches!(target, PillageTarget::District | PillageTarget::Building(_));
+    if !repair && district_target {
+        crate::religion::on_military_district_pillaged(game, district.unwrap());
+    }
+    let kind = match &target {
+        PillageTarget::Outpost | PillageTarget::Civilian(_) => {
+            unreachable!("non-infrastructure coastal target")
+        }
+        PillageTarget::Improvement => game
+            .board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .kind
+            .clone(),
+        PillageTarget::District | PillageTarget::Building(_) => {
+            game.districts.get(district.unwrap()).unwrap().kind.clone()
+        }
+        PillageTarget::Route => "route".into(),
+    };
+    let kind = rules
+        .unique_content
+        .get(&kind)
+        .and_then(|u| u.replaces.as_deref())
+        .unwrap_or(&kind)
+        .to_owned();
+    match target {
+        PillageTarget::Outpost | PillageTarget::Civilian(_) => {
+            unreachable!("non-infrastructure coastal target")
+        }
+        PillageTarget::Improvement => {
+            game.board
+                .get_mut(plot)
+                .unwrap()
+                .improvement
+                .as_mut()
+                .unwrap()
+                .pillaged = !repair
+        }
+        PillageTarget::Route => game.board.get_mut(plot).unwrap().pillaged = !repair,
+        PillageTarget::District => {
+            game.districts.get_mut(district.unwrap()).unwrap().pillaged = !repair
+        }
+        PillageTarget::Building(k) => {
+            let id = district.unwrap();
+            if repair {
+                game.systems
+                    .tactics
+                    .pillaged_buildings
+                    .entry(id)
+                    .or_default()
+                    .remove(&k);
+                game.districts.get_mut(id).unwrap().buildings.insert(k);
+            } else {
+                game.districts.get_mut(id).unwrap().buildings.remove(&k);
+                game.systems
+                    .tactics
+                    .pillaged_buildings
+                    .entry(id)
+                    .or_default()
+                    .insert(k);
+            }
+        }
+    }
+    let pillage_cost = crate::civilization::complete::pillage_movement_cost(game, unit)
+        .unwrap_or(if has(game, unit, "depredation") { 1 } else { 3 });
+    let u = game.units.get_mut(unit).unwrap();
+    if repair {
+        u.movement = 0;
+    } else {
+        u.movement = (u.movement - pillage_cost).max(0);
+    }
+    if !repair {
+        crate::civilization::complete::on_pillage(rules, game, unit, plot, &kind);
+        let (reward, healing) = pillage_reward(rules, game, actor, &kind, district_target)
+            .expect("validated plunder type");
+        let p = game.players.get_mut(actor).unwrap();
+        p.gold += reward.gold;
+        p.faith += reward.faith;
+        p.science_progress += reward.science;
+        p.culture_progress += reward.culture;
+        let u = game.units.get_mut(unit).unwrap();
+        u.hp = (u.hp + healing).min(100);
+    }
+}
 fn capture(_rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
     unlink(game, id);
+    let old = game.units.get(id).unwrap().owner;
+    let original = *game
+        .systems
+        .tactics
+        .civilian_origins
+        .entry(id)
+        .or_insert(old);
+    if original != old && original != actor && !crate::systems::is_at_war(game, actor, original) {
+        game.systems.tactics.liberation.insert(id, original);
+    }
     let u = game.units.get_mut(id).unwrap();
-    let old = u.owner;
     u.owner = actor;
     u.movement = 0;
     u.asleep = false;
@@ -421,29 +646,17 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
     }
     let (actor, plot) = (u.owner, u.plot);
     let mut events = vec![];
-    if game
-        .players
-        .get(actor)
-        .is_some_and(|p| p.kind != PlayerKind::Barbarian)
-        && game.world.camps.remove(&plot).is_some()
-    {
-        game.players.get_mut(actor).unwrap().gold += 5000;
-        game.players.get_mut(actor).unwrap().era_score += 2;
-        game.units.get_mut(id).unwrap().movement = 0;
-        crate::research_boosts::record(
-            game,
-            actor,
-            crate::research_boosts::Event::Occurred(
-                crate::research_boosts::Historical::CampCleared,
-            ),
-        );
+    if clear_outpost(rules, game, id, plot) {
         events.push("barbarian camp cleared".into());
     }
+    crate::culture::on_hostile_person_entry(game, actor, plot);
     let targets: Vec<_> = game
         .units
         .iter()
-        .filter(|(_, v)| {
-            v.plot == plot && civilian(rules, v) && crate::systems::is_at_war(game, actor, v.owner)
+        .filter(|(target, v)| {
+            v.plot == plot
+                && capturable_civilian(rules, game, *target)
+                && crate::systems::is_at_war(game, actor, v.owner)
         })
         .map(|(id, _)| id)
         .collect();
@@ -489,6 +702,18 @@ fn unlink(game: &mut Game, id: UnitId) {
 pub fn cleanup(game: &mut Game) {
     game.systems
         .tactics
+        .free_promotions
+        .retain(|id, n| game.units.contains(*id) && *n > 0);
+    game.systems
+        .tactics
+        .civilian_origins
+        .retain(|id, _| game.units.contains(*id));
+    game.systems
+        .tactics
+        .liberation
+        .retain(|id, _| game.units.contains(*id));
+    game.systems
+        .tactics
         .units
         .retain(|id, _| game.units.contains(*id));
     let invalid: Vec<_> = game
@@ -512,6 +737,10 @@ pub fn cleanup(game: &mut Game) {
     }
     game.systems
         .tactics
+        .city_attack_counts
+        .retain(|id, _| game.cities.contains(*id));
+    game.systems
+        .tactics
         .city_attacks
         .retain(|id| game.cities.contains(*id));
     game.systems
@@ -522,144 +751,28 @@ pub fn cleanup(game: &mut Game) {
 pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     game.systems
         .tactics
+        .city_attack_counts
+        .retain(|id, _| game.cities.get(*id).is_some_and(|c| c.owner != actor));
+    game.systems
+        .tactics
         .city_attacks
         .retain(|id| game.cities.get(*id).is_some_and(|c| c.owner != actor));
     cleanup(game);
 }
-pub fn promotion_choices(rules: &Ruleset, u: &Unit) -> Vec<&'static str> {
-    use UnitClass::*;
-    match rules.units.get(&u.kind).map(|d| d.class) {
-        Some(Melee) => vec!["battlecry", "tortoise"],
-        Some(Ranged) => vec!["volley", "garrison"],
-        Some(AntiCavalry) => vec!["echelon", "thrust"],
-        Some(LightCavalry) => vec!["coursers", "depredation"],
-        Some(HeavyCavalry) => vec!["charge", "barding"],
-        Some(Siege) => vec!["grape_shot", "crew_weapons"],
-        Some(Recon) => vec!["ranger", "alpine"],
-        Some(NavalMelee) => vec!["helmsman", "embolon"],
-        Some(NavalRanged) => vec!["line_of_battle", "bombardment"],
-        Some(NavalRaider) => vec!["boarding", "homing_torpedoes"],
-        Some(AirFighter) => vec!["dogfighting", "strafe"],
-        Some(AirBomber) => vec!["box_formation", "evasive_maneuvers"],
-        _ => vec![],
-    }
-}
-pub fn combat_bonus(
-    rules: &Ruleset,
-    game: &Game,
-    id: UnitId,
-    opponent: Option<UnitId>,
-    attacking: bool,
-    ranged: bool,
-) -> i32 {
-    let Some(u) = game.units.get(id) else {
-        return 0;
-    };
-    let enemy = opponent
-        .and_then(|i| game.units.get(i))
-        .and_then(|v| rules.units.get(&v.kind))
-        .map(|d| d.class);
-    let mut bonus = match formation(game, id) {
-        2 => 10,
-        3 => 17,
-        _ => 0,
-    };
-    for k in &u.promotions {
-        bonus += match k.as_str() {
-            "battlecry"
-                if matches!(
-                    enemy,
-                    Some(UnitClass::Melee | UnitClass::Ranged | UnitClass::AntiCavalry)
-                ) =>
-            {
-                7
-            }
-            "tortoise" | "barding" | "crew_weapons" if !attacking && ranged => 10,
-            "volley" if attacking && opponent.is_some() => 5,
-            "garrison"
-                if game
-                    .board
-                    .get(u.plot)
-                    .is_some_and(|p| p.district.is_some() || p.city.is_some()) =>
-            {
-                10
-            }
-            "echelon"
-                if matches!(
-                    enemy,
-                    Some(UnitClass::LightCavalry | UnitClass::HeavyCavalry)
-                ) =>
-            {
-                5
-            }
-            "thrust" if matches!(enemy, Some(UnitClass::Melee)) => 10,
-            "coursers"
-                if attacking && matches!(enemy, Some(UnitClass::Ranged | UnitClass::Siege)) =>
-            {
-                5
-            }
-            "charge"
-                if attacking
-                    && opponent
-                        .and_then(|id| game.units.get(id))
-                        .is_some_and(|u| u.fortified) =>
-            {
-                10
-            }
-            "grape_shot" if attacking && opponent.is_some() => 7,
-            "embolon"
-                if matches!(
-                    enemy,
-                    Some(UnitClass::NavalMelee | UnitClass::NavalRanged | UnitClass::NavalRaider)
-                ) =>
-            {
-                7
-            }
-            "line_of_battle" if opponent.is_some() => 7,
-            "bombardment" if attacking && opponent.is_none() => 7,
-            "boarding" if attacking && opponent.is_some() => 7,
-            "homing_torpedoes"
-                if matches!(enemy, Some(UnitClass::NavalMelee | UnitClass::NavalRanged)) =>
-            {
-                10
-            }
-            "dogfighting"
-                if matches!(enemy, Some(UnitClass::AirFighter | UnitClass::AirBomber)) =>
-            {
-                7
-            }
-            "strafe" if attacking && opponent.is_some() => 5,
-            "box_formation" if !attacking => 7,
-            "evasive_maneuvers" if !attacking => 7,
-            _ => 0,
-        };
-    }
-    bonus
-}
-pub fn movement_bonus(_rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
-    game.units
-        .get(id)
-        .map_or(0, |u| i32::from(u.promotions.contains("helmsman")))
-}
-pub fn range_bonus(_rules: &Ruleset, _game: &Game, _id: UnitId) -> u32 {
-    0
-}
-pub fn terrain_movement_cost(game: &Game, id: UnitId, to: PlotId, base: i32) -> i32 {
-    let Some(u) = game.units.get(id) else {
-        return base;
-    };
-    let Some(p) = game.board.get(to) else {
-        return base;
-    };
-    if u.promotions.contains("ranger")
-        && matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
-        || u.promotions.contains("alpine") && p.hills
-    {
-        1
-    } else {
-        base
-    }
-}
+mod cities;
+pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
+mod experience;
+pub use experience::{Experience, experience_gain, training_experience_percent};
+mod pillage;
+pub use pillage::{Plunder, pillage_reward, plunder, scaled_pillage_amount};
+mod repair;
+pub use repair::{RepairTarget, complete_repair, repair_candidates, repair_cost, validate_repair};
+mod coastal;
+mod engineers;
+mod promotions;
+pub use promotions::{PROMOTIONS, PromotionDef, promotion_choices};
+mod combat;
+pub use combat::*;
 pub fn escort_destination(
     rules: &Ruleset,
     game: &Game,
@@ -728,6 +841,71 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
             out.push(Command::Repair { unit, target });
         }
         out.push(Command::UnlinkEscort { unit });
+        out.push(Command::ResolveCivilian {
+            unit,
+            liberate: false,
+        });
+        out.push(Command::ResolveCivilian {
+            unit,
+            liberate: true,
+        });
+        for work in [
+            EngineerWork::Fort,
+            EngineerWork::Airstrip,
+            EngineerWork::Railroad,
+        ] {
+            out.push(Command::Engineer { unit, work });
+        }
+        if gdr_upgrade(rules, game, unit, "cybernetics") {
+            for to in game.board.ids() {
+                out.push(Command::Jump { unit, to });
+            }
+        }
+        for &city in &p.cities {
+            out.push(Command::Engineer {
+                unit,
+                work: EngineerWork::Contribute { city },
+            });
+        }
+        for plot in game.board.neighbors(u.plot) {
+            out.push(Command::Engineer {
+                unit,
+                work: EngineerWork::MountainTunnel { plot },
+            });
+            for target in [
+                PillageTarget::Improvement,
+                PillageTarget::District,
+                PillageTarget::Outpost,
+            ] {
+                out.push(Command::CoastalRaid { unit, plot, target });
+            }
+            for (civilian, v) in game
+                .units
+                .iter()
+                .filter(|(_, v)| v.plot == plot && civilian(rules, v))
+            {
+                let _ = v;
+                out.push(Command::CoastalRaid {
+                    unit,
+                    plot,
+                    target: PillageTarget::Civilian(civilian),
+                });
+            }
+            if let Some(d) = game
+                .board
+                .get(plot)
+                .and_then(|p| p.district)
+                .and_then(|id| game.districts.get(id))
+            {
+                for building in &d.buildings {
+                    out.push(Command::CoastalRaid {
+                        unit,
+                        plot,
+                        target: PillageTarget::Building(building.clone()),
+                    });
+                }
+            }
+        }
         for promotion in promotion_choices(rules, u) {
             out.push(Command::Promote {
                 unit,
@@ -740,6 +918,15 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
                 military: unit,
                 civilian: other,
             });
+        }
+        for (route, r) in game.trade_routes.iter() {
+            if game
+                .units
+                .get(r.trader)
+                .is_some_and(|u| p.visible.contains(&u.plot))
+            {
+                out.push(Command::PlunderTradeRoute { unit, route });
+            }
         }
         for (target, v) in game.units.iter() {
             if p.visible.contains(&v.plot) {
@@ -760,6 +947,47 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
 
 /// Structural checks for imported typed tactical state; never draws randomness.
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    if game
+        .systems
+        .tactics
+        .free_promotions
+        .iter()
+        .any(|(id, n)| *n == 0 || !game.units.get(*id).is_some_and(|u| military(rules, u)))
+    {
+        return Err("invalid free promotion credit".into());
+    }
+    if game
+        .systems
+        .tactics
+        .strongest_ranged
+        .iter()
+        .any(|(id, n)| !game.players.contains(*id) || *n < 0)
+    {
+        return Err("invalid historical ranged strength".into());
+    }
+    if game
+        .systems
+        .tactics
+        .city_attack_counts
+        .iter()
+        .any(|(id, n)| *n == 0 || !game.systems.tactics.city_attacks.contains(id))
+    {
+        return Err("inconsistent city attack count".into());
+    }
+
+    for (&id, &owner) in &game.systems.tactics.civilian_origins {
+        if !game.units.get(id).is_some_and(|u| civilian(rules, u)) || !game.players.contains(owner)
+        {
+            return Err("invalid civilian origin".into());
+        }
+    }
+    for (&id, &owner) in &game.systems.tactics.liberation {
+        if game.systems.tactics.civilian_origins.get(&id) != Some(&owner)
+            || !game.units.get(id).is_some_and(|u| u.owner != owner)
+        {
+            return Err("invalid civilian liberation decision".into());
+        }
+    }
     for (&id, state) in &game.systems.tactics.units {
         let unit = game
             .units
@@ -767,7 +995,9 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             .ok_or("tactics references missing unit")?;
         if !(1..=3).contains(&state.formation)
             || state.formation > 1
-                && (!military(rules, unit) || rules.units[&unit.kind].domain == Domain::Air)
+                && (!military(rules, unit)
+                    || rules.units[&unit.kind].domain == Domain::Air
+                    || rules.units[&unit.kind].class == UnitClass::GiantDeathRobot)
         {
             return Err("invalid military formation".into());
         }
@@ -783,6 +1013,15 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 return Err("invalid reciprocal escort".into());
             }
         }
+    }
+    if game
+        .systems
+        .tactics
+        .city_attack_counts
+        .keys()
+        .any(|id| !game.cities.contains(*id))
+    {
+        return Err("cityattackcounts references missingcity".into());
     }
     if game
         .systems
@@ -814,4 +1053,223 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Observation {
+    pub units: BTreeMap<UnitId, UnitTactics>,
+    pub free_promotions: BTreeMap<UnitId, u32>,
+    pub promotion_choices: BTreeMap<UnitId, Vec<String>>,
+    pub liberation: BTreeMap<UnitId, PlayerId>,
+    pub city_attacks: BTreeSet<CityId>,
+}
+pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
+    Observation {
+        free_promotions: game
+            .systems
+            .tactics
+            .free_promotions
+            .iter()
+            .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
+            .map(|(id, n)| (*id, *n))
+            .collect(),
+        units: game
+            .systems
+            .tactics
+            .units
+            .iter()
+            .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
+            .map(|(id, s)| (*id, s.clone()))
+            .collect(),
+        promotion_choices: game
+            .units
+            .iter()
+            .filter(|(_, u)| u.owner == actor)
+            .map(|(id, u)| {
+                (
+                    id,
+                    promotion_choices(rules, u)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
+                )
+            })
+            .collect(),
+        liberation: game
+            .systems
+            .tactics
+            .liberation
+            .iter()
+            .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
+            .map(|(id, p)| (*id, *p))
+            .collect(),
+        city_attacks: game
+            .systems
+            .tactics
+            .city_attacks
+            .iter()
+            .filter(|id| game.cities.get(**id).is_some_and(|c| c.owner == actor))
+            .copied()
+            .collect(),
+    }
+}
+pub fn unit_pending(game: &Game, id: UnitId) -> bool {
+    game.systems.tactics.liberation.contains_key(&id)
+}
+pub fn has_pending_decision(game: &Game, actor: PlayerId) -> bool {
+    game.systems
+        .tactics
+        .liberation
+        .keys()
+        .any(|id| game.units.get(*id).is_some_and(|u| u.owner == actor))
+}
+
+/// Cumulative XP thresholds 15,45,90,150,... for successive choices.
+pub fn experience_required(already_selected: usize) -> u32 {
+    let n = (already_selected as u32).saturating_add(1);
+    15u32.saturating_mul(n).saturating_mul(n.saturating_add(1)) / 2
+}
+
+/// Record trained ranged strength so city bombardment does not weaken when a unit is lost.
+pub fn on_unit_created(rules: &Ruleset, game: &mut Game, id: UnitId) {
+    cities::record_unit_strength(rules, game, id);
+}
+
+pub fn can_pillage_building(rules: &Ruleset, district: &District, building: &str) -> bool {
+    if district.kind == "oppidum"
+        || matches!(
+            rules
+                .unique_content
+                .get(&district.kind)
+                .and_then(|u| u.replaces.as_deref())
+                .unwrap_or(&district.kind),
+            "city_center" | "encampment"
+        )
+        || !district.buildings.contains(building)
+    {
+        return false;
+    }
+    !district
+        .buildings
+        .iter()
+        .filter_map(|k| rules.buildings.get(k))
+        .any(|d| {
+            d.prerequisite_building.as_deref() == Some(building)
+                || d.prerequisite_building_any.iter().any(|k| k == building)
+        })
+}
+
+/// A persistent military formation, independent of its land/sea display name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Formation {
+    CorpsOrFleet,
+    ArmyOrArmada,
+}
+impl Formation {
+    pub fn size(self) -> u8 {
+        match self {
+            Self::CorpsOrFleet => 2,
+            Self::ArmyOrArmada => 3,
+        }
+    }
+}
+pub fn grant_formation(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    value: Formation,
+) -> Result<(), String> {
+    let u = game.units.get(id).ok_or("missing formation unit")?;
+    if !military(rules, u)
+        || rules.units[&u.kind].domain == Domain::Air
+        || rules.units[&u.kind].class == UnitClass::GiantDeathRobot
+        || formation(game, id) >= value.size()
+    {
+        return Err("formation grant is unavailable for this unit".into());
+    }
+    game.systems.tactics.units.entry(id).or_default().formation = value.size();
+    cities::record_unit_strength(rules, game, id);
+    Ok(())
+}
+/// Clear one unguarded outpost. Entry and coastal raids share the same callbacks.
+pub fn clear_outpost(rules: &Ruleset, game: &mut Game, id: UnitId, plot: PlotId) -> bool {
+    let Some(u) = game.units.get(id) else {
+        return false;
+    };
+    let actor = u.owner;
+    if game
+        .players
+        .get(actor)
+        .is_none_or(|p| p.kind == PlayerKind::Barbarian)
+        || !game.world.camps.contains_key(&plot)
+    {
+        return false;
+    }
+    game.world.camps.remove(&plot);
+    let gold = 50 * crate::environment::speed_percent(game) as i32;
+    game.players.get_mut(actor).unwrap().gold += gold;
+    game.units.get_mut(id).unwrap().movement = 0;
+    crate::religion::on_barbarian_camp_cleared(game, actor, id);
+    crate::research_boosts::record(
+        game,
+        actor,
+        crate::research_boosts::Event::Occurred(crate::research_boosts::Historical::CampCleared),
+    );
+    crate::engine::emit_game_event(
+        game,
+        crate::engine::GameEvent::OutpostCleared { actor, plot },
+    );
+    let _ = rules;
+    true
+}
+
+pub fn grant_free_promotion(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    count: u32,
+) -> Result<(), String> {
+    let u = game.units.get(id).ok_or("missing promotion unit")?;
+    if count == 0 || promotion_choices(rules, u).is_empty() {
+        return Err("unit cannot receive a free promotion".into());
+    }
+    let credits = game.systems.tactics.free_promotions.entry(id).or_default();
+    *credits = credits.saturating_add(count);
+    Ok(())
+}
+pub fn free_promotion_count(game: &Game, id: UnitId) -> u32 {
+    game.systems
+        .tactics
+        .free_promotions
+        .get(&id)
+        .copied()
+        .unwrap_or(0)
+}
+pub fn detach_unit(game: &mut Game, id: UnitId) {
+    unlink(game, id);
+}
+
+/// Ordinary capture transfers only builder/settler capabilities. Other civilians
+/// have separate plunder, destruction, espionage or Great Person lifecycles.
+pub fn capturable_civilian(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
+    game.units.get(id).is_some_and(|u| {
+        u.kind != "spy"
+            && u.kind != "trader"
+            && civilian(rules, u)
+            && rules
+                .units
+                .get(&u.kind)
+                .is_some_and(|d| d.can_found || d.can_improve)
+            && !crate::trade::is_active_trader(game, id)
+    })
+}
+pub fn maintenance_percent(game: &Game, id: UnitId) -> i32 {
+    match formation(game, id) {
+        2 => 150,
+        3 => 200,
+        _ => 100,
+    }
+}
+pub fn formation_anti_air_bonus(game: &Game, id: UnitId) -> i32 {
+    7 * i32::from(formation(game, id) > 1)
 }

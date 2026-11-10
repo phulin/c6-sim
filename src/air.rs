@@ -80,7 +80,13 @@ pub fn base_info(rules: &Ruleset, game: &Game, base: Base) -> Option<(PlayerId, 
                         c.owner,
                         d.plot,
                         2 + 3 * usize::from(d.buildings.contains("hangar"))
-                            + 3 * usize::from(d.buildings.contains("airport")),
+                            + 3 * usize::from(d.buildings.contains("airport"))
+                            + crate::culture::district_bonus(
+                                game,
+                                id,
+                                crate::culture::DistrictBonusKind::AirSlots,
+                            )
+                            .max(0) as usize,
                     )
                 })
             }),
@@ -102,7 +108,16 @@ pub fn base_info(rules: &Ruleset, game: &Game, base: Base) -> Option<(PlayerId, 
                     .get(&u.kind)
                     .is_some_and(|d| d.class == UnitClass::NavalCarrier)
             })
-            .map(|u| (u.owner, u.plot, 2)),
+            .map(|u| {
+                (
+                    u.owner,
+                    u.plot,
+                    2 + ["flight_deck", "hangar_deck", "folding_wings"]
+                        .iter()
+                        .filter(|k| u.promotions.contains(**k))
+                        .count(),
+                )
+            }),
     }
 }
 pub fn bases(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Base> {
@@ -178,7 +193,8 @@ pub fn validate(
                 && u.movement > 0
                 && u.charges > 0
                 && matches!(u.kind.as_str(), "builder" | "military_engineer")
-                && game.systems.air.fallout.contains_key(&u.plot)
+                && (game.systems.air.fallout.contains_key(&u.plot)
+                    || crate::environment::has_fallout(game, u.plot))
                 && game
                     .board
                     .get(u.plot)
@@ -235,11 +251,11 @@ pub fn validate(
             if u.attacks_remaining == 0
                 || !crate::systems::is_at_war(game, actor, owner)
                 || !game.players.get(actor).unwrap().visible.contains(&plot)
-                || !game
-                    .board
-                    .distance(u.plot, plot)
-                    .is_some_and(|d| d <= rules.units[&u.kind].range)
-                || matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|v|rules.units[&v.kind].domain==Domain::Air))
+                || !game.board.distance(u.plot, plot).is_some_and(|d| {
+                    d <= rules.units[&u.kind].range
+                        + crate::tactics::range_bonus(rules, game, *unit)
+                })
+                || matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|v|rules.units[&v.kind].domain==Domain::Air||rules.units[&v.kind].melee<=0||matches!(rules.units[&v.kind].class,UnitClass::Civilian|UnitClass::Support|UnitClass::Religious)))
             {
                 return Err("invalid strike target or range".into());
             }
@@ -283,19 +299,50 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let plot = target_info(game, &target).unwrap().1;
             intercept(rules, game, actor, unit, plot);
             if let Some(u) = game.units.get(unit) {
-                let def = &rules.units[&u.kind];
                 let defender_owner = target_info(game, &target).unwrap().0;
-                let attack = def.ranged.max(def.bombard)
-                    + crate::query::diplomatic_combat_bonus(game, actor, defender_owner);
+                let ctx = crate::tactics::CombatContext {
+                    attacking: true,
+                    ranged: true,
+                    target_city: match target {
+                        Target::City(c) => Some(c),
+                        _ => None,
+                    },
+                    opponent: match target {
+                        Target::Unit(id) => Some(id),
+                        _ => None,
+                    },
+                    from: u.plot,
+                    to: plot,
+                };
+                let city_was_zero = matches!(target,Target::City(id) if game.cities.get(id).is_some_and(|c|c.hp<=0));
+                let hostile_minor = game.players.get(defender_owner).is_some_and(|p| {
+                    matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities)
+                });
+                let stats = crate::query::unit_stats(rules, game, unit).unwrap();
+                let attack = stats.ranged.max(stats.bombard)
+                    + crate::query::diplomatic_combat_bonus(game, actor, defender_owner)
+                    + crate::tactics::combat_modifier(rules, game, unit, &ctx);
                 let defense = match target {
                     Target::Unit(id) => {
-                        rules.units[&game.units.get(id).unwrap().kind].melee.max(10)
+                        crate::query::unit_stats(rules, game, id)
+                            .unwrap()
+                            .melee
+                            .max(10)
+                            + crate::tactics::combat_modifier(
+                                rules,
+                                game,
+                                id,
+                                &crate::tactics::CombatContext {
+                                    attacking: false,
+                                    opponent: Some(unit),
+                                    ..ctx
+                                },
+                            )
                     }
-                    Target::City(id) => 35 + game.cities.get(id).unwrap().walls / 10,
+                    Target::City(id) => crate::tactics::city_defense_strength(rules, game, id),
                 };
-                let roll = game.rng.gameplay.below(11).unwrap() as i32 - 5;
-                let damage =
-                    ((30.0 * ((attack - defense) as f64 * 0.04).exp()) as i32 + roll).clamp(1, 100);
+                let roll = 24 + game.rng.gameplay.below(13).unwrap();
+                let damage = crate::tactics::combat_damage(attack - defense, roll);
                 match target {
                     Target::Unit(id) => {
                         game.units.get_mut(id).unwrap().hp -= damage;
@@ -317,7 +364,45 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                         c.hp = (c.hp - (damage - wall)).max(1)
                     }
                 }
+                let context = match target {
+                    Target::Unit(id) => crate::tactics::Experience::Unit {
+                        own_strength: attack,
+                        enemy_strength: defense,
+                        ranged: true,
+                        initiated: true,
+                        defeated_enemy: !game.units.contains(id),
+                        barbarian_or_free_city: hostile_minor,
+                    },
+                    Target::City(id) => crate::tactics::Experience::CityAttack {
+                        reduced_to_zero: game.cities.get(id).is_some_and(|c| c.hp <= 0),
+                        already_zero: city_was_zero,
+                    },
+                };
+                let gain = crate::tactics::experience_gain(rules, game, unit, context);
+                if let Target::Unit(id) = target
+                    && game.units.contains(id)
+                {
+                    let minor = game.players.get(actor).is_some_and(|p| {
+                        matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities)
+                    });
+                    let defensive_gain = crate::tactics::experience_gain(
+                        rules,
+                        game,
+                        id,
+                        crate::tactics::Experience::Unit {
+                            own_strength: defense,
+                            enemy_strength: attack,
+                            ranged: true,
+                            initiated: false,
+                            defeated_enemy: false,
+                            barbarian_or_free_city: minor,
+                        },
+                    );
+                    let u = game.units.get_mut(id).unwrap();
+                    u.experience = u.experience.saturating_add(defensive_gain);
+                }
                 let u = game.units.get_mut(unit).unwrap();
+                u.experience = u.experience.saturating_add(gain);
                 u.attacks_remaining -= 1;
                 u.movement = 0;
             }
@@ -328,6 +413,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             plot,
         } => wmd::launch(rules, game, actor, launcher, device, plot),
         Command::CleanFallout { unit } => {
+            let plot = game.units.get(unit).unwrap().plot;
+            crate::environment::clear_fallout(game, plot);
             let u = game.units.get_mut(unit).unwrap();
             game.systems.air.fallout.remove(&u.plot);
             u.charges -= 1;
@@ -354,7 +441,7 @@ fn aa_strength(rules: &Ruleset, u: &Unit) -> i32 {
                 .get(&u.kind)
                 .is_some_and(|d| d.class == UnitClass::GiantDeathRobot)
             {
-                130
+                90
             } else {
                 0
             }
@@ -380,7 +467,39 @@ fn intercept(
             .aircraft
             .get(&id)
             .filter(|a| a.patrol.is_some() && !a.intercepted);
-        let strength = patrol.map_or_else(|| aa_strength(rules, u), |_| rules.units[&u.kind].melee);
+        let strength = patrol.map_or_else(
+            || aa_strength(rules, u),
+            |_| crate::query::unit_stats(rules, game, id).unwrap().melee,
+        );
+        let strength = if crate::tactics::gdr_upgrade(rules, game, id, "advanced_ai") {
+            130
+        } else {
+            strength
+        };
+        let strength = if strength > 0 {
+            strength
+                + if patrol.is_none() {
+                    crate::tactics::formation_anti_air_bonus(game, id)
+                } else {
+                    0
+                }
+                + crate::diplomacy::anti_air_bonus(game, u.owner, u.plot)
+                + crate::tactics::combat_modifier(
+                    rules,
+                    game,
+                    id,
+                    &crate::tactics::CombatContext {
+                        attacking: true,
+                        ranged: true,
+                        target_city: None,
+                        opponent: Some(attacker),
+                        from: u.plot,
+                        to: plot,
+                    },
+                )
+        } else {
+            0
+        };
         if strength > 0
             && game.board.distance(u.plot, plot).is_some_and(|d| d <= 1)
             && best.is_none_or(|(_, s)| strength > s)
@@ -392,12 +511,34 @@ fn intercept(
     let Some(u) = game.units.get(attacker) else {
         return 0;
     };
-    let defense = rules.units[&u.kind].melee.max(10);
+    let defense = crate::query::unit_stats(rules, game, attacker)
+        .unwrap()
+        .melee
+        .max(10)
+        + crate::tactics::combat_modifier(
+            rules,
+            game,
+            attacker,
+            &crate::tactics::CombatContext {
+                attacking: false,
+                ranged: true,
+                target_city: None,
+                opponent: Some(id),
+                from: plot,
+                to: u.plot,
+            },
+        );
     let defending_fighter = game
         .units
         .get(id)
         .filter(|u| rules.units[&u.kind].class == UnitClass::AirFighter)
         .map(|u| u.owner);
+    let defense = defense
+        + if defending_fighter.is_none() {
+            crate::tactics::anti_air_defense_bonus(game, attacker)
+        } else {
+            0
+        };
     if let Some(owner) = defending_fighter {
         research_boosts::record(
             game,
@@ -405,15 +546,61 @@ fn intercept(
             ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
         );
     }
-    let damage = ((30.0 * ((strength - defense) as f64 * 0.04).exp()) as i32
-        + game.rng.gameplay.below(11).unwrap() as i32
-        - 5)
-    .clamp(1, 100);
+    let roll = 24 + game.rng.gameplay.below(13).unwrap();
+    let damage = crate::tactics::combat_damage(strength - defense, roll);
     if let Some(a) = game.systems.air.aircraft.get_mut(&id) {
         a.intercepted = true
     }
     game.units.get_mut(attacker).unwrap().hp -= damage;
-    if game.units.get(attacker).unwrap().hp <= 0 {
+    let killed = game.units.get(attacker).unwrap().hp <= 0;
+    let attacker_minor = game
+        .players
+        .get(actor)
+        .is_some_and(|p| matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities));
+    if rules
+        .units
+        .get(&game.units.get(id).unwrap().kind)
+        .is_some_and(|d| d.class != UnitClass::Support)
+    {
+        let gain = crate::tactics::experience_gain(
+            rules,
+            game,
+            id,
+            crate::tactics::Experience::Unit {
+                own_strength: strength,
+                enemy_strength: defense,
+                ranged: defending_fighter.is_none(),
+                initiated: false,
+                defeated_enemy: killed,
+                barbarian_or_free_city: attacker_minor,
+            },
+        );
+        let u = game.units.get_mut(id).unwrap();
+        u.experience = u.experience.saturating_add(gain);
+    }
+    if !killed {
+        let owner = game.units.get(id).unwrap().owner;
+        let hostile_minor = game
+            .players
+            .get(owner)
+            .is_some_and(|p| matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities));
+        let gain = crate::tactics::experience_gain(
+            rules,
+            game,
+            attacker,
+            crate::tactics::Experience::Unit {
+                own_strength: defense,
+                enemy_strength: strength,
+                ranged: defending_fighter.is_none(),
+                initiated: true,
+                defeated_enemy: false,
+                barbarian_or_free_city: hostile_minor,
+            },
+        );
+        let u = game.units.get_mut(attacker).unwrap();
+        u.experience = u.experience.saturating_add(gain);
+    }
+    if killed {
         remove_unit(game, attacker);
         if let Some(owner) = defending_fighter {
             research_boosts::record(
@@ -638,4 +825,5 @@ pub fn fallout_at(game: &Game, plot: PlotId) -> bool {
         .fallout
         .get(&plot)
         .is_some_and(|until| *until > game.turn)
+        || crate::environment::has_fallout(game, plot)
 }

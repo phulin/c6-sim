@@ -1,0 +1,607 @@
+use c6_sim::{
+    content::stock_ruleset,
+    engine::{Command as EngineCommand, Simulator},
+    ids::*,
+    model::*,
+    rules::{Ruleset, UnitClass},
+    setup::{GameConfig, new_game},
+    systems::SystemCommand,
+    tactics::{self, CombatContext, Command, EngineerWork, PillageTarget},
+};
+use std::sync::Arc;
+fn fixture() -> (Ruleset, Game) {
+    let r = stock_ruleset();
+    let mut g = new_game(
+        &r,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    g.units = Default::default();
+    for (_, p) in g.players.iter_mut() {
+        p.units.clear();
+        p.visible
+            .extend((0..g.board.plots.len()).map(|i| PlotId(i as u32)));
+    }
+    for t in &mut g.board.plots {
+        t.terrain = Terrain::Grassland;
+        t.feature = None;
+        t.hills = false;
+        t.owner = None;
+        t.improvement = None;
+    }
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    (r, g)
+}
+fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId) -> UnitId {
+    let id = g.units.insert(Unit {
+        owner: PlayerId(owner),
+        kind: kind.into(),
+        plot,
+        hp: 100,
+        movement: 4,
+        attacks_remaining: 1,
+        experience: 999,
+        charges: 2,
+        ..Default::default()
+    });
+    g.players.get_mut(PlayerId(owner)).unwrap().units.push(id);
+    id
+}
+fn execute(s: &mut Simulator, c: Command) {
+    s.execute(
+        PlayerId(0),
+        EngineCommand::System(SystemCommand::Tactics(c)),
+    )
+    .unwrap();
+}
+#[test]
+fn all_ordinary_promotion_trees_reachable_and_class_specific() {
+    let (r, mut g) = fixture();
+    let id = unit(&mut g, 0, "warrior", PlotId(0));
+    for class in [
+        UnitClass::Melee,
+        UnitClass::Ranged,
+        UnitClass::AntiCavalry,
+        UnitClass::LightCavalry,
+        UnitClass::HeavyCavalry,
+        UnitClass::Siege,
+        UnitClass::Recon,
+        UnitClass::NavalMelee,
+        UnitClass::NavalRanged,
+        UnitClass::NavalRaider,
+        UnitClass::NavalCarrier,
+        UnitClass::AirFighter,
+        UnitClass::AirBomber,
+    ] {
+        let kind = r
+            .units
+            .iter()
+            .find(|(_, d)| d.class == class)
+            .unwrap()
+            .0
+            .clone();
+        let u = g.units.get_mut(id).unwrap();
+        u.kind = kind;
+        u.promotions.clear();
+        assert_eq!(tactics::promotion_choices(&r, u).len(), 2);
+        for _ in 0..7 {
+            let choices = tactics::promotion_choices(&r, g.units.get(id).unwrap());
+            if choices.is_empty() {
+                break;
+            }
+            g.units
+                .get_mut(id)
+                .unwrap()
+                .promotions
+                .extend(choices.into_iter().map(str::to_owned));
+        }
+        assert_eq!(g.units.get(id).unwrap().promotions.len(), 7, "{class:?}");
+        assert!(tactics::promotion_choices(&r, g.units.get(id).unwrap()).is_empty());
+    }
+}
+#[test]
+fn engine_promotion_prerequisites_and_explicit_selection() {
+    let (r, mut g) = fixture();
+    let id = unit(&mut g, 0, "warrior", PlotId(0));
+    let mut s = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let before = s.game.rng.clone();
+    assert!(
+        s.execute(PlayerId(0), EngineCommand::PromoteUnit { unit: id })
+            .is_err()
+    );
+    assert!(
+        s.execute(
+            PlayerId(0),
+            EngineCommand::System(SystemCommand::Tactics(Command::Promote {
+                unit: id,
+                promotion: "elite_guard".into()
+            }))
+        )
+        .is_err()
+    );
+    for key in ["battlecry", "commando", "zweihander", "elite_guard"] {
+        s.game.units.get_mut(id).unwrap().movement = 4;
+        execute(
+            &mut s,
+            Command::Promote {
+                unit: id,
+                promotion: key.into(),
+            },
+        );
+    }
+    assert_eq!(tactics::attacks_per_turn(&s.game, id), 2);
+    assert!(tactics::moves_after_attacking(&s.game, id));
+    assert_eq!(before, s.game.rng);
+}
+#[test]
+fn conditional_promotions_do_not_leak_to_other_targets() {
+    let (r, mut g) = fixture();
+    let id = unit(&mut g, 0, "archer", PlotId(0));
+    let to = g.board.neighbors(PlotId(0))[0];
+    let enemy = unit(&mut g, 1, "warrior", to);
+    g.units.get_mut(id).unwrap().promotions.extend([
+        "volley".into(),
+        "arrow_storm".into(),
+        "incendiaries".into(),
+    ]);
+    let ctx = CombatContext {
+        attacking: true,
+        ranged: true,
+        target_city: None,
+        opponent: Some(enemy),
+        from: PlotId(0),
+        to,
+    };
+    assert_eq!(tactics::combat_modifier(&r, &g, id, &ctx), 12);
+    g.units.get_mut(enemy).unwrap().kind = "galley".into();
+    assert_eq!(tactics::combat_modifier(&r, &g, id, &ctx), 7);
+    let city = CombatContext {
+        opponent: None,
+        target_city: Some(CityId(999)),
+        ..ctx
+    };
+    assert_eq!(tactics::combat_modifier(&r, &g, id, &city), 7);
+    let defensive = CombatContext {
+        attacking: false,
+        ..ctx
+    };
+    assert_eq!(tactics::combat_modifier(&r, &g, id, &defensive), 0);
+}
+#[test]
+fn support_auras_are_local_and_do_not_stack() {
+    let (r, mut g) = fixture();
+    let id = unit(&mut g, 0, "catapult", PlotId(0));
+    let to = g.board.neighbors(PlotId(0))[0];
+    unit(&mut g, 0, "medic", to);
+    unit(&mut g, 0, "supply_convoy", to);
+    assert_eq!(tactics::heal_bonus(&r, &g, id), 20);
+    assert!(tactics::can_attack_after_moving(&r, &g, id));
+    unit(&mut g, 1, "drone", to);
+    assert_eq!(tactics::siege_range_bonus(&g, id), 0);
+    unit(&mut g, 0, "drone", to);
+    assert_eq!(tactics::siege_range_bonus(&g, id), 1);
+    assert_eq!(tactics::siege_strength_bonus(&g, id), 5);
+}
+#[test]
+fn engineer_commands_charge_resources_and_preserve_rng() {
+    let (r, mut g) = fixture();
+    let plot = PlotId(0);
+    let id = unit(&mut g, 0, "military_engineer", plot);
+    g.board.get_mut(plot).unwrap().owner = Some(PlayerId(0));
+    let p = g.players.get_mut(PlayerId(0)).unwrap();
+    p.technologies
+        .extend(["siege_tactics".into(), "steam_power".into()]);
+    p.resources.insert("iron".into(), 1);
+    p.resources.insert("coal".into(), 1);
+    let mut s = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let before = s.game.rng.clone();
+    execute(
+        &mut s,
+        Command::Engineer {
+            unit: id,
+            work: EngineerWork::Fort,
+        },
+    );
+    assert_eq!(s.game.units.get(id).unwrap().charges, 1);
+    assert_eq!(
+        s.game
+            .board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .kind,
+        "fort"
+    );
+    s.game.units.get_mut(id).unwrap().movement = 4;
+    execute(
+        &mut s,
+        Command::Engineer {
+            unit: id,
+            work: EngineerWork::Railroad,
+        },
+    );
+    assert_eq!(s.game.units.get(id).unwrap().charges, 1);
+    assert_eq!(
+        s.game.players.get(PlayerId(0)).unwrap().resources["coal"],
+        0
+    );
+    assert_eq!(s.game.board.get(plot).unwrap().road, 4);
+    assert_eq!(s.game.rng, before);
+    s.snapshot_json().unwrap();
+}
+#[test]
+fn coastal_raids_preserve_ship_position_and_reject_guarded_targets() {
+    let (r, mut g) = fixture();
+    let plot = PlotId(0);
+    g.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    let to = g.board.neighbors(plot)[0];
+    g.board.get_mut(to).unwrap().owner = Some(PlayerId(1));
+    g.board.get_mut(to).unwrap().improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    let id = unit(&mut g, 0, "privateer", plot);
+    let mut s = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let before = s.game.rng.clone();
+    execute(
+        &mut s,
+        Command::CoastalRaid {
+            unit: id,
+            plot: to,
+            target: PillageTarget::Improvement,
+        },
+    );
+    assert_eq!(s.game.units.get(id).unwrap().plot, plot);
+    assert!(
+        s.game
+            .board
+            .get(to)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+    assert_eq!(s.game.rng, before);
+    s.game.units.get_mut(id).unwrap().movement = 4;
+    s.game
+        .board
+        .get_mut(to)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = false;
+    unit(&mut s.game, 1, "warrior", to);
+    assert!(
+        tactics::validate(
+            &s.rules,
+            &s.game,
+            PlayerId(0),
+            &Command::CoastalRaid {
+                unit: id,
+                plot: to,
+                target: PillageTarget::Improvement
+            }
+        )
+        .is_err()
+    );
+}
+#[test]
+fn carrier_promotions_increase_capacity() {
+    let (r, mut g) = fixture();
+    g.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Coast;
+    let id = unit(&mut g, 0, "aircraft_carrier", PlotId(0));
+    assert_eq!(
+        c6_sim::air::base_info(&r, &g, c6_sim::air::Base::Carrier(id))
+            .unwrap()
+            .2,
+        2
+    );
+    g.units.get_mut(id).unwrap().promotions.extend([
+        "flight_deck".into(),
+        "hangar_deck".into(),
+        "folding_wings".into(),
+    ]);
+    assert_eq!(
+        c6_sim::air::base_info(&r, &g, c6_sim::air::Base::Carrier(id))
+            .unwrap()
+            .2,
+        5
+    );
+}
+#[test]
+fn combat_damage_is_multiplicative() {
+    assert_eq!(tactics::combat_damage(0, 24), 24);
+    assert_eq!(tactics::combat_damage(0, 36), 36);
+    assert_eq!(tactics::combat_damage(10, 24), 36);
+    assert_eq!(tactics::combat_damage(10, 36), 54);
+}
+
+#[test]
+fn civilian_recapture_yields_return_decision_and_cleans_state() {
+    let (r, mut g) = fixture();
+    let mut original = g.players.get(PlayerId(1)).unwrap().clone();
+    original.units.clear();
+    original.name = "Original".into();
+    let original_id = g.players.insert(original);
+    let to = g.board.neighbors(PlotId(0))[0];
+    let attacker = unit(&mut g, 0, "warrior", PlotId(0));
+    let target = unit(&mut g, 1, "builder", to);
+    g.systems
+        .tactics
+        .civilian_origins
+        .insert(target, original_id);
+    let mut s = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    execute(
+        &mut s,
+        Command::CaptureCivilian {
+            unit: attacker,
+            target,
+        },
+    );
+    assert_eq!(s.game.systems.tactics.liberation[&target], original_id);
+    assert!(tactics::has_pending_decision(&s.game, PlayerId(0)));
+    let rng = s.game.rng.clone();
+    execute(
+        &mut s,
+        Command::ResolveCivilian {
+            unit: target,
+            liberate: true,
+        },
+    );
+    assert_eq!(s.game.units.get(target).unwrap().owner, original_id);
+    assert!(!s.game.systems.tactics.liberation.contains_key(&target));
+    assert!(
+        s.game
+            .players
+            .get(original_id)
+            .unwrap()
+            .units
+            .contains(&target)
+    );
+    assert!(
+        !s.game
+            .players
+            .get(PlayerId(0))
+            .unwrap()
+            .units
+            .contains(&target)
+    );
+    assert_eq!(rng, s.game.rng);
+    assert!(tactics::validate_state(&s.rules, &s.game).is_ok());
+}
+#[test]
+fn engine_attack_replay_and_queries_preserve_independent_rng() {
+    let (r, mut g) = fixture();
+    let to = g.board.neighbors(PlotId(0))[0];
+    let attacker = unit(&mut g, 0, "archer", PlotId(0));
+    let defender = unit(&mut g, 1, "warrior", to);
+    g.units
+        .get_mut(attacker)
+        .unwrap()
+        .promotions
+        .insert("volley".into());
+    let mut a = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let mut b = Simulator {
+        rules: a.rules.clone(),
+        game: a.game.clone(),
+    };
+    let before = a.game.rng.clone();
+    let _ = a.decision();
+    assert_eq!(before, a.game.rng);
+    let command = EngineCommand::Attack {
+        attacker,
+        target: c6_sim::engine::AttackTarget::Unit(defender),
+    };
+    a.execute(PlayerId(0), command.clone()).unwrap();
+    b.execute(PlayerId(0), command).unwrap();
+    assert_eq!(a.snapshot_json().unwrap(), b.snapshot_json().unwrap());
+    assert_eq!(a.game.rng.policy, before.policy);
+    assert_eq!(a.game.rng.map, before.map);
+    assert_ne!(a.game.rng.gameplay, before.gameplay);
+}
+
+#[test]
+fn air_promotions_change_only_applicable_strikes_and_replay() {
+    use c6_sim::air::{Aircraft, Base, Command as AirCommand, Target};
+    let (r, mut g) = fixture();
+    let city = g.cities.insert(City {
+        owner: PlayerId(0),
+        founder: PlayerId(0),
+        plot: PlotId(0),
+        hp: 200,
+        population: 1,
+        territory: [PlotId(0)].into(),
+        ..Default::default()
+    });
+    g.players.get_mut(PlayerId(0)).unwrap().cities.push(city);
+    g.board.get_mut(PlotId(0)).unwrap().city = Some(city);
+    g.board.get_mut(PlotId(0)).unwrap().owner = Some(PlayerId(0));
+    let id = unit(&mut g, 0, "fighter", PlotId(0));
+    g.systems.air.aircraft.insert(
+        id,
+        Aircraft {
+            base: Base::City(city),
+            patrol: None,
+            intercepted: false,
+        },
+    );
+    let to = g.board.neighbors(PlotId(0))[0];
+    let enemy = unit(&mut g, 1, "mechanized_infantry", to);
+    let mut base = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let mut promoted = Simulator {
+        rules: base.rules.clone(),
+        game: base.game.clone(),
+    };
+    promoted
+        .game
+        .units
+        .get_mut(id)
+        .unwrap()
+        .promotions
+        .insert("strafe".into());
+    let action = EngineCommand::System(SystemCommand::Air(AirCommand::Strike {
+        unit: id,
+        target: Target::Unit(enemy),
+    }));
+    base.execute(PlayerId(0), action.clone()).unwrap();
+    promoted.execute(PlayerId(0), action).unwrap();
+    let hp = |s: &Simulator| s.game.units.get(enemy).map_or(0, |u| u.hp);
+    assert!(hp(&promoted) < hp(&base));
+    assert_eq!(base.game.rng, promoted.game.rng);
+}
+#[test]
+fn gdr_automatic_tech_effects_require_the_owner_technology() {
+    let (r, mut g) = fixture();
+    let id = unit(&mut g, 0, "giant_death_robot", PlotId(0));
+    let to = g.board.neighbors(PlotId(0))[0];
+    let enemy = unit(&mut g, 1, "warrior", to);
+    let ctx = CombatContext {
+        attacking: true,
+        ranged: true,
+        target_city: Some(CityId(999)),
+        opponent: None,
+        from: PlotId(0),
+        to,
+    };
+    assert_eq!(tactics::combat_modifier(&r, &g, id, &ctx), 0);
+    g.players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .technologies
+        .insert("advanced_power_cells".into());
+    assert_eq!(tactics::combat_modifier(&r, &g, id, &ctx), 0);
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .extend([
+            "advanced_power_cells".into(),
+            "smart_materials".into(),
+            "cybernetics".into(),
+        ]);
+    assert_eq!(tactics::combat_modifier(&r, &g, id, &ctx), 30);
+    assert_eq!(tactics::movement_bonus(&r, &g, id), 3);
+    assert_eq!(
+        tactics::combat_modifier(
+            &r,
+            &g,
+            id,
+            &CombatContext {
+                attacking: false,
+                target_city: None,
+                opponent: Some(enemy),
+                ..ctx
+            }
+        ),
+        10
+    );
+    assert!(tactics::promotion_choices(&r, g.units.get(id).unwrap()).is_empty());
+}
+
+#[test]
+fn captured_city_raze_removes_entities_and_roundtrips_snapshot() {
+    let (r, mut g) = fixture();
+    let plot = g.board.neighbors(PlotId(0))[0];
+    let city = g.cities.insert(City {
+        owner: PlayerId(1),
+        founder: PlayerId(1),
+        plot,
+        hp: 1,
+        population: 2,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    let district = g.districts.insert(District {
+        city,
+        kind: "city_center".into(),
+        plot,
+        ..Default::default()
+    });
+    g.cities.get_mut(city).unwrap().districts.push(district);
+    g.players.get_mut(PlayerId(1)).unwrap().cities.push(city);
+    let tile = g.board.get_mut(plot).unwrap();
+    tile.city = Some(city);
+    tile.owner = Some(PlayerId(1));
+    tile.district = Some(district);
+    let id = unit(&mut g, 0, "warrior", PlotId(0));
+    let mut s = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    s.execute(
+        PlayerId(0),
+        EngineCommand::Attack {
+            attacker: id,
+            target: c6_sim::engine::AttackTarget::City(city),
+        },
+    )
+    .unwrap();
+    assert_eq!(s.game.cities.get(city).unwrap().owner, PlayerId(0));
+    assert!(s.game.systems.pending_captures.contains_key(&city));
+    s.execute(
+        PlayerId(0),
+        EngineCommand::System(SystemCommand::ResolveCapturedCity {
+            city,
+            disposition: c6_sim::systems::CaptureDisposition::Raze,
+        }),
+    )
+    .unwrap();
+    assert!(!s.game.cities.contains(city));
+    assert!(!s.game.districts.contains(district));
+    assert!(s.game.board.get(plot).unwrap().city.is_none());
+    assert!(s.game.board.get(plot).unwrap().district.is_none());
+    assert!(
+        !s.game
+            .players
+            .get(PlayerId(0))
+            .unwrap()
+            .cities
+            .contains(&city)
+    );
+    assert!(!s.game.systems.pending_captures.contains_key(&city));
+    let json = s.snapshot_json().unwrap();
+    Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
+}
+#[test]
+fn siege_without_expert_crew_can_fire_before_moving() {
+    let (r, mut g) = fixture();
+    let id = unit(&mut g, 0, "catapult", PlotId(0));
+    let movement = r.units["catapult"].movement;
+    g.units.get_mut(id).unwrap().movement = movement;
+    assert!(tactics::can_attack_after_moving(&r, &g, id));
+    g.units.get_mut(id).unwrap().movement = movement - 1;
+    assert!(!tactics::can_attack_after_moving(&r, &g, id));
+    g.units
+        .get_mut(id)
+        .unwrap()
+        .promotions
+        .insert("expert_crew".into());
+    assert!(tactics::can_attack_after_moving(&r, &g, id));
+}

@@ -1,0 +1,598 @@
+//! Conditional promotion effects and support auras. All queries are pure.
+use super::*;
+#[derive(Clone, Copy, Debug)]
+pub struct CombatContext {
+    pub attacking: bool,
+    pub ranged: bool,
+    pub target_city: Option<CityId>,
+    pub opponent: Option<UnitId>,
+    pub from: PlotId,
+    pub to: PlotId,
+}
+pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatContext) -> i32 {
+    let Some(u) = game.units.get(id) else {
+        return 0;
+    };
+    let enemy = ctx.opponent.and_then(|id| game.units.get(id));
+    let ed = enemy.and_then(|e| rules.units.get(&e.kind));
+    let class = ed.map(|d| d.class);
+    let land = ed.is_some_and(|d| d.domain == Domain::Land);
+    let sea = ed.is_some_and(|d| d.domain == Domain::Sea);
+    let cavalry = matches!(
+        class,
+        Some(UnitClass::LightCavalry | UnitClass::HeavyCavalry)
+    );
+    let tile = game.board.get(if ctx.attacking { ctx.to } else { u.plot });
+    let district =
+        ctx.attacking && ctx.target_city.is_some() || tile.is_some_and(|p| p.district.is_some());
+    let own_tile = game.board.get(u.plot);
+    let mut bonus = if rules
+        .units
+        .get(&u.kind)
+        .is_some_and(|d| d.class == UnitClass::GiantDeathRobot)
+    {
+        let p = game.players.get(u.owner).unwrap();
+        i32::from(
+            ctx.attacking
+                && ctx.target_city.is_some()
+                && p.technologies.contains("advanced_power_cells"),
+        ) * 30
+            + i32::from(
+                !ctx.attacking && (land || sea) && p.technologies.contains("smart_materials"),
+            ) * 10
+    } else {
+        0
+    };
+    for key in &u.promotions {
+        bonus += match key.as_str() {
+            "battlecry"
+                if matches!(
+                    class,
+                    Some(UnitClass::Melee | UnitClass::Ranged | UnitClass::AntiCavalry)
+                ) =>
+            {
+                7
+            }
+            "tortoise" if !ctx.attacking && ctx.ranged => 10,
+            "zweihander" if class == Some(UnitClass::AntiCavalry) => 7,
+            "urban_warfare" if district => 10,
+            "volley" if ctx.attacking && ctx.ranged && land => 5,
+            "garrison"
+                if own_tile.is_some_and(|p| {
+                    p.district.is_some()
+                        || p.city.is_some()
+                        || p.improvement.as_ref().is_some_and(|i| i.kind == "fort")
+                }) =>
+            {
+                10
+            }
+            "arrow_storm" if ctx.attacking && ctx.ranged && (land || sea) => 7,
+            "incendiaries" if ctx.attacking && ctx.ranged && ctx.target_city.is_some() => 7,
+            "emplacement" if !ctx.attacking && ctx.target_city.is_some() => 10,
+            "echelon" if cavalry => 5,
+            "thrust" if class == Some(UnitClass::Melee) => 5,
+            "schiltron" if !ctx.attacking && class == Some(UnitClass::Melee) => 10,
+            "choke_points"
+                if !ctx.attacking
+                    && own_tile.is_some_and(|p| {
+                        p.hills
+                            || matches!(
+                                p.feature,
+                                Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
+                            )
+                    }) =>
+            {
+                7
+            }
+            "caparison" if class == Some(UnitClass::AntiCavalry) => 5,
+            "coursers"
+                if ctx.attacking && matches!(class, Some(UnitClass::Ranged | UnitClass::Siege)) =>
+            {
+                5
+            }
+            "spiking_the_guns" if class == Some(UnitClass::Siege) => 7,
+            "charge" if ctx.attacking && enemy.is_some_and(|e| e.fortified) => 10,
+            "barding" if !ctx.attacking && ctx.ranged => 7,
+            "marauding" if enemy.is_some() && district => 7,
+            "rout" if enemy.is_some_and(|e| e.hp < 100) => 5,
+            "armor_piercing" if class == Some(UnitClass::HeavyCavalry) => 7,
+            "reactive_armor"
+                if !ctx.attacking
+                    && matches!(
+                        class,
+                        Some(UnitClass::HeavyCavalry | UnitClass::AntiCavalry)
+                    ) =>
+            {
+                7
+            }
+            "grape_shot" if ctx.attacking && land => 7,
+            "crew_weapons" if !ctx.attacking => 7,
+            "shrapnel" if ctx.attacking && land => 10,
+            "shells" if ctx.attacking && ctx.target_city.is_some() => 10,
+            "advanced_rangefinding" if ctx.attacking && sea => 10,
+            "ambush" => 20,
+            "exploding_palms" => 10,
+            "cobra_strike" => 15,
+            "jangi_kara"
+                if crate::diplomacy::has_suzerain_ability(
+                    game,
+                    u.owner,
+                    crate::diplomacy::SuzerainAbility::Lahore,
+                ) =>
+            {
+                10
+            }
+            "tegh"
+                if !ctx.attacking
+                    && enemy.is_some_and(|enemy| {
+                        game.units
+                            .iter()
+                            .filter(|(_, v)| {
+                                v.owner == enemy.owner
+                                    && game.board.distance(v.plot, u.plot) == Some(1)
+                            })
+                            .count()
+                            >= 2
+                    }) =>
+            {
+                7
+            }
+            "embolon" | "line_of_battle" if sea => 7,
+            "reinforced_hull" if !ctx.attacking && ctx.ranged => 10,
+            "convoy" if escort(game, id).is_some() || formation(game, id) > 1 => 10,
+            "creeping_attack" if class == Some(UnitClass::NavalRaider) => 14,
+            "bombardment" if ctx.attacking && ctx.target_city.is_some() => 7,
+            "preparatory_fire" if ctx.attacking && land => 7,
+            "rolling_barrage" if ctx.attacking && ctx.target_city.is_some() => 10,
+            "proximity_fuses" if !ctx.attacking && ed.is_some_and(|d| d.domain == Domain::Air) => 7,
+            "homing_torpedoes" if sea => 10,
+            "dogfighting" if class == Some(UnitClass::AirFighter) => 7,
+            "interceptor" if class == Some(UnitClass::AirBomber) => 7,
+            "strafe" if ctx.attacking && land && !cavalry => 17,
+            "tank_buster" if ctx.attacking && cavalry => 17,
+            "box_formation" if !ctx.attacking && class == Some(UnitClass::AirFighter) => 7,
+            "torpedo_bomber" if ctx.attacking && sea => 17,
+            "close_air_support" if ctx.attacking && land => 12,
+            _ => 0,
+        };
+    }
+    // Hold the Line is an aura for adjacent units of a different class.
+    if cavalry
+        && game.units.iter().any(|(other, v)| {
+            other != id
+                && v.owner == u.owner
+                && v.promotions.contains("hold_the_line")
+                && rules
+                    .units
+                    .get(&v.kind)
+                    .zip(rules.units.get(&u.kind))
+                    .is_some_and(|(a, b)| a.class != b.class)
+                && game.board.distance(u.plot, v.plot) == Some(1)
+        })
+    {
+        bonus += 10;
+    }
+    bonus + policy_combat_modifier(rules, game, id, ctx)
+}
+pub fn combat_bonus(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    opponent: Option<UnitId>,
+    attacking: bool,
+    ranged: bool,
+) -> i32 {
+    let from = game.units.get(id).map_or(PlotId(0), |u| u.plot);
+    let to = opponent
+        .and_then(|i| game.units.get(i))
+        .map_or(from, |u| u.plot);
+    formation_strength(rules, game, id)
+        + combat_modifier(
+            rules,
+            game,
+            id,
+            &CombatContext {
+                attacking,
+                ranged,
+                target_city: None,
+                opponent,
+                from,
+                to,
+            },
+        )
+}
+pub fn has(game: &Game, id: UnitId, key: &str) -> bool {
+    game.units
+        .get(id)
+        .is_some_and(|u| u.promotions.contains(key))
+}
+pub fn movement_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
+    let gdr = i32::from(gdr_upgrade(rules, game, id, "cybernetics")) * 3;
+    let convoy = i32::from(
+        game.units
+            .get(id)
+            .and_then(|u| rules.units.get(&u.kind))
+            .is_some_and(|d| {
+                d.domain == Domain::Land
+                    && !matches!(
+                        d.class,
+                        UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
+                    )
+            })
+            && near_support(game, id, &["supply_convoy"], 1),
+    );
+    [
+        "commando",
+        "redeploy",
+        "pursuit",
+        "helmsman",
+        "swift_keel",
+        "advanced_engines",
+        "dancing_crane",
+        "jangi_mojeh",
+    ]
+    .iter()
+    .filter(|k| has(game, id, k))
+    .count() as i32
+        + gdr
+        + convoy
+}
+pub fn range_bonus(_rules: &Ruleset, game: &Game, id: UnitId) -> u32 {
+    u32::from(has(game, id, "forward_observers") || has(game, id, "coincidence_rangefinding"))
+        + 2 * u32::from(has(game, id, "drop_tanks") || has(game, id, "long_range"))
+}
+pub fn sight_bonus(game: &Game, id: UnitId) -> u32 {
+    ["spyglass", "rutter", "observation", "scout_planes"]
+        .iter()
+        .filter(|k| has(game, id, k))
+        .count() as u32
+}
+pub fn ignores_zoc(game: &Game, id: UnitId) -> bool {
+    let _ = (game, id);
+    false
+}
+pub fn moves_after_attacking(game: &Game, id: UnitId) -> bool {
+    [
+        "guerrilla",
+        "elite_guard",
+        "breakthrough",
+        "silent_running",
+        "sweeping_wind",
+    ]
+    .iter()
+    .any(|k| has(game, id, k))
+}
+pub fn attacks_per_turn(game: &Game, id: UnitId) -> u32 {
+    1 + u32::from(
+        [
+            "elite_guard",
+            "breakthrough",
+            "wolfpack",
+            "expert_marksman",
+            "sweeping_wind",
+        ]
+        .iter()
+        .any(|k| has(game, id, k)),
+    )
+}
+pub fn can_attack_after_moving(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
+    let Some(u) = game.units.get(id) else {
+        return false;
+    };
+    let Some(d) = rules.units.get(&u.kind) else {
+        return false;
+    };
+    d.class != UnitClass::Siege
+        || u.movement >= d.movement
+        || has(game, id, "expert_crew")
+        || near_support(game, id, &["supply_convoy"], 1)
+}
+pub fn flanking_multiplier(game: &Game, id: UnitId) -> i32 {
+    if has(game, id, "double_envelopment") || has(game, id, "shadow_strike") {
+        2
+    } else {
+        1
+    }
+}
+pub fn support_multiplier(game: &Game, id: UnitId) -> i32 {
+    if has(game, id, "square") { 2 } else { 1 }
+}
+pub fn amphibious(game: &Game, id: UnitId) -> bool {
+    has(game, id, "amphibious")
+}
+pub fn heals_after_attack(game: &Game, id: UnitId) -> bool {
+    has(game, id, "deck_crews") || has(game, id, "tactical_maintenance")
+}
+pub fn heals_neutral_sea(game: &Game, id: UnitId) -> bool {
+    ["auxiliary_ships", "supply_fleet", "supercarrier"]
+        .iter()
+        .any(|k| has(game, id, k))
+}
+pub fn near_support(game: &Game, id: UnitId, kinds: &[&str], radius: u32) -> bool {
+    game.units.get(id).is_some_and(|u| {
+        game.units.iter().any(|(_, v)| {
+            v.owner == u.owner
+                && kinds.contains(&v.kind.as_str())
+                && game
+                    .board
+                    .distance(u.plot, v.plot)
+                    .is_some_and(|d| d <= radius)
+        })
+    })
+}
+/// Additive HP per turn; healing eligibility remains the core turn system's responsibility.
+pub fn heal_bonus(_rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
+    if near_support(game, id, &["medic", "supply_convoy"], 1) {
+        20
+    } else {
+        0
+    }
+}
+pub fn siege_range_bonus(game: &Game, id: UnitId) -> u32 {
+    u32::from(near_support(game, id, &["observation_balloon", "drone"], 1))
+}
+pub fn siege_strength_bonus(game: &Game, id: UnitId) -> i32 {
+    if near_support(game, id, &["drone"], 1) {
+        5
+    } else {
+        0
+    }
+}
+/// Percentage of normal wall damage. Rams permit ancient-wall melee damage; towers bypass ancient/medieval walls.
+pub fn siege_wall_multiplier(rules: &Ruleset, game: &Game, id: UnitId, city: CityId) -> i32 {
+    let Some(u) = game.units.get(id) else {
+        return 15;
+    };
+    let Some(d) = rules.units.get(&u.kind) else {
+        return 15;
+    };
+    if gdr_upgrade(rules, game, id, "advanced_power_cells") {
+        return 100;
+    }
+    if !matches!(u.kind.as_str(), "nihang" | "warrior_monk")
+        && crate::diplomacy::citystate_ignores_walls(game, u.owner, d.class)
+    {
+        return 100;
+    }
+    if d.bombard > 0 {
+        return 100;
+    }
+    if d.ranged > 0 {
+        return 50;
+    }
+    let wall = wall_level(game, city);
+    if !matches!(u.kind.as_str(), "nihang" | "warrior_monk")
+        && matches!(d.class, UnitClass::Melee | UnitClass::AntiCavalry)
+        && wall <= 1
+        && near_support(game, id, &["battering_ram"], 1)
+    {
+        100
+    } else {
+        15
+    }
+}
+pub fn bypasses_walls(rules: &Ruleset, game: &Game, id: UnitId, city: CityId) -> bool {
+    game.units
+        .get(id)
+        .and_then(|u| rules.units.get(&u.kind))
+        .is_some_and(|d| matches!(d.class, UnitClass::Melee | UnitClass::AntiCavalry))
+        && game
+            .units
+            .get(id)
+            .is_some_and(|u| !matches!(u.kind.as_str(), "nihang" | "warrior_monk"))
+        && wall_level(game, city) <= 2
+        && near_support(game, id, &["siege_tower"], 1)
+}
+pub fn terrain_movement_cost(game: &Game, id: UnitId, to: PlotId, base: i32) -> i32 {
+    let Some(p) = game.board.get(to) else {
+        return base;
+    };
+    if has(game, id, "ranger") && matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
+        || has(game, id, "alpine") && p.hills
+    {
+        1
+    } else {
+        base
+    }
+}
+
+/// Wall technology survives damage; infer it from buildings rather than current wall hit points.
+pub fn wall_level(game: &Game, city: CityId) -> u8 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if game
+        .players
+        .get(c.owner)
+        .is_some_and(|p| p.technologies.contains("steel"))
+    {
+        return 4;
+    }
+    c.districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .flat_map(|d| d.buildings.iter())
+        .map(|k| match k.as_str() {
+            "ancient_walls" => 1,
+            "medieval_walls" => 2,
+            "renaissance_walls" => 3,
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
+        .max(u8::from(c.walls > 0))
+}
+
+/// Public Civ-style damage relation: a uniformly selected base in 24..=36
+/// multiplied by exp(0.04 * strength difference). The caller owns RNG order.
+pub fn combat_damage(difference: i32, base: u32) -> i32 {
+    (f64::from(base) * (0.04 * f64::from(difference)).exp())
+        .round()
+        .clamp(1.0, f64::from(i32::MAX)) as i32
+}
+/// Boarding gold is strength-based in this simulator (hundredths gold).
+pub fn on_naval_kill(game: &mut Game, id: UnitId, victim_strength: i32) {
+    if has(game, id, "boarding") {
+        let owner = game.units.get(id).unwrap().owner;
+        game.players.get_mut(owner).unwrap().gold += victim_strength.max(0) * 100;
+    }
+}
+
+pub fn escort_movement(rules: &Ruleset, game: &Game, id: UnitId, base: i32) -> i32 {
+    let Some(other) = escort(game, id) else {
+        return base;
+    };
+    if !has(game, other, "escort_mobility") {
+        return base;
+    }
+    game.units
+        .get(other)
+        .and_then(|u| rules.units.get(&u.kind))
+        .map_or(base, |d| {
+            base.max(d.movement + movement_bonus(rules, game, other))
+        })
+}
+pub fn on_kill(rules: &Ruleset, game: &mut Game, id: UnitId, victim: &Unit) {
+    if rules
+        .units
+        .get(&victim.kind)
+        .is_some_and(|d| d.domain == Domain::Sea)
+    {
+        on_naval_kill(game, id, rules.units[&victim.kind].melee);
+    }
+    if has(game, id, "trehsool_mukh") {
+        let owner = game.units.get(id).unwrap().owner;
+        game.players.get_mut(owner).unwrap().faith +=
+            rules.units.get(&victim.kind).map_or(0, |d| d.melee) * 50;
+    }
+}
+pub fn ignores_wounded_penalty(game: &Game, id: UnitId) -> bool {
+    has(game, id, "sanjo")
+}
+
+pub fn gdr_upgrade(rules: &Ruleset, game: &Game, id: UnitId, technology: &str) -> bool {
+    game.units.get(id).is_some_and(|u| {
+        rules
+            .units
+            .get(&u.kind)
+            .is_some_and(|d| d.class == UnitClass::GiantDeathRobot)
+            && game
+                .players
+                .get(u.owner)
+                .is_some_and(|p| p.technologies.contains(technology))
+    })
+}
+
+pub fn anti_air_defense_bonus(game: &Game, id: UnitId) -> i32 {
+    7 * i32::from(has(game, id, "cockpit_armor") || has(game, id, "evasive_maneuvers"))
+}
+
+/// Static strength belongs to unit statistics; conditional combat modifiers omit it.
+pub fn formation_strength(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
+    let base = match formation(game, id) {
+        2 => 10,
+        3 => 17,
+        _ => 0,
+    };
+    let bonus = game
+        .units
+        .get(id)
+        .and_then(|u| game.players.get(u.owner))
+        .map_or(0, |p| {
+            crate::civilization::complete::formation_strength_bonus(rules, p, formation(game, id))
+        });
+    base + bonus
+}
+
+pub fn policy_combat_modifier(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    ctx: &CombatContext,
+) -> i32 {
+    use crate::ordinary_content::{CombatCondition, PolicyEffect};
+    let Some(u) = game.units.get(id) else {
+        return 0;
+    };
+    let Some(def) = rules.units.get(&u.kind) else {
+        return 0;
+    };
+    let enemy = ctx.opponent.and_then(|id| game.units.get(id));
+    let owner = enemy.map(|u| u.owner).or_else(|| {
+        ctx.target_city
+            .and_then(|id| game.cities.get(id))
+            .map(|c| c.owner)
+    });
+    let battle = ctx.to;
+    let friendly = game
+        .board
+        .get(battle)
+        .is_some_and(|p| p.owner == Some(u.owner));
+    crate::ordinary_content::active_policy_effects(game, u.owner)
+        .map(|e| match e {
+            PolicyEffect::ClassCombat(classes, n) if classes.contains(&def.class) => n,
+            PolicyEffect::Combat(condition, n) => {
+                let applies = match condition {
+                    CombatCondition::All => true,
+                    CombatCondition::MeleeAttack => ctx.attacking && !ctx.ranged,
+                    CombatCondition::Barbarians => owner
+                        .and_then(|id| game.players.get(id))
+                        .is_some_and(|p| p.kind == PlayerKind::Barbarian),
+                    CombatCondition::FriendlyTerritory => friendly,
+                    CombatCondition::HomeOrAdjacent => {
+                        friendly
+                            || game.board.neighbors(battle).iter().any(|id| {
+                                game.board
+                                    .get(*id)
+                                    .is_some_and(|t| t.owner == Some(u.owner))
+                            })
+                    }
+                    CombatCondition::OtherReligion => game
+                        .players
+                        .get(u.owner)
+                        .and_then(|p| p.religion)
+                        .zip(
+                            owner
+                                .and_then(|id| game.players.get(id))
+                                .and_then(|p| p.religion),
+                        )
+                        .is_some_and(|(a, b)| a != b),
+                    CombatCondition::EnemyEraAtLeast(era) => enemy
+                        .and_then(|u| rules.units.get(&u.kind))
+                        .is_some_and(|d| d.era >= era),
+                    CombatCondition::Cities => ctx.target_city.is_some(),
+                    CombatCondition::Units => ctx.opponent.is_some(),
+                    CombatCondition::ReligiousFriendly => false,
+                };
+                if applies { n } else { 0 }
+            }
+            _ => 0,
+        })
+        .sum()
+}
+pub fn fort_defense_bonus(game: &Game, plot: PlotId) -> i32 {
+    4 * i32::from(
+        game.board
+            .get(plot)
+            .and_then(|p| p.improvement.as_ref())
+            .is_some_and(|i| {
+                !i.pillaged
+                    && matches!(i.kind.as_str(), "fort" | "roman_fort" | "pa" | "great_wall")
+            }),
+    )
+}
+pub fn fortification_bonus(game: &Game, id: UnitId) -> i32 {
+    let Some(u) = game.units.get(id) else {
+        return 0;
+    };
+    let ordinary = if u.fortified {
+        3 * i32::from(u.fortified_turns.min(2))
+    } else {
+        0
+    };
+    ordinary.max(if fort_defense_bonus(game, u.plot) > 0 {
+        6
+    } else {
+        0
+    })
+}

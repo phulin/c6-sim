@@ -1,0 +1,166 @@
+//! Pure, public-rule combat experience and construction-time training bonuses.
+use super::*;
+#[derive(Clone, Copy, Debug)]
+pub enum Experience {
+    Unit {
+        own_strength: i32,
+        enemy_strength: i32,
+        ranged: bool,
+        initiated: bool,
+        defeated_enemy: bool,
+        barbarian_or_free_city: bool,
+    },
+    CityAttack {
+        reduced_to_zero: bool,
+        already_zero: bool,
+    },
+    CityDefense,
+}
+pub fn experience_gain(rules: &Ruleset, game: &Game, id: UnitId, context: Experience) -> u32 {
+    let Some(u) = game.units.get(id) else {
+        return 0;
+    };
+    let Some(p) = game.players.get(u.owner) else {
+        return 0;
+    };
+    let Some(d) = rules.units.get(&u.kind) else {
+        return 0;
+    };
+    let initiated = matches!(
+        context,
+        Experience::Unit {
+            initiated: true,
+            ..
+        } | Experience::CityAttack { .. }
+    );
+    if matches!(
+        context,
+        Experience::Unit {
+            barbarian_or_free_city: true,
+            ..
+        }
+    ) && (u.experience >= 15 || !u.promotions.is_empty())
+    {
+        return 1;
+    }
+    let (base, capped) = match context {
+        Experience::Unit {
+            own_strength,
+            enemy_strength,
+            ranged,
+            initiated,
+            defeated_enemy,
+            ..
+        } => {
+            let ratio = f64::from(enemy_strength.max(1)) / f64::from(own_strength.max(1));
+            (
+                ratio * if defeated_enemy { 2.0 } else { 1.0 }
+                    + if ranged { 1.0 } else { 2.0 }
+                    + if initiated { 1.0 } else { 0.0 },
+                true,
+            )
+        }
+        Experience::CityAttack {
+            already_zero: true, ..
+        } => (0.0, false),
+        Experience::CityAttack {
+            reduced_to_zero: true,
+            ..
+        } => (10.0, false),
+        Experience::CityAttack { .. } => (3.0, false),
+        Experience::CityDefense => (2.0, false),
+    };
+    let mut percent = 100
+        + u.training_experience_percent
+        + crate::civilization::complete::experience_percent(rules, game, id)
+        + crate::culture::unit_retirement_bonuses(rules, game, id).2
+        + 20 * i32::from(p.government == "oligarchy")
+        + crate::ordinary_content::active_policy_effects(game, u.owner)
+            .filter_map(|e| {
+                if let crate::ordinary_content::PolicyEffect::Experience { class, percent } = e {
+                    (class.is_none() || class == Some(d.class)).then_some(percent)
+                } else {
+                    None
+                }
+            })
+            .sum::<i32>()
+        + 50 * i32::from(crate::environment::golden_dedication(
+            game,
+            u.owner,
+            crate::environment::Dedication::ToArms,
+        ));
+    if initiated {
+        percent += crate::diplomacy::citystate_attack_experience_percent(game, u.owner);
+    }
+    if d.domain == Domain::Air {
+        percent += crate::environment::air_experience_percent(game, u.owner) as i32 - 100;
+    }
+    let gain = (base * f64::from(percent.max(0)) / 100.0)
+        .round()
+        .clamp(0.0, f64::from(u32::MAX)) as u32;
+    if capped { gain.min(8) } else { gain }
+}
+/// Training is recorded on the created unit, so losing the city/building does
+/// not retroactively remove its instruction. Unique replacements use families.
+pub fn training_experience_percent(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> i32 {
+    let Some(d) = rules.units.get(kind) else {
+        return 0;
+    };
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let buildings: BTreeSet<_> = c
+        .districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .filter(|d| !d.pillaged)
+        .flat_map(|d| d.buildings.iter())
+        .map(|k| {
+            rules
+                .unique_content
+                .get(k)
+                .and_then(|u| u.replaces.as_deref())
+                .unwrap_or(k)
+        })
+        .collect();
+    match d.domain {
+        Domain::Land
+            if !matches!(
+                d.class,
+                UnitClass::Civilian
+                    | UnitClass::Support
+                    | UnitClass::Religious
+                    | UnitClass::GiantDeathRobot
+            ) =>
+        {
+            let specialized = if matches!(
+                d.class,
+                UnitClass::LightCavalry | UnitClass::HeavyCavalry | UnitClass::Siege
+            ) {
+                "stable"
+            } else {
+                "barracks"
+            };
+            [specialized, "armory", "military_academy"]
+                .iter()
+                .filter(|k| buildings.contains(**k))
+                .count() as i32
+                * 25
+        }
+        Domain::Sea => {
+            ["lighthouse", "shipyard", "seaport"]
+                .iter()
+                .filter(|k| buildings.contains(**k))
+                .count() as i32
+                * 25
+        }
+        Domain::Air => {
+            ["hangar", "airport"]
+                .iter()
+                .filter(|k| buildings.contains(**k))
+                .count() as i32
+                * 25
+        }
+        _ => 0,
+    }
+}

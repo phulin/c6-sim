@@ -44,6 +44,36 @@ fn yields(y: [i32; 6]) -> Yields {
 }
 
 pub(super) fn install(rules: &mut Ruleset) {
+    for (id, tech) in [
+        ("fort", "siege_tactics"),
+        ("airstrip", "flight"),
+        ("missile_silo", "rocketry"),
+        ("mountain_tunnel", "chemistry"),
+    ] {
+        rules
+            .improvements
+            .entry(id.into())
+            .or_insert_with(|| crate::rules::ImprovementDef {
+                name: id.replace('_', " "),
+                requirements: crate::rules::Requirements {
+                    technology: Some(tech.into()),
+                    ..Default::default()
+                },
+                valid_terrains: if id == "mountain_tunnel" {
+                    vec![crate::model::Terrain::Mountain]
+                } else {
+                    vec![
+                        crate::model::Terrain::Grassland,
+                        crate::model::Terrain::Plains,
+                        crate::model::Terrain::Desert,
+                        crate::model::Terrain::Tundra,
+                        crate::model::Terrain::Snow,
+                    ]
+                },
+                ..Default::default()
+            });
+    }
+
     // Fractional improvement housing/placement and adjacency are separate from
     // these base yield/gate facts. Preserve existing simulator fields for those.
     for (id, base, tech) in [

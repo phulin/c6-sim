@@ -133,7 +133,11 @@ pub(super) fn install(rules: &mut Ruleset) {
                 ranged,
                 bombard,
                 range,
-                charges: if id == "builder" { 3 } else { 0 },
+                charges: match id {
+                    "builder" => 3,
+                    "military_engineer" => 2,
+                    _ => 0,
+                },
                 can_found: id == "settler",
                 can_improve: id == "builder",
                 can_trade: id == "trader",
