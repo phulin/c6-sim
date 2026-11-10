@@ -2,6 +2,8 @@
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+mod choices;
+pub use choices::*;
 mod effects;
 mod emergency;
 pub use effects::*;
@@ -214,7 +216,7 @@ pub fn is_required(cmd: &Command) -> bool {
         cmd,
         Command::Vote { .. }
             | Command::Abstain { .. }
-            | Command::Emergency(EmergencyCommand::Respond { .. })
+            | Command::Emergency(EmergencyCommand::Respond { .. } | EmergencyCommand::Vote { .. })
     )
 }
 pub fn validate(

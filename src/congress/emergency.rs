@@ -17,7 +17,16 @@ pub struct Opportunity {
     pub proposed: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EmergencyBallot {
+    pub approve: bool,
+    pub votes: u32,
+    pub cost: i32,
+    pub favor_before: i32,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Competition {
+    #[serde(default)]
+    pub ballots: BTreeMap<PlayerId, EmergencyBallot>,
     pub kind: EmergencyKind,
     pub invited: Vec<PlayerId>,
     pub responses: BTreeMap<PlayerId, bool>,
@@ -28,9 +37,22 @@ pub struct Competition {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EmergencyCommand {
-    Propose { opportunity: usize },
-    Respond { competition: usize, join: bool },
-    SendAid { competition: usize, gold: i32 },
+    Vote {
+        competition: usize,
+        approve: bool,
+        votes: u32,
+    },
+    Propose {
+        opportunity: usize,
+    },
+    Respond {
+        competition: usize,
+        join: bool,
+    },
+    SendAid {
+        competition: usize,
+        gold: i32,
+    },
 }
 /// Record a gameplay disaster affecting a victim; proposing relief remains a policy choice.
 pub fn disaster(game: &mut Game, victim: PlayerId) {
@@ -80,6 +102,28 @@ pub(super) fn validate_emergency(
     cmd: &EmergencyCommand,
 ) -> Result<(), String> {
     match cmd {
+        EmergencyCommand::Vote {
+            competition, votes, ..
+        } => {
+            validate_emergency(
+                game,
+                actor,
+                &EmergencyCommand::Respond {
+                    competition: *competition,
+                    join: false,
+                },
+            )?;
+            if *votes == 0
+                || vote_cost(*votes)
+                    > i64::from(
+                        game.players
+                            .get(actor)
+                            .map_or(0, |p| p.diplomatic_favor.max(0)),
+                    )
+            {
+                return Err("invalid or unaffordable special-session votes".into());
+            }
+        }
         EmergencyCommand::Propose { opportunity } => {
             let o = game
                 .systems
@@ -144,6 +188,27 @@ pub(super) fn apply_emergency(
     cmd: EmergencyCommand,
 ) -> Vec<String> {
     match cmd {
+        EmergencyCommand::Vote {
+            competition,
+            approve,
+            votes,
+        } => {
+            let player = game.players.get_mut(actor).unwrap();
+            let favor_before = player.diplomatic_favor;
+            let cost = vote_cost(votes) as i32;
+            player.diplomatic_favor -= cost;
+            let c = &mut game.systems.congress.competitions[competition];
+            c.responses.insert(actor, approve);
+            c.ballots.insert(
+                actor,
+                EmergencyBallot {
+                    approve,
+                    votes,
+                    cost,
+                    favor_before,
+                },
+            );
+        }
         EmergencyCommand::Propose { opportunity } => {
             game.players.get_mut(actor).unwrap().diplomatic_favor -= 30;
             let o = &mut game.systems.congress.opportunities[opportunity];
@@ -162,6 +227,7 @@ pub(super) fn apply_emergency(
                 .collect();
             game.systems.congress.competitions.push(Competition {
                 kind,
+                ballots: BTreeMap::new(),
                 invited,
                 responses: BTreeMap::new(),
                 scores: BTreeMap::new(),
@@ -171,9 +237,18 @@ pub(super) fn apply_emergency(
             });
         }
         EmergencyCommand::Respond { competition, join } => {
-            game.systems.congress.competitions[competition]
-                .responses
-                .insert(actor, join);
+            let favor_before = game.players.get(actor).unwrap().diplomatic_favor;
+            let c = &mut game.systems.congress.competitions[competition];
+            c.responses.insert(actor, join);
+            c.ballots.insert(
+                actor,
+                EmergencyBallot {
+                    approve: join,
+                    votes: 1,
+                    cost: 0,
+                    favor_before,
+                },
+            );
         }
         EmergencyCommand::SendAid { competition, gold } => {
             let c = &mut game.systems.congress.competitions[competition];
@@ -208,9 +283,33 @@ pub(super) fn emergency_round(game: &mut Game) -> Vec<String> {
             {
                 continue;
             }
-            let yes = c.responses.values().filter(|b| **b).count();
-            let no = c.responses.values().filter(|b| !**b).count();
-            if yes <= no {
+            let total = |approve| {
+                c.responses
+                    .iter()
+                    .filter(|(_, b)| **b == approve)
+                    .map(|(id, _)| u64::from(c.ballots.get(id).map_or(1, |b| b.votes)))
+                    .sum::<u64>()
+            };
+            let (yes, no) = (total(true), total(false));
+            let best = c.ballots.iter().max_by(|(a, b), (d, e)| {
+                (i64::from(b.cost) * i64::from(e.favor_before.max(1)))
+                    .cmp(&(i64::from(e.cost) * i64::from(b.favor_before.max(1))))
+                    .then_with(|| d.cmp(a))
+            });
+            let passed =
+                yes > no || (yes == no && best.is_some_and(|(_, b)| b.cost > 0 && b.approve));
+            let refunds: Vec<_> = c
+                .ballots
+                .iter()
+                .filter(|(_, b)| b.approve != passed)
+                .map(|(id, b)| (*id, b.cost))
+                .collect();
+            for (id, cost) in refunds {
+                if let Some(p) = game.players.get_mut(id) {
+                    p.diplomatic_favor = p.diplomatic_favor.saturating_add(cost);
+                }
+            }
+            if !passed {
                 game.systems.congress.competitions[i].resolved = true;
                 events.push("Emergency proposal rejected".into());
                 continue;
@@ -300,7 +399,12 @@ pub(super) fn legal_emergency(game: &Game, actor: PlayerId) -> Vec<EmergencyComm
 }
 pub(super) fn validate_emergency_state(game: &Game) -> Result<(), String> {
     for c in &game.systems.congress.competitions {
-        if !game.players.contains(victim(&c.kind))
+        if c.ballots.iter().any(|(id, b)| {
+            c.responses.get(id) != Some(&b.approve)
+                || b.votes == 0
+                || vote_cost(b.votes) != i64::from(b.cost)
+                || b.favor_before < b.cost
+        }) || !game.players.contains(victim(&c.kind))
             || c.responses.keys().any(|id| !c.invited.contains(id))
             || c.scores
                 .iter()

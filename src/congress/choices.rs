@@ -1,0 +1,164 @@
+//! Complete scalar decision domains copied into an actor's observation.
+//! No sampler or hidden Game reference belongs in this transport.
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AidOptions {
+    pub competition: usize,
+    /// Fixed-point Gold (100 = one displayed Gold), inclusive.
+    pub min_gold: i32,
+    pub max_gold: i32,
+}
+impl AidOptions {
+    pub fn contains(&self, gold: i32) -> bool {
+        self.min_gold > 0 && gold >= self.min_gold && gold <= self.max_gold
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvitationOptions {
+    pub competition: usize,
+    /// Both approval outcomes are available, with each integer vote count in
+    /// 1..=max_votes and the shared Congress vote_cost schedule.
+    pub max_votes: u32,
+}
+impl InvitationOptions {
+    pub fn contains_votes(&self, votes: u32) -> bool {
+        votes > 0 && votes <= self.max_votes
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn aid_domain_includes_intermediate_fixed_point_amounts() {
+        let options = AidOptions {
+            competition: 0,
+            min_gold: 1,
+            max_gold: 12345,
+        };
+        assert!(options.contains(1234));
+        assert!(options.contains(12345));
+        assert!(!options.contains(0));
+        assert!(!options.contains(12346));
+        let invitation = InvitationOptions {
+            competition: 0,
+            max_votes: 18,
+        };
+        assert!(invitation.contains_votes(13));
+        assert!(!invitation.contains_votes(0));
+        assert!(!invitation.contains_votes(19));
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PublicView {
+    pub actor: crate::ids::PlayerId,
+    pub ballots: Vec<super::BallotOptions>,
+    pub invitations: Vec<InvitationOptions>,
+    pub aid: Vec<AidOptions>,
+    /// Complete finite choices only; scalar contribution/vote domains live above.
+    pub commands: Vec<super::Command>,
+}
+pub fn observe(
+    rules: &crate::rules::Ruleset,
+    game: &crate::model::Game,
+    actor: crate::ids::PlayerId,
+) -> PublicView {
+    let mut view = PublicView {
+        actor,
+        ballots: super::ballot_options(rules, game, actor),
+        ..Default::default()
+    };
+    let favor = game
+        .players
+        .get(actor)
+        .map_or(0, |p| p.diplomatic_favor.max(0));
+    let mut max_votes = 1;
+    while super::vote_cost(max_votes + 1) <= i64::from(favor) {
+        max_votes += 1;
+    }
+    for (competition, c) in game.systems.congress.competitions.iter().enumerate() {
+        if super::validate_emergency(
+            game,
+            actor,
+            &super::EmergencyCommand::Respond {
+                competition,
+                join: false,
+            },
+        )
+        .is_ok()
+        {
+            view.invitations.push(InvitationOptions {
+                competition,
+                max_votes,
+            });
+        }
+        if !matches!(c.kind, super::EmergencyKind::Aid { .. }) {
+            continue;
+        }
+        let super::EmergencyKind::Aid { victim } = c.kind else {
+            unreachable!()
+        };
+        let max_gold = game.players.get(actor).map_or(0, |p| p.gold).min(
+            game.players
+                .get(victim)
+                .map_or(0, |p| i32::MAX.saturating_sub(p.gold)),
+        );
+        if max_gold > 0
+            && super::validate_emergency(
+                game,
+                actor,
+                &super::EmergencyCommand::SendAid {
+                    competition,
+                    gold: max_gold,
+                },
+            )
+            .is_ok()
+        {
+            view.aid.push(AidOptions {
+                competition,
+                min_gold: 1,
+                max_gold,
+            });
+        }
+    }
+    view.commands = super::legal_emergency(game, actor)
+        .into_iter()
+        .filter(|c| !matches!(c, super::EmergencyCommand::SendAid { .. }))
+        .map(super::Command::Emergency)
+        .collect();
+    view
+}
+
+pub fn action_options_from_view(view: &PublicView, favor: i32) -> Vec<crate::action_space::Family> {
+    use crate::action_space::{ActionFamily, ActionSpace, Availability};
+    use crate::engine::Obligation;
+    let mut space = ActionSpace::default();
+    space.extend_ballots(&view.ballots, favor);
+    for options in &view.invitations {
+        space.push(
+            ActionFamily::CongressInvitation(options.clone()),
+            Availability::Known,
+            vec![Obligation::Congress],
+        );
+    }
+    for options in &view.aid {
+        space.push(
+            ActionFamily::CongressAid(options.clone()),
+            Availability::Known,
+            vec![],
+        );
+    }
+    for command in &view.commands {
+        space.push(
+            ActionFamily::Congress(vec![command.clone()]),
+            Availability::Known,
+            if super::is_required(command) {
+                vec![Obligation::Congress]
+            } else {
+                vec![]
+            },
+        );
+    }
+    space.families
+}
