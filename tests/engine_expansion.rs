@@ -143,6 +143,23 @@ fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
         c6_sim::query::production_yield(&s.rules, &s.game, city, 200),
         200
     );
+    let player = s.game.players.get_mut(actor).unwrap();
+    player.technologies = s.rules.technologies.keys().cloned().collect();
+    player.civics = s.rules.civics.keys().cloned().collect();
+    player.resources = s.rules.resources.keys().map(|k| (k.clone(), 100)).collect();
+    assert!(
+        c6_sim::query::can_produce(&s.rules, &s.game, city, &Production::Unit("legion".into()))
+            .is_ok()
+    );
+    assert!(
+        c6_sim::query::can_produce(
+            &s.rules,
+            &s.game,
+            city,
+            &Production::Unit("swordsman".into())
+        )
+        .is_err()
+    );
     let forbidden = s
         .rules
         .unique_content
@@ -162,4 +179,81 @@ fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn spy_escape_is_a_mandatory_external_decision() {
+    use c6_sim::{
+        engine::Obligation,
+        espionage::{self, EscapeRoute, MissionState, Spy},
+        ids::{PlayerId, UnitId},
+        model::Unit,
+        systems::SystemCommand,
+    };
+    let mut s = sim();
+    for actor in [PlayerId(0), PlayerId(1)] {
+        s.game.active_player = actor;
+        let command = s
+            .decision()
+            .legal_commands
+            .into_iter()
+            .find(|c| matches!(c, Command::FoundCity { .. }))
+            .unwrap();
+        s.execute(actor, command).unwrap();
+    }
+    let actor = PlayerId(0);
+    s.game.active_player = actor;
+    let city = s.game.players.get(PlayerId(1)).unwrap().cities[0];
+    let plot = s.game.cities.get(city).unwrap().plot;
+    let spy = s.game.units.insert(Unit {
+        owner: actor,
+        kind: "spy".into(),
+        plot,
+        hp: 100,
+        movement: 1,
+        ..Default::default()
+    });
+    s.game.players.get_mut(actor).unwrap().units.push(spy);
+    s.game.systems.espionage.spies.insert(
+        spy,
+        Spy {
+            owner: actor,
+            level: 0,
+            promotions: Default::default(),
+            promotion_pending: false,
+            sources_until: 0,
+            status: MissionState::EscapeChoice {
+                city,
+                captor: PlayerId(1),
+            },
+            intel: vec![],
+        },
+    );
+    let p = s.game.players.get_mut(actor).unwrap();
+    p.technologies = s.rules.technologies.keys().cloned().collect();
+    p.civics = s.rules.civics.keys().cloned().collect();
+    let home = p.cities[0];
+    s.game.cities.get_mut(home).unwrap().production = Some(Production::Unit("builder".into()));
+    let decision = s.decision();
+    assert_eq!(decision.mandatory, vec![Obligation::SpyEscape(spy)]);
+    assert!(decision.mandatory.contains(&Obligation::SpyEscape(spy)));
+    let escape = Command::System(SystemCommand::Espionage(espionage::Command::Escape {
+        spy,
+        route: EscapeRoute::Foot,
+    }));
+    assert!(decision.is_required_command(&escape));
+    assert!(
+        !decision.is_required_command(&Command::System(SystemCommand::Espionage(
+            espionage::Command::Escape {
+                spy: UnitId(u32::MAX),
+                route: EscapeRoute::Foot
+            }
+        )))
+    );
+    let before = s.snapshot_json().unwrap();
+    assert!(s.execute(actor, Command::EndTurn).is_err());
+    assert_eq!(before, s.snapshot_json().unwrap());
+    s.execute(actor, escape).unwrap();
+    assert!(!s.decision().mandatory.contains(&Obligation::SpyEscape(spy)));
+    Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
 }

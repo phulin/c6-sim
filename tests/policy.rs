@@ -8,6 +8,13 @@ use c6_sim::{
 use std::collections::{BTreeMap, BTreeSet};
 fn observation(kind: PlayerKind) -> Observation {
     Observation {
+        air: Default::default(),
+        city_economy: Default::default(),
+        espionage: c6_sim::espionage::Observation {
+            agents: Default::default(),
+            prisoners: Default::default(),
+            capacity: 0,
+        },
         player_id: PlayerId(0),
         player: Player {
             kind,

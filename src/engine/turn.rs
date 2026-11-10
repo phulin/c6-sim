@@ -190,3 +190,34 @@ pub(super) fn end_turn(
     }
     events.push(format!("Turn {} player {}", game.turn, next.0));
 }
+
+/// A newly triggered boost can complete a selected research item immediately;
+/// subsequent selections remain external decisions.
+pub(super) fn finish_boosted_research(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    civic: bool,
+    events: &mut Vec<String>,
+) {
+    let Some(cost) = query::research_cost_in_game(rules, game, actor, key, civic) else {
+        return;
+    };
+    let p = game.players.get_mut(actor).unwrap();
+    if civic {
+        if p.civic.as_deref() == Some(key) && p.culture_progress >= cost {
+            p.culture_progress -= cost;
+            p.civics.insert(key.into());
+            p.civic = None;
+            p.era = p.era.max(rules.civics[key].era);
+            events.push(format!("Completed civic {key} after inspiration"));
+        }
+    } else if p.researching.as_deref() == Some(key) && p.science_progress >= cost {
+        p.science_progress -= cost;
+        p.technologies.insert(key.into());
+        p.researching = None;
+        p.era = p.era.max(rules.technologies[key].era);
+        events.push(format!("Researched {key} after eureka"));
+    }
+}

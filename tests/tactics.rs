@@ -229,7 +229,7 @@ fn formation_unlock_bonus_and_escort_cleanup() {
     g.units.remove(a);
     tactics::cleanup(&mut g);
     assert_eq!(tactics::escort(&g, c), None);
-    assert!(g.systems.tactics.units.get(&a).is_none());
+    assert!(!g.systems.tactics.units.contains_key(&a));
 }
 #[test]
 fn class_promotions_are_explicit_and_conditional() {

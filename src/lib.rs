@@ -35,3 +35,5 @@ pub mod city_economy;
 pub mod congress;
 
 pub mod espionage;
+
+pub mod research_boosts;

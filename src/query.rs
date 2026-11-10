@@ -389,8 +389,7 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
         },
         movement: (movement
             + crate::tactics::movement_bonus(rules, game, id)
-            + crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind)
-            + crate::civilization::traits::movement_bonus(rules, player, &unit.kind))
+            + crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind))
         .max(1),
         range: d.range + crate::tactics::range_bonus(rules, game, id),
         sight: d.sight,
@@ -662,7 +661,7 @@ pub fn can_produce(
         match p {
             Production::Unit(k) => {
                 let d = rules.units.get(k).ok_or("unknown unit")?;
-                if k == "spy" && !crate::espionage::can_produce_spy(game, c.owner) {
+                if k == "spy" && !crate::espionage::can_produce_spy_in_city(game, c.owner, city) {
                     return Err("spy capacity reached".into());
                 }
                 if !crate::culture::unit_available(game, city, k) {
@@ -1059,4 +1058,10 @@ pub fn production_cost_in_city(
     } else {
         production_cost(rules, item)
     }
+}
+
+/// Approximate combat strength from active listening-post visibility differences.
+pub fn diplomatic_combat_bonus(game: &Game, attacker: PlayerId, defender: PlayerId) -> i32 {
+    3 * (crate::espionage::diplomatic_visibility(game, attacker, defender)
+        - crate::espionage::diplomatic_visibility(game, defender, attacker))
 }

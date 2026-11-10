@@ -97,6 +97,12 @@ pub fn tourism(game: &Game, actor: PlayerId) -> i32 {
         }
     }
     total
+        + game
+            .board
+            .ids()
+            .filter(|p| game.board.get(*p).is_some_and(|p| p.owner == Some(actor)))
+            .map(|p| crate::civilization::traits::plot_tourism(game, p))
+            .sum::<i32>()
 }
 pub fn record_culture(game: &mut Game, actor: PlayerId, amount: i32) {
     let n = game
@@ -226,6 +232,16 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         .map(|v| v / (20000 * count))
         .sum::<i64>()
         .min(i64::from(u32::MAX)) as u32;
+    let points: BTreeMap<_, _> = points
+        .into_iter()
+        .map(|(class, n)| {
+            (
+                class,
+                n.saturating_mul(100 + crate::congress::great_person_percent(game, class.key()))
+                    / 100,
+            )
+        })
+        .collect();
     let p = game.players.get_mut(actor).unwrap();
     p.tourism = base;
     p.visiting_tourists = visiting;
@@ -418,17 +434,17 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
         let Some(u) = game.units.get(unit) else {
             continue;
         };
-        if u.kind == "archaeologist" {
-            if let Some(site) = game.systems.culture.sites.get(&u.plot) {
-                for &origin in &site.civilizations {
-                    for to in &allslots {
-                        out.push(Command::Excavate {
-                            unit,
-                            site: u.plot,
-                            origin,
-                            to: to.clone(),
-                        });
-                    }
+        if u.kind == "archaeologist"
+            && let Some(site) = game.systems.culture.sites.get(&u.plot)
+        {
+            for &origin in &site.civilizations {
+                for to in &allslots {
+                    out.push(Command::Excavate {
+                        unit,
+                        site: u.plot,
+                        origin,
+                        to: to.clone(),
+                    });
                 }
             }
         }

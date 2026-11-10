@@ -32,6 +32,14 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     crate::congress::validate_state(rules, game)?;
     crate::espionage::validate_state(rules, game)?;
     crate::city_economy::validate_state(rules, game)?;
+    require(
+        game.systems
+            .research_boosts
+            .players
+            .keys()
+            .all(|p| game.players.contains(*p)),
+        "invalid research history player",
+    )?;
     let errors = crate::culture::validate_state(game);
     require(errors.is_empty(), errors.join("; "))?;
     Ok(())

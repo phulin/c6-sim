@@ -114,7 +114,14 @@ pub(super) fn advance_loyalty(_rules: &Ruleset, game: &mut Game) -> Vec<String> 
     let changes: Vec<_> = game
         .cities
         .iter()
-        .map(|(id, c)| (id, c.owner, loyalty_change(game, id)))
+        .map(|(id, c)| {
+            (
+                id,
+                c.owner,
+                loyalty_change(game, id)
+                    + crate::civilization::traits::city_loyalty(_rules, game, id),
+            )
+        })
         .collect();
     for (id, owner, delta) in changes {
         let kind = game.players.get(owner).map(|p| p.kind);

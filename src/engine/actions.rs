@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     civilization::{self, ContentKind},
     query,
+    research_boosts::{self, Event as BoostEvent, Historical},
     rules::{Domain, PolicySlot, Requirements, Ruleset},
 };
 use std::collections::BTreeSet;
@@ -212,6 +213,13 @@ pub(super) fn validate(
             require(
                 requirements(game, actor, &d.requirements),
                 "improvement prerequisites missing",
+            )?;
+            crate::civilization::traits::validate_improvement(
+                rules,
+                game,
+                actor,
+                u.plot,
+                improvement,
             )?;
             require(tile.improvement.is_none(), "plot already improved")?;
             require(
@@ -474,6 +482,16 @@ pub(super) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
     if p.kind != PlayerKind::Major {
         return out;
     }
+    for (&id, spy) in &game.systems.espionage.spies {
+        if spy.owner == actor
+            && matches!(
+                spy.status,
+                crate::espionage::MissionState::EscapeChoice { .. }
+            )
+        {
+            out.push(Obligation::SpyEscape(id));
+        }
+    }
     if crate::congress::pending_decision(game, actor).is_some() {
         out.push(Obligation::Congress);
     }
@@ -606,6 +624,18 @@ pub(super) fn apply(
             }
             remove_unit(game, settler);
             assign_citizens(rules, game, city);
+            if game
+                .board
+                .neighbors(plot)
+                .iter()
+                .any(|p| game.board.get(*p).is_some_and(query::is_water))
+            {
+                research_boosts::record(
+                    game,
+                    actor,
+                    BoostEvent::Occurred(Historical::CoastalCityFounded),
+                );
+            }
             events.push(format!("Founded {name}"));
         }
         Command::SkipUnit { unit } => {
@@ -650,6 +680,34 @@ pub(super) fn apply(
                 kind: improvement.clone(),
                 pillaged: false,
             });
+            let tile = game.board.get(plot).unwrap();
+            if improvement == "mine" && tile.resource.is_some() {
+                research_boosts::record(
+                    game,
+                    actor,
+                    BoostEvent::Occurred(Historical::ResourceMineBuilt),
+                );
+            }
+            let tile = game.board.get(plot).unwrap();
+            let history = match improvement.as_str() {
+                "farm" if tile.resource.is_some() => Some(Historical::ResourceFarmBuilt),
+                "quarry" => Some(Historical::QuarryBuilt),
+                "pasture" => Some(Historical::PastureBuilt),
+                "fishing_boats" if tile.resource.is_some() => Some(Historical::SeaResourceImproved),
+                "fort" => Some(Historical::FortBuilt),
+                "oil_well" | "offshore_oil_rig" => Some(Historical::OilWellBuilt),
+                "mine" if tile.resource.is_some() => match tile.resource.as_deref().unwrap() {
+                    "iron" => Some(Historical::IronMineBuilt),
+                    "niter" => Some(Historical::NiterMineBuilt),
+                    "coal" => Some(Historical::CoalMineBuilt),
+                    "aluminum" => Some(Historical::AluminumMineBuilt),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(h) = history {
+                research_boosts::record(game, actor, BoostEvent::Occurred(h));
+            }
             consume_charge(game, builder);
             events.push(format!("Built {improvement}"));
         }
@@ -720,6 +778,13 @@ pub(super) fn apply(
             p.policies.clear();
         }
         Command::SetPolicies { policies } => {
+            if policies.len() >= 6 {
+                research_boosts::record(
+                    game,
+                    actor,
+                    BoostEvent::Occurred(Historical::GovernmentWithSixPolicies),
+                );
+            }
             game.players.get_mut(actor).unwrap().policies = policies.into_iter().collect()
         }
         Command::System(command) => {
@@ -802,6 +867,7 @@ fn combat(
         ranged,
     );
     let (owner, plot, _) = target_data(game, &target).unwrap();
+    let attack = attack + query::diplomatic_combat_bonus(game, attacker.owner, owner);
     let defense = match &target {
         AttackTarget::Unit(t) => {
             let u = game.units.get(*t).unwrap();
@@ -845,6 +911,8 @@ fn combat(
             u.experience += 3;
             if u.hp <= 0 {
                 let defeated_strength = rules.units[&u.kind].melee;
+                let victim_kind = u.kind.clone();
+                let victim_class = rules.units[&u.kind].class;
                 let reward = civilization::kill_yields(
                     rules,
                     game.players.get(attacker.owner).unwrap(),
@@ -855,6 +923,20 @@ fn combat(
                 player.faith += reward.faith;
                 player.science_progress += reward.science;
                 player.culture_progress += reward.culture;
+                research_boosts::record(
+                    game,
+                    attacker.owner,
+                    BoostEvent::CombatKill {
+                        attacker_kind: attacker.kind.clone(),
+                        attacker_class: rules.units[&attacker.kind].class,
+                        victim_kind,
+                        victim_class,
+                        victim_barbarian: game
+                            .players
+                            .get(owner)
+                            .is_some_and(|p| p.kind == PlayerKind::Barbarian),
+                    },
+                );
                 remove_unit(game, t);
                 won = true;
             }
@@ -894,7 +976,7 @@ fn combat(
                 let routes: Vec<_> = game
                     .trade_routes
                     .iter()
-                    .filter(|(_, r)| r.origin == c)
+                    .filter(|(_, r)| r.origin == c || r.destination == c)
                     .map(|(id, _)| id)
                     .collect();
                 for id in routes {
@@ -905,6 +987,14 @@ fn combat(
                         governor.city = None;
                     }
                 }
+                for (_, p) in game.players.iter_mut() {
+                    for g in &mut p.governors {
+                        if g.city == Some(c) {
+                            g.city = None;
+                        }
+                    }
+                }
+                game.systems.diplomacy.defections.remove(&c);
                 game.systems.governor_established.remove(&c);
                 assign_citizens(rules, game, c);
                 normalize_followers(game, c);
@@ -949,17 +1039,18 @@ pub(super) fn complete_production(
     let actor = c.owner;
     match item {
         Production::Unit(k) => {
-            if rules.units[&k].can_found {
-                if crate::diplomacy::settler_consumes_population(game, city) {
-                    game.cities.get_mut(city).unwrap().population = game
-                        .cities
-                        .get(city)
-                        .unwrap()
-                        .population
-                        .saturating_sub(1)
-                        .max(1);
-                    assign_citizens(rules, game, city);
-                }
+            if rules.units[&k].can_found
+                && crate::diplomacy::settler_consumes_population(game, city)
+            {
+                game.cities.get_mut(city).unwrap().population = game
+                    .cities
+                    .get(city)
+                    .unwrap()
+                    .population
+                    .saturating_sub(1)
+                    .max(1);
+                assign_citizens(rules, game, city);
+                normalize_followers(game, city);
             }
             let spawn =
                 query::deployment_plot(rules, game, city, &k).expect("production spawn preflight");
@@ -1014,9 +1105,34 @@ pub(super) fn complete_production(
             tile.wonder = Some(kind.clone());
             tile.improvement = None;
             tile.feature = None;
+            let req = &rules.wonders[&kind].requirements;
+            let era = req
+                .technology
+                .as_ref()
+                .and_then(|k| rules.technologies.get(k))
+                .map(|d| d.era)
+                .into_iter()
+                .chain(
+                    req.civic
+                        .as_ref()
+                        .and_then(|k| rules.civics.get(k))
+                        .map(|d| d.era),
+                )
+                .max()
+                .unwrap_or(crate::model::Era::Ancient);
+            research_boosts::record(game, actor, BoostEvent::WonderCompleted { era });
             events.push(format!("Completed wonder {kind}"));
         }
         Production::Project(k) => {
+            let history = match k.as_str() {
+                "launch_earth_satellite" => Some(Historical::SatelliteLaunched),
+                "launch_moon_landing" => Some(Historical::MoonLanding),
+                "launch_mars_colony" => Some(Historical::MarsColony),
+                _ => None,
+            };
+            if let Some(h) = history {
+                research_boosts::record(game, actor, BoostEvent::Occurred(h));
+            }
             crate::air::on_project_completed(game, actor, &k);
             *game
                 .cities
@@ -1203,10 +1319,5 @@ pub(super) fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> V
 }
 
 pub(super) fn normalize_followers(game: &mut Game, city: CityId) {
-    let c = game.cities.get_mut(city).unwrap();
-    let mut remaining = c.population;
-    for count in c.religion_followers.values_mut() {
-        *count = (*count).min(remaining);
-        remaining -= *count;
-    }
+    crate::religion::recompute_followers(game.cities.get_mut(city).unwrap());
 }

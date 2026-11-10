@@ -18,7 +18,7 @@ pub struct Observation {
     pub units: Vec<(UnitId, Unit)>,
     /// Only the observer's city assignments and growth counters.
     pub city_economy: crate::city_economy::State,
-    /// Own aircraft/arsenal and fallout on discovered plots.
+    /// Own aircraft/arsenal and currently visible fallout.
     pub air: crate::air::State,
     pub espionage: crate::espionage::Observation,
 }
@@ -160,7 +160,7 @@ pub fn observe(game: &Game, player_id: PlayerId) -> Result<Observation, String> 
     air.aircraft
         .retain(|id, _| game.units.get(*id).is_some_and(|u| u.owner == player_id));
     air.arsenals.retain(|id, _| *id == player_id);
-    air.fallout.retain(|id, _| player.discovered.contains(id));
+    air.fallout.retain(|id, _| player.visible.contains(id));
     Ok(Observation {
         player_id,
         turn: game.turn,

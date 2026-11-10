@@ -89,6 +89,31 @@ impl Simulator {
         crate::espionage::reconcile(&self.rules, &mut self.game);
         crate::tactics::cleanup(&mut self.game);
         crate::visibility::refresh_visibility(&self.rules, &mut self.game);
+        let players: Vec<_> = self.game.players.ids().collect();
+        let mut boosted = false;
+        for owner in players {
+            for _ in 0..self.rules.technologies.len() + self.rules.civics.len() {
+                let boosts = crate::research_boosts::apply(&self.rules, &mut self.game, owner);
+                if boosts.is_empty() {
+                    break;
+                }
+                boosted = true;
+                for b in boosts {
+                    events.push(format!("Research boost: {}", b.key));
+                    turn::finish_boosted_research(
+                        &self.rules,
+                        &mut self.game,
+                        owner,
+                        &b.key,
+                        b.civic,
+                        &mut events,
+                    );
+                }
+            }
+        }
+        if boosted {
+            crate::visibility::refresh_visibility(&self.rules, &mut self.game);
+        }
         Ok(Report {
             events,
             next_player: (self.game.phase != Phase::Finished).then_some(self.game.active_player),

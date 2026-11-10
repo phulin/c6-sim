@@ -30,7 +30,6 @@ fn game(seed: u64, civilizations: &[&str], turns: u32) -> Simulator {
             city_states: 1,
             barbarians: true,
             turn_limit: turns,
-            ..GameConfig::default()
         },
         &roster,
     )
