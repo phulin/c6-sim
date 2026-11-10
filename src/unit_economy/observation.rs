@@ -1,0 +1,32 @@
+//! Evaluate upgrade commands from the actor's own unit and treasury facts.
+use super::plan_upgrade;
+use crate::{engine::Command, rules::Ruleset, visibility::Observation};
+
+pub fn observed_upgrades(rules: &Ruleset, view: &Observation) -> Vec<Command> {
+    let (Some(tactics), Some(trade)) = (&view.domains.tactics, &view.domains.trade) else {
+        return Vec::new();
+    };
+    view.units
+        .iter()
+        .filter_map(|(id, unit_view)| {
+            let unit = unit_view
+                .owned
+                .as_ref()
+                .filter(|unit| unit.owner == view.player_id)?;
+            let facts = *view.upgrade_facts.get(id)?;
+            if tactics.liberation.contains_key(id)
+                || trade.routes.iter().any(|route| route.trader == *id)
+            {
+                return None;
+            }
+            let friendly_territory = view.visible.contains(&unit.plot)
+                && view
+                    .known_tiles
+                    .get(&unit.plot)
+                    .is_some_and(|tile| tile.owner == Some(view.player_id));
+            plan_upgrade(rules, unit, &view.player, friendly_territory, facts)
+                .ok()
+                .map(|_| Command::UpgradeUnit { unit: *id })
+        })
+        .collect()
+}

@@ -2799,9 +2799,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             "conscription" | "levee_en_masse" | "elite_forces" => {
                 Some("unit maintenance policy effects are not implemented")
             }
-            "professional_army" | "retinues" | "force_modernization" => {
-                Some("unit upgrade discount effects are not implemented")
-            }
             "second_strike_capability" => {
                 Some("nuclear device maintenance discounts are not implemented")
             }
@@ -2959,6 +2956,7 @@ pub(super) fn install(rules: &mut Ruleset) {
         rules.policies.insert(
             p.key.into(),
             PolicyDef {
+                unit_upgrade_discount: Default::default(),
                 name: p.name.into(),
                 slot: p.slot,
                 requirements: Requirements {
