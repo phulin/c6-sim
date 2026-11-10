@@ -1370,6 +1370,7 @@ pub fn stock_ruleset() -> Ruleset {
     crate::espionage::install_rules(&mut rules);
     crate::civilization::catalog::register(&mut rules);
     crate::culture::finalize_people_metadata(&mut rules);
+    rules.unit_production_rules = crate::production_rules::catalog::compile(&rules);
     rules
 }
 

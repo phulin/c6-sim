@@ -1,0 +1,264 @@
+//! World-to-domain adapter. Resolves ownership, source instances and neutral
+//! runtime facts; all unit selection and rate arithmetic live in the kernel.
+use super::*;
+use crate::{
+    congress::{Resolution, Side, Target as CongressTarget},
+    culture::{EmpireBonusKind, WorkKind},
+    diplomacy::{AllianceKind, CityStateCategory, GovernorKind},
+    environment::Dedication,
+    ids::CityId,
+    model::Game,
+};
+
+pub fn unit_production_rate(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    key: &str,
+    base: i32,
+) -> i32 {
+    unit_production_breakdown(rules, game, city, key, base).map_or(0, |rate| rate.amount)
+}
+
+/// A deterministic explanation of the exact calculator used by the live query
+/// and EndTurn accrual. It does not mutate state or select policy decisions.
+pub fn unit_production_breakdown(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    key: &str,
+    base: i32,
+) -> Option<ProductionRate> {
+    use ProductionFactKind as Fact;
+    use ProductionRuleSource as Source;
+    let c = game.cities.get(city)?;
+    let player = game.players.get(c.owner)?;
+    let unit = rules.units.get(key)?;
+    let mut activated = Vec::new();
+    // Traverse only building identities that actually declare a rate source;
+    // neither the target unit nor a cached eligibility map enters this set.
+    let building_sources: std::collections::BTreeSet<_> = rules
+        .unit_production_rules
+        .iter()
+        .filter_map(|rule| match &rule.source {
+            Source::Building(key) => Some(key.as_str()),
+            _ => None,
+        })
+        .collect();
+    for (source_id, source_city) in game
+        .cities
+        .iter()
+        .filter(|(_, candidate)| candidate.owner == c.owner)
+    {
+        for district in source_city
+            .districts
+            .iter()
+            .filter_map(|id| game.districts.get(*id))
+            .filter(|d| !d.pillaged)
+        {
+            // The old Cothon hook was presence-based; do not stack duplicate
+            // districts in a synthetic city. Other domain sources use identity.
+            let source = Source::District(district.kind.clone());
+            if !activated
+                .iter()
+                .any(|a: &ActivatedSource| a.source == source && a.city_plot == source_city.plot)
+            {
+                activated.push(ActivatedSource {
+                    source,
+                    city_plot: source_city.plot,
+                    quantity: 1,
+                });
+            }
+        }
+        // Match building families and pillaged-building state through the shared
+        // physical-building query, without looking up any stock effect table.
+        for building in &building_sources {
+            if crate::ordinary_content::has_building(rules, game, source_id, building) {
+                activated.push(ActivatedSource {
+                    source: Source::Building((*building).into()),
+                    city_plot: source_city.plot,
+                    quantity: 1,
+                });
+            }
+        }
+    }
+    for (wonder, id) in &game.world.wonders {
+        if let Some(source_city) = game.cities.get(*id).filter(|city| city.owner == c.owner) {
+            activated.push(ActivatedSource {
+                source: Source::Wonder(wonder.clone()),
+                city_plot: source_city.plot,
+                quantity: 1,
+            });
+        }
+    }
+    if game.systems.culture.corporations.enabled {
+        for plot in c.territory.iter().filter_map(|id| game.board.get(*id)) {
+            if let Some(improvement) = plot.improvement.as_ref().filter(|i| !i.pillaged)
+                && let Some(resource) = &plot.resource
+            {
+                let source = match improvement.kind.as_str() {
+                    "industry" => Some(Source::Industry(resource.clone())),
+                    "corporation" => Some(Source::Corporation(resource.clone())),
+                    _ => None,
+                };
+                if let Some(source) = source {
+                    activated.push(ActivatedSource {
+                        source,
+                        city_plot: c.plot,
+                        quantity: 1,
+                    });
+                }
+            }
+        }
+        for (index, work) in game.systems.culture.works.iter().enumerate() {
+            let index = index as u32;
+            if work.location.city == city
+                && work.kind == WorkKind::Product
+                && !game.systems.culture.destroyed_works.contains(&index)
+                && let Some(resource) = game
+                    .systems
+                    .culture
+                    .corporations
+                    .product_resources
+                    .get(&index)
+            {
+                activated.push(ActivatedSource {
+                    source: Source::Product(resource.clone()),
+                    city_plot: c.plot,
+                    quantity: 1,
+                });
+            }
+        }
+    }
+    let common_war = game.systems.diplomacy.alliances.values().any(|alliance| {
+        alliance.active(game)
+            && alliance.kind == AllianceKind::Military
+            && alliance.level() >= 2
+            && alliance.partner(c.owner).is_some_and(|partner| {
+                game.players.iter().any(|(other, _)| {
+                    crate::systems::is_at_war(game, c.owner, other)
+                        || crate::systems::is_at_war(game, partner, other)
+                })
+            })
+    });
+    let militaristic_suzerains = game
+        .systems
+        .diplomacy
+        .city_states
+        .iter()
+        .filter(|(id, state)| {
+            crate::diplomacy::suzerain(game, **id) == Some(c.owner)
+                && crate::diplomacy::city_state_definition(state.identity.key())
+                    .is_some_and(|d| d.category == CityStateCategory::Militaristic)
+        })
+        .count();
+    let mut penalty_enactments = 0;
+    let mut boost_enactments = 0;
+    for enactment in &game.systems.congress.active {
+        if enactment.expires > game.turn
+            && enactment.resolution == Resolution::MercenaryCompanies
+            && enactment.target == CongressTarget::Currency("production".into())
+        {
+            match enactment.side {
+                Side::A => penalty_enactments += 1,
+                Side::B => boost_enactments += 1,
+            }
+        }
+    }
+    let facts = [
+        ProductionFact {
+            kind: Fact::TimedProductionGrantActive,
+            value: i32::from(
+                game.systems
+                    .civilization
+                    .players
+                    .get(&c.owner)
+                    .is_some_and(|s| s.bonus_until > game.turn),
+            ),
+        },
+        ProductionFact {
+            kind: Fact::CaptureProductionWindow,
+            value: i32::from(
+                game.systems
+                    .ordinary_content
+                    .capture_production_until
+                    .get(&c.owner)
+                    .is_some_and(|until| *until > game.turn),
+            ),
+        },
+        ProductionFact {
+            kind: Fact::IbrahimEstablished,
+            value: i32::from(crate::diplomacy::governor_has(
+                game,
+                city,
+                GovernorKind::Ibrahim,
+                None,
+            )),
+        },
+        ProductionFact {
+            kind: Fact::GoldenToArms,
+            value: i32::from(crate::environment::golden_dedication(
+                game,
+                c.owner,
+                Dedication::ToArms,
+            )),
+        },
+        ProductionFact {
+            kind: Fact::MercenaryProductionPenaltyEnactments,
+            value: penalty_enactments,
+        },
+        ProductionFact {
+            kind: Fact::MercenaryProductionBoostEnactments,
+            value: boost_enactments,
+        },
+        ProductionFact {
+            kind: Fact::AlliedCommonWar,
+            value: i32::from(common_war),
+        },
+        ProductionFact {
+            kind: Fact::PersistentMilitaryProductionGrant,
+            value: crate::culture::empire_bonus(game, c.owner, EmpireBonusKind::MilitaryProduction),
+        },
+        ProductionFact {
+            kind: Fact::PersistentNavalRangedProductionGrant,
+            value: crate::culture::empire_bonus(
+                game,
+                c.owner,
+                EmpireBonusKind::NavalRangedProduction,
+            ),
+        },
+        ProductionFact {
+            kind: Fact::PersistentNavalRaiderProductionGrant,
+            value: crate::culture::empire_bonus(
+                game,
+                c.owner,
+                EmpireBonusKind::NavalRaiderProduction,
+            ),
+        },
+        ProductionFact {
+            kind: Fact::MilitaristicSuzerains,
+            value: i32::from(militaristic_suzerains > 0),
+        },
+        ProductionFact {
+            kind: Fact::MultipleMilitaristicSuzerains,
+            value: i32::from(militaristic_suzerains >= 2),
+        },
+    ];
+    let modifiers = crate::query::modifiers(rules, game, c.owner, Some(c));
+    let mut modifier_context = crate::query::city_context(game, c);
+    modifier_context.unit_class = Some(crate::query::class_key(unit.class));
+    Some(evaluate(
+        &ProductionContext {
+            rules,
+            player,
+            city: c,
+            unit_key: key,
+            unit,
+            activated: &activated,
+            facts: &facts,
+            modifiers: &modifiers,
+            modifier_context,
+        },
+        base,
+    ))
+}

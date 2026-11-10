@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Ruleset {
+    #[serde(default)]
+    pub unit_production_rules: Vec<crate::production_rules::UnitProductionRule>,
     pub civilizations: BTreeMap<Key, crate::civilization::CivilizationDef>,
     pub leaders: BTreeMap<Key, crate::civilization::LeaderDef>,
     pub unique_content: BTreeMap<Key, crate::civilization::UniqueContent>,

@@ -977,7 +977,7 @@ fn apply_percent(value: i32, percent: i32) -> i32 {
     (i64::from(value) * (100 + i64::from(percent)) / 100)
         .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
-fn city_context<'a>(game: &'a Game, city: &City) -> Context<'a> {
+pub(crate) fn city_context<'a>(game: &'a Game, city: &City) -> Context<'a> {
     let player = game.players.get(city.owner);
     Context {
         terrain: game.board.get(city.plot).map(|p| p.terrain),
@@ -989,7 +989,7 @@ fn city_context<'a>(game: &'a Game, city: &City) -> Context<'a> {
         ..Context::default()
     }
 }
-fn modifiers<'a>(
+pub(crate) fn modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     owner: PlayerId,
@@ -1041,7 +1041,7 @@ fn modifiers<'a>(
     }
     result
 }
-fn class_key(class: UnitClass) -> &'static str {
+pub(crate) fn class_key(class: UnitClass) -> &'static str {
     match class {
         UnitClass::Melee => "melee",
         UnitClass::Ranged => "ranged",
@@ -1127,6 +1127,11 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
     let Some(player) = game.players.get(c.owner) else {
         return 0;
     };
+    if let Production::Unit(key) = p {
+        return crate::production_rules::adapter::unit_production_rate(
+            rules, game, city, key, base,
+        );
+    }
     let mut context = city_context(game, c);
     match p {
         Production::Unit(k) => context.unit_class = rules.units.get(k).map(|u| class_key(u.class)),
