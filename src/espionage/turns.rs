@@ -373,6 +373,15 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                 let passed = game.rng.gameplay.below(100).unwrap() < u32::from(chance);
                 let succeeded =
                     passed && effect(rules, game, actor, city, owner, mission, district);
+                if succeeded {
+                    crate::research_boosts::record(
+                        game,
+                        actor,
+                        crate::research_boosts::Event::Occurred(
+                            crate::research_boosts::Historical::SpySucceeded,
+                        ),
+                    );
+                }
                 let guards = defenders(game, city, district);
                 let detection = (if succeeded { 20 } else { 45 }) + 15 * guards.len().min(3) as u32;
                 let detected = game.rng.gameplay.below(100).unwrap() < detection;

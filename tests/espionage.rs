@@ -255,10 +255,9 @@ fn fog_reconnaissance_counterspy_and_control_cleanup() {
         "estimated probability must not disclose counterspy rank"
     );
     assert!(
-        espionage::observe(&g, PlayerId(0))
+        !espionage::observe(&g, PlayerId(0))
             .agents
-            .get(&defender)
-            .is_none()
+            .contains_key(&defender)
     );
     g.cities.get_mut(away).unwrap().owner = PlayerId(0);
     espionage::reconcile(&r, &mut g);
@@ -519,4 +518,97 @@ fn spy_production_unlock_cost_queue_and_completion_recheck() {
         .civics
         .remove("diplomatic_service");
     assert!(!espionage::can_produce_spy_in_city(&g, PlayerId(0), home));
+}
+#[test]
+fn research_history_records_effect_success_and_defender_kills_only() {
+    use c6_sim::research_boosts::Historical;
+    fn count(g: &Game, player: PlayerId, kind: Historical) -> u32 {
+        g.systems
+            .research_boosts
+            .players
+            .get(&player)
+            .and_then(|h| h.counters.get(&kind))
+            .copied()
+            .unwrap_or(0)
+    }
+    let (r, mut g, spy, _, away, district) = fixture();
+    establish(&r, &mut g, spy, away);
+    assert_eq!(count(&g, PlayerId(0), Historical::SpySucceeded), 0);
+    act(
+        &r,
+        &mut g,
+        PlayerId(0),
+        Command::Start {
+            spy,
+            mission: Mission::GainSources,
+            district: None,
+        },
+    );
+    g.turn += 8;
+    espionage::on_player_turn(&r, &mut g, PlayerId(0));
+    assert_eq!(count(&g, PlayerId(0), Historical::SpySucceeded), 0);
+    // A passed RNG check with no available funds is a failed effect, not a success.
+    g.players.get_mut(PlayerId(1)).unwrap().gold = 0;
+    act(
+        &r,
+        &mut g,
+        PlayerId(0),
+        Command::Start {
+            spy,
+            mission: Mission::SiphonFunds,
+            district: Some(district),
+        },
+    );
+    assert_eq!(count(&g, PlayerId(0), Historical::SpySucceeded), 0);
+    force_success(&mut g);
+    g.turn += 8;
+    espionage::on_player_turn(&r, &mut g, PlayerId(0));
+    assert_eq!(count(&g, PlayerId(0), Historical::SpySucceeded), 0);
+    g.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::Ready {
+        city: away,
+        owner: PlayerId(1),
+    };
+    g.players.get_mut(PlayerId(1)).unwrap().gold = 5000;
+    act(
+        &r,
+        &mut g,
+        PlayerId(0),
+        Command::Start {
+            spy,
+            mission: Mission::SiphonFunds,
+            district: Some(district),
+        },
+    );
+    force_success(&mut g);
+    g.turn += 8;
+    espionage::on_player_turn(&r, &mut g, PlayerId(0));
+    assert_eq!(count(&g, PlayerId(0), Historical::SpySucceeded), 1);
+    assert_eq!(count(&g, PlayerId(1), Historical::SpySucceeded), 0);
+    g.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::EscapeChoice {
+        city: away,
+        captor: PlayerId(1),
+    };
+    let before = g.rng.clone();
+    espionage::on_player_turn(&r, &mut g, PlayerId(0));
+    assert_eq!(g.rng, before);
+    assert_eq!(count(&g, PlayerId(1), Historical::SpyKilled), 0);
+    for seed in 0..10000 {
+        let mut rng = c6_sim::rng::Rng::new(seed);
+        if rng.below(100).unwrap() >= 95 {
+            g.rng.gameplay = c6_sim::rng::Rng::new(seed);
+            break;
+        }
+    }
+    act(
+        &r,
+        &mut g,
+        PlayerId(0),
+        Command::Escape {
+            spy,
+            route: EscapeRoute::Foot,
+        },
+    );
+    assert!(!g.units.contains(spy));
+    assert_eq!(count(&g, PlayerId(1), Historical::SpyKilled), 1);
+    assert_eq!(count(&g, PlayerId(0), Historical::SpyKilled), 0);
 }

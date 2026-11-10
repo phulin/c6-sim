@@ -522,6 +522,13 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
                     MissionState::Captured { captor };
             } else {
                 turns::kill(game, spy);
+                crate::research_boosts::record(
+                    game,
+                    captor,
+                    crate::research_boosts::Event::Occurred(
+                        crate::research_boosts::Historical::SpyKilled,
+                    ),
+                );
             }
         }
     }
