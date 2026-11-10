@@ -73,7 +73,17 @@ impl Simulator {
     }
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
         self.validate(actor, &command)?;
-        let events = actions::apply(&self.rules, &mut self.game, actor, command);
+        let mut events = actions::apply(&self.rules, &mut self.game, actor, command);
+        if !self
+            .game
+            .players
+            .iter()
+            .any(|(_, p)| p.alive && p.kind == PlayerKind::Major)
+        {
+            self.game.phase = Phase::Finished;
+            self.game.world.winner = None;
+            events.push("Game finished without a winner: no surviving major civilizations".into());
+        }
         crate::visibility::refresh_visibility(&self.rules, &mut self.game);
         Ok(Report {
             events,

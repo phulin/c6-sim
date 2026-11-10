@@ -306,3 +306,54 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
     assert_eq!(before, s.snapshot_json().unwrap());
     Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
 }
+#[test]
+fn barbarian_capture_of_last_major_city_finishes_without_a_winner() {
+    let mut s = sim();
+    let city = found(&mut s);
+    let major = s.game.active_player;
+    let barbarian = PlayerId(1);
+    s.game.players.get_mut(barbarian).unwrap().kind = c6_sim::model::PlayerKind::Barbarian;
+    let attacker = s
+        .game
+        .players
+        .get(barbarian)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|id| s.game.units.get(*id).unwrap().kind == "warrior")
+        .unwrap();
+    let plot = s.game.cities.get(city).unwrap().plot;
+    let adjacent = s
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|p| !s.game.units.iter().any(|(_, u)| u.plot == *p))
+        .unwrap();
+    s.game.board.get_mut(adjacent).unwrap().terrain = c6_sim::model::Terrain::Grassland;
+    s.game.units.get_mut(attacker).unwrap().plot = adjacent;
+    s.game.cities.get_mut(city).unwrap().hp = 1;
+    s.game.active_player = barbarian;
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    let report = s
+        .execute(
+            barbarian,
+            Command::Attack {
+                attacker,
+                target: AttackTarget::City(city),
+            },
+        )
+        .unwrap();
+    assert!(!s.game.players.get(major).unwrap().alive);
+    assert_eq!(s.game.cities.get(city).unwrap().owner, barbarian);
+    assert_eq!(s.game.phase, c6_sim::model::Phase::Finished);
+    assert!(s.game.world.winner.is_none());
+    assert!(report.next_player.is_none());
+    assert!(report.events.iter().any(|e| e.contains("without a winner")));
+    assert_eq!(
+        s.execute(barbarian, Command::EndTurn).unwrap_err(),
+        Error::GameOver
+    );
+    Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
+}
