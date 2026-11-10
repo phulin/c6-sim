@@ -243,14 +243,14 @@ pub(super) fn race_candidate(game: &Game, class: Class) -> Option<&'static Perso
     {
         return None;
     }
-    if let Some(r) = game.systems.culture.people_effects.races.get(&class) {
-        if let Some(d) = roster().iter().find(|d| {
+    if let Some(r) = game.systems.culture.people_effects.races.get(&class)
+        && let Some(d) = roster().iter().find(|d| {
             d.id == r.definition
                 && !game.systems.culture.claimed.contains(&d.id)
                 && !game.systems.culture.skipped.contains(&d.id)
-        }) {
-            return Some(d);
-        }
+        })
+    {
+        return Some(d);
     }
     let pool = race_pool(game, class);
     let mut rng = game
@@ -541,22 +541,19 @@ pub(super) fn can_activate(
     if effects.is_empty() {
         return false;
     }
-    if let Some(kind) = required_district(d) {
-        if !target_district(game, target, kind)
+    if let Some(kind) = required_district(d)
+        && !target_district(game, target, kind)
             .and_then(|i| game.districts.get(i))
             .is_some_and(|x| !x.pillaged && owned(game, actor, x.city))
-        {
-            return false;
-        }
+    {
+        return false;
     }
     if effects
         .iter()
         .any(|e| matches!(e, PersonEffect::Promotion { .. }))
+        && !matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|!crate::tactics::promotion_choices(rules,u).is_empty()))
     {
-        if !matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|!crate::tactics::promotion_choices(rules,u).is_empty()))
-        {
-            return false;
-        }
+        return false;
     }
     effects.iter().all(|e|match e{
         PersonEffect::Promotion{..}=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&rules.units.get(&u.kind).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral {Domain::Sea}else{Domain::Land}))),
@@ -951,7 +948,7 @@ pub(super) fn activate(
                         .get_mut(actor)
                         .unwrap()
                         .resources
-                        .entry(key.clone())
+                        .entry(key)
                         .or_default() += copies;
                 }
                 PersonEffect::TileLuxury => {
@@ -1182,10 +1179,10 @@ pub fn person_city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
         }
     }
     for id in &c.districts {
-        if let Some(d) = game.districts.get(*id) {
-            if district_bonus(game, *id, DistrictBonusKind::FaithAdjacencyScience) > 0 {
-                y.science += crate::query::district_adjacency(rules, game, d.plot, &d.kind).faith;
-            }
+        if let Some(d) = game.districts.get(*id)
+            && district_bonus(game, *id, DistrictBonusKind::FaithAdjacencyScience) > 0
+        {
+            y.science += crate::query::district_adjacency(rules, game, d.plot, &d.kind).faith;
         }
     }
     y.gold += city_bonus(game, city, CityBonusKind::ForeignTradeGold)
@@ -1239,10 +1236,11 @@ pub fn turn_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let gold = monopoly_gold(rules, game, actor);
     game.players.get_mut(actor).unwrap().gold += gold;
     for p in &mut game.systems.culture.people {
-        if p.owner == actor && p.charges > 0 {
-            if let PersonLocation::OnMap { movement, .. } = &mut p.location {
-                *movement = 4;
-            }
+        if p.owner == actor
+            && p.charges > 0
+            && let PersonLocation::OnMap { movement, .. } = &mut p.location
+        {
+            *movement = 4;
         }
     }
     let incomes = game

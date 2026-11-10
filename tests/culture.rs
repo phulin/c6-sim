@@ -160,7 +160,7 @@ fn works_validate_slots_swaps_and_theming() {
     }
     assert!(culture::themed(&g, city, "art_museum"));
     assert_eq!(culture::city_yields(&r, &g, city).culture, 1800);
-    assert_eq!(culture::tourism(&g, PlayerId(0)), 1800);
+    assert_eq!(culture::tourism(&g, PlayerId(0)), 1200);
     let wrong = Command::MoveWork {
         work: 0,
         to: Slot {
@@ -179,22 +179,21 @@ fn works_validate_slots_swaps_and_theming() {
         },
     );
     assert_eq!(g.systems.culture.works[0].location.index, 1);
-    execute(
-        &r,
-        &mut g,
-        Command::MoveWork {
-            work: 0,
-            to: Slot {
-                city,
-                building: "palace".into(),
-                index: 0,
-            },
+    let move_to_palace = Command::MoveWork {
+        work: 0,
+        to: Slot {
+            city,
+            building: "palace".into(),
+            index: 0,
         },
-    );
+    };
+    assert!(culture::validate(&r, &g, PlayerId(0), &move_to_palace).is_err());
+    g.turn += 10;
+    execute(&r, &mut g, move_to_palace);
     assert!(!culture::themed(&g, city, "art_museum"));
     g.cities.get_mut(city).unwrap().owner = PlayerId(1);
     assert_eq!(culture::tourism(&g, PlayerId(0)), 0);
-    assert_eq!(culture::tourism(&g, PlayerId(1)), 900);
+    assert_eq!(culture::tourism(&g, PlayerId(1)), 600);
     assert!(
         culture::validate(
             &r,
@@ -207,6 +206,60 @@ fn works_validate_slots_swaps_and_theming() {
         )
         .is_err()
     );
+}
+#[test]
+fn named_work_yield_exceptions_preserve_ordinary_gathering_storm_values() {
+    for (creator, kind, culture_yield, tourism_yield) in [
+        ("homer", WorkKind::Writing, 200, 200),
+        ("sun_tzu", WorkKind::Writing, 400, 400),
+        ("valmiki", WorkKind::Writing, 400, 400),
+        ("rumi", WorkKind::Writing, 400, 400),
+        ("beatrix_potter", WorkKind::Writing, 400, 400),
+        ("gabriela_mistral", WorkKind::Writing, 400, 400),
+        ("donatello", WorkKind::Art(ArtKind::Sculpture), 300, 200),
+        (
+            "kamal_ud_din_behzad",
+            WorkKind::Art(ArtKind::Landscape),
+            300,
+            400,
+        ),
+        (
+            "hasegawa_tohaku",
+            WorkKind::Art(ArtKind::Landscape),
+            300,
+            400,
+        ),
+        (
+            "wassily_kandinsky",
+            WorkKind::Art(ArtKind::Landscape),
+            300,
+            400,
+        ),
+    ] {
+        let (rules, mut game, city) = fixture();
+        game.systems.culture.works.push(Work {
+            name: creator.into(),
+            creator: creator.into(),
+            kind,
+            era: Era::Renaissance,
+            origin: PlayerId(0),
+            location: Slot {
+                city,
+                building: "palace".into(),
+                index: 0,
+            },
+        });
+        assert_eq!(
+            culture::city_yields(&rules, &game, city).culture,
+            culture_yield,
+            "{creator}"
+        );
+        assert_eq!(
+            culture::tourism(&game, PlayerId(0)),
+            tourism_yield,
+            "{creator}"
+        );
+    }
 }
 #[test]
 fn tourism_rounds_each_rival_and_queries_preserve_state() {
@@ -416,9 +469,11 @@ fn naturalists_cost_faith_and_parks_require_diamond_owned_land() {
         .unwrap()
         .0;
     let h = c6_sim::hex::Hex { q: 5, r: 5 };
-    let coords = [h, h.neighbor(0), h.neighbor(1), h.neighbor(0).neighbor(1)];
+    let coords = [h, h.neighbor(0), h.neighbor(1), h.neighbor(5)];
     let plots = coords.map(|h| g.board.id_at(h).unwrap());
-    for plot in plots {
+    let slanted = [h, h.neighbor(0), h.neighbor(1), h.neighbor(0).neighbor(1)]
+        .map(|h| g.board.id_at(h).unwrap());
+    for plot in plots.into_iter().chain(slanted) {
         let t = g.board.get_mut(plot).unwrap();
         *t = Plot {
             owner: Some(actor),
@@ -428,6 +483,19 @@ fn naturalists_cost_faith_and_parks_require_diamond_owned_land() {
         g.cities.get_mut(city).unwrap().territory.insert(plot);
     }
     g.units.get_mut(unit).unwrap().plot = plots[0];
+    assert!(
+        culture::validate(
+            &r,
+            &g,
+            actor,
+            &Command::FoundPark {
+                unit,
+                city,
+                plots: slanted,
+            },
+        )
+        .is_err()
+    );
     let cmd = Command::FoundPark { unit, city, plots };
     execute(&r, &mut g, cmd);
     assert!(g.units.get(unit).is_none());

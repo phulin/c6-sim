@@ -341,20 +341,19 @@ pub fn corporation_city_bonus(game: &Game, city: CityId, key: IndustryBonus) -> 
             w.location.city == city && !game.systems.culture.destroyed_works.contains(&(*id as u32))
         })
     {
-        if w.kind == WorkKind::Product {
-            if let Some(r) = game
+        if w.kind == WorkKind::Product
+            && let Some(r) = game
                 .systems
                 .culture
                 .corporations
                 .product_resources
                 .get(&(id as u32))
-            {
-                let Some((kind, n)) = industry_bonus(r) else {
-                    continue;
-                };
-                if kind == key {
-                    bonus += n;
-                }
+        {
+            let Some((kind, n)) = industry_bonus(r) else {
+                continue;
+            };
+            if kind == key {
+                bonus += n;
             }
         }
     }

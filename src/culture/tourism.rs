@@ -74,9 +74,10 @@ fn work_yields(kind: WorkKind) -> (i32, i32, i32) {
 }
 fn work_base_yields(w: &Work) -> (i32, i32, i32) {
     match (w.kind, w.creator.as_str()) {
-        (WorkKind::Writing, "valmiki" | "rumi" | "beatrix_potter" | "gabriela_mistral") => {
-            (400, 400, 0)
-        }
+        (
+            WorkKind::Writing,
+            "sun_tzu" | "valmiki" | "rumi" | "beatrix_potter" | "gabriela_mistral",
+        ) => (400, 400, 0),
         (WorkKind::Art(_), "kamal_ud_din_behzad" | "hasegawa_tohaku" | "wassily_kandinsky") => {
             (300, 400, 0)
         }
