@@ -1,0 +1,805 @@
+use super::*;
+
+/// Directional key; unlike relationship keys, reversing the pair changes identity.
+pub fn directed_key(from: PlayerId, to: PlayerId) -> u64 {
+    (u64::from(from.0) << 32) | u64::from(to.0)
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DiplomaticMission {
+    pub from: PlayerId,
+    pub to: PlayerId,
+    pub embassy: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PromiseKind {
+    StopConverting,
+    StopSettling,
+    MoveTroops,
+    StopSpying,
+    StopDigging,
+}
+impl PromiseKind {
+    pub const ALL: [Self; 5] = [
+        Self::StopConverting,
+        Self::StopSettling,
+        Self::MoveTroops,
+        Self::StopSpying,
+        Self::StopDigging,
+    ];
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Promise {
+    pub by: PlayerId,
+    pub to: PlayerId,
+    pub kind: PromiseKind,
+    pub requested: u32,
+    pub expires: u32,
+    pub accepted: Option<bool>,
+    pub broken: Option<u32>,
+    pub offenses: u32,
+    #[serde(default)]
+    pub refunded: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Conversion {
+    pub by: PlayerId,
+    pub victim: PlayerId,
+    pub city: CityId,
+    pub turn: u32,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Grievance {
+    pub victim: PlayerId,
+    pub offender: PlayerId,
+    pub turn: u32,
+    pub remaining: i32,
+    pub reason: String,
+}
+/// Outstanding directed balance, offset by transgressions in the opposite direction.
+pub fn grievances(game: &Game, victim: PlayerId, offender: PlayerId) -> i32 {
+    let sum = |a, b| {
+        game.systems
+            .diplomacy
+            .grievances
+            .iter()
+            .filter(|g| g.victim == a && g.offender == b)
+            .map(|g| i64::from(g.remaining))
+            .sum::<i64>()
+    };
+    (sum(victim, offender) - sum(offender, victim)).clamp(0, i64::from(i32::MAX)) as i32
+}
+fn append_grievances(
+    game: &mut Game,
+    victim: PlayerId,
+    offender: PlayerId,
+    mut amount: i32,
+    reason: &str,
+) {
+    if victim == offender || amount <= 0 {
+        return;
+    }
+    for old in &mut game.systems.diplomacy.grievances {
+        if old.victim == offender && old.offender == victim {
+            let offset = old.remaining.min(amount);
+            old.remaining -= offset;
+            amount -= offset;
+        }
+    }
+    game.systems.diplomacy.grievances.push(Grievance {
+        victim,
+        offender,
+        turn: game.turn,
+        remaining: amount,
+        reason: reason.into(),
+    });
+}
+pub fn add_grievances(
+    game: &mut Game,
+    victim: PlayerId,
+    offender: PlayerId,
+    amount: i32,
+    reason: &str,
+) {
+    let sympathizers: Vec<_> = game
+        .players
+        .iter()
+        .filter(|(id, p)| {
+            *id != victim && *id != offender && p.alive && p.kind == PlayerKind::Major
+        })
+        .filter_map(|(id, _)| {
+            let relation = game.diplomacy.relation(id, victim);
+            let percent = if relation.is_some_and(|r| r.alliance) {
+                50
+            } else if relation.is_some_and(|r| r.friendship) {
+                25
+            } else {
+                0
+            };
+            (percent > 0).then_some((id, amount * percent / 100))
+        })
+        .collect();
+    append_grievances(game, victim, offender, amount, reason);
+    for (player, points) in sympathizers {
+        append_grievances(
+            game,
+            player,
+            offender,
+            points,
+            "transgression against friend or ally",
+        );
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DiplomaticIncident {
+    pub offender: PlayerId,
+    pub victim: PlayerId,
+    pub kind: PromiseKind,
+    pub turn: u32,
+}
+pub fn record_diplomatic_incident(
+    game: &mut Game,
+    offender: PlayerId,
+    victim: PlayerId,
+    kind: PromiseKind,
+) {
+    if offender == victim {
+        return;
+    }
+    game.systems.diplomacy.incidents.push(DiplomaticIncident {
+        offender,
+        victim,
+        kind,
+        turn: game.turn,
+    });
+    record_promise_offense(game, offender, victim, kind);
+}
+pub(super) fn validate_mission(
+    game: &Game,
+    actor: PlayerId,
+    target: PlayerId,
+    embassy: bool,
+) -> Result<(), String> {
+    if !contact(game, actor, target)
+        || crate::systems::is_at_war(game, actor, target)
+        || game
+            .players
+            .get(target)
+            .is_none_or(|p| p.kind != PlayerKind::Major)
+    {
+        return Err("peaceful major contact required".into());
+    }
+    if [directed_key(actor, target), directed_key(target, actor)]
+        .iter()
+        .any(|key| {
+            game.systems
+                .diplomacy
+                .denouncements
+                .get(key)
+                .is_some_and(|d| d.until > game.turn)
+        })
+    {
+        return Err("missions unavailable while denounced".into());
+    }
+    let p = game.players.get(actor).unwrap();
+    if p.gold < if embassy { 5000 } else { 2500 }
+        || (embassy && !p.civics.contains("diplomatic_service"))
+        || game
+            .systems
+            .diplomacy
+            .missions
+            .get(&directed_key(actor, target))
+            .is_some_and(|m| m.embassy || !embassy)
+    {
+        return Err("mission unavailable or unaffordable".into());
+    }
+    Ok(())
+}
+pub(super) fn send_mission(game: &mut Game, actor: PlayerId, target: PlayerId, embassy: bool) {
+    game.systems.diplomacy.offers.push(Offer {
+        proposer: actor,
+        target,
+        give: Terms {
+            delegation: !embassy,
+            embassy,
+            ..Terms::default()
+        },
+        receive: Terms::default(),
+        duration: 30,
+        expires: game.turn + 10,
+        resolved: false,
+    });
+}
+pub(super) fn validate_promise_request(
+    game: &Game,
+    actor: PlayerId,
+    target: PlayerId,
+    kind: PromiseKind,
+) -> Result<(), String> {
+    if !contact(game, actor, target)
+        || crate::systems::is_at_war(game, actor, target)
+        || game
+            .players
+            .get(actor)
+            .is_none_or(|p| p.diplomatic_favor < 30)
+        || game.systems.diplomacy.promises.iter().any(|p| {
+            p.by == target
+                && p.to == actor
+                && p.kind == kind
+                && p.expires > game.turn
+                && p.accepted != Some(false)
+        })
+    {
+        return Err("promise request unavailable (30 favor required)".into());
+    }
+    if !game
+        .systems
+        .diplomacy
+        .incidents
+        .iter()
+        .any(|i| i.offender == target && i.victim == actor && i.kind == kind)
+    {
+        return Err("promise requires an observed prior incident".into());
+    }
+    let last = game
+        .systems
+        .diplomacy
+        .incidents
+        .iter()
+        .filter(|i| i.offender == target && i.victim == actor && i.kind == kind)
+        .map(|i| i.turn)
+        .max()
+        .unwrap();
+    if game
+        .systems
+        .diplomacy
+        .promises
+        .iter()
+        .any(|p| p.by == target && p.to == actor && p.kind == kind && p.requested >= last)
+    {
+        return Err("this incident already prompted a promise request".into());
+    }
+    Ok(())
+}
+pub(super) fn request_promise(
+    game: &mut Game,
+    actor: PlayerId,
+    target: PlayerId,
+    kind: PromiseKind,
+) {
+    game.players.get_mut(actor).unwrap().diplomatic_favor -= 30;
+    game.systems.diplomacy.promises.push(Promise {
+        by: target,
+        to: actor,
+        kind,
+        requested: game.turn,
+        expires: game.turn + 30,
+        accepted: None,
+        broken: None,
+        offenses: 0,
+        refunded: false,
+    });
+}
+pub(super) fn validate_promise_response(
+    game: &Game,
+    actor: PlayerId,
+    index: u32,
+    _accept: bool,
+) -> Result<(), String> {
+    if game
+        .systems
+        .diplomacy
+        .promises
+        .get(index as usize)
+        .is_some_and(|p| p.by == actor && p.accepted.is_none() && p.expires > game.turn)
+    {
+        Ok(())
+    } else {
+        Err("no pending promise request".into())
+    }
+}
+pub(super) fn respond_promise(game: &mut Game, index: u32, accept: bool) {
+    let p = &mut game.systems.diplomacy.promises[index as usize];
+    p.accepted = Some(accept);
+    let (victim, offender) = (p.to, p.by);
+    if accept {
+        game.players.get_mut(offender).unwrap().diplomatic_favor += 30;
+    } else {
+        game.players.get_mut(victim).unwrap().diplomatic_favor += 30;
+        add_grievances(game, victim, offender, 25, "promise refused");
+    }
+}
+/// Gameplay systems call this after an actual transgression, never as a policy choice.
+pub fn record_promise_offense(
+    game: &mut Game,
+    offender: PlayerId,
+    victim: PlayerId,
+    kind: PromiseKind,
+) {
+    let mut amount = 0;
+    for p in &mut game.systems.diplomacy.promises {
+        if p.by == offender && p.to == victim && p.kind == kind && p.expires > game.turn {
+            if p.accepted == Some(true) {
+                amount += if p.offenses == 0 { 100 } else { 25 };
+                p.broken = Some(game.turn);
+            } else if p.accepted == Some(false) {
+                amount += 25;
+            } else {
+                continue;
+            }
+            p.offenses += 1;
+        }
+    }
+    add_grievances(game, victim, offender, amount, "promise transgression");
+}
+pub fn record_conversion(game: &mut Game, converter: PlayerId, city: CityId) {
+    if let Some(c) = game.cities.get(city) {
+        let victim = c.owner;
+        if victim != converter {
+            game.systems.diplomacy.conversions.push(Conversion {
+                by: converter,
+                victim,
+                city,
+                turn: game.turn,
+            });
+            record_diplomatic_incident(game, converter, victim, PromiseKind::StopConverting);
+        }
+    }
+}
+pub fn diplomatic_visibility(game: &Game, observer: PlayerId, target: PlayerId) -> i32 {
+    if observer == target {
+        return 4;
+    }
+    let p = game.players.get(observer);
+    let war = crate::systems::is_at_war(game, observer, target);
+    let mission = (!war
+        && game
+            .systems
+            .diplomacy
+            .missions
+            .contains_key(&directed_key(observer, target))) as i32;
+    let trade = (!war
+        && game.trade_routes.iter().any(|(_, r)| {
+            r.owner == observer
+                && game
+                    .cities
+                    .get(r.destination)
+                    .is_some_and(|c| c.owner == target)
+        })) as i32;
+    (mission
+        + crate::culture::empire_bonus(
+            game,
+            observer,
+            crate::culture::EmpireBonusKind::DiplomaticVisibility,
+        )
+        + crate::civilization::complete::visibility_bonus(game, observer, target)
+        + trade
+        + p.is_some_and(|p| p.technologies.contains("printing")) as i32
+        + crate::espionage::diplomatic_visibility(game, observer, target))
+    .min(4)
+}
+pub fn visibility_combat_bonus(game: &Game, actor: PlayerId, target: PlayerId) -> i32 {
+    crate::civilization::complete::visibility_strength_multiplier(game, actor)
+        * (diplomatic_visibility(game, actor, target) - diplomatic_visibility(game, target, actor))
+            .max(0)
+}
+pub fn record_combat(
+    game: &mut Game,
+    actor: PlayerId,
+    opponent: PlayerId,
+    foreign: bool,
+    lost: bool,
+) {
+    if !crate::systems::is_at_war(game, actor, opponent) {
+        return;
+    }
+    if game
+        .players
+        .get(opponent)
+        .is_none_or(|p| p.kind != PlayerKind::Major)
+    {
+        return;
+    }
+    let era = (game.world.era as usize).min(4);
+    let surprise = game
+        .systems
+        .diplomacy
+        .wars
+        .get(&Diplomacy::key(actor, opponent))
+        .is_some_and(|w| w.casus_belli == CasusBelli::Surprise);
+    let base = if surprise {
+        [16, 25, 34, 43, 52][era]
+    } else {
+        [16, 22, 28, 34, 40][era]
+    };
+    let points = (base * (if foreign { 2 } else { 1 }) + if lost { base * 3 } else { 0 })
+        * crate::civilization::complete::weariness_percent(game, actor, opponent)
+        / 100
+        * (100
+            - crate::culture::empire_bonus(
+                game,
+                actor,
+                crate::culture::EmpireBonusKind::WarWearinessReduction,
+            ))
+        .max(0)
+        / 100;
+    let old = game
+        .systems
+        .diplomacy
+        .weariness_by_war
+        .iter()
+        .filter(|(key, _)| (**key >> 32) as u32 == actor.0)
+        .map(|(_, v)| *v)
+        .max()
+        .unwrap_or(0);
+    *game
+        .systems
+        .diplomacy
+        .weariness_by_war
+        .entry(directed_key(actor, opponent))
+        .or_default() += points;
+    let new = game
+        .systems
+        .diplomacy
+        .weariness_by_war
+        .iter()
+        .filter(|(key, _)| (**key >> 32) as u32 == actor.0)
+        .map(|(_, v)| *v)
+        .max()
+        .unwrap_or(0);
+    *game.systems.diplomacy.weariness.entry(actor).or_default() += new - old;
+    game.systems.diplomacy.battle_turn.insert(actor, game.turn);
+}
+pub fn war_weariness_amenities(game: &Game, actor: PlayerId) -> i32 {
+    -(game
+        .systems
+        .diplomacy
+        .weariness
+        .get(&actor)
+        .copied()
+        .unwrap_or(0)
+        / 400)
+}
+pub(super) fn advance_negotiation(game: &mut Game) {
+    let refunds: Vec<_> = game
+        .systems
+        .diplomacy
+        .promises
+        .iter_mut()
+        .filter(|p| p.expires <= game.turn && p.accepted.is_none() && !p.refunded)
+        .map(|p| {
+            p.refunded = true;
+            p.to
+        })
+        .collect();
+    for player in refunds {
+        if let Some(p) = game.players.get_mut(player) {
+            p.diplomatic_favor += 30;
+        }
+    }
+    for offer in &mut game.systems.diplomacy.offers {
+        if offer.expires <= game.turn {
+            offer.resolved = true;
+        }
+    }
+    let mut decay = BTreeMap::new();
+    for g in &game.systems.diplomacy.grievances {
+        if !crate::systems::is_at_war(game, g.victim, g.offender) {
+            let occupation = |owner, founder| {
+                game.cities
+                    .iter()
+                    .filter(|(_, c)| c.owner == owner && c.founder == founder)
+                    .map(|(_, c)| if c.capital { 3 } else { 1 })
+                    .max()
+                    .unwrap_or(0)
+            };
+            let rate = 10 - game.world.era as i32 - occupation(g.offender, g.victim)
+                + occupation(g.victim, g.offender)
+                + ibrahim_grievance_decay(game, g.offender, g.victim);
+            decay
+                .entry(directed_key(g.victim, g.offender))
+                .or_insert(rate.max(0));
+        }
+    }
+    for g in &mut game.systems.diplomacy.grievances {
+        if let Some(left) = decay.get_mut(&directed_key(g.victim, g.offender)) {
+            let d = (*left).min(g.remaining);
+            g.remaining -= d;
+            *left -= d;
+        }
+    }
+    let peace: Vec<_> = game
+        .players
+        .iter()
+        .map(|(id, _)| {
+            (
+                id,
+                !game
+                    .players
+                    .iter()
+                    .any(|(other, _)| crate::systems::is_at_war(game, id, other)),
+            )
+        })
+        .collect();
+    game.systems.diplomacy.weariness_by_war.clear();
+    for (p, peace) in peace {
+        if let Some(v) = game.systems.diplomacy.weariness.get_mut(&p) {
+            let decay = if peace {
+                200
+            } else if game.systems.diplomacy.battle_turn.get(&p) != Some(&game.turn) {
+                50
+            } else {
+                0
+            };
+            *v = v.saturating_sub(decay).max(0);
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Observation {
+    pub governors_citystates: GovernorCitystateObservation,
+    pub offers: BTreeMap<u32, Offer>,
+    pub treaties: Vec<Treaty>,
+    pub alliances: BTreeMap<u64, Alliance>,
+    pub promises: BTreeMap<u32, Promise>,
+    pub missions: Vec<DiplomaticMission>,
+    pub grievances: Vec<Grievance>,
+    pub weariness: i32,
+    pub gossip: Vec<Gossip>,
+}
+pub fn observe(game: &Game, actor: PlayerId) -> Observation {
+    let s = &game.systems.diplomacy;
+    Observation {
+        governors_citystates: observe_governors_citystates(game, actor),
+        offers: s
+            .offers
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.proposer == actor || o.target == actor)
+            .map(|(i, o)| (i as u32, o.clone()))
+            .collect(),
+        treaties: s
+            .treaties
+            .iter()
+            .filter(|t| t.from == actor || t.to == actor)
+            .cloned()
+            .collect(),
+        alliances: s
+            .alliances
+            .iter()
+            .filter(|(_, a)| a.a == actor || a.b == actor)
+            .map(|(&k, a)| (k, a.clone()))
+            .collect(),
+        promises: s
+            .promises
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.by == actor || p.to == actor)
+            .map(|(i, p)| (i as u32, p.clone()))
+            .collect(),
+        missions: s
+            .missions
+            .values()
+            .filter(|m| m.from == actor || m.to == actor)
+            .cloned()
+            .collect(),
+        grievances: s
+            .grievances
+            .iter()
+            .filter(|g| g.victim == actor || g.offender == actor)
+            .cloned()
+            .collect(),
+        weariness: s.weariness.get(&actor).copied().unwrap_or(0),
+        gossip: s
+            .gossip
+            .iter()
+            .filter(|g| g.recipients.contains(&actor))
+            .map(|g| {
+                let mut g = g.clone();
+                g.recipients = [actor].into();
+                g
+            })
+            .collect(),
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum GossipKind {
+    WarDeclared {
+        target: PlayerId,
+    },
+    Peace {
+        target: PlayerId,
+    },
+    Alliance {
+        target: PlayerId,
+        kind: AllianceKind,
+    },
+    CityFounded {
+        city: CityId,
+    },
+    Research {
+        key: String,
+        civic: bool,
+    },
+    Wonder {
+        city: CityId,
+        kind: String,
+    },
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Gossip {
+    pub turn: u32,
+    pub subject: PlayerId,
+    pub kind: GossipKind,
+    pub recipients: std::collections::BTreeSet<PlayerId>,
+}
+/// Capture recipients at occurrence, so later visibility cannot reveal past secrets.
+pub fn record_gossip(
+    game: &mut Game,
+    subject: PlayerId,
+    kind: GossipKind,
+    minimum_visibility: i32,
+) {
+    let recipients = game
+        .players
+        .iter()
+        .filter(|(id, p)| {
+            *id == subject
+                || p.met.contains(&subject)
+                    && diplomatic_visibility(game, *id, subject) >= minimum_visibility
+        })
+        .map(|(id, _)| id)
+        .collect();
+    game.systems.diplomacy.gossip.push(Gossip {
+        turn: game.turn,
+        subject,
+        kind,
+        recipients,
+    });
+}
+pub fn war_weariness_city_amenities(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let Some(p) = game.players.get(c.owner) else {
+        return 0;
+    };
+    let total = -war_weariness_amenities(game, c.owner);
+    let n = p.cities.len() as i32;
+    if n == 0 {
+        return 0;
+    }
+    let rank = p.cities.iter().position(|id| *id == city).unwrap_or(0) as i32;
+    -(total / n + i32::from(rank < total % n))
+}
+pub(super) fn validate_negotiation_state(game: &Game) -> Result<(), String> {
+    let exists = |id| game.players.contains(id);
+    let s = &game.systems.diplomacy;
+    for (&key, a) in &s.alliances {
+        if a.a == a.b || !exists(a.a) || !exists(a.b) || key != Diplomacy::key(a.a, a.b) {
+            return Err("invalid alliance identity".into());
+        }
+    }
+    for (&key, m) in &s.missions {
+        if m.from == m.to || !exists(m.from) || !exists(m.to) || key != directed_key(m.from, m.to) {
+            return Err("invalid diplomatic mission identity".into());
+        }
+    }
+    for g in &s.grievances {
+        if g.victim == g.offender || !exists(g.victim) || !exists(g.offender) || g.remaining < 0 {
+            return Err("invalid directional grievance".into());
+        }
+    }
+    for p in &s.promises {
+        if p.by == p.to
+            || !exists(p.by)
+            || !exists(p.to)
+            || p.expires < p.requested
+            || p.broken.is_some_and(|t| t < p.requested)
+            || p.broken.is_some() && p.accepted != Some(true)
+        {
+            return Err("invalid promise history".into());
+        }
+    }
+    for v in s.weariness.values() {
+        if *v < 0 {
+            return Err("negative war weariness".into());
+        }
+    }
+    Ok(())
+}
+/// Called once by the core semantic-event dispatcher; policy responses remain commands.
+pub fn on_game_event(
+    rules: &Ruleset,
+    game: &mut Game,
+    event: &crate::engine::GameEvent,
+) -> Vec<String> {
+    use crate::engine::GameEvent;
+    match event {
+        GameEvent::CityFounded { actor, city } => {
+            record_gossip(game, *actor, GossipKind::CityFounded { city: *city }, 1);
+            if let Some(c) = game.cities.get(*city) {
+                let plot = c.plot;
+                let victims: std::collections::BTreeSet<_> = game
+                    .cities
+                    .iter()
+                    .filter(|(_, c)| {
+                        c.owner != *actor
+                            && game.board.distance(plot, c.plot).is_some_and(|d| d <= 8)
+                    })
+                    .map(|(_, c)| c.owner)
+                    .filter(|victim| {
+                        game.players
+                            .get(*victim)
+                            .is_some_and(|p| p.visible.contains(&plot))
+                    })
+                    .collect();
+                for victim in victims {
+                    record_diplomatic_incident(game, *actor, victim, PromiseKind::StopSettling);
+                }
+            }
+        }
+        GameEvent::UnitMoved {
+            actor, unit, to, ..
+        } => {
+            if game
+                .units
+                .get(*unit)
+                .and_then(|u| rules.units.get(&u.kind))
+                .is_some_and(|u| u.melee > 0 || u.ranged > 0 || u.bombard > 0)
+            {
+                let victims: std::collections::BTreeSet<_> = game
+                    .board
+                    .neighbors(*to)
+                    .into_iter()
+                    .chain([*to])
+                    .filter_map(|p| game.board.get(p)?.owner)
+                    .filter(|p| *p != *actor)
+                    .collect();
+                for victim in victims {
+                    if game
+                        .players
+                        .get(victim)
+                        .is_some_and(|p| p.visible.contains(to))
+                        && game
+                            .players
+                            .get(*actor)
+                            .is_some_and(|p| p.met.contains(&victim))
+                    {
+                        record_diplomatic_incident(game, *actor, victim, PromiseKind::MoveTroops);
+                    }
+                }
+            }
+        }
+        GameEvent::CityCaptured {
+            actor,
+            city,
+            previous_owner,
+        } => record_city_capture(game, *actor, *city, *previous_owner, false),
+        GameEvent::CityLiberated { actor, city } => record_city_liberation(game, *actor, *city),
+        GameEvent::ResearchCompleted { actor, key, civic } => record_gossip(
+            game,
+            *actor,
+            GossipKind::Research {
+                key: key.clone(),
+                civic: *civic,
+            },
+            3,
+        ),
+        GameEvent::ProductionCompleted {
+            actor,
+            city,
+            item: Production::Wonder { kind, .. },
+            ..
+        } => record_gossip(
+            game,
+            *actor,
+            GossipKind::Wonder {
+                city: *city,
+                kind: kind.clone(),
+            },
+            1,
+        ),
+        _ => {}
+    }
+    vec![]
+}

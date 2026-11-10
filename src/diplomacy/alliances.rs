@@ -1,0 +1,409 @@
+use super::*;
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Alliance {
+    pub a: PlayerId,
+    pub b: PlayerId,
+    pub kind: AllianceKind,
+    /// Hundredths of alliance experience; retained across renewals.
+    pub experience: u32,
+    pub until: u32,
+    pub boost_elapsed: u32,
+}
+impl Alliance {
+    pub fn active(&self, game: &Game) -> bool {
+        self.until > game.turn
+            && [self.a, self.b]
+                .iter()
+                .all(|&id| game.players.get(id).is_some_and(|p| p.alive))
+            && !crate::systems::is_at_war(game, self.a, self.b)
+    }
+    pub fn level(&self) -> u8 {
+        if self.experience >= 24000 {
+            3
+        } else if self.experience >= 8000 {
+            2
+        } else {
+            1
+        }
+    }
+    pub fn partner(&self, p: PlayerId) -> Option<PlayerId> {
+        if p == self.a {
+            Some(self.b)
+        } else if p == self.b {
+            Some(self.a)
+        } else {
+            None
+        }
+    }
+}
+pub fn alliance(game: &Game, a: PlayerId, b: PlayerId) -> Option<&Alliance> {
+    game.systems
+        .diplomacy
+        .alliances
+        .get(&Diplomacy::key(a, b))
+        .filter(|a| a.active(game))
+}
+pub fn alliance_trade_yields(game: &Game, owner: PlayerId, destination: PlayerId) -> Yields {
+    let mut y = Yields::ZERO;
+    if let Some(a) = alliance(game, owner, destination) {
+        match a.kind {
+            AllianceKind::Research => y.science = 200,
+            AllianceKind::Cultural => y.culture = 200,
+            AllianceKind::Religious => y.faith = 200,
+            AllianceKind::Economic => y.gold = 400,
+            AllianceKind::Military => {}
+        }
+    }
+    y
+}
+/// Incoming routes grant the destination partner a smaller alliance yield.
+pub fn alliance_incoming_yields(game: &Game, owner: PlayerId, origin: PlayerId) -> Yields {
+    let mut y = Yields::ZERO;
+    if let Some(a) = alliance(game, owner, origin) {
+        match a.kind {
+            AllianceKind::Research => y.science = 100,
+            AllianceKind::Cultural => y.culture = 100,
+            AllianceKind::Religious => y.faith = 100,
+            AllianceKind::Economic => y.gold = 200,
+            AllianceKind::Military => {}
+        }
+    }
+    y
+}
+pub fn alliance_no_pressure(game: &Game, a: PlayerId, b: PlayerId) -> bool {
+    alliance(game, a, b).is_some_and(|a| a.kind == AllianceKind::Cultural)
+}
+pub fn alliance_no_religious_pressure(game: &Game, a: PlayerId, b: PlayerId) -> bool {
+    alliance(game, a, b).is_some_and(|a| a.kind == AllianceKind::Religious)
+}
+pub fn alliance_combat_bonus(game: &Game, actor: PlayerId, target: PlayerId) -> i32 {
+    if game.systems.diplomacy.alliances.values().any(|a| {
+        a.active(game)
+            && a.kind == AllianceKind::Military
+            && a.partner(actor)
+                .is_some_and(|p| crate::systems::is_at_war(game, p, target))
+            && crate::systems::is_at_war(game, actor, target)
+    }) {
+        5
+    } else {
+        0
+    }
+}
+pub fn alliance_religious_combat_bonus(game: &Game, actor: PlayerId, target: ReligionId) -> i32 {
+    if game.systems.diplomacy.alliances.values().any(|a| {
+        a.active(game)
+            && a.kind == AllianceKind::Religious
+            && a.level() >= 2
+            && a.partner(actor).is_some_and(|p| {
+                game.players
+                    .get(p)
+                    .is_some_and(|p| p.religion != Some(target))
+            })
+            && game
+                .players
+                .get(actor)
+                .is_some_and(|p| p.religion != Some(target))
+    }) {
+        10
+    } else {
+        0
+    }
+}
+pub fn alliance_science_percent(game: &Game, actor: PlayerId) -> i32 {
+    let Some(p) = game.players.get(actor) else {
+        return 0;
+    };
+    if game.systems.diplomacy.alliances.values().any(|a| {
+        a.active(game)
+            && a.kind == AllianceKind::Research
+            && a.level() >= 3
+            && a.partner(actor)
+                .and_then(|id| game.players.get(id))
+                .is_some_and(|q| {
+                    p.researching.as_ref().is_some_and(|t| {
+                        q.technologies.contains(t) || q.researching.as_ref() == Some(t)
+                    }) || q
+                        .researching
+                        .as_ref()
+                        .is_some_and(|t| p.technologies.contains(t))
+                })
+    }) {
+        10
+    } else {
+        0
+    }
+}
+pub fn alliance_unit_production_percent(game: &Game, actor: PlayerId) -> i32 {
+    if game.systems.diplomacy.alliances.values().any(|a| {
+        a.active(game)
+            && a.kind == AllianceKind::Military
+            && a.level() >= 2
+            && a.partner(actor).is_some_and(|p| {
+                game.players.iter().any(|(other, _)| {
+                    crate::systems::is_at_war(game, actor, other)
+                        || crate::systems::is_at_war(game, p, other)
+                })
+            })
+    }) {
+        15
+    } else {
+        0
+    }
+}
+pub fn alliance_free_promotion(game: &Game, actor: PlayerId) -> bool {
+    game.systems.diplomacy.alliances.values().any(|a| {
+        a.active(game)
+            && a.kind == AllianceKind::Military
+            && a.level() >= 3
+            && a.partner(actor).is_some()
+    })
+}
+pub fn alliance_shared_visibility(game: &Game, a: PlayerId, b: PlayerId) -> bool {
+    alliance(game, a, b).is_some_and(|a| a.kind == AllianceKind::Military && a.level() >= 2)
+}
+pub fn alliance_shared_suzerain(game: &Game, actor: PlayerId, cs: PlayerId) -> bool {
+    game.systems.diplomacy.alliances.values().any(|a| {
+        a.active(game)
+            && a.kind == AllianceKind::Economic
+            && a.level() >= 3
+            && a.partner(actor)
+                .is_some_and(|p| suzerain(game, cs) == Some(p))
+    })
+}
+/// Cultural sharing is based on the partner's city subtotal, not the receiving empire.
+pub fn alliance_culture_sharing(
+    game: &Game,
+    actor: PlayerId,
+    partner: PlayerId,
+    city_culture: i32,
+    city_tourism: i32,
+) -> (i32, i32) {
+    if alliance(game, actor, partner)
+        .is_some_and(|a| a.kind == AllianceKind::Cultural && a.level() >= 3)
+    {
+        (city_culture / 10, city_tourism / 5)
+    } else {
+        (0, 0)
+    }
+}
+pub fn alliance_religious_faith(game: &Game, actor: PlayerId) -> i32 {
+    game.systems
+        .diplomacy
+        .alliances
+        .values()
+        .filter(|a| a.active(game) && a.kind == AllianceKind::Religious && a.level() >= 3)
+        .filter_map(|a| a.partner(actor))
+        .filter_map(|p| game.players.get(p)?.religion)
+        .map(|r| {
+            game.cities
+                .iter()
+                .filter(|(_, c)| c.owner == actor)
+                .map(|(_, c)| c.religion_followers.get(&r).copied().unwrap_or(0) as i32 * 100)
+                .sum::<i32>()
+        })
+        .sum()
+}
+pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
+    let keys: Vec<_> = game.systems.diplomacy.alliances.keys().copied().collect();
+    for key in keys {
+        let mut a = game.systems.diplomacy.alliances[&key].clone();
+        if !a.active(game) {
+            if a.until > game.turn {
+                a.until = game.turn;
+                game.systems.diplomacy.alliances.insert(key, a);
+            }
+            continue;
+        }
+        let old = a.level();
+        let mut xp = 100;
+        for (from, to) in [(a.a, a.b), (a.b, a.a)] {
+            if game.trade_routes.iter().any(|(_, r)| {
+                r.owner == from
+                    && game
+                        .cities
+                        .get(r.destination)
+                        .is_some_and(|c| c.owner == to)
+            }) {
+                xp += 25
+                    * crate::civilization::complete::alliance_experience_percent(game, a.a, a.b)
+                    / 100;
+            }
+            if game.players.get(from).is_some_and(|p| {
+                p.policies.contains("wisselbanken")
+                    || p.policies.contains("arsenal_of_democracy")
+                    || p.government == "democracy"
+            }) {
+                xp += 25;
+            }
+        }
+        xp += crate::civilization::complete::alliance_common_war_experience(game, a.a, a.b) as i32;
+        xp += (ibrahim_alliance_experience(game, a.a, a.b)
+            + ibrahim_alliance_experience(game, a.b, a.a)) as i32;
+        a.experience = a.experience.saturating_add(xp as u32);
+        if old < 2 && a.level() >= 2 {
+            for p in [a.a, a.b] {
+                crate::research_boosts::record(
+                    game,
+                    p,
+                    crate::research_boosts::Event::Occurred(
+                        crate::research_boosts::Historical::AllianceLevelTwo,
+                    ),
+                );
+            }
+        }
+        for p in [a.a, a.b] {
+            game.players.get_mut(p).unwrap().diplomatic_favor += i32::from(a.level());
+        }
+        if a.kind == AllianceKind::Research && a.level() >= 2 {
+            a.boost_elapsed += 1;
+            if a.boost_elapsed >= 30 {
+                a.boost_elapsed = 0;
+                for (from, to) in [(a.a, a.b), (a.b, a.a)] {
+                    let donor = game.players.get(from).unwrap();
+                    let boosts: Vec<_> = donor
+                        .technologies
+                        .union(&donor.boosted_techs)
+                        .filter(|t| {
+                            rules.technologies.contains_key(*t)
+                                && game.players.get(to).is_some_and(|p| {
+                                    !p.technologies.contains(*t) && !p.boosted_techs.contains(*t)
+                                })
+                        })
+                        .cloned()
+                        .collect();
+                    if let Some(index) = game.rng.gameplay.below(boosts.len() as u32) {
+                        game.players
+                            .get_mut(to)
+                            .unwrap()
+                            .boosted_techs
+                            .insert(boosts[index as usize].clone());
+                    }
+                }
+            }
+        }
+        if a.kind == AllianceKind::Cultural && a.level() >= 2 {
+            for (from, to) in [(a.a, a.b), (a.b, a.a)] {
+                let origins: std::collections::BTreeSet<_> = game
+                    .trade_routes
+                    .iter()
+                    .filter(|(_, r)| {
+                        r.owner == from
+                            && game
+                                .cities
+                                .get(r.destination)
+                                .is_some_and(|c| c.owner == to)
+                    })
+                    .map(|(_, r)| r.origin)
+                    .collect();
+                for origin in origins {
+                    let points: Vec<_> = game
+                        .districts
+                        .iter()
+                        .filter(|(_, d)| d.city == origin && !d.pillaged)
+                        .filter_map(|(_, d)| {
+                            match rules
+                                .unique_content
+                                .get(&d.kind)
+                                .and_then(|u| u.replaces.as_deref())
+                                .unwrap_or(&d.kind)
+                            {
+                                "campus" => Some("scientist"),
+                                "theater_square" => Some("writer"),
+                                "holy_site" => Some("prophet"),
+                                "commercial_hub" => Some("merchant"),
+                                "harbor" => Some("admiral"),
+                                "encampment" => Some("general"),
+                                "industrial_zone" => Some("engineer"),
+                                _ => None,
+                            }
+                        })
+                        .collect();
+                    let points: Vec<_> = points
+                        .into_iter()
+                        .flat_map(|p| {
+                            if p == "writer" {
+                                vec!["writer", "artist", "musician"]
+                            } else {
+                                vec![p]
+                            }
+                        })
+                        .collect();
+                    for p in points {
+                        *game
+                            .players
+                            .get_mut(from)
+                            .unwrap()
+                            .great_people_points
+                            .entry(p.into())
+                            .or_default() += 100;
+                    }
+                }
+            }
+        }
+        game.systems.diplomacy.alliances.insert(key, a);
+    }
+}
+pub fn alliance_envoy_points(game: &Game, actor: PlayerId) -> i32 {
+    game.systems
+        .diplomacy
+        .alliances
+        .values()
+        .filter(|a| a.active(game) && a.kind == AllianceKind::Economic && a.level() >= 2)
+        .filter_map(|a| a.partner(actor))
+        .map(|partner| {
+            game.players
+                .iter()
+                .filter(|(id, p)| {
+                    p.kind == PlayerKind::CityState && suzerain(game, *id) == Some(partner)
+                })
+                .count() as i32
+        })
+        .sum()
+}
+/// Religious alliance immunity applies only to the partner's founded religion and
+/// a destination dominated by its owner's founded religion, rather than all pressure.
+pub fn alliance_blocks_religious_pressure(
+    game: &Game,
+    destination: CityId,
+    religion: ReligionId,
+) -> bool {
+    let Some(city) = game.cities.get(destination) else {
+        return false;
+    };
+    let Some(own_religion) = game.players.get(city.owner).and_then(|p| p.religion) else {
+        return false;
+    };
+    let Some(founder) = game.world.religions.get(religion).map(|r| r.founder) else {
+        return false;
+    };
+    alliance_no_religious_pressure(game, city.owner, founder)
+        && city
+            .religion_followers
+            .get(&own_religion)
+            .copied()
+            .unwrap_or(0)
+            > city.population / 2
+}
+pub fn alliance_religious_pressure_percent(
+    game: &Game,
+    actor: PlayerId,
+    destination: CityId,
+) -> i32 {
+    let Some(city) = game.cities.get(destination) else {
+        return 0;
+    };
+    if game
+        .systems
+        .diplomacy
+        .alliances
+        .values()
+        .filter(|a| a.active(game) && a.kind == AllianceKind::Religious && a.level() >= 3)
+        .filter_map(|a| a.partner(actor))
+        .filter_map(|p| game.players.get(p).and_then(|p| p.religion))
+        .any(|r| city.religion_followers.get(&r).copied().unwrap_or(0) == 0)
+    {
+        100
+    } else {
+        0
+    }
+}

@@ -1,10 +1,16 @@
 //! Approximate, deterministic diplomatic rules. Decisions are external commands.
+mod alliances;
+mod citystates;
 mod governors;
 mod loyalty;
+mod negotiation;
 mod treaties;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
+pub use alliances::*;
+pub use citystates::*;
 pub use governors::*;
 pub use loyalty::*;
+pub use negotiation::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use treaties::*;
@@ -13,15 +19,53 @@ pub use treaties::*;
 #[serde(default)]
 pub struct State {
     pub offers: Vec<Offer>,
+    pub alliances: BTreeMap<u64, Alliance>,
+    pub missions: BTreeMap<u64, DiplomaticMission>,
+    pub grievances: Vec<Grievance>,
+    pub promises: Vec<Promise>,
+    pub incidents: Vec<DiplomaticIncident>,
+    pub gossip: Vec<Gossip>,
+    pub conversions: Vec<Conversion>,
+    pub occupations: BTreeMap<CityId, Occupation>,
+    pub fez_converted: std::collections::BTreeSet<(PlayerId, CityId)>,
+    pub weariness: BTreeMap<PlayerId, i32>,
+    pub weariness_by_war: BTreeMap<u64, i32>,
+    pub battle_turn: BTreeMap<PlayerId, u32>,
+    pub envoy_influence: BTreeMap<PlayerId, i32>,
+    pub nihang_training: BTreeMap<PlayerId, std::collections::BTreeSet<String>>,
+    pub nalanda_technology_granted: std::collections::BTreeSet<PlayerId>,
+    pub levies: Vec<ArmyLevy>,
+    pub first_meet_envoys: BTreeMap<PlayerId, PlayerId>,
     pub defections: BTreeMap<CityId, PlayerId>,
+    pub defection_rejections: BTreeMap<CityId, std::collections::BTreeSet<PlayerId>>,
+    pub free_city_pressure: BTreeMap<CityId, BTreeMap<PlayerId, i64>>,
     pub treaties: Vec<Treaty>,
     pub denouncements: BTreeMap<u64, Denouncement>,
     pub wars: BTreeMap<u64, War>,
     pub aligned_wars: BTreeMap<u64, PlayerId>,
     pub city_states: BTreeMap<PlayerId, CityState>,
+    pub quest_completed_era: std::collections::BTreeSet<(PlayerId, PlayerId, Era)>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
+    Withdraw {
+        offer: u32,
+    },
+    SendMission {
+        target: PlayerId,
+        embassy: bool,
+    },
+    RequestPromise {
+        target: PlayerId,
+        kind: PromiseKind,
+    },
+    RespondPromise {
+        promise: u32,
+        accept: bool,
+    },
+    LevyArmy {
+        city_state: PlayerId,
+    },
     Propose {
         target: PlayerId,
         give: Terms,
@@ -117,12 +161,19 @@ pub struct CityState {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Quest {
+    BoostTechnology(String),
+    BoostCivic(String),
+    RecruitGreatPerson(crate::culture::Class),
+    TrainUnit(String),
+    ConvertReligion,
     Research(String),
     ConstructDistrict(String),
     TradeRoute,
 }
 
-pub fn install_rules(_rules: &mut Ruleset) {}
+pub fn install_rules(rules: &mut Ruleset) {
+    install_citystate_rules(rules);
+}
 fn contact(game: &Game, actor: PlayerId, target: PlayerId) -> bool {
     target != actor
         && game
@@ -145,7 +196,12 @@ pub fn validate(
         return Err("eliminated diplomatic actor".into());
     }
     if let Command::IssueQuest { target, quest } = cmd {
-        if p.kind != PlayerKind::CityState
+        if game
+            .systems
+            .diplomacy
+            .quest_completed_era
+            .contains(&(actor, *target, game.world.era))
+            || p.kind != PlayerKind::CityState
             || !contact(game, actor, *target)
             || game
                 .players
@@ -162,6 +218,25 @@ pub fn validate(
             return Err("city-state quest prerequisites unmet".into());
         }
         let valid = match quest {
+            Quest::BoostTechnology(k) => {
+                rules.technologies.contains_key(k)
+                    && game.players.get(*target).is_some_and(|p| {
+                        !p.technologies.contains(k) && !p.boosted_techs.contains(k)
+                    })
+            }
+            Quest::BoostCivic(k) => {
+                rules.civics.contains_key(k)
+                    && game
+                        .players
+                        .get(*target)
+                        .is_some_and(|p| !p.civics.contains(k) && !p.boosted_civics.contains(k))
+            }
+            Quest::RecruitGreatPerson(_) => true,
+            Quest::TrainUnit(k) => rules.units.contains_key(k),
+            Quest::ConvertReligion => game
+                .players
+                .get(*target)
+                .is_some_and(|p| p.religion.is_some()),
             Quest::Research(k) => {
                 rules.technologies.contains_key(k)
                     && !game.players.get(*target).unwrap().technologies.contains(k)
@@ -183,6 +258,34 @@ pub fn validate(
         return Err("major civilization required, except city-state treaty responses".into());
     }
     match cmd {
+        Command::Withdraw { offer } => {
+            if game
+                .systems
+                .diplomacy
+                .offers
+                .get(*offer as usize)
+                .is_some_and(|o| o.proposer == actor && !o.resolved && o.expires > game.turn)
+            {
+                Ok(())
+            } else {
+                Err("no pending own offer".into())
+            }
+        }
+        Command::SendMission { target, embassy } => {
+            if game.systems.diplomacy.offers.iter().any(|o| {
+                o.proposer == actor && o.target == *target && !o.resolved && o.expires > game.turn
+            }) {
+                return Err("an offer is already pending for this pair".into());
+            }
+            validate_mission(game, actor, *target, *embassy)
+        }
+        Command::RequestPromise { target, kind } => {
+            validate_promise_request(game, actor, *target, *kind)
+        }
+        Command::RespondPromise { promise, accept } => {
+            validate_promise_response(game, actor, *promise, *accept)
+        }
+        Command::LevyArmy { city_state } => validate_levy(rules, game, actor, *city_state),
         Command::RespondDefection { city, .. } => {
             if game.systems.diplomacy.defections.get(city) != Some(&actor)
                 || game.cities.get(*city).is_none_or(|c| {
@@ -242,7 +345,7 @@ pub fn validate(
                     .systems
                     .diplomacy
                     .denouncements
-                    .get(&Diplomacy::key(actor, *target))
+                    .get(&directed_key(actor, *target))
                     .is_some_and(|d| d.until > game.turn)
             {
                 Err("cannot denounce this player".into())
@@ -275,8 +378,25 @@ pub fn validate(
 }
 pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     match cmd {
+        Command::Withdraw { offer } => {
+            game.systems.diplomacy.offers[offer as usize].resolved = true
+        }
+        Command::SendMission { target, embassy } => send_mission(game, actor, target, embassy),
+        Command::RequestPromise { target, kind } => request_promise(game, actor, target, kind),
+        Command::RespondPromise { promise, accept } => respond_promise(game, promise, accept),
+        Command::LevyArmy { city_state } => {
+            levy_army(_rules, game, actor, city_state);
+        }
         Command::RespondDefection { city, accept } => {
             game.systems.diplomacy.defections.remove(&city);
+            if !accept {
+                game.systems
+                    .diplomacy
+                    .defection_rejections
+                    .entry(city)
+                    .or_default()
+                    .insert(actor);
+            }
             if accept {
                 crate::engine::transfer_city(game, city, actor).expect("validated city defection");
             }
@@ -310,8 +430,17 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             }
         }
         Command::Denounce { target } => {
+            add_grievances(game, target, actor, 25, "denouncement");
+            game.systems
+                .diplomacy
+                .missions
+                .remove(&directed_key(actor, target));
+            game.systems
+                .diplomacy
+                .missions
+                .remove(&directed_key(target, actor));
             game.systems.diplomacy.denouncements.insert(
-                Diplomacy::key(actor, target),
+                directed_key(actor, target),
                 Denouncement {
                     by: actor,
                     since: game.turn,
@@ -324,6 +453,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             casus_belli,
         } => declare_war(game, actor, target, casus_belli),
         Command::AppointGovernor { kind, city } => {
+            unassign_city_governor(game, actor, city, kind);
             let turn = game.turn;
             let p = game.players.get_mut(actor).unwrap();
             p.governor_titles -= 1;
@@ -351,7 +481,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
         Command::SendEnvoy { city_state } => {
             let p = game.players.get_mut(actor).unwrap();
             p.unassigned_envoys -= 1;
-            *p.envoys.entry(city_state).or_default() += 1;
+            grant_envoys(_rules, game, actor, city_state, 1);
         }
         Command::IssueQuest { target, quest } => {
             ensure_city_states(game);
@@ -405,9 +535,35 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
             for key in rules.technologies.keys() {
                 out.push(Command::IssueQuest {
                     target,
+                    quest: Quest::BoostTechnology(key.clone()),
+                });
+                out.push(Command::IssueQuest {
+                    target,
                     quest: Quest::Research(key.clone()),
                 });
             }
+            for key in rules.civics.keys() {
+                out.push(Command::IssueQuest {
+                    target,
+                    quest: Quest::BoostCivic(key.clone()),
+                });
+            }
+            for class in crate::culture::Class::ALL {
+                out.push(Command::IssueQuest {
+                    target,
+                    quest: Quest::RecruitGreatPerson(class),
+                });
+            }
+            for key in rules.units.keys() {
+                out.push(Command::IssueQuest {
+                    target,
+                    quest: Quest::TrainUnit(key.clone()),
+                });
+            }
+            out.push(Command::IssueQuest {
+                target,
+                quest: Quest::ConvertReligion,
+            });
             for key in rules.districts.keys() {
                 out.push(Command::IssueQuest {
                     target,
@@ -420,8 +576,27 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
     }
     for target in p.met.iter().copied() {
         out.push(Command::SendEnvoy { city_state: target });
+        out.push(Command::LevyArmy { city_state: target });
+        for embassy in [false, true] {
+            out.push(Command::SendMission { target, embassy });
+        }
+        for kind in PromiseKind::ALL {
+            out.push(Command::RequestPromise { target, kind });
+        }
         out.push(Command::Denounce { target });
-        for casus_belli in [CasusBelli::Surprise, CasusBelli::Formal] {
+        for casus_belli in [
+            CasusBelli::Surprise,
+            CasusBelli::Formal,
+            CasusBelli::HolyWar,
+            CasusBelli::Liberation,
+            CasusBelli::Reconquest,
+            CasusBelli::Protectorate,
+            CasusBelli::Colonial,
+            CasusBelli::TerritorialExpansion,
+            CasusBelli::GoldenAge,
+            CasusBelli::Retribution,
+            CasusBelli::Ideological,
+        ] {
             out.push(Command::DeclareWar {
                 target,
                 casus_belli,
@@ -453,7 +628,20 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
             });
         }
     }
+    for (i, p) in game.systems.diplomacy.promises.iter().enumerate() {
+        if p.by == actor && p.accepted.is_none() {
+            for accept in [false, true] {
+                out.push(Command::RespondPromise {
+                    promise: i as u32,
+                    accept,
+                });
+            }
+        }
+    }
     for (i, d) in game.systems.diplomacy.offers.iter().enumerate() {
+        if d.proposer == actor && !d.resolved {
+            out.push(Command::Withdraw { offer: i as u32 });
+        }
         if d.target == actor && !d.resolved {
             for accept in [false, true] {
                 out.push(Command::Respond {
@@ -478,7 +666,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
                 city: Some(city),
             });
         }
-        if kind == GovernorKind::Amani {
+        if matches!(kind, GovernorKind::Amani | GovernorKind::Ibrahim) {
             for target in &p.met {
                 if let Some(q) = game.players.get(*target) {
                     for &city in &q.cities {
@@ -520,6 +708,11 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .collect();
     game.systems.diplomacy.defections = valid_defections.into_iter().collect();
     let mut events = expire_and_pay(game);
+    advance_alliances(rules, game);
+    advance_negotiation(game);
+    advance_levies(rules, game);
+    advance_envoy_influence(rules, game);
+    advance_citystate_resources(rules, game);
     let quests: Vec<_> = game
         .systems
         .diplomacy
@@ -532,6 +725,15 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             continue;
         }
         let done = match q {
+            Quest::BoostTechnology(k) => game
+                .players
+                .get(p)
+                .is_some_and(|p| p.boosted_techs.contains(&k)),
+            Quest::BoostCivic(k) => game
+                .players
+                .get(p)
+                .is_some_and(|p| p.boosted_civics.contains(&k)),
+            Quest::RecruitGreatPerson(_) | Quest::TrainUnit(_) | Quest::ConvertReligion => false,
             Quest::Research(k) => game
                 .players
                 .get(p)
@@ -547,9 +749,12 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                 .unwrap()
                 .quests
                 .remove(&p);
-            if let Some(player) = game.players.get_mut(p) {
-                *player.envoys.entry(cs).or_default() += 1;
-            }
+            grant_envoys(rules, game, p, cs, 1);
+            game.systems
+                .diplomacy
+                .quest_completed_era
+                .insert((cs, p, game.world.era));
+
             events.push(format!("Quest completed for city-state {}", cs.0));
         }
     }
@@ -567,42 +772,19 @@ pub fn ensure_city_states(game: &mut Game) {
     for (index, (id, civ, name)) in states.into_iter().enumerate() {
         let generic = civ == "city_state";
         let key = if generic {
-            [
-                "geneva",
-                "kumasi",
-                "jerusalem",
-                "kabul",
-                "brussels",
-                "zanzibar",
-            ][index % 6]
+            CITY_STATE_ROSTER[index % CITY_STATE_ROSTER.len()]
+                .key
                 .to_string()
         } else if civ.is_empty() {
             name.to_lowercase().replace(' ', "_")
         } else {
             civ
         };
-        let category = match key.as_str() {
-            "geneva" | "bologna" | "hattusa" | "seoul" | "stockholm" => {
-                CityStateCategory::Scientific
-            }
-            "kumasi" | "nan_madol" | "antananarivo" | "vilnius" => CityStateCategory::Cultural,
-            "jerusalem" | "yerevan" | "kandy" | "la_venta" => CityStateCategory::Religious,
-            "kabul" | "valletta" | "preslav" | "granada" => CityStateCategory::Militaristic,
-            "brussels" | "hong_kong" | "auckland" | "mexico_city" => CityStateCategory::Industrial,
-            _ => CityStateCategory::Trade,
-        };
+        let category = city_state_definition(&key).map_or(CityStateCategory::Trade, |d| d.category);
         if generic && !game.systems.diplomacy.city_states.contains_key(&id) {
             let p = game.players.get_mut(id).unwrap();
             p.civilization = key.clone();
-            p.name = match key.as_str() {
-                "geneva" => "Geneva",
-                "kumasi" => "Kumasi",
-                "jerusalem" => "Jerusalem",
-                "kabul" => "Kabul",
-                "brussels" => "Brussels",
-                _ => "Zanzibar",
-            }
-            .into();
+            p.name = city_state_definition(&key).map_or(key.clone(), |d| d.name.into());
         }
         game.systems
             .diplomacy
@@ -628,11 +810,25 @@ pub fn effective_envoys(game: &Game, actor: PlayerId, city_state: PlayerId) -> u
                 .is_some_and(|c| c.owner == city_state)
     }) as u32
         * 2;
-    p.envoys
+    let total = p
+        .envoys
         .get(&city_state)
         .copied()
         .unwrap_or(0)
-        .saturating_add(bonus)
+        .saturating_add(bonus);
+    if bonus > 0
+        && p.governors.iter().any(|g| {
+            g.kind == "amani"
+                && g.promotions.contains("puppeteer")
+                && g.city
+                    .and_then(|id| game.cities.get(id))
+                    .is_some_and(|c| c.owner == city_state)
+        })
+    {
+        total.saturating_mul(2)
+    } else {
+        total
+    }
 }
 pub fn suzerain(game: &Game, city_state: PlayerId) -> Option<PlayerId> {
     let mut ranks: Vec<_> = game
@@ -650,6 +846,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         let mut assigned = std::collections::BTreeSet::new();
         let mut seen = std::collections::BTreeSet::new();
         for g in &p.governors {
+            validate_governor_promotions(g)?;
             let kind = GovernorKind::ALL
                 .into_iter()
                 .find(|k| k.key() == g.kind)
@@ -718,12 +915,22 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("invalid city defection invitation".into());
         }
     }
+    validate_negotiation_state(game)?;
+    validate_citystate_state(_rules, game)?;
     Ok(())
 }
 
 fn validate_persisted_terms(rules: &Ruleset, terms: &Terms) -> Result<(), String> {
     if terms.gold < 0
         || terms.gold_per_turn < 0
+        || terms.diplomatic_favor < 0
+        || terms.luxuries.iter().any(|(key, n)| {
+            *n <= 0
+                || rules
+                    .resources
+                    .get(key)
+                    .is_none_or(|r| r.class != crate::rules::ResourceClass::Luxury)
+        })
         || terms.resources.iter().any(|(key, &n)| {
             n <= 0
                 || rules
@@ -736,4 +943,47 @@ fn validate_persisted_terms(rules: &Ruleset, terms: &Terms) -> Result<(), String
     } else {
         Ok(())
     }
+}
+/// Transaction entry point for integrations that do not use the engine command dispatcher.
+/// Validation performs no mutation; all assets are rechecked at acceptance.
+pub fn apply_checked(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    command: Command,
+) -> Result<Vec<String>, String> {
+    validate(rules, game, actor, &command)?;
+    Ok(apply(rules, game, actor, command))
+}
+/// Add actual envoy presence and dispatch religion effects through one boundary.
+/// Costs in the caller's unassigned pool are handled by the initiating action.
+pub fn grant_envoys(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+    count: u32,
+) {
+    let Some(p) = game.players.get(actor) else {
+        return;
+    };
+    let first = p.envoys.get(&city_state).copied().unwrap_or(0) == 0;
+    let league = p.policies.contains("diplomatic_league") && first;
+    let containment = p.policies.contains("containment")
+        && suzerain(game, city_state)
+            .filter(|&s| s != actor)
+            .and_then(|s| game.players.get(s))
+            .is_some_and(|q| q.government != p.government);
+    let policy_multiplier = if league || containment { 2 } else { 1 };
+    let actual = count.saturating_mul(policy_multiplier).saturating_mul(
+        crate::civilization::complete::envoy_multiplier(rules, game, actor, city_state),
+    );
+    *game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .envoys
+        .entry(city_state)
+        .or_default() += actual;
+    crate::religion::on_envoys_added(game, actor, city_state, actual);
 }
