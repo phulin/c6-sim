@@ -128,6 +128,41 @@ fn live_trader_moves_builds_roads_and_returns_same_id() {
     assert!(g.units.get(u).unwrap().movement > 0);
 }
 #[test]
+fn incoming_activation_leaves_route_trader_under_automatic_control() {
+    use c6_sim::{Command as EngineCommand, Simulator};
+    use std::sync::Arc;
+
+    let (rules, mut game, origin, destination, trader) = fixture(5);
+    let (actor, other) = (PlayerId(0), PlayerId(1));
+    let route = start(&rules, &mut game, trader, destination);
+    for (_, player) in game.players.iter_mut() {
+        player.researching = Some("pottery".into());
+        player.civic = Some("code_of_laws".into());
+    }
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    for city in [origin, destination] {
+        sim.execute(
+            actor,
+            EngineCommand::SetProduction {
+                city,
+                production: Production::Unit("warrior".into()),
+            },
+        )
+        .unwrap();
+    }
+    sim.execute(actor, EngineCommand::EndTurn).unwrap();
+    sim.execute(other, EngineCommand::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, actor);
+    assert_eq!(sim.game.trade_routes.get(route).unwrap().elapsed_turns, 1);
+    let unit = sim.game.units.get(trader).unwrap();
+    assert_eq!(unit.plot, PlotId(1));
+    assert_eq!(unit.movement, 0);
+}
+
+#[test]
 fn posts_extend_range_and_expiry_waits_for_home() {
     let (r, mut g, a, b, u) = fixture(25);
     assert!(trade::find_path(&r, &g, PlayerId(0), a, b).is_none());

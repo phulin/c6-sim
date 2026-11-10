@@ -445,6 +445,6 @@ pub fn new_game_with_roster(
     crate::geography::initialize(rules, &mut game);
     crate::environment::init_game(&mut game);
     crate::diplomacy::ensure_city_states(&mut game);
-    crate::visibility::refresh_visibility(rules, &mut game);
+    crate::engine::initialize_first_activation(rules, &mut game);
     Ok(game)
 }

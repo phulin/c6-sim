@@ -6,8 +6,92 @@ pub(super) fn end_turn(
     actor: PlayerId,
     events: &mut Vec<String>,
 ) {
-    emit_game_event(game, GameEvent::TurnStarted { actor });
+    settle_activation(rules, game, actor, events);
+    let Some(next) = next_player(game, actor) else {
+        game.phase = Phase::Finished;
+        return;
+    };
+    if next <= actor {
+        advance_round(rules, game, events);
+    }
+    if let Some(victory) = crate::systems::victories(game).into_iter().next() {
+        game.active_player = next;
+        game.world.winner = Some(victory);
+        game.phase = Phase::Finished;
+        return;
+    }
+    begin_activation(rules, game, next, events);
+    events.push(format!("Turn {} player {}", game.turn, next.0));
+}
+
+fn next_player(game: &Game, actor: PlayerId) -> Option<PlayerId> {
+    let mut alive = game
+        .players
+        .iter()
+        .filter(|(_, p)| p.alive)
+        .map(|(id, _)| id);
+    let first = alive.next()?;
+    Some(if first > actor {
+        first
+    } else {
+        alive.find(|&id| id > actor).unwrap_or(first)
+    })
+}
+
+fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
+    game.turn += 1;
+    events.extend(crate::systems::on_round(rules, game));
     super::events::resolve_events(rules, game, events);
+}
+
+/// Setup has populated a fresh roster. Restoring a snapshot already inside an
+/// activation must preserve its spent movement and attacks.
+pub(crate) fn initialize_first_activation(rules: &Ruleset, game: &mut Game) {
+    let mut trace = Vec::new();
+    begin_activation(rules, game, game.active_player, &mut trace);
+    game.flow.phase = ResolutionPhase::Decisions;
+    crate::visibility::refresh_visibility(rules, game);
+}
+
+fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
+    game.active_player = actor;
+    emit_game_event(game, GameEvent::TurnStarted { actor });
+    // Deferred grants that can deploy now join the same readiness reset.
+    super::events::resolve_events(rules, game, events);
+    crate::tactics::on_player_turn(rules, game, actor);
+    let units = game.players.get(actor).unwrap().units.clone();
+    for id in units {
+        if game.units.get(id).unwrap().kind == "trader" && crate::trade::is_active_trader(game, id)
+        {
+            continue;
+        }
+        let movement = movement_allowance(rules, game, id);
+        let attacks = crate::tactics::attacks_per_turn(game, id);
+        if game.turn > 1 {
+            recover_unit(rules, game, id, movement, attacks);
+        }
+        let unit = game.units.get_mut(id).unwrap();
+        unit.movement = movement;
+        unit.attacks_remaining = attacks;
+    }
+}
+
+fn movement_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
+    query::unit_stats(rules, game, id).map_or(0, |s| s.movement)
+        + crate::ordinary_content::turn_start_movement_bonus(game, id)
+}
+
+fn settle_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
+    super::events::resolve_events(rules, game, events);
+    settle_economy(rules, game, actor, events);
+    events.extend(crate::systems::on_player_turn(rules, game, actor));
+    super::events::resolve_events(rules, game, events);
+}
+
+fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
+    crate::ordinary_content::settle_resource_bonuses(rules, game, actor);
+    crate::ordinary_content::settle_policy_favor(rules, game, actor);
+    crate::civilization::complete::settle_recurring_yields(rules, game, actor);
     events.extend(crate::environment::on_player_turn(rules, game, actor));
     let cities = game.players.get(actor).unwrap().cities.clone();
     let mut total = crate::yields::Yields::ZERO;
@@ -60,59 +144,7 @@ pub(super) fn end_turn(
             ProductionResolution::NotReady | ProductionResolution::Completed => {}
         }
     }
-    let mut maintenance = 0;
-    let units = game.players.get(actor).unwrap().units.clone();
-    for id in units {
-        crate::religion::on_unit_turn(rules, game, id);
-        let movement = query::unit_stats(rules, game, id).map_or(0, |s| s.movement)
-            + crate::ordinary_content::turn_start_movement_bonus(game, id);
-        let can_heal = game
-            .systems
-            .air
-            .aircraft
-            .get(&id)
-            .is_none_or(|a| a.patrol.is_none());
-        let unit = game.units.get(id).unwrap();
-        let territory = game.board.get(unit.plot).and_then(|p| p.owner);
-        let heal_base = if territory == Some(actor) {
-            20
-        } else if territory.is_some_and(|p| query::at_war(game, actor, p)) {
-            5
-        } else {
-            10
-        };
-        let sea = rules
-            .units
-            .get(&unit.kind)
-            .is_some_and(|d| d.domain == crate::rules::Domain::Sea);
-        let can_heal = rules
-            .units
-            .get(&unit.kind)
-            .is_none_or(|d| d.class != crate::rules::UnitClass::Religious)
-            && can_heal
-            && (!sea
-                || territory == Some(actor)
-                || crate::geography::healing_bonus(game, id) >= 100
-                || (crate::tactics::heals_neutral_sea(game, id)
-                    || crate::civilization::complete::heals_neutral_sea(rules, game, id)));
-        let active_heal = crate::tactics::heals_after_attack(game, id);
-        let heal_bonus = crate::tactics::heal_bonus(rules, game, id)
-            + crate::religion::healing_bonus(rules, game, unit)
-            + crate::culture::healing_bonus(rules, game, id)
-            + crate::geography::healing_bonus(game, id);
-        let attacks = crate::tactics::attacks_per_turn(game, id);
-        if let Some(u) = game.units.get_mut(id) {
-            maintenance += rules.units.get(&u.kind).map_or(0, |d| d.maintenance);
-            if can_heal && (u.movement == movement || u.fortified || active_heal) {
-                u.hp = (u.hp + heal_base + heal_bonus).min(100);
-            }
-            u.movement = movement;
-            if u.fortified {
-                u.fortified_turns = u.fortified_turns.saturating_add(1).min(2);
-            }
-            u.attacks_remaining = attacks;
-        }
-    }
+    let mut maintenance = settle_units(rules, game, actor);
     for (_, d) in game.districts.iter() {
         if game.cities.get(d.city).is_some_and(|c| c.owner == actor) {
             for k in &d.buildings {
@@ -179,12 +211,71 @@ pub(super) fn end_turn(
             events.push(format!("Completed civic {k}"));
         }
     }
-    for (plot, tile) in game
-        .board
-        .ids()
-        .filter_map(|id| game.board.get(id).map(|p| (id, p)))
-    {
-        let _ = plot;
+    collect_strategic_deposits(rules, game, actor);
+}
+
+fn settle_units(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> i32 {
+    let mut maintenance = 0;
+    let units = &game.players.get(actor).unwrap().units;
+    for &id in units {
+        let unit = game.units.get_mut(id).unwrap();
+        maintenance += rules.units.get(&unit.kind).map_or(0, |d| d.maintenance);
+        if unit.fortified {
+            unit.fortified_turns = unit.fortified_turns.saturating_add(1).min(2);
+        }
+    }
+    maintenance
+}
+
+fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId, movement: i32, attacks: u32) {
+    crate::religion::on_unit_turn(rules, game, id);
+    let actor = game.units.get(id).unwrap().owner;
+    let can_heal = game
+        .systems
+        .air
+        .aircraft
+        .get(&id)
+        .is_none_or(|a| a.patrol.is_none());
+    let unit = game.units.get(id).unwrap();
+    let territory = game.board.get(unit.plot).and_then(|p| p.owner);
+    let heal_base = if territory == Some(actor) {
+        20
+    } else if territory.is_some_and(|p| query::at_war(game, actor, p)) {
+        5
+    } else {
+        10
+    };
+    let sea = rules
+        .units
+        .get(&unit.kind)
+        .is_some_and(|d| d.domain == crate::rules::Domain::Sea);
+    let can_heal = rules
+        .units
+        .get(&unit.kind)
+        .is_none_or(|d| d.class != crate::rules::UnitClass::Religious)
+        && can_heal
+        && (!sea
+            || territory == Some(actor)
+            || crate::geography::healing_bonus(game, id) >= 100
+            || (crate::tactics::heals_neutral_sea(game, id)
+                || crate::civilization::complete::heals_neutral_sea(rules, game, id)));
+    let active_heal = crate::tactics::heals_after_attack(game, id);
+    let heal_bonus = crate::tactics::heal_bonus(rules, game, id)
+        + crate::religion::healing_bonus(rules, game, unit)
+        + crate::culture::healing_bonus(rules, game, id)
+        + crate::geography::healing_bonus(game, id);
+    let unit = game.units.get_mut(id).unwrap();
+    // Compare the remaining budgets with the current allowances. This is an
+    // approximation when movement modifiers change between activations.
+    let rested = unit.movement == movement && unit.attacks_remaining == attacks;
+    if can_heal && (rested || unit.fortified || active_heal) {
+        unit.hp = (unit.hp + heal_base + heal_bonus).min(100);
+    }
+}
+
+fn collect_strategic_deposits(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let p = game.players.get_mut(actor).unwrap();
+    for tile in &game.board.plots {
         if tile.owner != Some(actor) {
             continue;
         }
@@ -204,32 +295,6 @@ pub(super) fn end_turn(
             *stock = (*stock + 2).min(200);
         }
     }
-    events.extend(crate::systems::on_player_turn(rules, game, actor));
-    let alive: Vec<_> = game
-        .players
-        .iter()
-        .filter(|(_, p)| p.alive)
-        .map(|(id, _)| id)
-        .collect();
-    if alive.is_empty() {
-        game.phase = Phase::Finished;
-        return;
-    }
-    let next = alive
-        .iter()
-        .copied()
-        .find(|id| *id > actor)
-        .unwrap_or(alive[0]);
-    if next <= actor {
-        game.turn += 1;
-        events.extend(crate::systems::on_round(rules, game));
-    }
-    game.active_player = next;
-    if let Some(victory) = crate::systems::victories(game).into_iter().next() {
-        game.world.winner = Some(victory);
-        game.phase = Phase::Finished;
-    }
-    events.push(format!("Turn {} player {}", game.turn, next.0));
 }
 
 /// A newly triggered boost can complete a selected research item immediately;

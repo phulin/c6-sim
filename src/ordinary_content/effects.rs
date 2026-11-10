@@ -738,7 +738,7 @@ pub fn unit_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
     let Some(d) = rules.units.get(&u.kind) else {
         return 0;
     };
-    // Friendly/enemy start bonuses are granted once by TurnStarted; class movement is continuous.
+    // Readiness adds territory-dependent allowances separately from continuous movement bonuses.
     active_policy_effects(game, u.owner)
         .map(|e| match e {
             PolicyEffect::MovementClass(c, n) if c == d.class => n,

@@ -420,74 +420,75 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
                 u.hp = (u.hp + 20).min(100)
             }
         }
-        GameEvent::TurnStarted { actor } => {
-            retry_units(rules, game, *actor);
-            let mut resources = std::collections::BTreeMap::<String, i32>::new();
-            for p in &game.board.plots {
-                if p.owner == Some(*actor)
-                    && !p.pillaged
-                    && let Some(k) = &p.resource
-                    && rules.resources.get(k).is_some_and(|d| {
-                        d.class == ResourceClass::Strategic
-                            && d.reveal_technology.as_ref().is_none_or(|t| {
-                                game.players.get(*actor).unwrap().technologies.contains(t)
-                            })
-                            && p.improvement
-                                .as_ref()
-                                .is_some_and(|i| !i.pillaged && i.kind == d.improvement)
-                    })
-                {
-                    *resources.entry(k.clone()).or_default() +=
-                        resource_accumulation_bonus(game, *actor, k);
-                }
-            }
-            for (_, e) in wonder_effects(game, *actor) {
-                if let WonderEffect::Resource(k, n) = e {
-                    *resources.entry(k.into()).or_default() += n;
-                }
-            }
-            for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == *actor) {
-                let n = spaceport_resource_and_power(game, id);
-                if n > 0 {
-                    *resources.entry("aluminum".into()).or_default() += n as i32;
-                }
-                let _ = c;
-            }
-            let cap = resource_stockpile_capacity(rules, game, *actor);
-            for (k, n) in resources {
-                let stock = game
-                    .players
-                    .get_mut(*actor)
-                    .unwrap()
-                    .resources
-                    .entry(k)
-                    .or_default();
-                *stock = stock.saturating_add(n).min(cap);
-            }
-
-            let effects: Vec<_> = active_policy_effects(game, *actor).collect();
-            let favor = effects
-                .iter()
-                .map(|e| match e {
-                    PolicyEffect::Favor(n) => *n,
-                    PolicyEffect::FavorPerBuilding(k, n) => {
-                        game.cities
-                            .iter()
-                            .filter(|(id, c)| {
-                                c.owner == *actor && has_building(rules, game, *id, k)
-                            })
-                            .count() as i32
-                            * n
-                    }
-                    _ => 0,
-                })
-                .sum::<i32>();
-            game.players.get_mut(*actor).unwrap().diplomatic_favor += favor;
-        }
+        GameEvent::TurnStarted { actor } => retry_units(rules, game, *actor),
         _ => {}
     }
     trace
 }
+/// Apply recurring strategic bonuses before power generation spends fuel.
+pub(crate) fn settle_resource_bonuses(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let mut resources = std::collections::BTreeMap::<String, i32>::new();
+    for p in &game.board.plots {
+        if p.owner == Some(actor)
+            && !p.pillaged
+            && let Some(k) = &p.resource
+            && rules.resources.get(k).is_some_and(|d| {
+                d.class == ResourceClass::Strategic
+                    && d.reveal_technology
+                        .as_ref()
+                        .is_none_or(|t| game.players.get(actor).unwrap().technologies.contains(t))
+                    && p.improvement
+                        .as_ref()
+                        .is_some_and(|i| !i.pillaged && i.kind == d.improvement)
+            })
+        {
+            *resources.entry(k.clone()).or_default() += resource_accumulation_bonus(game, actor, k);
+        }
+    }
+    for (_, e) in wonder_effects(game, actor) {
+        if let WonderEffect::Resource(k, n) = e {
+            *resources.entry(k.into()).or_default() += n;
+        }
+    }
+    for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
+        let n = spaceport_resource_and_power(game, id);
+        if n > 0 {
+            *resources.entry("aluminum".into()).or_default() += n as i32;
+        }
+        let _ = c;
+    }
+    let cap = resource_stockpile_capacity(rules, game, actor);
+    for (k, n) in resources {
+        let stock = game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .resources
+            .entry(k)
+            .or_default();
+        *stock = stock.saturating_add(n).min(cap);
+    }
+}
+
+pub(crate) fn settle_policy_favor(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let effects: Vec<_> = active_policy_effects(game, actor).collect();
+    let favor = effects
+        .iter()
+        .map(|e| match e {
+            PolicyEffect::Favor(n) => *n,
+            PolicyEffect::FavorPerBuilding(k, n) => {
+                game.cities
+                    .iter()
+                    .filter(|(id, c)| c.owner == actor && has_building(rules, game, *id, k))
+                    .count() as i32
+                    * n
+            }
+            _ => 0,
+        })
+        .sum::<i32>();
+    game.players.get_mut(actor).unwrap().diplomatic_favor += favor;
+}
+
 /// Pending automatic rewards are exposed semantically and remain in snapshots when deployment is full.
 pub fn pending_unit_grants(game: &Game, actor: PlayerId) -> Vec<PendingUnitGrant> {
     game.systems

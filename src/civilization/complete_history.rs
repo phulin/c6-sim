@@ -19,6 +19,28 @@ pub fn starting_technology_boosts(r: &Ruleset, player: &Player) -> &'static [&'s
     }
 }
 
+/// Apply recurring civilization income with the owner's other settlement yields.
+pub(crate) fn settle_recurring_yields(r: &Ruleset, g: &mut Game, actor: PlayerId) {
+    let Some(p) = g.players.get(actor).cloned() else {
+        return;
+    };
+    if has(r, &p, Trait::Kupe) && p.cities.is_empty() {
+        reward(g, actor, y(0, 0, 0, 2, 2, 0));
+    }
+    if has(r, &p, Trait::FoundingFathers) {
+        let slots = r
+            .governments
+            .get(&p.government)
+            .map_or(0, |d| d.wildcard_slots + d.diplomatic_slots)
+            + crate::civilization::traits::extra_policy_slots(r, &p)[3];
+        g.players.get_mut(actor).unwrap().diplomatic_favor += slots as i32;
+    }
+    if has(r, &p, Trait::FourFacesPeace) {
+        let tourism = crate::culture::tourism(g, actor);
+        g.players.get_mut(actor).unwrap().diplomatic_favor += tourism / 10000;
+    }
+}
+
 /// Apply a concrete history event once at its engine boundary. Callers own event ordering.
 pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
     let mut log = Vec::new();
@@ -536,26 +558,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 crate::trade::establish_post(r, g, destination, actor);
             }
         }
-        Event::TurnStarted { actor } => {
-            let Some(p) = g.players.get(actor).cloned() else {
-                return log;
-            };
-            if has(r, &p, Trait::Kupe) && p.cities.is_empty() {
-                reward(g, actor, y(0, 0, 0, 2, 2, 0));
-            }
-            if has(r, &p, Trait::FoundingFathers) {
-                let slots = r
-                    .governments
-                    .get(&p.government)
-                    .map_or(0, |d| d.wildcard_slots + d.diplomatic_slots)
-                    + crate::civilization::traits::extra_policy_slots(r, &p)[3];
-                g.players.get_mut(actor).unwrap().diplomatic_favor += slots as i32;
-            }
-            if has(r, &p, Trait::FourFacesPeace) {
-                let tourism = crate::culture::tourism(g, actor);
-                g.players.get_mut(actor).unwrap().diplomatic_favor += tourism / 10000;
-            }
-        }
+        Event::TurnStarted { .. } => {}
         Event::EraChanged { actor, era } => {
             if owns(r, g, actor, Trait::SahelMerchants) && golden(g, actor) {
                 g.systems

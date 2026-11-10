@@ -433,13 +433,17 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
     )
     .unwrap();
     s.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(s.game.units.get(warrior).unwrap().movement, 0);
+    assert_eq!(s.game.units.get(purchased).unwrap().hp, 80);
+    s.execute(other, Command::EndTurn).unwrap();
     assert_eq!(s.game.units.get(warrior).unwrap().movement, base + 1);
     assert_eq!(s.game.units.get(purchased).unwrap().hp, 100);
-    s.execute(other, Command::EndTurn).unwrap();
     s.execute(actor, Command::SetPolicies { policies: vec![] })
         .unwrap();
     assert_eq!(s.game.units.get(warrior).unwrap().movement, base + 1);
     s.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(s.game.units.get(warrior).unwrap().movement, base + 1);
+    s.execute(other, Command::EndTurn).unwrap();
     assert_eq!(s.game.units.get(warrior).unwrap().movement, base);
     assert_eq!(s.game.units.get(purchased).unwrap().movement, base);
 }

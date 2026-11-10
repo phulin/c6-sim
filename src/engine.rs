@@ -10,6 +10,7 @@ pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_e
 pub const SNAPSHOT_VERSION: u32 = 4;
 mod commands;
 mod turn;
+pub(crate) use turn::initialize_first_activation;
 use crate::{
     ids::*,
     model::{City, District, Feature, Game, Improvement, Phase, PlayerKind, Terrain, Unit},

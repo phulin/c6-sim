@@ -20,7 +20,6 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     p.diplomatic_favor = p.diplomatic_favor.saturating_add(1 + suzerains);
     let mut events = crate::trade::on_player_turn(rules, game, actor);
     crate::geography::turn(rules, game, actor);
-    crate::tactics::on_player_turn(rules, game, actor);
     events.extend(crate::culture::on_player_turn(rules, game, actor));
     events.extend(crate::religion::on_player_turn(rules, game, actor));
     events.extend(crate::air::on_player_turn(rules, game, actor));
