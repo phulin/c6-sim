@@ -27,6 +27,7 @@ pub struct State {
     pub gossip: Vec<Gossip>,
     pub conversions: Vec<Conversion>,
     pub occupations: BTreeMap<CityId, Occupation>,
+    pub conquests: Vec<Conquest>,
     pub fez_converted: std::collections::BTreeSet<(PlayerId, CityId)>,
     pub weariness: BTreeMap<PlayerId, i32>,
     pub weariness_by_war: BTreeMap<u64, i32>,
@@ -495,6 +496,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
         }
     }
     align_city_state_wars(game);
+    advance_levies(_rules, game);
     vec!["Diplomatic action completed".into()]
 }
 fn has_district(game: &Game, actor: PlayerId, kind: &str) -> bool {
@@ -709,7 +711,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     game.systems.diplomacy.defections = valid_defections.into_iter().collect();
     let mut events = expire_and_pay(game);
     advance_alliances(rules, game);
-    advance_negotiation(game);
+    advance_negotiation(rules, game);
     advance_levies(rules, game);
     advance_envoy_influence(rules, game);
     advance_citystate_resources(rules, game);
@@ -986,4 +988,6 @@ pub fn grant_envoys(
         .entry(city_state)
         .or_default() += actual;
     crate::religion::on_envoys_added(game, actor, city_state, actual);
+    align_city_state_wars(game);
+    advance_levies(rules, game);
 }

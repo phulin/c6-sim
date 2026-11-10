@@ -35,6 +35,8 @@ pub struct Promise {
     pub requested: u32,
     pub expires: u32,
     pub accepted: Option<bool>,
+    #[serde(default)]
+    pub accepted_turn: Option<u32>,
     pub broken: Option<u32>,
     pub offenses: u32,
     #[serde(default)]
@@ -274,6 +276,7 @@ pub(super) fn request_promise(
         requested: game.turn,
         expires: game.turn + 30,
         accepted: None,
+        accepted_turn: None,
         broken: None,
         offenses: 0,
         refunded: false,
@@ -300,6 +303,10 @@ pub(super) fn validate_promise_response(
 pub(super) fn respond_promise(game: &mut Game, index: u32, accept: bool) {
     let p = &mut game.systems.diplomacy.promises[index as usize];
     p.accepted = Some(accept);
+    if accept {
+        p.accepted_turn = Some(game.turn);
+        p.expires = game.turn.saturating_add(30);
+    }
     let (victim, offender) = (p.to, p.by);
     if accept {
         game.players.get_mut(offender).unwrap().diplomatic_favor += 30;
@@ -319,6 +326,11 @@ pub fn record_promise_offense(
     for p in &mut game.systems.diplomacy.promises {
         if p.by == offender && p.to == victim && p.kind == kind && p.expires > game.turn {
             if p.accepted == Some(true) {
+                if p.kind == PromiseKind::MoveTroops
+                    && p.accepted_turn.unwrap_or(p.requested).saturating_add(10) > game.turn
+                {
+                    continue;
+                }
                 amount += if p.offenses == 0 { 100 } else { 25 };
                 p.broken = Some(game.turn);
             } else if p.accepted == Some(false) {
@@ -459,7 +471,7 @@ pub fn war_weariness_amenities(game: &Game, actor: PlayerId) -> i32 {
         .unwrap_or(0)
         / 400)
 }
-pub(super) fn advance_negotiation(game: &mut Game) {
+pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
     let refunds: Vec<_> = game
         .systems
         .diplomacy
@@ -483,7 +495,9 @@ pub(super) fn advance_negotiation(game: &mut Game) {
     }
     let mut decay = BTreeMap::new();
     for g in &game.systems.diplomacy.grievances {
-        if !crate::systems::is_at_war(game, g.victim, g.offender) {
+        if !crate::systems::is_at_war(game, g.victim, g.offender)
+            && !crate::ordinary_content::grievances_do_not_decay(game, g.offender)
+        {
             let occupation = |owner, founder| {
                 game.cities
                     .iter()
@@ -525,7 +539,13 @@ pub(super) fn advance_negotiation(game: &mut Game) {
         if let Some(v) = game.systems.diplomacy.weariness.get_mut(&p) {
             let decay = if peace {
                 200
-            } else if game.systems.diplomacy.battle_turn.get(&p) != Some(&game.turn) {
+            } else if game
+                .systems
+                .diplomacy
+                .battle_turn
+                .get(&p)
+                .is_none_or(|&turn| turn.saturating_add(1) < game.turn)
+            {
                 50
             } else {
                 0
@@ -533,10 +553,47 @@ pub(super) fn advance_negotiation(game: &mut Game) {
             *v = v.saturating_sub(decay).max(0);
         }
     }
+    let lingering: Vec<_> = game
+        .systems
+        .diplomacy
+        .promises
+        .iter()
+        .filter(|p| {
+            p.kind == PromiseKind::MoveTroops
+                && p.accepted == Some(true)
+                && p.broken.is_none()
+                && p.expires > game.turn
+                && p.accepted_turn.unwrap_or(p.requested).saturating_add(10) <= game.turn
+        })
+        .filter(|p| {
+            game.units.iter().any(|(_, u)| {
+                u.owner == p.by
+                    && rules
+                        .units
+                        .get(&u.kind)
+                        .is_some_and(|d| d.melee > 0 || d.ranged > 0 || d.bombard > 0)
+                    && game
+                        .players
+                        .get(p.to)
+                        .is_some_and(|v| v.visible.contains(&u.plot))
+                    && game
+                        .board
+                        .neighbors(u.plot)
+                        .into_iter()
+                        .chain([u.plot])
+                        .any(|plot| game.board.get(plot).is_some_and(|t| t.owner == Some(p.to)))
+            })
+        })
+        .map(|p| (p.by, p.to))
+        .collect();
+    for (offender, victim) in lingering {
+        record_promise_offense(game, offender, victim, PromiseKind::MoveTroops);
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Observation {
     pub governors_citystates: GovernorCitystateObservation,
+    pub conquests: Vec<Conquest>,
     pub offers: BTreeMap<u32, Offer>,
     pub treaties: Vec<Treaty>,
     pub alliances: BTreeMap<u64, Alliance>,
@@ -550,6 +607,19 @@ pub fn observe(game: &Game, actor: PlayerId) -> Observation {
     let s = &game.systems.diplomacy;
     Observation {
         governors_citystates: observe_governors_citystates(game, actor),
+        conquests: s
+            .conquests
+            .iter()
+            .filter(|c| {
+                c.conqueror == actor
+                    || c.victim == actor
+                    || s.gossip.iter().any(|g| {
+                        g.recipients.contains(&actor) && g.subject==c.conqueror && g.turn==c.turn
+                            && matches!(g.kind,GossipKind::CityCaptured{city,previous_owner} if city==c.city && previous_owner==c.victim)
+                    })
+            })
+            .cloned()
+            .collect(),
         offers: s
             .offers
             .iter()
@@ -603,6 +673,10 @@ pub fn observe(game: &Game, actor: PlayerId) -> Observation {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum GossipKind {
+    CityCaptured {
+        city: CityId,
+        previous_owner: PlayerId,
+    },
     WarDeclared {
         target: PlayerId,
     },
@@ -674,6 +748,15 @@ pub fn war_weariness_city_amenities(game: &Game, city: CityId) -> i32 {
 pub(super) fn validate_negotiation_state(game: &Game) -> Result<(), String> {
     let exists = |id| game.players.contains(id);
     let s = &game.systems.diplomacy;
+    for c in &s.conquests {
+        if c.conqueror == c.victim
+            || [c.conqueror, c.victim, c.founder]
+                .iter()
+                .any(|&id| !exists(id))
+        {
+            return Err("invalid conquest history".into());
+        }
+    }
     for (&key, a) in &s.alliances {
         if a.a == a.b || !exists(a.a) || !exists(a.b) || key != Diplomacy::key(a.a, a.b) {
             return Err("invalid alliance identity".into());
@@ -774,7 +857,18 @@ pub fn on_game_event(
             actor,
             city,
             previous_owner,
-        } => record_city_capture(game, *actor, *city, *previous_owner, false),
+        } => {
+            record_gossip(
+                game,
+                *actor,
+                GossipKind::CityCaptured {
+                    city: *city,
+                    previous_owner: *previous_owner,
+                },
+                1,
+            );
+            record_city_capture(game, *actor, *city, *previous_owner, false);
+        }
         GameEvent::CityLiberated { actor, city } => record_city_liberation(game, *actor, *city),
         GameEvent::ResearchCompleted { actor, key, civic } => record_gossip(
             game,

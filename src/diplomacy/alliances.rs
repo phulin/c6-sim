@@ -228,11 +228,12 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                     * crate::civilization::complete::alliance_experience_percent(game, a.a, a.b)
                     / 100;
             }
-            if game.players.get(from).is_some_and(|p| {
-                p.policies.contains("wisselbanken")
-                    || p.policies.contains("arsenal_of_democracy")
-                    || p.government == "democracy"
-            }) {
+            xp += crate::ordinary_content::alliance_points_per_turn(game, from);
+            if game
+                .players
+                .get(from)
+                .is_some_and(|p| p.government == "democracy")
+            {
                 xp += 25;
             }
         }

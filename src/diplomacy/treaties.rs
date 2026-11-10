@@ -31,6 +31,8 @@ pub struct Terms {
     pub great_works: Vec<WorkTransfer>,
     pub prisoners: Vec<UnitId>,
     pub joint_wars: Vec<PlayerId>,
+    /// Explicit GS joint casus; omitted targets retain the Formal compatibility default.
+    pub joint_war_casus: BTreeMap<PlayerId, CasusBelli>,
     pub delegation: bool,
     pub embassy: bool,
     /// Gold is in hundredths, as in the rest of the simulator.
@@ -52,6 +54,7 @@ impl Terms {
             && self.great_works.is_empty()
             && self.prisoners.is_empty()
             && self.joint_wars.is_empty()
+            && self.joint_war_casus.is_empty()
             && !self.delegation
             && !self.embassy
             && self.gold == 0
@@ -239,17 +242,25 @@ pub(super) fn validate_offer(
     {
         return Err("joint wars require matching commitments from both partners".into());
     }
+    if give.joint_war_casus != receive.joint_war_casus {
+        return Err("joint war casus must match".into());
+    }
     for &enemy in &give.joint_wars {
-        if ![actor, target].iter().any(|&p| {
-            game.systems
-                .diplomacy
-                .denouncements
-                .get(&directed_key(p, enemy))
-                .is_some_and(|d| d.until > game.turn && game.turn.saturating_sub(d.since) >= 5)
-        }) {
-            return Err(
-                "one joint war partner must have denounced the enemy for five turns".into(),
-            );
+        let casus = joint_casus(game, give, actor, target, enemy);
+        let ongoing = [actor, target].iter().any(|&p| {
+            crate::systems::is_at_war(game, p, enemy)
+                && game
+                    .systems
+                    .diplomacy
+                    .wars
+                    .get(&Diplomacy::key(p, enemy))
+                    .is_some_and(|w| w.casus_belli == casus)
+        });
+        let justified = [actor, target]
+            .iter()
+            .any(|&p| validate_casus_belli(game, p, enemy, casus).is_ok());
+        if casus == CasusBelli::Surprise && !ongoing || !ongoing && !justified {
+            return Err("at least one joint war partner needs the selected casus or an ongoing war under it".into());
         }
     }
     if give.peace != receive.peace
@@ -272,6 +283,19 @@ pub(super) fn validate_offer(
         return Err("war must last ten turns before peace".into());
     }
     let relation = game.diplomacy.relation(actor, target);
+    if give.friendship
+        && [directed_key(actor, target), directed_key(target, actor)]
+            .iter()
+            .any(|key| {
+                game.systems
+                    .diplomacy
+                    .denouncements
+                    .get(key)
+                    .is_some_and(|d| d.until > game.turn)
+            })
+    {
+        return Err("friendship unavailable while either denouncement is active".into());
+    }
     if give.friendship
         && (relation.is_some_and(|r| r.friendship || r.alliance)
             || give.alliance.is_some()
@@ -303,6 +327,26 @@ pub(super) fn validate_offer(
         }
     }
     for (from, to, terms) in [(actor, target, give), (target, actor, receive)] {
+        if terms.open_borders
+            && ([from, to].iter().any(|&id| {
+                game.players
+                    .get(id)
+                    .is_none_or(|p| !p.civics.contains("early_empire"))
+            }) || [directed_key(from, to), directed_key(to, from)]
+                .iter()
+                .any(|key| {
+                    game.systems
+                        .diplomacy
+                        .denouncements
+                        .get(key)
+                        .is_some_and(|d| d.until > game.turn)
+                }))
+        {
+            return Err(
+                "open borders require Early Empire in both parties and no active denouncement"
+                    .into(),
+            );
+        }
         if terms.open_borders && has_open_borders(game, from, to) {
             return Err("open borders already granted".into());
         }
@@ -315,6 +359,24 @@ pub fn has_open_borders(game: &Game, owner: PlayerId, visitor: PlayerId) -> bool
     }
     if crate::systems::is_at_war(game, owner, visitor) {
         return false;
+    }
+    if game
+        .players
+        .get(owner)
+        .is_some_and(|p| p.kind == PlayerKind::Major && !p.civics.contains("early_empire"))
+    {
+        return true;
+    }
+    if game
+        .players
+        .get(owner)
+        .is_some_and(|p| p.kind == PlayerKind::CityState)
+        && (game.players.get(visitor).is_some_and(|p| {
+            !p.civics.contains("early_empire") || p.policies.contains("gunboat_diplomacy")
+        }) || suzerain(game, owner) == Some(visitor)
+            || crate::civilization::complete::city_state_open_borders(game, visitor))
+    {
+        return true;
     }
     game.diplomacy
         .relation(owner, visitor)
@@ -464,6 +526,8 @@ fn begin_war(
         vec![]
     };
     let new_war = !crate::systems::is_at_war(game, actor, target);
+    game.players.get_mut(actor).unwrap().met.insert(target);
+    game.players.get_mut(target).unwrap().met.insert(actor);
     sever_treaties(game, actor, target);
     let turn = game.turn;
     let r = game.diplomacy.relation_mut(actor, target);
@@ -554,7 +618,7 @@ fn begin_war(
         .map(|(id, _)| id)
         .collect();
     for id in routes {
-        game.trade_routes.remove(id);
+        crate::trade::cancel(game, id);
     }
     // Amani is expelled from a hostile city-state immediately.
     for from in [actor, target] {
@@ -745,6 +809,12 @@ fn validate_extended_terms(
     t: &Terms,
     vacating: &std::collections::BTreeSet<u32>,
 ) -> Result<(), String> {
+    if t.joint_war_casus
+        .keys()
+        .any(|target| !t.joint_wars.contains(target))
+    {
+        return Err("joint casus references a missing joint-war commitment".into());
+    }
     if t.delegation && t.embassy {
         return Err("choose delegation or embassy".into());
     }
@@ -793,6 +863,7 @@ fn validate_extended_terms(
     for city in &t.cities {
         if game.cities.get(*city).is_none_or(|c| {
             c.owner != from
+                || game.systems.pending_captures.contains_key(city)
                 || c.hp < 200
                 || c.walls
                     < c.districts
@@ -870,6 +941,9 @@ fn validate_extended_terms(
         }
         if !crate::systems::is_at_war(game, from, target) {
             if !contact(game, from, target)
+                || game.players.get(target).is_some_and(|p| {
+                    p.kind == PlayerKind::CityState && suzerain(game, target) == Some(from)
+                })
                 || game
                     .diplomacy
                     .relation(from, target)
@@ -877,7 +951,12 @@ fn validate_extended_terms(
             {
                 return Err("joint war blocked by contact or treaty".into());
             }
-            crate::civilization::complete::war_allowed(game, from, target, CasusBelli::Formal)?;
+            crate::civilization::complete::war_allowed(
+                game,
+                from,
+                target,
+                joint_casus(game, t, from, to, target),
+            )?;
         }
     }
     Ok(())
@@ -907,7 +986,10 @@ fn apply_extended_terms(game: &mut Game, from: PlayerId, to: PlayerId, t: &Terms
         );
     }
     for &city in &t.cities {
+        // A peacefully transferred city is no longer held by the original occupier.
+        game.systems.diplomacy.occupations.remove(&city);
         crate::engine::transfer_city(game, city, to).expect("validated city transfer");
+        game.cities.get_mut(city).unwrap().occupied = false;
     }
     for work in &t.great_works {
         game.systems.culture.works[work.work as usize].location = work.destination.clone();
@@ -922,7 +1004,8 @@ fn apply_extended_terms(game: &mut Game, from: PlayerId, to: PlayerId, t: &Terms
     }
     for &target in &t.joint_wars {
         if !crate::systems::is_at_war(game, from, target) {
-            declare_war(game, from, target, CasusBelli::Formal);
+            let casus = joint_casus(game, t, from, to, target);
+            declare_war(game, from, target, casus);
         }
     }
     if let Some(kind) = t.alliance {
@@ -977,25 +1060,28 @@ fn validate_casus_belli(
     if casus == CasusBelli::Surprise {
         return Ok(());
     }
-    let denunciation = game
-        .systems
-        .diplomacy
-        .denouncements
-        .get(&directed_key(actor, target))
-        .or_else(|| {
+    let denunciation = [(actor, target), (target, actor)]
+        .iter()
+        .any(|&(from, to)| {
             game.systems
                 .diplomacy
                 .denouncements
-                .get(&Diplomacy::key(actor, target))
+                .get(&directed_key(from, to))
+                .is_some_and(|d| {
+                    d.by == from
+                        && d.until > game.turn
+                        && (casus == CasusBelli::GoldenAge
+                            || game.turn.saturating_sub(d.since) >= 5)
+                })
         });
-    if !denunciation.is_some_and(|d| {
-        d.by == actor
-            && d.until > game.turn
-            && (casus == CasusBelli::GoldenAge || game.turn.saturating_sub(d.since) >= 5)
-    }) {
-        return Err(
-            "casus belli requires an active denouncement (five turns except Golden Age)".into(),
-        );
+    let promise_justification = casus == CasusBelli::Formal
+        && game.systems.diplomacy.promises.iter().any(|p| {
+            p.by == target
+                && p.to == actor
+                && p.broken.is_some_and(|t| game.turn.saturating_sub(t) <= 30)
+        });
+    if !denunciation && !promise_justification {
+        return Err("casus belli requires a diplomatic incident or a matured denouncement in either direction".into());
     }
     let p = game.players.get(actor).unwrap();
     let q = game.players.get(target).unwrap();
@@ -1026,16 +1112,20 @@ fn validate_casus_belli(
                     .iter()
                     .any(|c| c.by == target && c.victim == actor)
         }
-        CasusBelli::Reconquest => game
-            .cities
-            .iter()
-            .any(|(_, c)| c.owner == target && c.founder == actor),
-        CasusBelli::Liberation => game.cities.iter().any(|(_, c)| {
-            c.owner == target
-                && c.founder != target
+        CasusBelli::Reconquest => game.systems.diplomacy.conquests.iter().any(|c| {
+            c.founder == actor
+                && game
+                    .cities
+                    .get(c.city)
+                    .is_some_and(|city| city.owner == target)
+        }),
+        CasusBelli::Liberation => game.systems.diplomacy.conquests.iter().any(|c| {
+            game.cities
+                .get(c.city)
+                .is_some_and(|city| city.owner == target && c.victim != target)
                 && game
                     .diplomacy
-                    .relation(actor, c.founder)
+                    .relation(actor, c.victim)
                     .is_some_and(|r| r.friendship || r.alliance)
         }),
         CasusBelli::Protectorate => game.players.iter().any(|(cs, p)| {
@@ -1107,6 +1197,15 @@ pub fn record_city_capture(
     if !razed && existing.is_some() {
         return;
     }
+    if existing.is_none() {
+        game.systems.diplomacy.conquests.push(Conquest {
+            city,
+            conqueror: attacker,
+            victim: previous,
+            founder,
+            turn: game.turn,
+        });
+    }
     let percentage = if razed {
         match casus {
             CasusBelli::Surprise => 450,
@@ -1151,11 +1250,9 @@ pub fn record_city_capture(
         amount,
         if razed { "city razed" } else { "city occupied" },
     );
-    if game
-        .players
-        .get(previous)
-        .is_some_and(|p| p.kind == PlayerKind::CityState || p.cities.is_empty())
-    {
+    if game.players.get(previous).is_some_and(|p| {
+        p.kind == PlayerKind::CityState || p.kind == PlayerKind::Major && p.cities.is_empty()
+    }) {
         let mut amount = if game
             .players
             .get(previous)
@@ -1230,16 +1327,36 @@ fn validate_installments(
         .filter_map(|u| rules.units.get(&u.kind))
         .map(|u| i64::from(u.maintenance))
         .sum();
+    let building_upkeep: i64 = game
+        .districts
+        .iter()
+        .filter(|(_, d)| game.cities.get(d.city).is_some_and(|c| c.owner == actor))
+        .flat_map(|(_, d)| d.buildings.iter())
+        .filter_map(|k| rules.buildings.get(k))
+        .map(|b| i64::from(b.maintenance))
+        .sum();
     let contracted: i64 = game
         .systems
         .diplomacy
         .treaties
         .iter()
-        .filter(|t| t.from == actor && t.until > game.turn)
-        .map(|t| i64::from(t.terms.gold_per_turn))
+        .filter(|t| (t.from == actor || t.to == actor) && t.until > game.turn)
+        .map(|t| {
+            i64::from(t.terms.gold_per_turn)
+                * i64::from(t.until.saturating_sub(game.turn).min(duration))
+                * if t.from == actor { 1 } else { -1 }
+        })
         .sum();
-    let available = i64::from(p.gold) - i64::from(t.gold)
-        + (income - upkeep - contracted) * i64::from(duration);
+    let mission_cost = if t.embassy {
+        5000
+    } else if t.delegation {
+        2500
+    } else {
+        0
+    };
+    let available = i64::from(p.gold) - i64::from(t.gold) - mission_cost
+        + (income - upkeep - building_upkeep) * i64::from(duration)
+        - contracted;
     if i64::from(t.gold_per_turn) * i64::from(duration) > available {
         Err("gold installments exceed projected treasury and income".into())
     } else {
@@ -1292,4 +1409,84 @@ fn settle_occupations(game: &mut Game, offer: &Offer) {
         }
         game.systems.diplomacy.occupations.remove(&city);
     }
+}
+/// Executes a war obligation already accepted through a treaty or emergency.
+/// This is a rules transition, not an alternate external declaration command.
+pub fn enact_war_obligation(
+    game: &mut Game,
+    actor: PlayerId,
+    target: PlayerId,
+) -> Result<(), String> {
+    if actor == target
+        || [actor, target]
+            .iter()
+            .any(|&p| game.players.get(p).is_none_or(|p| !p.alive))
+    {
+        return Err("war obligation references invalid participants".into());
+    }
+    if crate::systems::is_at_war(game, actor, target) {
+        return Ok(());
+    }
+    if game
+        .diplomacy
+        .relation(actor, target)
+        .is_some_and(|r| r.friendship || r.alliance || r.peace_until > game.turn)
+    {
+        return Err("war obligation conflicts with existing friendship or peace lock".into());
+    }
+    begin_war(game, actor, target, CasusBelli::Formal, false);
+    align_city_state_wars(game);
+    Ok(())
+}
+/// Liberation is an explicit disposition decision; its resulting peace is mandatory.
+pub fn peace_after_liberation(game: &mut Game, liberator: PlayerId, recipient: PlayerId) {
+    let key = Diplomacy::key(liberator, recipient);
+    let was_war = crate::systems::is_at_war(game, liberator, recipient);
+    let r = game.diplomacy.relation_mut(liberator, recipient);
+    r.at_war = false;
+    r.peace_until = game.turn.saturating_add(10);
+    game.systems.diplomacy.aligned_wars.remove(&key);
+    if was_war {
+        for p in [liberator, recipient] {
+            if let Some(v) = game.systems.diplomacy.weariness.get_mut(&p) {
+                *v = v.saturating_sub(2000).max(0);
+            }
+        }
+        record_gossip(game, liberator, GossipKind::Peace { target: recipient }, 0);
+    }
+    align_city_state_wars(game);
+}
+fn joint_casus(
+    game: &Game,
+    terms: &Terms,
+    a: PlayerId,
+    b: PlayerId,
+    target: PlayerId,
+) -> CasusBelli {
+    terms
+        .joint_war_casus
+        .get(&target)
+        .copied()
+        .or_else(|| {
+            [a, b]
+                .iter()
+                .filter(|&&p| crate::systems::is_at_war(game, p, target))
+                .find_map(|&p| {
+                    game.systems
+                        .diplomacy
+                        .wars
+                        .get(&Diplomacy::key(p, target))
+                        .map(|w| w.casus_belli)
+                })
+        })
+        .unwrap_or(CasusBelli::Formal)
+}
+/// Immutable historical capture fact; current founder/owner alone cannot distinguish a gift.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Conquest {
+    pub city: CityId,
+    pub conqueror: PlayerId,
+    pub victim: PlayerId,
+    pub founder: PlayerId,
+    pub turn: u32,
 }

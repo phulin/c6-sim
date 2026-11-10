@@ -225,7 +225,8 @@ fn advanced_war_types_enforce_civics_and_actual_predicates() {
                 d::record_conversion(&mut g, PlayerId(1), id);
             }
             CasusBelli::Reconquest => {
-                city(&mut g, 1, 0, 5);
+                let city = city(&mut g, 1, 0, 5);
+                d::record_city_capture(&mut g, PlayerId(1), city, PlayerId(0), false);
             }
             CasusBelli::Colonial => {
                 g.players.get_mut(PlayerId(0)).unwrap().era = Era::Medieval;
@@ -482,7 +483,8 @@ fn liberation_protectorate_and_golden_war_predicates_are_real_state() {
                 g.diplomacy
                     .relation_mut(PlayerId(0), PlayerId(2))
                     .friendship = true;
-                city(&mut g, 1, 2, 6);
+                let city = city(&mut g, 1, 2, 6);
+                d::record_city_capture(&mut g, PlayerId(1), city, PlayerId(2), false);
             }
             CasusBelli::Protectorate => {
                 g.players
@@ -709,4 +711,451 @@ fn mission_proposals_cannot_bypass_one_pending_offer_and_withdrawal() {
     );
     assert!(d::validate(&r, &g, PlayerId(0), &command).is_ok());
     assert!(g.systems.diplomacy.missions.is_empty());
+}
+#[test]
+fn pending_city_disposition_cannot_be_bypassed_with_a_gift() {
+    let (r, mut g) = fixture();
+    let c = city(&mut g, 0, 1, 5);
+    g.systems.pending_captures.insert(
+        c,
+        c6_sim::systems::PendingCapture {
+            captor: PlayerId(0),
+            previous_owner: PlayerId(1),
+        },
+    );
+    assert!(
+        d::validate(
+            &r,
+            &g,
+            PlayerId(0),
+            &Command::Propose {
+                target: PlayerId(1),
+                give: Terms {
+                    cities: vec![c],
+                    ..Terms::default()
+                },
+                receive: Terms::default(),
+                duration: 30
+            }
+        )
+        .is_err()
+    );
+}
+#[test]
+fn installment_affordability_includes_existing_obligations_and_expiry() {
+    let (r, mut g) = fixture();
+    g.players.get_mut(PlayerId(0)).unwrap().gold = 1000;
+    deal(
+        &r,
+        &mut g,
+        Terms {
+            gold_per_turn: 100,
+            ..Terms::default()
+        },
+        Terms::default(),
+        10,
+    );
+    let duplicate = Command::Propose {
+        target: PlayerId(2),
+        give: Terms {
+            gold_per_turn: 100,
+            ..Terms::default()
+        },
+        receive: Terms::default(),
+        duration: 10,
+    };
+    assert!(d::validate(&r, &g, PlayerId(0), &duplicate).is_err());
+    g.turn = 9; // only the original contract's final installment remains.
+    let smaller = Command::Propose {
+        target: PlayerId(2),
+        give: Terms {
+            gold_per_turn: 90,
+            ..Terms::default()
+        },
+        receive: Terms::default(),
+        duration: 10,
+    };
+    assert!(d::validate(&r, &g, PlayerId(0), &smaller).is_ok());
+}
+#[test]
+fn fighting_in_the_just_completed_round_prevents_peacetime_weariness_decay() {
+    let (r, mut g) = fixture();
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    d::record_combat(&mut g, PlayerId(0), PlayerId(1), true, false);
+    assert_eq!(g.systems.diplomacy.weariness[&PlayerId(0)], 32);
+    g.turn = 1;
+    d::on_round(&r, &mut g);
+    assert_eq!(g.systems.diplomacy.weariness[&PlayerId(0)], 32);
+    g.turn = 2;
+    d::on_round(&r, &mut g);
+    assert_eq!(g.systems.diplomacy.weariness[&PlayerId(0)], 0);
+}
+#[test]
+fn accepted_war_obligations_use_complete_war_lifecycle_and_preserve_peace_locks() {
+    let (r, mut g) = fixture();
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .resources
+        .insert("silk".into(), 1);
+    deal(
+        &r,
+        &mut g,
+        Terms {
+            luxuries: [("silk".into(), 1)].into(),
+            open_borders: true,
+            ..Terms::default()
+        },
+        Terms::default(),
+        10,
+    );
+    d::enact_war_obligation(&mut g, PlayerId(0), PlayerId(1)).unwrap();
+    assert!(!d::has_open_borders(&g, PlayerId(0), PlayerId(1)));
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().resources["silk"], 1);
+    assert!(
+        g.systems
+            .diplomacy
+            .wars
+            .contains_key(&Diplomacy::key(PlayerId(0), PlayerId(1)))
+    );
+    assert_eq!(d::grievances(&g, PlayerId(1), PlayerId(0)), 0);
+    d::peace_after_liberation(&mut g, PlayerId(0), PlayerId(1));
+    assert!(d::enact_war_obligation(&mut g, PlayerId(0), PlayerId(1)).is_err());
+    assert!(!c6_sim::systems::is_at_war(&g, PlayerId(0), PlayerId(1)));
+}
+#[test]
+fn open_borders_respect_early_empire_and_directional_ownership() {
+    let (r, mut g) = fixture();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    g.players.get_mut(a).unwrap().civics.remove("early_empire");
+    assert!(d::has_open_borders(&g, a, b));
+    assert!(!d::has_open_borders(&g, b, a));
+    let proposal = Command::Propose {
+        target: b,
+        give: Terms {
+            open_borders: true,
+            ..Terms::default()
+        },
+        receive: Terms::default(),
+        duration: 30,
+    };
+    assert!(d::validate(&r, &g, a, &proposal).is_err());
+    g.players
+        .get_mut(a)
+        .unwrap()
+        .civics
+        .insert("early_empire".into());
+    assert!(d::validate(&r, &g, a, &proposal).is_ok());
+    assert!(!d::has_open_borders(&g, PlayerId(3), a));
+    g.players.get_mut(a).unwrap().civics.remove("early_empire");
+    assert!(d::has_open_borders(&g, PlayerId(3), a));
+}
+#[test]
+fn advanced_joint_casus_requires_only_one_qualified_partner() {
+    let (r, mut g) = fixture();
+    let religion = g.world.religions.insert(Religion {
+        founder: PlayerId(0),
+        ..Religion::default()
+    });
+    let enemy = g.world.religions.insert(Religion {
+        founder: PlayerId(2),
+        ..Religion::default()
+    });
+    g.players.get_mut(PlayerId(0)).unwrap().religion = Some(religion);
+    g.players.get_mut(PlayerId(2)).unwrap().religion = Some(enemy);
+    let c = city(&mut g, 0, 0, 5);
+    d::record_conversion(&mut g, PlayerId(2), c);
+    act(
+        &r,
+        &mut g,
+        0,
+        Command::Denounce {
+            target: PlayerId(2),
+        },
+    );
+    g.turn = 5;
+    let t = Terms {
+        joint_wars: vec![PlayerId(2)],
+        joint_war_casus: [(PlayerId(2), CasusBelli::HolyWar)].into(),
+        ..Terms::default()
+    };
+    deal(&r, &mut g, t.clone(), t, 30);
+    assert_eq!(
+        g.systems.diplomacy.wars[&Diplomacy::key(PlayerId(1), PlayerId(2))].casus_belli,
+        CasusBelli::HolyWar
+    );
+    assert_eq!(d::grievances(&g, PlayerId(2), PlayerId(1)), 50);
+}
+#[test]
+fn joining_an_ongoing_war_inherits_its_casus_without_fabricating_a_denouncement() {
+    let (r, mut g) = fixture();
+    act(
+        &r,
+        &mut g,
+        0,
+        Command::DeclareWar {
+            target: PlayerId(2),
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    let t = Terms {
+        joint_wars: vec![PlayerId(2)],
+        ..Terms::default()
+    };
+    deal(&r, &mut g, t.clone(), t, 30);
+    assert_eq!(
+        g.systems.diplomacy.wars[&Diplomacy::key(PlayerId(1), PlayerId(2))].casus_belli,
+        CasusBelli::Surprise
+    );
+    assert!(g.systems.diplomacy.denouncements.is_empty());
+}
+#[test]
+fn peaceful_city_gifts_do_not_fabricate_reconquest_justification() {
+    let (r, mut g) = fixture();
+    let gifted = city(&mut g, 1, 0, 5);
+    act(
+        &r,
+        &mut g,
+        0,
+        Command::Denounce {
+            target: PlayerId(1),
+        },
+    );
+    g.turn = 5;
+    let reconquest = Command::DeclareWar {
+        target: PlayerId(1),
+        casus_belli: CasusBelli::Reconquest,
+    };
+    assert!(d::validate(&r, &g, PlayerId(0), &reconquest).is_err());
+    d::record_city_capture(&mut g, PlayerId(1), gifted, PlayerId(0), false);
+    assert!(d::validate(&r, &g, PlayerId(0), &reconquest).is_ok());
+    // Capture history remains after the active occupation ends.
+    g.systems.diplomacy.occupations.remove(&gifted);
+    assert!(d::validate(&r, &g, PlayerId(0), &reconquest).is_ok());
+}
+#[test]
+fn old_capture_gossip_does_not_reveal_a_later_hidden_recapture() {
+    let (r, mut g) = fixture();
+    act(
+        &r,
+        &mut g,
+        2,
+        Command::SendMission {
+            target: PlayerId(0),
+            embassy: false,
+        },
+    );
+    act(
+        &r,
+        &mut g,
+        0,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    let c = city(&mut g, 0, 1, 5);
+    d::on_game_event(
+        &r,
+        &mut g,
+        &c6_sim::engine::GameEvent::CityCaptured {
+            actor: PlayerId(0),
+            city: c,
+            previous_owner: PlayerId(1),
+        },
+    );
+    assert_eq!(d::observe(&g, PlayerId(2)).conquests.len(), 1);
+    g.turn = 1;
+    c6_sim::engine::transfer_city(&mut g, c, PlayerId(1)).unwrap();
+    d::on_game_event(
+        &r,
+        &mut g,
+        &c6_sim::engine::GameEvent::CityCaptured {
+            actor: PlayerId(1),
+            city: c,
+            previous_owner: PlayerId(0),
+        },
+    );
+    assert_eq!(g.systems.diplomacy.conquests.len(), 2);
+    assert_eq!(d::observe(&g, PlayerId(2)).conquests.len(), 1);
+}
+#[test]
+fn pending_friendship_revalidates_a_later_denouncement() {
+    let (r, mut g) = fixture();
+    let terms = Terms {
+        friendship: true,
+        ..Terms::default()
+    };
+    act(
+        &r,
+        &mut g,
+        0,
+        Command::Propose {
+            target: PlayerId(1),
+            give: terms.clone(),
+            receive: terms,
+            duration: 30,
+        },
+    );
+    act(
+        &r,
+        &mut g,
+        1,
+        Command::Denounce {
+            target: PlayerId(0),
+        },
+    );
+    let before = serde_json::to_value(&g).unwrap();
+    assert!(
+        d::apply_checked(
+            &r,
+            &mut g,
+            PlayerId(1),
+            Command::Respond {
+                offer: 0,
+                accept: true
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(before, serde_json::to_value(&g).unwrap());
+}
+#[test]
+fn troop_promises_allow_ten_turns_to_withdraw_then_detect_stationary_violations() {
+    let (r, mut g) = fixture();
+    city(&mut g, 0, 0, 5);
+    let unit = g.units.insert(Unit {
+        owner: PlayerId(1),
+        kind: "warrior".into(),
+        plot: PlotId(6),
+        hp: 100,
+        ..Unit::default()
+    });
+    g.players.get_mut(PlayerId(1)).unwrap().units.push(unit);
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .visible
+        .insert(PlotId(6));
+    d::record_diplomatic_incident(&mut g, PlayerId(1), PlayerId(0), PromiseKind::MoveTroops);
+    act(
+        &r,
+        &mut g,
+        0,
+        Command::RequestPromise {
+            target: PlayerId(1),
+            kind: PromiseKind::MoveTroops,
+        },
+    );
+    act(
+        &r,
+        &mut g,
+        1,
+        Command::RespondPromise {
+            promise: 0,
+            accept: true,
+        },
+    );
+    d::record_promise_offense(&mut g, PlayerId(1), PlayerId(0), PromiseKind::MoveTroops);
+    assert!(g.systems.diplomacy.promises[0].broken.is_none());
+    g.turn = 10;
+    d::on_round(&r, &mut g);
+    assert_eq!(g.systems.diplomacy.promises[0].broken, Some(10));
+}
+#[test]
+fn receiving_a_denouncement_also_starts_the_formal_war_clock() {
+    let (r, mut g) = fixture();
+    act(
+        &r,
+        &mut g,
+        1,
+        Command::Denounce {
+            target: PlayerId(0),
+        },
+    );
+    let formal = Command::DeclareWar {
+        target: PlayerId(1),
+        casus_belli: CasusBelli::Formal,
+    };
+    g.turn = 4;
+    assert!(d::validate(&r, &g, PlayerId(0), &formal).is_err());
+    g.turn = 5;
+    assert!(d::validate(&r, &g, PlayerId(0), &formal).is_ok());
+    assert!(
+        !g.systems
+            .diplomacy
+            .denouncements
+            .contains_key(&d::directed_key(PlayerId(0), PlayerId(1)))
+    );
+}
+#[test]
+fn a_broken_promise_can_justify_formal_war_without_an_extra_denouncement() {
+    let (r, mut g) = fixture();
+    d::record_diplomatic_incident(&mut g, PlayerId(1), PlayerId(0), PromiseKind::StopSpying);
+    act(
+        &r,
+        &mut g,
+        0,
+        Command::RequestPromise {
+            target: PlayerId(1),
+            kind: PromiseKind::StopSpying,
+        },
+    );
+    act(
+        &r,
+        &mut g,
+        1,
+        Command::RespondPromise {
+            promise: 0,
+            accept: true,
+        },
+    );
+    d::record_diplomatic_incident(&mut g, PlayerId(1), PlayerId(0), PromiseKind::StopSpying);
+    assert!(
+        d::validate(
+            &r,
+            &g,
+            PlayerId(0),
+            &Command::DeclareWar {
+                target: PlayerId(1),
+                casus_belli: CasusBelli::Formal
+            }
+        )
+        .is_ok()
+    );
+}
+#[test]
+fn reconquest_survives_intervening_free_city_ownership_without_genocide_grievances() {
+    let (r, mut g) = fixture();
+    let free = g.players.insert(Player {
+        name: "Free Cities".into(),
+        kind: PlayerKind::FreeCities,
+        alive: true,
+        ..Player::default()
+    });
+    let c = city(&mut g, 1, 0, 5);
+    act(
+        &r,
+        &mut g,
+        0,
+        Command::Denounce {
+            target: PlayerId(1),
+        },
+    );
+    g.turn = 5;
+    d::record_city_capture(&mut g, PlayerId(1), c, free, false);
+    assert!(
+        d::validate(
+            &r,
+            &g,
+            PlayerId(0),
+            &Command::DeclareWar {
+                target: PlayerId(1),
+                casus_belli: CasusBelli::Reconquest
+            }
+        )
+        .is_ok()
+    );
+    assert_eq!(d::grievances(&g, PlayerId(2), PlayerId(1)), 0);
 }
