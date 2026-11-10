@@ -452,3 +452,40 @@ fn flooded_worked_tiles_yield_nothing_until_the_city_has_a_barrier() {
         normal
     );
 }
+
+#[test]
+fn custom_granted_luxuries_use_definition_capacity_and_one_source_per_type() {
+    let (mut rules, mut game, a, _) = fixture();
+    let small = city(&mut game, a, PlotId(20));
+    let largest = city(&mut game, a, PlotId(30));
+    let middle = city(&mut game, a, PlotId(40));
+    game.cities.get_mut(largest).unwrap().population = 5;
+    game.cities.get_mut(middle).unwrap().population = 3;
+    rules.resources.insert(
+        "ceramics".into(),
+        c6_sim::rules::ResourceDef {
+            name: "Ceramics".into(),
+            class: c6_sim::rules::ResourceClass::Luxury,
+            acquisition: c6_sim::rules::ResourceAcquisition::Granted,
+            amenity_cities: 2,
+            ..Default::default()
+        },
+    );
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .resources
+        .insert("ceramics".into(), 3);
+    assert_eq!(query::luxury_amenities(&rules, &game, largest), 1);
+    assert_eq!(query::luxury_amenities(&rules, &game, middle), 1);
+    assert_eq!(query::luxury_amenities(&rules, &game, small), 0);
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .resources
+        .insert("ceramics".into(), 1);
+    assert_eq!(query::luxury_amenities(&rules, &game, largest), 1);
+    game.cities.get_mut(small).unwrap().population = 6;
+    assert_eq!(query::luxury_amenities(&rules, &game, small), 1);
+    assert_eq!(query::luxury_amenities(&rules, &game, middle), 0);
+}

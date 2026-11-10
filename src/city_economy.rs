@@ -394,22 +394,10 @@ pub fn improvement_housing_hundredths(rules: &Ruleset, game: &Game, city: CityId
         .filter_map(|p| p.improvement.as_ref())
         .filter(|i| !i.pillaged)
         .map(|i| {
-            let base = rules
-                .unique_content
+            rules
+                .improvements
                 .get(&i.kind)
-                .and_then(|u| u.replaces.as_deref())
-                .unwrap_or(&i.kind);
-            if matches!(
-                base,
-                "farm" | "pasture" | "plantation" | "camp" | "fishing_boats" | "fishery"
-            ) {
-                50
-            } else {
-                rules
-                    .improvements
-                    .get(&i.kind)
-                    .map_or(0, |d| d.housing.saturating_mul(100))
-            }
+                .map_or(0, |d| d.housing_hundredths)
         })
         .sum()
 }

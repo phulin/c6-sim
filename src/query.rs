@@ -102,30 +102,8 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(city) = game.cities.get(city) else {
         return 0;
     };
-    let Some(player) = game.players.get(city.owner) else {
-        return 0;
-    };
     let mut total = city.amenities_bonus;
-    // Compact model: each connected luxury supplies one amenity to each of up to four cities.
-    if player
-        .cities
-        .iter()
-        .take(4)
-        .any(|id| game.cities.get(*id).is_some_and(|c| c.plot == city.plot))
-    {
-        total += player
-            .resources
-            .iter()
-            .filter(|(k, n)| {
-                **n > 0
-                    && rules
-                        .resources
-                        .get(*k)
-                        .is_some_and(|r| r.class == ResourceClass::Luxury)
-            })
-            .map(|(key, count)| 1 + crate::congress::luxury_amenity_delta(game, key, *count))
-            .sum::<i32>();
-    }
+    total += luxury_amenities(rules, game, city_id);
     for id in &city.districts {
         if let Some(d) = game.districts.get(*id)
             && !d.pillaged
@@ -164,10 +142,8 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         + crate::religion::amenities(game, city_id)
         + crate::environment::city_amenities(rules, game, city_id)
         + crate::diplomacy::citystate_amenities(game, city_id)
-        + crate::diplomacy::citystate_resource_amenities(rules, game, city_id)
         + crate::diplomacy::special_improvement_amenities(game, city_id)
         + crate::culture::regional_bonuses(game, city_id).1
-        + crate::culture::manufactured_luxury_amenities(game, city_id)
         - (city.population.saturating_sub(1) / 2) as i32
 }
 
@@ -426,6 +402,7 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
     };
     let mut strength = aura_strength
         + retired_strength
+        + crate::tactics::formation_strength(rules, game, id)
         + crate::diplomacy::levied_strength_bonus(game, id)
         + crate::congress::combat_modifier(game, class)
         + if d.class == UnitClass::Siege {
@@ -456,7 +433,8 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
             + crate::environment::naval_movement_bonus(rules, game, id)
             + crate::tactics::movement_bonus(rules, game, id)
             + crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind)
-            + crate::rock_bands::movement_bonus(game, id),
+            + crate::rock_bands::movement_bonus(game, id)
+            + crate::religion::movement_bonus(game, unit),
     );
     Some(UnitStats {
         melee: if d.melee > 0 {
@@ -1007,6 +985,7 @@ pub fn can_produce(
             &rules.districts[kind].requirements
         }
         Production::Wonder { kind, plot } => {
+            crate::religion::wonder_allowed(game, city, kind, *plot)?;
             let d = rules.wonders.get(kind).ok_or("unknown wonder")?;
             let p = game.board.get(*plot).ok_or("unknown plot")?;
             if crate::culture::protected_plot(game, *plot)
@@ -1555,4 +1534,50 @@ pub fn purchase_cost(
         (i64::from(base) * i64::from(purchase_percent(rules, game, city, item, faith)) / 100)
             .clamp(0, i64::from(i32::MAX)) as i32,
     )
+}
+
+/// One amenity per distinct available resource, allocated to the largest cities.
+/// Capacity belongs to immutable resource definitions; copies remain tradable.
+pub fn luxury_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let Some(player) = game.players.get(c.owner) else {
+        return 0;
+    };
+    let mut cities: Vec<_> = game
+        .cities
+        .iter()
+        .filter(|(_, c2)| c2.owner == c.owner)
+        .map(|(id, c2)| (std::cmp::Reverse(c2.population), id))
+        .collect();
+    cities.sort();
+    let Some(rank) = cities.iter().position(|(_, id)| *id == city) else {
+        return 0;
+    };
+    let mut resources: std::collections::BTreeMap<String, i32> = player
+        .resources
+        .iter()
+        .filter(|(key, count)| {
+            **count > 0
+                && rules
+                    .resources
+                    .get(*key)
+                    .is_some_and(|d| d.class == ResourceClass::Luxury)
+        })
+        .map(|(key, count)| (key.clone(), *count))
+        .collect();
+    for key in crate::diplomacy::amenity_resource_keys(rules, game, c.owner) {
+        resources.entry(key).or_insert(1);
+    }
+    resources
+        .iter()
+        .filter(|(key, _)| {
+            rules
+                .resources
+                .get(*key)
+                .is_some_and(|d| rank < d.amenity_cities as usize)
+        })
+        .map(|(key, count)| 1 + crate::congress::luxury_amenity_delta(game, key, *count))
+        .sum()
 }
