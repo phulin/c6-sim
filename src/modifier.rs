@@ -31,6 +31,11 @@ pub enum Effect {
     Housing(i32),
     Amenities(i32),
     ProductionPercent(i32),
+    /// Applies only to the named district family, after its ordinary adjacency.
+    DistrictAdjacencyPercent {
+        district: Key,
+        percent: i32,
+    },
     TradeCapacity(i32),
     ReligiousStrength(i32),
 }

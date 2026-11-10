@@ -429,6 +429,7 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
     };
     let mut strength = aura_strength
         + retired_strength
+        + crate::diplomacy::levied_strength_bonus(game, id)
         + crate::congress::combat_modifier(game, class)
         + if d.class == UnitClass::Siege {
             crate::tactics::siege_strength_bonus(game, id)
@@ -451,6 +452,7 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
         id,
         movement
             + aura_movement
+            + crate::diplomacy::levied_movement_bonus(game, id)
             + retired_movement
             + crate::civilization::complete::movement_bonus(rules, game, id)
             + crate::geography::movement_bonus(game, id)
@@ -774,15 +776,38 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
                 .count() as i32
                 * 100;
         }
-        let policy = match family {
-            "holy_site" => Some("scripture"),
-            "campus" => Some("natural_philosophy"),
-            "theater_square" => Some("aesthetics"),
-            _ => None,
-        };
-        if policy.is_some_and(|key| player.policies.contains(key)) {
-            adjacency = adjacency.scale_percent(200);
+        let owner = game.board.get(plot).and_then(|p| p.owner).unwrap();
+        let city = game
+            .board
+            .get(plot)
+            .and_then(|p| p.district)
+            .and_then(|id| game.districts.get(id))
+            .and_then(|d| game.cities.get(d.city));
+        let mut context = city.map_or_else(
+            || Context {
+                technologies: Some(&player.technologies),
+                civics: Some(&player.civics),
+                at_war: game.players.ids().any(|id| at_war(game, owner, id)),
+                ..Context::default()
+            },
+            |city| city_context(game, city),
+        );
+        context.district = Some(family);
+        context.terrain = game.board.get(plot).map(|p| p.terrain);
+        let mut percent = 0;
+        for modifier in modifiers(rules, game, owner, city) {
+            if modifier.target == Target::City
+                && modifier.condition.matches(&context)
+                && let Effect::DistrictAdjacencyPercent {
+                    district,
+                    percent: amount,
+                } = &modifier.effect
+                && district == family
+            {
+                percent += amount;
+            }
         }
+        adjacency = adjacency.scale_percent(100 + percent);
     }
     adjacency
 }
@@ -1420,7 +1445,8 @@ pub fn purchase_percent(
     faith: bool,
 ) -> i32 {
     let base = crate::civilization::complete::purchase_percent(rules, game, city, item, faith);
-    let discount = if matches!(item, Production::Unit(_)) {
+    let discount = if matches!(item, Production::Unit(k) if rules.units.get(k).is_some_and(|d| d.domain == Domain::Land && !matches!(d.class, UnitClass::Civilian | UnitClass::Religious)))
+    {
         crate::diplomacy::citystate_unit_purchase_discount(game, city)
     } else {
         0
@@ -1475,7 +1501,10 @@ pub fn purchase_cost(
                 {
                     return None;
                 }
-                d.cost.saturating_mul(2)
+                let cost = d.cost.saturating_mul(2);
+                let discount =
+                    crate::diplomacy::citystate_building_faith_discount(game, actor, kind);
+                apply_percent(cost, -discount)
             } else if d.gold_cost > 0 {
                 d.gold_cost
             } else {
