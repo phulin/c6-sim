@@ -1,0 +1,298 @@
+use c6_sim::{
+    city_economy::{self as economy, Command},
+    engine::{Command as EngineCommand, Simulator},
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+};
+use std::{collections::BTreeSet, sync::Arc};
+fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
+    let rules = Ruleset::stock();
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, EngineCommand::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    (rules, sim.game, actor, city)
+}
+#[test]
+fn cultural_expansion_escalates_and_serializes_without_changing_civic_progress() {
+    let (rules, mut game, actor, city) = fixture();
+    let before = game.cities.get(city).unwrap().territory.clone();
+    let civic = game.players.get(actor).unwrap().culture_progress;
+    let rng = serde_json::to_string(&game.rng).unwrap();
+    economy::advance_borders(&rules, &mut game, city, 1000);
+    let c = game.cities.get(city).unwrap();
+    assert_eq!(c.territory.len(), before.len() + 1);
+    for p in c.territory.difference(&before) {
+        assert_eq!(game.board.get(*p).unwrap().owner, Some(actor));
+    }
+    let s = &game.systems.city_economy.cities[&city];
+    assert_eq!(s.culture_tiles, 1);
+    assert_eq!(s.border_culture, 0);
+    assert!(economy::border_culture_threshold(1) > economy::border_culture_threshold(0));
+    assert_eq!(game.players.get(actor).unwrap().culture_progress, civic);
+    assert_eq!(serde_json::to_string(&game.rng).unwrap(), rng);
+    let restored: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+    assert_eq!(restored.systems.city_economy.cities[&city].culture_tiles, 1);
+    economy::validate_state(&rules, &restored).unwrap();
+}
+#[test]
+fn purchase_is_explicit_connected_and_insufficient_gold_does_not_mutate() {
+    let (rules, mut game, actor, city) = fixture();
+    let plot = game
+        .board
+        .ids()
+        .find(|p| economy::eligible_border_tile(&game, city, *p, 3))
+        .unwrap();
+    let command = Command::BuyTile { city, plot };
+    game.players.get_mut(actor).unwrap().gold = 0;
+    let before = serde_json::to_string(&game).unwrap();
+    assert!(economy::validate(&rules, &game, actor, &command).is_err());
+    assert_eq!(serde_json::to_string(&game).unwrap(), before);
+    let cost = economy::tile_purchase_cost(&rules, &game, city, plot).unwrap();
+    assert!(cost >= 5000);
+    game.players.get_mut(actor).unwrap().gold = cost;
+    economy::validate(&rules, &game, actor, &command).unwrap();
+    economy::apply(&rules, &mut game, actor, command);
+    assert_eq!(game.players.get(actor).unwrap().gold, 0);
+    assert!(game.cities.get(city).unwrap().territory.contains(&plot));
+    assert_eq!(game.board.get(plot).unwrap().owner, Some(actor));
+    assert!(economy::validate(&rules, &game, actor, &Command::BuyTile { city, plot }).is_err());
+    let far = game
+        .board
+        .ids()
+        .find(|p| {
+            game.board
+                .distance(game.cities.get(city).unwrap().plot, *p)
+                .unwrap()
+                > 3
+        })
+        .unwrap();
+    assert!(economy::tile_purchase_cost(&rules, &game, city, far).is_none());
+}
+#[test]
+fn food_threshold_and_half_housing_growth_boundaries() {
+    assert_eq!(economy::growth_threshold(1), 1500);
+    assert_eq!(economy::growth_threshold(2), 2400);
+    assert_eq!(economy::growth_threshold(3), 3382);
+    let (rules, mut game, _, city) = fixture();
+    let center = game.cities.get(city).unwrap().plot;
+    game.board.get_mut(center).unwrap().river = false;
+    for plot in game.board.neighbors(center) {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+    }
+    // Strip inherited housing and amenity sources, keep center only.
+    let c = game.cities.get_mut(city).unwrap();
+    c.districts.clear();
+    c.territory = BTreeSet::from([center]);
+    c.modifiers.clear();
+    c.housing_bonus = 0;
+    c.population = 1;
+    c.food = 1499;
+    c.amenities_bonus = 0;
+    assert_eq!(economy::growth_percent(&rules, &game, city), 50);
+    economy::advance_growth(&rules, &mut game, city, 202);
+    assert_eq!(game.cities.get(city).unwrap().population, 2);
+    assert_eq!(game.cities.get(city).unwrap().food, 0);
+    assert_eq!(economy::growth_percent(&rules, &game, city), 25);
+    game.cities.get_mut(city).unwrap().population = 7;
+    assert_eq!(economy::growth_percent(&rules, &game, city), 0);
+    economy::advance_growth(&rules, &mut game, city, 2000);
+    assert_eq!(game.cities.get(city).unwrap().population, 7);
+}
+#[test]
+fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
+    let (rules, mut game, actor, city) = fixture();
+    game.cities.get_mut(city).unwrap().population = 2;
+    let center = game.cities.get(city).unwrap().plot;
+    let tile = c6_sim::query::workable_plots(&game, city)
+        .into_iter()
+        .find(|p| *p != center)
+        .unwrap();
+    let command = Command::LockTile {
+        city,
+        plot: tile,
+        locked: true,
+    };
+    economy::validate(&rules, &game, actor, &command).unwrap();
+    economy::apply(&rules, &mut game, actor, command);
+    game.cities.get_mut(city).unwrap().focus = CitizenFocus::Science;
+    economy::assign_citizens(&rules, &mut game, city);
+    assert!(game.cities.get(city).unwrap().worked_plots.contains(&tile));
+    let district = game.districts.insert(District {
+        city,
+        kind: "campus".into(),
+        plot: center,
+        buildings: BTreeSet::from(["library".into()]),
+        pillaged: false,
+    });
+    game.cities.get_mut(city).unwrap().districts.push(district);
+    let command = Command::AssignSpecialists {
+        city,
+        district,
+        count: 1,
+    };
+    economy::validate(&rules, &game, actor, &command).unwrap();
+    economy::apply(&rules, &mut game, actor, command);
+    assert_eq!(economy::citizen_tiles(&rules, &game, city), vec![tile]);
+    assert_eq!(economy::specialist_yields(&rules, &game, city).science, 200);
+    assert!(
+        economy::validate(
+            &rules,
+            &game,
+            actor,
+            &Command::AssignSpecialists {
+                city,
+                district,
+                count: 2
+            }
+        )
+        .is_err()
+    );
+    let command = Command::AssignSpecialists {
+        city,
+        district,
+        count: 0,
+    };
+    economy::apply(&rules, &mut game, actor, command);
+    assert_eq!(economy::citizen_tiles(&rules, &game, city).len(), 2);
+    assert_eq!(economy::specialist_yields(&rules, &game, city).science, 0);
+}
+#[test]
+fn improvement_housing_counts_halves_and_ignores_pillage() {
+    let (rules, mut game, _, city) = fixture();
+    let tiles: Vec<_> = game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .take(2)
+        .collect();
+    for p in &tiles {
+        game.board.get_mut(*p).unwrap().improvement = Some(Improvement {
+            kind: "farm".into(),
+            pillaged: false,
+        });
+    }
+    assert_eq!(
+        economy::improvement_housing_hundredths(&rules, &game, city),
+        100
+    );
+    game.board
+        .get_mut(tiles[0])
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert_eq!(
+        economy::improvement_housing_hundredths(&rules, &game, city),
+        50
+    );
+    assert_eq!(economy::housing_hundredths(&rules, &game, city) % 100, 50);
+}
+
+#[test]
+fn center_is_automatic_once_and_population_yields_use_fractional_rates() {
+    let (rules, mut game, actor, city) = fixture();
+    let territory: Vec<_> = game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .collect();
+    for id in territory {
+        let p = game.board.get_mut(id).unwrap();
+        p.terrain = Terrain::Desert;
+        p.hills = false;
+        p.feature = None;
+        p.resource = None;
+        p.improvement = None;
+    }
+    let p = game.players.get_mut(actor).unwrap();
+    p.civilization.clear();
+    p.leader.clear();
+    p.policies.clear();
+    p.government.clear();
+    p.modifiers.clear();
+    let c = game.cities.get_mut(city).unwrap();
+    c.districts.clear();
+    c.modifiers.clear();
+    c.population = 1;
+    c.worked_plots.insert(c.plot);
+    let yields = c6_sim::query::city_yields(&rules, &game, city);
+    assert_eq!(yields.food, 200);
+    assert_eq!(yields.production, 100);
+    assert_eq!(yields.science, 50);
+    assert_eq!(yields.culture, 30);
+    assert!(
+        !economy::citizen_tiles(&rules, &game, city).contains(&game.cities.get(city).unwrap().plot)
+    );
+}
+
+#[test]
+fn specialty_capacity_and_cost_follow_population_and_research() {
+    let (rules, mut game, actor, city) = fixture();
+    assert_eq!(economy::specialty_district_cap(1), 1);
+    assert_eq!(economy::specialty_district_cap(3), 1);
+    assert_eq!(economy::specialty_district_cap(4), 2);
+    assert_eq!(economy::specialty_district_cap(7), 3);
+    game.players.get_mut(actor).unwrap().technologies.clear();
+    game.players.get_mut(actor).unwrap().civics.clear();
+    let base = economy::district_cost(&rules, &game, city, "campus").unwrap();
+    assert_eq!(base, rules.districts["campus"].cost);
+    game.players.get_mut(actor).unwrap().technologies =
+        rules.technologies.keys().cloned().collect();
+    assert_eq!(
+        economy::district_cost(&rules, &game, city, "campus"),
+        Some(base * 10)
+    );
+    assert_eq!(
+        economy::district_cost(&rules, &game, city, "city_center"),
+        Some(rules.districts["city_center"].cost)
+    );
+}
+
+#[test]
+fn semantic_pantheon_and_wonder_bonuses_change_their_actual_growth_counters() {
+    let (rules, mut game, actor, city) = fixture();
+    game.players.get_mut(actor).unwrap().pantheon = Some("religious_settlements".into());
+    economy::advance_borders(&rules, &mut game, city, 100);
+    assert_eq!(game.systems.city_economy.cities[&city].border_culture, 115);
+    game.players.get_mut(actor).unwrap().pantheon = None;
+    game.cities.get_mut(city).unwrap().housing_bonus = 20;
+    let base = economy::growth_percent(&rules, &game, city);
+    game.players.get_mut(actor).unwrap().pantheon = Some("fertility_rites".into());
+    assert_eq!(
+        economy::growth_percent(&rules, &game, city),
+        base * 110 / 100
+    );
+    game.world.wonders.insert("hanging_gardens".into(), city);
+    assert_eq!(
+        economy::growth_percent(&rules, &game, city),
+        base * 125 / 100
+    );
+}

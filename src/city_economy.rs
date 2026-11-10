@@ -1,0 +1,630 @@
+//! Approximate city economy with explicit citizen policy and deterministic borders.
+//! Public-reference formulas and deliberate simplifications are in docs/city-economy.md.
+use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct State {
+    pub cities: BTreeMap<CityId, CityState>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CityState {
+    /// Hundredths of culture, independent of empire civic progress.
+    pub border_culture: i32,
+    pub culture_tiles: u32,
+    pub purchased_tiles: u32,
+    pub locked_tiles: BTreeSet<PlotId>,
+    pub specialists: BTreeMap<DistrictId, u32>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Command {
+    BuyTile {
+        city: CityId,
+        plot: PlotId,
+    },
+    LockTile {
+        city: CityId,
+        plot: PlotId,
+        locked: bool,
+    },
+    AssignSpecialists {
+        city: CityId,
+        district: DistrictId,
+        count: u32,
+    },
+}
+fn city_state(game: &Game, city: CityId) -> Option<&CityState> {
+    game.systems.city_economy.cities.get(&city)
+}
+fn owned_city(game: &Game, actor: PlayerId, id: CityId) -> Result<&City, String> {
+    game.cities
+        .get(id)
+        .filter(|c| c.owner == actor)
+        .ok_or_else(|| "city is not owned by actor".into())
+}
+pub fn eligible_border_tile(game: &Game, city: CityId, plot: PlotId, radius: u32) -> bool {
+    let Some(c) = game.cities.get(city) else {
+        return false;
+    };
+    game.board.get(plot).is_some_and(|p| {
+        p.owner.is_none() && p.city.is_none() && p.district.is_none() && p.wonder.is_none()
+    }) && game
+        .board
+        .distance(c.plot, plot)
+        .is_some_and(|d| d > 0 && d <= radius)
+        && game.board.neighbors(plot).iter().any(|n| {
+            c.territory.contains(n) && game.board.get(*n).is_some_and(|p| p.owner == Some(c.owner))
+        })
+}
+/// Deliberate purchase approximation: 50 gold plus 15 per ring beyond first,
+/// 5 per previous purchase, scaled by completed research progress; rounded to 5 gold.
+pub fn tile_purchase_cost(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Option<i32> {
+    let c = game.cities.get(city)?;
+    if !eligible_border_tile(game, city, plot, 3) {
+        return None;
+    }
+    let p = game.players.get(c.owner)?;
+    let distance = game.board.distance(c.plot, plot)? as i64;
+    let bought = city_state(game, city).map_or(0, |s| s.purchased_tiles) as i64;
+    let progress = research_progress_percent(rules, p) as i64;
+    let gold = ((50 + 15 * (distance - 1) + 5 * bought) * (100 + progress) / 100 / 5) * 5;
+    Some((gold * 100).min(i32::MAX as i64) as i32)
+}
+pub fn validate(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    command: &Command,
+) -> Result<(), String> {
+    match *command {
+        Command::BuyTile { city, plot } => {
+            owned_city(game, actor, city)?;
+            let cost = tile_purchase_cost(rules, game, city, plot)
+                .ok_or("tile must be unowned, connected to this city and within three tiles")?;
+            if game.players.get(actor).is_none_or(|p| p.gold < cost) {
+                return Err("insufficient gold".into());
+            }
+        }
+        Command::LockTile { city, plot, locked } => {
+            let c = owned_city(game, actor, city)?;
+            if plot == c.plot
+                || !crate::query::workable_plots_with_rules(rules, game, city).contains(&plot)
+            {
+                return Err("tile is not a workable citizen tile".into());
+            }
+            let s = city_state(game, city);
+            if s.is_some_and(|s| s.locked_tiles.contains(&plot)) == locked {
+                return Err("tile lock unchanged".into());
+            }
+            if locked
+                && s.map_or(0, |s| {
+                    s.locked_tiles.len()
+                        + s.specialists.values().map(|v| *v as usize).sum::<usize>()
+                }) >= c.population as usize
+            {
+                return Err("all citizens already assigned".into());
+            }
+        }
+        Command::AssignSpecialists {
+            city,
+            district,
+            count,
+        } => {
+            let c = owned_city(game, actor, city)?;
+            if !c.districts.contains(&district) || count > specialist_slots(rules, game, district) {
+                return Err("invalid district specialist assignment".into());
+            }
+            let s = city_state(game, city);
+            let old = s
+                .and_then(|s| s.specialists.get(&district))
+                .copied()
+                .unwrap_or(0);
+            if old == count {
+                return Err("specialist assignment unchanged".into());
+            }
+            let others = s.map_or(0, |s| {
+                s.locked_tiles.len() as u32
+                    + s.specialists
+                        .iter()
+                        .filter(|(d, _)| **d != district)
+                        .map(|(_, n)| *n)
+                        .sum::<u32>()
+            });
+            if others.saturating_add(count) > c.population {
+                return Err("not enough citizens".into());
+            }
+        }
+    }
+    Ok(())
+}
+/// Engine must validate first. Validation is immutable and consumes no RNG.
+pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: Command) -> Vec<String> {
+    let city = match command {
+        Command::BuyTile { city, plot } => {
+            let cost =
+                tile_purchase_cost(rules, game, city, plot).expect("validated tile purchase");
+            game.players.get_mut(actor).unwrap().gold -= cost;
+            claim(game, city, plot);
+            let s = game.systems.city_economy.cities.entry(city).or_default();
+            s.purchased_tiles = s.purchased_tiles.saturating_add(1);
+            city
+        }
+        Command::LockTile { city, plot, locked } => {
+            let s = game.systems.city_economy.cities.entry(city).or_default();
+            if locked {
+                s.locked_tiles.insert(plot);
+            } else {
+                s.locked_tiles.remove(&plot);
+            }
+            city
+        }
+        Command::AssignSpecialists {
+            city,
+            district,
+            count,
+        } => {
+            let s = game.systems.city_economy.cities.entry(city).or_default();
+            if count == 0 {
+                s.specialists.remove(&district);
+            } else {
+                s.specialists.insert(district, count);
+            }
+            city
+        }
+    };
+    assign_citizens(rules, game, city);
+    vec!["City economy decision applied".into()]
+}
+fn claim(game: &mut Game, city: CityId, plot: PlotId) {
+    let c = game.cities.get_mut(city).unwrap();
+    c.territory.insert(plot);
+    game.board.get_mut(plot).unwrap().owner = Some(c.owner);
+    game.world.camps.remove(&plot);
+}
+pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
+    let mut out = vec![];
+    for (city, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
+        for plot in game.board.ids() {
+            let command = Command::BuyTile { city, plot };
+            if validate(rules, game, actor, &command).is_ok() {
+                out.push(command);
+            }
+        }
+        for plot in crate::query::workable_plots_with_rules(rules, game, city)
+            .into_iter()
+            .filter(|p| *p != c.plot)
+        {
+            let command = Command::LockTile {
+                city,
+                plot,
+                locked: !city_state(game, city).is_some_and(|s| s.locked_tiles.contains(&plot)),
+            };
+            if validate(rules, game, actor, &command).is_ok() {
+                out.push(command);
+            }
+        }
+        for district in &c.districts {
+            for count in 0..=specialist_slots(rules, game, *district).min(c.population) {
+                let command = Command::AssignSpecialists {
+                    city,
+                    district: *district,
+                    count,
+                };
+                if validate(rules, game, actor, &command).is_ok() {
+                    out.push(command);
+                }
+            }
+        }
+    }
+    out
+}
+/// One slot per building in supported economic specialty districts, at most three.
+pub fn specialist_slots(rules: &Ruleset, game: &Game, district: DistrictId) -> u32 {
+    let Some(d) = game.districts.get(district).filter(|d| !d.pillaged) else {
+        return 0;
+    };
+    if specialist_yield_per_citizen(rules, &d.kind) == Yields::ZERO {
+        return 0;
+    }
+    d.buildings.len().min(3) as u32
+}
+fn specialist_yield_per_citizen(rules: &Ruleset, kind: &str) -> Yields {
+    let base = rules
+        .unique_content
+        .get(kind)
+        .and_then(|u| u.replaces.as_deref())
+        .unwrap_or(kind);
+    match base {
+        "campus" => Yields {
+            science: 200,
+            ..Yields::ZERO
+        },
+        "holy_site" => Yields {
+            faith: 200,
+            ..Yields::ZERO
+        },
+        "theater_square" => Yields {
+            culture: 200,
+            ..Yields::ZERO
+        },
+        "commercial_hub" => Yields {
+            gold: 400,
+            ..Yields::ZERO
+        },
+        "harbor" => Yields {
+            food: 100,
+            gold: 200,
+            ..Yields::ZERO
+        },
+        "encampment" => Yields {
+            production: 100,
+            gold: 200,
+            ..Yields::ZERO
+        },
+        "industrial_zone" => Yields {
+            production: 200,
+            ..Yields::ZERO
+        },
+        _ => Yields::ZERO,
+    }
+}
+pub fn specialist_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
+    let mut y = Yields::ZERO;
+    if let Some(s) = city_state(game, city) {
+        for (id, n) in &s.specialists {
+            if let Some(d) = game.districts.get(*id) {
+                y += specialist_yield_per_citizen(rules, &d.kind)
+                    .scale_percent((*n).min(specialist_slots(rules, game, *id)) as i32 * 100);
+            }
+        }
+    }
+    y
+}
+fn focus_score(focus: CitizenFocus, y: Yields) -> i64 {
+    let food = i64::from(y.food);
+    let production = i64::from(y.production);
+    match focus {
+        CitizenFocus::Balanced => {
+            food * 3
+                + production * 3
+                + i64::from(y.gold)
+                + i64::from(y.science) * 2
+                + i64::from(y.culture) * 2
+                + i64::from(y.faith)
+        }
+        CitizenFocus::Food => food * 10 + production,
+        CitizenFocus::Production => production * 10 + food,
+        CitizenFocus::Gold => i64::from(y.gold) * 10 + food,
+        CitizenFocus::Science => i64::from(y.science) * 10 + food,
+        CitizenFocus::Culture => i64::from(y.culture) * 10 + food,
+        CitizenFocus::Faith => i64::from(y.faith) * 10 + food,
+    }
+}
+pub fn citizen_tiles(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> {
+    let Some(c) = game.cities.get(city) else {
+        return vec![];
+    };
+    let workable = crate::query::workable_plots_with_rules(rules, game, city);
+    let s = city_state(game, city);
+    let specialists = s
+        .map_or(0, |s| {
+            s.specialists
+                .iter()
+                .map(|(d, n)| (*n).min(specialist_slots(rules, game, *d)))
+                .sum::<u32>()
+        })
+        .min(c.population);
+    let capacity = c.population.saturating_sub(specialists) as usize;
+    let mut chosen: Vec<_> = s
+        .into_iter()
+        .flat_map(|s| s.locked_tiles.iter())
+        .copied()
+        .filter(|p| *p != c.plot && workable.contains(p))
+        .take(capacity)
+        .collect();
+    let mut remaining: Vec<_> = workable
+        .into_iter()
+        .filter(|p| *p != c.plot && !chosen.contains(p))
+        .collect();
+    remaining.sort_by_key(|p| {
+        (
+            std::cmp::Reverse(focus_score(
+                c.focus,
+                crate::query::tile_yields(rules, game, *p),
+            )),
+            *p,
+        )
+    });
+    chosen.extend(
+        remaining
+            .into_iter()
+            .take(capacity.saturating_sub(chosen.len())),
+    );
+    chosen
+}
+pub fn assign_citizens(rules: &Ruleset, game: &mut Game, city: CityId) {
+    normalize_assignments(rules, game, city);
+    let tiles = citizen_tiles(rules, game, city).into_iter().collect();
+    if let Some(c) = game.cities.get_mut(city) {
+        c.worked_plots = tiles;
+    }
+}
+fn normalize_assignments(rules: &Ruleset, game: &mut Game, city: CityId) {
+    let Some(c) = game.cities.get(city) else {
+        return;
+    };
+    let population = c.population;
+    let center = c.plot;
+    let workable = crate::query::workable_plots_with_rules(rules, game, city);
+    let slots: BTreeMap<_, _> = c
+        .districts
+        .iter()
+        .map(|d| (*d, specialist_slots(rules, game, *d)))
+        .collect();
+    if let Some(s) = game.systems.city_economy.cities.get_mut(&city) {
+        s.locked_tiles
+            .retain(|p| *p != center && workable.contains(p));
+        while s.locked_tiles.len() > population as usize {
+            s.locked_tiles.pop_last();
+        }
+        let mut free = population - s.locked_tiles.len() as u32;
+        s.specialists.retain(|d, n| {
+            *n = (*n).min(slots.get(d).copied().unwrap_or(0)).min(free);
+            free -= *n;
+            *n > 0
+        });
+    }
+}
+/// Publicly documented standard-speed threshold 15+8*(pop-1)+(pop-1)^1.5 food.
+pub fn growth_threshold(population: u32) -> i32 {
+    let n = u128::from(population.saturating_sub(1));
+    let nonlinear = (n * n * n * 10_000).isqrt();
+    (1500 + 800 * n + nonlinear).min(i32::MAX as u128) as i32
+}
+/// Half-housing improvements are counted together before rounding.
+pub fn improvement_housing_hundredths(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    c.territory
+        .iter()
+        .filter_map(|id| game.board.get(*id))
+        .filter(|p| !p.pillaged)
+        .filter_map(|p| p.improvement.as_ref())
+        .filter(|i| !i.pillaged)
+        .map(|i| {
+            let base = rules
+                .unique_content
+                .get(&i.kind)
+                .and_then(|u| u.replaces.as_deref())
+                .unwrap_or(&i.kind);
+            if matches!(
+                base,
+                "farm" | "pasture" | "plantation" | "camp" | "fishing_boats"
+            ) {
+                50
+            } else {
+                rules
+                    .improvements
+                    .get(&i.kind)
+                    .map_or(0, |d| d.housing.saturating_mul(100))
+            }
+        })
+        .sum()
+}
+pub fn housing_hundredths(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let improvements = improvement_housing_hundredths(rules, game, city);
+    crate::query::housing(rules, game, city).saturating_mul(100) + improvements.rem_euclid(100)
+}
+pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let gap = i64::from(housing_hundredths(rules, game, city)) - i64::from(c.population) * 100;
+    let housing = if gap <= -500 {
+        0
+    } else if gap < 100 {
+        25
+    } else if gap < 200 {
+        50
+    } else {
+        100
+    };
+    let amenity = match crate::query::amenities(rules, game, city) {
+        n if n >= 5 => 120,
+        3..=4 => 110,
+        -2..=-1 => 85,
+        -4..=-3 => 70,
+        n if n <= -5 => 0,
+        _ => 100,
+    };
+    let gardens = i32::from(
+        game.world
+            .wonders
+            .get("hanging_gardens")
+            .and_then(|id| game.cities.get(*id))
+            .is_some_and(|source| source.owner == c.owner),
+    ) * 15;
+    housing * amenity * (100 + gardens + crate::religion::population_growth_percent(game, city))
+        / 10_000
+}
+pub fn advance_growth(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    food_yield: i32,
+) -> Vec<String> {
+    let Some(c) = game.cities.get(city) else {
+        return vec![];
+    };
+    let surplus = food_yield.saturating_sub((c.population as i32).saturating_mul(200));
+    let amount = if surplus > 0 {
+        (i64::from(surplus) * i64::from(growth_percent(rules, game, city)) / 100)
+            .min(i32::MAX as i64) as i32
+    } else {
+        surplus
+    };
+    let c = game.cities.get_mut(city).unwrap();
+    c.food = c.food.saturating_add(amount);
+    let mut events = vec![];
+    // One citizen per turn; retain overflow for subsequent growth.
+    let threshold = growth_threshold(c.population);
+    if amount > 0 && c.food >= threshold && c.population < i32::MAX as u32 {
+        c.food -= threshold;
+        c.population = c.population.saturating_add(1);
+        events.push(format!("{} grew to {}", c.name, c.population));
+    } else if c.food < 0 {
+        if c.population > 1 {
+            c.population -= 1;
+            events.push(format!("{} starved", c.name));
+        }
+        c.food = 0;
+    }
+    assign_citizens(rules, game, city);
+    events
+}
+pub fn border_culture_threshold(culture_tiles: u32) -> i32 {
+    // The public formula is nonintegral; floor to hundredths, with a bounded conversion.
+    ((10.0 + (6.0 * f64::from(culture_tiles)).powf(1.3)) * 100.0)
+        .floor()
+        .min(f64::from(i32::MAX)) as i32
+}
+/// Public progression formula; tile desirability is a documented simulator policy.
+pub fn advance_borders(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    culture_yield: i32,
+) -> Vec<String> {
+    let Some(c) = game.cities.get(city) else {
+        return vec![];
+    };
+    let owner = c.owner;
+    let percent = 100
+        + crate::religion::border_growth_percent(game, owner)
+        + crate::diplomacy::border_growth_percent(game, city);
+    let increment = (i64::from(culture_yield.max(0)) * i64::from(percent.max(0)) / 100)
+        .min(i32::MAX as i64) as i32;
+    let s = game.systems.city_economy.cities.entry(city).or_default();
+    s.border_culture = s.border_culture.saturating_add(increment);
+    let mut events = vec![];
+    loop {
+        let s = city_state(game, city).unwrap();
+        let needed = border_culture_threshold(s.culture_tiles);
+        if s.border_culture < needed {
+            break;
+        }
+        let c = game.cities.get(city).unwrap();
+        let next = game
+            .board
+            .ids()
+            .filter(|p| eligible_border_tile(game, city, *p, 5))
+            .min_by_key(|p| {
+                let t = game.board.get(*p).unwrap();
+                (
+                    game.board.distance(c.plot, *p).unwrap(),
+                    std::cmp::Reverse(i32::from(t.resource.is_some())),
+                    std::cmp::Reverse(focus_score(
+                        CitizenFocus::Balanced,
+                        crate::query::tile_yields(rules, game, *p),
+                    )),
+                    *p,
+                )
+            });
+        let Some(plot) = next else {
+            break;
+        };
+        claim(game, city, plot);
+        let s = game.systems.city_economy.cities.get_mut(&city).unwrap();
+        s.border_culture -= needed;
+        s.culture_tiles = s.culture_tiles.saturating_add(1);
+        events.push(format!("City {} expanded to plot {}", city.0, plot.0));
+    }
+    assign_citizens(rules, game, city);
+    events
+}
+pub fn research_progress_percent(rules: &Ruleset, player: &Player) -> i32 {
+    let tech = player.technologies.len() as u64 * 100 / rules.technologies.len().max(1) as u64;
+    let civic = player.civics.len() as u64 * 100 / rules.civics.len().max(1) as u64;
+    tech.max(civic).min(100) as i32
+}
+/// Specialty districts use base*(1+9*max(tech fraction,civic fraction)).
+/// Discount/placement lock rules are not modeled here.
+pub fn district_cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Option<i32> {
+    let d = rules.districts.get(kind)?;
+    let c = game.cities.get(city)?;
+    let p = game.players.get(c.owner)?;
+    Some(if d.specialty {
+        (i64::from(d.cost) * (100 + 9 * i64::from(research_progress_percent(rules, p))) / 100)
+            .min(i32::MAX as i64) as i32
+    } else {
+        d.cost
+    })
+}
+pub fn specialty_district_cap(population: u32) -> usize {
+    (1 + population.saturating_sub(1) / 3) as usize
+}
+pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    let cities: Vec<_> = game
+        .cities
+        .iter()
+        .filter(|(_, c)| c.owner == actor)
+        .map(|(id, _)| id)
+        .collect();
+    for city in cities {
+        assign_citizens(rules, game, city);
+    }
+    vec![]
+}
+pub fn on_round(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let live: BTreeSet<_> = game.cities.ids().collect();
+    game.systems
+        .city_economy
+        .cities
+        .retain(|id, _| live.contains(id));
+    vec![]
+}
+pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    for (id, s) in &game.systems.city_economy.cities {
+        let c = game
+            .cities
+            .get(*id)
+            .ok_or("city economy references missing city")?;
+        if s.border_culture < 0 {
+            return Err("negative city border culture".into());
+        }
+        let workable = crate::query::workable_plots_with_rules(rules, game, *id);
+        if s.locked_tiles
+            .iter()
+            .any(|p| *p == c.plot || !workable.contains(p))
+        {
+            return Err("invalid city tile lock".into());
+        }
+        if s.specialists
+            .iter()
+            .any(|(d, n)| !c.districts.contains(d) || *n > specialist_slots(rules, game, *d))
+        {
+            return Err("invalid city specialists".into());
+        }
+        if s.locked_tiles.len() as u64 + s.specialists.values().map(|n| u64::from(*n)).sum::<u64>()
+            > u64::from(c.population)
+        {
+            return Err("city assigns more citizens than population".into());
+        }
+    }
+    Ok(())
+}
+
+/// Reconcile citizen assignments after actions that change population or tile availability.
+pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let live: BTreeSet<_> = game.cities.ids().collect();
+    game.systems
+        .city_economy
+        .cities
+        .retain(|id, _| live.contains(id));
+    for id in live {
+        assign_citizens(rules, game, id);
+    }
+    vec![]
+}
