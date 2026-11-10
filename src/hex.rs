@@ -30,6 +30,84 @@ impl Hex {
         }
     }
 }
+/// Immutable board topology without terrain, ownership or other plot state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HexGeometry {
+    width: u32,
+    height: u32,
+    wrap_x: bool,
+}
+impl HexGeometry {
+    pub fn new(width: u32, height: u32, wrap_x: bool) -> Option<Self> {
+        if width == 0
+            || height == 0
+            || width > i32::MAX as u32
+            || height > i32::MAX as u32
+            || u64::from(width) * u64::from(height) > u64::from(u32::MAX)
+        {
+            return None;
+        }
+        Some(Self {
+            width,
+            height,
+            wrap_x,
+        })
+    }
+    pub fn id_at(&self, hex: Hex) -> Option<PlotId> {
+        if hex.r < 0 || hex.r >= self.height as i32 {
+            return None;
+        }
+        let mut col = hex.q + (hex.r - (hex.r & 1)) / 2;
+        if self.wrap_x {
+            col = col.rem_euclid(self.width as i32);
+        }
+        if col < 0 || col >= self.width as i32 {
+            None
+        } else {
+            Some(PlotId(hex.r as u32 * self.width + col as u32))
+        }
+    }
+    pub fn hex(&self, id: PlotId) -> Option<Hex> {
+        if u64::from(id.0) >= u64::from(self.width) * u64::from(self.height) {
+            return None;
+        }
+        let r = (id.0 / self.width) as i32;
+        Some(Hex {
+            q: (id.0 % self.width) as i32 - (r - (r & 1)) / 2,
+            r,
+        })
+    }
+    /// Direction order is preserved, with wrapped duplicates and the origin omitted.
+    pub fn neighbors(&self, id: PlotId) -> Vec<PlotId> {
+        let Some(h) = self.hex(id) else {
+            return vec![];
+        };
+        let mut out = Vec::with_capacity(6);
+        for direction in 0..6 {
+            if let Some(next) = self.id_at(h.neighbor(direction))
+                && next != id
+                && !out.contains(&next)
+            {
+                out.push(next);
+            }
+        }
+        out
+    }
+    pub fn distance(&self, a: PlotId, b: PlotId) -> Option<u32> {
+        let a = self.hex(a)?;
+        let b = self.hex(b)?;
+        let mut distance = a.distance(b);
+        if self.wrap_x {
+            for shift in [-i64::from(self.width), i64::from(self.width)] {
+                let dq = i64::from(a.q) - i64::from(b.q) - shift;
+                let dr = i64::from(a.r) - i64::from(b.r);
+                distance = distance.min(((dq.abs() + dr.abs() + (dq + dr).abs()) / 2) as u32);
+            }
+        }
+        Some(distance)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Board {
     pub width: u32,
@@ -53,29 +131,17 @@ impl Board {
             river_edges: Default::default(),
         }
     }
+    pub fn geometry(&self) -> HexGeometry {
+        HexGeometry::new(self.width, self.height, self.wrap_x).expect("invalid board dimensions")
+    }
     pub fn id_at(&self, hex: Hex) -> Option<PlotId> {
-        if hex.r < 0 || hex.r >= self.height as i32 {
-            return None;
-        }
-        let mut col = hex.q + (hex.r - (hex.r & 1)) / 2;
-        if self.wrap_x {
-            col = col.rem_euclid(self.width as i32);
-        }
-        if col < 0 || col >= self.width as i32 {
-            None
-        } else {
-            Some(PlotId(hex.r as u32 * self.width + col as u32))
-        }
+        self.geometry().id_at(hex)
     }
     pub fn hex(&self, id: PlotId) -> Option<Hex> {
         if id.0 as usize >= self.plots.len() {
             return None;
         }
-        let r = (id.0 / self.width) as i32;
-        Some(Hex {
-            q: (id.0 % self.width) as i32 - (r - (r & 1)) / 2,
-            r,
-        })
+        self.geometry().hex(id)
     }
     pub fn get(&self, id: PlotId) -> Option<&crate::model::Plot> {
         self.plots.get(id.0 as usize)
@@ -84,30 +150,16 @@ impl Board {
         self.plots.get_mut(id.0 as usize)
     }
     pub fn neighbors(&self, id: PlotId) -> Vec<PlotId> {
-        let Some(h) = self.hex(id) else { return vec![] };
-        let mut out = Vec::with_capacity(6);
-        for d in 0..6 {
-            if let Some(n) = self.id_at(h.neighbor(d))
-                && n != id
-                && !out.contains(&n)
-            {
-                out.push(n);
-            }
+        if id.0 as usize >= self.plots.len() {
+            return vec![];
         }
-        out
+        self.geometry().neighbors(id)
     }
     pub fn distance(&self, a: PlotId, b: PlotId) -> Option<u32> {
-        let a = self.hex(a)?;
-        let b = self.hex(b)?;
-        let mut distance = a.distance(b);
-        if self.wrap_x {
-            for shift in [-i64::from(self.width), i64::from(self.width)] {
-                let dq = i64::from(a.q) - i64::from(b.q) - shift;
-                let dr = i64::from(a.r) - i64::from(b.r);
-                distance = distance.min(((dq.abs() + dr.abs() + (dq + dr).abs()) / 2) as u32);
-            }
+        if a.0 as usize >= self.plots.len() || b.0 as usize >= self.plots.len() {
+            return None;
         }
-        Some(distance)
+        self.geometry().distance(a, b)
     }
     /// Set a river on a shared edge. Returns false for invalid/nonadjacent IDs.
     /// The plot river flags are a derived freshwater convenience maintained here.
@@ -170,5 +222,89 @@ mod tests {
             }
         }
         assert_eq!(b.distance(PlotId(0), PlotId(4)), Some(1));
+    }
+    #[test]
+    fn geometry_preserves_tiny_wrapped_neighbors_and_board_conversions() {
+        let wrapped = HexGeometry::new(2, 2, true).unwrap();
+        assert_eq!(
+            wrapped.neighbors(PlotId(0)),
+            vec![PlotId(1), PlotId(3), PlotId(2)]
+        );
+        assert_eq!(
+            HexGeometry::new(1, 1, true).unwrap().neighbors(PlotId(0)),
+            vec![]
+        );
+        assert_eq!(
+            HexGeometry::new(1, 4, true).unwrap().neighbors(PlotId(1)),
+            vec![PlotId(0), PlotId(2)]
+        );
+        assert_eq!(
+            HexGeometry::new(2, 2, false).unwrap().neighbors(PlotId(0)),
+            vec![PlotId(1), PlotId(2)]
+        );
+        for (width, height, wrap) in [
+            (1, 1, true),
+            (1, 4, true),
+            (2, 2, true),
+            (2, 3, true),
+            (3, 2, true),
+            (5, 4, false),
+        ] {
+            let geometry = HexGeometry::new(width, height, wrap).unwrap();
+            let board = Board::new(width, height, wrap, crate::model::Plot::default());
+            assert_eq!(board.geometry(), geometry);
+            for id in board.ids() {
+                let hex = geometry.hex(id).unwrap();
+                assert_eq!(geometry.id_at(hex), Some(id));
+                assert_eq!(board.hex(id), Some(hex));
+                assert_eq!(board.id_at(hex), Some(id));
+                assert_eq!(board.neighbors(id), geometry.neighbors(id));
+                let mut queue = std::collections::VecDeque::from([id]);
+                let mut steps = std::collections::BTreeMap::from([(id, 0u32)]);
+                while let Some(at) = queue.pop_front() {
+                    let next_step = steps[&at] + 1;
+                    for next in geometry.neighbors(at) {
+                        if let std::collections::btree_map::Entry::Vacant(entry) = steps.entry(next)
+                        {
+                            entry.insert(next_step);
+                            queue.push_back(next);
+                        }
+                    }
+                }
+                for other in board.ids() {
+                    assert_eq!(geometry.distance(id, other), steps.get(&other).copied());
+                    assert_eq!(board.distance(id, other), geometry.distance(id, other));
+                }
+            }
+            let invalid = PlotId(width * height);
+            assert_eq!(geometry.hex(invalid), None);
+            assert!(geometry.neighbors(invalid).is_empty());
+            assert_eq!(geometry.distance(PlotId(0), invalid), None);
+            assert_eq!(geometry.id_at(Hex { q: 0, r: -1 }), None);
+        }
+    }
+
+    #[test]
+    fn geometry_validates_dimensions_without_allocating_plots() {
+        assert!(HexGeometry::new(0, 2, false).is_none());
+        assert!(HexGeometry::new(2, 0, false).is_none());
+        assert!(HexGeometry::new(65_536, 65_536, true).is_none());
+        assert!(HexGeometry::new(u32::MAX, 1, false).is_none());
+        let geometry = HexGeometry::new(i32::MAX as u32, 1, false).unwrap();
+        let last = PlotId(i32::MAX as u32 - 1);
+        assert_eq!(
+            geometry.hex(last),
+            Some(Hex {
+                q: i32::MAX - 1,
+                r: 0
+            })
+        );
+        assert_eq!(
+            geometry.id_at(Hex {
+                q: i32::MAX - 1,
+                r: 0
+            }),
+            Some(last)
+        );
     }
 }
