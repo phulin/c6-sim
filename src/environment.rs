@@ -278,7 +278,7 @@ pub fn power_building(key: &str) -> (u32, Yields) {
                 ..Yields::ZERO
             },
         ),
-        "stadium" | "aquatics_center" => (2, Yields::ZERO),
+        "stadium" | "aquatic_center" => (2, Yields::ZERO),
         _ => (0, Yields::ZERO),
     }
 }
@@ -378,6 +378,17 @@ pub fn city_yield_adjustment(_rules: &Ruleset, game: &Game, city: CityId) -> Yie
                         *value += 400;
                     }
                 }
+            }
+            if let Some(definition) = _rules.buildings.get(b) {
+                let family = _rules
+                    .unique_content
+                    .get(&definition.district)
+                    .and_then(|content| content.replaces.as_deref())
+                    .unwrap_or(&definition.district);
+                extra = crate::query::apply_yield_percent(
+                    extra,
+                    crate::ordinary_content::building_yield_percent(_rules, game, city, family),
+                );
             }
             result += extra;
         }
@@ -1453,12 +1464,12 @@ pub fn city_amenities(_rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         {
             stadium = 2;
         }
-        if d.buildings.contains("aquatics_center")
+        if d.buildings.contains("aquatic_center")
             && game
                 .board
                 .distance(d.plot, c.plot)
                 .is_some_and(|n| n <= 9 + extra)
-            && powered.powered_buildings.contains("aquatics_center")
+            && powered.powered_buildings.contains("aquatic_center")
         {
             aquatics = 2;
         }

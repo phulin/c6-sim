@@ -632,3 +632,62 @@ fn continuous_process_consumes_effective_production_once_without_a_finite_cost()
     assert_eq!(faith.faith, before.faith + before.production / 2);
     assert_eq!(faith.gold, before.gold);
 }
+
+#[test]
+fn rationalism_scales_both_base_and_powered_research_lab_yields() {
+    let (rules, mut game, a, _) = fixture();
+    let city_id = city(&mut game, a, PlotId(20));
+    game.cities.get_mut(city_id).unwrap().population = 15;
+    game.cities.get_mut(city_id).unwrap().amenities_bonus = 100;
+    let campus_plot = PlotId(21);
+    let power_plot = PlotId(22);
+    let district = game.districts.insert(District {
+        city: city_id,
+        plot: campus_plot,
+        kind: "campus".into(),
+        buildings: ["library".into(), "university".into(), "research_lab".into()].into(),
+        ..Default::default()
+    });
+    game.cities
+        .get_mut(city_id)
+        .unwrap()
+        .districts
+        .push(district);
+    game.cities
+        .get_mut(city_id)
+        .unwrap()
+        .territory
+        .extend([campus_plot, power_plot]);
+    let tile = game.board.get_mut(campus_plot).unwrap();
+    tile.owner = Some(a);
+    tile.district = Some(district);
+    let tile = game.board.get_mut(power_plot).unwrap();
+    tile.owner = Some(a);
+    tile.feature = Some(Feature::Geothermal);
+    tile.improvement = Some(Improvement {
+        kind: "geothermal_plant".into(),
+        pillaged: false,
+    });
+    assert_eq!(
+        c6_sim::environment::city_yield_adjustment(&rules, &game, city_id).science,
+        500
+    );
+    let before = query::city_yields(&rules, &game, city_id).science;
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .policies
+        .insert("rationalism".into());
+    assert_eq!(
+        c6_sim::environment::city_yield_adjustment(&rules, &game, city_id).science,
+        750
+    );
+    let building_science: i32 = ["library", "university", "research_lab"]
+        .iter()
+        .map(|key| rules.buildings[*key].yields.science)
+        .sum();
+    assert_eq!(
+        query::city_yields(&rules, &game, city_id).science - before,
+        (building_science / 2 + 250) * 120 / 100
+    );
+}

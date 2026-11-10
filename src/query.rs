@@ -1161,7 +1161,7 @@ fn can_acquire(
     Ok(())
 }
 
-fn apply_yield_percent(y: Yields, p: Yields) -> Yields {
+pub(crate) fn apply_yield_percent(y: Yields, p: Yields) -> Yields {
     Yields {
         food: apply_percent(y.food, p.food),
         production: apply_percent(y.production, p.production),
@@ -1572,6 +1572,15 @@ pub fn purchase_cost(
     faith: bool,
 ) -> Option<i32> {
     game.cities.get(city).filter(|c| c.owner == actor)?;
+    if faith
+        && let Production::Unit(kind) = item
+        && rules
+            .units
+            .get(kind)
+            .is_some_and(|d| d.class == UnitClass::Religious || kind == "warrior_monk")
+    {
+        return crate::religion::purchase_cost(game, city, kind);
+    }
     let base = match item {
         Production::Unit(kind) => {
             let d = rules.units.get(kind)?;
