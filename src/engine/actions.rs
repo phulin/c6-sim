@@ -20,7 +20,11 @@ pub(super) fn requirements(game: &Game, actor: PlayerId, r: &Requirements) -> bo
 fn own_unit(game: &Game, actor: PlayerId, id: UnitId) -> Result<&Unit, String> {
     game.units
         .get(id)
-        .filter(|u| u.owner == actor && !crate::tactics::unit_pending(game, id))
+        .filter(|u| {
+            u.owner == actor
+                && !crate::tactics::unit_pending(game, id)
+                && !crate::trade::is_active_trader(game, id)
+        })
         .ok_or("unit is not owned".into())
 }
 fn own_city(game: &Game, actor: PlayerId, id: CityId) -> Result<&City, String> {
@@ -46,6 +50,10 @@ fn builder<'a>(
     require(
         crate::geography::natural_wonder_at(game, u.plot).is_none(),
         "natural wonder cannot be improved",
+    )?;
+    require(
+        !crate::air::fallout_at(game, u.plot),
+        "clean fallout before builder work",
     )?;
     require(
         !crate::culture::protected_plot(game, u.plot),
@@ -199,6 +207,10 @@ pub(super) fn validate(
                 crate::geography::natural_wonder_at(game, u.plot).is_none(),
                 "natural wonder cannot host a city",
             )?;
+            require(
+                !crate::air::fallout_at(game, u.plot),
+                "clean fallout before founding",
+            )?;
             let plot = game.board.get(u.plot).ok_or("invalid plot")?;
             require(
                 !matches!(
@@ -345,7 +357,7 @@ pub(super) fn validate(
                 !matches!(item, Production::Repair(_)),
                 "repairs require city production",
             )?;
-            query::can_produce(rules, game, *city, item)?;
+            query::can_purchase(rules, game, *city, item, *currency == Currency::Faith)?;
             if let Production::Unit(k) = item {
                 require(
                     query::deployment_plot(rules, game, *city, k).is_some(),
@@ -876,6 +888,18 @@ pub(super) fn spawn_unit(
     key: &str,
     plot: PlotId,
 ) -> UnitId {
+    let home = game.board.get(plot).and_then(|p| p.city);
+    spawn_unit_with_origin(rules, game, actor, key, plot, home, ProductionSource::Grant)
+}
+pub(super) fn spawn_unit_with_origin(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    plot: PlotId,
+    home: Option<CityId>,
+    source: ProductionSource,
+) -> UnitId {
     let d = &rules.units[key];
     let id = game.units.insert(Unit {
         owner: actor,
@@ -900,8 +924,15 @@ pub(super) fn spawn_unit(
         .movement;
     game.units.get_mut(id).unwrap().movement = allowance;
     crate::tactics::on_unit_created(rules, game, id);
-    let home = game.board.get(plot).and_then(|p| p.city);
-    crate::civilization::complete::unit_created(rules, game, id, home);
+    crate::civilization::complete::unit_created(rules, game, id, home, source);
+    if let Some(city) = home {
+        if rules.units[key].can_improve {
+            game.units.get_mut(id).unwrap().charges +=
+                crate::diplomacy::builder_charges(game, city);
+        }
+        game.units.get_mut(id).unwrap().experience =
+            crate::diplomacy::trained_unit_experience(game, city);
+    }
     if let Some(city) = home {
         crate::religion::unit_created(game, id, city);
     }
@@ -1235,11 +1266,7 @@ pub(super) fn complete_production(
             }
             let spawn =
                 query::deployment_plot(rules, game, city, &k).expect("production spawn preflight");
-            let unit = spawn_unit(rules, game, actor, &k, spawn);
-            if rules.units[&k].can_improve {
-                game.units.get_mut(unit).unwrap().charges +=
-                    crate::diplomacy::builder_charges(game, city);
-            }
+            let _unit = spawn_unit_with_origin(rules, game, actor, &k, spawn, Some(city), source);
             events.push(format!("City {} completed {k}", city.0));
         }
         Production::Building(k) => {
@@ -1267,7 +1294,18 @@ pub(super) fn complete_production(
             events.push(format!("City {} completed {k}", city.0));
         }
         Production::District { kind, plot } => {
+            let construction_cost = query::production_cost_in_city(
+                rules,
+                game,
+                city,
+                &Production::District {
+                    kind: kind.clone(),
+                    plot,
+                },
+            )
+            .expect("district cost exists");
             let id = game.districts.insert(District {
+                construction_cost,
                 city,
                 kind: kind.clone(),
                 plot,
@@ -1275,14 +1313,22 @@ pub(super) fn complete_production(
             });
             game.cities.get_mut(city).unwrap().districts.push(id);
             crate::religion::district_completed(game, city, id);
+            let preserve_feature = crate::civilization::traits::has(
+                rules,
+                game.players.get(actor).unwrap(),
+                crate::civilization::traits::Trait::NineDragonRiverDelta,
+            );
             let p = game.board.get_mut(plot).unwrap();
             p.district = Some(id);
-            p.feature = None;
+            if !preserve_feature {
+                p.feature = None;
+            }
             p.improvement = None;
             events.push(format!("Completed {kind}"));
         }
         Production::Wonder { kind, plot } => {
             game.world.wonders.insert(kind.clone(), city);
+            crate::religion::wonder_completed(rules, game, city, &kind);
             let tile = game.board.get_mut(plot).unwrap();
             tile.wonder = Some(kind.clone());
             tile.improvement = None;

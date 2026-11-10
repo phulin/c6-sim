@@ -70,6 +70,7 @@ pub fn raze(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), String
     if c.capital {
         return Err("original capital cannot be razed".into());
     }
+    crate::trade::city_removed(game, city);
     crate::culture::on_city_removed(game, city);
     let c = game.cities.remove(city).unwrap();
     let districts = c.districts;
@@ -90,15 +91,6 @@ pub fn raze(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), String
             }
             p.wonder = None;
         }
-    }
-    let routes: Vec<_> = game
-        .trade_routes
-        .iter()
-        .filter(|(_, r)| r.origin == city || r.destination == city)
-        .map(|(id, _)| id)
-        .collect();
-    for id in routes {
-        game.trade_routes.remove(id);
     }
     for (_, p) in game.players.iter_mut() {
         p.cities.retain(|id| *id != city);

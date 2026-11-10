@@ -36,7 +36,8 @@ pub(super) fn end_turn(
         }
         let c = game.cities.get_mut(id).unwrap();
         c.hp = (c.hp + 10).min(200);
-        if c.production.is_some() {
+        let continuous=c.production.as_ref().is_some_and(|p| matches!(p,Production::Project(key) if rules.projects.get(key).is_some_and(|d|d.process.is_some())));
+        if c.production.is_some() && !continuous {
             c.production_progress += production_yield.max(0);
         }
         let complete = game.cities.get(id).and_then(|c| {
@@ -256,6 +257,23 @@ pub(super) fn finish_boosted_research(
     civic: bool,
     events: &mut Vec<String>,
 ) {
+    if !civic
+        && game.players.get(actor).is_some_and(|p| {
+            p.boosted_techs.contains(key)
+                && crate::civilization::traits::has(
+                    rules,
+                    p,
+                    crate::civilization::traits::Trait::EnumaAnuEnlil,
+                )
+        })
+    {
+        if super::grant_research(rules, game, actor, key, false)
+            .expect("boost references known research")
+        {
+            events.push(format!("Researched {key} from Babylon eureka"));
+        }
+        return;
+    }
     let Some(cost) = query::research_cost_in_game(rules, game, actor, key, civic) else {
         return;
     };

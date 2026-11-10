@@ -18,49 +18,10 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         .count() as i32;
     let p = game.players.get_mut(actor).unwrap();
     p.diplomatic_favor = p.diplomatic_favor.saturating_add(1 + suzerains);
-    let ids: Vec<_> = game
-        .trade_routes
-        .iter()
-        .filter(|(_, r)| r.owner == actor)
-        .map(|(id, _)| id)
-        .collect();
-    for id in ids {
-        let r = game.trade_routes.get(id).unwrap().clone();
-        let invalid = game.cities.get(r.origin).is_none_or(|c| c.owner != actor)
-            || game
-                .cities
-                .get(r.destination)
-                .is_none_or(|c| is_at_war(game, actor, c.owner));
-        if invalid {
-            game.trade_routes.remove(id);
-            continue;
-        }
-        if r.remaining_turns <= 1 {
-            let Some(plot) = crate::query::deployment_plot(rules, game, r.origin, "trader") else {
-                game.trade_routes.get_mut(id).unwrap().remaining_turns = 0;
-                continue;
-            };
-            game.trade_routes.remove(id);
-            let unit = game.units.insert(Unit {
-                owner: actor,
-                kind: "trader".into(),
-                plot,
-                hp: 100,
-                movement: rules.units["trader"].movement,
-                ..Unit::default()
-            });
-            game.players.get_mut(actor).unwrap().units.push(unit);
-            let movement = crate::query::unit_stats(rules, game, unit)
-                .unwrap()
-                .movement;
-            game.units.get_mut(unit).unwrap().movement = movement;
-        } else {
-            game.trade_routes.get_mut(id).unwrap().remaining_turns -= 1;
-        }
-    }
+    let mut events = crate::trade::on_player_turn(rules, game, actor);
     crate::geography::turn(rules, game, actor);
     crate::tactics::on_player_turn(rules, game, actor);
-    let mut events = crate::culture::on_player_turn(rules, game, actor);
+    events.extend(crate::culture::on_player_turn(rules, game, actor));
     events.extend(crate::religion::on_player_turn(rules, game, actor));
     events.extend(crate::air::on_player_turn(rules, game, actor));
     events.extend(crate::congress::on_player_turn(rules, game, actor));

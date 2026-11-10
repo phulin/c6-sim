@@ -1312,6 +1312,12 @@ pub fn stock_ruleset() -> Ruleset {
         rules.units.insert(
             id.into(),
             UnitDef {
+                can_create_national_park: false,
+                acquisition: if religious {
+                    UnitAcquisition::PurchaseOnly
+                } else {
+                    UnitAcquisition::Trainable
+                },
                 name: name.into(),
                 era: unit_era,
                 class,
@@ -1355,6 +1361,7 @@ pub fn stock_ruleset() -> Ruleset {
     add_governments_policies(&mut rules);
     add_wonders_projects_beliefs(&mut rules);
     crate::standard_rules::install(&mut rules);
+    crate::ordinary_content::install_rules(&mut rules);
     crate::religion::install_rules(&mut rules);
     crate::culture::install_rules(&mut rules);
     crate::diplomacy::install_rules(&mut rules);
@@ -1362,6 +1369,7 @@ pub fn stock_ruleset() -> Ruleset {
     crate::air::install_rules(&mut rules);
     crate::espionage::install_rules(&mut rules);
     crate::civilization::catalog::register(&mut rules);
+    crate::culture::finalize_people_metadata(&mut rules);
     rules
 }
 
@@ -1551,6 +1559,7 @@ fn add_districts(r: &mut Ruleset) {
         r.districts.insert(
             id.into(),
             DistrictDef {
+                great_people_points: Vec::new(),
                 name: name.into(),
                 cost: cost * 100,
                 specialty,
@@ -2071,6 +2080,7 @@ fn add_buildings(r: &mut Ruleset) {
         r.buildings.insert(
             id.into(),
             BuildingDef {
+                great_people_points: Vec::new(),
                 name: name.into(),
                 district: district.into(),
                 cost: cost * 100,
@@ -2093,12 +2103,12 @@ fn add_buildings(r: &mut Ruleset) {
 fn add_improvements_resources(r: &mut Ruleset) {
     use Terrain::*;
     let land = vec![Grassland, Plains, Desert, Tundra, Snow];
-    for (id, name, output, housing, hills, terrains, resources, tech, civic) in [
+    for (id, name, output, housing_hundredths, hills, terrains, resources, tech, civic) in [
         (
             "farm",
             "Farm",
             yields(1, 0, 0, 0, 0, 0),
-            1,
+            50,
             false,
             vec![Grassland, Plains, Desert],
             vec!["wheat", "rice"],
@@ -2134,7 +2144,7 @@ fn add_improvements_resources(r: &mut Ruleset) {
             "pasture",
             "Pasture",
             yields(0, 1, 0, 0, 0, 0),
-            1,
+            50,
             false,
             land.clone(),
             vec!["cattle", "sheep", "horses"],
@@ -2145,7 +2155,7 @@ fn add_improvements_resources(r: &mut Ruleset) {
             "camp",
             "Camp",
             yields(0, 0, 1, 0, 0, 0),
-            0,
+            50,
             false,
             land.clone(),
             vec!["deer", "furs", "ivory"],
@@ -2156,7 +2166,7 @@ fn add_improvements_resources(r: &mut Ruleset) {
             "plantation",
             "Plantation",
             yields(0, 0, 2, 0, 0, 0),
-            1,
+            50,
             false,
             land.clone(),
             vec![
@@ -2169,7 +2179,7 @@ fn add_improvements_resources(r: &mut Ruleset) {
             "fishing_boats",
             "Fishing Boats",
             yields(1, 0, 0, 0, 0, 0),
-            1,
+            50,
             false,
             vec![Coast, Ocean],
             vec!["fish", "crabs", "pearls", "whales"],
@@ -2248,7 +2258,7 @@ fn add_improvements_resources(r: &mut Ruleset) {
             ImprovementDef {
                 name: name.into(),
                 yields: output,
-                housing,
+                housing_hundredths,
                 amenities: 0,
                 valid_terrains: terrains,
                 valid_resources: resources.into_iter().map(str::to_owned).collect(),
@@ -2561,6 +2571,8 @@ fn add_improvements_resources(r: &mut Ruleset) {
         r.resources.insert(
             id.into(),
             ResourceDef {
+                acquisition: ResourceAcquisition::Map,
+                amenity_cities: 4,
                 name: name.into(),
                 class,
                 yields: output,
@@ -3436,6 +3448,7 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
         r.projects.insert(
             id.into(),
             ProjectDef {
+                process: None,
                 name: name.into(),
                 cost: cost * 100,
                 district: key(district),

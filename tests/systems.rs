@@ -253,7 +253,7 @@ fn religion_converts_a_one_population_city_and_passive_pressure_is_simultaneous(
         prophet,
         city: holy,
         name: "Test faith".into(),
-        founder: "tithe".into(),
+        additional_belief: "tithe".into(),
         follower: "choral_music".into(),
     });
     assert!(systems::validate(&rules, &game, actor, &command).is_ok());
@@ -266,7 +266,7 @@ fn religion_converts_a_one_population_city_and_passive_pressure_is_simultaneous(
     systems::on_round(&rules, &mut game);
     assert_eq!(
         game.cities.get(target).unwrap().religious_pressure[&religion],
-        4
+        8
     );
     assert_eq!(
         game.cities.get(target).unwrap().religion_followers[&religion],
@@ -285,7 +285,7 @@ fn religion_converts_a_one_population_city_and_passive_pressure_is_simultaneous(
         .get_mut(target)
         .unwrap()
         .religious_pressure
-        .insert(religion, 99);
+        .insert(religion, 49);
     c6_sim::religion::recompute_followers(game.cities.get_mut(target).unwrap());
     assert_eq!(
         c6_sim::religion::majority(game.cities.get(target).unwrap()),
@@ -308,7 +308,7 @@ fn religion_converts_a_one_population_city_and_passive_pressure_is_simultaneous(
     systems::on_round(&rules, &mut game);
     assert_eq!(
         game.cities.get(relay).unwrap().religious_pressure[&religion],
-        4
+        1
     );
 }
 
@@ -521,6 +521,8 @@ fn score_waits_for_limit_and_breaks_ties_by_player_id() {
     let (_, mut game) = empty_world();
     let a = PlayerId(0);
     let b = PlayerId(1);
+    game.players.get_mut(a).unwrap().era_score = 0;
+    game.players.get_mut(b).unwrap().era_score = 0;
     add_city(&mut game, a, a, PlotId(0), true);
     add_city(&mut game, b, b, PlotId(4), true);
     game.turn = game.world.turn_limit - 1;
@@ -667,13 +669,13 @@ fn single_major_reaches_score_limit_without_trivial_competitive_victory() {
     assert_eq!(victories[0].kind, VictoryKind::Score);
     game.turn = 9;
     game.systems
-        .players
+        .science
         .entry(actor)
         .or_default()
         .expedition_distance = 50;
     assert!(won(&game, actor, VictoryKind::Science));
     game.systems
-        .players
+        .science
         .get_mut(&actor)
         .unwrap()
         .expedition_distance = 0;

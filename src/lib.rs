@@ -41,3 +41,7 @@ pub mod research_boosts;
 pub mod geography;
 
 pub mod rock_bands;
+
+pub mod trade;
+
+pub mod ordinary_content;

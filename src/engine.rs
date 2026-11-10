@@ -128,6 +128,7 @@ pub fn transfer_city(game: &mut Game, city: CityId, new_owner: PlayerId) -> Resu
     if old_owner == new_owner {
         return Err("city already owned".into());
     }
+    crate::trade::city_owner_changed(game, city);
     let territory = game.cities.get(city).unwrap().territory.clone();
     let old = game
         .players
@@ -162,15 +163,6 @@ pub fn transfer_city(game: &mut Game, city: CityId, new_owner: PlayerId) -> Resu
     c.worked_plots.clear();
     for p in territory {
         game.board.get_mut(p).unwrap().owner = Some(new_owner);
-    }
-    let routes: Vec<_> = game
-        .trade_routes
-        .iter()
-        .filter(|(_, r)| r.origin == city || r.destination == city)
-        .map(|(id, _)| id)
-        .collect();
-    for id in routes {
-        game.trade_routes.remove(id);
     }
     game.systems.diplomacy.defections.remove(&city);
     game.systems.diplomacy.defection_rejections.remove(&city);
@@ -262,4 +254,106 @@ pub(crate) fn create_unit(
     plot: PlotId,
 ) -> UnitId {
     actions::spawn_unit(rules, game, actor, key, plot)
+}
+
+/// Change a unit's owner while preserving identity and clearing incompatible orders.
+pub fn transfer_unit(game: &mut Game, unit: UnitId, new_owner: PlayerId) -> Result<(), String> {
+    let old_owner = game.units.get(unit).ok_or("unknown unit")?.owner;
+    if old_owner == new_owner || !game.players.get(new_owner).is_some_and(|p| p.alive) {
+        return Err("invalid unit recipient".into());
+    }
+    game.players
+        .get_mut(old_owner)
+        .ok_or("missing previous owner")?
+        .units
+        .retain(|id| *id != unit);
+    game.players.get_mut(new_owner).unwrap().units.push(unit);
+    let u = game.units.get_mut(unit).unwrap();
+    u.owner = new_owner;
+    u.movement = 0;
+    u.attacks_remaining = 0;
+    u.fortified = false;
+    u.fortified_turns = 0;
+    for (&id, state) in &mut game.systems.tactics.units {
+        if id == unit || state.escort == Some(unit) {
+            state.escort = None;
+        }
+    }
+    game.systems.tactics.liberation.remove(&unit);
+    Ok(())
+}
+
+/// Apply a free building effect through the same authoritative construction callback.
+/// The granting ability validates its own prerequisites; existing buildings are explicit no-ops.
+pub fn grant_building(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    key: &str,
+) -> Result<bool, String> {
+    let c = game.cities.get(city).ok_or("unknown city")?;
+    let definition = rules.buildings.get(key).ok_or("unknown building")?;
+    let district = c
+        .districts
+        .iter()
+        .copied()
+        .find(|id| {
+            game.districts.get(*id).is_some_and(|d| {
+                crate::civilization::is_kind(
+                    rules,
+                    crate::civilization::ContentKind::District,
+                    &d.kind,
+                    &definition.district,
+                )
+            })
+        })
+        .ok_or("grant requires matching district")?;
+    if game
+        .districts
+        .get(district)
+        .unwrap()
+        .buildings
+        .contains(key)
+    {
+        return Ok(false);
+    }
+    if definition.mutually_exclusive_buildings.iter().any(|key| {
+        game.districts
+            .get(district)
+            .unwrap()
+            .buildings
+            .contains(key)
+    }) {
+        return Err("grant conflicts with existing building".into());
+    }
+    let mut trace = Vec::new();
+    actions::complete_production(
+        rules,
+        game,
+        city,
+        Production::Building(key.into()),
+        ProductionSource::Grant,
+        &mut trace,
+    );
+    Ok(true)
+}
+
+/// Internal free-unit constructor with its actual source city, even on adjacent deployment.
+pub(crate) fn create_unit_in_city(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    plot: PlotId,
+    city: CityId,
+) -> UnitId {
+    actions::spawn_unit_with_origin(
+        rules,
+        game,
+        actor,
+        key,
+        plot,
+        Some(city),
+        ProductionSource::Grant,
+    )
 }

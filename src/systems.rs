@@ -2,7 +2,7 @@
 mod state;
 mod upkeep;
 mod victory;
-use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
+use crate::{ids::*, model::*, rules::Ruleset};
 use serde::{Deserialize, Serialize};
 pub use state::*;
 pub use upkeep::{can_start_project, on_player_turn, on_round, project_completed};
@@ -15,6 +15,7 @@ pub enum CaptureDisposition {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SystemCommand {
+    Trade(crate::trade::Command),
     Civilization(crate::civilization::complete::Command),
     RockBand(crate::rock_bands::Command),
     ResolveCapturedCity {
@@ -99,6 +100,7 @@ pub fn validate(
         return Err("player eliminated".into());
     }
     match cmd {
+        SystemCommand::Trade(c) => crate::trade::validate(rules, game, actor, c),
         SystemCommand::Civilization(c) => {
             crate::civilization::complete::validate(rules, game, actor, c)
         }
@@ -142,38 +144,8 @@ pub fn validate(
             },
         ),
         SystemCommand::EstablishTradeRoute { from, to } => {
-            let source = game.cities.get(*from).ok_or("unknown origin")?;
-            let target = game.cities.get(*to).ok_or("unknown destination")?;
-            let available = p.kind == PlayerKind::Major
-                && source.owner == actor
-                && from != to
-                && crate::congress::trade_allowed(game, actor, target.owner)
-                && (target.owner == actor
-                    || p.met.contains(&target.owner)
-                        && p.known_plots
-                            .get(&target.plot)
-                            .is_some_and(|v| v.city == Some(*to)))
-                && !is_at_war(game, actor, target.owner)
-                && game
-                    .board
-                    .distance(source.plot, target.plot)
-                    .is_some_and(|d| d <= 15)
-                && game
-                    .trade_routes
-                    .iter()
-                    .filter(|(_, r)| r.owner == actor)
-                    .count()
-                    < trade_capacity(rules, game, actor)
-                && p.units.iter().any(|id| {
-                    game.units
-                        .get(*id)
-                        .is_some_and(|u| u.kind == "trader" && u.plot == source.plot)
-                });
-            if available {
-                Ok(())
-            } else {
-                Err("trade route prerequisites unmet".into())
-            }
+            let command = crate::trade::legacy_command(game, actor, *from, *to)?;
+            crate::trade::validate(rules, game, actor, &command)
         }
         SystemCommand::ProposeDeal { .. } | SystemCommand::RespondDeal { .. } => {
             Err("use typed Diplomacy deal decisions".into())
@@ -194,6 +166,7 @@ pub fn validate(
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: SystemCommand) -> Vec<String> {
     match cmd {
+        SystemCommand::Trade(c) => return crate::trade::apply(rules, game, actor, c),
         SystemCommand::Civilization(c) => {
             return crate::civilization::complete::apply(rules, game, actor, c);
         }
@@ -238,61 +211,17 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: SystemComma
             );
         }
         SystemCommand::EstablishTradeRoute { from, to } => {
-            let domestic = game.cities.get(to).unwrap().owner == actor;
-            let plot = game.cities.get(from).unwrap().plot;
-            let trader = game
-                .units
-                .iter()
-                .find(|(_, u)| u.owner == actor && u.kind == "trader" && u.plot == plot)
-                .map(|(id, _)| id)
-                .unwrap();
-            game.units.remove(trader);
-            game.players
-                .get_mut(actor)
-                .unwrap()
-                .units
-                .retain(|&id| id != trader);
-            game.trade_routes.insert(TradeRoute {
-                owner: actor,
-                origin: from,
-                destination: to,
-                remaining_turns: 30,
-                yields: crate::civilization::trade_yields(
-                    rules,
-                    game.players.get(actor).unwrap(),
-                    !domestic,
-                ) + if domestic {
-                    Yields {
-                        food: 100,
-                        production: 100,
-                        ..Yields::ZERO
-                    }
-                } else {
-                    Yields {
-                        gold: 300,
-                        science: 100,
-                        culture: 100,
-                        ..Yields::ZERO
-                    }
-                },
-            });
-            crate::engine::emit_game_event(
-                game,
-                crate::engine::GameEvent::TradeEstablished {
-                    actor,
-                    origin: from,
-                    destination: to,
-                },
-            );
+            let command = crate::trade::legacy_command(game, actor, from, to)
+                .expect("legacy trade command validated");
+            return crate::trade::apply(rules, game, actor, command);
         }
         _ => unreachable!("unsupported legacy command cannot pass validation"),
     }
-    vec!["system action completed".into()]
 }
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<SystemCommand> {
-    let Some(p) = game.players.get(actor) else {
+    if !game.players.contains(actor) {
         return vec![];
-    };
+    }
     let mut commands = Vec::new();
     for &city in game.systems.pending_captures.keys() {
         for disposition in [
@@ -303,11 +232,11 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Syst
             commands.push(SystemCommand::ResolveCapturedCity { city, disposition });
         }
     }
-    for &from in &p.cities {
-        for (to, _) in game.cities.iter() {
-            commands.push(SystemCommand::EstablishTradeRoute { from, to });
-        }
-    }
+    commands.extend(
+        crate::trade::legal_commands(rules, game, actor)
+            .into_iter()
+            .map(SystemCommand::Trade),
+    );
     commands.extend(
         crate::civilization::complete::legal_commands(rules, game, actor)
             .into_iter()

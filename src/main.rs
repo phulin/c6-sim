@@ -10,6 +10,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 const HELP: &str = "c6-sim: approximate Civilization-inspired self-play\n\
 Usage: c6-sim [--seed N] [--turns N] [--width N] [--height N]\n\
+              [--map-size duel|tiny|small|standard|large|huge] [--max-religions N]\n\
               [--players N] [--city-states N] [--barbarians true|false]\n\
               [--civilizations KEYS] [--leaders KEYS] [--profile gs|standard]\n\
               [--list-civilizations] [--list-leaders]\n\
@@ -50,6 +51,15 @@ fn parse() -> Result<Option<Args>, String> {
             return Ok(None);
         }
         match arg.as_str() {
+            "--map-size" => out.config.map_size = args.next().ok_or("missing map size")?.parse()?,
+            "--max-religions" => {
+                out.config.max_religions = Some(
+                    args.next()
+                        .ok_or("missing religion limit")?
+                        .parse()
+                        .map_err(|_| "invalid religion limit")?,
+                )
+            }
             "--json" => out.json = true,
             "--benchmark" => out.benchmark = true,
             "--list-civilizations" => out.list_civilizations = true,

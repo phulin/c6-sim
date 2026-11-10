@@ -4,6 +4,10 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SystemsState {
     #[serde(default)]
+    pub ordinary_content: crate::ordinary_content::State,
+    #[serde(default)]
+    pub trade: crate::trade::State,
+    #[serde(default)]
     pub geography: crate::geography::State,
     #[serde(default)]
     pub civilization: crate::civilization::traits::State,

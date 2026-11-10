@@ -15,6 +15,12 @@ pub enum ProductionSource {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum GameEvent {
+    GreatPersonRecruited {
+        actor: PlayerId,
+        person: String,
+        class: crate::culture::Class,
+        points_cost: i32,
+    },
     ReligionConverted {
         actor: PlayerId,
         city: CityId,
@@ -127,6 +133,8 @@ pub fn emit_game_event(game: &mut Game, event: GameEvent) {
 pub(super) fn resolve_events(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
     game.flow.phase = ResolutionPhase::SemanticEffects;
     while let Some(event) = game.flow.pending_events.pop_front() {
+        crate::culture::on_great_people_event(rules, game, &event);
+        crate::geography::on_event(rules, game, &event);
         crate::environment::on_event(rules, game, &event);
         trace.extend(crate::diplomacy::on_game_event(rules, game, &event));
         trace.extend(crate::diplomacy::on_citystate_event(rules, game, &event));
@@ -140,11 +148,14 @@ pub(super) fn resolve_transition(rules: &Ruleset, game: &mut Game, trace: &mut V
     resolve_events(rules, game, trace);
     game.flow.phase = ResolutionPhase::EntityReconciliation;
     crate::environment::reconcile_barriers(game);
+    trace.extend(crate::diplomacy::advance_levies(rules, game));
     trace.extend(crate::air::reconcile(rules, game));
     trace.extend(crate::city_economy::reconcile(rules, game));
     crate::espionage::reconcile(rules, game);
     crate::tactics::cleanup(game);
     crate::religion::reconcile(game);
+    crate::civilization::complete::reconcile(game);
+    crate::culture::reconcile_people(game);
     game.flow.phase = ResolutionPhase::Visibility;
     crate::visibility::refresh_visibility(rules, game);
     // Boost chains are bounded by the finite one-time research catalog.

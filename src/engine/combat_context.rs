@@ -24,7 +24,11 @@ pub fn class_modifier(rules: &Ruleset, game: &Game, unit: UnitId, enemy: UnitId)
         return 0;
     };
     match (a.class, b.class) {
-        (UnitClass::AntiCavalry, UnitClass::LightCavalry | UnitClass::HeavyCavalry) => 10,
+        (UnitClass::AntiCavalry, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
+            if game.units.get(enemy).is_none_or(|u| u.kind != "war_cart") =>
+        {
+            10
+        }
         (UnitClass::Melee, UnitClass::AntiCavalry) => 5,
         _ => 0,
     }
@@ -69,12 +73,19 @@ pub fn flanking(rules: &Ruleset, game: &Game, id: UnitId, target: PlotId) -> i32
         .units
         .get(&u.kind)
         .is_some_and(|d| d.domain == Domain::Sea);
-    2 * game
-        .units
-        .ids()
-        .filter(|other| *other != id && contributor(rules, game, *other, u.owner, target, sea))
-        .count() as i32
-        * crate::tactics::flanking_multiplier(game, id)
+    let base = 2
+        * game
+            .units
+            .ids()
+            .filter(|other| *other != id && contributor(rules, game, *other, u.owner, target, sea))
+            .count() as i32
+        * crate::tactics::flanking_multiplier(game, id);
+    let key = if sea {
+        crate::culture::EmpireBonusKind::NavalFlanking
+    } else {
+        crate::culture::EmpireBonusKind::LandFlanking
+    };
+    base * (100 + crate::culture::empire_bonus(game, u.owner, key)) / 100
 }
 pub fn support(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let Some(u) = game.units.get(id) else {
@@ -91,10 +102,12 @@ pub fn support(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
         .units
         .get(&u.kind)
         .is_some_and(|d| d.domain == Domain::Sea);
-    2 * game
-        .units
-        .ids()
-        .filter(|other| *other != id && contributor(rules, game, *other, u.owner, u.plot, sea))
-        .count() as i32
-        * crate::tactics::support_multiplier(game, id)
+    let base = 2
+        * game
+            .units
+            .ids()
+            .filter(|other| *other != id && contributor(rules, game, *other, u.owner, u.plot, sea))
+            .count() as i32
+        * crate::tactics::support_multiplier(game, id);
+    base * crate::civilization::complete::support_percent(rules, game, id) / 100
 }

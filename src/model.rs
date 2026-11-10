@@ -1,9 +1,55 @@
-use crate::{
-    hex::Board, ids::*, modifier::Modifier, rng::RngStreams, store::Store, yields::Yields,
-};
+use crate::{hex::Board, ids::*, modifier::Modifier, rng::RngStreams, store::Store};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub type Key = String;
+/// Explicit rule metadata independent of custom board dimensions and roster size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MapSize {
+    Duel,
+    Tiny,
+    Small,
+    #[default]
+    Standard,
+    Large,
+    Huge,
+}
+impl MapSize {
+    pub fn religion_limit(self) -> u32 {
+        match self {
+            Self::Duel => 2,
+            Self::Tiny => 3,
+            Self::Small => 4,
+            Self::Standard => 5,
+            Self::Large => 6,
+            Self::Huge => 7,
+        }
+    }
+    pub fn co2_per_climate_point(self) -> i32 {
+        match self {
+            Self::Duel => 250_000,
+            Self::Tiny => 500_000,
+            Self::Small => 750_000,
+            Self::Standard => 1_000_000,
+            Self::Large => 1_250_000,
+            Self::Huge => 1_500_000,
+        }
+    }
+}
+impl std::str::FromStr for MapSize {
+    type Err = String;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "duel" => Ok(Self::Duel),
+            "tiny" => Ok(Self::Tiny),
+            "small" => Ok(Self::Small),
+            "standard" => Ok(Self::Standard),
+            "large" => Ok(Self::Large),
+            "huge" => Ok(Self::Huge),
+            _ => Err("map size must be duel, tiny, small, standard, large or huge".into()),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Era {
     #[default]
@@ -166,6 +212,8 @@ pub enum Production {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct District {
+    #[serde(default)]
+    pub construction_cost: i32,
     pub city: CityId,
     pub kind: Key,
     pub plot: PlotId,
@@ -181,6 +229,8 @@ pub struct Unit {
     pub movement: i32,
     pub attacks_remaining: u32,
     pub experience: u32,
+    #[serde(default)]
+    pub training_experience_percent: i32,
     pub promotions: BTreeSet<Key>,
     pub charges: u32,
     pub fortified: bool,
@@ -191,14 +241,7 @@ pub struct Unit {
     pub religious_strength: i32,
     pub embarked: bool,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct TradeRoute {
-    pub owner: PlayerId,
-    pub origin: CityId,
-    pub destination: CityId,
-    pub remaining_turns: u32,
-    pub yields: Yields,
-}
+pub use crate::trade::TradeRoute;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Relationship {
     pub at_war: bool,
@@ -265,6 +308,10 @@ pub enum Phase {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Game {
+    #[serde(default)]
+    pub map_size: MapSize,
+    #[serde(default)]
+    pub max_religions: Option<u32>,
     #[serde(default)]
     pub flow: crate::engine::Flow,
     pub schema_version: u32,

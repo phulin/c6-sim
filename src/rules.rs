@@ -59,8 +59,19 @@ pub enum UnitClass {
     Religious,
     Support,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnitAcquisition {
+    #[default]
+    Trainable,
+    PurchaseOnly,
+    GrantedOnly,
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
+    #[serde(default)]
+    pub can_create_national_park: bool,
+    #[serde(default)]
+    pub acquisition: UnitAcquisition,
     pub name: String,
     pub era: Era,
     pub class: UnitClass,
@@ -93,6 +104,8 @@ pub struct ResearchDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DistrictDef {
+    #[serde(default)]
+    pub great_people_points: Vec<(crate::culture::Class, i32)>,
     pub name: String,
     pub cost: i32,
     pub specialty: bool,
@@ -106,6 +119,8 @@ pub struct DistrictDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BuildingDef {
+    #[serde(default)]
+    pub great_people_points: Vec<(crate::culture::Class, i32)>,
     pub name: String,
     pub district: Key,
     pub cost: i32,
@@ -127,7 +142,7 @@ pub struct BuildingDef {
 pub struct ImprovementDef {
     pub name: String,
     pub yields: Yields,
-    pub housing: i32,
+    pub housing_hundredths: i32,
     pub amenities: i32,
     pub valid_terrains: Vec<Terrain>,
     pub valid_resources: Vec<Key>,
@@ -141,8 +156,35 @@ pub enum ResourceClass {
     Luxury,
     Strategic,
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ResourceAcquisition {
+    #[default]
+    Map,
+    Granted,
+}
+fn default_amenity_cities() -> u32 {
+    4
+}
+impl Default for ResourceDef {
+    fn default() -> Self {
+        Self {
+            acquisition: ResourceAcquisition::Map,
+            amenity_cities: 4,
+            name: String::new(),
+            class: ResourceClass::default(),
+            yields: Yields::ZERO,
+            valid_terrains: Vec::new(),
+            improvement: String::new(),
+            reveal_technology: None,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ResourceDef {
+    #[serde(default)]
+    pub acquisition: ResourceAcquisition,
+    #[serde(default = "default_amenity_cities")]
+    pub amenity_cities: u32,
     pub name: String,
     pub class: ResourceClass,
     pub yields: Yields,
@@ -188,8 +230,16 @@ pub struct WonderDef {
     pub amenities: i32,
     pub modifiers: Vec<Modifier>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProjectProcess {
+    Food,
+    Faith,
+    Gold,
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ProjectDef {
+    #[serde(default)]
+    pub process: Option<ProjectProcess>,
     pub name: String,
     pub cost: i32,
     pub district: Option<Key>,

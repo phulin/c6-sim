@@ -19,6 +19,10 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
         "unsupported game schema",
     )?;
     require(
+        game.max_religions != Some(0),
+        "religion limit must be positive",
+    )?;
+    require(
         !rules.id.is_empty() && game.ruleset_id == rules.id,
         "ruleset identity mismatch",
     )?;
@@ -40,6 +44,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
             "invalid pending city capture",
         )?;
     }
+    crate::trade::validate_state(game)?;
     crate::geography::validate_state(rules, game)?;
     crate::diplomacy::validate_state(rules, game)?;
     crate::environment::validate_state(rules, game)?;
@@ -143,8 +148,11 @@ fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
     }
     if let Some(k) = &plot.resource {
         require(
-            rules.resources.contains_key(k),
-            format!("unknown resource {k}"),
+            rules
+                .resources
+                .get(k)
+                .is_some_and(|d| d.acquisition == crate::rules::ResourceAcquisition::Map),
+            format!("unknown or grant-only map resource {k}"),
         )?;
     }
     if let Some(i) = &plot.improvement {
@@ -607,10 +615,17 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     }
     for d in rules.resources.values() {
         require(
-            rules.improvements.contains_key(&d.improvement)
-                && d.reveal_technology
-                    .as_ref()
-                    .is_none_or(|k| rules.technologies.contains_key(k)),
+            (match d.acquisition {
+                crate::rules::ResourceAcquisition::Map => {
+                    rules.improvements.contains_key(&d.improvement)
+                }
+                crate::rules::ResourceAcquisition::Granted => {
+                    d.improvement.is_empty() && d.valid_terrains.is_empty()
+                }
+            }) && d
+                .reveal_technology
+                .as_ref()
+                .is_none_or(|k| rules.technologies.contains_key(k)),
             "invalid resource definition",
         )?;
     }
@@ -629,10 +644,14 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     }
     for d in rules.projects.values() {
         require(
-            d.cost > 0
-                && d.district
-                    .as_ref()
-                    .is_none_or(|k| rules.districts.contains_key(k)),
+            (if d.process.is_some() {
+                d.cost == 0
+            } else {
+                d.cost > 0
+            }) && d
+                .district
+                .as_ref()
+                .is_none_or(|k| rules.districts.contains_key(k)),
             "invalid project cost or district",
         )?;
         validate_requirements(rules, &d.requirements)?;

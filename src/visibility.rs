@@ -79,6 +79,7 @@ pub struct Observation {
 /// by `observe_with_rules`; `None` explicitly means the view was not requested.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DomainViews {
+    pub trade: Option<crate::trade::Observation>,
     pub religion: Option<crate::religion::Observation>,
     pub tactics: Option<crate::tactics::Observation>,
     pub culture: Option<crate::culture::CultureObservation>,
@@ -109,10 +110,8 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
                 &mut visible,
             );
         }
-        for person in &game.systems.culture.people {
-            if person.owner == id && person.charges > 0 {
-                reveal_radius(game, person.plot, 2, false, &mut visible);
-            }
+        for plot in crate::culture::people_sight_sources(game, id) {
+            reveal_radius(game, plot, 2, false, &mut visible);
         }
         for (_, city) in game.cities.iter().filter(|(_, c)| c.owner == id) {
             reveal_radius(game, city.plot, 3, false, &mut visible);
@@ -128,6 +127,10 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
                         .and_then(|k| rules.resources.get(k))
                         .and_then(|r| r.reveal_technology.as_ref())
                         .is_some_and(|k| !technologies.contains(k))
+                        && !v
+                            .resource
+                            .as_ref()
+                            .is_some_and(|key| crate::culture::resource_revealed(game, id, key))
                     {
                         v.resource = None;
                     }
@@ -242,6 +245,7 @@ pub fn observe_with_rules(
 ) -> Result<Observation, String> {
     let mut view = observe(game, actor)?;
     view.domains = DomainViews {
+        trade: Some(crate::trade::observe(rules, game, actor)),
         religion: crate::religion::observe(rules, game, actor),
         tactics: Some(crate::tactics::observe(rules, game, actor)),
         culture: Some(crate::culture::observation_with_rules(rules, game, actor)),

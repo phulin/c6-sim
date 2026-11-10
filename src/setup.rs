@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameConfig {
+    #[serde(default)]
+    pub map_size: crate::model::MapSize,
+    #[serde(default)]
+    pub max_religions: Option<u32>,
     pub seed: u64,
     pub width: u32,
     pub height: u32,
@@ -14,6 +18,8 @@ pub struct GameConfig {
 impl Default for GameConfig {
     fn default() -> Self {
         Self {
+            map_size: crate::model::MapSize::Standard,
+            max_religions: None,
             seed: 1,
             width: 36,
             height: 24,
@@ -227,7 +233,12 @@ pub fn new_game_with_roster(
         }
         starts.push(p);
     }
+    if config.max_religions == Some(0) {
+        return Err("religion limit must be positive".into());
+    }
     let mut game = Game {
+        map_size: config.map_size,
+        max_religions: config.max_religions,
         flow: crate::engine::Flow::default(),
         schema_version: crate::engine::SNAPSHOT_VERSION,
         ruleset_id: rules.id.clone(),
