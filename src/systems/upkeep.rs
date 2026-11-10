@@ -108,7 +108,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
             continue;
         }
         if r.remaining_turns <= 1 {
-            let Some(plot) = crate::engine::deployment_plot(rules, game, r.origin, "trader") else {
+            let Some(plot) = crate::query::deployment_plot(rules, game, r.origin, "trader") else {
                 game.trade_routes.get_mut(id).unwrap().remaining_turns = 0;
                 continue;
             };
