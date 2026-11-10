@@ -470,6 +470,20 @@ fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Uni
         + crate::rock_bands::movement_bonus(game, id)
         + crate::religion::movement_bonus(game, unit)
         + crate::ordinary_content::unit_movement_bonus(rules, game, id);
+    let policy_range = if d.ranged > 0 || d.bombard > 0 {
+        crate::ordinary_content::active_policy_effects(game, unit.owner)
+            .filter_map(|effect| {
+                if let crate::ordinary_content::PolicyEffect::CombatRange(range) = effect {
+                    Some(range)
+                } else {
+                    None
+                }
+            })
+            .sum::<i32>()
+            .max(0) as u32
+    } else {
+        0
+    };
     Some(UnitStats {
         melee: if melee > 0 {
             (melee - wounded + strength).max(0)
@@ -488,6 +502,7 @@ fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Uni
         },
         movement: movement.max(1),
         range: d.range
+            + policy_range
             + crate::tactics::range_bonus(rules, game, id)
             + if d.class == UnitClass::Siege {
                 crate::tactics::siege_range_bonus(game, id)
