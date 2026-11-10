@@ -410,6 +410,8 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
 fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats> {
     let unit = game.units.get(id)?;
     let d = rules.units.get(&unit.kind)?;
+    let melee =
+        crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner).unwrap_or(d.melee);
     let wound_reduction: i32 = crate::ordinary_content::active_policy_effects(game, unit.owner)
         .filter_map(|effect| {
             if let crate::ordinary_content::PolicyEffect::InjuryPenaltyReduction(percent) = effect {
@@ -469,8 +471,8 @@ fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Uni
         + crate::religion::movement_bonus(game, unit)
         + crate::ordinary_content::unit_movement_bonus(rules, game, id);
     Some(UnitStats {
-        melee: if d.melee > 0 {
-            (d.melee - wounded + strength).max(0)
+        melee: if melee > 0 {
+            (melee - wounded + strength).max(0)
         } else {
             0
         },
