@@ -1,6 +1,8 @@
 //! Approximate espionage with external mission, escape and promotion decisions.
+mod options;
 mod turns;
 use crate::{ids::*, model::*, rules::*};
+pub use options::action_options;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub use turns::{on_player_turn, on_round, reconcile, success_probability, validate_state};
