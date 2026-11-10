@@ -1,0 +1,396 @@
+use c6_sim::{
+    content::stock_ruleset,
+    culture::{self, Ability, ArtKind, Class, Command, Payment, Slot, Target, Work, WorkKind},
+    ids::*,
+    model::*,
+    setup::{GameConfig, new_game},
+};
+fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId) {
+    let rules = stock_ruleset();
+    let mut g = new_game(
+        &rules,
+        GameConfig {
+            major_players: 3,
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let actor = PlayerId(0);
+    let plot = g
+        .players
+        .get(actor)
+        .unwrap()
+        .units
+        .first()
+        .and_then(|id| g.units.get(*id))
+        .unwrap()
+        .plot;
+    let city = g.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot,
+        population: 3,
+        capital: true,
+        territory: [plot].into(),
+        ..City::default()
+    });
+    g.players.get_mut(actor).unwrap().cities.push(city);
+    g.players.get_mut(actor).unwrap().capital = Some(city);
+    g.board.get_mut(plot).unwrap().owner = Some(actor);
+    g.board.get_mut(plot).unwrap().city = Some(city);
+    for (kind, buildings) in [
+        (
+            "theater_square",
+            vec!["amphitheater", "art_museum", "broadcast_center"],
+        ),
+        ("campus", vec!["library"]),
+    ] {
+        let d = g.districts.insert(District {
+            city,
+            kind: kind.into(),
+            plot,
+            buildings: buildings.into_iter().map(str::to_string).collect(),
+            ..District::default()
+        });
+        g.cities.get_mut(city).unwrap().districts.push(d);
+    }
+    (rules, g, city)
+}
+fn select(g: &mut Game, class: Class, id: &str) {
+    for d in culture::roster()
+        .iter()
+        .filter(|d| d.class == class && d.id != id)
+    {
+        g.systems.culture.claimed.insert(d.id.clone());
+    }
+}
+fn execute(r: &c6_sim::rules::Ruleset, g: &mut Game, c: Command) {
+    culture::validate(r, g, PlayerId(0), &c).unwrap();
+    culture::apply(r, g, PlayerId(0), c);
+}
+#[test]
+fn points_are_independent_and_recruit_requires_targeted_activation() {
+    let (r, mut g, city) = fixture();
+    select(&mut g, Class::Writer, "homer");
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .great_people_points
+        .insert("scientist".into(), 6000);
+    assert!(
+        culture::validate(
+            &r,
+            &g,
+            PlayerId(0),
+            &Command::Recruit {
+                class: Class::Writer,
+                payment: Payment::Points
+            }
+        )
+        .is_err()
+    );
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .great_people_points
+        .insert("writer".into(), 6000);
+    execute(
+        &r,
+        &mut g,
+        Command::Recruit {
+            class: Class::Writer,
+            payment: Payment::Points,
+        },
+    );
+    assert!(g.systems.culture.works.is_empty());
+    let slot = Slot {
+        city,
+        building: "amphitheater".into(),
+        index: 0,
+    };
+    execute(
+        &r,
+        &mut g,
+        Command::Activate {
+            person: 0,
+            target: Target::Slot(slot.clone()),
+        },
+    );
+    assert_eq!(g.systems.culture.works[0].name, "Iliad");
+    assert_eq!(g.systems.culture.people[0].charges, 1);
+    assert!(
+        culture::validate(
+            &r,
+            &g,
+            PlayerId(0),
+            &Command::Activate {
+                person: 0,
+                target: Target::Slot(slot)
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(
+        g.players.get(PlayerId(0)).unwrap().great_people_points["scientist"],
+        6000
+    );
+    assert_eq!(culture::city_yields(&r, &g, city).culture, 200);
+}
+#[test]
+fn works_validate_slots_swaps_and_theming() {
+    let (r, mut g, city) = fixture();
+    for (i, creator) in ["donatello", "michelangelo", "boris_orlovsky"]
+        .into_iter()
+        .enumerate()
+    {
+        g.systems.culture.works.push(Work {
+            name: format!("work{i}"),
+            creator: creator.into(),
+            kind: WorkKind::Art(ArtKind::Sculpture),
+            era: Era::Renaissance,
+            origin: PlayerId(0),
+            location: Slot {
+                city,
+                building: "art_museum".into(),
+                index: i as u8,
+            },
+        });
+    }
+    assert!(culture::themed(&g, city, "art_museum"));
+    assert_eq!(culture::city_yields(&r, &g, city).culture, 1800);
+    assert_eq!(culture::tourism(&g, PlayerId(0)), 1800);
+    let wrong = Command::MoveWork {
+        work: 0,
+        to: Slot {
+            city,
+            building: "amphitheater".into(),
+            index: 0,
+        },
+    };
+    assert!(culture::validate(&r, &g, PlayerId(0), &wrong).is_err());
+    execute(
+        &r,
+        &mut g,
+        Command::SwapWorks {
+            first: 0,
+            second: 1,
+        },
+    );
+    assert_eq!(g.systems.culture.works[0].location.index, 1);
+    execute(
+        &r,
+        &mut g,
+        Command::MoveWork {
+            work: 0,
+            to: Slot {
+                city,
+                building: "palace".into(),
+                index: 0,
+            },
+        },
+    );
+    assert!(!culture::themed(&g, city, "art_museum"));
+    g.cities.get_mut(city).unwrap().owner = PlayerId(1);
+    assert_eq!(culture::tourism(&g, PlayerId(0)), 0);
+    assert_eq!(culture::tourism(&g, PlayerId(1)), 900);
+    assert!(
+        culture::validate(
+            &r,
+            &g,
+            PlayerId(0),
+            &Command::SwapWorks {
+                first: 0,
+                second: 1
+            }
+        )
+        .is_err()
+    );
+}
+#[test]
+fn tourism_rounds_each_rival_and_queries_preserve_state() {
+    let (r, mut g, city) = fixture();
+    let actor = PlayerId(0);
+    g.systems.culture.works.push(Work {
+        name: "test".into(),
+        creator: "homer".into(),
+        kind: WorkKind::Writing,
+        era: Era::Classical,
+        origin: actor,
+        location: Slot {
+            city,
+            building: "amphitheater".into(),
+            index: 0,
+        },
+    });
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .met
+        .extend([PlayerId(1), PlayerId(2)]);
+    culture::record_culture(&mut g, PlayerId(1), 10000);
+    culture::record_culture(&mut g, PlayerId(2), 10000);
+    g.systems
+        .culture
+        .tourism_by_target
+        .insert(actor, [(PlayerId(1), 59999), (PlayerId(2), 59999)].into());
+    culture::on_player_turn(&r, &mut g, actor);
+    assert_eq!(g.players.get(actor).unwrap().visiting_tourists, 2);
+    assert!(culture::has_culture_victory(&g, actor));
+    let before = serde_json::to_string(&g).unwrap();
+    let a = culture::legal_commands(&r, &g, actor);
+    let b = culture::legal_commands(&r, &g, actor);
+    assert_eq!(a, b);
+    assert_eq!(before, serde_json::to_string(&g).unwrap());
+    assert!(g.players.get(actor).unwrap().great_people_points["scientist"] > 0);
+    assert!(g.players.get(actor).unwrap().great_people_points["writer"] > 0);
+}
+#[test]
+fn pass_retains_points_and_all_players_passing_advances_pool() {
+    let (r, mut g, _) = fixture();
+    let first = culture::candidate(&g, Class::Writer).unwrap().clone();
+    for actor in [PlayerId(0), PlayerId(1), PlayerId(2)] {
+        g.players
+            .get_mut(actor)
+            .unwrap()
+            .great_people_points
+            .insert("writer".into(), first.cost);
+        let cmd = Command::Pass {
+            class: Class::Writer,
+        };
+        culture::validate(&r, &g, actor, &cmd).unwrap();
+        culture::apply(&r, &mut g, actor, cmd);
+        assert_eq!(
+            g.players.get(actor).unwrap().great_people_points["writer"],
+            first.cost
+        );
+    }
+    assert_ne!(culture::candidate(&g, Class::Writer).unwrap().id, first.id);
+    assert_eq!(culture::roster().len(), 202);
+    assert!(
+        culture::roster()
+            .iter()
+            .any(|d| matches!(d.ability, Ability::Unsupported(_)))
+    );
+}
+#[test]
+fn prophet_recruit_spawns_real_unit_and_no_alternate_founding() {
+    let (r, mut g, _) = fixture();
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .great_people_points
+        .insert("prophet".into(), 10000);
+    execute(
+        &r,
+        &mut g,
+        Command::Recruit {
+            class: Class::Prophet,
+            payment: Payment::Points,
+        },
+    );
+    assert!(
+        g.players
+            .get(PlayerId(0))
+            .unwrap()
+            .units
+            .iter()
+            .any(|id| g.units.get(*id).unwrap().kind == "great_prophet")
+    );
+    assert!(g.world.religions.is_empty());
+    assert_eq!(g.systems.culture.people[0].charges, 0);
+}
+#[test]
+fn archaeology_creates_artifacts_with_external_origin_choice() {
+    let (r, mut g, city) = fixture();
+    let actor = PlayerId(0);
+    let plot = g.cities.get(city).unwrap().plot;
+    let d = g.cities.get(city).unwrap().districts[0];
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .insert("archaeological_museum".into());
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("natural_history".into());
+    g.players.get_mut(actor).unwrap().visible.insert(plot);
+    g.systems.culture.sites.insert(
+        plot,
+        culture::Site {
+            era: Era::Ancient,
+            civilizations: vec![PlayerId(0), PlayerId(1)],
+        },
+    );
+    let unit = g.units.insert(Unit {
+        owner: actor,
+        kind: "archaeologist".into(),
+        plot,
+        hp: 100,
+        movement: 400,
+        charges: 3,
+        ..Unit::default()
+    });
+    g.players.get_mut(actor).unwrap().units.push(unit);
+    execute(
+        &r,
+        &mut g,
+        Command::Excavate {
+            unit,
+            site: plot,
+            origin: PlayerId(1),
+            to: Slot {
+                city,
+                building: "archaeological_museum".into(),
+                index: 0,
+            },
+        },
+    );
+    assert_eq!(g.systems.culture.works[0].kind, WorkKind::Artifact);
+    assert_eq!(g.systems.culture.works[0].origin, PlayerId(1));
+    assert!(g.systems.culture.excavated.contains(&plot));
+    assert!(!g.systems.culture.sites.contains_key(&plot));
+    assert_eq!(g.units.get(unit).unwrap().charges, 2);
+}
+#[test]
+fn naturalists_cost_faith_and_parks_require_diamond_owned_land() {
+    let (r, mut g, city) = fixture();
+    let actor = PlayerId(0);
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("conservation".into());
+    g.players.get_mut(actor).unwrap().faith = 200000;
+    let cost = culture::naturalist_cost(&g, actor);
+    execute(&r, &mut g, Command::PurchaseNaturalist { city });
+    assert_eq!(g.players.get(actor).unwrap().faith, 200000 - cost);
+    assert!(culture::naturalist_cost(&g, actor) > cost);
+    let unit = g
+        .units
+        .iter()
+        .find(|(_, u)| u.kind == "naturalist")
+        .unwrap()
+        .0;
+    let h = c6_sim::hex::Hex { q: 5, r: 5 };
+    let coords = [h, h.neighbor(0), h.neighbor(1), h.neighbor(0).neighbor(1)];
+    let plots = coords.map(|h| g.board.id_at(h).unwrap());
+    for plot in plots {
+        let t = g.board.get_mut(plot).unwrap();
+        *t = Plot {
+            owner: Some(actor),
+            appeal: 3,
+            ..Plot::default()
+        };
+        g.cities.get_mut(city).unwrap().territory.insert(plot);
+    }
+    g.units.get_mut(unit).unwrap().plot = plots[0];
+    let cmd = Command::FoundPark { unit, city, plots };
+    execute(&r, &mut g, cmd);
+    assert!(g.units.get(unit).is_none());
+    assert_eq!(culture::tourism(&g, actor), 1200);
+    assert!(culture::protected_plot(&g, plots[0]));
+}
