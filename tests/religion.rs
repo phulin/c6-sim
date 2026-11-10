@@ -340,3 +340,172 @@ fn founder_benefits_and_worship_category_are_exclusive() {
     assert!(!religion::worship_building_allowed(&g, a, "wat"));
     assert!(religion::worship_building_allowed(&g, a, "mosque"));
 }
+#[test]
+fn gathering_storm_beliefs_use_adjacency_housing_and_city_income() {
+    let (r, mut g, a, _) = fixture();
+    let faith = found(&r, &mut g, a);
+    let plot = g.cities.get(a).unwrap().plot;
+    let neighbor = g.board.neighbors(plot)[0];
+    g.board.get_mut(neighbor).unwrap().terrain = Terrain::Mountain;
+    let base = c6_sim::query::district_adjacency(&r, &g, plot, "holy_site").faith;
+    g.world
+        .religions
+        .get_mut(faith)
+        .unwrap()
+        .beliefs
+        .insert("work_ethic".into());
+    assert_eq!(religion::city_yields(&r, &g, a).production, base);
+    g.cities.get_mut(a).unwrap().population = 40;
+    g.cities
+        .get_mut(a)
+        .unwrap()
+        .religion_followers
+        .insert(faith, 40);
+    assert_eq!(religion::city_yields(&r, &g, a).production, base);
+    g.world
+        .religions
+        .get_mut(faith)
+        .unwrap()
+        .beliefs
+        .insert("feed_the_world".into());
+    assert_eq!(religion::housing(&g, a), 4);
+    assert_eq!(religion::city_yields(&r, &g, a).food, 600);
+    let gold = g.players.get(PlayerId(0)).unwrap().gold;
+    religion::on_player_turn(&r, &mut g, PlayerId(0));
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold - gold, 300);
+}
+#[test]
+fn current_worship_upkeep_applies_without_a_founded_religion_and_age_survives_capture() {
+    let (r, mut g, a, b) = fixture();
+    let d = g.cities.get(b).unwrap().districts[0];
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .extend(["pagoda".into(), "dar_e_mehr".into()]);
+    g.world.era = Era::Classical;
+    religion::building_completed(&mut g, b, "dar_e_mehr");
+    g.world.era = Era::Renaissance;
+    let favor = g.players.get(PlayerId(1)).unwrap().diplomatic_favor;
+    religion::on_player_turn(&r, &mut g, PlayerId(1));
+    assert_eq!(
+        g.players.get(PlayerId(1)).unwrap().diplomatic_favor - favor,
+        1
+    );
+    assert_eq!(religion::city_yields(&r, &g, b).faith, 200);
+    g.cities.get_mut(b).unwrap().owner = PlayerId(0);
+    assert_eq!(religion::city_yields(&r, &g, b).faith, 200);
+    religion::building_repaired(&mut g, b, "dar_e_mehr");
+    assert_eq!(religion::city_yields(&r, &g, b).faith, 0);
+    assert!(
+        !religion::beliefs()
+            .iter()
+            .any(|b| b.key == "church_property")
+    );
+    let _ = a;
+}
+#[test]
+fn religious_community_routes_replace_historical_housing() {
+    let (r, mut g, a, b) = fixture();
+    let faith = found(&r, &mut g, a);
+    g.world
+        .religions
+        .get_mut(faith)
+        .unwrap()
+        .beliefs
+        .insert("religious_community".into());
+    assert_eq!(religion::housing(&g, a), 0);
+    g.trade_routes.insert(TradeRoute {
+        owner: PlayerId(0),
+        origin: a,
+        destination: b,
+        remaining_turns: 30,
+        yields: Default::default(),
+    });
+    assert_eq!(religion::city_yields(&r, &g, a).gold, 600);
+    let route = g.trade_routes.ids().next().unwrap();
+    g.trade_routes.get_mut(route).unwrap().remaining_turns = 0;
+    assert_eq!(religion::city_yields(&r, &g, a).gold, 0);
+}
+#[test]
+fn pantheon_rewards_are_atomic_and_growth_hooks_are_bonuses() {
+    let (r, mut g, a, _) = fixture();
+    assert_eq!(religion::border_growth_percent(&g, PlayerId(0)), 0);
+    let cmd = Command::SelectPantheon {
+        belief: "religious_settlements".into(),
+    };
+    let before = serde_json::to_string(&g).unwrap();
+    assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_err());
+    religion::apply(&r, &mut g, PlayerId(0), cmd.clone());
+    assert_eq!(serde_json::to_string(&g).unwrap(), before);
+    g.players.get_mut(PlayerId(0)).unwrap().capital = Some(a);
+    let plot = g.cities.get(a).unwrap().plot;
+    for id in std::iter::once(plot).chain(g.board.neighbors(plot)) {
+        g.board.get_mut(id).unwrap().terrain = Terrain::Grassland;
+    }
+    assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
+    let n = g
+        .units
+        .iter()
+        .filter(|(_, u)| u.kind == "settler" && u.owner == PlayerId(0))
+        .count();
+    religion::apply(&r, &mut g, PlayerId(0), cmd);
+    assert_eq!(
+        g.units
+            .iter()
+            .filter(|(_, u)| u.kind == "settler" && u.owner == PlayerId(0))
+            .count(),
+        n + 1
+    );
+    assert_eq!(religion::border_growth_percent(&g, PlayerId(0)), 15);
+}
+#[test]
+fn religious_strength_and_moksha_pressure_have_executable_consumers() {
+    use c6_sim::modifier::{Condition, Effect, Modifier, Target};
+    let (r, mut g, a, b) = fixture();
+    let faith = found(&r, &mut g, a);
+    let other = g.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        name: "Other".into(),
+        ..Default::default()
+    });
+    let attacker = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    let defender = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(other), 3);
+    let cmd = Command::TheologicalCombat { attacker, defender };
+    let mut control = g.clone();
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .modifiers
+        .push(Modifier {
+            target: Target::Unit,
+            condition: Condition::Always,
+            effect: Effect::ReligiousStrength(15),
+        });
+    religion::apply(&r, &mut control, PlayerId(0), cmd.clone());
+    religion::apply(&r, &mut g, PlayerId(0), cmd);
+    assert_eq!(
+        control.units.get(defender).unwrap().hp - g.units.get(defender).unwrap().hp,
+        15
+    );
+    assert_eq!(g.rng, control.rng);
+    g.cities.get_mut(b).unwrap().religious_pressure.clear();
+    g.cities.get_mut(b).unwrap().religion_followers.clear();
+    let mut control = g.clone();
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "moksha".into(),
+            city: Some(a),
+            established_turn: 0,
+            ..Default::default()
+        });
+    religion::on_round(&r, &mut g);
+    religion::on_round(&r, &mut control);
+    assert_eq!(
+        g.cities.get(b).unwrap().religious_pressure[&faith],
+        control.cities.get(b).unwrap().religious_pressure[&faith] * 2
+    );
+}
