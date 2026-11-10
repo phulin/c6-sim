@@ -9,6 +9,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub mod catalog;
+pub mod traits;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CivilizationDef {
@@ -46,6 +47,8 @@ pub struct UniqueContent {
 /// the definition's `unsupported` list, rather than pretending to be implemented.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Ability {
+    /// Contextual public-rules mechanics, evaluated by `traits` with authoritative state.
+    Rule(traits::Trait),
     TerrainYields {
         terrain: Terrain,
         yields: Yields,

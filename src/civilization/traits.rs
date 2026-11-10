@@ -1,0 +1,876 @@
+//! Contextual, public-Civilopedia-based mechanics. This remains an approximate simulator.
+//! Identity checks are confined to catalog installation; gameplay dispatches typed abilities.
+use super::{Ability, ContentKind, abilities, is_kind};
+use crate::{ids::*, model::*, rules::*, yields::Yields};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Trait {
+    MeijiRestoration,
+    GroteRivieren,
+    LandDownUnder,
+    Amazon,
+    GreatNusantara,
+    Seowon,
+    Observatory,
+    Hansa,
+    Acropolis,
+    SongsOfJeli,
+    Mita,
+    Mana,
+    Mayab,
+    IxMutalAjaw,
+    GrandTour,
+    Iteru,
+    NineDragonRiverDelta,
+    FreeImperialCities,
+    PlatosRepublic,
+    FoundingFathers,
+    GoldenLiberty,
+    Barbarossa,
+    KublaiKhan,
+    Kupe,
+    ExaltedGoddess,
+    Yongle,
+    LastBestWest,
+    BullMoose,
+    StrengthInUnity,
+    AgeOfSteam,
+    QhapaqNan,
+    SahelMerchants,
+    GrandEmbassy,
+}
+fn has(r: &Ruleset, p: &Player, t: Trait) -> bool {
+    abilities(r, p).any(|a| matches!(a, Ability::Rule(rule) if *rule == t))
+}
+fn y(food: i32, production: i32, gold: i32, science: i32, culture: i32, faith: i32) -> Yields {
+    Yields {
+        food: food.saturating_mul(100),
+        production: production.saturating_mul(100),
+        gold: gold.saturating_mul(100),
+        science: science.saturating_mul(100),
+        culture: culture.saturating_mul(100),
+        faith: faith.saturating_mul(100),
+    }
+}
+/// Called once after the base catalog and unique replacements have been installed.
+pub fn install(r: &mut Ruleset) {
+    use Trait::*;
+    for (id, traits) in [
+        ("japan", vec![MeijiRestoration]),
+        ("netherlands", vec![GroteRivieren]),
+        ("australia", vec![LandDownUnder]),
+        ("brazil", vec![Amazon]),
+        ("indonesia", vec![GreatNusantara]),
+        ("korea", vec![Seowon]),
+        ("maya", vec![Mayab, Observatory]),
+        ("germany", vec![FreeImperialCities, Hansa]),
+        ("greece", vec![PlatosRepublic, Acropolis]),
+        ("mali", vec![SongsOfJeli]),
+        ("inca", vec![Mita]),
+        ("maori", vec![Mana]),
+        ("france", vec![GrandTour]),
+        ("egypt", vec![Iteru]),
+        ("vietnam", vec![NineDragonRiverDelta]),
+        ("america", vec![FoundingFathers]),
+        ("poland", vec![GoldenLiberty]),
+        ("georgia", vec![StrengthInUnity]),
+    ] {
+        if let Some(c) = r.civilizations.get_mut(id) {
+            c.abilities.extend(traits.into_iter().map(Ability::Rule));
+        }
+    }
+    for (id, traits) in [
+        ("lady_six_sky", vec![IxMutalAjaw]),
+        ("frederick_barbarossa", vec![Barbarossa]),
+        ("kublai_khan", vec![KublaiKhan]),
+        ("kupe", vec![Kupe]),
+        ("gitarja", vec![ExaltedGoddess]),
+        ("yongle", vec![Yongle]),
+        ("wilfrid_laurier", vec![LastBestWest]),
+        ("teddy_roosevelt", vec![BullMoose]),
+        ("victoria_steam", vec![AgeOfSteam]),
+        ("pachacuti", vec![QhapaqNan]),
+        ("mansa_musa", vec![SahelMerchants]),
+        ("peter", vec![GrandEmbassy]),
+    ] {
+        if let Some(l) = r.leaders.get_mut(id) {
+            l.abilities.extend(traits.into_iter().map(Ability::Rule));
+        }
+    }
+    // Only rewrite the trait's own outstanding portions; generic unique-content gaps remain.
+    for (id, gap) in [
+        (
+            "korea",
+            "Three Kingdoms mine/farm yields and Seowon adjacency implemented; unique placement restrictions remain unsupported",
+        ),
+        (
+            "japan",
+            "Meiji Restoration implemented within simulator district adjacency rules",
+        ),
+        (
+            "netherlands",
+            "Grote Rivieren: Harbor culture bomb and flood-defense production unsupported",
+        ),
+        (
+            "australia",
+            "Land Down Under: pasture culture bombs unsupported",
+        ),
+        (
+            "brazil",
+            "Amazon: rainforest appeal and great-person refunds unsupported",
+        ),
+        (
+            "indonesia",
+            "Great Nusantara: coastal Entertainment Complex amenities unsupported",
+        ),
+        (
+            "germany",
+            "Free Imperial Cities implemented; Hansa detailed resource/aqueduct adjacency uses bounded simulator features",
+        ),
+        (
+            "greece",
+            "Plato's Republic implemented; Acropolis adjacency implemented",
+        ),
+        (
+            "mali",
+            "Songs of the Jeli: Commercial Hub building faith purchases unsupported",
+        ),
+        (
+            "inca",
+            "Mit'a mountain working/yields implemented; mountain tunnels are a separate infrastructure gap",
+        ),
+        (
+            "maori",
+            "Mana: ocean start/access, starting technologies, embarkation and harvesting/Writer restrictions unsupported; unimproved feature production and civic scaling implemented",
+        ),
+        (
+            "maya",
+            "Mayab: farm production for Observatory unsupported; housing, farm gold and luxury amenities implemented",
+        ),
+        ("france", "Grand Tour: doubled wonder tourism unsupported"),
+        ("egypt", "Iteru: flood immunity unsupported"),
+        (
+            "vietnam",
+            "Nine Dragon River Delta: district placement restrictions and early Woods planting unsupported",
+        ),
+        (
+            "america",
+            "Founding Fathers: diplomatic favor from wildcard slots unsupported",
+        ),
+        (
+            "poland",
+            "Golden Liberty: district/fort culture bombs unsupported",
+        ),
+        (
+            "georgia",
+            "Strength in Unity: era dedication effects unsupported",
+        ),
+    ] {
+        if let Some(c) = r.civilizations.get_mut(id)
+            && !c.unsupported.is_empty()
+        {
+            c.unsupported[0] = gap.into();
+        }
+    }
+    for (id, gap) in [
+        (
+            "lady_six_sky",
+            "Ix Mutal Ajaw: founding Builder and nearby combat strength unsupported",
+        ),
+        (
+            "frederick_barbarossa",
+            "Holy Roman Emperor: city-state combat strength unsupported",
+        ),
+        (
+            "kublai_khan",
+            "Gerege: first foreign trading-post Eureka/Inspirations unsupported",
+        ),
+        (
+            "kupe",
+            "Kupe's Voyage: sea start, pre-settlement science/culture and free first Builder unsupported",
+        ),
+        (
+            "gitarja",
+            "Exalted Goddess: naval faith purchases and religious embarkation unsupported",
+        ),
+        (
+            "yongle",
+            "Lijia: food/faith/gold conversion projects unsupported",
+        ),
+        (
+            "wilfrid_laurier",
+            "Last Best West: tundra/snow placement exceptions and tile discounts unsupported",
+        ),
+        (
+            "teddy_roosevelt",
+            "Antiquities and Parks: natural-wonder adjacency and National Park appeal unsupported",
+        ),
+        (
+            "victoria_steam",
+            "Age of Steam implemented within simulator city and resource model",
+        ),
+        ("pachacuti", "Qhapaq Nan: mountain tunnels unsupported"),
+        (
+            "mansa_musa",
+            "Sahel Merchants: Golden Age trade capacity unsupported",
+        ),
+        (
+            "peter",
+            "Grand Embassy implemented within simulator technology/civic-count route model",
+        ),
+    ] {
+        if let Some(l) = r.leaders.get_mut(id)
+            && !l.unsupported.is_empty()
+        {
+            l.unsupported[0] = gap.into();
+        }
+    }
+}
+fn family<'a>(r: &'a Ruleset, kind: &'a str) -> &'a str {
+    r.unique_content
+        .get(kind)
+        .and_then(|u| u.replaces.as_deref())
+        .unwrap_or(kind)
+}
+/// Final adjacency, including replacement-specific exceptions. `base` is the engine's ordinary adjacency.
+pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base: Yields) -> Yields {
+    let Some(p) = g.board.get(plot) else {
+        return base;
+    };
+    let Some(owner) = p.owner.and_then(|o| g.players.get(o)) else {
+        return base;
+    };
+    let Some(def) = r.districts.get(kind) else {
+        return base;
+    };
+    let fam = family(r, kind);
+    let neighbors: Vec<_> = g
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .filter_map(|id| g.board.get(id))
+        .collect();
+    let districts = neighbors.iter().filter(|p| p.district.is_some()).count() as i32;
+    let mut out = base;
+    if has(r, owner, Trait::MeijiRestoration) {
+        out += def.adjacency.scale_percent(districts * 50);
+    }
+    if has(r, owner, Trait::GroteRivieren)
+        && p.river
+        && matches!(fam, "campus" | "theater_square" | "industrial_zone")
+    {
+        out += def.adjacency.scale_percent(200);
+    }
+    if has(r, owner, Trait::LandDownUnder)
+        && matches!(
+            fam,
+            "campus" | "commercial_hub" | "holy_site" | "theater_square"
+        )
+    {
+        out += def.adjacency.scale_percent(if p.appeal >= 4 {
+            300
+        } else if p.appeal >= 2 {
+            100
+        } else {
+            0
+        });
+    }
+    if has(r, owner, Trait::Amazon)
+        && matches!(
+            fam,
+            "campus" | "commercial_hub" | "holy_site" | "theater_square"
+        )
+    {
+        let rainforest = neighbors
+            .iter()
+            .filter(|p| p.feature == Some(Feature::Rainforest))
+            .count() as i32;
+        // Ordinary simulator Campus/Holy Site currently award +0.5 per rainforest already.
+        out += def.adjacency.scale_percent(
+            rainforest
+                * if matches!(fam, "campus" | "holy_site") {
+                    50
+                } else {
+                    100
+                },
+        );
+    }
+    if has(r, owner, Trait::GreatNusantara)
+        && matches!(
+            fam,
+            "campus" | "holy_site" | "industrial_zone" | "theater_square"
+        )
+    {
+        out += def.adjacency.scale_percent(
+            neighbors
+                .iter()
+                .filter(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
+                .count() as i32
+                * 50,
+        );
+    }
+    if has(r, owner, Trait::Seowon) && kind == "seowon" {
+        out = y(0, 0, 0, (4 - districts).max(0), 0, 0);
+    }
+    if has(r, owner, Trait::Observatory) && kind == "observatory" {
+        let mut amount = districts * 50;
+        for n in &neighbors {
+            if let Some(i) = &n.improvement
+                && !i.pillaged
+            {
+                amount += match i.kind.as_str() {
+                    "plantation" => 200,
+                    "farm" => 50,
+                    _ => 0,
+                };
+            }
+        }
+        out = def.adjacency.scale_percent(amount);
+    }
+    if has(r, owner, Trait::Acropolis) && kind == "acropolis" {
+        out += def.adjacency.scale_percent(
+            districts * 50
+                + neighbors
+                    .iter()
+                    .filter(|p| p.city.is_some())
+                    .map(|p| if p.district.is_some() { 100 } else { 200 })
+                    .sum::<i32>(),
+        );
+    }
+    if has(r, owner, Trait::Hansa) && kind == "hansa" {
+        let mut amount = districts * 50;
+        for n in &neighbors {
+            if n.resource.is_some() {
+                amount += 100;
+            }
+            if let Some(d) = n.district.and_then(|id| g.districts.get(id))
+                && ["commercial_hub", "aqueduct", "dam", "canal"]
+                    .iter()
+                    .any(|k| is_kind(r, ContentKind::District, &d.kind, k))
+            {
+                amount += 200;
+            }
+        }
+        out = def.adjacency.scale_percent(amount);
+    }
+    out
+}
+
+/// Additional tile yields only; never recursively queries tile or city yields.
+pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
+    let Some(p) = g.board.get(id) else {
+        return Yields::ZERO;
+    };
+    let Some(owner) = p.owner.and_then(|o| g.players.get(o)) else {
+        return Yields::ZERO;
+    };
+    let mut out = infrastructure_yields(g, id);
+    let improvement = p.improvement.as_ref().filter(|i| !i.pillaged);
+    if has(r, owner, Trait::SongsOfJeli) && improvement.is_some_and(|i| i.kind == "mine") {
+        out += y(0, -1, 4, 0, 0, 0);
+    }
+    if has(r, owner, Trait::Mita) && p.terrain == Terrain::Mountain {
+        let farms = g
+            .board
+            .neighbors(id)
+            .iter()
+            .filter(|n| {
+                g.board.get(**n).is_some_and(|p| {
+                    p.improvement
+                        .as_ref()
+                        .is_some_and(|i| i.kind == "terrace_farm" && !i.pillaged)
+                })
+            })
+            .count() as i32;
+        out += y(farms, 2, 0, 0, 0, 0);
+    }
+    if has(r, owner, Trait::Mana)
+        && p.improvement.is_none()
+        && p.district.is_none()
+        && p.wonder.is_none()
+        && matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
+    {
+        out += y(
+            0,
+            1 + i32::from(owner.civics.contains("mercantilism"))
+                + 2 * i32::from(owner.civics.contains("conservation")),
+            0,
+            0,
+            0,
+            0,
+        );
+    }
+    if has(r, owner, Trait::Seowon)
+        && let Some(improvement) = improvement
+    {
+        let nearby = g.board.neighbors(id).iter().any(|n| {
+            g.board
+                .get(*n)
+                .and_then(|p| p.district)
+                .and_then(|d| g.districts.get(d))
+                .is_some_and(|d| d.kind == "seowon" && !d.pillaged)
+        });
+        if nearby {
+            out += match improvement.kind.as_str() {
+                "farm" => y(1, 0, 0, 0, 0, 0),
+                "mine" => y(0, 0, 0, 1, 0, 0),
+                _ => Yields::ZERO,
+            };
+        }
+    }
+    if has(r, owner, Trait::LastBestWest) && p.terrain == Terrain::Tundra {
+        out += match improvement.map(|i| i.kind.as_str()) {
+            Some("farm" | "camp") => y(2, 0, 0, 0, 0, 0),
+            Some("mine" | "lumber_mill") => y(0, 2, 0, 0, 0, 0),
+            _ => Yields::ZERO,
+        };
+    }
+    if has(r, owner, Trait::BullMoose) && p.appeal >= 4 {
+        let n: Vec<_> = g
+            .board
+            .neighbors(id)
+            .into_iter()
+            .filter_map(|n| g.board.get(n))
+            .collect();
+        if n.iter().any(|p| p.terrain == Terrain::Mountain) {
+            out += y(0, 0, 0, 2, 0, 0);
+        }
+        if n.iter().any(|p| p.feature == Some(Feature::Woods)) {
+            out += y(0, 0, 0, 0, 2, 0);
+        }
+    }
+    if has(r, owner, Trait::AgeOfSteam)
+        && p.resource.as_ref().is_some_and(|key| {
+            r.resources
+                .get(key)
+                .is_some_and(|d| d.class == ResourceClass::Strategic)
+        })
+    {
+        out += y(0, 2, 0, 0, 0, 0);
+    }
+    out
+}
+pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
+    let Some(c) = g.cities.get(id) else {
+        return Yields::ZERO;
+    };
+    let Some(p) = g.players.get(c.owner) else {
+        return Yields::ZERO;
+    };
+    let mut out = Yields::ZERO;
+    if has(r, p, Trait::SongsOfJeli) {
+        let deserts = g
+            .board
+            .neighbors(c.plot)
+            .iter()
+            .filter(|id| {
+                g.board
+                    .get(**id)
+                    .is_some_and(|p| p.terrain == Terrain::Desert)
+            })
+            .count() as i32;
+        out += y(deserts, 0, 0, 0, 0, deserts);
+    }
+    if has(r, p, Trait::ExaltedGoddess) && coastal(g, c.plot) {
+        out += y(0, 0, 0, 0, 0, 2);
+    }
+    if has(r, p, Trait::Yongle) && c.population >= 10 {
+        let n = c.population.min(i32::MAX as u32) as i32;
+        out += y(0, 0, n.saturating_mul(2), n, n, 0);
+    }
+    if has(r, p, Trait::NineDragonRiverDelta) {
+        for id in &c.districts {
+            if let Some(d) = g.districts.get(*id)
+                && !d.pillaged
+            {
+                let n = d.buildings.len() as i32;
+                out += match g.board.get(d.plot).and_then(|p| p.feature) {
+                    Some(Feature::Woods) => y(0, 0, 0, 0, n, 0),
+                    Some(Feature::Rainforest) => y(0, 0, 0, n, 0, 0),
+                    Some(Feature::Marsh) => y(0, n, 0, 0, 0, 0),
+                    _ => Yields::ZERO,
+                };
+            }
+        }
+    }
+    out
+}
+fn coastal(g: &Game, id: PlotId) -> bool {
+    g.board.neighbors(id).iter().any(|n| {
+        g.board
+            .get(*n)
+            .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
+    })
+}
+pub fn city_yield_percent(r: &Ruleset, g: &Game, id: CityId) -> i32 {
+    let Some(c) = g.cities.get(id) else { return 0 };
+    let Some(p) = g.players.get(c.owner) else {
+        return 0;
+    };
+    if has(r, p, Trait::IxMutalAjaw) && p.capital != Some(id) {
+        return if p
+            .capital
+            .and_then(|id| g.cities.get(id))
+            .and_then(|capital| g.board.distance(capital.plot, c.plot))
+            .is_some_and(|d| d <= 6)
+        {
+            10
+        } else {
+            -15
+        };
+    }
+    0
+}
+pub fn housing(r: &Ruleset, g: &Game, id: CityId) -> i32 {
+    let Some(c) = g.cities.get(id) else { return 0 };
+    let Some(p) = g.players.get(c.owner) else {
+        return 0;
+    };
+    let mut out = 0;
+    if has(r, p, Trait::LandDownUnder) && coastal(g, c.plot) {
+        out += 3;
+    }
+    if has(r, p, Trait::Mayab) {
+        // Cancel the ordinary freshwater/coast premium; farms supply +1 each.
+        if g.board.get(c.plot).is_some_and(|p| p.river) {
+            out -= 3;
+        } else if coastal(g, c.plot) {
+            out -= 1;
+        }
+        out += c
+            .territory
+            .iter()
+            .filter(|id| {
+                g.board.get(**id).is_some_and(|p| {
+                    p.improvement
+                        .as_ref()
+                        .is_some_and(|i| i.kind == "farm" && !i.pillaged)
+                })
+            })
+            .count() as i32;
+    }
+    if has(r, p, Trait::Kupe) && c.capital {
+        out += 3;
+    }
+    out
+}
+pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
+    let Some(c) = g.cities.get(id) else { return 0 };
+    let Some(p) = g.players.get(c.owner) else {
+        return 0;
+    };
+    let mut out = 0;
+    if has(r, p, Trait::Kupe) && c.capital {
+        out += 1;
+    }
+    if has(r, p, Trait::Mayab) {
+        out += g
+            .board
+            .neighbors(c.plot)
+            .iter()
+            .filter(|id| {
+                g.board
+                    .get(**id)
+                    .and_then(|p| p.resource.as_ref())
+                    .and_then(|k| r.resources.get(k))
+                    .is_some_and(|d| d.class == ResourceClass::Luxury)
+            })
+            .count() as i32;
+    }
+    out
+}
+pub fn can_work_mountains(r: &Ruleset, p: &Player) -> bool {
+    has(r, p, Trait::Mita)
+}
+pub fn founding_population(r: &Ruleset, p: &Player) -> u32 {
+    if has(r, p, Trait::Kupe) && p.cities.is_empty() {
+        2
+    } else {
+        1
+    }
+}
+pub fn specialty_district_capacity_bonus(r: &Ruleset, p: &Player) -> u32 {
+    u32::from(has(r, p, Trait::FreeImperialCities))
+}
+
+pub fn extra_policy_slots(r: &Ruleset, p: &Player) -> [u32; 4] {
+    [
+        u32::from(has(r, p, Trait::Barbarossa)),
+        u32::from(has(r, p, Trait::KublaiKhan)),
+        0,
+        u32::from(has(r, p, Trait::PlatosRepublic)) + u32::from(has(r, p, Trait::GoldenLiberty)),
+    ]
+}
+pub fn convert_diplomatic_slots(r: &Ruleset, p: &Player) -> bool {
+    has(r, p, Trait::FoundingFathers)
+}
+pub fn convert_military_slot(r: &Ruleset, p: &Player) -> bool {
+    has(r, p, Trait::GoldenLiberty)
+}
+pub fn contextual_production_percent(
+    r: &Ruleset,
+    g: &Game,
+    id: CityId,
+    production: &Production,
+) -> i32 {
+    let Some(c) = g.cities.get(id) else { return 0 };
+    let Some(p) = g.players.get(c.owner) else {
+        return 0;
+    };
+    let mut out = 0;
+    if has(r, p, Trait::SongsOfJeli)
+        && matches!(production, Production::Unit(_) | Production::Building(_))
+    {
+        out -= 30;
+    }
+    if has(r, p, Trait::Iteru)
+        && matches!(
+            production,
+            Production::District { .. } | Production::Wonder { .. }
+        )
+    {
+        let plot = match production {
+            Production::District { plot, .. } | Production::Wonder { plot, .. } => Some(*plot),
+            _ => None,
+        };
+        if plot.and_then(|id| g.board.get(id)).is_some_and(|p| p.river) {
+            out += 15;
+        }
+    }
+    if has(r, p, Trait::GrandTour)
+        && let Production::Wonder { kind, .. } = production
+        && r.wonders.get(kind).is_some_and(|d| {
+            d.requirements
+                .technology
+                .as_ref()
+                .and_then(|k| r.technologies.get(k))
+                .or_else(|| d.requirements.civic.as_ref().and_then(|k| r.civics.get(k)))
+                .is_some_and(|d| {
+                    matches!(d.era, Era::Medieval | Era::Renaissance | Era::Industrial)
+                })
+        })
+    {
+        out += 20;
+    }
+    if has(r, p, Trait::StrengthInUnity)
+        && let Production::Building(kind) = production
+        && r.buildings.get(kind).is_some_and(|b| b.defense > 0)
+    {
+        out += 50;
+    }
+    out
+}
+/// Extra route yields requiring origin/destination state. Existing flat trade hook stays separate.
+pub fn contextual_trade_yields(
+    r: &Ruleset,
+    g: &Game,
+    origin: CityId,
+    destination: CityId,
+) -> Yields {
+    let Some(a) = g.cities.get(origin) else {
+        return Yields::ZERO;
+    };
+    let Some(b) = g.cities.get(destination) else {
+        return Yields::ZERO;
+    };
+    let Some(p) = g.players.get(a.owner) else {
+        return Yields::ZERO;
+    };
+    let mut out = Yields::ZERO;
+    if a.owner == b.owner && has(r, p, Trait::QhapaqNan) {
+        out += y(
+            a.territory
+                .iter()
+                .filter(|id| {
+                    g.board
+                        .get(**id)
+                        .is_some_and(|p| p.terrain == Terrain::Mountain)
+                })
+                .count() as i32,
+            0,
+            0,
+            0,
+            0,
+            0,
+        );
+    }
+    if a.owner != b.owner && has(r, p, Trait::SahelMerchants) {
+        out += y(
+            0,
+            0,
+            a.territory
+                .iter()
+                .filter(|id| {
+                    g.board
+                        .get(**id)
+                        .is_some_and(|p| p.terrain == Terrain::Desert && !p.hills)
+                })
+                .count() as i32,
+            0,
+            0,
+            0,
+        );
+    }
+    if a.owner != b.owner
+        && has(r, p, Trait::GrandEmbassy)
+        && let Some(other) = g.players.get(b.owner)
+    {
+        let tech = other
+            .technologies
+            .len()
+            .saturating_sub(p.technologies.len()) as i32
+            / 3;
+        let civic = other.civics.len().saturating_sub(p.civics.len()) as i32 / 3;
+        out += y(0, 0, 0, tech, civic, 0);
+    }
+    out
+}
+
+/// Per-yield percentages applied by the city query before additive production-specific bonuses.
+pub fn city_yield_percent_by_type(r: &Ruleset, g: &Game, id: CityId) -> Yields {
+    let Some(c) = g.cities.get(id) else {
+        return Yields::ZERO;
+    };
+    let Some(p) = g.players.get(c.owner) else {
+        return Yields::ZERO;
+    };
+    let mut out = Yields::ZERO;
+    if has(r, p, Trait::AgeOfSteam) {
+        out.production = 10
+            * c.districts
+                .iter()
+                .filter_map(|id| g.districts.get(*id))
+                .filter(|d| {
+                    !d.pillaged && is_kind(r, ContentKind::District, &d.kind, "industrial_zone")
+                })
+                .map(|d| d.buildings.len() as i32)
+                .sum::<i32>();
+    }
+    out
+}
+
+fn plot_city(g: &Game, id: PlotId) -> Option<(CityId, &City)> {
+    let owner = g.board.get(id)?.owner?;
+    g.cities
+        .iter()
+        .find(|(_, c)| c.owner == owner && c.territory.contains(&id))
+}
+fn active_building(g: &Game, c: &City, kind: &str) -> bool {
+    c.districts
+        .iter()
+        .filter_map(|id| g.districts.get(*id))
+        .any(|d| !d.pillaged && d.buildings.contains(kind))
+}
+fn terrain_diversity(g: &Game, owner: PlayerId) -> i32 {
+    let mut seen = Vec::new();
+    for (_, c) in g.cities.iter().filter(|(_, c)| c.owner == owner) {
+        if let Some(p) = g.board.get(c.plot)
+            && matches!(
+                p.terrain,
+                Terrain::Grassland
+                    | Terrain::Plains
+                    | Terrain::Desert
+                    | Terrain::Tundra
+                    | Terrain::Snow
+            )
+            && !seen.contains(&p.terrain)
+        {
+            seen.push(p.terrain);
+        }
+    }
+    seen.len() as i32
+}
+fn infrastructure_yields(g: &Game, id: PlotId) -> Yields {
+    let Some(p) = g.board.get(id) else {
+        return Yields::ZERO;
+    };
+    let mut out = Yields::ZERO;
+    if let Some(i) = p.improvement.as_ref().filter(|i| !i.pillaged) {
+        match i.kind.as_str() {
+            "chemamull" => out.culture = (i32::from(p.appeal.max(0)) * 3 / 4) * 100,
+            "open_air_museum" => {
+                if let Some(owner) = p.owner {
+                    out.culture = 200 * terrain_diversity(g, owner);
+                }
+            }
+            _ => {}
+        }
+    }
+    if p.feature.is_some()
+        && p.terrain != Terrain::Mountain
+        && let Some((_, c)) = plot_city(g, id)
+        && active_building(g, c, "marae")
+    {
+        out += y(0, 0, 0, 0, 1, 1);
+    }
+    out
+}
+/// Infrastructure tourism includes owned unworked tiles. Values use hundredths like all tourism.
+pub fn plot_tourism(g: &Game, id: PlotId) -> i32 {
+    let Some(p) = g.board.get(id) else { return 0 };
+    let Some(owner) = p.owner.and_then(|id| g.players.get(id)) else {
+        return 0;
+    };
+    let mut out = 0;
+    if let Some(i) = p.improvement.as_ref().filter(|i| !i.pillaged) {
+        match i.kind.as_str() {
+            "chemamull" if owner.technologies.contains("flight") => {
+                out += (i32::from(p.appeal.max(0)) * 3 / 4) * 100
+            }
+            "open_air_museum" => out += 200 * terrain_diversity(g, p.owner.unwrap()),
+            _ => {}
+        }
+    }
+    if owner.technologies.contains("flight")
+        && p.feature.is_some()
+        && p.terrain != Terrain::Mountain
+        && p.district.is_none()
+        && p.wonder.is_none()
+        && let Some((_, c)) = plot_city(g, id)
+        && active_building(g, c, "marae")
+    {
+        out += 100;
+    }
+    out
+}
+pub fn city_loyalty(_r: &Ruleset, g: &Game, id: CityId) -> i32 {
+    let Some(c) = g.cities.get(id) else { return 0 };
+    2 * c
+        .territory
+        .iter()
+        .filter(|id| {
+            g.board.get(**id).is_some_and(|p| {
+                p.improvement
+                    .as_ref()
+                    .is_some_and(|i| !i.pillaged && i.kind == "open_air_museum")
+            })
+        })
+        .count() as i32
+}
+/// Placement restrictions beyond the ordinary improvement terrain/prerequisite checks.
+pub fn validate_improvement(
+    _r: &Ruleset,
+    g: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+    kind: &str,
+) -> Result<(), String> {
+    let p = g.board.get(plot).ok_or("invalid improvement plot")?;
+    if kind == "chemamull" && p.appeal < 4 {
+        return Err("Chemamull requires Breathtaking appeal".into());
+    }
+    if kind == "open_air_museum" {
+        let (_, c) = plot_city(g, plot)
+            .filter(|(_, c)| c.owner == actor)
+            .ok_or("Open-Air Museum requires city territory")?;
+        if c.territory.iter().any(|id| {
+            g.board
+                .get(*id)
+                .is_some_and(|p| p.improvement.as_ref().is_some_and(|i| i.kind == kind))
+        }) {
+            return Err("only one Open-Air Museum per city".into());
+        }
+    }
+    Ok(())
+}
