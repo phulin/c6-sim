@@ -384,6 +384,13 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             u.promotions.insert(promotion);
             u.hp = (u.hp + 50).min(100);
             u.movement = 0;
+            crate::research_boosts::record(
+                game,
+                actor,
+                crate::research_boosts::Event::Occurred(
+                    crate::research_boosts::Historical::UnitPromoted,
+                ),
+            );
         }
     }
     cleanup(game);
@@ -423,6 +430,13 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
         game.players.get_mut(actor).unwrap().gold += 5000;
         game.players.get_mut(actor).unwrap().era_score += 2;
         game.units.get_mut(id).unwrap().movement = 0;
+        crate::research_boosts::record(
+            game,
+            actor,
+            crate::research_boosts::Event::Occurred(
+                crate::research_boosts::Historical::CampCleared,
+            ),
+        );
         events.push("barbarian camp cleared".into());
     }
     let targets: Vec<_> = game
