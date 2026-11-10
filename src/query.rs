@@ -844,6 +844,7 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
             }
         }
         adjacency = adjacency.scale_percent(100 + percent);
+        adjacency += crate::ordinary_content::adjacency_conversion(game, owner, family, adjacency);
     }
     adjacency
 }

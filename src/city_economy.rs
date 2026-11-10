@@ -69,7 +69,8 @@ pub fn tile_purchase_cost(rules: &Ruleset, game: &Game, city: CityId, plot: Plot
     let bought = city_state(game, city).map_or(0, |s| s.purchased_tiles) as i64;
     let progress = research_progress_percent(rules, p) as i64;
     let gold = ((50 + 15 * (distance - 1) + 5 * bought) * (100 + progress) / 100 / 5) * 5;
-    Some((gold * 100).min(i32::MAX as i64) as i32)
+    let discount = crate::ordinary_content::plot_purchase_discount(game, c.owner);
+    Some((gold * i64::from((100 - discount).max(0))).min(i32::MAX as i64) as i32)
 }
 pub fn validate(
     rules: &Ruleset,
