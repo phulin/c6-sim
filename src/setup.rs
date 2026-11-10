@@ -56,6 +56,31 @@ fn land_mask(width: u32, height: u32, rng: &mut crate::rng::Rng) -> Vec<bool> {
 use crate::{hex::Board, ids::*, model::*, rng::RngStreams, rules::Ruleset, store::Store};
 
 pub fn new_game(rules: &Ruleset, config: GameConfig) -> Result<Game, String> {
+    let roster: Vec<_> = rules
+        .civilizations
+        .iter()
+        .take(config.major_players as usize)
+        .map(|(key, def)| crate::civilization::CivilizationSelection {
+            civilization: key.clone(),
+            leader: def.default_leader.clone(),
+        })
+        .collect();
+    new_game_with_roster(rules, config, &roster)
+}
+
+/// Explicit roster order is player order. Identities may repeat for mirror matches.
+/// Default setup chooses distinct catalog identities in stable key order.
+pub fn new_game_with_roster(
+    rules: &Ruleset,
+    config: GameConfig,
+    roster: &[crate::civilization::CivilizationSelection],
+) -> Result<Game, String> {
+    if roster.len() != config.major_players as usize {
+        return Err("roster must have one selection per major player".into());
+    }
+    for selection in roster {
+        crate::civilization::validate_selection(rules, selection)?;
+    }
     let count = config
         .major_players
         .checked_add(config.city_states)
@@ -74,7 +99,7 @@ pub fn new_game(rules: &Ruleset, config: GameConfig) -> Result<Game, String> {
     {
         return Err("map requires dimensions >=8, <=1,000,000 plots, 1..64 players, 25 plots/player, and positive turn limit".into());
     }
-    let settler = rules.units.get("settler").ok_or("rules missing settler")?;
+    rules.units.get("settler").ok_or("rules missing settler")?;
     let warrior = rules.units.get("warrior").ok_or("rules missing warrior")?;
     let mut rng = RngStreams::new(config.seed);
     let mask = land_mask(config.width, config.height, &mut rng.map);
@@ -203,7 +228,7 @@ pub fn new_game(rules: &Ruleset, config: GameConfig) -> Result<Game, String> {
         starts.push(p);
     }
     let mut game = Game {
-        schema_version: 1,
+        schema_version: 2,
         ruleset_id: rules.id.clone(),
         seed: config.seed,
         turn: 1,
@@ -227,11 +252,20 @@ pub fn new_game(rules: &Ruleset, config: GameConfig) -> Result<Game, String> {
         let major = (i as u32) < config.major_players;
         let owner = game.players.insert(Player {
             name: if major {
-                format!("Player {}", i + 1)
+                rules.civilizations[&roster[i].civilization].name.clone()
             } else {
                 format!("City State {}", i + 1 - config.major_players as usize)
             },
-            civilization: if major { "generic" } else { "city_state" }.into(),
+            civilization: if major {
+                roster[i].civilization.clone()
+            } else {
+                "city_state".into()
+            },
+            leader: if major {
+                roster[i].leader.clone()
+            } else {
+                String::new()
+            },
             kind: if major {
                 PlayerKind::Major
             } else {
@@ -243,7 +277,21 @@ pub fn new_game(rules: &Ruleset, config: GameConfig) -> Result<Game, String> {
             ..Player::default()
         });
         if major {
-            for (kind, def) in [("settler", settler), ("warrior", warrior)] {
+            for base in ["settler", "warrior"] {
+                let player = game.players.get(owner).unwrap();
+                let kind = crate::civilization::replacement_for(
+                    rules,
+                    player,
+                    crate::civilization::ContentKind::Unit,
+                    base,
+                );
+                let def = rules
+                    .units
+                    .get(kind)
+                    .ok_or("rules missing starting replacement unit")?;
+                let charges = def
+                    .charges
+                    .saturating_add(crate::civilization::unit_charge_bonus(rules, player, kind));
                 let id = game.units.insert(Unit {
                     owner,
                     kind: kind.into(),
@@ -251,7 +299,7 @@ pub fn new_game(rules: &Ruleset, config: GameConfig) -> Result<Game, String> {
                     hp: 100,
                     movement: def.movement,
                     attacks_remaining: 1,
-                    charges: def.charges,
+                    charges,
                     ..Unit::default()
                 });
                 game.players.get_mut(owner).unwrap().units.push(id);
@@ -341,6 +389,18 @@ pub fn new_game(rules: &Ruleset, config: GameConfig) -> Result<Game, String> {
             }
         }
     }
+    let movement: Vec<_> = game
+        .units
+        .iter()
+        .filter_map(|(id, _)| {
+            crate::query::unit_stats(rules, &game, id).map(|stats| (id, stats.movement))
+        })
+        .collect();
+    for (id, allowance) in movement {
+        game.units.get_mut(id).unwrap().movement = allowance;
+    }
+    crate::environment::init_game(&mut game);
+    crate::diplomacy::ensure_city_states(&mut game);
     crate::visibility::refresh_visibility(rules, &mut game);
     Ok(game)
 }

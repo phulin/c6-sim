@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Ruleset {
+    pub civilizations: BTreeMap<Key, crate::civilization::CivilizationDef>,
+    pub leaders: BTreeMap<Key, crate::civilization::LeaderDef>,
+    pub unique_content: BTreeMap<Key, crate::civilization::UniqueContent>,
     pub id: String,
     pub name: String,
     pub units: BTreeMap<Key, UnitDef>,
@@ -48,6 +51,8 @@ pub enum UnitClass {
     NavalMelee,
     NavalRanged,
     NavalRaider,
+    NavalCarrier,
+    GiantDeathRobot,
     AirFighter,
     AirBomber,
     Civilian,
@@ -111,6 +116,10 @@ pub struct BuildingDef {
     pub amenities: i32,
     pub defense: i32,
     pub prerequisite_building: Option<Key>,
+    #[serde(default)]
+    pub prerequisite_building_any: Vec<Key>,
+    #[serde(default)]
+    pub mutually_exclusive_buildings: Vec<Key>,
     pub requirements: Requirements,
     pub modifiers: Vec<Modifier>,
 }

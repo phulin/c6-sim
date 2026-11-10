@@ -65,12 +65,14 @@ pub enum PlayerKind {
     #[default]
     Major,
     CityState,
+    FreeCities,
     Barbarian,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Player {
     pub name: String,
     pub civilization: Key,
+    pub leader: Key,
     pub kind: PlayerKind,
     pub alive: bool,
     pub gold: i32,
