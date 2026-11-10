@@ -96,24 +96,14 @@ pub fn observe(
         if !matches!(c.kind, super::EmergencyKind::Aid { .. }) {
             continue;
         }
-        let super::EmergencyKind::Aid { victim } = c.kind else {
-            unreachable!()
-        };
-        let max_gold = game.players.get(actor).map_or(0, |p| p.gold).min(
-            game.players
-                .get(victim)
-                .map_or(0, |p| i32::MAX.saturating_sub(p.gold)),
-        );
+        // Recipient treasury is private. Advertise the actor's entire affordable
+        // domain and let a conditional execution check reject integer overflow.
+        let max_gold = game.players.get(actor).map_or(0, |p| p.gold);
         if max_gold > 0
-            && super::validate_emergency(
-                game,
-                actor,
-                &super::EmergencyCommand::SendAid {
-                    competition,
-                    gold: max_gold,
-                },
-            )
-            .is_ok()
+            && c.started
+            && !c.resolved
+            && c.deadline > game.turn
+            && c.responses.get(&actor) == Some(&true)
         {
             view.aid.push(AidOptions {
                 competition,
@@ -145,7 +135,9 @@ pub fn action_options_from_view(view: &PublicView, favor: i32) -> Vec<crate::act
     for options in &view.aid {
         space.push(
             ActionFamily::CongressAid(options.clone()),
-            Availability::Known,
+            Availability::Conditional {
+                reason: "Recipient treasury capacity is private".into(),
+            },
             vec![],
         );
     }

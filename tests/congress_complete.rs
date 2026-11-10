@@ -162,3 +162,50 @@ fn full_aid_domain_conserves_gold_for_unsampled_fixed_point_contribution() {
         .is_err()
     );
 }
+
+#[test]
+fn recipient_private_treasury_does_not_change_advertised_aid_space() {
+    let (rules, mut game) = fixture();
+    c::disaster(&mut game, PlayerId(0));
+    command(
+        &rules,
+        &mut game,
+        0,
+        EmergencyCommand::Propose { opportunity: 0 },
+    );
+    for actor in [1, 2] {
+        command(
+            &rules,
+            &mut game,
+            actor,
+            EmergencyCommand::Respond {
+                competition: 0,
+                join: true,
+            },
+        );
+    }
+    let view = c::observe(&rules, &game, PlayerId(1));
+    let space = c::action_options_from_view(&view, 1000);
+    game.players.get_mut(PlayerId(0)).unwrap().gold = i32::MAX;
+    let after = c::observe(&rules, &game, PlayerId(1));
+    assert_eq!(
+        serde_json::to_string(&view).unwrap(),
+        serde_json::to_string(&after).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_string(&space).unwrap(),
+        serde_json::to_string(&c::action_options_from_view(&after, 1000)).unwrap()
+    );
+    assert!(
+        c::validate(
+            &rules,
+            &game,
+            PlayerId(1),
+            &c::Command::Emergency(EmergencyCommand::SendAid {
+                competition: 0,
+                gold: 1
+            })
+        )
+        .is_err()
+    );
+}
