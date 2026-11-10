@@ -52,7 +52,7 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         .neighbors(city.plot)
         .iter()
         .any(|p| game.board.get(*p).is_some_and(is_water));
-    let mut total = if plot.river {
+    let mut total = if plot.river || crate::geography::freshwater(game, city.plot) {
         5
     } else if coastal {
         3
@@ -151,6 +151,7 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         }
     }
     total
+        + crate::geography::city_amenities(game, city_id)
         + crate::diplomacy::city_amenities(rules, game, city_id)
         + crate::civilization::traits::amenities(rules, game, city_id)
         + crate::religion::amenities(game, city_id)
@@ -214,6 +215,10 @@ pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
     if crate::air::fallout_at(game, plot) {
         return Yields::ZERO;
     }
+    if crate::geography::natural_wonder_at(game, plot).is_some() {
+        return crate::geography::tile_yields(rules, game, plot)
+            + crate::civilization::traits::contextual_plot_yields(rules, game, plot);
+    }
     if p.terrain == Terrain::Mountain {
         return crate::civilization::traits::contextual_plot_yields(rules, game, plot);
     }
@@ -253,6 +258,7 @@ pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
         y += crate::standard_rules::improvement_yield_bonus(player, p);
         y += crate::religion::plot_yields(rules, game, p.owner.unwrap(), plot);
     }
+    y += crate::geography::tile_yields(rules, game, plot);
     y += crate::environment::plot_yield_adjustment(game, plot);
     y += crate::civilization::traits::contextual_plot_yields(rules, game, plot);
     y
@@ -360,7 +366,12 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
         unit_class: Some(class),
         ..Context::default()
     };
-    let mut strength = crate::congress::combat_modifier(game, class);
+    let mut strength = crate::congress::combat_modifier(game, class)
+        + if d.class == UnitClass::Siege {
+            crate::tactics::siege_strength_bonus(game, id)
+        } else {
+            0
+        };
     let mut movement = d.movement;
     for m in modifiers(rules, game, unit.owner, None) {
         if m.target == Target::Unit && m.condition.matches(&context) {
@@ -389,10 +400,17 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
         },
         movement: (movement
             + crate::tactics::movement_bonus(rules, game, id)
-            + crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind))
+            + crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind)
+            + crate::rock_bands::movement_bonus(game, id))
         .max(1),
-        range: d.range + crate::tactics::range_bonus(rules, game, id),
-        sight: d.sight,
+        range: d.range
+            + crate::tactics::range_bonus(rules, game, id)
+            + if d.class == UnitClass::Siege {
+                crate::tactics::siege_range_bonus(game, id)
+            } else {
+                0
+            },
+        sight: d.sight + crate::tactics::sight_bonus(game, id),
     })
 }
 pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
@@ -405,7 +423,8 @@ pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
     let Some(p) = game.board.get(to) else {
         return false;
     };
-    if p.terrain == Terrain::Mountain
+    if !crate::geography::passable(game, to)
+        || p.terrain == Terrain::Mountain
         || p.city
             .and_then(|id| game.cities.get(id))
             .is_some_and(|c| c.owner != u.owner)
@@ -427,28 +446,35 @@ pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
         }
         _ => {}
     }
-    if p.owner.is_some_and(|owner| {
-        owner != u.owner
-            && !at_war(game, u.owner, owner)
-            && !crate::diplomacy::has_open_borders(game, owner, u.owner)
-    }) {
+    let free_borders = d.class == UnitClass::Religious && u.kind != "inquisitor"
+        || crate::rock_bands::may_enter(game, id, to) == Some(true);
+    if crate::rock_bands::may_enter(game, id, to) == Some(false) {
         return false;
     }
-    let civilian = matches!(
-        d.class,
-        UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-    );
+    if !free_borders
+        && p.owner.is_some_and(|owner| {
+            owner != u.owner
+                && !at_war(game, u.owner, owner)
+                && !crate::diplomacy::has_open_borders(game, owner, u.owner)
+        })
+    {
+        return false;
+    }
+    let layer = |class: UnitClass| match class {
+        UnitClass::Religious => 2,
+        UnitClass::Civilian | UnitClass::Support => 1,
+        _ => 0,
+    };
+    let unit_layer = layer(d.class);
     !game.units.iter().any(|(other, v)| {
         other != id
             && v.kind != "spy"
             && v.plot == to
             && (v.owner != u.owner
-                || rules.units.get(&v.kind).is_some_and(|d| {
-                    matches!(
-                        d.class,
-                        UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-                    ) == civilian
-                }))
+                || rules
+                    .units
+                    .get(&v.kind)
+                    .is_some_and(|d| layer(d.class) == unit_layer))
     })
 }
 pub fn movement_cost(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Result<i32, String> {
@@ -464,14 +490,24 @@ pub fn movement_cost(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Re
     if p.road > 0 && from.road > 0 && !p.pillaged && !from.pillaged {
         return Ok(1);
     }
-    if zone_of_control(rules, game, u.owner, to) {
+    if !crate::tactics::ignores_zoc(game, id)
+        && !matches!(
+            rules.units[&u.kind].class,
+            UnitClass::LightCavalry | UnitClass::HeavyCavalry
+        )
+        && zone_of_control(rules, game, u.owner, to)
+    {
         return Ok(u.movement.max(1));
     }
     Ok(crate::tactics::terrain_movement_cost(
         game,
         id,
         to,
-        1 + i32::from(p.hills)
+        if game.board.is_river_crossing(u.plot, to) {
+            3
+        } else {
+            1
+        } + i32::from(p.hills)
             + i32::from(matches!(
                 p.feature,
                 Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
@@ -530,12 +566,14 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
         .get(kind)
         .and_then(|u| u.replaces.as_deref())
         .unwrap_or(kind);
-    let mut amount = 0;
+    let mut amount = crate::geography::district_adjacency(game, plot, family);
     for n in game.board.neighbors(plot) {
         let p = game.board.get(n).unwrap();
         amount += match family {
             "campus" | "holy_site" => {
-                if p.terrain == Terrain::Mountain {
+                if p.terrain == Terrain::Mountain
+                    && crate::geography::natural_wonder_at(game, n).is_none()
+                {
                     100
                 } else if matches!(p.feature, Some(Feature::Rainforest | Feature::Woods)) {
                     50
@@ -1007,7 +1045,14 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
         crate::civilization::traits::contextual_production_percent(rules, game, city, p)
             + crate::congress::production_percent(rules, game, p)
             + civilization::production_percent(rules, player, p)
-            + crate::diplomacy::production_percent(game, city, p);
+            + crate::diplomacy::production_percent(game, city, p)
+            + crate::religion::production_bonus(rules, game, city, p)
+            + match p {
+                Production::District { plot, .. } | Production::Wonder { plot, .. } => {
+                    crate::geography::production_bonus(game, *plot)
+                }
+                _ => 0,
+            };
     for m in modifiers(rules, game, c.owner, Some(c)) {
         if m.target == Target::City
             && matches!(
