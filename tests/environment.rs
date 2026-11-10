@@ -1,0 +1,253 @@
+use c6_sim::{
+    environment::*,
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+};
+fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
+    let rules = Ruleset::stock();
+    let mut game = new_game(&rules, GameConfig::default()).unwrap();
+    let actor = game.active_player;
+    let plot = game
+        .players
+        .get(actor)
+        .unwrap()
+        .units
+        .iter()
+        .find_map(|id| game.units.get(*id).map(|u| u.plot))
+        .unwrap();
+    let city = game.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot,
+        population: 4,
+        hp: 200,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    game.board.get_mut(plot).unwrap().city = Some(city);
+    game.players.get_mut(actor).unwrap().cities.push(city);
+    let d = game.districts.insert(District {
+        city,
+        kind: "industrial_zone".into(),
+        plot,
+        buildings: [
+            "factory".into(),
+            "coal_power_plant".into(),
+            "research_lab".into(),
+        ]
+        .into(),
+        ..Default::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(d);
+    (rules, game, actor, city)
+}
+#[test]
+fn dispatch_consumes_fuel_only_for_demand_and_queries_are_pure() {
+    let (rules, mut g, p, c) = fixture();
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .resources
+        .insert("coal".into(), 2);
+    let before = serde_json::to_string(&g).unwrap();
+    let (preview, fuel) = preview_power(&g, p);
+    assert_eq!(
+        preview[&c],
+        Power {
+            demand: 5,
+            supplied: 5
+        }
+    );
+    assert_eq!(fuel["coal"], 2);
+    legal_commands(&rules, &g, p);
+    city_yield_adjustment(&rules, &g, c);
+    assert_eq!(before, serde_json::to_string(&g).unwrap());
+    on_player_turn(&rules, &mut g, p);
+    assert_eq!(g.players.get(p).unwrap().resources["coal"], 0);
+    assert_eq!(g.world.co2, 1640);
+    assert_eq!(city_yield_adjustment(&rules, &g, c).production, 300);
+    on_player_turn(&rules, &mut g, p);
+    assert_eq!(g.systems.environment.power[&c].supplied, 0);
+    let y = city_yield_adjustment(&rules, &g, c);
+    assert_eq!(y.production, 0);
+    assert_eq!(y.science, 0);
+    // With no demand, no fuel burns.
+    for (_, d) in g.districts.iter_mut() {
+        d.buildings.retain(|s| s == "coal_power_plant");
+    }
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .resources
+        .insert("coal".into(), 10);
+    assert!(preview_power(&g, p).1.is_empty());
+}
+#[test]
+fn disasters_damage_and_fertilize_and_rng_roundtrips() {
+    let (rules, mut g, p, c) = fixture();
+    let plot = g.cities.get(c).unwrap().plot;
+    g.board.get_mut(plot).unwrap().river = true;
+    g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    resolve_disaster(&mut g, DisasterKind::Flood, plot, 2);
+    assert!(
+        g.board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+    assert_eq!(g.cities.get(c).unwrap().population, 3);
+    assert_eq!(g.systems.environment.hazards[&plot].fertility.food, 100);
+    let mut copy: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+    let rng = g.rng.clone();
+    on_round(&rules, &mut g);
+    on_round(&rules, &mut copy);
+    assert_eq!(
+        serde_json::to_string(&g).unwrap(),
+        serde_json::to_string(&copy).unwrap()
+    );
+    assert_eq!(rng.map, g.rng.map);
+    assert_eq!(rng.policy, g.rng.policy);
+    assert_ne!(rng.gameplay, g.rng.gameplay);
+    assert!(validate_state(&rules, &g).is_ok());
+    assert!(g.players.get(p).unwrap().alive);
+}
+#[test]
+fn era_transitions_require_external_dedication_and_awards_once() {
+    let (rules, mut g, p, c) = fixture();
+    award_era_score(&mut g, p, 30, "test achievement");
+    g.turn = 40;
+    on_round(&rules, &mut g);
+    assert_eq!(g.world.era, Era::Classical);
+    assert_eq!(g.systems.environment.eras[&p].age, Age::Golden);
+    assert_eq!(legal_commands(&rules, &g, p).len(), 4);
+    apply(
+        &rules,
+        &mut g,
+        p,
+        Command::ChooseDedication {
+            dedication: Dedication::Monumentality,
+        },
+    );
+    assert!(legal_commands(&rules, &g, p).is_empty());
+    assert_eq!(unit_movement_bonus(&g, p, "builder"), 2);
+    let cost = purchase_cost(&g, p, &rules.units["builder"], false).unwrap();
+    assert_eq!(cost, rules.units["builder"].gold_cost * 70 / 100);
+    assert_eq!(city_yield_adjustment(&rules, &g, c).faith, 0);
+}
+#[test]
+fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
+    let (rules, mut g, _, c) = fixture();
+    let center = g.cities.get(c).unwrap().plot;
+    let plot = g.board.neighbors(center)[0];
+    g.systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .lowland = Some(1);
+    g.board.get_mut(plot).unwrap().city = None;
+    g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    g.world.co2 = 30_000;
+    on_round(&rules, &mut g);
+    assert!(g.systems.environment.hazards[&plot].submerged);
+    assert_eq!(g.board.get(plot).unwrap().terrain, Terrain::Coast);
+    assert!(g.board.get(plot).unwrap().improvement.is_none());
+    g.systems
+        .environment
+        .hazards
+        .entry(center)
+        .or_default()
+        .lowland = Some(2);
+    let district = g.cities.get(c).unwrap().districts[0];
+    g.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .insert("flood_barrier".into());
+    g.world.co2 = 50_000;
+    on_round(&rules, &mut g);
+    assert!(!g.systems.environment.hazards[&center].flooded);
+}
+
+#[test]
+fn heroic_age_requires_three_distinct_external_choices() {
+    let (rules, mut g, p, _) = fixture();
+    g.systems.environment.eras.get_mut(&p).unwrap().age = Age::Dark;
+    award_era_score(&mut g, p, 30, "heroic test");
+    g.turn = 40;
+    on_round(&rules, &mut g);
+    assert_eq!(g.systems.environment.eras[&p].age, Age::Heroic);
+    for dedication in [
+        Dedication::FreeInquiry,
+        Dedication::Monumentality,
+        Dedication::Exodus,
+    ] {
+        let cmd = Command::ChooseDedication { dedication };
+        validate(&rules, &g, p, &cmd).unwrap();
+        apply(&rules, &mut g, p, cmd.clone());
+        assert!(validate(&rules, &g, p, &cmd).is_err());
+    }
+    assert!(!g.systems.environment.eras[&p].pending_dedication);
+    assert_eq!(unit_movement_bonus(&g, p, "builder"), 2);
+    assert_eq!(unit_movement_bonus(&g, p, "missionary"), 2);
+}
+
+#[test]
+fn renewable_dispatch_precedes_clean_fuels_and_respects_pillage() {
+    let (rules, mut g, p, c) = fixture();
+    let district = g.cities.get(c).unwrap().districts[0];
+    g.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .insert("nuclear_power_plant".into());
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .resources
+        .insert("uranium".into(), 1);
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .resources
+        .insert("coal".into(), 10);
+    let (power, fuel) = preview_power(&g, p);
+    assert_eq!(power[&c].supplied, 5);
+    assert_eq!(fuel["uranium"], 1);
+    assert!(!fuel.contains_key("coal"));
+    let center = g.cities.get(c).unwrap().plot;
+    let mut tiles = g.board.neighbors(center);
+    tiles.push(center);
+    for plot in tiles.iter().take(3) {
+        g.cities.get_mut(c).unwrap().territory.insert(*plot);
+        g.board.get_mut(*plot).unwrap().improvement = Some(Improvement {
+            kind: "solar_farm".into(),
+            pillaged: false,
+        });
+    }
+    let (power, fuel) = preview_power(&g, p);
+    assert_eq!(power[&c].supplied, 5);
+    assert!(fuel.is_empty());
+    g.board
+        .get_mut(tiles[0])
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert_eq!(preview_power(&g, p).1["uranium"], 1);
+    let before = g.rng.clone();
+    on_player_turn(&rules, &mut g, p);
+    assert_eq!(before, g.rng);
+}
