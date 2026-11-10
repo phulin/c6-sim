@@ -457,7 +457,8 @@ fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Uni
         + crate::tactics::movement_bonus(rules, game, id)
         + crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind)
         + crate::rock_bands::movement_bonus(game, id)
-        + crate::religion::movement_bonus(game, unit);
+        + crate::religion::movement_bonus(game, unit)
+        + crate::ordinary_content::unit_movement_bonus(rules, game, id);
     Some(UnitStats {
         melee: if d.melee > 0 {
             (d.melee - wounded + strength).max(0)
@@ -1014,6 +1015,7 @@ fn can_acquire(
         }
         Production::Building(k) => {
             let d = rules.buildings.get(k).ok_or("unknown building")?;
+            crate::ordinary_content::building_allowed(rules, game, city, k)?;
             if k == "flood_barrier" && crate::environment::coastal_lowland_count(game, city) == 0 {
                 return Err("flood barrier requires unsubmerged coastal lowland territory".into());
             }
@@ -1337,6 +1339,7 @@ pub fn trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
         + crate::culture::trade_capacity_bonus(game, actor) as i64
         + crate::congress::trade_capacity_bonus(game, actor) as i64
         + crate::civilization::complete::trade_capacity_bonus(rules, game, actor) as i64
+        + crate::ordinary_content::trade_capacity_bonus(game, actor) as i64
         + cities as i64)
         .max(0) as usize
 }
@@ -1529,7 +1532,11 @@ pub fn purchase_percent(
     } else {
         0
     };
-    (base - discount).max(0)
+    let owner = game.cities.get(city).map(|c| c.owner);
+    let ordinary = owner.map_or(0, |actor| {
+        crate::ordinary_content::purchase_percent(game, actor, item)
+    });
+    (base - discount + ordinary).max(0)
 }
 
 pub fn faith_purchase_allowed(
@@ -1539,6 +1546,7 @@ pub fn faith_purchase_allowed(
     item: &Production,
 ) -> bool {
     crate::civilization::complete::faith_purchase_allowed(rules, game, actor, item)
+        || crate::ordinary_content::faith_purchase_allowed(rules, game, actor, item)
         || matches!(item, Production::Building(k) if rules.buildings.get(k).is_some_and(|d| crate::diplomacy::citystate_faith_building_purchase(game, actor, &d.district)))
 }
 
