@@ -174,20 +174,24 @@ fn acceptance_of_multiple_items_is_atomic_and_rechecks() {
         .unwrap()
         .resources
         .insert("iron".into(), 9);
-    let before = serde_json::to_value(&g).unwrap();
-    assert!(
-        d::apply_checked(
-            &r,
-            &mut g,
-            PlayerId(1),
-            Command::Respond {
-                offer: 0,
-                accept: true
-            }
-        )
-        .is_err()
+    let mut expected = g.clone();
+    expected.systems.diplomacy.offers[0].resolved = true;
+    expected.systems.diplomacy.offers[0].outcome = Some(d::OfferOutcome::Unavailable);
+    d::apply_checked(
+        &r,
+        &mut g,
+        PlayerId(1),
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    )
+    .unwrap();
+    // Consent resolves the offer, but an unavailable basket changes no assets or other state.
+    assert_eq!(
+        serde_json::to_value(&expected).unwrap(),
+        serde_json::to_value(&g).unwrap()
     );
-    assert_eq!(before, serde_json::to_value(&g).unwrap());
 }
 #[test]
 fn advanced_war_types_enforce_civics_and_actual_predicates() {
@@ -1006,20 +1010,24 @@ fn pending_friendship_revalidates_a_later_denouncement() {
             target: PlayerId(0),
         },
     );
-    let before = serde_json::to_value(&g).unwrap();
-    assert!(
-        d::apply_checked(
-            &r,
-            &mut g,
-            PlayerId(1),
-            Command::Respond {
-                offer: 0,
-                accept: true
-            }
-        )
-        .is_err()
+    let mut expected = g.clone();
+    expected.systems.diplomacy.offers[0].resolved = true;
+    expected.systems.diplomacy.offers[0].outcome = Some(d::OfferOutcome::Unavailable);
+    d::apply_checked(
+        &r,
+        &mut g,
+        PlayerId(1),
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    )
+    .unwrap();
+    // Consent resolves the offer, but an unavailable basket changes no assets or other state.
+    assert_eq!(
+        serde_json::to_value(&expected).unwrap(),
+        serde_json::to_value(&g).unwrap()
     );
-    assert_eq!(before, serde_json::to_value(&g).unwrap());
 }
 #[test]
 fn troop_promises_allow_ten_turns_to_withdraw_then_detect_stationary_violations() {
@@ -1158,4 +1166,128 @@ fn reconquest_survives_intervening_free_city_ownership_without_genocide_grievanc
         .is_ok()
     );
     assert_eq!(d::grievances(&g, PlayerId(2), PlayerId(1)), 0);
+}
+fn diplomatic_view(r: &Ruleset, g: &Game, actor: PlayerId) -> c6_sim::visibility::Observation {
+    let mut o = c6_sim::visibility::observe_with_rules(r, g, actor).unwrap();
+    o.domains.diplomacy = Some(d::observe_with_rules(r, g, actor));
+    o
+}
+#[test]
+fn diplomatic_options_ignore_undisclosed_counterpart_assets_and_civics() {
+    let (r, mut g) = fixture();
+    let before = g.rng.clone();
+    let a = d::action_options(&r, &diplomatic_view(&r, &g, PlayerId(0)));
+    g.players.get_mut(PlayerId(1)).unwrap().gold = 1;
+    g.players.get_mut(PlayerId(1)).unwrap().diplomatic_favor = 0;
+    g.players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .resources
+        .insert("iron".into(), 200);
+    g.players.get_mut(PlayerId(1)).unwrap().civics.clear();
+    let b = d::action_options(&r, &diplomatic_view(&r, &g, PlayerId(0)));
+    assert_eq!(
+        serde_json::to_value(a).unwrap(),
+        serde_json::to_value(b).unwrap()
+    );
+    assert_eq!(g.rng, before);
+}
+#[test]
+fn negotiated_options_keep_own_budgets_exact_and_foreign_amounts_unknown() {
+    use c6_sim::action_space::{ActionFamily, Knowledge};
+    let (r, g) = fixture();
+    let families = d::action_options(&r, &diplomatic_view(&r, &g, PlayerId(0)));
+    let deal = families
+        .iter()
+        .find_map(|f| match &f.choices {
+            ActionFamily::NegotiatedDeal(d) if d.target == PlayerId(1) => Some(d),
+            _ => None,
+        })
+        .unwrap();
+    assert!(matches!(deal.give.budget, Knowledge::Known(_)));
+    assert!(matches!(deal.receive.gold.maximum, Knowledge::Unknown));
+    assert!(matches!(deal.receive.cities, Knowledge::Unknown));
+    assert!(!deal.contains(&Command::Propose {
+        target: PlayerId(1),
+        give: Terms {
+            gold_per_turn: 100000,
+            ..Terms::default()
+        },
+        receive: Terms::default(),
+        duration: 30
+    }));
+    assert!(deal.contains(&Command::Propose {
+        target: PlayerId(1),
+        give: Terms {
+            gold: 1000,
+            ..Terms::default()
+        },
+        receive: Terms::default(),
+        duration: 30
+    }));
+}
+#[test]
+fn offer_responses_have_explicit_knowledge_classification() {
+    use c6_sim::action_space::{ActionFamily, Availability};
+    let (r, mut g) = fixture();
+    act(
+        &r,
+        &mut g,
+        1,
+        Command::Propose {
+            target: PlayerId(0),
+            give: Terms {
+                gold: 1000,
+                ..Terms::default()
+            },
+            receive: Terms::default(),
+            duration: 30,
+        },
+    );
+    let families = d::action_options(&r, &diplomatic_view(&r, &g, PlayerId(0)));
+    for (accept, known) in [(false, true), (true, false)] {
+        assert!(families.iter().any(|f|matches!(&f.choices,ActionFamily::Diplomacy(commands) if commands.contains(&Command::Respond{offer:0,accept})) && matches!(f.availability,Availability::Known)==known));
+    }
+}
+#[test]
+fn known_finite_diplomacy_choices_validate_without_truth_filtering_the_adapter() {
+    use c6_sim::action_space::{ActionFamily, Availability};
+    let (r, mut g) = fixture();
+    city(&mut g, 0, 0, 5);
+    g.players.get_mut(PlayerId(0)).unwrap().governor_titles = 2;
+    g.players.get_mut(PlayerId(0)).unwrap().unassigned_envoys = 1;
+    let options = d::action_options(&r, &diplomatic_view(&r, &g, PlayerId(0)));
+    let mut tested = 0;
+    for f in options {
+        if f.availability == Availability::Known
+            && let ActionFamily::Diplomacy(commands) = f.choices
+        {
+            for c in commands {
+                assert!(d::validate(&r, &g, PlayerId(0), &c).is_ok(), "{c:?}");
+                tested += 1;
+            }
+        }
+    }
+    assert!(tested > 10);
+}
+#[test]
+fn peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
+    use c6_sim::action_space::ActionFamily;
+    let (r, mut g) = fixture();
+    let has = |g: &Game| {
+        d::action_options(&r,&diplomatic_view(&r,g,PlayerId(0))).iter().any(|f|matches!(&f.choices,ActionFamily::NegotiatedDeal(d) if d.target==PlayerId(3)&&d.peace_required))
+    };
+    assert!(!has(&g));
+    act(
+        &r,
+        &mut g,
+        0,
+        Command::DeclareWar {
+            target: PlayerId(3),
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    assert!(!has(&g));
+    g.turn = 10;
+    assert!(has(&g));
 }

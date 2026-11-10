@@ -136,26 +136,21 @@ fn acceptance_rechecks_resource_and_cash_affordability() {
         .unwrap()
         .resources
         .insert("iron".into(), 0);
-    assert!(
-        d::validate(
-            &rules,
-            &game,
-            b,
-            &Command::Respond {
-                offer: 0,
-                accept: true
-            }
-        )
-        .is_err()
-    );
+    let mut expected = game.clone();
+    expected.systems.diplomacy.offers[0].resolved = true;
+    expected.systems.diplomacy.offers[0].outcome = Some(d::OfferOutcome::Unavailable);
     act(
         &rules,
         &mut game,
         b,
         Command::Respond {
             offer: 0,
-            accept: false,
+            accept: true,
         },
+    );
+    assert_eq!(
+        serde_json::to_value(&expected).unwrap(),
+        serde_json::to_value(&game).unwrap()
     );
     assert_eq!(game.players.get(a).unwrap().gold, 10000);
 }

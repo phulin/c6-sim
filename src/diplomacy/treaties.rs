@@ -71,6 +71,15 @@ pub struct WorkTransfer {
     pub work: u32,
     pub destination: crate::culture::Slot,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OfferOutcome {
+    Accepted,
+    Declined,
+    Withdrawn,
+    Expired,
+    Unavailable,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Offer {
     pub proposer: PlayerId,
@@ -80,6 +89,8 @@ pub struct Offer {
     pub duration: u32,
     pub expires: u32,
     pub resolved: bool,
+    #[serde(default)]
+    pub outcome: Option<OfferOutcome>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Treaty {
@@ -141,6 +152,31 @@ pub(super) fn validate_offer(
     receive: &Terms,
     duration: u32,
 ) -> Result<(), String> {
+    validate_offer_mode(rules, game, actor, target, (give, receive), duration, false)
+}
+pub(super) fn validate_proposal(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    target: PlayerId,
+    give: &Terms,
+    receive: &Terms,
+    duration: u32,
+) -> Result<(), String> {
+    validate_offer_mode(rules, game, actor, target, (give, receive), duration, true)
+}
+fn validate_offer_mode(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    target: PlayerId,
+    baskets: (&Terms, &Terms),
+    duration: u32,
+    proposal: bool,
+) -> Result<(), String> {
+    let (give, receive) = baskets;
+    validate_terms_shape(rules, give)?;
+    validate_terms_shape(rules, receive)?;
     if !contact(game, actor, target)
         || !matches!(
             game.players.get(target).unwrap().kind,
@@ -149,7 +185,7 @@ pub(super) fn validate_offer(
         || !(10..=30).contains(&duration)
         || give.is_empty() && receive.is_empty()
         || !affordable(rules, game, actor, give)
-        || !affordable(rules, game, target, receive)
+        || !proposal && !affordable(rules, game, target, receive)
     {
         return Err("invalid or unaffordable diplomatic terms".into());
     }
@@ -159,10 +195,17 @@ pub(super) fn validate_offer(
         .chain(&receive.great_works)
         .map(|w| w.work)
         .collect();
-    validate_extended_terms(rules, game, actor, target, give, &vacating)?;
-    validate_extended_terms(rules, game, target, actor, receive, &vacating)?;
+    validate_extended_terms(rules, game, actor, target, give, &vacating, proposal)?;
+    if !proposal {
+        validate_extended_terms(rules, game, target, actor, receive, &vacating, false)?;
+    }
     for (from, to, t) in [(actor, target, give), (target, actor, receive)] {
-        validate_installments(rules, game, from, t, duration)?;
+        if !proposal || from == actor {
+            validate_installments(rules, game, from, t, duration)?;
+        }
+        if proposal && to != actor {
+            continue;
+        }
         let recipient = game.players.get(to).unwrap();
         if recipient.gold.checked_add(t.gold).is_none()
             || recipient
@@ -245,7 +288,7 @@ pub(super) fn validate_offer(
     if give.joint_war_casus != receive.joint_war_casus {
         return Err("joint war casus must match".into());
     }
-    for &enemy in &give.joint_wars {
+    for &enemy in give.joint_wars.iter().filter(|_| !proposal) {
         let casus = joint_casus(game, give, actor, target, enemy);
         let ongoing = [actor, target].iter().any(|&p| {
             crate::systems::is_at_war(game, p, enemy)
@@ -305,9 +348,11 @@ pub(super) fn validate_offer(
     }
     if give.alliance.is_some()
         && [actor, target].iter().any(|&p| {
-            game.players
-                .get(p)
-                .is_none_or(|p| !p.civics.contains("civil_service"))
+            (!proposal || p == actor)
+                && game
+                    .players
+                    .get(p)
+                    .is_none_or(|p| !p.civics.contains("civil_service"))
         })
     {
         return Err("both partners require Civil Service".into());
@@ -321,7 +366,7 @@ pub(super) fn validate_offer(
         && game.systems.diplomacy.alliances.values().any(|a| {
             a.until > game.turn
                 && a.kind == kind
-                && (a.partner(actor).is_some() || a.partner(target).is_some())
+                && (a.partner(actor).is_some() || !proposal && a.partner(target).is_some())
         })
     {
         return Err("each alliance type may be active with only one partner".into());
@@ -329,9 +374,11 @@ pub(super) fn validate_offer(
     for (from, to, terms) in [(actor, target, give), (target, actor, receive)] {
         if terms.open_borders
             && ([from, to].iter().any(|&id| {
-                game.players
-                    .get(id)
-                    .is_none_or(|p| !p.civics.contains("early_empire"))
+                (!proposal || id == actor)
+                    && game
+                        .players
+                        .get(id)
+                        .is_none_or(|p| !p.civics.contains("early_empire"))
             }) || [directed_key(from, to), directed_key(to, from)]
                 .iter()
                 .any(|key| {
@@ -675,8 +722,9 @@ fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
         alliance.until = game.turn;
     }
     for o in &mut game.systems.diplomacy.offers {
-        if Diplomacy::key(o.proposer, o.target) == Diplomacy::key(a, b) {
+        if !o.resolved && Diplomacy::key(o.proposer, o.target) == Diplomacy::key(a, b) {
             o.resolved = true;
+            o.outcome = Some(OfferOutcome::Unavailable);
         }
     }
     let r = game.diplomacy.relation_mut(a, b);
@@ -808,6 +856,7 @@ fn validate_extended_terms(
     to: PlayerId,
     t: &Terms,
     vacating: &std::collections::BTreeSet<u32>,
+    defer_destination: bool,
 ) -> Result<(), String> {
     if t.joint_war_casus
         .keys()
@@ -906,18 +955,20 @@ fn validate_extended_terms(
                 .cities
                 .get(work.location.city)
                 .is_none_or(|c| c.owner != from)
-            || !crate::culture::can_place_work(game, to, &transfer.destination, work.kind)
-            || game
-                .systems
-                .culture
-                .works
-                .iter()
-                .enumerate()
-                .any(|(id, w)| {
-                    !vacating.contains(&(id as u32))
-                        && !game.systems.culture.destroyed_works.contains(&(id as u32))
-                        && w.location == transfer.destination
-                })
+            || !defer_destination
+                && !crate::culture::can_place_work(game, to, &transfer.destination, work.kind)
+            || !defer_destination
+                && game
+                    .systems
+                    .culture
+                    .works
+                    .iter()
+                    .enumerate()
+                    .any(|(id, w)| {
+                        !vacating.contains(&(id as u32))
+                            && !game.systems.culture.destroyed_works.contains(&(id as u32))
+                            && w.location == transfer.destination
+                    })
         {
             return Err("Great Work ownership, destination or duplicate invalid".into());
         }
@@ -1488,4 +1539,46 @@ pub struct Conquest {
     pub victim: PlayerId,
     pub founder: PlayerId,
     pub turn: u32,
+}
+fn validate_terms_shape(rules: &Ruleset, t: &Terms) -> Result<(), String> {
+    if t.gold < 0
+        || t.gold_per_turn < 0
+        || t.diplomatic_favor < 0
+        || t.delegation && t.embassy
+        || !unique(&t.cities)
+        || !unique(&t.prisoners)
+        || !unique(&t.joint_wars)
+        || t.joint_war_casus
+            .keys()
+            .any(|id| !t.joint_wars.contains(id))
+    {
+        return Err("invalid diplomatic basket syntax".into());
+    }
+    for (items, class) in [
+        (&t.resources, crate::rules::ResourceClass::Strategic),
+        (&t.luxuries, crate::rules::ResourceClass::Luxury),
+    ] {
+        if items
+            .iter()
+            .any(|(k, n)| *n <= 0 || rules.resources.get(k).is_none_or(|r| r.class != class))
+        {
+            return Err("invalid diplomatic resource kind or quantity".into());
+        }
+    }
+    if t.great_works
+        .iter()
+        .map(|w| w.work)
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        != t.great_works.len()
+        || t.great_works
+            .iter()
+            .map(|w| &w.destination)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            != t.great_works.len()
+    {
+        return Err("duplicate diplomatic work or destination".into());
+    }
+    Ok(())
 }

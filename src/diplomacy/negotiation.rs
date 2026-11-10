@@ -209,6 +209,7 @@ pub(super) fn send_mission(game: &mut Game, actor: PlayerId, target: PlayerId, e
         duration: 30,
         expires: game.turn + 10,
         resolved: false,
+        outcome: None,
     });
 }
 pub(super) fn validate_promise_request(
@@ -489,8 +490,9 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
         }
     }
     for offer in &mut game.systems.diplomacy.offers {
-        if offer.expires <= game.turn {
+        if !offer.resolved && offer.expires <= game.turn {
             offer.resolved = true;
+            offer.outcome = Some(OfferOutcome::Expired);
         }
     }
     let mut decay = BTreeMap::new();
@@ -592,6 +594,7 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Observation {
+    pub eligibility: DiplomacyEligibility,
     pub governors_citystates: GovernorCitystateObservation,
     pub conquests: Vec<Conquest>,
     pub offers: BTreeMap<u32, Offer>,
@@ -606,6 +609,7 @@ pub struct Observation {
 pub fn observe(game: &Game, actor: PlayerId) -> Observation {
     let s = &game.systems.diplomacy;
     Observation {
+        eligibility:observe_eligibility(game,actor),
         governors_citystates: observe_governors_citystates(game, actor),
         conquests: s
             .conquests
