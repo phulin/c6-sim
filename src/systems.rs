@@ -9,6 +9,15 @@ pub use upkeep::{can_start_project, on_player_turn, on_round, project_completed}
 pub use victory::victories;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SystemCommand {
+    Espionage(crate::espionage::Command),
+    Congress(crate::congress::Command),
+    Air(crate::air::Command),
+    CityEconomy(crate::city_economy::Command),
+    Tactics(crate::tactics::Command),
+    Religion(crate::religion::Command),
+    Culture(crate::culture::Command),
+    Diplomacy(crate::diplomacy::Command),
+    Environment(crate::environment::Command),
     EstablishTradeRoute {
         from: CityId,
         to: CityId,
@@ -53,28 +62,17 @@ pub fn is_at_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {
     let barbarian = |id| {
         game.players
             .get(id)
-            .is_some_and(|p| p.kind == PlayerKind::Barbarian)
+            .is_some_and(|p| matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities))
     };
     barbarian(a) || barbarian(b) || game.diplomacy.relation(a, b).is_some_and(|r| r.at_war)
 }
 pub fn has_open_borders(game: &Game, owner: PlayerId, visitor: PlayerId) -> bool {
-    owner == visitor
-        || game
-            .diplomacy
-            .relation(owner, visitor)
-            .is_some_and(|r| r.open_borders || r.alliance)
+    crate::diplomacy::has_open_borders(game, owner, visitor)
 }
 pub fn suzerain(game: &Game, city_state: PlayerId) -> Option<PlayerId> {
-    let mut ranks: Vec<_> = game
-        .players
-        .iter()
-        .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
-        .map(|(id, p)| (p.envoys.get(&city_state).copied().unwrap_or(0), id))
-        .collect();
-    ranks.sort_by(|a, b| b.cmp(a));
-    let &(n, id) = ranks.first()?;
-    (n >= 3 && ranks.get(1).is_none_or(|x| x.0 < n)).then_some(id)
+    crate::diplomacy::suzerain(game, city_state)
 }
+
 fn district(game: &Game, city: CityId, kind: &str) -> bool {
     game.cities.get(city).is_some_and(|c| {
         c.districts.iter().any(|id| {
@@ -94,6 +92,12 @@ pub fn validate(
     cmd: &SystemCommand,
 ) -> Result<(), String> {
     let p = game.players.get(actor).ok_or("unknown actor")?;
+    if let SystemCommand::Tactics(c) = cmd {
+        return crate::tactics::validate(rules, game, actor, c);
+    }
+    if let SystemCommand::Diplomacy(c) = cmd {
+        return crate::diplomacy::validate(rules, game, actor, c);
+    }
     if !p.alive || p.kind != PlayerKind::Major {
         return Err("major civilization required".into());
     }
@@ -104,9 +108,85 @@ pub fn validate(
             .is_some_and(|q| id != actor && q.alive && q.kind != PlayerKind::Barbarian)
             && p.met.contains(&id)
     };
+    match cmd {
+        SystemCommand::Espionage(c) => return crate::espionage::validate(rules, game, actor, c),
+        SystemCommand::Congress(c) => return crate::congress::validate(rules, game, actor, c),
+        SystemCommand::CongressVote { .. } => {
+            return Err("use Congress with explicit ballot decisions".into());
+        }
+        SystemCommand::Air(c) => return crate::air::validate(rules, game, actor, c),
+        SystemCommand::CityEconomy(c) => {
+            return crate::city_economy::validate(rules, game, actor, c);
+        }
+        SystemCommand::Tactics(c) => return crate::tactics::validate(rules, game, actor, c),
+        SystemCommand::Religion(c) => return crate::religion::validate(rules, game, actor, c),
+        SystemCommand::Culture(c) => return crate::culture::validate(rules, game, actor, c),
+        SystemCommand::Diplomacy(c) => return crate::diplomacy::validate(rules, game, actor, c),
+        SystemCommand::Environment(c) => {
+            return crate::environment::validate(rules, game, actor, c);
+        }
+        SystemCommand::DeclareWar { target } => {
+            return crate::diplomacy::validate(
+                rules,
+                game,
+                actor,
+                &crate::diplomacy::Command::DeclareWar {
+                    target: *target,
+                    casus_belli: crate::diplomacy::CasusBelli::Surprise,
+                },
+            );
+        }
+        SystemCommand::SendEnvoy { city_state } => {
+            return crate::diplomacy::validate(
+                rules,
+                game,
+                actor,
+                &crate::diplomacy::Command::SendEnvoy {
+                    city_state: *city_state,
+                },
+            );
+        }
+        SystemCommand::SpreadReligion { unit, city } => {
+            return crate::religion::validate(
+                rules,
+                game,
+                actor,
+                &crate::religion::Command::Spread {
+                    unit: *unit,
+                    city: *city,
+                },
+            );
+        }
+        SystemCommand::FoundReligion { .. } => {
+            return Err("use Religion::Found with explicit prophet and beliefs".into());
+        }
+        SystemCommand::RecruitGreatPerson => {
+            return Err("use Culture with explicit great person choice".into());
+        }
+        SystemCommand::AppointGovernor { .. } => {
+            return Err("use Diplomacy with explicit governor kind".into());
+        }
+        SystemCommand::ProposeDeal { .. } | SystemCommand::RespondDeal { .. } => {
+            return Err("use typed Diplomacy deal proposal/response".into());
+        }
+        _ => {}
+    }
     let valid = match cmd {
+        SystemCommand::Espionage(_)
+        | SystemCommand::Congress(_)
+        | SystemCommand::Air(_)
+        | SystemCommand::CityEconomy(_)
+        | SystemCommand::Tactics(_)
+        | SystemCommand::Religion(_)
+        | SystemCommand::Culture(_)
+        | SystemCommand::Diplomacy(_)
+        | SystemCommand::Environment(_) => unreachable!(),
         SystemCommand::EstablishTradeRoute { from, to } => {
             own_city(*from)
+                && game
+                    .cities
+                    .get(*to)
+                    .is_some_and(|c| crate::congress::trade_allowed(game, actor, c.owner))
                 && from != to
                 && game.cities.get(*to).is_some_and(|c| {
                     (c.owner == actor || contact(c.owner))
@@ -242,38 +322,43 @@ pub fn validate(
 fn vote_cost(votes: u32) -> i32 {
     (votes.saturating_mul(votes.saturating_sub(1)) * 5) as i32
 }
-pub fn apply(
-    _rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    cmd: SystemCommand,
-) -> Vec<String> {
+pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: SystemCommand) -> Vec<String> {
     match cmd {
+        SystemCommand::Espionage(c) => return crate::espionage::apply(rules, game, actor, c),
+        SystemCommand::Congress(c) => return crate::congress::apply(rules, game, actor, c),
+        SystemCommand::Air(c) => return crate::air::apply(rules, game, actor, c),
+        SystemCommand::CityEconomy(c) => return crate::city_economy::apply(rules, game, actor, c),
+        SystemCommand::Tactics(c) => return crate::tactics::apply(rules, game, actor, c),
+        SystemCommand::Religion(c) => return crate::religion::apply(rules, game, actor, c),
+        SystemCommand::Culture(c) => return crate::culture::apply(rules, game, actor, c),
+        SystemCommand::Diplomacy(c) => return crate::diplomacy::apply(rules, game, actor, c),
+        SystemCommand::Environment(c) => return crate::environment::apply(rules, game, actor, c),
         SystemCommand::DeclareWar { target } => {
-            let r = game.diplomacy.relation_mut(actor, target);
-            r.at_war = true;
-            r.open_borders = false;
-            r.grievances += 150;
-            let remove: Vec<_> = game
-                .trade_routes
-                .iter()
-                .filter(|(_, r)| {
-                    r.owner == actor
-                        && game
-                            .cities
-                            .get(r.destination)
-                            .is_some_and(|c| c.owner == target)
-                        || r.owner == target
-                            && game
-                                .cities
-                                .get(r.destination)
-                                .is_some_and(|c| c.owner == actor)
-                })
-                .map(|(id, _)| id)
-                .collect();
-            for id in remove {
-                game.trade_routes.remove(id);
-            }
+            return crate::diplomacy::apply(
+                rules,
+                game,
+                actor,
+                crate::diplomacy::Command::DeclareWar {
+                    target,
+                    casus_belli: crate::diplomacy::CasusBelli::Surprise,
+                },
+            );
+        }
+        SystemCommand::SendEnvoy { city_state } => {
+            return crate::diplomacy::apply(
+                rules,
+                game,
+                actor,
+                crate::diplomacy::Command::SendEnvoy { city_state },
+            );
+        }
+        SystemCommand::SpreadReligion { unit, city } => {
+            return crate::religion::apply(
+                rules,
+                game,
+                actor,
+                crate::religion::Command::Spread { unit, city },
+            );
         }
         SystemCommand::ProposeDeal {
             target,
@@ -308,11 +393,6 @@ pub fn apply(
                 }
             }
         }
-        SystemCommand::SendEnvoy { city_state } => {
-            let p = game.players.get_mut(actor).unwrap();
-            p.unassigned_envoys -= 1;
-            *p.envoys.entry(city_state).or_default() += 1;
-        }
         SystemCommand::EstablishTradeRoute { from, to } => {
             let domestic = game.cities.get(to).unwrap().owner == actor;
             let plot = game.cities.get(from).unwrap().plot;
@@ -333,7 +413,11 @@ pub fn apply(
                 origin: from,
                 destination: to,
                 remaining_turns: 30,
-                yields: if domestic {
+                yields: crate::civilization::trade_yields(
+                    rules,
+                    game.players.get(actor).unwrap(),
+                    !domestic,
+                ) + if domestic {
                     Yields {
                         food: 100,
                         production: 100,
@@ -362,29 +446,6 @@ pub fn apply(
             let c = game.cities.get_mut(city).unwrap();
             c.religious_pressure.insert(id, 1000);
             recompute_followers(c);
-        }
-        SystemCommand::SpreadReligion { unit, city } => {
-            let religion = game
-                .units
-                .get(unit)
-                .unwrap()
-                .religion
-                .or(game.players.get(actor).unwrap().religion)
-                .unwrap();
-            let c = game.cities.get_mut(city).unwrap();
-            *c.religious_pressure.entry(religion).or_default() += 600;
-            recompute_followers(c);
-            let u = game.units.get_mut(unit).unwrap();
-            u.charges -= 1;
-            u.movement = 0;
-            if u.charges == 0 {
-                game.units.remove(unit);
-                game.players
-                    .get_mut(actor)
-                    .unwrap()
-                    .units
-                    .retain(|&id| id != unit);
-            }
         }
         SystemCommand::RecruitGreatPerson => {
             let p = game.players.get_mut(actor).unwrap();
@@ -510,6 +571,51 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Syst
             });
         }
     }
+    commands.extend(
+        crate::espionage::legal_commands(rules, game, actor)
+            .into_iter()
+            .map(SystemCommand::Espionage),
+    );
+    commands.extend(
+        crate::congress::legal_commands(rules, game, actor)
+            .into_iter()
+            .map(SystemCommand::Congress),
+    );
+    commands.extend(
+        crate::air::legal_commands(rules, game, actor)
+            .into_iter()
+            .map(SystemCommand::Air),
+    );
+    commands.extend(
+        crate::city_economy::legal_commands(rules, game, actor)
+            .into_iter()
+            .map(SystemCommand::CityEconomy),
+    );
+    commands.extend(
+        crate::tactics::legal_commands(rules, game, actor)
+            .into_iter()
+            .map(SystemCommand::Tactics),
+    );
+    commands.extend(
+        crate::religion::legal_commands(rules, game, actor)
+            .into_iter()
+            .map(SystemCommand::Religion),
+    );
+    commands.extend(
+        crate::culture::legal_commands(rules, game, actor)
+            .into_iter()
+            .map(SystemCommand::Culture),
+    );
+    commands.extend(
+        crate::diplomacy::legal_commands(rules, game, actor)
+            .into_iter()
+            .map(SystemCommand::Diplomacy),
+    );
+    commands.extend(
+        crate::environment::legal_commands(rules, game, actor)
+            .into_iter()
+            .map(SystemCommand::Environment),
+    );
     commands.retain(|c| validate(rules, game, actor, c).is_ok());
     commands
 }

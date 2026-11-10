@@ -1,4 +1,5 @@
 //! Standalone approximate Civilization-inspired simulation; no native parity claims.
+pub mod civilization;
 pub mod content;
 pub mod engine;
 pub mod hex;
@@ -18,3 +19,19 @@ pub mod yields;
 
 pub use engine::{Command, Decision, Simulator};
 pub use setup::GameConfig;
+
+pub mod culture;
+pub mod diplomacy;
+pub mod environment;
+pub mod religion;
+
+pub mod tactics;
+
+pub mod standard_rules;
+
+pub mod air;
+pub mod city_economy;
+
+pub mod congress;
+
+pub mod espionage;

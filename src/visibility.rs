@@ -16,6 +16,11 @@ pub struct Observation {
     pub visible: BTreeSet<PlotId>,
     pub cities: Vec<(CityId, City)>,
     pub units: Vec<(UnitId, Unit)>,
+    /// Only the observer's city assignments and growth counters.
+    pub city_economy: crate::city_economy::State,
+    /// Own aircraft/arsenal and fallout on discovered plots.
+    pub air: crate::air::State,
+    pub espionage: crate::espionage::Observation,
 }
 
 /// Approximation: unit-defined sight without elevation occlusion, radius-three around cities.
@@ -23,7 +28,14 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
     let viewers: Vec<_> = game.players.ids().collect();
     for id in viewers {
         let mut visible = BTreeSet::new();
-        for (_, unit) in game.units.iter().filter(|(_, u)| u.owner == id) {
+        for (_, unit) in game.units.iter().filter(|(_, u)| {
+            u.owner == id
+                && u.kind != "spy"
+                && rules
+                    .units
+                    .get(&u.kind)
+                    .is_none_or(|d| d.domain != crate::rules::Domain::Air)
+        }) {
             reveal_radius(
                 game,
                 unit.plot,
@@ -55,7 +67,7 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
         let met: Vec<_> = game
             .units
             .iter()
-            .filter(|(_, u)| visible.contains(&u.plot))
+            .filter(|(_, u)| u.kind != "spy" && visible.contains(&u.plot))
             .map(|(_, u)| u.owner)
             .chain(
                 game.cities
@@ -120,7 +132,9 @@ pub fn observe(game: &Game, player_id: PlayerId) -> Result<Observation, String> 
     let units = game
         .units
         .iter()
-        .filter(|(_, u)| u.owner == player_id || player.visible.contains(&u.plot))
+        .filter(|(_, u)| {
+            u.owner == player_id || u.kind != "spy" && player.visible.contains(&u.plot)
+        })
         .map(|(id, u)| {
             if u.owner == player_id {
                 return (id, u.clone());
@@ -138,6 +152,15 @@ pub fn observe(game: &Game, player_id: PlayerId) -> Result<Observation, String> 
             )
         })
         .collect();
+    let mut city_economy = game.systems.city_economy.clone();
+    city_economy
+        .cities
+        .retain(|id, _| game.cities.get(*id).is_some_and(|c| c.owner == player_id));
+    let mut air = game.systems.air.clone();
+    air.aircraft
+        .retain(|id, _| game.units.get(*id).is_some_and(|u| u.owner == player_id));
+    air.arsenals.retain(|id, _| *id == player_id);
+    air.fallout.retain(|id, _| player.discovered.contains(id));
     Ok(Observation {
         player_id,
         turn: game.turn,
@@ -149,5 +172,8 @@ pub fn observe(game: &Game, player_id: PlayerId) -> Result<Observation, String> 
         player,
         cities,
         units,
+        city_economy,
+        air,
+        espionage: crate::espionage::observe(game, player_id),
     })
 }

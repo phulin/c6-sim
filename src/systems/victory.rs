@@ -37,12 +37,7 @@ pub fn victories(game: &Game) -> Vec<Victory> {
         {
             won.push(VictoryKind::Science);
         }
-        if competing
-            && p.visiting_tourists > 0
-            && majors
-                .iter()
-                .all(|(other, q)| *other == id || p.visiting_tourists > q.domestic_tourists)
-        {
+        if competing && crate::culture::has_culture_victory(game, id) {
             won.push(VictoryKind::Culture);
         }
         if let Some(religion) = p.religion

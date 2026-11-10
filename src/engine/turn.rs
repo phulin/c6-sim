@@ -6,6 +6,7 @@ pub(super) fn end_turn(
     actor: PlayerId,
     events: &mut Vec<String>,
 ) {
+    events.extend(crate::environment::on_player_turn(rules, game, actor));
     let cities = game.players.get(actor).unwrap().cities.clone();
     let mut total = crate::yields::Yields::ZERO;
     for id in cities {
@@ -14,50 +15,31 @@ pub(super) fn end_turn(
         }
         let yields = query::city_yields(rules, game, id);
         total += yields;
-        let housing = query::housing(rules, game, id);
-        let amenities = query::amenities(rules, game, id);
-        let c = game.cities.get_mut(id).unwrap();
-        let surplus = yields.food - c.population as i32 * 200;
-        let growth_percent = if c.population as i32 >= housing {
-            25
-        } else if c.population as i32 + 2 > housing {
-            50
-        } else {
-            100
-        };
-        let surplus = if surplus > 0 {
-            surplus * growth_percent / 100
-        } else {
-            surplus
-        };
-        c.food += surplus;
-        let needed = 1500 + c.population as i32 * 800;
-        let mut changed = false;
-        if c.food >= needed {
-            c.food -= needed;
-            c.population += 1;
-            changed = true;
-            events.push(format!("{} grew to {}", c.name, c.population));
-        } else if c.food < 0 {
-            if c.population > 1 {
-                c.population -= 1;
-                changed = true;
-                events.push(format!("{} starved", c.name));
-            }
-            c.food = 0;
+        let production_yield = query::production_yield(rules, game, id, yields.production);
+        let old_population = game.cities.get(id).unwrap().population;
+        events.extend(crate::city_economy::advance_growth(
+            rules,
+            game,
+            id,
+            yields.food,
+        ));
+        events.extend(crate::city_economy::advance_borders(
+            rules,
+            game,
+            id,
+            yields.culture,
+        ));
+        if game.cities.get(id).unwrap().population != old_population {
+            super::actions::normalize_followers(game, id);
         }
-        c.loyalty = (c.loyalty + if amenities < 0 { -2 } else { 1 }).clamp(1, 100);
+        let c = game.cities.get_mut(id).unwrap();
         c.hp = (c.hp + 10).min(200);
         if c.production.is_some() {
-            c.production_progress += yields.production.max(0);
-        }
-        if changed {
-            super::actions::assign_citizens(rules, game, id);
-            super::actions::normalize_followers(game, id);
+            c.production_progress += production_yield.max(0);
         }
         let complete = game.cities.get(id).and_then(|c| {
             c.production.as_ref().and_then(|p| {
-                query::production_cost(rules, p)
+                query::production_cost_in_city(rules, game, id, p)
                     .filter(|cost| c.production_progress >= *cost)
                     .map(|cost| (p.clone(), cost))
             })
@@ -89,9 +71,15 @@ pub(super) fn end_turn(
     let units = game.players.get(actor).unwrap().units.clone();
     for id in units {
         let movement = query::unit_stats(rules, game, id).map_or(0, |s| s.movement);
+        let can_heal = game
+            .systems
+            .air
+            .aircraft
+            .get(&id)
+            .is_none_or(|a| a.patrol.is_none());
         if let Some(u) = game.units.get_mut(id) {
             maintenance += rules.units.get(&u.kind).map_or(0, |d| d.maintenance);
-            if u.movement == movement || u.fortified {
+            if can_heal && (u.movement == movement || u.fortified) {
                 u.hp = (u.hp + if u.fortified { 20 } else { 10 }).min(100);
             }
             u.movement = movement;
@@ -105,6 +93,21 @@ pub(super) fn end_turn(
             }
         }
     }
+    crate::culture::record_culture(game, actor, total.culture);
+    let research_cost = game
+        .players
+        .get(actor)
+        .unwrap()
+        .researching
+        .as_deref()
+        .and_then(|k| query::research_cost_in_game(rules, game, actor, k, false));
+    let civic_cost = game
+        .players
+        .get(actor)
+        .unwrap()
+        .civic
+        .as_deref()
+        .and_then(|k| query::research_cost_in_game(rules, game, actor, k, true));
     let p = game.players.get_mut(actor).unwrap();
     p.gold = p
         .gold
@@ -115,11 +118,7 @@ pub(super) fn end_turn(
     p.culture_progress += total.culture;
     if let Some(k) = p.researching.clone() {
         let d = &rules.technologies[&k];
-        let cost = if p.boosted_techs.contains(&k) {
-            d.cost * 60 / 100
-        } else {
-            d.cost
-        };
+        let cost = research_cost.unwrap();
         if p.science_progress >= cost {
             p.science_progress -= cost;
             p.technologies.insert(k.clone());
@@ -130,11 +129,7 @@ pub(super) fn end_turn(
     }
     if let Some(k) = p.civic.clone() {
         let d = &rules.civics[&k];
-        let cost = if p.boosted_civics.contains(&k) {
-            d.cost * 60 / 100
-        } else {
-            d.cost
-        };
+        let cost = civic_cost.unwrap();
         if p.culture_progress >= cost {
             p.culture_progress -= cost;
             p.civics.insert(k.clone());

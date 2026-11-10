@@ -84,6 +84,8 @@ pub enum Command {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Obligation {
+    Congress,
+    Dedication,
     Research,
     Civic,
     Production(CityId),
@@ -114,3 +116,26 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+
+impl Decision {
+    /// Whether this command resolves a currently mandatory decision.
+    pub fn is_required_command(&self, command: &Command) -> bool {
+        self.mandatory.iter().any(|need| match (need, command) {
+            (Obligation::Congress, Command::System(crate::systems::SystemCommand::Congress(c))) => {
+                crate::congress::is_required(c)
+            }
+            (
+                Obligation::Dedication,
+                Command::System(crate::systems::SystemCommand::Environment(
+                    crate::environment::Command::ChooseDedication { .. },
+                )),
+            ) => true,
+            (Obligation::Research, Command::ChooseResearch { .. })
+            | (Obligation::Civic, Command::ChooseCivic { .. }) => true,
+            (Obligation::Production(required), Command::SetProduction { city, .. }) => {
+                required == city
+            }
+            _ => false,
+        })
+    }
+}

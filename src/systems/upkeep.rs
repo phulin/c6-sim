@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeMap;
 /// Runs after core player yield/upkeep, before handing control to the next policy.
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     let Some(p) = game.players.get(actor) else {
@@ -8,82 +7,17 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     if !p.alive || p.kind != PlayerKind::Major {
         return vec![];
     }
-    let culture = p
-        .cities
-        .iter()
-        .map(|&id| i64::from(crate::query::city_yields(rules, game, id).culture.max(0)))
-        .sum::<i64>();
-    let tourism = p.tourism.max(0) as i64
-        + game
-            .world
-            .wonders
-            .values()
-            .filter(|&&c| game.cities.get(c).is_some_and(|c| c.owner == actor))
-            .count() as i64
-            * 200;
-    let contacts: Vec<_> = p
-        .met
-        .iter()
-        .copied()
-        .filter(|id| {
-            game.players
-                .get(*id)
-                .is_some_and(|q| q.kind == PlayerKind::Major && q.alive)
-        })
-        .collect();
-    let mut tourism_targets = Vec::new();
-    for target in contacts {
-        let mut multiplier = 100;
-        if has_open_borders(game, actor, target) {
-            multiplier += 25;
-        }
-        if game.trade_routes.iter().any(|(_, r)| {
-            r.owner == actor
-                && r.remaining_turns > 0
-                && game
-                    .cities
-                    .get(r.destination)
-                    .is_some_and(|c| c.owner == target)
-        }) {
-            multiplier += 25;
-        }
-        if !is_at_war(game, actor, target) {
-            tourism_targets.push((target, tourism * multiplier / 100));
-        }
-    }
-    let gp = game
-        .districts
-        .iter()
-        .filter(|(_, d)| game.cities.get(d.city).is_some_and(|c| c.owner == actor) && !d.pillaged)
-        .count() as i32
-        * 100;
     let s = game.systems.players.entry(actor).or_default();
-    s.lifetime_culture += culture;
-    for (target, n) in tourism_targets {
-        *s.tourism_by_target.entry(target).or_default() += n;
-    }
-    let visiting = s.tourism_by_target.values().sum::<i64>()
-        / (20000
-            * game
-                .players
-                .iter()
-                .filter(|(_, q)| q.kind == PlayerKind::Major)
-                .count()
-                .max(1) as i64);
     if s.expedition_speed > 0 {
         s.expedition_distance = s.expedition_distance.saturating_add(s.expedition_speed);
     }
-    let culture_total = s.lifetime_culture;
     let suzerains = game
         .players
         .iter()
         .filter(|(id, p)| p.kind == PlayerKind::CityState && suzerain(game, *id) == Some(actor))
         .count() as i32;
     let p = game.players.get_mut(actor).unwrap();
-    p.domestic_tourists = (culture_total / 10000).max(0) as u32;
-    p.visiting_tourists = visiting.max(0) as u32;
     p.diplomatic_favor = p.diplomatic_favor.saturating_add(1 + suzerains);
-    *p.great_people_points.entry("general".into()).or_default() += gp;
     if game.turn.is_multiple_of(15) {
         p.unassigned_envoys += 1;
     }
@@ -130,7 +64,15 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
             game.trade_routes.get_mut(id).unwrap().remaining_turns -= 1;
         }
     }
-    vec![]
+    crate::tactics::on_player_turn(rules, game, actor);
+    let mut events = crate::culture::on_player_turn(rules, game, actor);
+    events.extend(crate::religion::on_player_turn(rules, game, actor));
+    events.extend(crate::air::on_player_turn(rules, game, actor));
+    events.extend(crate::congress::on_player_turn(rules, game, actor));
+    events.extend(crate::espionage::on_player_turn(rules, game, actor));
+    events.extend(crate::city_economy::on_player_turn(rules, game, actor));
+    events.extend(crate::diplomacy::on_player_turn(rules, game, actor));
+    events
 }
 /// Round boundary: simultaneous passive religious pressure, expiring treaties,
 /// scheduled congress resolution and camp spawning. No major-player policy is run.
@@ -149,79 +91,14 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             r.open_borders = false;
         }
     }
-    let mut incoming: BTreeMap<CityId, BTreeMap<ReligionId, i32>> = BTreeMap::new();
-    for (_, source) in game.cities.iter() {
-        let religion = source
-            .religion_followers
-            .iter()
-            .find(|(_, n)| **n > source.population / 2)
-            .map(|(&id, _)| id);
-        if let Some(religion) = religion {
-            for (target, c) in game.cities.iter() {
-                if game
-                    .board
-                    .distance(source.plot, c.plot)
-                    .is_some_and(|d| d > 0 && d <= 10)
-                {
-                    *incoming
-                        .entry(target)
-                        .or_default()
-                        .entry(religion)
-                        .or_default() += 6;
-                }
-            }
-        }
-    }
-    for (city, pressure) in incoming {
-        let c = game.cities.get_mut(city).unwrap();
-        for (r, n) in pressure {
-            *c.religious_pressure.entry(r).or_default() += n;
-        }
-        recompute_followers(c);
-    }
-    // Established governors give a modest, visible stability and growth benefit.
-    for (&city, &turn) in &game.systems.governor_established {
-        if turn <= game.turn
-            && let Some(c) = game.cities.get_mut(city)
-            && game
-                .players
-                .get(c.owner)
-                .is_some_and(|p| p.governors.iter().any(|g| g.city == Some(city)))
-        {
-            c.loyalty = (c.loyalty + 8).min(100);
-            c.food += 100;
-        }
-    }
-    if game
-        .world
-        .congress
-        .as_ref()
-        .is_some_and(|c| c.deadline_turn <= game.turn)
-    {
-        let mut totals: BTreeMap<PlayerId, u32> = BTreeMap::new();
-        for (candidate, votes) in game.systems.congress_votes.values() {
-            *totals.entry(*candidate).or_default() += votes;
-        }
-        if let Some((winner, _)) = totals
-            .into_iter()
-            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
-            && let Some(p) = game.players.get_mut(winner)
-        {
-            p.diplomatic_victory_points += 2;
-            events.push(format!("{} gained 2 diplomatic victory points", p.name));
-        }
-        game.world.congress = None;
-        game.systems.congress_votes.clear();
-    }
-    if game.turn > 0 && game.turn.is_multiple_of(30) && game.world.congress.is_none() {
-        game.world.congress = Some(Congress {
-            session: game.turn / 30,
-            resolution: "world_leader".into(),
-            votes: BTreeMap::new(),
-            deadline_turn: game.turn + 1,
-        });
-        events.push("World Congress opened; every major may vote".into());
-    }
+    events.extend(crate::religion::on_round(rules, game));
+    events.extend(crate::air::on_round(rules, game));
+    events.extend(crate::congress::on_round(rules, game));
+    events.extend(crate::espionage::on_round(rules, game));
+    events.extend(crate::city_economy::on_round(rules, game));
+    events.extend(crate::culture::on_round(rules, game));
+    events.extend(crate::diplomacy::on_round(rules, game));
+    events.extend(crate::environment::on_round(rules, game));
     let barbarian = game
         .players
         .iter()

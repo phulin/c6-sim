@@ -14,7 +14,7 @@ fn require(valid: bool, message: impl Into<String>) -> Result<(), String> {
 /// Checks owned state and references before imported state reaches engine indexing.
 /// Historical fog-of-war plot copies may retain references to removed objects.
 pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
-    require(game.schema_version == 1, "unsupported game schema")?;
+    require(game.schema_version == 2, "unsupported game schema")?;
     require(
         !rules.id.is_empty() && game.ruleset_id == rules.id,
         "ruleset identity mismatch",
@@ -23,7 +23,18 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     validate_board(rules, game)?;
     validate_players(rules, game)?;
     validate_entities(rules, game)?;
-    validate_world(rules, game)
+    validate_world(rules, game)?;
+    crate::diplomacy::validate_state(rules, game)?;
+    crate::environment::validate_state(rules, game)?;
+    crate::religion::validate_state(rules, game)?;
+    crate::tactics::validate_state(rules, game)?;
+    crate::air::validate_state(rules, game)?;
+    crate::congress::validate_state(rules, game)?;
+    crate::espionage::validate_state(rules, game)?;
+    crate::city_economy::validate_state(rules, game)?;
+    let errors = crate::culture::validate_state(game);
+    require(errors.is_empty(), errors.join("; "))?;
+    Ok(())
 }
 
 fn validate_board(rules: &Ruleset, game: &Game) -> Result<(), String> {
@@ -145,6 +156,15 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
     let mut cities = BTreeSet::new();
     let mut units = BTreeSet::new();
     for (id, p) in game.players.iter() {
+        if p.kind == PlayerKind::Major {
+            crate::civilization::validate_selection(
+                rules,
+                &crate::civilization::CivilizationSelection {
+                    civilization: p.civilization.clone(),
+                    leader: p.leader.clone(),
+                },
+            )?;
+        }
         for &city in &p.cities {
             require(
                 cities.insert(city) && game.cities.get(city).is_some_and(|c| c.owner == id),
@@ -162,7 +182,8 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
             require(game.cities.contains(city), "missing capital city")?;
         }
         require(
-            (p.kind == PlayerKind::Barbarian && p.government.is_empty())
+            (matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities)
+                && p.government.is_empty())
                 || rules.governments.contains_key(&p.government),
             "unknown player government",
         )?;
@@ -338,7 +359,14 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
         )?;
         for k in &d.buildings {
             require(
-                rules.buildings.get(k).is_some_and(|b| b.district == d.kind),
+                rules.buildings.get(k).is_some_and(|b| {
+                    crate::civilization::is_kind(
+                        rules,
+                        crate::civilization::ContentKind::District,
+                        &d.kind,
+                        &b.district,
+                    )
+                }),
                 "unknown or mismatched district building",
             )?;
         }
@@ -372,9 +400,15 @@ fn validate_production(
         Production::Building(k) => require(
             rules.buildings.get(k).is_some_and(|b| {
                 city.districts.iter().any(|id| {
-                    game.districts
-                        .get(*id)
-                        .is_some_and(|d| d.city == city_id && d.kind == b.district)
+                    game.districts.get(*id).is_some_and(|d| {
+                        d.city == city_id
+                            && crate::civilization::is_kind(
+                                rules,
+                                crate::civilization::ContentKind::District,
+                                &d.kind,
+                                &b.district,
+                            )
+                    })
                 })
             }),
             "unknown production building or missing district",
@@ -537,15 +571,15 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             )?;
         }
     }
-    for d in rules.units.values() {
+    for (key, d) in &rules.units {
         require(
             d.cost >= 0
-                && d.movement > 0
+                && (d.movement > 0 || key == "spy" && d.movement == 0)
                 && d.maintenance >= 0
                 && d.upgrades_to
                     .as_ref()
                     .is_none_or(|k| rules.units.contains_key(k)),
-            "invalid unit definition",
+            format!("invalid unit definition: {key}"),
         )?;
         validate_requirements(rules, &d.requirements)?;
     }
@@ -553,7 +587,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         require(d.cost >= 0, "negative district cost")?;
         validate_requirements(rules, &d.requirements)?;
     }
-    for d in rules.buildings.values() {
+    for (key, d) in &rules.buildings {
         require(
             d.cost >= 0
                 && d.maintenance >= 0
@@ -561,7 +595,14 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 && d.prerequisite_building
                     .as_ref()
                     .is_none_or(|k| rules.buildings.contains_key(k)),
-            "invalid building definition",
+            format!("invalid building definition: {key}"),
+        )?;
+        require(
+            d.prerequisite_building_any
+                .iter()
+                .chain(&d.mutually_exclusive_buildings)
+                .all(|k| rules.buildings.contains_key(k)),
+            format!("invalid building dependency: {key}"),
         )?;
         validate_requirements(rules, &d.requirements)?;
         validate_modifiers(rules, &d.modifiers)?;
@@ -609,6 +650,41 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     }
     for d in rules.beliefs.values() {
         validate_modifiers(rules, &d.modifiers)?;
+    }
+    for (key, c) in &rules.civilizations {
+        crate::civilization::validate_selection(
+            rules,
+            &crate::civilization::CivilizationSelection {
+                civilization: key.clone(),
+                leader: c.default_leader.clone(),
+            },
+        )?;
+        validate_modifiers(rules, &c.modifiers)?;
+    }
+    for l in rules.leaders.values() {
+        validate_modifiers(rules, &l.modifiers)?;
+    }
+    for (key, u) in &rules.unique_content {
+        use crate::civilization::ContentKind;
+        let exists = |k: &str| match u.kind {
+            ContentKind::Unit => rules.units.contains_key(k),
+            ContentKind::Building => rules.buildings.contains_key(k),
+            ContentKind::District => rules.districts.contains_key(k),
+            ContentKind::Improvement => rules.improvements.contains_key(k),
+        };
+        require(
+            exists(key) && u.replaces.as_ref().is_none_or(|k| exists(k)),
+            "unique content definition missing",
+        )?;
+        require(
+            u.civilization
+                .as_ref()
+                .is_none_or(|c| rules.civilizations.contains_key(c))
+                && u.leader
+                    .as_ref()
+                    .is_none_or(|l| rules.leaders.contains_key(l)),
+            "unique content owner missing",
+        )?;
     }
     Ok(())
 }
