@@ -509,3 +509,58 @@ fn blocked_expired_route_waits_without_income_then_returns_when_space_opens() {
             .any(|(_, u)| u.kind == "trader" && u.plot == PlotId(0))
     );
 }
+
+#[test]
+fn single_major_reaches_score_limit_without_trivial_competitive_victory() {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 1,
+            city_states: 0,
+            barbarians: false,
+            turn_limit: 10,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let actor = PlayerId(0);
+    let city = add_city(&mut game, actor, actor, PlotId(0), true);
+    let religion = game.world.religions.insert(Religion {
+        founder: actor,
+        holy_city: Some(city),
+        name: "Solo faith".into(),
+        ..Religion::default()
+    });
+    game.players.get_mut(actor).unwrap().religion = Some(religion);
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 3);
+    game.players.get_mut(actor).unwrap().visiting_tourists = 1;
+    game.turn = 9;
+    assert!(systems::victories(&game).is_empty());
+    game.turn = 10;
+    let victories = systems::victories(&game);
+    assert_eq!(victories.len(), 1);
+    assert_eq!(victories[0].player, actor);
+    assert_eq!(victories[0].kind, VictoryKind::Score);
+    game.turn = 9;
+    game.systems
+        .players
+        .entry(actor)
+        .or_default()
+        .expedition_distance = 50;
+    assert!(won(&game, actor, VictoryKind::Science));
+    game.systems
+        .players
+        .get_mut(&actor)
+        .unwrap()
+        .expedition_distance = 0;
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .diplomatic_victory_points = 20;
+    assert!(won(&game, actor, VictoryKind::Diplomacy));
+}

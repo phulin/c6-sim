@@ -7,9 +7,7 @@ pub fn victories(game: &Game) -> Vec<Victory> {
         .iter()
         .filter(|(_, p)| p.kind == PlayerKind::Major)
         .collect();
-    if majors.len() < 2 {
-        return vec![];
-    }
+    let competing = majors.len() >= 2;
     let mut result = vec![];
     for &(id, p) in &majors {
         if !p.alive {
@@ -25,7 +23,8 @@ pub fn victories(game: &Game) -> Vec<Victory> {
                     .min_by_key(|(city, c)| (c.founded_turn, *city))
             })
             .collect();
-        if original_capitals.len() == majors.len()
+        if competing
+            && original_capitals.len() == majors.len()
             && original_capitals.iter().all(|(_, c)| c.owner == id)
         {
             won.push(VictoryKind::Domination);
@@ -38,7 +37,8 @@ pub fn victories(game: &Game) -> Vec<Victory> {
         {
             won.push(VictoryKind::Science);
         }
-        if p.visiting_tourists > 0
+        if competing
+            && p.visiting_tourists > 0
             && majors
                 .iter()
                 .all(|(other, q)| *other == id || p.visiting_tourists > q.domestic_tourists)
@@ -46,6 +46,7 @@ pub fn victories(game: &Game) -> Vec<Victory> {
             won.push(VictoryKind::Culture);
         }
         if let Some(religion) = p.religion
+            && competing
             && majors.iter().filter(|(_, q)| q.alive).all(|(other, _)| {
                 let cities: Vec<_> = game
                     .cities
