@@ -53,6 +53,7 @@ mod tests {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PublicView {
     pub actor: crate::ids::PlayerId,
+    pub active: Vec<super::Enactment>,
     pub ballots: Vec<super::BallotOptions>,
     pub invitations: Vec<InvitationOptions>,
     pub aid: Vec<AidOptions>,
@@ -66,6 +67,14 @@ pub fn observe(
 ) -> PublicView {
     let mut view = PublicView {
         actor,
+        active: game
+            .systems
+            .congress
+            .active
+            .iter()
+            .filter(|e| e.expires > game.turn)
+            .cloned()
+            .collect(),
         ballots: super::ballot_options(rules, game, actor),
         ..Default::default()
     };
@@ -93,7 +102,7 @@ pub fn observe(
                 max_votes,
             });
         }
-        if !matches!(c.kind, super::EmergencyKind::Aid { .. }) {
+        if !c.kind.aid() {
             continue;
         }
         // Recipient treasury is private. Advertise the actor's entire affordable

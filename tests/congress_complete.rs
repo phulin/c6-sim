@@ -19,6 +19,9 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game) {
     )
     .unwrap();
     game.turn = 10;
+    game.world.era = Era::Modern;
+    game.systems.congress.last_session = 1;
+    game.systems.congress.last_any_session = 1;
     for (_, p) in game.players.iter_mut() {
         p.era = Era::Modern;
         p.gold = 50000;
@@ -28,9 +31,14 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game) {
     (rules, game)
 }
 fn command(rules: &c6_sim::rules::Ruleset, game: &mut Game, actor: u32, command: EmergencyCommand) {
+    let proposing = matches!(command, EmergencyCommand::Propose { .. });
     let command = c::Command::Emergency(command);
     c::validate(rules, game, PlayerId(actor), &command).unwrap();
     c::apply(rules, game, PlayerId(actor), command);
+    if proposing {
+        game.turn = game.systems.congress.competitions.last().unwrap().opens;
+        c::on_round(rules, game);
+    }
 }
 #[test]
 fn special_ballots_spend_actual_favor_and_expose_every_integer_count() {
@@ -207,5 +215,256 @@ fn recipient_private_treasury_does_not_change_advertised_aid_space() {
             })
         )
         .is_err()
+    );
+}
+
+fn enact(
+    rules: &c6_sim::rules::Ruleset,
+    game: &mut Game,
+    resolution: Resolution,
+    target: Target,
+    side: Side,
+) {
+    game.systems.congress.session = Some(Session {
+        opened: game.turn,
+        participants: vec![PlayerId(0), PlayerId(1), PlayerId(2)],
+        agenda: vec![Agenda {
+            resolution,
+            ballots: Default::default(),
+        }],
+    });
+    for actor in 0..3 {
+        let command = c::Command::Vote {
+            agenda: 0,
+            side,
+            target: target.clone(),
+            votes: 1,
+        };
+        c::validate(rules, game, PlayerId(actor), &command).unwrap();
+        c::apply(rules, game, PlayerId(actor), command);
+    }
+}
+#[test]
+fn enacted_arms_and_energy_change_authoritative_stock_and_production() {
+    let (rules, mut game) = fixture();
+    game.world.era = Era::Atomic;
+    let arsenal = game.systems.air.arsenals.entry(PlayerId(1)).or_default();
+    arsenal.nuclear = 3;
+    arsenal.thermonuclear = 1;
+    enact(
+        &rules,
+        &mut game,
+        Resolution::ArmsControl,
+        Target::Player(PlayerId(1)),
+        Side::A,
+    );
+    for actor in 0..3 {
+        let arsenal = &game.systems.air.arsenals[&PlayerId(actor)];
+        assert_eq!((arsenal.nuclear, arsenal.thermonuclear), (3, 1));
+    }
+    enact(
+        &rules,
+        &mut game,
+        Resolution::ArmsControl,
+        Target::Player(PlayerId(1)),
+        Side::B,
+    );
+    assert_eq!(game.systems.air.arsenals[&PlayerId(1)].nuclear, 0);
+    assert_eq!(game.systems.air.arsenals[&PlayerId(0)].nuclear, 3);
+    let key = "coal_power_plant";
+    assert!(rules.buildings.contains_key(key));
+    enact(
+        &rules,
+        &mut game,
+        Resolution::GlobalEnergyTreaty,
+        Target::Building(key.into()),
+        Side::A,
+    );
+    let item = Production::Building(key.into());
+    assert_eq!(c::production_percent(&rules, &game, &item), 100);
+    enact(
+        &rules,
+        &mut game,
+        Resolution::GlobalEnergyTreaty,
+        Target::Building(key.into()),
+        Side::B,
+    );
+    assert!(!c::production_allowed(&rules, &game, &item));
+    game.turn = game.systems.congress.active.last().unwrap().expires;
+    assert!(c::production_allowed(&rules, &game, &item));
+}
+#[test]
+fn staged_scored_lifecycle_preserves_deadlines_and_mechanical_prizes() {
+    let (rules, mut game) = fixture();
+    let before: Vec<_> = game
+        .players
+        .iter()
+        .map(|(_, p)| p.diplomatic_victory_points)
+        .collect();
+    // Scored reward consumers are not fully integrated, so normal proposals
+    // remain explicitly unsupported while this typed lifecycle is checked.
+    assert!(!Resolution::ScoredCompetition(ScoredKind::WorldsFair).supported());
+    game.systems.congress.scored.push(ScoredCompetition {
+        kind: ScoredKind::WorldsFair,
+        opened: game.turn,
+        deadline: game.turn + 30,
+        members: vec![PlayerId(0), PlayerId(1), PlayerId(2)],
+        scores: [(PlayerId(0), 0), (PlayerId(1), 0), (PlayerId(2), 0)]
+            .into_iter()
+            .collect(),
+        last_scored_turn: game.turn,
+        resolved: false,
+    });
+    assert_eq!(
+        before,
+        game.players
+            .iter()
+            .map(|(_, p)| p.diplomatic_victory_points)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(game.systems.congress.scored.len(), 1);
+    c::on_gp_points(
+        &mut game,
+        PlayerId(0),
+        c6_sim::culture::Class::Scientist,
+        1000,
+    );
+    c::on_gp_points(&mut game, PlayerId(1), c6_sim::culture::Class::Writer, 500);
+    let chosen = rules
+        .civics
+        .iter()
+        .find(|(key, d)| {
+            !game.players.get(PlayerId(1)).unwrap().civics.contains(*key)
+                && d.prerequisites
+                    .iter()
+                    .all(|k| game.players.get(PlayerId(1)).unwrap().civics.contains(k))
+        })
+        .unwrap()
+        .0
+        .clone();
+    game.players.get_mut(PlayerId(1)).unwrap().civic = Some(chosen.clone());
+    let deadline = game.systems.congress.scored[0].deadline;
+    game.turn = deadline - 1;
+    c::on_round(&rules, &mut game);
+    assert!(!game.systems.congress.scored[0].resolved);
+    let saved = serde_json::to_string(&game).unwrap();
+    let mut replay: Game = serde_json::from_str(&saved).unwrap();
+    for state in [&mut game, &mut replay] {
+        state.turn = deadline;
+        c::on_round(&rules, state);
+        assert!(state.systems.congress.scored[0].resolved);
+        assert_eq!(
+            state
+                .players
+                .get(PlayerId(0))
+                .unwrap()
+                .diplomatic_victory_points,
+            1
+        );
+        assert_eq!(c::great_person_cost_credit(state, PlayerId(0)), 10000);
+        assert!(
+            state
+                .players
+                .get(PlayerId(1))
+                .unwrap()
+                .civics
+                .contains(&chosen)
+        );
+        assert_eq!(
+            state
+                .players
+                .get(PlayerId(2))
+                .unwrap()
+                .diplomatic_victory_points,
+            0
+        );
+    }
+    assert_eq!(
+        serde_json::to_string(&game).unwrap(),
+        serde_json::to_string(&replay).unwrap()
+    );
+}
+#[test]
+fn scheduled_special_session_never_supplies_policy_votes() {
+    let (rules, mut game) = fixture();
+    c::disaster(&mut game, PlayerId(0));
+    let proposal = c::Command::Emergency(EmergencyCommand::Propose { opportunity: 0 });
+    c::validate(&rules, &game, PlayerId(0), &proposal).unwrap();
+    c::apply(&rules, &mut game, PlayerId(0), proposal);
+    let opens = game.systems.congress.competitions[0].opens;
+    assert!(opens > game.turn);
+    assert!(
+        c::observe(&rules, &game, PlayerId(1))
+            .invitations
+            .is_empty()
+    );
+    game.turn = opens;
+    c::on_round(&rules, &mut game);
+    assert_eq!(c::observe(&rules, &game, PlayerId(1)).invitations.len(), 1);
+    game.turn += 50;
+    c::on_round(&rules, &mut game);
+    let competition = &game.systems.congress.competitions[0];
+    assert!(!competition.started);
+    assert!(competition.responses.is_empty());
+    assert!(c::pending_decision(&game, PlayerId(1)).is_some());
+}
+#[test]
+fn religious_emergency_needs_sixteen_actual_consecutive_rounds() {
+    let (rules, mut game) = fixture();
+    let city = game.cities.insert(City {
+        owner: PlayerId(0),
+        founder: PlayerId(0),
+        population: 4,
+        ..Default::default()
+    });
+    let old = game.world.religions.insert(Religion {
+        founder: PlayerId(0),
+        holy_city: Some(city),
+        ..Default::default()
+    });
+    let new = game.world.religions.insert(Religion {
+        founder: PlayerId(2),
+        ..Default::default()
+    });
+    game.players.get_mut(PlayerId(0)).unwrap().religion = Some(old);
+    c6_sim::religion::force_majority(&mut game, city, new);
+    c::holy_city_converted(&mut game, city, PlayerId(0), PlayerId(2), new);
+    command(
+        &rules,
+        &mut game,
+        0,
+        EmergencyCommand::Propose { opportunity: 0 },
+    );
+    for actor in [0, 1] {
+        command(
+            &rules,
+            &mut game,
+            actor,
+            EmergencyCommand::Respond {
+                competition: 0,
+                join: true,
+            },
+        );
+    }
+    assert!(
+        !game
+            .diplomacy
+            .relation(PlayerId(1), PlayerId(2))
+            .is_some_and(|relation| relation.at_war)
+    );
+    c::record_emergency_contribution(&mut game, PlayerId(1), PlayerId(2), 1);
+    c6_sim::religion::force_majority(&mut game, city, old);
+    for _ in 0..15 {
+        game.turn += 1;
+        c::on_round(&rules, &mut game);
+    }
+    assert!(!game.systems.congress.competitions[0].resolved);
+    let before = game.players.get(PlayerId(1)).unwrap().diplomatic_favor;
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    assert!(game.systems.congress.competitions[0].resolved);
+    assert_eq!(
+        game.players.get(PlayerId(1)).unwrap().diplomatic_favor,
+        before + 100
     );
 }

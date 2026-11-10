@@ -31,6 +31,11 @@ pub fn production_percent(rules: &Ruleset, game: &Game, p: &Production) -> i32 {
         }
     }
     if let Production::Building(k) = p {
+        for e in active(game, Resolution::GlobalEnergyTreaty) {
+            if e.side == Side::A && e.target == Target::Building(k.clone()) {
+                n += 100;
+            }
+        }
         for e in active(game, Resolution::UrbanDevelopment) {
             if e.side == Side::A
                 && matches!(&e.target,Target::District(d) if rules.buildings.get(k).is_some_and(|b|b.district==*d))
@@ -49,7 +54,7 @@ pub fn production_percent(rules: &Ruleset, game: &Game, p: &Production) -> i32 {
     n
 }
 pub fn production_allowed(rules: &Ruleset, game: &Game, p: &Production) -> bool {
-    !matches!(p,Production::Building(k) if active(game,Resolution::UrbanDevelopment).any(|e|e.side==Side::B&&matches!(&e.target,Target::District(d) if rules.buildings.get(k).is_some_and(|b|b.district==*d))))
+    !matches!(p,Production::Building(k) if active(game,Resolution::UrbanDevelopment).any(|e|e.side==Side::B&&matches!(&e.target,Target::District(d) if rules.buildings.get(k).is_some_and(|b|b.district==*d))) || active(game,Resolution::GlobalEnergyTreaty).any(|e|e.side==Side::B&&e.target==Target::Building(k.clone())))
 }
 pub fn purchase_percent(game: &Game, currency: &str) -> i32 {
     active(game, Resolution::MercenaryCompanies)
@@ -72,11 +77,22 @@ pub fn trade_yields(game: &Game, destination_owner: PlayerId) -> Yields {
         ..Yields::ZERO
     }
 }
-pub fn trade_allowed(game: &Game, a: PlayerId, b: PlayerId) -> bool {
+pub fn trade_allowed_from_facts(
+    enactments: &[Enactment],
+    turn: u32,
+    a: PlayerId,
+    b: PlayerId,
+) -> bool {
     a == b
-        || !active(game, Resolution::TradePolicy).any(|e| {
-            e.side == Side::B && (e.target == Target::Player(a) || e.target == Target::Player(b))
+        || !enactments.iter().any(|e| {
+            e.expires > turn
+                && e.resolution == Resolution::TradePolicy
+                && e.side == Side::B
+                && (e.target == Target::Player(a) || e.target == Target::Player(b))
         })
+}
+pub fn trade_allowed(game: &Game, a: PlayerId, b: PlayerId) -> bool {
+    trade_allowed_from_facts(&game.systems.congress.active, game.turn, a, b)
 }
 pub fn luxury_amenity_delta(game: &Game, resource: &str, count: i32) -> i32 {
     active(game, Resolution::LuxuryPolicy)

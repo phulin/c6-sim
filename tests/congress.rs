@@ -22,6 +22,7 @@ fn fixture() -> (Ruleset, Game) {
     )
     .unwrap();
     g.turn = 0;
+    g.world.era = Era::Modern;
     for (_, p) in g.players.iter_mut() {
         p.era = Era::Modern;
         p.diplomatic_favor = 1000;
@@ -49,8 +50,13 @@ fn session(g: &mut Game, resolution: Resolution) {
     });
 }
 fn act(r: &Ruleset, g: &mut Game, actor: u32, cmd: Command) {
+    let proposing = matches!(cmd, Command::Emergency(EmergencyCommand::Propose { .. }));
     c::validate(r, g, PlayerId(actor), &cmd).unwrap();
     c::apply(r, g, PlayerId(actor), cmd);
+    if proposing {
+        g.turn = g.systems.congress.competitions.last().unwrap().opens;
+        c::on_round(r, g);
+    }
 }
 fn vote(r: &Ruleset, g: &mut Game, actor: u32, side: Side, target: Target, votes: u32) {
     act(
@@ -160,6 +166,9 @@ fn congress_obligation_blocks_end_turn_until_explicit_abstention() {
 #[test]
 fn aid_requires_proposal_and_invitation_and_conserves_gold() {
     let (r, mut g) = fixture();
+    g.turn = 20;
+    g.systems.congress.last_session = 1;
+    g.systems.congress.last_any_session = 1;
     c::disaster(&mut g, PlayerId(0));
     assert!(g.systems.congress.competitions.is_empty());
     act(
@@ -210,7 +219,7 @@ fn aid_requires_proposal_and_invitation_and_conserves_gold() {
         }),
     );
     assert_eq!(before, g.players.iter().map(|(_, p)| p.gold).sum::<i32>());
-    g.turn = 30;
+    g.turn = g.systems.congress.competitions[1].deadline;
     c::on_round(&r, &mut g);
     assert_eq!(
         g.players
@@ -223,6 +232,9 @@ fn aid_requires_proposal_and_invitation_and_conserves_gold() {
 #[test]
 fn military_emergency_requires_external_join_and_rewards_liberation() {
     let (r, mut g) = fixture();
+    g.turn = 20;
+    g.systems.congress.last_session = 1;
+    g.systems.congress.last_any_session = 1;
     let city = g.cities.insert(City {
         owner: PlayerId(2),
         founder: PlayerId(0),
@@ -243,6 +255,15 @@ fn military_emergency_requires_external_join_and_rewards_liberation() {
     act(
         &r,
         &mut g,
+        0,
+        Command::Emergency(EmergencyCommand::Respond {
+            competition: 0,
+            join: true,
+        }),
+    );
+    act(
+        &r,
+        &mut g,
         1,
         Command::Emergency(EmergencyCommand::Respond {
             competition: 0,
@@ -255,6 +276,7 @@ fn military_emergency_requires_external_join_and_rewards_liberation() {
             .unwrap()
             .at_war
     );
+    c::record_emergency_contribution(&mut g, PlayerId(1), PlayerId(2), 1);
     g.cities.get_mut(city).unwrap().owner = PlayerId(0);
     c::on_round(&r, &mut g);
     assert!(g.systems.congress.competitions[0].resolved);

@@ -1,0 +1,167 @@
+//! Concrete Congress queries and immediate callbacks; every effect has a typed consumer.
+use super::*;
+fn laws(game: &Game, resolution: Resolution) -> impl Iterator<Item = &Enactment> {
+    game.systems
+        .congress
+        .active
+        .iter()
+        .filter(move |e| e.resolution == resolution && e.expires > game.turn)
+}
+fn player_delta(game: &Game, resolution: Resolution, actor: PlayerId, a: i32, b: i32) -> i32 {
+    laws(game, resolution)
+        .filter(|e| e.target == Target::Player(actor))
+        .map(|e| if e.side == Side::A { a } else { b })
+        .sum()
+}
+pub fn growth_percent(game: &Game, actor: PlayerId) -> i32 {
+    player_delta(game, Resolution::MigrationTreaty, actor, 20, -20)
+}
+pub fn loyalty_delta(game: &Game, actor: PlayerId) -> i32 {
+    player_delta(game, Resolution::MigrationTreaty, actor, -5, 5)
+}
+pub fn border_growth_allowed(game: &Game, actor: PlayerId) -> bool {
+    !laws(game, Resolution::BorderControl)
+        .any(|e| e.side == Side::B && e.target == Target::Player(actor))
+}
+pub fn district_culture_bomb(game: &Game, actor: PlayerId) -> bool {
+    laws(game, Resolution::BorderControl)
+        .any(|e| e.side == Side::A && e.target == Target::Player(actor))
+}
+pub fn on_district_completed(game: &mut Game, actor: PlayerId, district: DistrictId) {
+    if district_culture_bomb(game, actor)
+        && let Some(plot) = game.districts.get(district).map(|d| d.plot)
+    {
+        crate::civilization::complete::culture_bomb(game, actor, plot, true);
+    }
+}
+pub fn government_wildcard_delta(game: &Game, government: &str) -> i32 {
+    laws(game, Resolution::WorldIdeology)
+        .filter(|e| e.target == Target::Government(government.into()))
+        .map(|e| if e.side == Side::A { 1 } else { -1 })
+        .sum()
+}
+pub fn work_tourism_percent(game: &Game, kind: crate::culture::WorkKind) -> i32 {
+    laws(game, Resolution::HeritageOrganization)
+        .filter(|e| matches!(e.target,Target::Work(w) if w.matches(kind)))
+        .map(|e| if e.side == Side::A { 100 } else { -100 })
+        .sum()
+}
+pub fn religious_combat_modifier(game: &Game, religion: ReligionId) -> i32 {
+    laws(game, Resolution::WorldReligion)
+        .filter(|e| e.side == Side::A && e.target == Target::Religion(religion))
+        .count() as i32
+        * 10
+}
+pub fn can_condemn_at_peace(game: &Game, _actor: PlayerId, religion: ReligionId) -> bool {
+    laws(game, Resolution::WorldReligion)
+        .any(|e| e.side == Side::B && e.target == Target::Religion(religion))
+}
+pub fn on_condemn(game: &mut Game, actor: PlayerId, religion: ReligionId) {
+    let favor = laws(game, Resolution::WorldReligion)
+        .filter(|e| e.side == Side::B && e.target == Target::Religion(religion))
+        .count() as i32
+        * 25;
+    add_favor(game, actor, favor);
+}
+pub fn on_governor_changed(game: &mut Game, actor: PlayerId, kind: &str) {
+    let favor = laws(game, Resolution::GovernanceDoctrine)
+        .filter(|e| e.side == Side::A && matches!(e.target,Target::Governor(g) if g.key()==kind))
+        .count() as i32
+        * 15;
+    add_favor(game, actor, favor);
+}
+pub fn suzerain_favor_delta(
+    game: &Game,
+    category: crate::diplomacy::CityStateCategory,
+    base: i32,
+) -> i32 {
+    laws(game, Resolution::TreatyOrganization)
+        .filter(|e| e.target == Target::CityState(category.into()))
+        .map(|e| if e.side == Side::A { base } else { -base })
+        .sum()
+}
+pub fn citystate_unique_allowed(
+    game: &Game,
+    category: crate::diplomacy::CityStateCategory,
+) -> bool {
+    !laws(game, Resolution::Sovereignty)
+        .any(|e| e.side == Side::B && e.target == Target::CityState(category.into()))
+}
+pub fn citystate_route_yield_percent(
+    game: &Game,
+    category: crate::diplomacy::CityStateCategory,
+) -> i32 {
+    laws(game, Resolution::Sovereignty)
+        .filter(|e| e.side == Side::A && e.target == Target::CityState(category.into()))
+        .count() as i32
+        * 100
+}
+pub fn grievance_percent(game: &Game, offender: PlayerId, victim: PlayerId) -> i32 {
+    laws(game, Resolution::PublicRelations)
+        .filter(|e| e.target == Target::Player(offender) || e.target == Target::Player(victim))
+        .map(|e| if e.side == Side::A { 100 } else { -50 })
+        .sum()
+}
+pub fn mission_allowed(game: &Game, mission: crate::espionage::Mission) -> bool {
+    !laws(game, Resolution::EspionagePact)
+        .any(|e| e.side == Side::B && e.target == Target::Mission(mission))
+}
+pub fn mission_levels(game: &Game, mission: crate::espionage::Mission) -> i32 {
+    laws(game, Resolution::EspionagePact)
+        .filter(|e| e.side == Side::A && e.target == Target::Mission(mission))
+        .count() as i32
+        * 2
+}
+pub fn feature_clear_allowed(game: &Game, feature: Feature) -> bool {
+    !laws(game, Resolution::DeforestationTreaty)
+        .any(|e| e.side == Side::B && matches!(e.target,Target::Feature(f) if f.feature()==feature))
+}
+pub fn feature_clear_gold(game: &Game, feature: Feature, food: i32, production: i32) -> i32 {
+    if laws(game, Resolution::DeforestationTreaty)
+        .any(|e| e.side == Side::A && matches!(e.target,Target::Feature(f) if f.feature()==feature))
+    {
+        food.saturating_add(production)
+    } else {
+        0
+    }
+}
+pub(super) fn immediate_effect(game: &mut Game, e: &Enactment) {
+    match (&e.resolution, &e.target, e.side) {
+        (Resolution::ArmsControl, Target::Player(target), side) => {
+            let stock = game
+                .systems
+                .air
+                .arsenals
+                .get(target)
+                .cloned()
+                .unwrap_or_default();
+            if side == Side::A {
+                for actor in majors(game) {
+                    let arsenal = game.systems.air.arsenals.entry(actor).or_default();
+                    arsenal.nuclear = stock.nuclear;
+                    arsenal.thermonuclear = stock.thermonuclear;
+                }
+            } else if let Some(arsenal) = game.systems.air.arsenals.get_mut(target) {
+                arsenal.nuclear = 0;
+                arsenal.thermonuclear = 0;
+            }
+        }
+        (Resolution::GovernanceDoctrine, Target::Governor(kind), Side::B) => {
+            let until = game.turn.saturating_add(scaled_turns(game, 6));
+            for (_, p) in game.players.iter_mut() {
+                for governor in &mut p.governors {
+                    if governor.kind == kind.key() {
+                        governor.established_turn = governor.established_turn.max(until);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+pub fn scaled_turns(game: &Game, standard: u32) -> u32 {
+    standard
+        .saturating_mul(crate::environment::speed_percent(game))
+        .div_ceil(100)
+        .max(1)
+}

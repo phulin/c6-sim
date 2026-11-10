@@ -1,0 +1,432 @@
+//! Explicit ordinary scored competitions, authoritative clocks, and real prizes.
+use super::*;
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ScoredCompetition {
+    pub kind: ScoredKind,
+    pub opened: u32,
+    pub deadline: u32,
+    pub members: Vec<PlayerId>,
+    /// Thousandths of a competition point, preserving fractional engine awards.
+    pub scores: BTreeMap<PlayerId, i64>,
+    pub last_scored_turn: u32,
+    pub resolved: bool,
+}
+pub(super) fn start_scored(game: &mut Game, kind: ScoredKind, members: Vec<PlayerId>) {
+    let deadline = game.turn.saturating_add(scaled_turns(game, 30));
+    let scores = members.iter().map(|id| (*id, 0)).collect();
+    game.systems.congress.scored.push(ScoredCompetition {
+        kind,
+        opened: game.turn,
+        deadline,
+        members,
+        scores,
+        last_scored_turn: game.turn,
+        resolved: false,
+    });
+}
+pub fn add_favor(game: &mut Game, actor: PlayerId, amount: i32) {
+    let actual = if let Some(p) = game.players.get_mut(actor) {
+        let before = p.diplomatic_favor;
+        p.diplomatic_favor = p.diplomatic_favor.saturating_add(amount).max(0);
+        p.diplomatic_favor.saturating_sub(before)
+    } else {
+        0
+    };
+    on_favor_gained(game, actor, actual);
+}
+pub fn on_favor_gained(game: &mut Game, actor: PlayerId, amount: i32) {
+    if amount <= 0 {
+        return;
+    }
+    for c in &mut game.systems.congress.scored {
+        if !c.resolved
+            && c.deadline > game.turn
+            && c.kind == ScoredKind::NobelPeace
+            && c.members.contains(&actor)
+        {
+            let score = c.scores.entry(actor).or_default();
+            *score = score.saturating_add(i64::from(amount) * 1000);
+        }
+    }
+}
+pub fn on_gp_points(game: &mut Game, actor: PlayerId, class: crate::culture::Class, amount: i32) {
+    if amount <= 0 {
+        return;
+    }
+    for c in &mut game.systems.congress.scored {
+        if !c.resolved && c.deadline > game.turn && c.members.contains(&actor) {
+            let whole = c
+                .kind
+                .event_score(ScoreEvent::GreatPersonPoints { class, points: 1 });
+            let score = c.scores.entry(actor).or_default();
+            *score =
+                score.saturating_add(i64::from(amount).saturating_mul(10).saturating_mul(whole));
+        }
+    }
+}
+pub fn competition_project_allowed(game: &Game, actor: PlayerId, key: &str) -> bool {
+    let kind = match key {
+        "train_athletes" => ScoredKind::WorldGames,
+        "train_astronauts" => ScoredKind::InternationalSpaceStation,
+        "decommission_coal_power_plant"
+        | "decommission_oil_power_plant"
+        | "decommission_nuclear_power_plant" => ScoredKind::ClimateAccords,
+        "send_aid" => return send_aid_project_allowed(game, actor),
+        _ => return true,
+    };
+    game.systems.congress.scored.iter().any(|c| {
+        !c.resolved && c.deadline > game.turn && c.kind == kind && c.members.contains(&actor)
+    })
+}
+pub fn on_competition_project(game: &mut Game, actor: PlayerId, key: &str) {
+    let event = match key {
+        "train_athletes" => ScoreEvent::TrainAthletes,
+        "train_astronauts" => ScoreEvent::TrainAstronauts,
+        "decommission_coal_power_plant"
+        | "decommission_oil_power_plant"
+        | "decommission_nuclear_power_plant" => ScoreEvent::DecommissionPowerPlant,
+        "send_aid" => {
+            send_aid_project_completed(game, actor);
+            return;
+        }
+        _ => return,
+    };
+    for c in &mut game.systems.congress.scored {
+        if !c.resolved && c.deadline > game.turn && c.members.contains(&actor) {
+            let score = c.scores.entry(actor).or_default();
+            *score = score.saturating_add(c.kind.event_score(event).saturating_mul(1000));
+        }
+    }
+}
+pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let mut events = vec![];
+    for i in 0..game.systems.congress.scored.len() {
+        let c = &game.systems.congress.scored[i];
+        if c.resolved {
+            continue;
+        }
+        let mut scores = vec![];
+        if c.last_scored_turn < game.turn {
+            let highest = majors(game)
+                .into_iter()
+                .map(|p| {
+                    game.systems
+                        .environment
+                        .emissions
+                        .get(&p)
+                        .copied()
+                        .unwrap_or(0)
+                })
+                .max()
+                .unwrap_or(0);
+            for &actor in &c.members {
+                let mut campuses = 0;
+                let mut spaceports = 0;
+                let mut athletics = 0;
+                for (_, d) in game.districts.iter().filter(|(_, d)| {
+                    game.cities
+                        .get(d.city)
+                        .is_some_and(|city| city.owner == actor)
+                }) {
+                    campuses += i64::from(d.kind == "campus");
+                    spaceports += i64::from(d.kind == "spaceport");
+                    athletics += i64::from(d.buildings.contains("stadium"))
+                        + i64::from(d.buildings.contains("aquatics_center"));
+                }
+                let increment = match c.kind {
+                    ScoredKind::WorldGames => athletics.saturating_mul(1000),
+                    ScoredKind::InternationalSpaceStation => campuses
+                        .saturating_add(spaceports.saturating_mul(5))
+                        .saturating_mul(1000),
+                    ScoredKind::ClimateAccords => i64::from(
+                        highest
+                            .saturating_sub(
+                                game.systems
+                                    .environment
+                                    .emissions
+                                    .get(&actor)
+                                    .copied()
+                                    .unwrap_or(0),
+                            )
+                            .max(0),
+                    ),
+                    _ => 0,
+                };
+                scores.push((actor, increment));
+            }
+        }
+        let c = &mut game.systems.congress.scored[i];
+        for (actor, increment) in scores {
+            let s = c.scores.entry(actor).or_default();
+            *s = s.saturating_add(increment);
+        }
+        c.last_scored_turn = game.turn;
+        if game.turn < c.deadline {
+            continue;
+        }
+        c.resolved = true;
+        let kind = c.kind;
+        let awards = scoring::medals(&c.scores);
+        for (actor, medals) in awards {
+            award_prizes(
+                rules,
+                game,
+                actor,
+                scoring::prizes(kind, medals),
+                &mut events,
+            );
+        }
+        events.push(format!("Scored competition {kind:?} completed"));
+    }
+    events
+}
+fn award_prizes(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    p: Prizes,
+    events: &mut Vec<String>,
+) {
+    if let Some(player) = game.players.get_mut(actor) {
+        player.diplomatic_victory_points = player
+            .diplomatic_victory_points
+            .saturating_add(p.victory_points);
+    }
+    add_favor(game, actor, p.favor);
+    game.systems
+        .congress
+        .prize_credits
+        .entry(actor)
+        .or_default()
+        .free_civics += p.free_civics;
+    on_civic_selected(rules, game, actor);
+    let bonus = game.systems.congress.bonuses.entry(actor).or_default();
+    bonus.recruitment_point_credit = bonus
+        .recruitment_point_credit
+        .saturating_add(p.bonuses.recruitment_point_credit);
+    bonus.campus_tourism = bonus
+        .campus_tourism
+        .saturating_add(p.bonuses.campus_tourism);
+    bonus.athletic_tourism = bonus
+        .athletic_tourism
+        .saturating_add(p.bonuses.athletic_tourism);
+    bonus.rock_album_sales = bonus
+        .rock_album_sales
+        .saturating_add(p.bonuses.rock_album_sales);
+    bonus.rock_purchase_discount = bonus
+        .rock_purchase_discount
+        .saturating_add(p.bonuses.rock_purchase_discount)
+        .min(100);
+    bonus.university_resources = bonus
+        .university_resources
+        .saturating_add(p.bonuses.university_resources);
+    bonus.laboratory_resources = bonus
+        .laboratory_resources
+        .saturating_add(p.bonuses.laboratory_resources);
+    bonus.expedition_speed = bonus
+        .expedition_speed
+        .saturating_add(p.bonuses.expedition_speed);
+    bonus.space_production_percent = bonus
+        .space_production_percent
+        .saturating_add(p.bonuses.space_production_percent);
+    for _ in 0..p.random_technology_boosts {
+        let player = game.players.get(actor).unwrap();
+        let mut choices: Vec<_> = rules
+            .technologies
+            .iter()
+            .filter(|(key, _)| {
+                !player.technologies.contains(*key) && !player.boosted_techs.contains(*key)
+            })
+            .collect();
+        // Independent public profile: prefer researchable boosts, then any unearned boost.
+        let reachable: Vec<_> = choices
+            .iter()
+            .filter(|(_, d)| {
+                d.prerequisites
+                    .iter()
+                    .all(|k| player.technologies.contains(k))
+            })
+            .copied()
+            .collect();
+        if !reachable.is_empty() {
+            choices = reachable;
+        }
+        if let Some(n) = game.rng.gameplay.below(choices.len() as u32) {
+            let key = choices[n as usize].0.clone();
+            crate::civilization::complete::grant_boost(rules, game, actor, &key, false);
+        }
+    }
+    for (class, count) in p.great_people {
+        for _ in 0..count {
+            match crate::culture::grant_person(rules, game, actor, class) {
+                Ok(_) => {}
+                Err(reason) => events.push(format!("No remaining {class:?} prize: {reason}")),
+            }
+        }
+    }
+}
+pub fn competition_tourism(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let Some(b) = game.systems.congress.bonuses.get(&c.owner) else {
+        return 0;
+    };
+    c.districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .map(|d| {
+            i32::from(d.kind == "campus") * b.campus_tourism
+                + (i32::from(d.buildings.contains("stadium"))
+                    + i32::from(d.buildings.contains("aquatics_center")))
+                    * b.athletic_tourism
+        })
+        .sum::<i32>()
+        .saturating_mul(100)
+}
+pub fn great_person_cost_credit(game: &Game, actor: PlayerId) -> i32 {
+    game.systems
+        .congress
+        .bonuses
+        .get(&actor)
+        .map_or(0, |b| b.recruitment_point_credit.saturating_mul(100))
+}
+pub fn rock_album_sales(game: &Game, actor: PlayerId) -> u32 {
+    game.systems
+        .congress
+        .bonuses
+        .get(&actor)
+        .map_or(0, |b| b.rock_album_sales)
+}
+pub fn rock_purchase_discount(game: &Game, actor: PlayerId) -> i32 {
+    game.systems
+        .congress
+        .bonuses
+        .get(&actor)
+        .map_or(0, |b| b.rock_purchase_discount)
+}
+pub fn resource_accumulation_bonus(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let Some(b) = game.systems.congress.bonuses.get(&c.owner) else {
+        return 0;
+    };
+    c.districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .map(|d| {
+            i32::from(d.buildings.contains("university")) * b.university_resources
+                + i32::from(d.buildings.contains("research_lab")) * b.laboratory_resources
+        })
+        .sum()
+}
+pub fn expedition_speed_bonus(game: &Game, actor: PlayerId) -> u32 {
+    game.systems
+        .congress
+        .bonuses
+        .get(&actor)
+        .map_or(0, |b| b.expedition_speed)
+}
+pub fn space_production_bonus(game: &Game, actor: PlayerId) -> i32 {
+    game.systems
+        .congress
+        .bonuses
+        .get(&actor)
+        .map_or(0, |b| b.space_production_percent)
+}
+
+pub fn install_rules(rules: &mut Ruleset) {
+    for (key, name, district) in [
+        ("send_aid", "Send Aid", "city_center"),
+        ("train_athletes", "Train Athletes", "city_center"),
+        ("train_astronauts", "Train Astronauts", "spaceport"),
+    ] {
+        rules.projects.insert(
+            key.into(),
+            crate::rules::ProjectDef {
+                name: name.into(),
+                cost: 20000,
+                district: Some(district.into()),
+                ..Default::default()
+            },
+        );
+    }
+}
+
+pub(super) fn validate_competition_state(game: &Game) -> Result<(), String> {
+    for competition in &game.systems.congress.scored {
+        if competition.opened > game.turn
+            || competition.deadline <= competition.opened
+            || competition.last_scored_turn > game.turn
+            || competition.members.iter().any(|id| {
+                game.players
+                    .get(*id)
+                    .is_none_or(|p| p.kind != PlayerKind::Major)
+            })
+            || competition
+                .members
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != competition.members.len()
+            || competition
+                .scores
+                .iter()
+                .any(|(id, score)| !competition.members.contains(id) || *score < 0)
+        {
+            return Err("invalid persisted scored competition".into());
+        }
+    }
+    if game
+        .systems
+        .congress
+        .prize_credits
+        .keys()
+        .chain(game.systems.congress.bonuses.keys())
+        .any(|id| !game.players.contains(*id))
+    {
+        return Err("Congress prize belongs to unknown player".into());
+    }
+    for bonus in game.systems.congress.bonuses.values() {
+        if bonus.recruitment_point_credit < 0
+            || bonus.campus_tourism < 0
+            || bonus.athletic_tourism < 0
+            || !(0..=100).contains(&bonus.rock_purchase_discount)
+            || bonus.university_resources < 0
+            || bonus.laboratory_resources < 0
+            || bonus.space_production_percent < 0
+        {
+            return Err("invalid persisted Congress prize bonus".into());
+        }
+    }
+    Ok(())
+}
+
+/// A free-civic prize finishes the externally selected civic. With no selection,
+/// its credit waits for the ordinary ChooseCivic command; no new modal policy.
+pub fn on_civic_selected(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> bool {
+    if game
+        .systems
+        .congress
+        .prize_credits
+        .get(&actor)
+        .is_none_or(|credit| credit.free_civics == 0)
+    {
+        return false;
+    }
+    let Some(key) = game.players.get(actor).and_then(|p| p.civic.clone()) else {
+        return false;
+    };
+    if crate::engine::grant_research(rules, game, actor, &key, true) == Ok(true) {
+        game.systems
+            .congress
+            .prize_credits
+            .get_mut(&actor)
+            .unwrap()
+            .free_civics -= 1;
+        true
+    } else {
+        false
+    }
+}

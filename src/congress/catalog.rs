@@ -28,7 +28,7 @@ pub enum Resolution {
     PublicRelations,
     EspionagePact,
     /// A yes/no proposal to start the specifically targeted competition.
-    ScoredCompetition,
+    ScoredCompetition(ScoredKind),
 }
 /// Ordinary resolutions, excluding the separately scheduled victory and competition ballots.
 pub const ROSTER: &[Resolution] = &[
@@ -55,6 +55,24 @@ pub const ROSTER: &[Resolution] = &[
     Resolution::EspionagePact,
 ];
 impl Resolution {
+    /// Only effects with integrated production consumers enter ordinary play.
+    /// The remaining public catalog is explicit preparation during integration.
+    pub fn supported(self) -> bool {
+        matches!(
+            self,
+            Self::MilitaryAdvisory
+                | Self::UrbanDevelopment
+                | Self::MercenaryCompanies
+                | Self::Patronage
+                | Self::TradePolicy
+                | Self::LuxuryPolicy
+                | Self::PublicWorks
+                | Self::DiplomaticVictory
+                | Self::PolicyTreaty
+                | Self::ArmsControl
+                | Self::GlobalEnergyTreaty
+        )
+    }
     /// Public Wiki era ranges; selection weights remain an explicit approximation.
     pub fn available_in(self, era: Era) -> bool {
         use Era::*;
@@ -64,7 +82,7 @@ impl Resolution {
                 (Modern, Future)
             }
             ArmsControl => (Atomic, Future),
-            ScoredCompetition => (Industrial, Future),
+            ScoredCompetition(_) => (Industrial, Future),
             PublicWorks | DeforestationTreaty => (Atomic, Information),
             MigrationTreaty => (Industrial, Future),
             EspionagePact => (Industrial, Atomic),

@@ -16,6 +16,7 @@ pub enum ScoreEvent {
     SendAidProject,
     TrainAthletes,
     TrainAstronauts,
+    DecommissionPowerPlant,
     AidGold(i64),
     /// Number of active Stadium/Aquatics Center buildings this turn.
     AthleticBuildings(i64),
@@ -49,6 +50,7 @@ impl ScoredKind {
             (Self::WorldGames, TrainAthletes) => 50,
             (Self::WorldGames, AthleticBuildings(n)) => n.max(0),
             (Self::ClimateAccords, AvoidedEmissions(n)) => n.max(0),
+            (Self::ClimateAccords, DecommissionPowerPlant) => 100,
             (Self::InternationalSpaceStation, TrainAstronauts) => 30,
             (
                 Self::InternationalSpaceStation,
@@ -201,6 +203,25 @@ pub fn prizes(kind: ScoredKind, medals: Medals) -> Prizes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gold_and_silver_prizes_are_both_applied_without_bronze() {
+        let both = Medals {
+            gold: true,
+            silver: true,
+            bronze: false,
+        };
+        let peace = prizes(ScoredKind::NobelPeace, both);
+        assert_eq!(peace.victory_points, 1);
+        assert_eq!(peace.great_people.len(), 4);
+        let literature = prizes(ScoredKind::NobelLiterature, both);
+        assert_eq!(literature.bonuses.rock_album_sales, 125);
+        assert_eq!(literature.bonuses.rock_purchase_discount, 20);
+        assert_eq!(literature.victory_points, 0);
+        let fair = prizes(ScoredKind::WorldsFair, both);
+        assert_eq!(fair.bonuses.recruitment_point_credit, 100);
+        assert_eq!(fair.free_civics, 0);
+        assert_eq!(fair.favor, 50);
+    }
     #[test]
     fn tied_positive_scores_share_tiers_and_gold_includes_silver() {
         let scores = [

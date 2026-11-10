@@ -2,6 +2,21 @@
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+mod catalog;
+pub use catalog::*;
+mod scoring;
+pub use scoring::{CompetitionBonuses, PrizeCredits, Prizes, ScoreEvent};
+mod competitions;
+pub use competitions::*;
+mod emergency_profile;
+pub use emergency_profile::*;
+mod emergency_effects;
+pub use emergency_effects::*;
+mod ordinary_effects;
+pub use ordinary_effects::*;
+mod resolutions;
+pub use resolutions::targets;
+use resolutions::{regular_agenda, stored_target_valid};
 mod choices;
 pub use choices::*;
 mod effects;
@@ -9,42 +24,9 @@ mod emergency;
 pub use effects::*;
 pub use emergency::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum Resolution {
-    MilitaryAdvisory,
-    UrbanDevelopment,
-    MercenaryCompanies,
-    Patronage,
-    TradePolicy,
-    LuxuryPolicy,
-    PublicWorks,
-    DiplomaticVictory,
-    PolicyTreaty,
-}
-pub const ROSTER: &[Resolution] = &[
-    Resolution::MilitaryAdvisory,
-    Resolution::UrbanDevelopment,
-    Resolution::MercenaryCompanies,
-    Resolution::Patronage,
-    Resolution::TradePolicy,
-    Resolution::LuxuryPolicy,
-    Resolution::PublicWorks,
-    Resolution::PolicyTreaty,
-];
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Side {
     A,
     B,
-}
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum Target {
-    Player(PlayerId),
-    UnitClass(String),
-    District(String),
-    Currency(String),
-    GreatPersonClass(String),
-    Resource(String),
-    Project(String),
-    Policy(String),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ballot {
@@ -73,7 +55,13 @@ pub struct Enactment {
     pub expires: u32,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct State {
+    pub last_any_session: u32,
+    pub scored: Vec<ScoredCompetition>,
+    pub bonuses: BTreeMap<PlayerId, CompetitionBonuses>,
+    pub prize_credits: BTreeMap<PlayerId, PrizeCredits>,
+    pub emergency_results: Vec<ArmedResult>,
     pub session: Option<Session>,
     pub active: Vec<Enactment>,
     pub history: Vec<Enactment>,
@@ -113,67 +101,6 @@ fn majors(game: &Game) -> Vec<PlayerId> {
         .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
         .map(|(id, _)| id)
         .collect()
-}
-pub fn targets(rules: &Ruleset, game: &Game, resolution: Resolution) -> Vec<Target> {
-    match resolution {
-        Resolution::DiplomaticVictory | Resolution::TradePolicy => {
-            majors(game).into_iter().map(Target::Player).collect()
-        }
-        Resolution::MilitaryAdvisory => [
-            "melee",
-            "ranged",
-            "anti_cavalry",
-            "light_cavalry",
-            "heavy_cavalry",
-            "siege",
-            "recon",
-            "naval_melee",
-            "naval_ranged",
-            "naval_raider",
-            "air_fighter",
-            "air_bomber",
-        ]
-        .into_iter()
-        .map(|s| Target::UnitClass(s.into()))
-        .collect(),
-        Resolution::UrbanDevelopment => rules
-            .districts
-            .keys()
-            .cloned()
-            .map(Target::District)
-            .collect(),
-        Resolution::MercenaryCompanies => ["production", "gold", "faith"]
-            .into_iter()
-            .map(|s| Target::Currency(s.into()))
-            .collect(),
-        Resolution::Patronage => [
-            "general",
-            "admiral",
-            "engineer",
-            "merchant",
-            "scientist",
-            "writer",
-            "artist",
-            "musician",
-            "prophet",
-        ]
-        .into_iter()
-        .map(|s| Target::GreatPersonClass(s.into()))
-        .collect(),
-        Resolution::LuxuryPolicy => rules
-            .resources
-            .iter()
-            .filter(|(_, r)| r.class == crate::rules::ResourceClass::Luxury)
-            .map(|(k, _)| Target::Resource(k.clone()))
-            .collect(),
-        Resolution::PolicyTreaty => rules.policies.keys().cloned().map(Target::Policy).collect(),
-        Resolution::PublicWorks => rules
-            .projects
-            .keys()
-            .cloned()
-            .map(Target::Project)
-            .collect(),
-    }
 }
 pub fn ballot_options(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<BallotOptions> {
     let Some(s) = &game.systems.congress.session else {
@@ -239,6 +166,9 @@ pub fn validate(
         .into_iter()
         .find(|o| o.agenda == i)
         .ok_or("no unanswered ballot")?;
+    if !option.resolution.supported() {
+        return Err("Congress resolution integration is incomplete".into());
+    }
     if let Command::Vote { target, votes, .. } = cmd
         && (*votes == 0 || *votes > option.max_votes || !option.targets.contains(target))
     {
@@ -362,16 +292,39 @@ fn resolve(game: &mut Game) -> Vec<String> {
             };
         }
         for (id, b) in ballots {
-            let refund = if b.side != side {
+            let mut refund = if b.side != side {
                 b.cost
             } else if b.target != target {
                 b.cost / 2
             } else {
                 0
             };
+            if a.resolution == Resolution::DiplomaticVictory
+                && side == Side::B
+                && b.side == side
+                && b.target == target
+            {
+                let percent: i32 = crate::ordinary_content::active_policy_effects(game, id)
+                    .filter_map(|effect| {
+                        if let crate::ordinary_content::PolicyEffect::CongressRefundPercent(n) =
+                            effect
+                        {
+                            Some(n)
+                        } else {
+                            None
+                        }
+                    })
+                    .sum();
+                refund = refund.saturating_add(
+                    (i64::from(b.cost) * i64::from(percent.clamp(0, 100)) / 100) as i32,
+                );
+            }
             let player = game.players.get_mut(id).unwrap();
             player.diplomatic_favor = player.diplomatic_favor.saturating_add(refund);
-            if b.side == side && b.target == target {
+            if b.side == side
+                && b.target == target
+                && !matches!(a.resolution, Resolution::ScoredCompetition(_))
+            {
                 let p = game.players.get_mut(id).unwrap();
                 p.diplomatic_victory_points = p.diplomatic_victory_points.saturating_add(1);
             }
@@ -380,13 +333,28 @@ fn resolve(game: &mut Game) -> Vec<String> {
             resolution: a.resolution,
             side,
             target,
-            expires: game.turn.saturating_add(30),
+            expires: game.turn.saturating_add(scaled_turns(game, 30)),
         };
         events.push(format!(
             "Congress enacted {:?} {:?} {:?}",
             e.resolution, e.side, e.target
         ));
-        if e.resolution != Resolution::DiplomaticVictory {
+        immediate_effect(game, &e);
+        if let Resolution::ScoredCompetition(kind) = e.resolution {
+            if side == Side::A {
+                let members = a
+                    .ballots
+                    .iter()
+                    .filter_map(|(id, ballot)| {
+                        ballot
+                            .as_ref()
+                            .filter(|ballot| ballot.side == Side::A)
+                            .map(|_| *id)
+                    })
+                    .collect();
+                start_scored(game, kind, members);
+            }
+        } else if e.resolution != Resolution::DiplomaticVictory {
             if e.resolution == Resolution::TradePolicy && e.side == Side::B {
                 let remove: Vec<_> = game
                     .trade_routes
@@ -423,55 +391,73 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .active
         .retain(|e| e.expires > game.turn);
     let mut events = emergency_round(game);
+    events.extend(scored_round(rules, game));
     if session_complete(game) {
         events.extend(resolve(game));
     }
-    if game.systems.congress.session.is_none()
-        && game.turn >= game.systems.congress.last_session.saturating_add(30)
-        && game
-            .players
-            .iter()
-            .any(|(_, p)| p.alive && p.kind == PlayerKind::Major && p.era >= Era::Medieval)
-    {
-        let mut roster: Vec<_> = ROSTER
-            .iter()
-            .copied()
-            .filter(|r| !targets(rules, game, *r).is_empty())
-            .collect();
-        let mut agenda = vec![];
-        for _ in 0..2.min(roster.len()) {
-            let i = game.rng.gameplay.below(roster.len() as u32).unwrap() as usize;
-            agenda.push(Agenda {
-                resolution: roster.remove(i),
-                ballots: BTreeMap::new(),
+    let due = game.systems.congress.last_session == 0
+        || game.turn
+            >= game
+                .systems
+                .congress
+                .last_session
+                .saturating_add(scaled_turns(game, 30));
+    if game.systems.congress.session.is_none() && due && game.world.era >= Era::Medieval {
+        let agenda = regular_agenda(rules, game);
+        if !agenda.is_empty() {
+            game.systems.congress.last_session = game.turn;
+            game.systems.congress.last_any_session = game.turn;
+            game.systems.congress.session = Some(Session {
+                opened: game.turn,
+                participants: majors(game),
+                agenda,
             });
+            events.push("World Congress session opened".into());
         }
-        if game
-            .players
-            .iter()
-            .any(|(_, p)| p.alive && p.kind == PlayerKind::Major && p.era >= Era::Modern)
-        {
-            agenda.push(Agenda {
-                resolution: Resolution::DiplomaticVictory,
-                ballots: BTreeMap::new(),
-            });
-        }
-        game.systems.congress.last_session = game.turn;
-        game.systems.congress.session = Some(Session {
-            opened: game.turn,
-            participants: majors(game),
-            agenda,
-        });
-        events.push("World Congress session opened".into());
     }
     events
 }
 pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-    let bonus = policy_favor(game, actor);
-    if let Some(p) = game.players.get_mut(actor) {
-        p.diplomatic_favor = p.diplomatic_favor.saturating_add(bonus);
+    let favor = policy_favor(game, actor).saturating_sub(pollution_favor_penalty(game, actor));
+    add_favor(game, actor, favor);
+    let gold = emergency_envoy_gold(game, actor);
+    if let Some(player) = game.players.get_mut(actor) {
+        player.gold = player.gold.saturating_add(gold);
     }
     vec![]
+}
+/// Public post-May-2020 profile: one favor per three displayed pollution units
+/// above the mean of living major civilizations, capped at twenty.
+pub fn pollution_favor_penalty(game: &Game, actor: PlayerId) -> i32 {
+    let players = majors(game);
+    if players.is_empty() {
+        return 0;
+    }
+    let total: i64 = players
+        .iter()
+        .map(|id| {
+            i64::from(
+                game.systems
+                    .environment
+                    .emissions
+                    .get(id)
+                    .copied()
+                    .unwrap_or(0),
+            )
+        })
+        .sum();
+    let mean = total / players.len() as i64;
+    ((i64::from(
+        game.systems
+            .environment
+            .emissions
+            .get(&actor)
+            .copied()
+            .unwrap_or(0),
+    ) - mean)
+        .max(0)
+        / 3000)
+        .min(20) as i32
 }
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
     let mut out = vec![];
@@ -520,6 +506,11 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("invalid Congress session participants or opening turn".into());
         }
         for a in &s.agenda {
+            if !a.resolution.supported() {
+                return Err(
+                    "Congress session contains an incompletely integrated resolution".into(),
+                );
+            }
             for (id, b) in &a.ballots {
                 if !s.participants.contains(id) {
                     return Err("Congress ballot by nonparticipant".into());
@@ -546,22 +537,6 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("invalid Congress enactment target".into());
         }
     }
-    validate_emergency_state(game)
-}
-
-fn stored_target_valid(
-    rules: &Ruleset,
-    game: &Game,
-    resolution: Resolution,
-    target: &Target,
-) -> bool {
-    match target {
-        Target::Player(p) => {
-            matches!(
-                resolution,
-                Resolution::DiplomaticVictory | Resolution::TradePolicy
-            ) && game.players.contains(*p)
-        }
-        _ => targets(rules, game, resolution).contains(target),
-    }
+    validate_emergency_state(game)?;
+    validate_competition_state(game)
 }
