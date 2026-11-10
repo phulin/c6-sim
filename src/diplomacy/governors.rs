@@ -8,9 +8,10 @@ pub enum GovernorKind {
     Liang,
     Pingala,
     Reyna,
+    Ibrahim,
 }
 impl GovernorKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Victor,
         Self::Amani,
         Self::Moksha,
@@ -18,6 +19,7 @@ impl GovernorKind {
         Self::Liang,
         Self::Pingala,
         Self::Reyna,
+        Self::Ibrahim,
     ];
     pub fn key(self) -> &'static str {
         match self {
@@ -28,69 +30,220 @@ impl GovernorKind {
             Self::Liang => "liang",
             Self::Pingala => "pingala",
             Self::Reyna => "reyna",
+            Self::Ibrahim => "ibrahim",
         }
     }
     pub fn establishment(self) -> u32 {
-        if self == Self::Victor { 3 } else { 5 }
+        if matches!(self, Self::Victor | Self::Ibrahim) {
+            3
+        } else {
+            5
+        }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Promotion {
     GarrisonCommander,
+    DefenseLogistics,
+    Embrasure,
+    AirDefenseInitiative,
+    ArmsRaceProponent,
     Emissary,
+    Affluence,
+    LocalInformants,
+    ForeignInvestor,
+    Puppeteer,
     GrandInquisitor,
     LayingOnOfHands,
-    Provision,
+    CitadelOfGod,
+    PatronSaint,
+    DivineArchitect,
     SurplusLogistics,
+    Provision,
+    Industrialist,
+    BlackMarketeer,
+    VerticalIntegration,
     ZoningCommissioner,
+    Aquaculture,
+    ReinforcedMaterials,
+    WaterWorks,
+    ParksAndRecreation,
     Connoisseur,
     Researcher,
-    ForestryManagement,
+    Grants,
+    Curator,
+    SpaceInitiative,
     Harbormaster,
+    ForestryManagement,
     TaxCollector,
+    Contractor,
+    RenewableSubsidizer,
+    HeadFalconer,
+    Serasker,
+    KhassOdaBashi,
+    CapouAgha,
+    GrandVizier,
 }
 impl Promotion {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 40] = [
         Self::GarrisonCommander,
+        Self::DefenseLogistics,
+        Self::Embrasure,
+        Self::AirDefenseInitiative,
+        Self::ArmsRaceProponent,
         Self::Emissary,
+        Self::Affluence,
+        Self::LocalInformants,
+        Self::ForeignInvestor,
+        Self::Puppeteer,
         Self::GrandInquisitor,
         Self::LayingOnOfHands,
-        Self::Provision,
+        Self::CitadelOfGod,
+        Self::PatronSaint,
+        Self::DivineArchitect,
         Self::SurplusLogistics,
+        Self::Provision,
+        Self::Industrialist,
+        Self::BlackMarketeer,
+        Self::VerticalIntegration,
         Self::ZoningCommissioner,
+        Self::Aquaculture,
+        Self::ReinforcedMaterials,
+        Self::WaterWorks,
+        Self::ParksAndRecreation,
         Self::Connoisseur,
         Self::Researcher,
-        Self::ForestryManagement,
+        Self::Grants,
+        Self::Curator,
+        Self::SpaceInitiative,
         Self::Harbormaster,
+        Self::ForestryManagement,
         Self::TaxCollector,
+        Self::Contractor,
+        Self::RenewableSubsidizer,
+        Self::HeadFalconer,
+        Self::Serasker,
+        Self::KhassOdaBashi,
+        Self::CapouAgha,
+        Self::GrandVizier,
     ];
     pub fn kind(self) -> GovernorKind {
         match self {
-            Self::GarrisonCommander => GovernorKind::Victor,
-            Self::Emissary => GovernorKind::Amani,
-            Self::GrandInquisitor | Self::LayingOnOfHands => GovernorKind::Moksha,
-            Self::Provision | Self::SurplusLogistics => GovernorKind::Magnus,
-            Self::ZoningCommissioner => GovernorKind::Liang,
-            Self::Connoisseur | Self::Researcher => GovernorKind::Pingala,
-            Self::ForestryManagement | Self::Harbormaster | Self::TaxCollector => {
-                GovernorKind::Reyna
-            }
+            Self::HeadFalconer
+            | Self::Serasker
+            | Self::KhassOdaBashi
+            | Self::CapouAgha
+            | Self::GrandVizier => GovernorKind::Ibrahim,
+            Self::GarrisonCommander
+            | Self::DefenseLogistics
+            | Self::Embrasure
+            | Self::AirDefenseInitiative
+            | Self::ArmsRaceProponent => GovernorKind::Victor,
+            Self::Emissary
+            | Self::Affluence
+            | Self::LocalInformants
+            | Self::ForeignInvestor
+            | Self::Puppeteer => GovernorKind::Amani,
+            Self::GrandInquisitor
+            | Self::LayingOnOfHands
+            | Self::CitadelOfGod
+            | Self::PatronSaint
+            | Self::DivineArchitect => GovernorKind::Moksha,
+            Self::SurplusLogistics
+            | Self::Provision
+            | Self::Industrialist
+            | Self::BlackMarketeer
+            | Self::VerticalIntegration => GovernorKind::Magnus,
+            Self::ZoningCommissioner
+            | Self::Aquaculture
+            | Self::ReinforcedMaterials
+            | Self::WaterWorks
+            | Self::ParksAndRecreation => GovernorKind::Liang,
+            Self::Connoisseur
+            | Self::Researcher
+            | Self::Grants
+            | Self::Curator
+            | Self::SpaceInitiative => GovernorKind::Pingala,
+            Self::Harbormaster
+            | Self::ForestryManagement
+            | Self::TaxCollector
+            | Self::Contractor
+            | Self::RenewableSubsidizer => GovernorKind::Reyna,
         }
     }
     pub fn key(self) -> &'static str {
         match self {
+            Self::HeadFalconer => "head_falconer",
+            Self::Serasker => "serasker",
+            Self::KhassOdaBashi => "khass_oda_bashi",
+            Self::CapouAgha => "capou_agha",
+            Self::GrandVizier => "grand_vizier",
             Self::GarrisonCommander => "garrison_commander",
+            Self::DefenseLogistics => "defense_logistics",
+            Self::Embrasure => "embrasure",
+            Self::AirDefenseInitiative => "air_defense_initiative",
+            Self::ArmsRaceProponent => "arms_race_proponent",
             Self::Emissary => "emissary",
+            Self::Affluence => "affluence",
+            Self::LocalInformants => "local_informants",
+            Self::ForeignInvestor => "foreign_investor",
+            Self::Puppeteer => "puppeteer",
             Self::GrandInquisitor => "grand_inquisitor",
             Self::LayingOnOfHands => "laying_on_of_hands",
-            Self::Provision => "provision",
+            Self::CitadelOfGod => "citadel_of_god",
+            Self::PatronSaint => "patron_saint",
+            Self::DivineArchitect => "divine_architect",
             Self::SurplusLogistics => "surplus_logistics",
+            Self::Provision => "provision",
+            Self::Industrialist => "industrialist",
+            Self::BlackMarketeer => "black_marketeer",
+            Self::VerticalIntegration => "vertical_integration",
             Self::ZoningCommissioner => "zoning_commissioner",
+            Self::Aquaculture => "aquaculture",
+            Self::ReinforcedMaterials => "reinforced_materials",
+            Self::WaterWorks => "water_works",
+            Self::ParksAndRecreation => "parks_and_recreation",
             Self::Connoisseur => "connoisseur",
             Self::Researcher => "researcher",
-            Self::ForestryManagement => "forestry_management",
+            Self::Grants => "grants",
+            Self::Curator => "curator",
+            Self::SpaceInitiative => "space_initiative",
             Self::Harbormaster => "harbormaster",
+            Self::ForestryManagement => "forestry_management",
             Self::TaxCollector => "tax_collector",
+            Self::Contractor => "contractor",
+            Self::RenewableSubsidizer => "renewable_subsidizer",
+        }
+    }
+    /// At least one listed parent is required; empty means an initial branch.
+    pub fn prerequisites(self) -> &'static [Self] {
+        use Promotion::*;
+        match self {
+            Embrasure => &[DefenseLogistics, GarrisonCommander],
+            AirDefenseInitiative => &[Embrasure],
+            ArmsRaceProponent => &[Embrasure],
+            LocalInformants => &[Emissary],
+            ForeignInvestor => &[Affluence],
+            Puppeteer => &[LocalInformants, ForeignInvestor],
+            CitadelOfGod => &[GrandInquisitor, LayingOnOfHands],
+            PatronSaint => &[CitadelOfGod],
+            DivineArchitect => &[CitadelOfGod],
+            Industrialist => &[SurplusLogistics],
+            BlackMarketeer => &[Provision],
+            VerticalIntegration => &[Industrialist, BlackMarketeer],
+            ReinforcedMaterials => &[ZoningCommissioner],
+            WaterWorks => &[Aquaculture],
+            ParksAndRecreation => &[ReinforcedMaterials, WaterWorks],
+            Grants => &[Connoisseur, Researcher],
+            Curator => &[Grants],
+            SpaceInitiative => &[Grants],
+            TaxCollector => &[Harbormaster, ForestryManagement],
+            Contractor => &[TaxCollector],
+            RenewableSubsidizer => &[TaxCollector],
+            KhassOdaBashi => &[HeadFalconer],
+            CapouAgha => &[Serasker],
+            GrandVizier => &[KhassOdaBashi, CapouAgha],
+            _ => &[],
         }
     }
 }
@@ -101,6 +254,31 @@ pub(super) fn valid_governor_city(
     city: CityId,
 ) -> Result<(), String> {
     let c = game.cities.get(city).ok_or("unknown governor city")?;
+    if kind == GovernorKind::Ibrahim {
+        if game
+            .players
+            .get(actor)
+            .is_none_or(|p| p.leader != "suleiman")
+        {
+            return Err("Ibrahim requires Suleiman Kanuni".into());
+        }
+        if c.owner != actor
+            && game
+                .players
+                .get(c.owner)
+                .is_some_and(|p| p.kind == PlayerKind::Major && p.capital == Some(city))
+            && contact(game, actor, c.owner)
+            && !crate::systems::is_at_war(game, actor, c.owner)
+            && game.players.get(actor).is_some_and(|p| {
+                p.known_plots
+                    .get(&c.plot)
+                    .is_some_and(|p| p.city == Some(city))
+            })
+        {
+            return Ok(());
+        }
+    }
+
     if c.owner == actor {
         return Ok(());
     }
@@ -124,13 +302,24 @@ pub(super) fn valid_governor_city(
         Err("governor requires own city or known peaceful city-state for Amani".into())
     }
 }
-fn free_city(game: &Game, actor: PlayerId, city: CityId) -> bool {
-    game.players
-        .get(actor)
-        .unwrap()
-        .governors
-        .iter()
-        .all(|g| g.city != Some(city))
+pub(super) fn unassign_city_governor(
+    game: &mut Game,
+    actor: PlayerId,
+    city: CityId,
+    except: GovernorKind,
+) {
+    if let Some(p) = game.players.get_mut(actor) {
+        for g in &mut p.governors {
+            if g.city == Some(city) && g.kind != except.key() {
+                g.city = None;
+            }
+        }
+    }
+    if let Some(c) = game.cities.get_mut(city)
+        && c.owner == actor
+    {
+        c.governor = None;
+    }
 }
 pub(super) fn validate_appointment(
     game: &Game,
@@ -140,11 +329,8 @@ pub(super) fn validate_appointment(
 ) -> Result<(), String> {
     let p = game.players.get(actor).unwrap();
     valid_governor_city(game, actor, kind, city)?;
-    if p.governor_titles == 0
-        || p.governors.iter().any(|g| g.kind == kind.key())
-        || !free_city(game, actor, city)
-    {
-        Err("governor already appointed, city occupied, or no title available".into())
+    if p.governor_titles == 0 || p.governors.iter().any(|g| g.kind == kind.key()) {
+        Err("governor already appointed or no title available".into())
     } else {
         Ok(())
     }
@@ -168,9 +354,6 @@ pub(super) fn validate_assignment(
     }
     if let Some(city) = city {
         valid_governor_city(game, actor, kind, city)?;
-        if !free_city(game, actor, city) {
-            return Err("another governor already assigned".into());
-        }
     }
     Ok(())
 }
@@ -190,12 +373,8 @@ pub(super) fn validate_promotion(
     {
         return Err("invalid promotion or no title".into());
     }
-    let prerequisite = match promotion {
-        Promotion::LayingOnOfHands => Some(Promotion::GrandInquisitor),
-        Promotion::TaxCollector => Some(Promotion::Harbormaster),
-        _ => None,
-    };
-    if prerequisite.is_some_and(|p| !g.promotions.contains(p.key())) {
+    let parents = promotion.prerequisites();
+    if !parents.is_empty() && !parents.iter().any(|p| g.promotions.contains(p.key())) {
         return Err("promotion prerequisite missing".into());
     }
     Ok(())
@@ -206,6 +385,9 @@ pub(super) fn assign_governor(
     kind: GovernorKind,
     city: Option<CityId>,
 ) {
+    if let Some(city) = city {
+        unassign_city_governor(game, actor, city, kind);
+    }
     let p = game.players.get_mut(actor).unwrap();
     let g = p
         .governors
@@ -257,6 +439,40 @@ pub fn settler_consumes_population(game: &Game, city: CityId) -> bool {
     !governor_has(game, city, GovernorKind::Magnus, Some(Promotion::Provision))
 }
 pub fn production_percent(game: &Game, city: CityId, production: &Production) -> i32 {
+    if matches!(production,Production::Unit(kind) if !matches!(kind.as_str(),"builder"|"settler"|"trader"|"missionary"|"apostle"|"inquisitor"|"guru"))
+        && governor_has(game, city, GovernorKind::Ibrahim, None)
+    {
+        return 20;
+    }
+    if let Production::Project(key) = production {
+        if (matches!(
+            key.as_str(),
+            "manhattan_project"
+                | "operation_ivy"
+                | "build_nuclear_device"
+                | "build_thermonuclear_device"
+        ) && governor_has(
+            game,
+            city,
+            GovernorKind::Victor,
+            Some(Promotion::ArmsRaceProponent),
+        )) || (matches!(
+            key.as_str(),
+            "launch_earth_satellite"
+                | "launch_moon_landing"
+                | "launch_mars_colony"
+                | "launch_exoplanet_expedition"
+                | "terrestrial_laser_station"
+                | "lagrange_laser_station"
+        ) && governor_has(
+            game,
+            city,
+            GovernorKind::Pingala,
+            Some(Promotion::SpaceInitiative),
+        )) {
+            return 30;
+        }
+    }
     if matches!(production, Production::District { .. })
         && governor_has(
             game,
@@ -270,11 +486,29 @@ pub fn production_percent(game: &Game, city: CityId, production: &Production) ->
         0
     }
 }
-pub fn city_housing(_rules: &Ruleset, _game: &Game, _city: CityId) -> i32 {
-    0
+pub fn city_housing(_rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    if !governor_has(game, city, GovernorKind::Liang, Some(Promotion::WaterWorks)) {
+        return 0;
+    }
+    district_count(game, city, &["neighborhood", "aqueduct", "bath", "mbanza"]) * 2
 }
-pub fn city_amenities(_rules: &Ruleset, _game: &Game, _city: CityId) -> i32 {
-    0
+pub fn city_amenities(_rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    if !governor_has(game, city, GovernorKind::Liang, Some(Promotion::WaterWorks)) {
+        return 0;
+    }
+    district_count(game, city, &["canal", "dam"])
+}
+fn district_count(game: &Game, city: CityId, kinds: &[&str]) -> i32 {
+    game.cities.get(city).map_or(0, |c| {
+        c.districts
+            .iter()
+            .filter(|&&id| {
+                game.districts
+                    .get(id)
+                    .is_some_and(|d| !d.pillaged && kinds.contains(&d.kind.as_str()))
+            })
+            .count() as i32
+    })
 }
 pub fn combat_bonus(game: &Game, city: CityId) -> i32 {
     if governor_has(game, city, GovernorKind::Victor, None) {
@@ -310,9 +544,6 @@ pub fn modify_city_yields(game: &Game, city: CityId, mut base: Yields) -> Yields
     let Some(c) = game.cities.get(city) else {
         return base;
     };
-    let Some(p) = game.players.get(c.owner) else {
-        return base;
-    };
     for (&cs, state) in &game.systems.diplomacy.city_states {
         if crate::systems::is_at_war(game, c.owner, cs) {
             continue;
@@ -321,33 +552,7 @@ pub fn modify_city_yields(game: &Game, city: CityId, mut base: Yields) -> Yields
         if envoys == 0 {
             continue;
         }
-        let (district, amount) = match state.category {
-            CityStateCategory::Scientific => ("campus", 200),
-            CityStateCategory::Cultural => ("theater_square", 200),
-            CityStateCategory::Religious => ("holy_site", 200),
-            CityStateCategory::Militaristic => ("encampment", 200),
-            CityStateCategory::Industrial => ("industrial_zone", 200),
-            CityStateCategory::Trade => ("commercial_hub", 400),
-        };
-        let mut bonus = if p.capital == Some(city) { amount } else { 0 };
-        if envoys >= 3
-            && c.districts.iter().any(|&id| {
-                game.districts
-                    .get(id)
-                    .is_some_and(|d| d.kind == district && !d.pillaged)
-            })
-        {
-            bonus += amount;
-        }
-        if envoys >= 6
-            && c.districts.iter().any(|&id| {
-                game.districts
-                    .get(id)
-                    .is_some_and(|d| d.kind == district && !d.pillaged)
-            })
-        {
-            bonus += amount;
-        }
+        let bonus = envoy_city_yield_amount(game, city, cs);
         match state.category {
             CityStateCategory::Scientific => base.science = base.science.saturating_add(bonus),
             CityStateCategory::Cultural => base.culture = base.culture.saturating_add(bonus),
@@ -408,9 +613,6 @@ pub fn modify_city_yields(game: &Game, city: CityId, mut base: Yields) -> Yields
                 base.culture = base.culture.saturating_add(percent(base.culture, 15));
                 base.science = base.science.saturating_add(percent(base.science, 15));
             }
-            "magnus" if g.promotions.contains("surplus_logistics") => {
-                base.food = base.food.saturating_add(base.food / 5)
-            }
             "moksha" => {
                 base.faith = base.faith.saturating_add(
                     c.districts
@@ -460,6 +662,36 @@ pub fn modify_city_yields(game: &Game, city: CityId, mut base: Yields) -> Yields
             _ => {}
         }
     }
+    base.gold = base
+        .gold
+        .saturating_add(renewable_extra_power(game, city) as i32 * 100);
+    if governor_has(
+        game,
+        city,
+        GovernorKind::Magnus,
+        Some(Promotion::Industrialist),
+    ) {
+        let plants = game
+            .cities
+            .get(city)
+            .into_iter()
+            .flat_map(|c| &c.districts)
+            .filter_map(|&id| game.districts.get(id))
+            .filter(|d| !d.pillaged)
+            .map(|d| {
+                d.buildings
+                    .iter()
+                    .filter(|k| {
+                        matches!(
+                            k.as_str(),
+                            "coal_power_plant" | "oil_power_plant" | "nuclear_power_plant"
+                        )
+                    })
+                    .count()
+            })
+            .sum::<usize>();
+        base.production = base.production.saturating_add(plants as i32 * 200);
+    }
     base
 }
 
@@ -470,7 +702,7 @@ fn percent(value: i32, percentage: i32) -> i32 {
 /// Extra cultural border growth, excluding the base 100 percent.
 pub fn border_growth_percent(game: &Game, city: CityId) -> i32 {
     if governor_has(game, city, GovernorKind::Reyna, None) {
-        100
+        20
     } else {
         0
     }
@@ -493,4 +725,372 @@ pub fn adjacency_bonus(game: &Game, city: CityId, kind: &str, base: Yields) -> Y
     } else {
         Yields::ZERO
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GovernorPurchaseCurrency {
+    Gold,
+    Faith,
+}
+pub fn district_purchase_currency(game: &Game, city: CityId) -> Option<GovernorPurchaseCurrency> {
+    if governor_has(game, city, GovernorKind::Reyna, Some(Promotion::Contractor)) {
+        Some(GovernorPurchaseCurrency::Gold)
+    } else if governor_has(
+        game,
+        city,
+        GovernorKind::Moksha,
+        Some(Promotion::DivineArchitect),
+    ) {
+        Some(GovernorPurchaseCurrency::Faith)
+    } else {
+        None
+    }
+}
+pub fn strategic_resource_requirement_percent(game: &Game, city: CityId) -> i32 {
+    if governor_has(
+        game,
+        city,
+        GovernorKind::Magnus,
+        Some(Promotion::BlackMarketeer),
+    ) {
+        20
+    } else {
+        100
+    }
+}
+pub fn trained_unit_experience(game: &Game, city: CityId) -> u32 {
+    if governor_has(game, city, GovernorKind::Victor, Some(Promotion::Embrasure)) {
+        15
+    } else {
+        0
+    }
+}
+pub fn district_purchase_cost_percent(_game: &Game, _city: CityId) -> i32 {
+    100
+}
+pub fn growth_percent(game: &Game, city: CityId) -> i32 {
+    if governor_has(
+        game,
+        city,
+        GovernorKind::Magnus,
+        Some(Promotion::SurplusLogistics),
+    ) {
+        20
+    } else {
+        0
+    }
+}
+pub fn incoming_domestic_route_food(game: &Game, city: CityId) -> i32 {
+    if governor_has(
+        game,
+        city,
+        GovernorKind::Magnus,
+        Some(Promotion::SurplusLogistics),
+    ) {
+        200
+    } else {
+        0
+    }
+}
+pub fn great_people_percent(game: &Game, city: CityId) -> i32 {
+    if governor_has(game, city, GovernorKind::Pingala, Some(Promotion::Grants)) {
+        100
+    } else {
+        0
+    }
+}
+pub fn great_work_tourism_percent(
+    game: &Game,
+    city: CityId,
+    kind: crate::culture::WorkKind,
+) -> i32 {
+    if matches!(
+        kind,
+        crate::culture::WorkKind::Art(_)
+            | crate::culture::WorkKind::Writing
+            | crate::culture::WorkKind::Music
+    ) && governor_has(game, city, GovernorKind::Pingala, Some(Promotion::Curator))
+    {
+        100
+    } else {
+        0
+    }
+}
+pub fn ignores_foreign_religious_pressure(game: &Game, city: CityId, religion: ReligionId) -> bool {
+    governor_has(
+        game,
+        city,
+        GovernorKind::Moksha,
+        Some(Promotion::CitadelOfGod),
+    ) && game.cities.get(city).is_some_and(|c| {
+        game.world
+            .religions
+            .get(religion)
+            .is_some_and(|r| r.founder != c.owner)
+    })
+}
+pub fn religious_extra_promotions(game: &Game, city: CityId, kind: &str) -> u32 {
+    u32::from(
+        matches!(kind, "apostle" | "warrior_monk")
+            && governor_has(
+                game,
+                city,
+                GovernorKind::Moksha,
+                Some(Promotion::PatronSaint),
+            ),
+    )
+}
+pub fn building_completion_faith(game: &Game, city: CityId, cost: i32) -> i32 {
+    if governor_has(
+        game,
+        city,
+        GovernorKind::Moksha,
+        Some(Promotion::CitadelOfGod),
+    ) {
+        cost / 4
+    } else {
+        0
+    }
+}
+pub fn environmental_damage_immune(game: &Game, city: CityId) -> bool {
+    governor_has(
+        game,
+        city,
+        GovernorKind::Liang,
+        Some(Promotion::ReinforcedMaterials),
+    )
+}
+pub fn allows_improvement(game: &Game, city: CityId, kind: &str) -> bool {
+    match kind {
+        "fishery" => governor_has(
+            game,
+            city,
+            GovernorKind::Liang,
+            Some(Promotion::Aquaculture),
+        ),
+        "city_park" => governor_has(
+            game,
+            city,
+            GovernorKind::Liang,
+            Some(Promotion::ParksAndRecreation),
+        ),
+        _ => false,
+    }
+}
+pub fn defensive_unit_bonus(game: &Game, owner: PlayerId, plot: PlotId) -> i32 {
+    game.cities
+        .iter()
+        .filter(|(id, c)| {
+            c.owner == owner
+                && c.territory.contains(&plot)
+                && governor_has(
+                    game,
+                    *id,
+                    GovernorKind::Victor,
+                    Some(Promotion::GarrisonCommander),
+                )
+        })
+        .map(|_| 5)
+        .max()
+        .unwrap_or(0)
+}
+pub fn extra_city_ranged_attacks(game: &Game, city: CityId) -> u32 {
+    u32::from(governor_has(
+        game,
+        city,
+        GovernorKind::Victor,
+        Some(Promotion::Embrasure),
+    ))
+}
+pub fn prevents_siege(game: &Game, city: CityId) -> bool {
+    governor_has(
+        game,
+        city,
+        GovernorKind::Victor,
+        Some(Promotion::DefenseLogistics),
+    )
+}
+pub fn anti_air_bonus(game: &Game, owner: PlayerId, plot: PlotId) -> i32 {
+    game.cities
+        .iter()
+        .filter(|(id, c)| {
+            c.owner == owner
+                && c.territory.contains(&plot)
+                && governor_has(
+                    game,
+                    *id,
+                    GovernorKind::Victor,
+                    Some(Promotion::AirDefenseInitiative),
+                )
+        })
+        .map(|_| 25)
+        .max()
+        .unwrap_or(0)
+}
+pub fn spy_defense_levels(game: &Game, city: CityId) -> i32 {
+    if governor_has(
+        game,
+        city,
+        GovernorKind::Amani,
+        Some(Promotion::LocalInformants),
+    ) {
+        3
+    } else {
+        0
+    }
+}
+pub fn feature_appeal_bonus(game: &Game, city: CityId, plot: PlotId) -> i16 {
+    if governor_has(
+        game,
+        city,
+        GovernorKind::Reyna,
+        Some(Promotion::ForestryManagement),
+    ) && game.board.neighbors(plot).iter().any(|&p| {
+        game.board
+            .get(p)
+            .is_some_and(|p| p.feature.is_some() && p.improvement.is_none())
+    }) {
+        1
+    } else {
+        0
+    }
+}
+pub fn renewable_extra_power(game: &Game, city: CityId) -> u32 {
+    if !governor_has(
+        game,
+        city,
+        GovernorKind::Reyna,
+        Some(Promotion::RenewableSubsidizer),
+    ) {
+        return 0;
+    }
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    2 * (c
+        .territory
+        .iter()
+        .filter(|&&id| {
+            game.board
+                .get(id)
+                .and_then(|p| p.improvement.as_ref())
+                .is_some_and(|i| {
+                    !i.pillaged
+                        && matches!(
+                            i.kind.as_str(),
+                            "wind_farm" | "offshore_wind_farm" | "solar_farm" | "geothermal_plant"
+                        )
+                })
+        })
+        .count() as u32
+        + c.districts
+            .iter()
+            .filter(|&&id| {
+                game.districts
+                    .get(id)
+                    .is_some_and(|d| !d.pillaged && d.buildings.contains("hydroelectric_dam"))
+            })
+            .count() as u32)
+}
+pub fn industrialist_power_per_resource(game: &Game, city: CityId) -> u32 {
+    u32::from(governor_has(
+        game,
+        city,
+        GovernorKind::Magnus,
+        Some(Promotion::Industrialist),
+    ))
+}
+pub fn strategic_extraction_bonus(game: &Game, city: CityId) -> i32 {
+    i32::from(governor_has(
+        game,
+        city,
+        GovernorKind::Victor,
+        Some(Promotion::DefenseLogistics),
+    ))
+}
+pub fn regional_industrial_stacks(game: &Game, city: CityId) -> bool {
+    governor_has(
+        game,
+        city,
+        GovernorKind::Magnus,
+        Some(Promotion::VerticalIntegration),
+    )
+}
+pub fn validate_governor_promotions(governor: &Governor) -> Result<(), String> {
+    for key in &governor.promotions {
+        let p = Promotion::ALL
+            .iter()
+            .find(|p| p.key() == key && p.kind().key() == governor.kind)
+            .ok_or("invalid governor promotion")?;
+        let parents = p.prerequisites();
+        if !parents.is_empty()
+            && !parents
+                .iter()
+                .any(|p| governor.promotions.contains(p.key()))
+        {
+            return Err("persisted governor promotion prerequisite missing".into());
+        }
+    }
+    Ok(())
+}
+fn foreign_ibrahim(game: &Game, actor: PlayerId, target: PlayerId, promotion: Promotion) -> bool {
+    game.players.get(actor).is_some_and(|p| {
+        p.governors.iter().any(|g| {
+            g.kind == "ibrahim"
+                && g.established_turn <= game.turn
+                && g.promotions.contains(promotion.key())
+                && g.city.and_then(|id| game.cities.get(id)).is_some_and(|c| {
+                    c.owner == target
+                        && game
+                            .players
+                            .get(target)
+                            .is_some_and(|p| p.capital == g.city)
+                })
+        })
+    })
+}
+pub fn ibrahim_blocks_pressure(game: &Game, actor: PlayerId, source: PlayerId) -> bool {
+    foreign_ibrahim(game, actor, source, Promotion::GrandVizier)
+}
+pub fn ibrahim_alliance_experience(game: &Game, actor: PlayerId, partner: PlayerId) -> u32 {
+    if foreign_ibrahim(game, actor, partner, Promotion::KhassOdaBashi) {
+        50
+    } else {
+        0
+    }
+}
+pub fn ibrahim_grievance_decay(game: &Game, actor: PlayerId, victim: PlayerId) -> i32 {
+    i32::from(foreign_ibrahim(game, actor, victim, Promotion::CapouAgha))
+}
+pub fn ibrahim_combat_bonus(
+    game: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+    attacking_district: bool,
+) -> i32 {
+    let Some(p) = game.players.get(actor) else {
+        return 0;
+    };
+    p.governors
+        .iter()
+        .filter(|g| g.kind == "ibrahim" && g.established_turn <= game.turn)
+        .filter_map(|g| g.city.and_then(|id| game.cities.get(id)).map(|c| (g, c)))
+        .map(|(g, c)| {
+            let head = if c.territory.contains(&plot) && g.promotions.contains("head_falconer") {
+                5
+            } else {
+                0
+            };
+            let serasker = if attacking_district
+                && g.promotions.contains("serasker")
+                && game.board.distance(c.plot, plot).is_some_and(|d| d <= 10)
+            {
+                10
+            } else {
+                0
+            };
+            head + serasker
+        })
+        .max()
+        .unwrap_or(0)
 }

@@ -1,0 +1,531 @@
+use c6_sim::{
+    content::stock_ruleset,
+    diplomacy::{self as d, CityStateIdentity, Command, GovernorKind, Promotion},
+    ids::*,
+    model::*,
+    setup::{GameConfig, new_game},
+};
+fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId) {
+    let r = stock_ruleset();
+    let mut g = new_game(
+        &r,
+        GameConfig {
+            major_players: 2,
+            city_states: 1,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    for a in [PlayerId(0), PlayerId(1), PlayerId(2)] {
+        for b in [PlayerId(0), PlayerId(1), PlayerId(2)] {
+            if a != b {
+                g.players.get_mut(a).unwrap().met.insert(b);
+            }
+        }
+    }
+    let plot = PlotId(0);
+    let c = g.cities.insert(City {
+        owner: PlayerId(0),
+        founder: PlayerId(0),
+        plot,
+        population: 5,
+        loyalty: 100,
+        territory: [plot].into(),
+        ..City::default()
+    });
+    g.players.get_mut(PlayerId(0)).unwrap().cities.push(c);
+    g.board.get_mut(plot).unwrap().city = Some(c);
+    g.board.get_mut(plot).unwrap().owner = Some(PlayerId(0));
+    (r, g, c)
+}
+#[test]
+fn every_governor_tree_is_reachable_and_rejects_unowned_titles() {
+    for kind in GovernorKind::ALL {
+        let (r, mut g, c) = fixture();
+        g.players.get_mut(PlayerId(0)).unwrap().governor_titles = 20;
+        if kind == GovernorKind::Ibrahim {
+            g.players.get_mut(PlayerId(0)).unwrap().leader = "suleiman".into();
+        }
+        d::apply(
+            &r,
+            &mut g,
+            PlayerId(0),
+            Command::AppointGovernor { kind, city: c },
+        );
+        let mut remaining: Vec<_> = Promotion::ALL
+            .into_iter()
+            .filter(|p| p.kind() == kind)
+            .collect();
+        assert_eq!(remaining.len(), 5);
+        while !remaining.is_empty() {
+            let i = remaining
+                .iter()
+                .position(|&p| {
+                    d::validate(
+                        &r,
+                        &g,
+                        PlayerId(0),
+                        &Command::PromoteGovernor { kind, promotion: p },
+                    )
+                    .is_ok()
+                })
+                .expect("promotion tree must be connected");
+            let p = remaining.remove(i);
+            d::apply(
+                &r,
+                &mut g,
+                PlayerId(0),
+                Command::PromoteGovernor { kind, promotion: p },
+            );
+            assert!(
+                d::validate(
+                    &r,
+                    &g,
+                    PlayerId(0),
+                    &Command::PromoteGovernor { kind, promotion: p }
+                )
+                .is_err()
+            );
+        }
+        assert_eq!(
+            g.players.get(PlayerId(0)).unwrap().governors[0]
+                .promotions
+                .len(),
+            5
+        );
+    }
+}
+#[test]
+fn full_roster_has_unique_keys_and_real_categories() {
+    let keys: std::collections::BTreeSet<_> = d::CITY_STATE_ROSTER.iter().map(|s| s.key).collect();
+    assert_eq!(keys.len(), 48);
+    for def in d::CITY_STATE_ROSTER {
+        assert_eq!(
+            d::city_state_definition(def.key).unwrap().ability,
+            def.ability
+        );
+    }
+    assert_eq!(
+        d::city_state_definition("nalanda").unwrap().content,
+        "babylon"
+    );
+    assert_eq!(
+        d::city_state_definition("mogadishu").unwrap().content,
+        "portugal"
+    );
+}
+#[test]
+fn levy_has_real_cost_stable_identity_and_returns_without_rng() {
+    let (r, mut g, _) = fixture();
+    let actor = PlayerId(0);
+    let cs = PlayerId(2);
+    g.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
+    g.players.get_mut(actor).unwrap().gold = 100000;
+    let old_cost = d::levy_cost(&r, &g, cs);
+    let u = g.units.insert(Unit {
+        owner: cs,
+        kind: "warrior".into(),
+        plot: PlotId(5),
+        hp: 77,
+        experience: 21,
+        ..Unit::default()
+    });
+    g.players.get_mut(cs).unwrap().units.push(u);
+    let cost = d::levy_cost(&r, &g, cs);
+    assert_eq!(cost, old_cost + r.units["warrior"].cost);
+    let rng = serde_json::to_string(&g.rng).unwrap();
+    d::validate_levy(&r, &g, actor, cs).unwrap();
+    d::levy_army(&r, &mut g, actor, cs);
+    assert_eq!(g.units.get(u).unwrap().owner, actor);
+    assert_eq!(g.units.get(u).unwrap().hp, 77);
+    assert_eq!(g.players.get(actor).unwrap().gold, 100000 - cost);
+    let expires = g.systems.diplomacy.levies.last().unwrap().expires;
+    assert_eq!(expires, g.turn + 30);
+    g.turn = expires - 1;
+    d::advance_levies(&r, &mut g);
+    assert_eq!(g.units.get(u).unwrap().owner, actor);
+    g.turn = expires;
+    d::advance_levies(&r, &mut g);
+    assert_eq!(g.units.get(u).unwrap().owner, cs);
+    assert_eq!(g.units.get(u).unwrap().experience, 21);
+    assert_eq!(rng, serde_json::to_string(&g.rng).unwrap());
+}
+#[test]
+fn low_loyalty_thresholds_and_age_pressure() {
+    let (_, mut g, c) = fixture();
+    for (loyalty, yield_penalty, growth_penalty) in [
+        (100, 0, 0),
+        (76, 0, 0),
+        (75, -25, -25),
+        (51, -25, -25),
+        (50, -50, -75),
+        (26, -50, -75),
+        (25, -100, -100),
+        (0, -100, -100),
+    ] {
+        g.cities.get_mut(c).unwrap().loyalty = loyalty;
+        assert_eq!(d::loyalty_yield_percent(&g, c), yield_penalty);
+        assert_eq!(d::loyalty_growth_percent(&g, c), growth_penalty);
+    }
+    g.systems
+        .environment
+        .eras
+        .entry(PlayerId(0))
+        .or_default()
+        .age = c6_sim::environment::Age::Dark;
+    let dark = d::citizen_pressure(&g, c)[&PlayerId(0)];
+    g.systems
+        .environment
+        .eras
+        .get_mut(&PlayerId(0))
+        .unwrap()
+        .age = c6_sim::environment::Age::Golden;
+    assert_eq!(d::citizen_pressure(&g, c)[&PlayerId(0)], dark * 3);
+}
+#[test]
+fn building_dependent_envoy_tiers() {
+    let (_, mut g, c) = fixture();
+    let cs = PlayerId(2);
+    let state = g.systems.diplomacy.city_states.get_mut(&cs).unwrap();
+    state.identity = CityStateIdentity::Geneva;
+    state.category = d::CityStateCategory::Scientific;
+    g.players.get_mut(PlayerId(0)).unwrap().envoys.insert(cs, 6);
+    assert_eq!(d::envoy_city_yield_amount(&g, c, cs), 0);
+    let district = g.districts.insert(District {
+        city: c,
+        kind: "campus".into(),
+        plot: PlotId(1),
+        buildings: ["library".into(), "university".into(), "research_lab".into()].into(),
+        pillaged: false,
+        construction_cost: 0,
+    });
+    g.cities.get_mut(c).unwrap().districts.push(district);
+    assert_eq!(d::envoy_city_yield_amount(&g, c, cs), 600);
+    g.districts.get_mut(district).unwrap().pillaged = true;
+    assert_eq!(d::envoy_city_yield_amount(&g, c, cs), 0);
+}
+#[test]
+fn influence_uses_government_and_preserves_remainder() {
+    let (r, mut g, _) = fixture();
+    let p = PlayerId(0);
+    g.players.get_mut(p).unwrap().government = "classical_republic".into();
+    g.players.get_mut(p).unwrap().unassigned_envoys = 0;
+    g.systems.diplomacy.envoy_influence.insert(p, 9900);
+    d::advance_envoy_influence(&r, &mut g);
+    assert_eq!(g.players.get(p).unwrap().unassigned_envoys, 1);
+    assert_eq!(g.systems.diplomacy.envoy_influence[&p], 200);
+}
+#[test]
+fn promoted_queries_require_establishment_and_actual_context() {
+    let (_, mut g, c) = fixture();
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "reyna".into(),
+            city: Some(c),
+            promotions: ["contractor".into(), "renewable_subsidizer".into()].into(),
+            established_turn: 5,
+        });
+    assert_eq!(d::district_purchase_currency(&g, c), None);
+    g.turn = 5;
+    assert_eq!(
+        d::district_purchase_currency(&g, c),
+        Some(d::GovernorPurchaseCurrency::Gold)
+    );
+    assert_eq!(d::renewable_extra_power(&g, c), 0);
+    g.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
+        kind: "solar_farm".into(),
+        pillaged: false,
+    });
+    assert_eq!(d::renewable_extra_power(&g, c), 2);
+}
+#[test]
+fn nalanda_once_effect_survives_snapshot_and_preserves_other_streams() {
+    let (r, mut g, _) = fixture();
+    let actor = PlayerId(0);
+    let before = g.players.get(actor).unwrap().technologies.len();
+    let map = g.rng.map.clone();
+    let policy = g.rng.policy.clone();
+    let event = c6_sim::engine::GameEvent::ImprovementBuilt {
+        actor,
+        plot: PlotId(0),
+        kind: "mahavihara".into(),
+    };
+    d::on_citystate_event(&r, &mut g, &event);
+    assert_eq!(g.players.get(actor).unwrap().technologies.len(), before + 1);
+    assert_eq!(g.rng.map, map);
+    assert_eq!(g.rng.policy, policy);
+    let mut restored: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+    let after = restored.rng.gameplay.clone();
+    d::on_citystate_event(&r, &mut restored, &event);
+    assert_eq!(
+        restored.players.get(actor).unwrap().technologies.len(),
+        before + 1
+    );
+    assert_eq!(restored.rng.gameplay, after);
+}
+#[test]
+fn first_contact_is_one_envoy_once_and_levy_loss_returns_immediately() {
+    let (r, mut g, _) = fixture();
+    let actor = PlayerId(0);
+    let cs = PlayerId(2);
+    g.systems.diplomacy.first_meet_envoys.remove(&cs);
+    g.players.get_mut(PlayerId(1)).unwrap().envoys.remove(&cs);
+    let initial = g
+        .players
+        .get(actor)
+        .unwrap()
+        .envoys
+        .get(&cs)
+        .copied()
+        .unwrap_or(0);
+    d::on_players_met(&r, &mut g, actor, cs);
+    d::on_players_met(&r, &mut g, actor, cs);
+    d::on_players_met(&r, &mut g, PlayerId(1), cs);
+    assert_eq!(g.players.get(actor).unwrap().envoys[&cs], initial + 1);
+    assert_eq!(g.players.get(PlayerId(1)).unwrap().envoys.get(&cs), None);
+    g.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
+    g.players.get_mut(actor).unwrap().gold = 100000;
+    let ids: Vec<_> = g.players.get(cs).unwrap().units.clone();
+    d::levy_army(&r, &mut g, actor, cs);
+    g.players.get_mut(PlayerId(1)).unwrap().envoys.insert(cs, 3);
+    g.players.get_mut(PlayerId(1)).unwrap().unassigned_envoys = 1;
+    d::apply(
+        &r,
+        &mut g,
+        PlayerId(1),
+        Command::SendEnvoy { city_state: cs },
+    );
+    for id in ids {
+        assert_eq!(g.units.get(id).unwrap().owner, cs);
+    }
+    assert!(g.systems.diplomacy.levies[0].returned);
+}
+#[test]
+fn special_improvement_conditions_apply_after_loss_of_suzerainty() {
+    let (r, mut g, c) = fixture();
+    let actor = PlayerId(0);
+    let cs = PlayerId(2);
+    let state = g.systems.diplomacy.city_states.get_mut(&cs).unwrap();
+    state.identity = CityStateIdentity::Other("nalanda".into());
+    state.category = d::CityStateCategory::Scientific;
+    g.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
+    let plot = PlotId(0);
+    g.board.get_mut(plot).unwrap().hills = false;
+    g.board.get_mut(plot).unwrap().feature = None;
+    assert!(d::validate_special_improvement(&g, actor, c, plot, "mahavihara").is_ok());
+    g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "mahavihara".into(),
+        pillaged: false,
+    });
+    let nearby = g.board.neighbors(plot)[0];
+    let district = g.districts.insert(District {
+        city: c,
+        plot: nearby,
+        kind: "campus".into(),
+        ..District::default()
+    });
+    g.board.get_mut(nearby).unwrap().district = Some(district);
+    g.players.get_mut(actor).unwrap().envoys.clear();
+    assert_eq!(d::special_improvement_yields(&r, &g, c, plot).science, 100);
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("scientific_theory".into());
+    assert_eq!(d::special_improvement_yields(&r, &g, c, plot).science, 200);
+}
+#[test]
+fn persisted_promotions_require_their_actual_branch() {
+    let mut governor = Governor {
+        kind: "victor".into(),
+        promotions: ["air_defense_initiative".into(), "garrison_commander".into()].into(),
+        ..Governor::default()
+    };
+    assert!(d::validate_governor_promotions(&governor).is_err());
+    governor
+        .promotions
+        .extend(["defense_logistics".into(), "embrasure".into()]);
+    d::validate_governor_promotions(&governor).unwrap();
+}
+#[test]
+fn every_citystate_ability_requires_unique_peaceful_suzerainty() {
+    let (_, mut g, _) = fixture();
+    let actor = PlayerId(0);
+    let cs = PlayerId(2);
+    for def in d::CITY_STATE_ROSTER {
+        let state = g.systems.diplomacy.city_states.get_mut(&cs).unwrap();
+        state.identity = CityStateIdentity::Other(def.key.into());
+        state.category = def.category;
+        g.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
+        g.players.get_mut(PlayerId(1)).unwrap().envoys.remove(&cs);
+        assert!(
+            d::has_suzerain_ability(&g, actor, def.ability),
+            "{}",
+            def.key
+        );
+        g.players.get_mut(PlayerId(1)).unwrap().envoys.insert(cs, 3);
+        assert!(
+            !d::has_suzerain_ability(&g, actor, def.ability),
+            "tie {}",
+            def.key
+        );
+    }
+}
+#[test]
+fn governor_effect_families_read_city_context() {
+    let (r, mut g, c) = fixture();
+    let actor = PlayerId(0);
+    let assign = |g: &mut Game, kind: GovernorKind| {
+        g.players.get_mut(actor).unwrap().governors = vec![Governor {
+            kind: kind.key().into(),
+            city: Some(c),
+            promotions: Promotion::ALL
+                .iter()
+                .filter(|p| p.kind() == kind)
+                .map(|p| p.key().into())
+                .collect(),
+            established_turn: 0,
+        }];
+    };
+    assign(&mut g, GovernorKind::Magnus);
+    assert_eq!(d::strategic_resource_requirement_percent(&g, c), 20);
+    assert_eq!(d::growth_percent(&g, c), 20);
+    assert_eq!(d::incoming_domestic_route_food(&g, c), 200);
+    assert!(d::regional_industrial_stacks(&g, c));
+    assign(&mut g, GovernorKind::Victor);
+    assert_eq!(d::defensive_unit_bonus(&g, actor, PlotId(0)), 5);
+    assert_eq!(d::anti_air_bonus(&g, actor, PlotId(0)), 25);
+    assert_eq!(d::extra_city_ranged_attacks(&g, c), 1);
+    assert!(d::prevents_siege(&g, c));
+    assert_eq!(
+        d::production_percent(&g, c, &Production::Project("build_nuclear_device".into())),
+        30
+    );
+    assign(&mut g, GovernorKind::Moksha);
+    assert_eq!(d::building_completion_faith(&g, c, 20000), 5000);
+    assert_eq!(d::religious_extra_promotions(&g, c, "apostle"), 1);
+    assert_eq!(d::religious_extra_promotions(&g, c, "missionary"), 0);
+    assert_eq!(
+        d::district_purchase_currency(&g, c),
+        Some(d::GovernorPurchaseCurrency::Faith)
+    );
+    assign(&mut g, GovernorKind::Pingala);
+    assert_eq!(d::great_people_percent(&g, c), 100);
+    assert_eq!(
+        d::great_work_tourism_percent(&g, c, c6_sim::culture::WorkKind::Relic),
+        0
+    );
+    assert_eq!(
+        d::great_work_tourism_percent(&g, c, c6_sim::culture::WorkKind::Writing),
+        100
+    );
+    assign(&mut g, GovernorKind::Liang);
+    assert!(d::environmental_damage_immune(&g, c));
+    assert!(d::allows_improvement(&g, c, "fishery"));
+    assert_eq!(d::city_housing(&r, &g, c), 0);
+    let district = g.districts.insert(District {
+        city: c,
+        kind: "aqueduct".into(),
+        plot: PlotId(1),
+        ..District::default()
+    });
+    g.cities.get_mut(c).unwrap().districts.push(district);
+    assert_eq!(d::city_housing(&r, &g, c), 2);
+    assign(&mut g, GovernorKind::Amani);
+    assert_eq!(d::spy_defense_levels(&g, c), 3);
+}
+#[test]
+fn governor_citystate_observation_excludes_foreign_private_state() {
+    let (_, mut g, c) = fixture();
+    let actor = PlayerId(0);
+    let foreign = PlayerId(1);
+    let cs = PlayerId(2);
+    g.players
+        .get_mut(foreign)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "magnus".into(),
+            city: None,
+            promotions: ["black_marketeer".into()].into(),
+            ..Governor::default()
+        });
+    g.systems
+        .diplomacy
+        .city_states
+        .get_mut(&cs)
+        .unwrap()
+        .quests
+        .insert(foreign, d::Quest::TrainUnit("warrior".into()));
+    let observation = d::observe_governors_citystates(&g, actor);
+    assert!(observation.governors.is_empty());
+    assert_eq!(
+        observation.loyalty.keys().copied().collect::<Vec<_>>(),
+        vec![c]
+    );
+    assert_eq!(observation.city_states[0].quest, None);
+    let text = serde_json::to_string(&observation).unwrap();
+    assert!(!text.contains("black_marketeer"));
+    assert!(!text.contains("TrainUnit"));
+}
+#[test]
+fn conquest_clears_envoys_and_liberation_restores_era_suzerainty() {
+    let (r, mut g, _) = fixture();
+    let actor = PlayerId(0);
+    let cs = PlayerId(2);
+    let c = g.players.get(cs).unwrap().capital.unwrap();
+    g.players.get_mut(actor).unwrap().envoys.insert(cs, 8);
+    g.players.get_mut(PlayerId(1)).unwrap().envoys.insert(cs, 7);
+    c6_sim::engine::transfer_city(&mut g, c, actor).unwrap();
+    d::on_citystate_event(
+        &r,
+        &mut g,
+        &c6_sim::engine::GameEvent::CityCaptured {
+            actor,
+            city: c,
+            previous_owner: cs,
+        },
+    );
+    assert_eq!(d::suzerain(&g, cs), None);
+    assert!(!g.players.get(actor).unwrap().envoys.contains_key(&cs));
+    c6_sim::engine::transfer_city(&mut g, c, cs).unwrap();
+    g.world.era = Era::Renaissance;
+    d::on_citystate_event(
+        &r,
+        &mut g,
+        &c6_sim::engine::GameEvent::CityLiberated { actor, city: c },
+    );
+    assert_eq!(d::effective_envoys(&g, actor, cs), 6);
+    assert_eq!(d::suzerain(&g, cs), Some(actor));
+}
+#[test]
+fn johannesburg_counts_resource_types_without_working_duplicate_tiles() {
+    let (r, mut g, c) = fixture();
+    let cs = PlayerId(2);
+    let actor = PlayerId(0);
+    let state = g.systems.diplomacy.city_states.get_mut(&cs).unwrap();
+    state.identity = CityStateIdentity::Other("johannesburg".into());
+    state.category = d::CityStateCategory::Industrial;
+    g.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
+    for plot in [PlotId(1), PlotId(2)] {
+        g.cities.get_mut(c).unwrap().territory.insert(plot);
+        let tile = g.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.resource = Some("iron".into());
+        tile.improvement = Some(Improvement {
+            kind: "mine".into(),
+            pillaged: false,
+        });
+    }
+    assert_eq!(d::citystate_extra_city_yields(&r, &g, c).production, 100);
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("industrialization".into());
+    assert_eq!(d::citystate_extra_city_yields(&r, &g, c).production, 200);
+}

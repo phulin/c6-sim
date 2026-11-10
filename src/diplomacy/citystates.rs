@@ -1,0 +1,2156 @@
+//! Ordinary Gathering Storm city-state roster. Scenario/replaced identities are marked.
+use super::*;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SuzerainAbility {
+    Akkad,
+    Anshan,
+    Antananarivo,
+    Armagh,
+    Auckland,
+    Ayutthaya,
+    BandarBrunei,
+    Bologna,
+    Brussels,
+    BuenosAires,
+    Caguana,
+    Cahokia,
+    Cardiff,
+    Chinguetti,
+    Fez,
+    Geneva,
+    Granada,
+    Hattusa,
+    HongKong,
+    Hunza,
+    Jerusalem,
+    Johannesburg,
+    Kabul,
+    Kandy,
+    Kumasi,
+    LaVenta,
+    Lahore,
+    MexicoCity,
+    Mitla,
+    Mogadishu,
+    MohenjoDaro,
+    Muscat,
+    Nalanda,
+    NanMadol,
+    Nazca,
+    Ngazargamu,
+    Preslav,
+    RapaNui,
+    Samarkand,
+    Singapore,
+    Taruga,
+    Valletta,
+    VaticanCity,
+    Venice,
+    Vilnius,
+    Wolin,
+    Yerevan,
+    Zanzibar,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct CityStateDefinition {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub category: CityStateCategory,
+    pub ability: SuzerainAbility,
+    pub content: &'static str,
+}
+macro_rules! cs {
+    ($key:literal,$name:literal,$cat:ident,$ability:ident,$content:literal) => {
+        CityStateDefinition {
+            key: $key,
+            name: $name,
+            category: CityStateCategory::$cat,
+            ability: SuzerainAbility::$ability,
+            content: $content,
+        }
+    };
+}
+pub const CITY_STATE_ROSTER: &[CityStateDefinition] = &[
+    cs!("akkad", "Akkad", Militaristic, Akkad, "gathering_storm"),
+    cs!("anshan", "Anshan", Scientific, Anshan, "babylon"),
+    cs!(
+        "antananarivo",
+        "Antananarivo",
+        Cultural,
+        Antananarivo,
+        "vikings"
+    ),
+    cs!("armagh", "Armagh", Religious, Armagh, "vikings"),
+    cs!("auckland", "Auckland", Industrial, Auckland, "vikings"),
+    cs!("ayutthaya", "Ayutthaya", Cultural, Ayutthaya, "portugal"),
+    cs!(
+        "bandar_brunei",
+        "Bandar Brunei",
+        Trade,
+        BandarBrunei,
+        "khmer_indonesia"
+    ),
+    cs!("bologna", "Bologna", Scientific, Bologna, "gathering_storm"),
+    cs!("brussels", "Brussels", Industrial, Brussels, "base"),
+    cs!(
+        "buenos_aires",
+        "Buenos Aires",
+        Industrial,
+        BuenosAires,
+        "base"
+    ),
+    cs!(
+        "caguana",
+        "Caguana",
+        Cultural,
+        Caguana,
+        "maya_gran_colombia"
+    ),
+    cs!("cahokia", "Cahokia", Trade, Cahokia, "gathering_storm"),
+    cs!("cardiff", "Cardiff", Industrial, Cardiff, "gathering_storm"),
+    cs!("chinguetti", "Chinguetti", Religious, Chinguetti, "babylon"),
+    cs!("fez", "Fez", Scientific, Fez, "gathering_storm"),
+    cs!("geneva", "Geneva", Scientific, Geneva, "base"),
+    cs!("granada", "Granada", Militaristic, Granada, "vikings"),
+    cs!("hattusa", "Hattusa", Scientific, Hattusa, "base"),
+    cs!("hong_kong", "Hong Kong", Industrial, HongKong, "base"),
+    cs!("hunza", "Hunza", Trade, Hunza, "maya_gran_colombia"),
+    cs!("jerusalem", "Jerusalem", Religious, Jerusalem, "base"),
+    cs!(
+        "johannesburg",
+        "Johannesburg",
+        Industrial,
+        Johannesburg,
+        "maya_gran_colombia"
+    ),
+    cs!("kabul", "Kabul", Militaristic, Kabul, "base"),
+    cs!("kandy", "Kandy", Religious, Kandy, "base"),
+    cs!("kumasi", "Kumasi", Cultural, Kumasi, "base"),
+    cs!("la_venta", "La Venta", Religious, LaVenta, "base"),
+    cs!(
+        "lahore",
+        "Lahore",
+        Militaristic,
+        Lahore,
+        "maya_gran_colombia"
+    ),
+    cs!(
+        "mexico_city",
+        "Mexico City",
+        Industrial,
+        MexicoCity,
+        "gathering_storm"
+    ),
+    cs!("mitla", "Mitla", Scientific, Mitla, "babylon"),
+    cs!("mogadishu", "Mogadishu", Trade, Mogadishu, "portugal"),
+    cs!(
+        "mohenjo_daro",
+        "Mohenjo-Daro",
+        Cultural,
+        MohenjoDaro,
+        "base"
+    ),
+    cs!("muscat", "Muscat", Trade, Muscat, "vikings"),
+    cs!("nalanda", "Nalanda", Scientific, Nalanda, "babylon"),
+    cs!("nan_madol", "Nan Madol", Cultural, NanMadol, "base"),
+    cs!("nazca", "Nazca", Religious, Nazca, "gathering_storm"),
+    cs!(
+        "ngazargamu",
+        "Ngazargamu",
+        Militaristic,
+        Ngazargamu,
+        "gathering_storm"
+    ),
+    cs!("preslav", "Preslav", Militaristic, Preslav, "base"),
+    cs!("rapa_nui", "Rapa Nui", Cultural, RapaNui, "gathering_storm"),
+    cs!("samarkand", "Samarkand", Trade, Samarkand, "babylon"),
+    cs!(
+        "singapore",
+        "Singapore",
+        Industrial,
+        Singapore,
+        "maya_gran_colombia"
+    ),
+    cs!("taruga", "Taruga", Scientific, Taruga, "maya_gran_colombia"),
+    cs!("valletta", "Valletta", Militaristic, Valletta, "base"),
+    cs!(
+        "vatican_city",
+        "Vatican City",
+        Religious,
+        VaticanCity,
+        "maya_gran_colombia"
+    ),
+    cs!("venice", "Venice", Trade, Venice, "byzantium_gaul"),
+    cs!("vilnius", "Vilnius", Cultural, Vilnius, "base"),
+    cs!("wolin", "Wolin", Militaristic, Wolin, "babylon"),
+    cs!("yerevan", "Yerevan", Religious, Yerevan, "base"),
+    cs!("zanzibar", "Zanzibar", Trade, Zanzibar, "base"),
+];
+pub fn city_state_definition(key: &str) -> Option<&'static CityStateDefinition> {
+    CITY_STATE_ROSTER.iter().find(|d| d.key == key)
+}
+pub fn has_suzerain_ability(game: &Game, actor: PlayerId, ability: SuzerainAbility) -> bool {
+    game.systems.diplomacy.city_states.iter().any(|(&id, s)| {
+        city_state_definition(s.identity.key()).is_some_and(|d| d.ability == ability)
+            && (suzerain(game, id) == Some(actor) || alliance_shared_suzerain(game, actor, id))
+            && !crate::systems::is_at_war(game, actor, id)
+    })
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ArmyLevy {
+    pub city_state: PlayerId,
+    pub controller: PlayerId,
+    pub units: Vec<UnitId>,
+    pub expires: u32,
+    pub paid: i32,
+    pub returned: bool,
+}
+/// Gold hundredths: combined production price at standard speed.
+pub fn levy_cost(rules: &Ruleset, game: &Game, city_state: PlayerId) -> i32 {
+    game.units
+        .iter()
+        .filter(|(_, u)| u.owner == city_state)
+        .filter_map(|(_, u)| rules.units.get(&u.kind))
+        .filter(|d| {
+            !matches!(
+                d.class,
+                crate::rules::UnitClass::Civilian | crate::rules::UnitClass::Religious
+            )
+        })
+        .map(|d| d.cost)
+        .fold(0, i32::saturating_add)
+}
+pub fn levy_price(rules: &Ruleset, game: &Game, actor: PlayerId, city_state: PlayerId) -> i32 {
+    let mut paid = levy_cost(rules, game, city_state);
+    if game
+        .players
+        .get(actor)
+        .is_some_and(|p| p.civilization == "sumeria")
+    {
+        paid /= 2;
+    }
+    if game
+        .players
+        .get(actor)
+        .is_some_and(|p| p.leader == "varangian_harald")
+    {
+        paid /= 4;
+    }
+    if game.players.get(actor).is_some_and(|p| {
+        p.cities.iter().any(|&id| {
+            game.cities.get(id).is_some_and(|c| {
+                c.districts.iter().any(|&d| {
+                    game.districts
+                        .get(d)
+                        .is_some_and(|d| d.buildings.contains("foreign_ministry"))
+                })
+            })
+        })
+    }) {
+        paid /= 2;
+    }
+    paid
+}
+pub fn validate_levy(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+) -> Result<(), String> {
+    if suzerain(game, city_state) != Some(actor)
+        || crate::systems::is_at_war(game, actor, city_state)
+    {
+        return Err("levy requires peaceful suzerainty".into());
+    }
+    if game
+        .systems
+        .diplomacy
+        .levies
+        .iter()
+        .any(|l| l.city_state == city_state && !l.returned)
+    {
+        return Err("army already levied".into());
+    }
+    let cost = levy_price(rules, game, actor, city_state);
+    if cost <= 0 || game.players.get(actor).is_none_or(|p| p.gold < cost) {
+        return Err("no eligible army or insufficient levy gold".into());
+    }
+    Ok(())
+}
+fn transfer_unit(game: &mut Game, unit: UnitId, to: PlayerId) {
+    if let Some(u) = game.units.get_mut(unit) {
+        if let Some(p) = game.players.get_mut(u.owner) {
+            p.units.retain(|&id| id != unit);
+        }
+        u.owner = to;
+        if let Some(p) = game.players.get_mut(to)
+            && !p.units.contains(&unit)
+        {
+            p.units.push(unit);
+            p.units.sort();
+        }
+    }
+}
+pub fn levy_army(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+) -> Vec<String> {
+    if let Err(e) = validate_levy(rules, game, actor, city_state) {
+        return vec![format!("levy rejected: {e}")];
+    }
+    let paid = levy_price(rules, game, actor, city_state);
+    let units: Vec<_> = game
+        .units
+        .iter()
+        .filter(|(_, u)| {
+            u.owner == city_state
+                && rules.units.get(&u.kind).is_some_and(|d| {
+                    !matches!(
+                        d.class,
+                        crate::rules::UnitClass::Civilian | crate::rules::UnitClass::Religious
+                    )
+                })
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for &id in &units {
+        transfer_unit(game, id, actor);
+        if let Some(kind) = game.units.get(id).map(|u| u.kind.clone()) {
+            on_unit_acquired(rules, game, actor, &kind);
+        }
+    }
+    game.players.get_mut(actor).unwrap().gold -= paid;
+    if game
+        .players
+        .get(actor)
+        .is_some_and(|p| p.leader == "matthias_corvinus")
+    {
+        grant_envoys(rules, game, actor, city_state, 2);
+    }
+    game.systems.diplomacy.levies.push(ArmyLevy {
+        city_state,
+        controller: actor,
+        units,
+        expires: game.turn.saturating_add(30),
+        paid,
+        returned: false,
+    });
+    vec![format!(
+        "City-state {} army levied for thirty rounds",
+        city_state.0
+    )]
+}
+pub fn advance_levies(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let returning: Vec<_> = game
+        .systems
+        .diplomacy
+        .levies
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| {
+            !l.returned
+                && (game.turn >= l.expires
+                    || suzerain(game, l.city_state) != Some(l.controller)
+                    || crate::systems::is_at_war(game, l.controller, l.city_state))
+        })
+        .map(|(i, l)| (i, l.city_state, l.controller, l.units.clone()))
+        .collect();
+    let mut events = vec![];
+    for (i, cs, controller, units) in returning {
+        for id in units {
+            if game.units.get(id).is_some_and(|u| u.owner == controller) {
+                transfer_unit(game, id, cs);
+            }
+        }
+        game.systems.diplomacy.levies[i].returned = true;
+        events.push(format!("City-state {} levy returned", cs.0));
+    }
+    events
+}
+pub fn citystate_great_people_bonus(game: &Game, city: CityId, class: &str) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if !has_suzerain_ability(game, c.owner, SuzerainAbility::Bologna) {
+        return 0;
+    }
+    let kind = match class {
+        "scientist" => "campus",
+        "engineer" => "industrial_zone",
+        "merchant" => "commercial_hub",
+        "prophet" => "holy_site",
+        "general" => "encampment",
+        "admiral" => "harbor",
+        "writer" | "artist" | "musician" => "theater_square",
+        _ => return 0,
+    };
+    c.districts
+        .iter()
+        .filter_map(|&id| game.districts.get(id))
+        .filter(|d| {
+            !d.pillaged
+                && (d.kind == kind
+                    || matches!(
+                        (kind, d.kind.as_str()),
+                        ("campus", "seowon" | "observatory")
+                            | ("industrial_zone", "hansa" | "oppidum")
+                            | ("commercial_hub", "suguba")
+                            | ("holy_site", "lavra")
+                            | ("encampment", "ikanda" | "thanh")
+                            | ("harbor", "royal_navy_dockyard" | "cothon")
+                            | ("theater_square", "acropolis")
+                    ))
+        })
+        .map(|d| {
+            if kind != "theater_square" {
+                return 100 * (1 + d.buildings.len() as i32);
+            }
+            let buildings: &[&str] = match class {
+                "writer" => &["amphitheater"],
+                "artist" => &["art_museum", "archaeological_museum"],
+                "musician" => &["broadcast_center"],
+                _ => &[],
+            };
+            100 * (i32::from(class == "writer")
+                + d.buildings
+                    .iter()
+                    .filter(|b| buildings.contains(&b.as_str()))
+                    .count() as i32)
+        })
+        .sum()
+}
+pub fn citystate_production_percent(game: &Game, city: CityId, production: &Production) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    match production {
+        Production::Wonder { .. }
+            if has_suzerain_ability(game, c.owner, SuzerainAbility::Brussels) =>
+        {
+            15
+        }
+        Production::Project(_)
+            if has_suzerain_ability(game, c.owner, SuzerainAbility::HongKong) =>
+        {
+            20
+        }
+        _ => 0,
+    }
+}
+pub fn citystate_housing(game: &Game, city: CityId, base_water_housing: i32) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if has_suzerain_ability(game, c.owner, SuzerainAbility::MohenjoDaro) {
+        (5 - base_water_housing).max(0)
+    } else {
+        0
+    }
+}
+pub fn citystate_amenities(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let mut n = 0;
+    if has_suzerain_ability(game, c.owner, SuzerainAbility::Muscat)
+        && c.districts.iter().any(|&id| {
+            game.districts
+                .get(id)
+                .is_some_and(|d| !d.pillaged && d.kind == "commercial_hub")
+        })
+    {
+        n += 1;
+    }
+    n
+}
+/// Flat worked-tile bonuses, hundredths. The caller supplies only worked plots.
+pub fn citystate_plot_yields(_rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Yields {
+    let (Some(c), Some(p)) = (game.cities.get(city), game.board.get(plot)) else {
+        return Yields::ZERO;
+    };
+    let mut out = Yields::ZERO;
+    if p.terrain == Terrain::Coast && has_suzerain_ability(game, c.owner, SuzerainAbility::Auckland)
+    {
+        out.production += if game
+            .players
+            .get(c.owner)
+            .is_some_and(|p| p.era >= Era::Industrial)
+        {
+            200
+        } else {
+            100
+        };
+    }
+    out
+}
+pub fn citystate_extra_city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
+    let Some(c) = game.cities.get(city) else {
+        return Yields::ZERO;
+    };
+    let mut out = Yields::ZERO;
+    if has_suzerain_ability(game, c.owner, SuzerainAbility::Johannesburg) {
+        let types: std::collections::BTreeSet<_> = c
+            .territory
+            .iter()
+            .filter_map(|&id| game.board.get(id))
+            .filter(|p| {
+                !p.pillaged
+                    && (p.city.is_some() || p.improvement.as_ref().is_some_and(|i| !i.pillaged))
+            })
+            .filter_map(|p| p.resource.as_ref())
+            .filter(|k| rules.resources.contains_key(*k))
+            .collect();
+        out.production += types.len() as i32
+            * if game
+                .players
+                .get(c.owner)
+                .is_some_and(|p| p.technologies.contains("industrialization"))
+            {
+                200
+            } else {
+                100
+            };
+    }
+    if has_suzerain_ability(game, c.owner, SuzerainAbility::NanMadol) {
+        for &id in &c.districts {
+            if let Some(d) = game.districts.get(id)
+                && !d.pillaged
+                && (game.board.get(d.plot).is_some_and(crate::query::is_water)
+                    || game
+                        .board
+                        .neighbors(d.plot)
+                        .iter()
+                        .any(|&p| game.board.get(p).is_some_and(crate::query::is_water)))
+            {
+                out.culture += 200;
+            }
+        }
+    }
+    if has_suzerain_ability(game, c.owner, SuzerainAbility::Anshan) {
+        for w in &game.systems.culture.works {
+            if w.location.city == city {
+                match w.kind {
+                    crate::culture::WorkKind::Writing => out.science += 200,
+                    crate::culture::WorkKind::Relic | crate::culture::WorkKind::Artifact => {
+                        out.science += 100
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if has_suzerain_ability(game, c.owner, SuzerainAbility::Kandy) {
+        out.faith += game
+            .systems
+            .culture
+            .works
+            .iter()
+            .filter(|w| {
+                w.location.city == city && matches!(w.kind, crate::culture::WorkKind::Relic)
+            })
+            .count() as i32
+            * 200;
+    }
+    if has_suzerain_ability(game, c.owner, SuzerainAbility::Singapore) {
+        let partners: std::collections::BTreeSet<_> = game
+            .trade_routes
+            .iter()
+            .filter(|(_, r)| r.origin == city)
+            .filter_map(|(_, r)| game.cities.get(r.destination).map(|c| c.owner))
+            .filter(|&p| {
+                p != c.owner
+                    && game
+                        .players
+                        .get(p)
+                        .is_some_and(|p| p.kind == PlayerKind::Major)
+            })
+            .collect();
+        out.production += partners.len() as i32 * 200;
+    }
+    let _ = rules;
+    out
+}
+pub fn citystate_science_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if !has_suzerain_ability(game, c.owner, SuzerainAbility::Taruga) {
+        return 0;
+    }
+    let resources: std::collections::BTreeSet<_> = c
+        .territory
+        .iter()
+        .filter_map(|&id| game.board.get(id))
+        .filter(|p| p.improvement.as_ref().is_some_and(|i| !i.pillaged))
+        .filter_map(|p| p.resource.as_ref())
+        .filter(|k| {
+            rules
+                .resources
+                .get(*k)
+                .is_some_and(|r| r.class == crate::rules::ResourceClass::Strategic)
+        })
+        .collect();
+    resources.len() as i32 * 5
+}
+pub fn citystate_route_yields(game: &Game, origin: CityId, destination: CityId) -> Yields {
+    let (Some(o), Some(d)) = (game.cities.get(origin), game.cities.get(destination)) else {
+        return Yields::ZERO;
+    };
+    let mut out = Yields::ZERO;
+    let districts = o
+        .districts
+        .iter()
+        .filter_map(|&id| game.districts.get(id))
+        .filter(|d| {
+            !d.pillaged
+                && !matches!(
+                    d.kind.as_str(),
+                    "city_center" | "aqueduct" | "dam" | "canal" | "neighborhood"
+                )
+        })
+        .count() as i32;
+    if game
+        .players
+        .get(d.owner)
+        .is_some_and(|p| p.kind == PlayerKind::CityState)
+        && has_suzerain_ability(game, o.owner, SuzerainAbility::Kumasi)
+    {
+        out.culture += districts * 200;
+        out.gold += districts * 100;
+    }
+    if has_suzerain_ability(game, o.owner, SuzerainAbility::Chinguetti) {
+        out.faith += (o.population as i32) * 100;
+    }
+    if o.owner != d.owner && has_suzerain_ability(game, o.owner, SuzerainAbility::Hunza) {
+        out.gold += game.board.distance(o.plot, d.plot).unwrap_or(0) as i32 / 5 * 100;
+    }
+    out
+}
+pub fn citystate_growth_percent(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if has_suzerain_ability(game, c.owner, SuzerainAbility::Mitla)
+        && c.districts.iter().any(|&id| {
+            game.districts
+                .get(id)
+                .is_some_and(|d| !d.pillaged && d.kind == "campus")
+        })
+    {
+        15
+    } else {
+        0
+    }
+}
+pub fn citystate_regional_range(game: &Game, actor: PlayerId) -> u32 {
+    if has_suzerain_ability(game, actor, SuzerainAbility::MexicoCity) {
+        3
+    } else {
+        0
+    }
+}
+pub fn citystate_faith_building_purchase(game: &Game, actor: PlayerId, district: &str) -> bool {
+    matches!(district, "city_center" | "encampment")
+        && has_suzerain_ability(game, actor, SuzerainAbility::Valletta)
+}
+pub fn citystate_improvement_unlocked(game: &Game, actor: PlayerId, kind: &str) -> bool {
+    let ability = match kind {
+        "monastery" => SuzerainAbility::Armagh,
+        "batey" => SuzerainAbility::Caguana,
+        "cahokia_mounds" => SuzerainAbility::Cahokia,
+        "alcazar" => SuzerainAbility::Granada,
+        "colossal_head" => SuzerainAbility::LaVenta,
+        "mahavihara" => SuzerainAbility::Nalanda,
+        "nazca_line" => SuzerainAbility::Nazca,
+        "moai" => SuzerainAbility::RapaNui,
+        "trading_dome" => SuzerainAbility::Samarkand,
+        _ => return false,
+    };
+    has_suzerain_ability(game, actor, ability)
+}
+pub fn citystate_unit_purchase_discount(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if !has_suzerain_ability(game, c.owner, SuzerainAbility::Ngazargamu) {
+        return 0;
+    }
+    let buildings = c
+        .districts
+        .iter()
+        .filter_map(|&id| game.districts.get(id))
+        .filter(|d| !d.pillaged && d.kind == "encampment")
+        .map(|d| d.buildings.len())
+        .sum::<usize>();
+    (buildings.min(3) * 20) as i32
+}
+pub fn citystate_attack_experience_percent(game: &Game, actor: PlayerId) -> i32 {
+    if has_suzerain_ability(game, actor, SuzerainAbility::Kabul) {
+        100
+    } else {
+        0
+    }
+}
+pub fn citystate_ignores_walls(
+    game: &Game,
+    actor: PlayerId,
+    class: crate::rules::UnitClass,
+) -> bool {
+    matches!(
+        class,
+        crate::rules::UnitClass::Melee | crate::rules::UnitClass::AntiCavalry
+    ) && has_suzerain_ability(game, actor, SuzerainAbility::Akkad)
+}
+pub fn citystate_trade_pillage_immune(game: &Game, actor: PlayerId) -> bool {
+    has_suzerain_ability(game, actor, SuzerainAbility::Mogadishu)
+}
+/// A discovered natural wonder grants one relic only if compatible storage exists.
+pub fn on_natural_wonder_discovered(_rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    if !has_suzerain_ability(game, actor, SuzerainAbility::Kandy) {
+        return;
+    }
+    let slot = game
+        .players
+        .get(actor)
+        .into_iter()
+        .flat_map(|p| &p.cities)
+        .flat_map(|&id| crate::culture::slots(game, id))
+        .find(|slot| {
+            crate::culture::can_place_work(game, actor, slot, crate::culture::WorkKind::Relic)
+                && !game
+                    .systems
+                    .culture
+                    .works
+                    .iter()
+                    .any(|w| w.location == *slot)
+        });
+    if let Some(slot) = slot {
+        game.systems.culture.works.push(crate::culture::Work {
+            name: format!(
+                "Relic of discovery {}",
+                game.systems.culture.works.len() + 1
+            ),
+            creator: "Kandy".into(),
+            kind: crate::culture::WorkKind::Relic,
+            era: game.world.era,
+            origin: actor,
+            location: slot,
+        });
+    }
+}
+/// Public city-state power from each Harbor building.
+pub fn citystate_power(game: &Game, city: CityId) -> u32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if !has_suzerain_ability(game, c.owner, SuzerainAbility::Cardiff) {
+        return 0;
+    }
+    c.districts
+        .iter()
+        .filter_map(|&id| game.districts.get(id))
+        .filter(|d| !d.pillaged && d.kind == "harbor")
+        .map(|d| d.buildings.len() as u32 * 2)
+        .sum()
+}
+/// Flat faith produced by a player's diplomatic mission to a city-state.
+pub fn amani_resource_access(
+    game: &Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+    luxury: bool,
+) -> bool {
+    game.players.get(actor).is_some_and(|p| {
+        p.governors.iter().any(|g| {
+            g.kind == "amani"
+                && g.established_turn <= game.turn
+                && g.promotions.contains(if luxury {
+                    "affluence"
+                } else {
+                    "foreign_investor"
+                })
+                && g.city
+                    .and_then(|id| game.cities.get(id))
+                    .is_some_and(|c| c.owner == city_state)
+        })
+    })
+}
+pub fn advance_citystate_resources(rules: &Ruleset, game: &mut Game) {
+    let mut additions: BTreeMap<(PlayerId, String), i32> = BTreeMap::new();
+    for (actor, p) in game.players.iter() {
+        if p.kind != PlayerKind::Major || !p.alive {
+            continue;
+        }
+        for (&cs, s) in &game.systems.diplomacy.city_states {
+            if crate::systems::is_at_war(game, actor, cs) {
+                continue;
+            }
+            let sovereign = suzerain(game, cs) == Some(actor);
+            let investor = amani_resource_access(game, actor, cs, false);
+            for &city in &game
+                .players
+                .get(cs)
+                .map(|p| p.cities.clone())
+                .unwrap_or_default()
+            {
+                if let Some(c) = game.cities.get(city) {
+                    for &plot in &c.territory {
+                        let Some(tile) = game.board.get(plot) else {
+                            continue;
+                        };
+                        let Some((key, resource)) = tile
+                            .resource
+                            .as_ref()
+                            .and_then(|k| rules.resources.get(k).map(|r| (k, r)))
+                        else {
+                            continue;
+                        };
+                        if resource.class == crate::rules::ResourceClass::Strategic
+                            && tile.improvement.as_ref().is_some_and(|i| !i.pillaged)
+                            && (sovereign || investor)
+                            && resource
+                                .reveal_technology
+                                .as_ref()
+                                .is_none_or(|t| p.technologies.contains(t))
+                        {
+                            *additions.entry((actor, key.clone())).or_default() +=
+                                if sovereign && investor { 4 } else { 2 };
+                        }
+                    }
+                }
+            }
+            if city_state_definition(s.identity.key())
+                .is_some_and(|d| d.ability == SuzerainAbility::Hattusa)
+                && sovereign
+            {
+                for (key, r) in &rules.resources {
+                    if r.class == crate::rules::ResourceClass::Strategic
+                        && r.reveal_technology
+                            .as_ref()
+                            .is_none_or(|t| p.technologies.contains(t))
+                        && !game
+                            .cities
+                            .iter()
+                            .filter(|(_, c)| c.owner == actor)
+                            .any(|(_, c)| {
+                                c.territory.iter().any(|&id| {
+                                    game.board
+                                        .get(id)
+                                        .is_some_and(|p| p.resource.as_ref() == Some(key))
+                                })
+                            })
+                    {
+                        *additions.entry((actor, key.clone())).or_default() += 2;
+                    }
+                }
+            }
+        }
+    }
+    for ((actor, key), amount) in additions {
+        if let Some(p) = game.players.get_mut(actor) {
+            let stock = p.resources.entry(key).or_default();
+            *stock = stock.saturating_add(amount).min(200);
+        }
+    }
+}
+pub fn citystate_building_completion_yields(game: &Game, city: CityId, cost: i32) -> Yields {
+    let Some(c) = game.cities.get(city) else {
+        return Yields::ZERO;
+    };
+    Yields {
+        culture: if has_suzerain_ability(game, c.owner, SuzerainAbility::Ayutthaya) {
+            cost / 10
+        } else {
+            0
+        },
+        ..Yields::ZERO
+    }
+}
+/// Ethiopia-update building tiers used by this combined stock profile.
+pub fn envoy_city_yield_amount(game: &Game, city: CityId, cs: PlayerId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let Some(state) = game.systems.diplomacy.city_states.get(&cs) else {
+        return 0;
+    };
+    let envoys = effective_envoys(game, c.owner, cs);
+    if envoys == 0 {
+        return 0;
+    }
+    let buildings: std::collections::BTreeSet<&str> = c
+        .districts
+        .iter()
+        .filter_map(|&id| game.districts.get(id))
+        .filter(|d| !d.pillaged)
+        .flat_map(|d| d.buildings.iter().map(String::as_str))
+        .collect();
+    let tiers: [&[&str]; 3] = match state.category {
+        CityStateCategory::Scientific => {
+            [&["library"], &["university", "madrasa"], &["research_lab"]]
+        }
+        CityStateCategory::Cultural => [
+            &["amphitheater"],
+            &["art_museum", "archaeological_museum"],
+            &["broadcast_center"],
+        ],
+        CityStateCategory::Religious => [
+            &["shrine"],
+            &["temple", "stave_church", "prasat"],
+            &[
+                "cathedral",
+                "gurdwara",
+                "meeting_house",
+                "mosque",
+                "pagoda",
+                "stupa",
+                "synagogue",
+                "wat",
+                "dar_e_mehr",
+            ],
+        ],
+        CityStateCategory::Militaristic => [
+            &["barracks", "stable", "basilikoi_paides"],
+            &["armory"],
+            &["military_academy"],
+        ],
+        CityStateCategory::Industrial => [
+            &["workshop"],
+            &["factory", "electronics_factory"],
+            &["coal_power_plant", "oil_power_plant", "nuclear_power_plant"],
+        ],
+        CityStateCategory::Trade => [
+            &["market", "lighthouse", "sukiennice"],
+            &["bank", "shipyard", "grand_bazaar"],
+            &["stock_exchange", "seaport"],
+        ],
+    };
+    let mut amount = i32::from(
+        game.players
+            .get(c.owner)
+            .is_some_and(|p| p.capital == Some(city)),
+    );
+    amount += tiers[0].iter().filter(|b| buildings.contains(**b)).count() as i32;
+    if envoys >= 3 {
+        amount += 2 * tiers[1].iter().filter(|b| buildings.contains(**b)).count() as i32;
+        if buildings.contains("consulate") {
+            amount += 2;
+        }
+    }
+    if envoys >= 6 {
+        amount += 3 * tiers[2].iter().filter(|b| buildings.contains(**b)).count() as i32;
+        if buildings.contains("chancery") {
+            amount += 3;
+        }
+    }
+    amount
+        * if state.category == CityStateCategory::Trade {
+            200
+        } else {
+            100
+        }
+}
+pub fn advance_envoy_influence(_rules: &Ruleset, game: &mut Game) {
+    let updates:Vec<_>=game.players.iter().filter(|(_,p)|p.alive && p.kind==PlayerKind::Major).map(|(id,p)| {
+        let (base,threshold,envoys)=match p.government.as_str(){"chiefdom"=>(0,100,1),"autocracy"|"oligarchy"|"classical_republic"=>(3,100,1),"monarchy"|"theocracy"|"merchant_republic"=>(5,150,2),"fascism"|"communism"|"democracy"=>(7,200,3),_=>(9,250,4)};
+        let buildings:i32=p.cities.iter().filter_map(|&id|game.cities.get(id)).flat_map(|c|&c.districts).filter_map(|&d|game.districts.get(d)).filter(|d|!d.pillaged).map(|d|if d.buildings.contains("consulate"){2}else{0}+if d.buildings.contains("chancery"){3}else{0}).sum();
+        let policy=if p.policies.contains("gunboat_diplomacy"){4}else if p.policies.contains("charismatic_leader"){2}else{0};
+        let mut rate=(base+buildings+policy+alliance_envoy_points(game,id))*100;
+        if p.government=="monarchy" {rate=rate*150/100;}
+        (id,rate,threshold*100,envoys)
+    }).collect();
+    for (id, rate, threshold, envoys) in updates {
+        let points = game
+            .systems
+            .diplomacy
+            .envoy_influence
+            .entry(id)
+            .or_default();
+        *points = points.saturating_add(rate);
+        let earned = *points / threshold;
+        *points %= threshold;
+        if earned > 0 {
+            game.players.get_mut(id).unwrap().unassigned_envoys = game
+                .players
+                .get(id)
+                .unwrap()
+                .unassigned_envoys
+                .saturating_add((earned * envoys) as u32);
+        }
+    }
+}
+/// Install independent public-content definitions; placement restrictions are queried separately.
+pub fn install_citystate_rules(rules: &mut Ruleset) {
+    use crate::rules::{ImprovementDef, Requirements, UnitClass, UnitDef};
+    for (key, name, yields, housing, amenities) in [
+        (
+            "monastery",
+            "Monastery",
+            Yields {
+                faith: 200,
+                ..Yields::ZERO
+            },
+            1,
+            0,
+        ),
+        (
+            "batey",
+            "Batey",
+            Yields {
+                culture: 100,
+                ..Yields::ZERO
+            },
+            0,
+            0,
+        ),
+        (
+            "cahokia_mounds",
+            "Cahokia Mounds",
+            Yields {
+                gold: 300,
+                ..Yields::ZERO
+            },
+            1,
+            0,
+        ),
+        (
+            "alcazar",
+            "Alcázar",
+            Yields {
+                culture: 200,
+                ..Yields::ZERO
+            },
+            0,
+            0,
+        ),
+        (
+            "colossal_head",
+            "Colossal Head",
+            Yields {
+                faith: 200,
+                ..Yields::ZERO
+            },
+            0,
+            0,
+        ),
+        (
+            "mahavihara",
+            "Mahavihara",
+            Yields {
+                science: 200,
+                ..Yields::ZERO
+            },
+            1,
+            0,
+        ),
+        ("nazca_line", "Nazca Line", Yields::ZERO, 0, 0),
+        (
+            "moai",
+            "Moai",
+            Yields {
+                culture: 100,
+                ..Yields::ZERO
+            },
+            0,
+            0,
+        ),
+        (
+            "trading_dome",
+            "Trading Dome",
+            Yields {
+                gold: 200,
+                ..Yields::ZERO
+            },
+            0,
+            0,
+        ),
+        (
+            "fishery",
+            "Fishery",
+            Yields {
+                food: 100,
+                ..Yields::ZERO
+            },
+            0,
+            0,
+        ),
+        (
+            "city_park",
+            "City Park",
+            Yields {
+                culture: 100,
+                ..Yields::ZERO
+            },
+            0,
+            0,
+        ),
+    ] {
+        rules
+            .improvements
+            .entry(key.into())
+            .or_insert(ImprovementDef {
+                name: name.into(),
+                yields,
+                housing_hundredths: if key == "fishery" { 50 } else { housing * 100 },
+                amenities,
+                valid_terrains: if key == "fishery" {
+                    vec![Terrain::Coast]
+                } else {
+                    vec![
+                        Terrain::Grassland,
+                        Terrain::Plains,
+                        Terrain::Desert,
+                        Terrain::Tundra,
+                        Terrain::Snow,
+                    ]
+                },
+                ..ImprovementDef::default()
+            });
+    }
+    for (key, name) in [("cinnamon", "Cinnamon"), ("cloves", "Cloves")] {
+        rules
+            .resources
+            .entry(key.into())
+            .or_insert(crate::rules::ResourceDef {
+                name: name.into(),
+                class: crate::rules::ResourceClass::Luxury,
+                acquisition: crate::rules::ResourceAcquisition::Granted,
+                amenity_cities: 6,
+                ..crate::rules::ResourceDef::default()
+            });
+    }
+    rules.units.entry("nihang".into()).or_insert(UnitDef {
+        name: "Nihang".into(),
+        class: UnitClass::Melee,
+        cost: 20000,
+        gold_cost: 0,
+        faith_cost: 20000,
+        maintenance: 200,
+        movement: 2,
+        sight: 2,
+        melee: 25,
+        requirements: Requirements::default(),
+        ..UnitDef::default()
+    });
+}
+pub fn citystate_unit_available(game: &Game, actor: PlayerId, kind: &str) -> bool {
+    kind == "nihang" && has_suzerain_ability(game, actor, SuzerainAbility::Lahore)
+}
+pub fn on_citystate_building_completed(game: &mut Game, actor: PlayerId, key: &str) {
+    if matches!(key, "barracks" | "armory" | "military_academy") {
+        game.systems
+            .diplomacy
+            .nihang_training
+            .entry(actor)
+            .or_default()
+            .insert(key.into());
+    }
+}
+pub fn nihang_strength(game: &Game, actor: PlayerId) -> i32 {
+    25 + 15
+        * game
+            .systems
+            .diplomacy
+            .nihang_training
+            .get(&actor)
+            .map_or(0, |s| s.len().min(3)) as i32
+}
+pub fn citystate_loyalty(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if has_suzerain_ability(game, c.owner, SuzerainAbility::Preslav) {
+        c.districts
+            .iter()
+            .filter_map(|&id| game.districts.get(id))
+            .filter(|d| !d.pillaged && d.kind == "encampment")
+            .map(|d| d.buildings.len() as i32 * 2)
+            .sum()
+    } else {
+        0
+    }
+}
+pub fn citystate_adjacency_percent(game: &Game, city: CityId, kind: &str) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if kind != "theater_square" || !has_suzerain_ability(game, c.owner, SuzerainAbility::Vilnius) {
+        return 0;
+    }
+    game.systems
+        .diplomacy
+        .alliances
+        .values()
+        .filter(|a| a.until > game.turn && (a.a == c.owner || a.b == c.owner))
+        .map(|a| a.level() as i32 * 50)
+        .max()
+        .unwrap_or(0)
+}
+pub fn citystate_defensive_strength(game: &Game, actor: PlayerId) -> i32 {
+    if game
+        .players
+        .get(actor)
+        .is_none_or(|p| p.kind != PlayerKind::CityState)
+    {
+        return 0;
+    }
+    suzerain(game, actor).map_or(0, |s| {
+        effective_envoys(game, s, actor).min(i32::MAX as u32) as i32
+    })
+}
+/// Extra yields beyond the installed improvement's base yields.
+pub fn special_improvement_yields(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    plot: PlotId,
+) -> Yields {
+    let (Some(c), Some(tile)) = (game.cities.get(city), game.board.get(plot)) else {
+        return Yields::ZERO;
+    };
+    let Some(p) = game.players.get(c.owner) else {
+        return Yields::ZERO;
+    };
+    let adjacent = game.board.neighbors(plot);
+    let neighbors: Vec<_> = adjacent
+        .iter()
+        .filter_map(|&id| game.board.get(id))
+        .collect();
+    let mut y = Yields::ZERO;
+    // Nazca Lines cannot be worked, but affect their neighbors regardless of ownership.
+    let lines = neighbors
+        .iter()
+        .filter(|p| {
+            p.improvement
+                .as_ref()
+                .is_some_and(|i| !i.pillaged && i.kind == "nazca_line")
+        })
+        .count() as i32;
+    if lines > 0 {
+        y.faith += lines * 100;
+        if tile.resource.is_some() {
+            y.faith += lines * 100;
+        }
+        if tile.terrain == Terrain::Desert && p.civics.contains("civil_service") {
+            y.food += lines * 100;
+        }
+        if !tile.hills && p.technologies.contains("mass_production") {
+            y.production += lines * 100;
+        }
+    }
+    let Some(i) = tile.improvement.as_ref().filter(|i| !i.pillaged) else {
+        return y;
+    };
+    let district_count = neighbors.iter().filter(|p| p.district.is_some()).count() as i32;
+    match i.kind.as_str() {
+        "monastery" => {
+            y.faith += district_count / 2 * 100;
+        }
+        "fishery" => {
+            y.food += neighbors
+                .iter()
+                .filter(|p| p.terrain == Terrain::Coast && p.resource.is_some())
+                .count() as i32
+                * 100;
+            if governor_has(game, city, GovernorKind::Liang, None) {
+                y.production += 100;
+            }
+        }
+        "city_park" => {
+            if governor_has(game, city, GovernorKind::Liang, None) {
+                y.culture += 200;
+            }
+        }
+        "mahavihara" => {
+            for n in &neighbors {
+                if let Some(d) = n.district.and_then(|id| game.districts.get(id)) {
+                    if matches!(d.kind.as_str(), "campus" | "observatory" | "seowon") {
+                        y.science += if p.technologies.contains("scientific_theory") {
+                            200
+                        } else {
+                            100
+                        };
+                    }
+                    if matches!(d.kind.as_str(), "holy_site" | "lavra") {
+                        y.faith += 100;
+                    }
+                }
+            }
+        }
+        "cahokia_mounds" => {
+            if p.technologies.contains("replaceable_parts") {
+                y.food += district_count * 100;
+            } else if p.civics.contains("feudalism") {
+                y.food += district_count / 2 * 100;
+            }
+        }
+        "batey" => {
+            let count = neighbors
+                .iter()
+                .filter(|n| {
+                    n.resource
+                        .as_ref()
+                        .and_then(|k| rules.resources.get(k))
+                        .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
+                        || n.district
+                            .and_then(|id| game.districts.get(id))
+                            .is_some_and(|d| d.kind == "entertainment_complex")
+                })
+                .count() as i32;
+            y.culture += count
+                * if p.civics.contains("exploration") {
+                    200
+                } else {
+                    100
+                };
+        }
+        "colossal_head" => {
+            let count = neighbors
+                .iter()
+                .filter(|n| matches!(n.feature, Some(Feature::Woods | Feature::Rainforest)))
+                .count() as i32;
+            y.faith += if p.civics.contains("humanism") {
+                count * 100
+            } else {
+                count / 2 * 100
+            };
+        }
+        "alcazar" => {
+            y.science += i32::from(crate::geography::appeal(rules, game, plot).max(0)) * 50;
+        }
+        "trading_dome" => {
+            y.gold += neighbors
+                .iter()
+                .filter(|n| {
+                    n.resource
+                        .as_ref()
+                        .and_then(|k| rules.resources.get(k))
+                        .is_some_and(|r| r.class == crate::rules::ResourceClass::Luxury)
+                })
+                .count() as i32
+                * 100;
+        }
+        "moai" => {
+            let count = neighbors
+                .iter()
+                .filter(|n| {
+                    n.improvement
+                        .as_ref()
+                        .is_some_and(|i| !i.pillaged && i.kind == "moai")
+                })
+                .count() as i32;
+            y.culture += if p.civics.contains("medieval_faires") {
+                count * 100
+            } else {
+                count / 2 * 100
+            };
+            if neighbors.iter().any(|n| n.terrain == Terrain::Coast) {
+                y.culture += 100;
+            }
+            if game
+                .systems
+                .environment
+                .hazards
+                .get(&plot)
+                .is_some_and(|h| h.volcanic_soil)
+                || adjacent.iter().any(|id| {
+                    game.systems
+                        .environment
+                        .hazards
+                        .get(id)
+                        .is_some_and(|h| h.volcanic_soil)
+                })
+            {
+                y.culture += 200;
+            }
+        }
+        _ => {}
+    }
+    y
+}
+pub fn validate_special_improvement(
+    game: &Game,
+    actor: PlayerId,
+    city: CityId,
+    plot: PlotId,
+    kind: &str,
+) -> Result<(), String> {
+    let tile = game.board.get(plot).ok_or("unknown improvement plot")?;
+    let special = matches!(
+        kind,
+        "monastery"
+            | "batey"
+            | "cahokia_mounds"
+            | "alcazar"
+            | "colossal_head"
+            | "mahavihara"
+            | "nazca_line"
+            | "moai"
+            | "trading_dome"
+            | "fishery"
+            | "city_park"
+    );
+    if !special {
+        return Ok(());
+    }
+    if !citystate_improvement_unlocked(game, actor, kind) && !allows_improvement(game, city, kind) {
+        return Err("improvement requires its suzerain ability or governor promotion".into());
+    }
+    if matches!(
+        kind,
+        "batey" | "mahavihara" | "cahokia_mounds" | "nazca_line"
+    ) && tile.hills
+    {
+        return Err("improvement requires flat terrain".into());
+    }
+    if kind == "moai" {
+        if !matches!(tile.terrain, Terrain::Grassland | Terrain::Plains)
+            && !game
+                .systems
+                .environment
+                .hazards
+                .get(&plot)
+                .is_some_and(|h| h.volcanic_soil)
+        {
+            return Err("Moai requires plains, grassland or volcanic soil".into());
+        }
+        if game.board.neighbors(plot).iter().any(|&id| {
+            game.board
+                .get(id)
+                .is_some_and(|p| matches!(p.feature, Some(Feature::Woods | Feature::Rainforest)))
+        }) {
+            return Err("Moai cannot be adjacent to woods or rainforest".into());
+        }
+    }
+    if kind == "nazca_line" && tile.terrain != Terrain::Desert {
+        return Err("Nazca Line requires desert".into());
+    }
+    if kind == "fishery" && tile.terrain != Terrain::Coast {
+        return Err("Fishery requires coast".into());
+    }
+    if kind == "cahokia_mounds" && tile.terrain == Terrain::Snow {
+        return Err("Cahokia Mounds cannot be built on snow".into());
+    }
+    if kind != "fishery"
+        && matches!(
+            tile.feature,
+            Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
+        )
+    {
+        return Err("clear feature before this improvement".into());
+    }
+    if kind != "cahokia_mounds" && tile.feature == Some(Feature::Floodplains) {
+        return Err("this improvement cannot occupy floodplains".into());
+    }
+    if matches!(
+        kind,
+        "monastery"
+            | "batey"
+            | "cahokia_mounds"
+            | "alcazar"
+            | "mahavihara"
+            | "city_park"
+            | "trading_dome"
+    ) && game.board.neighbors(plot).iter().any(|&id| {
+        game.board
+            .get(id)
+            .and_then(|p| p.improvement.as_ref())
+            .is_some_and(|i| i.kind == kind)
+    }) {
+        return Err("this improvement cannot be adjacent to another of its kind".into());
+    }
+    Ok(())
+}
+pub fn special_improvement_housing(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let Some(p) = game.players.get(c.owner) else {
+        return 0;
+    };
+    c.territory
+        .iter()
+        .filter_map(|&id| game.board.get(id))
+        .filter_map(|p| p.improvement.as_ref())
+        .filter(|i| {
+            !i.pillaged
+                && ((i.kind == "cahokia_mounds" && p.civics.contains("cultural_heritage"))
+                    || (i.kind == "monastery" && p.civics.contains("colonialism")))
+        })
+        .count() as i32
+}
+pub fn special_improvement_amenities(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let mounds = c
+        .territory
+        .iter()
+        .filter(|&&id| {
+            game.board
+                .get(id)
+                .and_then(|p| p.improvement.as_ref())
+                .is_some_and(|i| !i.pillaged && i.kind == "cahokia_mounds")
+        })
+        .count();
+    let cap = if game
+        .players
+        .get(c.owner)
+        .is_some_and(|p| p.civics.contains("natural_history"))
+    {
+        2
+    } else {
+        1
+    };
+    let parks = c
+        .territory
+        .iter()
+        .filter(|&&id| {
+            game.board
+                .get(id)
+                .and_then(|p| p.improvement.as_ref())
+                .is_some_and(|i| !i.pillaged && i.kind == "city_park")
+                && game
+                    .board
+                    .neighbors(id)
+                    .iter()
+                    .any(|&n| game.board.get(n).is_some_and(crate::query::is_water))
+        })
+        .count();
+    mounds.min(cap) as i32 + parks as i32
+}
+/// Consumes semantic transition events once. No read-only query consumes RNG.
+pub fn on_citystate_event(
+    rules: &Ruleset,
+    game: &mut Game,
+    event: &crate::engine::GameEvent,
+) -> Vec<String> {
+    use crate::engine::GameEvent;
+    complete_event_quests(rules, game, event);
+    match event {
+        GameEvent::CityCaptured { previous_owner, .. }
+            if game
+                .players
+                .get(*previous_owner)
+                .is_some_and(|p| p.kind == PlayerKind::CityState && p.cities.is_empty()) =>
+        {
+            for (_, p) in game.players.iter_mut() {
+                p.envoys.remove(previous_owner);
+            }
+            if let Some(s) = game.systems.diplomacy.city_states.get_mut(previous_owner) {
+                s.quests.clear();
+            }
+        }
+        GameEvent::CityLiberated { actor, city } => {
+            if let Some(cs) = game.cities.get(*city).map(|c| c.owner).filter(|&id| {
+                game.players
+                    .get(id)
+                    .is_some_and(|p| p.kind == PlayerKind::CityState)
+            }) {
+                let envoys = match game.world.era {
+                    Era::Ancient | Era::Classical | Era::Medieval => 3,
+                    Era::Renaissance | Era::Industrial => 6,
+                    _ => 9,
+                };
+                grant_envoys(rules, game, *actor, cs, envoys);
+                align_city_state_wars(game);
+            }
+        }
+
+        GameEvent::ImprovementBuilt { actor, kind, .. } if kind == "mahavihara" => {
+            if game
+                .systems
+                .diplomacy
+                .nalanda_technology_granted
+                .insert(*actor)
+            {
+                let choices: Vec<_> = rules
+                    .technologies
+                    .keys()
+                    .filter(|k| {
+                        game.players
+                            .get(*actor)
+                            .is_some_and(|p| !p.technologies.contains(*k))
+                    })
+                    .cloned()
+                    .collect();
+                if let Some(i) = game.rng.gameplay.below(choices.len() as u32) {
+                    let key = choices[i as usize].clone();
+                    let p = game.players.get_mut(*actor).unwrap();
+                    p.technologies.insert(key.clone());
+                    p.era = p.era.max(rules.technologies[&key].era);
+                    if p.researching.as_ref() == Some(&key) {
+                        p.researching = None;
+                    }
+                    game.flow
+                        .pending_events
+                        .push_back(GameEvent::ResearchCompleted {
+                            actor: *actor,
+                            key,
+                            civic: false,
+                        });
+                }
+            }
+        }
+        GameEvent::ProductionCompleted {
+            actor,
+            city,
+            item: Production::Building(key),
+            ..
+        } => {
+            on_citystate_building_completed(game, *actor, key);
+            let cost = rules.buildings.get(key).map_or(0, |d| d.cost);
+            let bonus = citystate_building_completion_yields(game, *city, cost);
+            let faith = building_completion_faith(game, *city, cost);
+            if let Some(p) = game.players.get_mut(*actor) {
+                p.culture_progress = p.culture_progress.saturating_add(bonus.culture);
+                p.faith = p.faith.saturating_add(faith);
+            }
+        }
+        GameEvent::UnitKilled {
+            actor,
+            victim_kind,
+            victim_strength,
+            victim_owner,
+            attacker,
+            ..
+        } if has_suzerain_ability(game, *actor, SuzerainAbility::Wolin) => {
+            if game
+                .players
+                .get(*victim_owner)
+                .is_some_and(|p| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
+                && let Some(attacker) = attacker
+                    .and_then(|id| game.units.get(id))
+                    .and_then(|u| rules.units.get(&u.kind))
+                && let Some(d) = rules.units.get(victim_kind)
+                && !matches!(
+                    d.class,
+                    crate::rules::UnitClass::Civilian
+                        | crate::rules::UnitClass::Religious
+                        | crate::rules::UnitClass::Support
+                )
+            {
+                let class = if attacker.domain == crate::rules::Domain::Sea {
+                    "admiral"
+                } else {
+                    "general"
+                };
+                if let Some(p) = game.players.get_mut(*actor) {
+                    *p.great_people_points.entry(class.into()).or_default() +=
+                        victim_strength.max(&0) * 25;
+                }
+            }
+        }
+        GameEvent::ReligionConverted { actor, city, .. }
+            if has_suzerain_ability(game, *actor, SuzerainAbility::Fez) =>
+        {
+            if game.systems.diplomacy.fez_converted.insert((*actor, *city)) {
+                let amount = game.cities.get(*city).map_or(0, |c| {
+                    c.population.min(i32::MAX as u32 / 2000) as i32 * 2000
+                });
+                if let Some(p) = game.players.get_mut(*actor) {
+                    p.science_progress = p.science_progress.saturating_add(amount);
+                }
+            }
+        }
+        _ => {}
+    }
+    vec![]
+}
+/// Additional trade yield from actual destination luxuries and origin trading domes.
+pub fn citystate_route_resource_yields(
+    rules: &Ruleset,
+    game: &Game,
+    origin: CityId,
+    destination: CityId,
+) -> Yields {
+    let (Some(o), Some(d)) = (game.cities.get(origin), game.cities.get(destination)) else {
+        return Yields::ZERO;
+    };
+    if o.owner == d.owner {
+        return Yields::ZERO;
+    }
+    let mut y = Yields::ZERO;
+    if has_suzerain_ability(game, o.owner, SuzerainAbility::Venice) {
+        y.gold += d
+            .territory
+            .iter()
+            .filter_map(|&id| game.board.get(id))
+            .filter_map(|p| p.resource.as_ref())
+            .filter(|k| {
+                rules
+                    .resources
+                    .get(*k)
+                    .is_some_and(|r| r.class == crate::rules::ResourceClass::Luxury)
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .len() as i32
+            * 100;
+    }
+    y.gold += o
+        .territory
+        .iter()
+        .filter(|&&id| {
+            game.board
+                .get(id)
+                .and_then(|p| p.improvement.as_ref())
+                .is_some_and(|i| !i.pillaged && i.kind == "trading_dome")
+        })
+        .count() as i32
+        * 100;
+    y
+}
+/// Distinct resources supplied by diplomacy; the shared allocator assigns cities.
+pub fn amenity_resource_keys(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> std::collections::BTreeSet<String> {
+    let Some(p) = game.players.get(actor) else {
+        return std::collections::BTreeSet::new();
+    };
+    let mut resources = std::collections::BTreeSet::new();
+    for &cs in game.systems.diplomacy.city_states.keys() {
+        if crate::systems::is_at_war(game, actor, cs)
+            || (suzerain(game, cs) != Some(actor) && !amani_resource_access(game, actor, cs, true))
+        {
+            continue;
+        }
+        if let Some(q) = game.players.get(cs) {
+            for &id in &q.cities {
+                if let Some(c) = game.cities.get(id) {
+                    for &plot in &c.territory {
+                        if let Some(tile) = game.board.get(plot)
+                            && !tile.pillaged
+                            && (tile.city.is_some()
+                                || tile.improvement.as_ref().is_some_and(|i| !i.pillaged))
+                            && let Some(key) = &tile.resource
+                            && rules
+                                .resources
+                                .get(key)
+                                .is_some_and(|r| r.class == crate::rules::ResourceClass::Luxury)
+                        {
+                            resources.insert(key.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if has_suzerain_ability(game, actor, SuzerainAbility::Zanzibar) {
+        resources.extend(["cinnamon".into(), "cloves".into()]);
+    }
+    if has_suzerain_ability(game, actor, SuzerainAbility::BuenosAires) {
+        for (key, &amount) in &p.resources {
+            if amount > 0
+                && rules
+                    .resources
+                    .get(key)
+                    .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
+            {
+                resources.insert(key.clone());
+            }
+        }
+        for &id in &p.cities {
+            if let Some(c) = game.cities.get(id) {
+                for &plot in &c.territory {
+                    if let Some(tile) = game.board.get(plot)
+                        && !tile.pillaged
+                        && (tile.city.is_some()
+                            || tile.improvement.as_ref().is_some_and(|i| !i.pillaged))
+                        && let Some(key) = &tile.resource
+                        && rules
+                            .resources
+                            .get(key)
+                            .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
+                    {
+                        resources.insert(key.clone());
+                    }
+                }
+            }
+        }
+    }
+    resources
+}
+
+fn complete_quest(rules: &Ruleset, game: &mut Game, cs: PlayerId, actor: PlayerId) -> bool {
+    if crate::systems::is_at_war(game, actor, cs) {
+        return false;
+    }
+    if let Some(s) = game.systems.diplomacy.city_states.get_mut(&cs)
+        && s.quests.remove(&actor).is_some()
+    {
+        game.systems
+            .diplomacy
+            .quest_completed_era
+            .insert((cs, actor, game.world.era));
+        grant_envoys(rules, game, actor, cs, 1);
+        return true;
+    }
+    false
+}
+pub fn on_great_person_recruited(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    class: crate::culture::Class,
+) {
+    let quests: Vec<_> = game
+        .systems
+        .diplomacy
+        .city_states
+        .iter()
+        .filter(|(_, s)| s.quests.get(&actor) == Some(&Quest::RecruitGreatPerson(class)))
+        .map(|(&cs, _)| cs)
+        .collect();
+    for cs in quests {
+        complete_quest(rules, game, cs, actor);
+    }
+}
+fn complete_event_quests(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
+    use crate::engine::GameEvent;
+    let condition = match event {
+        GameEvent::ProductionCompleted {
+            actor,
+            item: Production::Unit(kind),
+            ..
+        } => Some((*actor, Quest::TrainUnit(kind.clone()))),
+        GameEvent::ReligionConverted { actor, city, .. } if game.cities.get(*city).is_some() => {
+            Some((*actor, Quest::ConvertReligion))
+        }
+        _ => None,
+    };
+    let Some((actor, quest)) = condition else {
+        return;
+    };
+    let quests:Vec<_>=game.systems.diplomacy.city_states.iter().filter(|(cs,s)|s.quests.get(&actor)==Some(&quest) && (!matches!(quest,Quest::ConvertReligion)||matches!(event,GameEvent::ReligionConverted{city,..} if game.cities.get(*city).is_some_and(|c|c.owner==**cs)))).map(|(&cs,_)|cs).collect();
+    for cs in quests {
+        complete_quest(rules, game, cs, actor);
+    }
+}
+/// Called at the actual contact transition; first encounter is resolved in stable
+/// actor order by visibility, never by inspecting undiscovered city-state land.
+pub fn on_players_met(rules: &Ruleset, game: &mut Game, a: PlayerId, b: PlayerId) {
+    let pair = match (
+        game.players.get(a).map(|p| p.kind),
+        game.players.get(b).map(|p| p.kind),
+    ) {
+        (Some(PlayerKind::Major), Some(PlayerKind::CityState)) => Some((a, b)),
+        (Some(PlayerKind::CityState), Some(PlayerKind::Major)) => Some((b, a)),
+        _ => None,
+    };
+    let Some((major, cs)) = pair else {
+        return;
+    };
+    if let std::collections::btree_map::Entry::Vacant(e) =
+        game.systems.diplomacy.first_meet_envoys.entry(cs)
+    {
+        e.insert(major);
+        grant_envoys(rules, game, major, cs, 1);
+    }
+}
+/// Alcázar defense is independent of current suzerainty after construction.
+pub fn special_improvement_defense(game: &Game, plot: PlotId) -> i32 {
+    if game
+        .board
+        .get(plot)
+        .and_then(|p| p.improvement.as_ref())
+        .is_some_and(|i| !i.pillaged && i.kind == "alcazar")
+    {
+        4
+    } else {
+        0
+    }
+}
+pub fn on_great_person_activated(_rules: &Ruleset, game: &mut Game, actor: PlayerId, plot: PlotId) {
+    if !has_suzerain_ability(game, actor, SuzerainAbility::VaticanCity) {
+        return;
+    }
+    let religion = game
+        .players
+        .get(actor)
+        .and_then(|p| p.religion)
+        .or_else(|| {
+            let mut counts: BTreeMap<ReligionId, u32> = BTreeMap::new();
+            let mut cities = 0;
+            for (_, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
+                cities += 1;
+                if let Some(r) = crate::religion::majority(c) {
+                    *counts.entry(r).or_default() += 1;
+                }
+            }
+            counts
+                .into_iter()
+                .find(|(_, n)| *n * 2 > cities)
+                .map(|(r, _)| r)
+        });
+    let Some(religion) = religion else {
+        return;
+    };
+    let cities: Vec<_> = game
+        .cities
+        .iter()
+        .filter(|(_, c)| game.board.distance(plot, c.plot).is_some_and(|d| d <= 10))
+        .map(|(id, _)| id)
+        .collect();
+    for city in cities {
+        crate::religion::add_pressure(game, city, religion, 400);
+    }
+}
+pub fn validate_citystate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
+    let state = &game.systems.diplomacy;
+    let mut active = std::collections::BTreeSet::new();
+    for levy in &state.levies {
+        if game
+            .players
+            .get(levy.city_state)
+            .is_none_or(|p| p.kind != PlayerKind::CityState)
+            || game
+                .players
+                .get(levy.controller)
+                .is_none_or(|p| p.kind != PlayerKind::Major)
+            || levy.paid < 0
+            || levy.city_state == levy.controller
+        {
+            return Err("invalid levy player or payment".into());
+        }
+        let mut units = std::collections::BTreeSet::new();
+        for &id in &levy.units {
+            if !units.insert(id) {
+                return Err("duplicate unit in levy".into());
+            }
+            if !levy.returned
+                && game
+                    .units
+                    .get(id)
+                    .is_some_and(|u| u.owner == levy.controller)
+                && !active.insert(id)
+            {
+                return Err("unit appears in two active levies".into());
+            }
+        }
+    }
+    for (&cs, &major) in &state.first_meet_envoys {
+        if game
+            .players
+            .get(cs)
+            .is_none_or(|p| p.kind != PlayerKind::CityState)
+            || game
+                .players
+                .get(major)
+                .is_none_or(|p| p.kind != PlayerKind::Major)
+        {
+            return Err("invalid first-contact envoy history".into());
+        }
+    }
+    for (&city, players) in &state.free_city_pressure {
+        if !game.cities.contains(city)
+            || players
+                .iter()
+                .any(|(&p, &v)| !game.players.contains(p) || v < 0)
+        {
+            return Err("invalid free-city pressure history".into());
+        }
+    }
+    for (&city, players) in &state.defection_rejections {
+        if !game.cities.contains(city) || players.iter().any(|&p| !game.players.contains(p)) {
+            return Err("invalid defection rejection history".into());
+        }
+    }
+    for (&actor, &influence) in &state.envoy_influence {
+        if !game.players.contains(actor) || influence < 0 {
+            return Err("invalid envoy influence".into());
+        }
+    }
+    for (&actor, milestones) in &state.nihang_training {
+        if !game.players.contains(actor)
+            || milestones
+                .iter()
+                .any(|k| !matches!(k.as_str(), "barracks" | "armory" | "military_academy"))
+        {
+            return Err("invalid Nihang training history".into());
+        }
+    }
+    if state
+        .nalanda_technology_granted
+        .iter()
+        .any(|&p| !game.players.contains(p))
+        || state
+            .fez_converted
+            .iter()
+            .any(|&(p, c)| !game.players.contains(p) || !game.cities.contains(c))
+    {
+        return Err("invalid city-state once-effect history".into());
+    }
+    Ok(())
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CityStatePublicView {
+    pub player: PlayerId,
+    pub identity: CityStateIdentity,
+    pub category: CityStateCategory,
+    pub envoys: u32,
+    pub effective_envoys: u32,
+    pub known_rival_envoys: BTreeMap<PlayerId, u32>,
+    pub highest_envoys: u32,
+    pub tied_leaders: u32,
+    pub known_suzerain: Option<PlayerId>,
+    pub quest: Option<Quest>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GovernorCitystateObservation {
+    pub governors: Vec<Governor>,
+    pub city_states: Vec<CityStatePublicView>,
+    pub loyalty: BTreeMap<CityId, LoyaltyBreakdown>,
+    pub levies: Vec<ArmyLevy>,
+    pub influence: i32,
+}
+pub fn observe_governors_citystates(game: &Game, actor: PlayerId) -> GovernorCitystateObservation {
+    let Some(p) = game.players.get(actor) else {
+        return GovernorCitystateObservation::default();
+    };
+    let city_states = game
+        .systems
+        .diplomacy
+        .city_states
+        .iter()
+        .filter(|(cs, _)| p.met.contains(cs))
+        .map(|(&cs, s)| {
+            let counts: Vec<_> = game
+                .players
+                .iter()
+                .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
+                .map(|(id, _)| (id, effective_envoys(game, id, cs)))
+                .collect();
+            let highest = counts.iter().map(|(_, n)| *n).max().unwrap_or(0);
+            CityStatePublicView {
+                player: cs,
+                identity: s.identity.clone(),
+                category: s.category,
+                envoys: p.envoys.get(&cs).copied().unwrap_or(0),
+                effective_envoys: effective_envoys(game, actor, cs),
+                known_rival_envoys: counts
+                    .iter()
+                    .filter(|(id, _)| *id != actor && p.met.contains(id))
+                    .map(|&(id, n)| (id, n))
+                    .collect(),
+                highest_envoys: highest,
+                tied_leaders: counts.iter().filter(|(_, n)| *n == highest).count() as u32,
+                known_suzerain: suzerain(game, cs).filter(|&id| id == actor || p.met.contains(&id)),
+                quest: s.quests.get(&actor).cloned(),
+            }
+        })
+        .collect();
+    GovernorCitystateObservation {
+        governors: p.governors.clone(),
+        city_states,
+        loyalty: p
+            .cities
+            .iter()
+            .filter(|&&id| game.cities.get(id).is_some_and(|c| c.owner == actor))
+            .map(|&id| (id, loyalty_breakdown(game, id)))
+            .collect(),
+        levies: game
+            .systems
+            .diplomacy
+            .levies
+            .iter()
+            .filter(|l| l.controller == actor)
+            .cloned()
+            .collect(),
+        influence: game
+            .systems
+            .diplomacy
+            .envoy_influence
+            .get(&actor)
+            .copied()
+            .unwrap_or(0),
+    }
+}
+pub fn citystate_building_faith_discount(game: &Game, actor: PlayerId, key: &str) -> i32 {
+    if matches!(
+        key,
+        "ancient_walls" | "medieval_walls" | "renaissance_walls" | "tsikhe"
+    ) && has_suzerain_ability(game, actor, SuzerainAbility::Valletta)
+    {
+        50
+    } else {
+        0
+    }
+}
+pub fn is_levied_unit(game: &Game, unit: UnitId) -> bool {
+    game.systems.diplomacy.levies.iter().any(|l| {
+        !l.returned
+            && l.units.contains(&unit)
+            && game
+                .units
+                .get(unit)
+                .is_some_and(|u| u.owner == l.controller)
+    })
+}
+pub fn levied_upgrade_discount(game: &Game, unit: UnitId) -> i32 {
+    if is_levied_unit(game, unit)
+        && game
+            .units
+            .get(unit)
+            .and_then(|u| game.players.get(u.owner))
+            .is_some_and(|p| p.leader == "matthias_corvinus")
+    {
+        75
+    } else {
+        0
+    }
+}
+pub fn levied_movement_bonus(game: &Game, unit: UnitId) -> i32 {
+    if is_levied_unit(game, unit)
+        && game
+            .units
+            .get(unit)
+            .and_then(|u| game.players.get(u.owner))
+            .is_some_and(|p| p.leader == "matthias_corvinus")
+    {
+        2
+    } else {
+        0
+    }
+}
+pub fn levied_strength_bonus(game: &Game, unit: UnitId) -> i32 {
+    if !is_levied_unit(game, unit) {
+        return 0;
+    }
+    let Some(p) = game.units.get(unit).and_then(|u| game.players.get(u.owner)) else {
+        return 0;
+    };
+    let mut bonus = if p.leader == "matthias_corvinus" {
+        5
+    } else {
+        0
+    };
+    if p.cities
+        .iter()
+        .filter_map(|&id| game.cities.get(id))
+        .flat_map(|c| &c.districts)
+        .filter_map(|&id| game.districts.get(id))
+        .any(|d| !d.pillaged && d.buildings.contains("foreign_ministry"))
+    {
+        bonus += 4;
+    }
+    bonus
+}
+/// Training, purchasing, upgrading and levying an eligible unit can fulfill a
+/// city-state's request for that unit. Removed quests cannot be awarded twice.
+pub fn on_unit_acquired(rules: &Ruleset, game: &mut Game, actor: PlayerId, kind: &str) {
+    let quests: Vec<_> = game
+        .systems
+        .diplomacy
+        .city_states
+        .iter()
+        .filter(|(_, s)| s.quests.get(&actor) == Some(&Quest::TrainUnit(kind.into())))
+        .map(|(&cs, _)| cs)
+        .collect();
+    for cs in quests {
+        complete_quest(rules, game, cs, actor);
+    }
+}
