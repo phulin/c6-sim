@@ -410,10 +410,19 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
 fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats> {
     let unit = game.units.get(id)?;
     let d = rules.units.get(&unit.kind)?;
+    let wound_reduction: i32 = crate::ordinary_content::active_policy_effects(game, unit.owner)
+        .filter_map(|effect| {
+            if let crate::ordinary_content::PolicyEffect::InjuryPenaltyReduction(percent) = effect {
+                Some(percent)
+            } else {
+                None
+            }
+        })
+        .sum();
     let wounded = if crate::tactics::ignores_wounded_penalty(game, id) {
         0
     } else {
-        (100 - unit.hp).max(0) / 10
+        apply_percent((100 - unit.hp).max(0) / 10, -wound_reduction.clamp(0, 100))
     };
     let (aura_strength, aura_movement) = crate::culture::military_aura(rules, game, id);
     let (retired_strength, retired_movement, _) =
