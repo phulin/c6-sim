@@ -236,13 +236,13 @@ fn resolve_city_production(
     if crate::query::can_continue_production(rules, game, city, &item).is_err() {
         return ProductionResolution::Unavailable;
     }
-    let deployment = if let Production::Unit(key) = &item {
+    let placement = if let Production::Unit(key) = &item {
         let Some(plot) = crate::query::deployment_plot(rules, game, city, key) else {
             return ProductionResolution::DeploymentBlocked;
         };
-        Some(plot)
+        actions::CompletionPlacement::Unit(plot)
     } else {
-        None
+        actions::CompletionPlacement::Default
     };
     crate::production::finish(game, city, &item, cost).expect("ready production investment");
     actions::complete_production(
@@ -251,7 +251,7 @@ fn resolve_city_production(
         city,
         item,
         ProductionSource::Production,
-        deployment,
+        placement,
         trace,
     );
     ProductionResolution::Completed
@@ -388,7 +388,7 @@ pub fn grant_building(
         city,
         Production::Building(key.into()),
         ProductionSource::Grant,
-        None,
+        actions::CompletionPlacement::Default,
         &mut trace,
     );
     Ok(true)

@@ -228,6 +228,171 @@ fn placed_district_has_identity_locked_quote_and_cannot_move() {
 }
 
 #[test]
+fn district_purchase_uses_the_advertised_placed_site_and_locked_cost() {
+    use c6_sim::{engine::Currency, query};
+
+    let (rules, mut game, actor, city) = fixture();
+    let player = game.players.get_mut(actor).unwrap();
+    player.technologies.insert("writing".into());
+    player.governors.push(Governor {
+        kind: "reyna".into(),
+        city: Some(city),
+        promotions: [
+            "harbormaster".into(),
+            "tax_collector".into(),
+            "contractor".into(),
+        ]
+        .into(),
+        established_turn: game.turn,
+    });
+    game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
+    let plot = game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|plot| query::can_place_district(&rules, &game, city, *plot, "campus").is_ok())
+        .unwrap();
+    let item = Production::District {
+        kind: "campus".into(),
+        plot,
+    };
+    production::select(&rules, &mut game, city, item.clone()).unwrap();
+    let site = game.board.get(plot).unwrap().district.unwrap();
+    let locked_cost = game.districts.get(site).unwrap().construction_cost;
+    let other = Production::Unit("scout".into());
+    production::select(&rules, &mut game, city, other.clone()).unwrap();
+
+    let player = game.players.get_mut(actor).unwrap();
+    player
+        .technologies
+        .extend(rules.technologies.keys().cloned());
+    let charge = locked_cost * 4;
+    player.gold = charge + 7;
+    assert!(
+        c6_sim::city_economy::district_cost(&rules, &game, city, "campus").unwrap() * 4
+            > charge + 7
+    );
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let command = Command::Purchase {
+        city,
+        item: item.clone(),
+        currency: Currency::Gold,
+    };
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&command));
+    assert!(
+        frame.observation().construction.as_ref().unwrap().cities[&city]
+            .prices
+            .keys()
+            .all(|key| !matches!(key, query::construction::PurchaseItem::District(_)))
+    );
+    sim.execute(actor, command).unwrap();
+
+    assert_eq!(sim.game.players.get(actor).unwrap().gold, 7);
+    assert_eq!(sim.game.board.get(plot).unwrap().district, Some(site));
+    let district = sim.game.districts.get(site).unwrap();
+    assert_eq!(district.construction, ConstructionStatus::Complete);
+    assert_eq!(district.construction_cost, locked_cost);
+    let city = sim.game.cities.get(city).unwrap();
+    assert_eq!(city.production, Some(other));
+    assert!(city.production_bank.investment(&item).is_none());
+}
+
+#[test]
+fn new_district_faith_purchase_uses_the_operational_suguba_discount() {
+    use c6_sim::{engine::Currency, query};
+
+    let (rules, mut game, actor, city) = fixture();
+    let player = game.players.get_mut(actor).unwrap();
+    player.civilization = "mali".into();
+    player.leader = "mansa_musa".into();
+    player
+        .technologies
+        .extend(["writing".into(), "currency".into()]);
+    player.governors.push(Governor {
+        kind: "moksha".into(),
+        city: Some(city),
+        promotions: [
+            "laying_on_of_hands".into(),
+            "citadel_of_god".into(),
+            "divine_architect".into(),
+        ]
+        .into(),
+        established_turn: game.turn,
+    });
+    let c = game.cities.get_mut(city).unwrap();
+    c.governor = Some("moksha".into());
+    let old_population = c.population;
+    c.population = 4;
+    c6_sim::religion::on_population_changed(&mut game, city, old_population);
+    let open_plot = |game: &Game, kind| {
+        game.cities
+            .get(city)
+            .unwrap()
+            .territory
+            .iter()
+            .copied()
+            .find(|plot| query::can_place_district(&rules, game, city, *plot, kind).is_ok())
+            .unwrap()
+    };
+    let suguba_plot = open_plot(&game, "suguba");
+    let suguba = Production::District {
+        kind: "suguba".into(),
+        plot: suguba_plot,
+    };
+    production::select(&rules, &mut game, city, suguba.clone()).unwrap();
+    let cost = query::production_cost_in_city(&rules, &game, city, &suguba).unwrap();
+    production::add(&rules, &mut game, city, cost).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &rules,
+        &mut game,
+        city,
+        &mut vec![]
+    ));
+    let suguba = game.board.get(suguba_plot).unwrap().district.unwrap();
+
+    let plot = open_plot(&game, "campus");
+    let item = Production::District {
+        kind: "campus".into(),
+        plot,
+    };
+    let construction_cost = query::production_cost_in_city(&rules, &game, city, &item).unwrap();
+    let charge = construction_cost * 2 * 80 / 100;
+    game.players.get_mut(actor).unwrap().faith = charge;
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let command = Command::Purchase {
+        city,
+        item,
+        currency: Currency::Faith,
+    };
+    sim.game.districts.get_mut(suguba).unwrap().pillaged = true;
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    assert!(sim.validate(actor, &command).is_err());
+    sim.game.districts.get_mut(suguba).unwrap().pillaged = false;
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    assert!(sim.game.board.get(plot).unwrap().district.is_none());
+    sim.execute(actor, command).unwrap();
+    assert_eq!(sim.game.players.get(actor).unwrap().faith, 0);
+    let id = sim.game.board.get(plot).unwrap().district.unwrap();
+    let district = sim.game.districts.get(id).unwrap();
+    assert_eq!(district.construction, ConstructionStatus::Complete);
+    assert_eq!(district.construction_cost, construction_cost);
+}
+
+#[test]
 fn unique_grants_clear_only_matching_investment_but_unit_purchase_retains_training() {
     let (_, mut game, _, city) = fixture();
     let scout = Production::Unit("scout".into());

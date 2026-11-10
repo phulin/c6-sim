@@ -909,14 +909,14 @@ pub(crate) fn selection_payment(
     construction::truth_selection_payment(rules, game, city, item)
 }
 
-pub(crate) fn purchase_payment(
+pub(crate) fn purchase_assessment(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     item: &Production,
     faith: bool,
-) -> Result<Option<crate::unit_economy::ResourcePayment>, String> {
-    construction::truth_purchase_payment(rules, game, city, item, faith)
+) -> Result<construction::AcquisitionAssessment, String> {
+    construction::truth_purchase_assessment(rules, game, city, item, faith)
 }
 
 fn can_acquire(
@@ -1346,20 +1346,13 @@ pub fn purchase_cost(
             }
         }
         Production::District { .. } => {
-            let currency = crate::diplomacy::district_purchase_currency(game, city)?;
-            if !matches!(
-                (currency, faith),
-                (crate::diplomacy::GovernorPurchaseCurrency::Faith, true)
-                    | (crate::diplomacy::GovernorPurchaseCurrency::Gold, false)
-            ) {
-                return None;
-            }
-            let cost = production_cost_in_city(rules, game, city, item)?.saturating_mul(if faith {
-                2
+            use crate::engine::Currency;
+            let currency = if faith {
+                Currency::Faith
             } else {
-                4
-            });
-            cost.saturating_mul(crate::diplomacy::district_purchase_cost_percent(game, city)) / 100
+                Currency::Gold
+            };
+            return construction::truth_district_purchase_cost(rules, game, city, item, currency);
         }
         _ => return None,
     };

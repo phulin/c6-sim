@@ -656,21 +656,26 @@ pub fn purchase_percent(
     let Some(p) = g.players.get(c.owner) else {
         return 100;
     };
-    let mut n = 100;
-    if c.districts
-        .iter()
-        .filter_map(|id| g.districts.get(*id))
-        .any(|d| d.kind == "suguba" && crate::production::district_operational(d))
-    {
-        n -= 20;
-    }
     if faith
         && has(r, p, Trait::Righteousness)
         && matches!(item,Production::Building(k) if is_worship(k))
     {
-        n = 10;
+        return 10;
     }
-    n
+    city_purchase_percent(g, city)
+}
+
+pub(crate) fn city_purchase_percent(game: &Game, city: CityId) -> i32 {
+    if game.cities.get(city).is_some_and(|city| {
+        city.districts
+            .iter()
+            .filter_map(|id| game.districts.get(*id))
+            .any(|d| d.kind == "suguba" && crate::production::district_operational(d))
+    }) {
+        80
+    } else {
+        100
+    }
 }
 
 /// Unique building placement constraints shared by truth and observed construction.

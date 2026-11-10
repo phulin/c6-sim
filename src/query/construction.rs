@@ -23,6 +23,74 @@ pub struct PurchasePrices {
     pub gold: Option<i32>,
     pub faith: Option<i32>,
 }
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct DistrictPurchaseTerms {
+    currency: Currency,
+    governor_percent: i32,
+    city_percent: i32,
+}
+
+impl DistrictPurchaseTerms {
+    fn cost(self, construction_cost: i32, currency: Currency) -> Option<i32> {
+        if self.currency != currency {
+            return None;
+        }
+        let multiplier = match currency {
+            Currency::Gold => 4,
+            Currency::Faith => 2,
+        };
+        let base = construction_cost
+            .saturating_mul(multiplier)
+            .saturating_mul(self.governor_percent)
+            / 100;
+        Some(
+            (i64::from(base) * i64::from(self.city_percent) / 100).clamp(0, i64::from(i32::MAX))
+                as i32,
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DistrictPurchaseSite {
+    Placed(DistrictId),
+    New {
+        plot: PlotId,
+        construction_cost: i32,
+    },
+}
+
+pub(crate) struct DistrictPurchasePlan {
+    pub(crate) currency_cost: i32,
+    pub(crate) site: DistrictPurchaseSite,
+}
+
+fn district_purchase_terms(game: &Game, city: CityId) -> Option<DistrictPurchaseTerms> {
+    use crate::diplomacy::GovernorPurchaseCurrency;
+    let currency = match crate::diplomacy::district_purchase_currency(game, city)? {
+        GovernorPurchaseCurrency::Gold => Currency::Gold,
+        GovernorPurchaseCurrency::Faith => Currency::Faith,
+    };
+    Some(DistrictPurchaseTerms {
+        currency,
+        governor_percent: crate::diplomacy::district_purchase_cost_percent(game, city),
+        city_percent: crate::civilization::complete::city_purchase_percent(game, city),
+    })
+}
+
+pub(super) fn truth_district_purchase_cost(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+    currency: Currency,
+) -> Option<i32> {
+    district_purchase_terms(game, city)?.cost(
+        super::production_cost_in_city(rules, game, city, item)?,
+        currency,
+    )
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CityConstructionFacts {
     pub extra_specialty_districts: u32,
@@ -32,6 +100,8 @@ pub struct CityConstructionFacts {
     pub project_restrictions: BTreeMap<Key, Result<(), String>>,
     #[serde(with = "price_entries")]
     pub prices: BTreeMap<PurchaseItem, PurchasePrices>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub district_purchase: Option<DistrictPurchaseTerms>,
     pub air_deployment_plots: BTreeSet<PlotId>,
     pub pillaged_buildings: BTreeMap<DistrictId, BTreeSet<Key>>,
 }
@@ -138,7 +208,6 @@ fn city_facts(
                     .insert(k.clone(), project_gate(rules, game, city, k));
                 None
             }
-            Production::District { kind, .. } => Some(PurchaseItem::District(kind.clone())),
             _ => None,
         };
         if let Some(key) = key {
@@ -200,15 +269,9 @@ pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Construct
             .map(Production::Unit)
             .chain(rules.buildings.keys().cloned().map(Production::Building))
             .chain(rules.projects.keys().cloned().map(Production::Project))
-            .chain(
-                rules
-                    .districts
-                    .keys()
-                    .cloned()
-                    .map(|kind| Production::District { kind, plot: c.plot }),
-            )
             .collect();
-        if let Some(city) = city_facts(rules, game, id, &items) {
+        if let Some(mut city) = city_facts(rules, game, id, &items) {
+            city.district_purchase = district_purchase_terms(game, id);
             facts.cities.insert(id, city);
         }
         facts.protected_plots.extend(
@@ -305,6 +368,7 @@ enum Tiles<'a> {
 }
 struct DistrictFacts<'a> {
     construction: ConstructionStatus,
+    construction_cost: Option<i32>,
     city: CityId,
     kind: &'a str,
     pillaged: bool,
@@ -415,6 +479,7 @@ fn truth_map(game: &Game) -> PlacementMap<'_> {
                     id,
                     DistrictFacts {
                         construction: d.construction,
+                        construction_cost: Some(d.construction_cost),
                         city: d.city,
                         kind: &d.kind,
                         pillaged: d.pillaged,
@@ -459,6 +524,7 @@ fn observed_map(o: &Observation) -> Option<PlacementMap<'_>> {
                 *id,
                 DistrictFacts {
                     construction: d.construction,
+                    construction_cost: Some(d.construction_cost),
                     city: d.city,
                     kind: &d.kind,
                     pillaged: d.pillaged,
@@ -472,6 +538,7 @@ fn observed_map(o: &Observation) -> Option<PlacementMap<'_>> {
         for (id, d) in &tactics.visible_districts {
             districts.entry(*id).or_insert(DistrictFacts {
                 construction: d.construction,
+                construction_cost: None,
                 city: d.city,
                 kind: &d.kind,
                 pillaged: d.pillaged,
@@ -526,7 +593,7 @@ fn district_placement(
     plot: PlotId,
     kind: &str,
     uncertain: &mut Option<String>,
-) -> Result<(), String> {
+) -> Result<Option<DistrictId>, String> {
     let ConstructionContext {
         rules,
         player,
@@ -552,30 +619,29 @@ fn district_placement(
     if facts.protected_plots.contains(&plot) {
         return Err("national park plot protected".into());
     }
-    let existing: Vec<_> = map.districts.values().filter(|d| d.city == city).collect();
-    if existing
-        .iter()
-        .any(|d| d.plot == plot && d.kind == kind && d.construction == ConstructionStatus::Placed)
-    {
+    let existing = || map.districts.iter().filter(|(_, d)| d.city == city);
+    if let Some((id, _)) = existing().find(|(_, d)| {
+        d.plot == plot && d.kind == kind && d.construction == ConstructionStatus::Placed
+    }) {
         if map.contaminated.contains(&plot) {
             return Err("district construction is contaminated by fallout".into());
         }
-        return require(
+        require(
             map.check(plot, |p| p.owner == Some(c.owner)),
             "district construction plot no longer owned",
             uncertain,
-        );
+        )?;
+        return Ok(Some(*id));
     }
-    if existing.iter().any(|d| {
+    if existing().any(|(_, d)| {
         civilization::is_kind(rules, ContentKind::District, d.kind, kind)
             || civilization::is_kind(rules, ContentKind::District, kind, d.kind)
     }) {
         return Err("district already present".into());
     }
     if def.specialty
-        && existing
-            .iter()
-            .filter(|d| rules.districts.get(d.kind).is_some_and(|d| d.specialty))
+        && existing()
+            .filter(|(_, d)| rules.districts.get(d.kind).is_some_and(|d| d.specialty))
             .count()
             >= crate::city_economy::specialty_district_cap(c.population)
                 + crate::civilization::traits::specialty_district_capacity_bonus(rules, player)
@@ -648,8 +714,48 @@ fn district_placement(
             uncertain,
         )?;
     }
-    Ok(())
+    Ok(None)
 }
+
+fn assess_district_purchase(
+    context: &ConstructionContext<'_>,
+    kind: &str,
+    plot: PlotId,
+    placed: Option<DistrictId>,
+    currency: Currency,
+) -> Result<DistrictPurchasePlan, String> {
+    let terms = context
+        .city_facts
+        .district_purchase
+        .ok_or("item cannot be purchased with this currency")?;
+    let (site, construction_cost) = if let Some(id) = placed {
+        (
+            DistrictPurchaseSite::Placed(id),
+            context.map.districts[&id]
+                .construction_cost
+                .ok_or("placed district cost unavailable")?,
+        )
+    } else {
+        let construction_cost =
+            crate::city_economy::district_cost_for_player(context.rules, context.player, kind)
+                .ok_or("district construction cost unavailable")?;
+        (
+            DistrictPurchaseSite::New {
+                plot,
+                construction_cost,
+            },
+            construction_cost,
+        )
+    };
+    let currency_cost = terms
+        .cost(construction_cost, currency)
+        .ok_or("item cannot be purchased with this currency")?;
+    Ok(DistrictPurchasePlan {
+        site,
+        currency_cost,
+    })
+}
+
 fn wonder_placement(
     context: &ConstructionContext<'_>,
     plot: PlotId,
@@ -928,11 +1034,19 @@ fn item_key(item: &Production) -> Option<PurchaseItem> {
         _ => None,
     }
 }
+
+#[derive(Default)]
+pub(crate) struct AcquisitionAssessment {
+    uncertain: Option<String>,
+    pub(crate) resource_payment: Option<ResourcePayment>,
+    pub(crate) district_purchase: Option<DistrictPurchasePlan>,
+}
+
 fn eligibility(
     context: &ConstructionContext<'_>,
     item: &Production,
     method: AcquisitionMethod,
-) -> Result<(Option<String>, Option<ResourcePayment>), String> {
+) -> Result<AcquisitionAssessment, String> {
     let ConstructionContext {
         rules,
         player,
@@ -942,8 +1056,8 @@ fn eligibility(
         facts,
         map,
     } = *context;
-    let mut unknown = None;
-    let mut payment = None;
+    let mut assessment = AcquisitionAssessment::default();
+    let unknown = &mut assessment.uncertain;
     if item_key(item).is_some_and(|key| facts.blocked_production.contains(&key)) {
         return Err("production blocked by world congress".into());
     }
@@ -962,7 +1076,7 @@ fn eligibility(
                 }
                 _ => {}
             }
-            gate(cf.unit_recruitment.get(k), &mut unknown)?;
+            gate(cf.unit_recruitment.get(k), unknown)?;
             if d.class == UnitClass::Religious
                 || matches!(k.as_str(), "great_prophet" | "naturalist" | "warrior_monk")
             {
@@ -983,16 +1097,16 @@ fn eligibility(
                         map.check(id, super::is_water)
                     }),
                     "naval unit requires coastal city",
-                    &mut unknown,
+                    unknown,
                 )?;
             }
             if matches!(method, AcquisitionMethod::Purchase { .. })
                 || matches!(method, AcquisitionMethod::Selection)
                     && c.production_bank.investment(item).is_none()
             {
-                payment =
+                assessment.resource_payment =
                     unit_economy::acquisition_cost(d, cf.resource_retained_percent.unwrap_or(100));
-                if !unit_economy::can_pay(&player.resources, payment.as_ref()) {
+                if !unit_economy::can_pay(&player.resources, assessment.resource_payment.as_ref()) {
                     return Err("insufficient strategic stock".into());
                 }
             }
@@ -1000,7 +1114,7 @@ fn eligibility(
         }
         Production::Building(k) => {
             let d = rules.buildings.get(k).ok_or("unknown building")?;
-            gate(cf.building_restrictions.get(k), &mut unknown)?;
+            gate(cf.building_restrictions.get(k), unknown)?;
             if let Some(center) = map.tile(c.plot) {
                 crate::civilization::complete::building_placement(rules, center, k)?;
             } else {
@@ -1057,7 +1171,17 @@ fn eligibility(
             &d.requirements
         }
         Production::District { kind, plot } => {
-            district_placement(context, *plot, kind, &mut unknown)?;
+            let placed = district_placement(context, *plot, kind, unknown)?;
+            if let AcquisitionMethod::Purchase { faith } = method {
+                let currency = if faith {
+                    Currency::Faith
+                } else {
+                    Currency::Gold
+                };
+                assessment.district_purchase = Some(assess_district_purchase(
+                    context, kind, *plot, placed, currency,
+                )?);
+            }
             &rules.districts[kind].requirements
         }
         Production::Wonder { kind, plot } => {
@@ -1066,7 +1190,7 @@ fn eligibility(
             }) {
                 return Err("city is already constructing this wonder on another plot".into());
             }
-            wonder_placement(context, *plot, kind, &mut unknown)?;
+            wonder_placement(context, *plot, kind, unknown)?;
             &rules.wonders[kind].requirements
         }
         Production::Project(k) => {
@@ -1074,7 +1198,7 @@ fn eligibility(
             if facts.blocked_projects.contains(k) {
                 return Err("production blocked by world congress".into());
             }
-            gate(cf.project_restrictions.get(k), &mut unknown)?;
+            gate(cf.project_restrictions.get(k), unknown)?;
             if d.district.as_ref().is_some_and(|base| {
                 !map.districts.values().any(|district| {
                     district.city == city
@@ -1143,13 +1267,15 @@ fn eligibility(
                     }
                 }
             }
-            return Ok((unknown, payment));
+            return Ok(assessment);
         }
     };
     if !super::requirements_met(player, requirements) {
         return Err("acquisition prerequisites unmet".into());
     }
-    if let AcquisitionMethod::Purchase { faith } = method {
+    if let AcquisitionMethod::Purchase { faith } = method
+        && assessment.district_purchase.is_none()
+    {
         let key = item_key(item).ok_or("item cannot be purchased")?;
         match cf.prices.get(&key) {
             Some(price) => {
@@ -1162,7 +1288,7 @@ fn eligibility(
             }
         }
     }
-    Ok((unknown, payment))
+    Ok(assessment)
 }
 fn deployment_class(class: UnitClass) -> bool {
     matches!(
@@ -1222,16 +1348,21 @@ fn deployment(
     )
 }
 
-fn truth_acquisition_payment(
+fn truth_acquisition_assessment(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     item: &Production,
     method: AcquisitionMethod,
-) -> Result<Option<ResourcePayment>, String> {
+) -> Result<AcquisitionAssessment, String> {
     let c = game.cities.get(city).ok_or("unknown city")?;
     let player = game.players.get(c.owner).ok_or("unknown owner")?;
-    let cf = city_facts(rules, game, city, std::slice::from_ref(item)).ok_or("unknown city")?;
+    let mut cf = city_facts(rules, game, city, std::slice::from_ref(item)).ok_or("unknown city")?;
+    if matches!(item, Production::District { .. })
+        && matches!(method, AcquisitionMethod::Purchase { .. })
+    {
+        cf.district_purchase = district_purchase_terms(game, city);
+    }
     let facts = ConstructionFacts {
         completed_wonders: game
             .systems
@@ -1264,11 +1395,11 @@ fn truth_acquisition_payment(
         facts: &facts,
         map: &map,
     };
-    eligibility(&context, item, method).and_then(|(unknown, payment)| {
-        unknown.map_or(Ok(payment), |reason| {
-            Err(format!("incomplete placement context: {reason}"))
-        })
-    })
+    let assessment = eligibility(&context, item, method)?;
+    if let Some(reason) = assessment.uncertain {
+        return Err(format!("incomplete placement context: {reason}"));
+    }
+    Ok(assessment)
 }
 pub(super) fn truth_can_acquire(
     rules: &Ruleset,
@@ -1277,7 +1408,7 @@ pub(super) fn truth_can_acquire(
     item: &Production,
     method: AcquisitionMethod,
 ) -> Result<(), String> {
-    truth_acquisition_payment(rules, game, city, item, method).map(|_| ())
+    truth_acquisition_assessment(rules, game, city, item, method).map(|_| ())
 }
 
 pub(super) fn truth_selection_payment(
@@ -1286,17 +1417,18 @@ pub(super) fn truth_selection_payment(
     city: CityId,
     item: &Production,
 ) -> Result<Option<ResourcePayment>, String> {
-    truth_acquisition_payment(rules, game, city, item, AcquisitionMethod::Selection)
+    truth_acquisition_assessment(rules, game, city, item, AcquisitionMethod::Selection)
+        .map(|assessment| assessment.resource_payment)
 }
 
-pub(super) fn truth_purchase_payment(
+pub(super) fn truth_purchase_assessment(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     item: &Production,
     faith: bool,
-) -> Result<Option<ResourcePayment>, String> {
-    truth_acquisition_payment(
+) -> Result<AcquisitionAssessment, String> {
+    truth_acquisition_assessment(
         rules,
         game,
         city,
@@ -1421,9 +1553,10 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                 {
                     continue;
                 }
-                let Ok((mut uncertain, _)) = eligibility(&context, &item, method) else {
+                let Ok(assessment) = eligibility(&context, &item, method) else {
                     continue;
                 };
+                let mut uncertain = assessment.uncertain;
                 let command = match method {
                     AcquisitionMethod::Selection => Command::SetProduction {
                         city: *city,
@@ -1433,9 +1566,14 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                         unreachable!("continuation is not a player choice")
                     }
                     AcquisitionMethod::Purchase { faith } => {
-                        if let Some(price) = item_key(&item)
-                            .and_then(|key| cf.prices.get(&key))
-                            .and_then(|prices| if faith { prices.faith } else { prices.gold })
+                        let price = if let Some(plan) = assessment.district_purchase {
+                            Some(plan.currency_cost)
+                        } else {
+                            item_key(&item)
+                                .and_then(|key| cf.prices.get(&key))
+                                .and_then(|prices| if faith { prices.faith } else { prices.gold })
+                        };
+                        if let Some(price) = price
                             && price > if faith { o.player.faith } else { o.player.gold }
                         {
                             continue;

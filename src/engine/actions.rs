@@ -80,9 +80,15 @@ pub(super) enum Acquisition<'r> {
     Purchase {
         currency_cost: i32,
         resource_payment: Option<crate::unit_economy::ResourcePayment>,
-        deployment: Option<PlotId>,
+        placement: CompletionPlacement,
     },
     Upgrade(crate::unit_economy::UpgradePlan<'r>),
+}
+
+pub(super) enum CompletionPlacement {
+    Default,
+    Unit(PlotId),
+    PurchasedDistrict(query::construction::DistrictPurchaseSite),
 }
 
 pub(super) fn validate(
@@ -384,28 +390,29 @@ pub(super) fn prepare<'r>(
                 !matches!(item, Production::Repair(_)),
                 "repairs require city production",
             )?;
-            let resource_payment =
-                query::purchase_payment(rules, game, *city, item, *currency == Currency::Faith)?;
-            let deployment = if let Production::Unit(key) = item {
-                if rules.units[key].class == crate::rules::UnitClass::Religious {
-                    return Err("use Religion::Purchase for religious units".into());
-                }
-                Some(
-                    query::deployment_plot(rules, game, *city, key)
-                        .ok_or("no room for purchased unit")?,
+            let faith = *currency == Currency::Faith;
+            let assessment = query::purchase_assessment(rules, game, *city, item, faith)?;
+            let (currency_cost, placement) = if let Some(plan) = assessment.district_purchase {
+                (
+                    plan.currency_cost,
+                    CompletionPlacement::PurchasedDistrict(plan.site),
                 )
             } else {
-                None
+                let placement = if let Production::Unit(key) = item {
+                    if rules.units[key].class == crate::rules::UnitClass::Religious {
+                        return Err("use Religion::Purchase for religious units".into());
+                    }
+                    CompletionPlacement::Unit(
+                        query::deployment_plot(rules, game, *city, key)
+                            .ok_or("no room for purchased unit")?,
+                    )
+                } else {
+                    CompletionPlacement::Default
+                };
+                let cost = query::purchase_cost(rules, game, actor, *city, item, faith)
+                    .ok_or("item cannot be purchased with this currency")?;
+                (cost, placement)
             };
-            let currency_cost = query::purchase_cost(
-                rules,
-                game,
-                actor,
-                *city,
-                item,
-                *currency == Currency::Faith,
-            )
-            .ok_or("item cannot be purchased with this currency")?;
             require(
                 match currency {
                     Currency::Gold => p.gold,
@@ -415,8 +422,8 @@ pub(super) fn prepare<'r>(
             )?;
             return Ok(Some(Acquisition::Purchase {
                 currency_cost,
-                resource_payment,
-                deployment,
+                resource_payment: assessment.resource_payment,
+                placement,
             }));
         }
         Command::ChooseResearch { technology } => {
@@ -817,7 +824,7 @@ pub(super) fn apply(
             let Some(Acquisition::Purchase {
                 currency_cost,
                 resource_payment,
-                deployment,
+                placement,
             }) = acquisition
             else {
                 unreachable!("purchase preflight")
@@ -835,7 +842,7 @@ pub(super) fn apply(
                 city,
                 item,
                 ProductionSource::Purchase,
-                deployment,
+                placement,
                 &mut events,
             );
         }
@@ -1313,7 +1320,7 @@ pub(super) fn complete_production(
     city: CityId,
     item: Production,
     source: ProductionSource,
-    deployment: Option<PlotId>,
+    placement: CompletionPlacement,
     events: &mut Vec<String>,
 ) {
     let c = game.cities.get(city).unwrap();
@@ -1338,7 +1345,9 @@ pub(super) fn complete_production(
                 assign_citizens(rules, game, city);
                 normalize_followers(game, city);
             }
-            let spawn = deployment.expect("production spawn preflight");
+            let CompletionPlacement::Unit(spawn) = placement else {
+                unreachable!("unit completion requires a prepared deployment plot");
+            };
             let _unit = spawn_unit_with_origin(rules, game, actor, &k, spawn, Some(city), source);
             events.push(format!("City {} completed {k}", city.0));
         }
@@ -1373,41 +1382,53 @@ pub(super) fn complete_production(
             events.push(format!("City {} completed {k}", city.0));
         }
         Production::District { kind, plot } => {
-            let id = if let Some(id) = crate::production::placed_district(game, city, &kind, plot) {
-                game.districts.get_mut(id).unwrap().construction =
-                    crate::production::ConstructionStatus::Complete;
-                id
-            } else {
-                let construction_cost =
-                    query::production_cost_in_city(rules, game, city, &completed_item)
-                        .expect("district cost exists");
-                let id = game.districts.insert(District {
-                    construction_cost,
-                    city,
-                    kind: kind.clone(),
+            use query::construction::DistrictPurchaseSite;
+            let site = match placement {
+                CompletionPlacement::PurchasedDistrict(site) => site,
+                CompletionPlacement::Default => DistrictPurchaseSite::Placed(
+                    crate::production::placed_district(game, city, &kind, plot)
+                        .expect("district production requires a placed site"),
+                ),
+                CompletionPlacement::Unit(_) => unreachable!("district cannot deploy a unit"),
+            };
+            let id = match site {
+                DistrictPurchaseSite::Placed(id) => {
+                    game.districts.get_mut(id).unwrap().construction =
+                        crate::production::ConstructionStatus::Complete;
+                    id
+                }
+                DistrictPurchaseSite::New {
                     plot,
-                    ..District::default()
-                });
-                game.cities.get_mut(city).unwrap().districts.push(id);
-                let preserve_feature = crate::civilization::traits::has(
-                    rules,
-                    game.players.get(actor).unwrap(),
-                    crate::civilization::traits::Trait::NineDragonRiverDelta,
-                );
-                let tile = game.board.get_mut(plot).unwrap();
-                tile.district = Some(id);
-                tile.improvement = None;
-                if !preserve_feature {
-                    tile.feature = None;
+                    construction_cost,
+                } => {
+                    let id = game.districts.insert(District {
+                        construction_cost,
+                        city,
+                        kind: kind.clone(),
+                        plot,
+                        ..District::default()
+                    });
+                    game.cities.get_mut(city).unwrap().districts.push(id);
+                    let preserve_feature = crate::civilization::traits::has(
+                        rules,
+                        game.players.get(actor).unwrap(),
+                        crate::civilization::traits::Trait::NineDragonRiverDelta,
+                    );
+                    let tile = game.board.get_mut(plot).unwrap();
+                    tile.district = Some(id);
+                    tile.improvement = None;
+                    if !preserve_feature {
+                        tile.feature = None;
+                    }
+                    if tile.resource.as_ref().is_some_and(|key| {
+                        rules.resources.get(key).is_some_and(|resource| {
+                            resource.class == crate::rules::ResourceClass::Bonus
+                        })
+                    }) {
+                        tile.resource = None;
+                    }
+                    id
                 }
-                if tile.resource.as_ref().is_some_and(|key| {
-                    rules.resources.get(key).is_some_and(|resource| {
-                        resource.class == crate::rules::ResourceClass::Bonus
-                    })
-                }) {
-                    tile.resource = None;
-                }
-                id
             };
             crate::religion::district_completed(rules, game, city, id);
             events.push(format!("Completed {kind}"));
