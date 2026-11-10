@@ -3,17 +3,15 @@ use super::*;
 pub fn roster() -> &'static [PersonDef] {
     static ROSTER: std::sync::OnceLock<Vec<PersonDef>> = std::sync::OnceLock::new();
     ROSTER.get_or_init(|| {
-        vec![
+        let mut definitions = vec![
             PersonDef {
                 id: "artemisia".into(),
                 name: "Artemisia".into(),
                 class: Class::Admiral,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "aryabhata".into(),
@@ -21,10 +19,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "bhasa".into(),
@@ -36,10 +32,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("The Madhyama Vyayoga".into(), WorkKind::Writing),
                     ("Pratima-nataka".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "boudica".into(),
@@ -47,10 +40,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "colaeus".into(),
@@ -58,10 +49,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "confucius".into(),
@@ -70,10 +59,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Classical,
                 cost: 6000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "euclid".into(),
@@ -81,10 +67,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::Boost("mathematics".into()),
-                limitations: vec![
-                    "Random medieval Eureka omitted; fixed mathematics Eureka supported.".into(),
-                ],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "gaius_duilius".into(),
@@ -92,10 +76,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "hannibal_barca".into(),
@@ -103,10 +85,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "hanno_the_navigator".into(),
@@ -114,10 +94,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::NavalPromotion,
-                limitations: vec![
-                    "One free promotion represented as earned XP; naval aura omitted.".into(),
-                ],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "homer".into(),
@@ -129,10 +107,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Iliad".into(), WorkKind::Writing),
                     ("Odyssey".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "hypatia".into(),
@@ -140,10 +115,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "john_the_baptist".into(),
@@ -152,10 +125,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Classical,
                 cost: 6000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "laozi".into(),
@@ -164,10 +134,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Classical,
                 cost: 6000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "marcus_licinius_crassus".into(),
@@ -175,10 +142,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "ovid".into(),
@@ -190,10 +155,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Metamorphoses".into(), WorkKind::Writing),
                     ("Heroides".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "qu_yuan".into(),
@@ -205,10 +167,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Chu Ci (Songs of Chu)".into(), WorkKind::Writing),
                     ("Lament for Ying".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "siddhartha_gautama".into(),
@@ -217,10 +176,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Classical,
                 cost: 6000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "simon_peter".into(),
@@ -229,10 +185,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Classical,
                 cost: 6000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "sun_tzu".into(),
@@ -241,7 +194,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Classical,
                 cost: 6000,
                 ability: Ability::Works(vec![("The Art of War".into(), WorkKind::Writing)]),
-                limitations: vec!["Military aura omitted.".into()],
+                limitations: vec![],
             },
             PersonDef {
                 id: "themistocles".into(),
@@ -249,10 +202,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "trung_trac".into(),
@@ -260,10 +211,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "valmiki".into(),
@@ -275,10 +224,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("The Ramayana".into(), WorkKind::Writing),
                     ("Yoga Vasistha".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "zhang_heng".into(),
@@ -286,11 +232,7 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::Boosts(vec![
-                    "celestial_navigation".into(),
-                    "mathematics".into(),
-                    "engineering".into(),
-                ]),
+                ability: Ability::Effects(vec![]),
                 limitations: vec![],
             },
             PersonDef {
@@ -299,8 +241,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Classical,
                 cost: 6000,
-                ability: Ability::TradeCapacity(1),
-                limitations: vec!["Foreign routes to target city bonus omitted.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "zoroaster".into(),
@@ -309,10 +251,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Classical,
                 cost: 6000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "abu_al_qasim_al_zahrawi".into(),
@@ -320,10 +259,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "adi_shankara".into(),
@@ -332,10 +269,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Medieval,
                 cost: 12000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "aethelflaed".into(),
@@ -343,10 +277,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "bi_sheng".into(),
@@ -354,10 +286,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "bodhidharma".into(),
@@ -366,10 +296,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Medieval,
                 cost: 12000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "el_cid".into(),
@@ -377,10 +304,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "geoffrey_chaucer".into(),
@@ -392,10 +317,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("The Canterbury Tales".into(), WorkKind::Writing),
                     ("Troilus and Criseyde".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "hildegard_of_bingen".into(),
@@ -403,10 +325,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "himerios".into(),
@@ -414,10 +334,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "ibn_fadlan".into(),
@@ -425,10 +343,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "imhotep".into(),
@@ -436,10 +352,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "irenaeus".into(),
@@ -448,10 +362,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Medieval,
                 cost: 12000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "irene_of_athens".into(),
@@ -459,10 +370,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "isidore_of_miletus".into(),
@@ -470,8 +379,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::WonderProduction(21500),
-                limitations: vec!["Two charges; era scaling omitted.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "james_of_st_george".into(),
@@ -479,10 +388,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "leif_erikson".into(),
@@ -490,10 +397,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "li_bai".into(),
@@ -505,10 +410,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Drinking Alone by Moonlight".into(), WorkKind::Writing),
                     ("In the Mountains on a Summer Day".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "marco_polo".into(),
@@ -516,10 +418,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "murasaki_shikibu".into(),
@@ -531,10 +431,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("The Diary of Lady Murasaki".into(), WorkKind::Writing),
                     ("The Tale of Genji".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "o_no_yasumaro".into(),
@@ -543,10 +440,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Medieval,
                 cost: 12000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "omar_khayyam".into(),
@@ -554,10 +448,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "piero_de_bardi".into(),
@@ -565,10 +457,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "rajendra_chola".into(),
@@ -576,10 +466,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "rumi".into(),
@@ -591,10 +479,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Divani Shamsi Tabriz".into(), WorkKind::Writing),
                     ("Masnavi".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "songtsan_gampo".into(),
@@ -603,10 +488,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Medieval,
                 cost: 12000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "timur".into(),
@@ -614,10 +496,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "zheng_he".into(),
@@ -625,10 +505,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Medieval,
                 cost: 12000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "ana_nzinga".into(),
@@ -636,10 +514,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "andrey_rublev".into(),
@@ -655,10 +531,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ),
                     ("Ascension".into(), WorkKind::Art(ArtKind::Unclassified)),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "donatello".into(),
@@ -677,10 +550,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Art(ArtKind::Sculpture),
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "emilie_du_chatelet".into(),
@@ -688,10 +558,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "ferdinand_magellan".into(),
@@ -699,10 +567,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "filippo_brunelleschi".into(),
@@ -710,8 +576,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::WonderProduction(31500),
-                limitations: vec!["Two charges; era scaling omitted.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "francis_drake".into(),
@@ -719,10 +585,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "francis_of_assisi".into(),
@@ -731,10 +595,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Renaissance,
                 cost: 24000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "galileo_galilei".into(),
@@ -742,10 +603,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "giovanni_de_medici".into(),
@@ -753,10 +612,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "gustavus_adolphus".into(),
@@ -764,10 +621,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "haji_huud".into(),
@@ -776,10 +631,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Renaissance,
                 cost: 24000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "hieronymus_bosch".into(),
@@ -801,10 +653,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Art(ArtKind::Religious),
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "ibn_khaldun".into(),
@@ -812,10 +661,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "isaac_newton".into(),
@@ -823,10 +670,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "jakob_fugger".into(),
@@ -834,10 +679,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "joan_of_arc".into(),
@@ -845,10 +688,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "kamal_ud_din_behzad".into(),
@@ -870,10 +711,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Art(ArtKind::Unclassified),
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "leonardo_da_vinci".into(),
@@ -881,10 +719,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "madhva_acharya".into(),
@@ -893,10 +729,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Renaissance,
                 cost: 24000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "margaret_cavendish".into(),
@@ -911,10 +744,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Writing,
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "marie_catherine_d_aulnoy".into(),
@@ -926,10 +756,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Fair Goldilocks".into(), WorkKind::Writing),
                     ("The Dolphin".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "martin_luther".into(),
@@ -938,10 +765,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Renaissance,
                 cost: 24000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "michelangelo".into(),
@@ -957,10 +781,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("David".into(), WorkKind::Art(ArtKind::Sculpture)),
                     ("Pietà".into(), WorkKind::Art(ArtKind::Religious)),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "miguel_de_cervantes".into(),
@@ -975,10 +796,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Writing,
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "mimar_sinan".into(),
@@ -986,10 +804,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "niccolo_machiavelli".into(),
@@ -1001,10 +817,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Discourses on Livy".into(), WorkKind::Writing),
                     ("The Prince".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "raja_todar_mal".into(),
@@ -1012,10 +825,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "santa_cruz".into(),
@@ -1023,10 +834,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "thomas_aquinas".into(),
@@ -1035,10 +844,7 @@ pub fn roster() -> &'static [PersonDef] {
                 era: Era::Renaissance,
                 cost: 24000,
                 ability: Ability::FoundReligion,
-                limitations: vec![
-                    "Recruit spawns unit; founding requires religion command and explicit beliefs."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "william_shakespeare".into(),
@@ -1050,10 +856,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Romeo and Juliet".into(), WorkKind::Writing),
                     ("Hamlet".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "yi_sun_sin".into(),
@@ -1061,10 +864,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "zhou_daguan".into(),
@@ -1072,10 +873,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Renaissance,
                 cost: 24000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "ada_lovelace".into(),
@@ -1083,10 +882,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "adam_smith".into(),
@@ -1094,10 +891,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "alexander_pushkin".into(),
@@ -1109,10 +904,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Eugene Onegin".into(), WorkKind::Writing),
                     ("Boris Godunov".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "antonio_vivaldi".into(),
@@ -1124,10 +916,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Four Seasons: Winter".into(), WorkKind::Music),
                     ("La Notte Concerto".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "charles_darwin".into(),
@@ -1135,10 +924,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "ching_shih".into(),
@@ -1146,10 +933,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "dandara".into(),
@@ -1157,10 +942,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "dimitrie_cantemir".into(),
@@ -1173,10 +956,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Prince Of Moldavia".into(), WorkKind::Music),
                     ("Uzzusule Beresvan".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "dmitri_mendeleev".into(),
@@ -1184,10 +964,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "edgar_allen_poe".into(),
@@ -1199,10 +977,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("The Tell-Tale Heart".into(), WorkKind::Writing),
                     ("The Raven".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "el_greco".into(),
@@ -1221,10 +996,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ),
                     ("View of Toledo".into(), WorkKind::Art(ArtKind::Landscape)),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "gustave_eiffel".into(),
@@ -1232,8 +1004,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::WonderProduction(48000),
-                limitations: vec!["Two charges; era scaling omitted.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "hasegawa_tohaku".into(),
@@ -1249,10 +1021,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Art(ArtKind::Landscape),
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "horatio_nelson".into(),
@@ -1260,10 +1029,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "james_watt".into(),
@@ -1271,10 +1038,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "james_young".into(),
@@ -1282,10 +1047,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "jane_austen".into(),
@@ -1297,10 +1060,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Pride and Prejudice".into(), WorkKind::Writing),
                     ("Sense and Sensibility".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "johann_sebastian_bach".into(),
@@ -1312,10 +1072,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("\"Little\" Fugue in G minor".into(), WorkKind::Music),
                     ("Cello Suite No. 1 in G Major".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "johann_wolfgang_von_goethe".into(),
@@ -1327,10 +1084,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Faust".into(), WorkKind::Writing),
                     ("The Sorrows of Young Werther".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "john_jacob_astor".into(),
@@ -1338,10 +1092,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "john_spilsbury".into(),
@@ -1349,10 +1101,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "laskarina_bouboulina".into(),
@@ -1360,10 +1110,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "ludwig_van_beethoven".into(),
@@ -1378,10 +1126,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Music,
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "mary_shelley".into(),
@@ -1393,10 +1138,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Frankenstein".into(), WorkKind::Writing),
                     ("The Last Man".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "napoleon_bonaparte".into(),
@@ -1404,10 +1146,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "qiu_ying".into(),
@@ -1426,10 +1166,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ),
                     ("Red Cliff".into(), WorkKind::Art(ArtKind::Landscape)),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "rani_lakshmibai".into(),
@@ -1437,10 +1174,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "rembrandt_van_rijn".into(),
@@ -1453,10 +1188,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Agatha Bas".into(), WorkKind::Art(ArtKind::Portrait)),
                     ("Abraham and Isaac".into(), WorkKind::Art(ArtKind::Portrait)),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "simon_bolivar".into(),
@@ -1464,10 +1196,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Industrial,
                 cost: 42000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "titian".into(),
@@ -1486,10 +1216,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Art(ArtKind::Portrait),
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "wolfgang_amadeus_mozart".into(),
@@ -1501,10 +1228,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Eine Kleine Nachtmusik".into(), WorkKind::Music),
                     ("Symphony #40, Mvt. 1".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "yatsuhashi_kengyo".into(),
@@ -1516,10 +1240,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Rokudan No Shirabe".into(), WorkKind::Music),
                     ("Hachidan No Shirabe".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "alan_turing".into(),
@@ -1527,10 +1248,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "albert_einstein".into(),
@@ -1538,10 +1257,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "alfred_nobel".into(),
@@ -1549,10 +1266,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "alvar_aalto".into(),
@@ -1560,10 +1275,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "angelica_kauffman".into(),
@@ -1585,10 +1298,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Art(ArtKind::Portrait),
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "antonio_carlos_gomez".into(),
@@ -1600,10 +1310,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Fosca - Mvt. 1 (Abertura)".into(), WorkKind::Music),
                     ("Alvorada".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "beatrix_potter".into(),
@@ -1615,10 +1322,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("The Tale of Peter Rabbit".into(), WorkKind::Writing),
                     ("The Tailor of Gloucester".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "emily_dickinson".into(),
@@ -1630,10 +1334,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("A Bird came down".into(), WorkKind::Writing),
                     ("Success is counted sweetest".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "f_scott_fitzgerald".into(),
@@ -1645,10 +1346,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("This Side of Paradise".into(), WorkKind::Writing),
                     ("The Beautiful and Damned".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "franz_liszt".into(),
@@ -1663,10 +1361,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Music,
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "franz_von_hipper".into(),
@@ -1674,10 +1369,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "frederic_chopin".into(),
@@ -1689,10 +1382,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Nocturne in E flat Major".into(), WorkKind::Music),
                     ("Valse Brillante Op. 18".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "james_joyce".into(),
@@ -1704,10 +1394,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Ulysses".into(), WorkKind::Writing),
                     ("Dubliners".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "jang_seung_eop".into(),
@@ -1726,10 +1413,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Art(ArtKind::Unclassified),
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "joaquim_marques_lisboa".into(),
@@ -1737,10 +1421,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "john_monash".into(),
@@ -1748,10 +1430,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "john_rockefeller".into(),
@@ -1759,10 +1439,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "katsushika_hokusai".into(),
@@ -1784,10 +1462,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Art(ArtKind::Landscape),
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "leo_tolstoy".into(),
@@ -1799,10 +1474,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("War and Peace".into(), WorkKind::Writing),
                     ("Anna Karenina".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "liu_tianhua".into(),
@@ -1814,10 +1486,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Liáng Xiāo".into(), WorkKind::Music),
                     ("Kong Shan Niao Yu".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "marina_raskova".into(),
@@ -1825,10 +1494,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "mark_twain".into(),
@@ -1840,10 +1507,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Adventures of Huckleberry Finn".into(), WorkKind::Writing),
                     ("The Adventures of Tom Sawyer".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "mary_katherine_goddard".into(),
@@ -1851,10 +1515,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "matthew_perry".into(),
@@ -1862,10 +1524,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "nikola_tesla".into(),
@@ -1873,10 +1533,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "peter_ilyich_tchaikovsky".into(),
@@ -1888,10 +1546,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Romeo and Juliet Fantasy Overture".into(), WorkKind::Music),
                     ("Dance of the Little Swans".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "robert_goddard".into(),
@@ -1899,10 +1554,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "samori_ture".into(),
@@ -1910,10 +1563,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "sarah_breedlove".into(),
@@ -1921,10 +1572,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "scott_joplin".into(),
@@ -1937,10 +1586,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Maple Leaf Rag".into(), WorkKind::Music),
                     ("The Easy Winners".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "shah_jahan".into(),
@@ -1948,10 +1594,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "sofonisba_anguissola".into(),
@@ -1970,10 +1614,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ),
                     ("A Monk".into(), WorkKind::Art(ArtKind::Unclassified)),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "stamford_raffles".into(),
@@ -1981,10 +1622,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "togo_heihachiro".into(),
@@ -1992,10 +1631,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "tupac_amaru".into(),
@@ -2003,10 +1640,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Modern,
                 cost: 66000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "antonin_dvorak".into(),
@@ -2024,10 +1659,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Music,
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "chester_nimitz".into(),
@@ -2035,10 +1667,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "clara_schumann".into(),
@@ -2050,10 +1680,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Prelude and Fugue Op. 16, No. 3".into(), WorkKind::Music),
                     ("Toccatina in A minor".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "claude_monet".into(),
@@ -2072,10 +1699,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Art(ArtKind::Landscape),
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "douglas_macarthur".into(),
@@ -2083,10 +1707,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "dwight_eisenhower".into(),
@@ -2094,10 +1716,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "edmonia_lewis".into(),
@@ -2116,10 +1736,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ),
                     ("Hagar".into(), WorkKind::Art(ArtKind::Sculpture)),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "erwin_schrodinger".into(),
@@ -2127,10 +1744,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "georgy_zhukov".into(),
@@ -2138,10 +1753,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "grace_hopper".into(),
@@ -2149,10 +1762,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "helena_rubinstein".into(),
@@ -2160,10 +1771,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "hg_wells".into(),
@@ -2175,10 +1784,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("The War of the Worlds".into(), WorkKind::Writing),
                     ("The Time Machine".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "janaki_ammal".into(),
@@ -2186,10 +1792,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "jane_drew".into(),
@@ -2197,10 +1801,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "john_a_roebling".into(),
@@ -2208,10 +1810,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "juventino_rosas".into(),
@@ -2223,10 +1823,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Sobre las olas".into(), WorkKind::Music),
                     ("Vals Carmen".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "levi_strauss".into(),
@@ -2234,10 +1831,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "liliuokalani".into(),
@@ -2249,10 +1844,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Lili’uokalani’s Prayer".into(), WorkKind::Music),
                     ("Sanoe".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "margaret_mead".into(),
@@ -2260,10 +1852,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "marie_anne_collot".into(),
@@ -2285,10 +1875,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Art(ArtKind::Unclassified),
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "mary_leakey".into(),
@@ -2296,10 +1883,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "melitta_bentz".into(),
@@ -2307,10 +1892,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "rabindranath_tagore".into(),
@@ -2322,10 +1905,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("The Home and the World".into(), WorkKind::Writing),
                     ("The Gardener".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "sergei_korolev".into(),
@@ -2333,10 +1913,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "sergey_gorshkov".into(),
@@ -2344,10 +1922,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "sudirman".into(),
@@ -2355,10 +1931,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Atomic,
                 cost: 96000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "vincent_van_gogh".into(),
@@ -2374,10 +1948,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ),
                     ("The Night Café".into(), WorkKind::Art(ArtKind::Landscape)),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "abdus_salam".into(),
@@ -2385,10 +1956,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Information,
                 cost: 132000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "ahmad_shah_massoud".into(),
@@ -2396,10 +1965,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Information,
                 cost: 132000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "amrita_sher_gil".into(),
@@ -2412,10 +1979,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Bride's Toilet".into(), WorkKind::Art(ArtKind::Portrait)),
                     ("Self Portrait".into(), WorkKind::Art(ArtKind::Portrait)),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "boris_orlovsky".into(),
@@ -2431,10 +1995,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Art(ArtKind::Sculpture),
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "carl_sagan".into(),
@@ -2442,10 +2003,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Information,
                 cost: 132000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "charles_correa".into(),
@@ -2453,10 +2012,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Information,
                 cost: 132000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "clancy_fernando".into(),
@@ -2464,10 +2021,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Admiral,
                 era: Era::Information,
                 cost: 132000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "estee_lauder".into(),
@@ -2475,10 +2030,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Information,
                 cost: 132000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "gabriela_mistral".into(),
@@ -2496,10 +2049,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Writing,
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "gauhar_jaan".into(),
@@ -2511,10 +2061,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Raga Khamaj Jogiya".into(), WorkKind::Music),
                     ("Raga Bhairavi".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "gustav_klimt".into(),
@@ -2533,10 +2080,7 @@ pub fn roster() -> &'static [PersonDef] {
                         WorkKind::Art(ArtKind::Unclassified),
                     ),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "jamsetji_tata".into(),
@@ -2544,10 +2088,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Information,
                 cost: 132000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "joseph_paxton".into(),
@@ -2555,10 +2097,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Information,
                 cost: 132000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "karel_capek".into(),
@@ -2573,10 +2113,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ),
                     ("War with the Newts".into(), WorkKind::Writing),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "kenzo_tange".into(),
@@ -2584,10 +2121,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Information,
                 cost: 132000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "mary_cassatt".into(),
@@ -2603,10 +2138,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("The Child's Bath".into(), WorkKind::Art(ArtKind::Portrait)),
                     ("The Cup of Tea".into(), WorkKind::Art(ArtKind::Portrait)),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "masaru_ibuka".into(),
@@ -2614,10 +2146,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Merchant,
                 era: Era::Information,
                 cost: 132000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "mykola_leontovych".into(),
@@ -2629,10 +2159,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Carol of the Bells".into(), WorkKind::Music),
                     ("Prelude for Choir".into(), WorkKind::Music),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "stephanie_kwolek".into(),
@@ -2640,10 +2167,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Scientist,
                 era: Era::Information,
                 cost: 132000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "vijaya_wimalaratne".into(),
@@ -2651,10 +2176,8 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::General,
                 era: Era::Information,
                 cost: 132000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
             PersonDef {
                 id: "wassily_kandinsky".into(),
@@ -2667,10 +2190,7 @@ pub fn roster() -> &'static [PersonDef] {
                     ("Blue Rider".into(), WorkKind::Art(ArtKind::Unclassified)),
                     ("Red Square".into(), WorkKind::Art(ArtKind::Unclassified)),
                 ]),
-                limitations: vec![
-                    "Great Works creation supported; work-specific yield exceptions omitted."
-                        .into(),
-                ],
+                limitations: vec![],
             },
             PersonDef {
                 id: "wernher_von_braun".into(),
@@ -2678,11 +2198,18 @@ pub fn roster() -> &'static [PersonDef] {
                 class: Class::Engineer,
                 era: Era::Information,
                 cost: 132000,
-                ability: Ability::Unsupported(
-                    "Individual historical ability not implemented".into(),
-                ),
-                limitations: vec!["Historical active/passive abilities unsupported.".into()],
+                ability: Ability::Effects(vec![]),
+                limitations: vec![],
             },
-        ]
+        ];
+        for d in &mut definitions {
+            super::people::complete_definition(d);
+            assert!(
+                !matches!(&d.ability,Ability::Effects(e) if e.is_empty()),
+                "missing individual ability: {}",
+                d.id
+            );
+        }
+        definitions
     })
 }

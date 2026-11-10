@@ -1,5 +1,11 @@
 //! Typed, deterministic, approximate culture simulation. No native parity claim.
+mod corporations;
+mod people;
+pub use corporations::*;
 mod roster;
+mod tourism;
+pub use people::*;
+pub use tourism::*;
 mod turns;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 use serde::{Deserialize, Serialize};
@@ -58,6 +64,7 @@ pub enum WorkKind {
     Music,
     Artifact,
     Relic,
+    Product,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PersonDef {
@@ -72,18 +79,26 @@ pub struct PersonDef {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Ability {
     Works(Vec<(String, WorkKind)>),
-    Boost(String),
-    Boosts(Vec<String>),
-    WonderProduction(i32),
-    Gold(i32),
     FoundReligion,
-    NavalPromotion,
-    TradeCapacity(u32),
-    Unsupported(String),
+    Effects(Vec<PersonEffect>),
 }
 pub use roster::roster;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
+    #[serde(default)]
+    pub corporations: CorporationState,
+    #[serde(default)]
+    pub people_effects: PeopleState,
+    #[serde(default)]
+    pub work_created_turn: BTreeMap<u32, u32>,
+    #[serde(default)]
+    pub archaeologist_museum: BTreeMap<UnitId, CityId>,
+    #[serde(default)]
+    pub initial_major_count: Option<u32>,
+    #[serde(default)]
+    pub rock_bands: crate::rock_bands::State,
+    #[serde(default)]
+    pub destroyed_works: BTreeSet<u32>,
     pub claimed: BTreeSet<String>,
     pub skipped: BTreeSet<String>,
     pub trade_capacity: BTreeMap<PlayerId, u32>,
@@ -102,6 +117,11 @@ pub struct Person {
     pub definition: String,
     pub owner: PlayerId,
     pub charges: u32,
+    pub location: PersonLocation,
+    #[serde(default)]
+    pub activations: u32,
+    #[serde(default)]
+    pub charge_grants: BTreeMap<ChargeGrantSource, ChargeGrantState>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Slot {
@@ -139,9 +159,31 @@ pub enum Target {
     City(CityId),
     Slot(Slot),
     Unit(UnitId),
+    Plot(PlotId),
+    District(DistrictId),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
+    TransferPerson {
+        person: u32,
+        city: CityId,
+    },
+    BuildIndustry {
+        unit: UnitId,
+        plot: PlotId,
+    },
+    CreateCorporation {
+        person: u32,
+        plot: PlotId,
+    },
+    PlaceProduct {
+        city: CityId,
+        to: Slot,
+    },
+    MovePerson {
+        person: u32,
+        to: PlotId,
+    },
     PurchaseNaturalist {
         city: CityId,
     },
@@ -177,11 +219,7 @@ pub enum Command {
     },
 }
 pub fn candidate(game: &Game, class: Class) -> Option<&'static PersonDef> {
-    roster().iter().find(|d| {
-        d.class == class
-            && !game.systems.culture.claimed.contains(&d.id)
-            && !game.systems.culture.skipped.contains(&d.id)
-    })
+    people::race_candidate(game, class)
 }
 fn owned(game: &Game, actor: PlayerId, city: CityId) -> bool {
     game.cities.get(city).is_some_and(|c| c.owner == actor)
@@ -204,7 +242,51 @@ fn building(game: &Game, city: CityId, key: &str) -> bool {
 pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
     let mut out = vec![];
     for (key, n) in [
-        ("palace", 1),
+        (
+            "palace",
+            if game
+                .cities
+                .get(city)
+                .and_then(|c| game.players.get(c.owner))
+                .is_some_and(|p| p.civilization == "kongo")
+            {
+                5
+            } else {
+                1
+            },
+        ),
+        ("apadana", 2),
+        ("great_library", 2),
+        ("bolshoi_theatre", 2),
+        ("broadway", 3),
+        ("sydney_opera_house", 3),
+        ("national_history_museum", 4),
+        ("cathedral", 1),
+        ("mont_st_michel", 2),
+        ("st_basils_cathedral", 3),
+        ("prasat", 1),
+        ("stave_church", 1),
+        ("queens_bibliotheque", 6),
+        (
+            "bank",
+            city_bonus(game, city, CityBonusKind::MediciBankSlots) as u8,
+        ),
+        (
+            "stock_exchange",
+            if game.systems.culture.corporations.enabled {
+                3
+            } else {
+                0
+            },
+        ),
+        (
+            "seaport",
+            if game.systems.culture.corporations.enabled {
+                3
+            } else {
+                0
+            },
+        ),
         ("hermitage", 4),
         ("oxford_university", 2),
         ("amphitheater", 2),
@@ -212,6 +294,19 @@ pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
         ("archaeological_museum", 3),
         ("broadcast_center", 1),
         ("temple", 1),
+        (
+            "market",
+            if game
+                .cities
+                .get(city)
+                .and_then(|c| game.players.get(c.owner))
+                .is_some_and(|p| p.leader == "sundiata_keita")
+            {
+                2
+            } else {
+                0
+            },
+        ),
     ] {
         if building(game, city, key) {
             for index in 0..n {
@@ -226,8 +321,39 @@ pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
     out
 }
 fn accepts(slot: &Slot, kind: WorkKind) -> bool {
-    if slot.building == "palace" {
-        return true;
+    match slot.building.as_str() {
+        "palace" | "apadana" | "national_history_museum" | "bank" => {
+            return kind != WorkKind::Product;
+        }
+        "stock_exchange" | "seaport" => return kind == WorkKind::Product,
+        "great_library" | "market" => return kind == WorkKind::Writing,
+        "bolshoi_theatre" => {
+            return if slot.index == 0 {
+                kind == WorkKind::Writing
+            } else {
+                kind == WorkKind::Music
+            };
+        }
+        "broadway" => {
+            return if slot.index == 0 {
+                kind == WorkKind::Writing
+            } else {
+                kind == WorkKind::Music
+            };
+        }
+        "sydney_opera_house" => return kind == WorkKind::Music,
+        "cathedral" => return kind == WorkKind::Art(ArtKind::Religious),
+        "mont_st_michel" | "st_basils_cathedral" | "prasat" | "stave_church" => {
+            return kind == WorkKind::Relic;
+        }
+        "queens_bibliotheque" => {
+            return match slot.index {
+                0 | 1 => kind == WorkKind::Writing,
+                2 | 3 => matches!(kind, WorkKind::Art(_)),
+                _ => kind == WorkKind::Music,
+            };
+        }
+        _ => {}
     }
     if slot.building == "hermitage" {
         return matches!(kind, WorkKind::Art(_));
@@ -247,13 +373,13 @@ fn accepts(slot: &Slot, kind: WorkKind) -> bool {
 fn slot_valid(game: &Game, actor: PlayerId, slot: &Slot, kind: WorkKind) -> bool {
     owned(game, actor, slot.city) && slots(game, slot.city).contains(slot) && accepts(slot, kind)
 }
+pub fn can_place_work(game: &Game, actor: PlayerId, slot: &Slot, kind: WorkKind) -> bool {
+    slot_valid(game, actor, slot, kind)
+}
 fn free(game: &Game, slot: &Slot) -> bool {
-    !game
-        .systems
-        .culture
-        .works
-        .iter()
-        .any(|w| w.location == *slot)
+    !game.systems.culture.works.iter().enumerate().any(|(i, w)| {
+        !game.systems.culture.destroyed_works.contains(&(i as u32)) && w.location == *slot
+    })
 }
 pub fn patronage_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
     let n = game
@@ -262,8 +388,34 @@ pub fn patronage_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
         .and_then(|p| p.great_people_points.get(d.class.key()))
         .copied()
         .unwrap_or(0);
-    (d.cost - n).max(0).saturating_mul(2).saturating_add(20000)
+    ((recruitment_cost(game, actor, d) - n)
+        .max(0)
+        .saturating_mul(15)
+        .saturating_add(20000))
+        * crate::civilization::complete::gp_patronage_percent(game, actor, d.class)
+        / 100
 }
+pub fn faith_patronage_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
+    let n = game
+        .players
+        .get(actor)
+        .and_then(|p| p.great_people_points.get(d.class.key()))
+        .copied()
+        .unwrap_or(0);
+    let price = 15000 + (recruitment_cost(game, actor, d) - n).max(0) * 10;
+    if game
+        .world
+        .wonders
+        .get("oracle")
+        .and_then(|c| game.cities.get(*c))
+        .is_some_and(|c| c.owner == actor)
+    {
+        price * 75 / 100
+    } else {
+        price
+    }
+}
+
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
@@ -275,6 +427,22 @@ pub fn validate(
         return Err("living major required".into());
     }
     let valid = match cmd {
+        Command::BuildIndustry { unit, plot } => {
+            can_build_industry(rules, game, actor, *unit, *plot)
+        }
+        Command::CreateCorporation { person, plot } => {
+            can_create_corporation(rules, game, actor, *person, *plot)
+        }
+        Command::PlaceProduct { city, to } => can_place_product(game, actor, *city, to),
+        Command::TransferPerson { person, city } => {
+            game.systems
+                .culture
+                .people
+                .get(*person as usize)
+                .is_some_and(|p| p.owner == actor)
+                && transfer_person_destination(game, *person, *city).is_some()
+        }
+        Command::MovePerson { person, to } => people::can_move(game, actor, *person, *to),
         Command::PurchaseNaturalist { city } => {
             owned(game, actor, *city)
                 && p.civics.contains("conservation")
@@ -283,6 +451,7 @@ pub fn validate(
         }
         Command::Recruit { class, payment } => candidate(game, *class).is_some_and(|d| {
             !p.cities.is_empty()
+                && crate::civilization::complete::can_earn_person(rules, p, *class)
                 && (*class != Class::Prophet
                     || (p.religion.is_none()
                         && !p.units.iter().any(|u| {
@@ -290,14 +459,14 @@ pub fn validate(
                                 .get(*u)
                                 .is_some_and(|u| u.kind == "great_prophet")
                         })
-                        && game.world.religions.len()
-                            < game
-                                .players
-                                .iter()
-                                .filter(|(_, q)| q.kind == PlayerKind::Major)
-                                .count()
-                                .div_ceil(2)
-                                .max(1)
+                        && game.world.religions.len() < crate::religion::religion_limit(game)
+                        && !game.systems.culture.people.iter().any(|p| {
+                            p.owner == actor
+                                && roster()
+                                    .iter()
+                                    .any(|d| d.id == p.definition && d.class == Class::Prophet)
+                        })
+                        && crate::civilization::complete::can_found_religion(rules, game, actor)
                         && p.capital.is_some_and(|c| {
                             crate::query::deployment_plot(rules, game, c, "great_prophet").is_some()
                         })))
@@ -309,14 +478,22 @@ pub fn validate(
                     .is_some_and(|s| s.contains(&d.id))
                 && match payment {
                     Payment::Points => {
-                        p.great_people_points.get(class.key()).copied().unwrap_or(0) >= d.cost
+                        p.great_people_points.get(class.key()).copied().unwrap_or(0)
+                            >= recruitment_cost(game, actor, d)
                     }
-                    Payment::Gold => p.gold >= patronage_cost(game, actor, d),
-                    Payment::Faith => p.faith >= patronage_cost(game, actor, d),
+                    Payment::Gold => {
+                        patronage_available(game, actor, d)
+                            && p.gold >= patronage_cost(game, actor, d)
+                    }
+                    Payment::Faith => {
+                        patronage_available(game, actor, d)
+                            && p.faith >= faith_patronage_cost(game, actor, d)
+                    }
                 }
         }),
         Command::Pass { class } => candidate(game, *class).is_some_and(|d| {
-            p.great_people_points.get(class.key()).copied().unwrap_or(0) >= d.cost
+            p.great_people_points.get(class.key()).copied().unwrap_or(0)
+                >= recruitment_cost(game, actor, d)
                 && !game
                     .systems
                     .culture
@@ -324,58 +501,9 @@ pub fn validate(
                     .get(&actor)
                     .is_some_and(|s| s.contains(&d.id))
         }),
-        Command::Activate { person, target } => game
-            .systems
-            .culture
-            .people
-            .get(*person as usize)
-            .filter(|x| x.owner == actor && x.charges > 0)
-            .and_then(|person| {
-                roster()
-                    .iter()
-                    .find(|d| d.id == person.definition)
-                    .map(|d| (person, d))
-            })
-            .is_some_and(|(person, d)| match (&d.ability, target) {
-                (Ability::Works(works), Target::Slot(s)) => works
-                    .len()
-                    .checked_sub(person.charges as usize)
-                    .and_then(|i| works.get(i))
-                    .is_some_and(|w| slot_valid(game, actor, s, w.1) && free(game, s)),
-                (Ability::Boost(key), Target::City(c)) => {
-                    owned(game, actor, *c)
-                        && building(game, *c, "library")
-                        && rules.technologies.contains_key(key)
-                        && !p.technologies.contains(key)
-                        && !p.boosted_techs.contains(key)
-                }
-                (Ability::Boosts(keys), Target::City(c)) => {
-                    owned(game, actor, *c)
-                        && building(game, *c, "library")
-                        && keys.iter().any(|key| {
-                            rules.technologies.contains_key(key)
-                                && !p.technologies.contains(key)
-                                && !p.boosted_techs.contains(key)
-                        })
-                }
-                (Ability::WonderProduction(_), Target::City(c)) => {
-                    owned(game, actor, *c)
-                        && game.cities.get(*c).is_some_and(|c| {
-                            matches!(c.production, Some(Production::Wonder { .. }))
-                        })
-                }
-                (Ability::Gold(_) | Ability::TradeCapacity(_), Target::City(c)) => {
-                    owned(game, actor, *c) && building(game, *c, "market")
-                }
-                (Ability::NavalPromotion, Target::Unit(u)) => game.units.get(*u).is_some_and(|u| {
-                    u.owner == actor
-                        && rules
-                            .units
-                            .get(&u.kind)
-                            .is_some_and(|d| d.domain == Domain::Sea)
-                }),
-                _ => false,
-            }),
+        Command::Activate { person, target } => {
+            people::can_activate(rules, game, actor, *person, target)
+        }
         Command::MoveWork { work, to } => game
             .systems
             .culture
@@ -385,9 +513,12 @@ pub fn validate(
                 owned(game, actor, w.location.city)
                     && slot_valid(game, actor, to, w.kind)
                     && free(game, to)
+                    && work_move_allowed(game, *work)
             }),
         Command::SwapWorks { first, second } => {
             first != second
+                && work_move_allowed(game, *first)
+                && work_move_allowed(game, *second)
                 && game
                     .systems
                     .culture
@@ -427,7 +558,9 @@ pub fn validate(
                     .get(*site)
                     .is_some_and(|t| t.owner.is_none_or(|o| o == actor))
         }
-        Command::FoundPark { unit, city, plots } => park_valid(game, actor, *unit, *city, plots),
+        Command::FoundPark { unit, city, plots } => {
+            park_valid(rules, game, actor, *unit, *city, plots)
+        }
     };
     if valid {
         Ok(())
@@ -437,6 +570,18 @@ pub fn validate(
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     match cmd {
+        Command::BuildIndustry { unit, plot } => build_industry(game, actor, unit, plot),
+        Command::CreateCorporation { person, plot } => create_corporation(game, person, plot),
+        Command::PlaceProduct { city, to } => place_product(game, actor, city, to),
+        Command::TransferPerson { person, city } => {
+            let plot = transfer_person_destination(game, person, city).unwrap();
+            move_person_to(game, person, plot, 0);
+        }
+        Command::MovePerson { person, to } => {
+            let cost = person_move_cost(game, person, to);
+            let movement = person_position(game, person).unwrap().1;
+            move_person_to(game, person, to, (movement - cost).max(0));
+        }
         Command::PurchaseNaturalist { city } => {
             let cost = naturalist_cost(game, actor);
             let plot = crate::query::deployment_plot(rules, game, city, "naturalist").unwrap();
@@ -462,20 +607,30 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::Recruit { class, payment } => {
             let d = candidate(game, class).unwrap();
             let cost = patronage_cost(game, actor, d);
+            let recruitment_points = recruitment_cost(game, actor, d);
+            people::advance_race(game, class);
+            let faith_cost = faith_patronage_cost(game, actor, d);
             let p = game.players.get_mut(actor).unwrap();
             match payment {
                 Payment::Points => {
-                    *p.great_people_points.entry(class.key().into()).or_default() -= d.cost
+                    *p.great_people_points.entry(class.key().into()).or_default() -=
+                        recruitment_points
                 }
-                Payment::Gold => p.gold -= cost,
-                Payment::Faith => p.faith -= cost,
+                Payment::Gold => {
+                    p.gold -= cost;
+                    p.great_people_points.insert(class.key().into(), 0);
+                }
+                Payment::Faith => {
+                    p.faith -= faith_cost;
+                    p.great_people_points.insert(class.key().into(), 0);
+                }
             };
             let charges = match &d.ability {
                 Ability::Works(w) => w.len() as u32,
                 Ability::FoundReligion => 0,
-                Ability::WonderProduction(_) => 2,
-                _ => 1,
-            };
+                _ => people::definition_charges(d),
+            } + crate::civilization::complete::gp_extra_charges(game, actor, class);
+            let mut linked_unit = None;
             if class == Class::Prophet {
                 let city = game.players.get(actor).unwrap().capital.unwrap();
                 let plot =
@@ -491,29 +646,58 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                     ..Unit::default()
                 });
                 game.players.get_mut(actor).unwrap().units.push(unit);
+                linked_unit = Some(unit);
             }
             game.systems.culture.claimed.insert(d.id.clone());
-            game.world.great_people_claimed.insert(d.id.clone());
             game.systems.culture.people.push(Person {
                 definition: d.id.clone(),
                 owner: actor,
                 charges,
+                location: linked_unit.map(PersonLocation::Unit).unwrap_or_else(|| {
+                    PersonLocation::OnMap {
+                        plot: game
+                            .players
+                            .get(actor)
+                            .and_then(|p| p.capital)
+                            .and_then(|c| game.cities.get(c))
+                            .unwrap()
+                            .plot,
+                        movement: 4,
+                    }
+                }),
+                activations: 0,
+                charge_grants: BTreeMap::new(),
             });
-            use crate::research_boosts::{Event, Historical};
-            let event = match class {
-                Class::Scientist => Some(Historical::GreatScientistRecruited),
-                Class::Artist => Some(Historical::GreatArtistRecruited),
-                Class::Musician => Some(Historical::GreatMusicianRecruited),
-                Class::Merchant => Some(Historical::GreatMerchantRecruited),
-                Class::Prophet => Some(Historical::GreatProphetRecruited),
-                _ => None,
-            };
-            if let Some(event) = event {
-                crate::research_boosts::record(game, actor, Event::Occurred(event));
+            refresh_people_charge_grants(game, actor);
+            people::on_recruit(game, actor, d, recruitment_points);
+            if class == Class::Prophet && remaining_prophets(game) == 1 {
+                let arabia = game
+                    .players
+                    .iter()
+                    .find(|(_, p)| p.alive && p.civilization == "arabia" && p.religion.is_none())
+                    .map(|(id, _)| id);
+                if let Some(arabia) = arabia {
+                    let _ = grant_person(rules, game, arabia, Class::Prophet);
+                }
             }
         }
         Command::Pass { class } => {
             let d = candidate(game, class).unwrap();
+            let sacrifice = recruitment_cost(game, actor, d) / 5;
+            *game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .great_people_points
+                .entry(class.key().into())
+                .or_default() -= sacrifice;
+            *game
+                .systems
+                .culture
+                .people_effects
+                .pass_discounts
+                .entry(d.id.clone())
+                .or_default() += sacrifice;
             game.systems
                 .culture
                 .passed
@@ -533,6 +717,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 })
             {
                 game.systems.culture.skipped.insert(d.id.clone());
+                people::advance_race(game, class);
             }
         }
         Command::Activate { person, target } => {
@@ -541,59 +726,34 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .iter()
                 .find(|d| d.id == owned_person.definition)
                 .unwrap();
-            match (d.ability.clone(), target) {
-                (Ability::Works(works), Target::Slot(location)) => {
-                    let (name, kind) = works[works.len() - owned_person.charges as usize].clone();
-                    game.systems.culture.works.push(Work {
-                        name,
-                        kind,
-                        creator: d.id.clone(),
-                        era: d.era,
-                        origin: actor,
-                        location,
-                    });
-                }
-                (Ability::Boost(key), _) => {
-                    game.players
-                        .get_mut(actor)
-                        .unwrap()
-                        .boosted_techs
-                        .insert(key);
-                }
-                (Ability::Boosts(keys), _) => {
-                    let p = game.players.get_mut(actor).unwrap();
-                    for key in keys {
-                        if rules.technologies.contains_key(&key) && !p.technologies.contains(&key) {
-                            p.boosted_techs.insert(key);
-                        }
-                    }
-                }
-                (Ability::WonderProduction(n), Target::City(c)) => {
-                    game.cities.get_mut(c).unwrap().production_progress += n
-                }
-                (Ability::Gold(n), _) => game.players.get_mut(actor).unwrap().gold += n,
-                (Ability::NavalPromotion, Target::Unit(u)) => {
-                    let u = game.units.get_mut(u).unwrap();
-                    u.experience = u.experience.max(15 * (u.promotions.len() as u32 + 1));
-                }
-                (Ability::TradeCapacity(n), Target::City(_)) => {
-                    *game
-                        .systems
-                        .culture
-                        .trade_capacity
-                        .entry(actor)
-                        .or_default() += n;
-                }
-                _ => unreachable!("apply requires successful validation"),
-            }
+            people::activate(rules, game, actor, person, &owned_person, d, target);
             game.systems.culture.people[person as usize].charges -= 1;
+            game.systems.culture.people[person as usize].activations += 1;
+            if game.systems.culture.people[person as usize].charges == 0 {
+                game.systems.culture.people[person as usize].location = PersonLocation::Retired;
+            }
         }
-        Command::MoveWork { work, to } => game.systems.culture.works[work as usize].location = to,
+
+        Command::MoveWork { work, to } => {
+            game.systems.culture.works[work as usize].location = to;
+            game.systems
+                .culture
+                .work_created_turn
+                .insert(work, game.turn);
+        }
         Command::SwapWorks { first, second } => {
             let a = game.systems.culture.works[first as usize].location.clone();
             let b = game.systems.culture.works[second as usize].location.clone();
             game.systems.culture.works[first as usize].location = b;
             game.systems.culture.works[second as usize].location = a;
+            game.systems
+                .culture
+                .work_created_turn
+                .insert(first, game.turn);
+            game.systems
+                .culture
+                .work_created_turn
+                .insert(second, game.turn);
         }
         Command::Excavate {
             unit,
@@ -603,6 +763,13 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         } => {
             let s = game.systems.culture.sites.remove(&site).unwrap();
             game.systems.culture.excavated.insert(site);
+            crate::environment::historic_moment(
+                game,
+                actor,
+                crate::environment::HistoricMoment::Artifact {
+                    id: u64::from(site.0),
+                },
+            );
             game.systems.culture.works.push(Work {
                 name: format!("Artifact from site {}", site.0),
                 creator: format!("site_{}", site.0),
@@ -622,7 +789,23 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
         Command::FoundPark { unit, city, plots } => {
             game.systems.culture.parks.push(Park { city, plots });
-            consume_unit(game, actor, unit);
+            crate::environment::historic_moment(
+                game,
+                actor,
+                crate::environment::HistoricMoment::NationalPark { plot: plots[0] },
+            );
+            let retain = game
+                .units
+                .get(unit)
+                .and_then(|u| rules.units.get(&u.kind))
+                .is_some_and(|d| d.class != UnitClass::Civilian);
+            if retain {
+                let u = game.units.get_mut(unit).unwrap();
+                u.charges -= 1;
+                u.movement = 0;
+            } else {
+                consume_unit(game, actor, unit);
+            }
         }
     }
     vec!["culture action completed".into()]

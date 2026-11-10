@@ -236,7 +236,7 @@ fn tourism_rounds_each_rival_and_queries_preserve_state() {
         .tourism_by_target
         .insert(actor, [(PlayerId(1), 59999), (PlayerId(2), 59999)].into());
     culture::on_player_turn(&r, &mut g, actor);
-    assert_eq!(g.players.get(actor).unwrap().visiting_tourists, 2);
+    assert_eq!(culture::visiting_tourists(&g, actor), 2);
     assert!(culture::has_culture_victory(&g, actor));
     let before = serde_json::to_string(&g).unwrap();
     let a = culture::legal_commands(&r, &g, actor);
@@ -256,6 +256,7 @@ fn pass_retains_points_and_all_players_passing_advances_pool() {
             .unwrap()
             .great_people_points
             .insert("writer".into(), first.cost);
+        let sacrifice = culture::recruitment_cost(&g, actor, &first) / 5;
         let cmd = Command::Pass {
             class: Class::Writer,
         };
@@ -263,16 +264,16 @@ fn pass_retains_points_and_all_players_passing_advances_pool() {
         culture::apply(&r, &mut g, actor, cmd);
         assert_eq!(
             g.players.get(actor).unwrap().great_people_points["writer"],
-            first.cost
+            first.cost - sacrifice
         );
     }
     assert_ne!(culture::candidate(&g, Class::Writer).unwrap().id, first.id);
     assert_eq!(culture::roster().len(), 202);
-    assert!(
-        culture::roster()
-            .iter()
-            .any(|d| matches!(d.ability, Ability::Unsupported(_)))
-    );
+    assert!(culture::roster().iter().all(|d| match &d.ability {
+        Ability::Effects(e) => !e.is_empty(),
+        Ability::Works(w) => !w.is_empty(),
+        Ability::FoundReligion => true,
+    }));
 }
 #[test]
 fn prophet_recruit_spawns_real_unit_and_no_alternate_founding() {
@@ -300,19 +301,19 @@ fn prophet_recruit_spawns_real_unit_and_no_alternate_founding() {
     );
     assert!(g.world.religions.is_empty());
     assert_eq!(g.systems.culture.people[0].charges, 0);
-    use c6_sim::research_boosts::Historical;
-    assert_eq!(
-        g.systems.research_boosts.players[&PlayerId(0)].counters
-            [&Historical::GreatProphetRecruited],
-        1
-    );
-    for (class, event) in [
-        (Class::Scientist, Historical::GreatScientistRecruited),
-        (Class::Artist, Historical::GreatArtistRecruited),
-        (Class::Musician, Historical::GreatMusicianRecruited),
-        (Class::Merchant, Historical::GreatMerchantRecruited),
+    assert!(g.flow.pending_events.iter().any(|event|matches!(event,c6_sim::engine::GameEvent::GreatPersonRecruited{actor,class:Class::Prophet,..} if *actor==PlayerId(0))));
+    assert!(matches!(
+        g.systems.culture.people[0].location,
+        culture::PersonLocation::Unit(_)
+    ));
+    for class in [
+        Class::Scientist,
+        Class::Artist,
+        Class::Musician,
+        Class::Merchant,
     ] {
-        let cost = culture::candidate(&g, class).unwrap().cost;
+        let d = culture::candidate(&g, class).unwrap();
+        let cost = culture::recruitment_cost(&g, PlayerId(0), d);
         g.players
             .get_mut(PlayerId(0))
             .unwrap()
@@ -326,19 +327,13 @@ fn prophet_recruit_spawns_real_unit_and_no_alternate_founding() {
                 payment: Payment::Points,
             },
         );
-        assert_eq!(
-            g.systems.research_boosts.players[&PlayerId(0)].counters[&event],
-            1
-        );
+        assert_eq!(g.flow.pending_events.iter().filter(|event|matches!(event,c6_sim::engine::GameEvent::GreatPersonRecruited{actor,class:c,..} if *actor==PlayerId(0)&&*c==class)).count(),1);
         let cmd = Command::Recruit {
             class,
             payment: Payment::Points,
         };
         assert!(culture::validate(&r, &g, PlayerId(0), &cmd).is_err());
-        assert_eq!(
-            g.systems.research_boosts.players[&PlayerId(0)].counters[&event],
-            1
-        );
+        assert_eq!(g.flow.pending_events.iter().filter(|event|matches!(event,c6_sim::engine::GameEvent::GreatPersonRecruited{actor,class:c,..} if *actor==PlayerId(0)&&*c==class)).count(),1);
     }
 }
 #[test]

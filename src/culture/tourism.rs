@@ -1,0 +1,874 @@
+//! Tourism is stored in hundredths, with independent lifetime pressure per opponent.
+use super::*;
+
+pub fn themed(game: &Game, city: CityId, building: &str) -> bool {
+    let works: Vec<_> = game
+        .systems
+        .culture
+        .works
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !game.systems.culture.destroyed_works.contains(&(*i as u32)))
+        .map(|(_, w)| w)
+        .filter(|w| w.location.city == city && w.location.building == building)
+        .collect();
+    let capacity = slots(game, city)
+        .iter()
+        .filter(|s| s.building == building)
+        .count();
+    if game
+        .cities
+        .get(city)
+        .and_then(|c| game.players.get(c.owner))
+        .is_some_and(|p| p.leader == "kristina")
+        && works.len() == capacity
+        && ((matches!(
+            building,
+            "art_museum"
+                | "archaeological_museum"
+                | "queens_bibliotheque"
+                | "national_history_museum"
+        ) && capacity >= 3)
+            || (game.world.wonders.get(building) == Some(&city) && capacity >= 2))
+    {
+        return true;
+    }
+    if works.len() != 3 {
+        return false;
+    }
+    match building {
+        "art_museum" => {
+            works.iter().all(|w| {
+                matches!(w.kind, WorkKind::Art(k) if k != ArtKind::Unclassified)
+                    && w.kind == works[0].kind
+            }) && works
+                .iter()
+                .map(|w| &w.creator)
+                .collect::<BTreeSet<_>>()
+                .len()
+                == 3
+        }
+        "archaeological_museum" => {
+            works
+                .iter()
+                .all(|w| w.kind == WorkKind::Artifact && w.era == works[0].era)
+                && works
+                    .iter()
+                    .map(|w| w.origin)
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    == 3
+        }
+        _ => false,
+    }
+}
+fn work_yields(kind: WorkKind) -> (i32, i32, i32) {
+    match kind {
+        WorkKind::Writing => (200, 200, 0),
+        WorkKind::Art(_) => (300, 200, 0),
+        WorkKind::Artifact => (300, 300, 0),
+        WorkKind::Music => (400, 400, 0),
+        WorkKind::Relic => (0, 800, 400),
+        WorkKind::Product => (0, 100, 0),
+    }
+}
+fn work_base_yields(w: &Work) -> (i32, i32, i32) {
+    match (w.kind, w.creator.as_str()) {
+        (WorkKind::Writing, "valmiki" | "rumi" | "beatrix_potter" | "gabriela_mistral") => {
+            (400, 400, 0)
+        }
+        (WorkKind::Art(_), "kamal_ud_din_behzad" | "hasegawa_tohaku" | "wassily_kandinsky") => {
+            (300, 400, 0)
+        }
+        _ => work_yields(w.kind),
+    }
+}
+fn effective_work_yields(game: &Game, w: &Work) -> (i32, i32, i32) {
+    if matches!(w.kind, WorkKind::Art(_))
+        && w.location.building == "art_museum"
+        && game.systems.culture.works.iter().any(|other| {
+            other.location.city == w.location.city
+                && other.location.building == w.location.building
+                && other.creator == w.creator
+                && other.location.index < w.location.index
+        })
+    {
+        (100, 100, 0)
+    } else {
+        work_base_yields(w)
+    }
+}
+fn reliquaries(game: &Game, city: CityId) -> i32 {
+    if game
+        .cities
+        .get(city)
+        .and_then(crate::religion::majority)
+        .and_then(|r| game.world.religions.get(r))
+        .is_some_and(|r| r.beliefs.contains("reliquaries"))
+    {
+        3
+    } else {
+        1
+    }
+}
+pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
+    let mut out = crate::culture::person_city_yields(rules, game, city);
+    for (id, w) in game
+        .systems
+        .culture
+        .works
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !game.systems.culture.destroyed_works.contains(&(*i as u32)))
+        .filter(|(_, w)| w.location.city == city && building(game, city, &w.location.building))
+    {
+        out += product_yields(game, id as u32);
+        let (c, _, f) = effective_work_yields(game, w);
+        let m = if themed(game, city, &w.location.building) {
+            2
+        } else {
+            1
+        };
+        out.culture += c * m;
+        if let Some(owner) = game
+            .cities
+            .get(city)
+            .and_then(|c| game.players.get(c.owner))
+        {
+            use crate::civilization::traits::{Trait, has};
+            if has(rules, owner, Trait::Nkisi)
+                && matches!(
+                    w.kind,
+                    WorkKind::Relic | WorkKind::Artifact | WorkKind::Art(ArtKind::Sculpture)
+                )
+            {
+                out.food += 200;
+                out.production += 200;
+                out.gold += 400;
+            }
+            if has(rules, owner, Trait::LithuanianUnion) && w.kind == WorkKind::Relic {
+                out.gold += 400;
+                out.culture += 200;
+                out.faith += 200;
+            }
+            if owner.leader == "sundiata_keita" && w.kind == WorkKind::Writing {
+                out.gold += 400;
+                out.production += 200;
+            }
+        }
+        out.faith += f
+            * m
+            * if w.kind == WorkKind::Relic {
+                reliquaries(game, city)
+            } else {
+                1
+            };
+    }
+    out
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct TourismSources {
+    pub secular: i64,
+    pub religious: i64,
+}
+fn era_number(era: Era) -> i32 {
+    match era {
+        Era::Ancient => 0,
+        Era::Classical => 1,
+        Era::Medieval => 2,
+        Era::Renaissance => 3,
+        Era::Industrial => 4,
+        Era::Modern => 5,
+        Era::Atomic => 6,
+        Era::Information => 7,
+        Era::Future => 8,
+    }
+}
+fn wonder_era(key: &str) -> Era {
+    match key {
+        "great_bath" | "hanging_gardens" | "oracle" | "pyramids" | "stonehenge"
+        | "temple_of_artemis" | "etemenanki" => Era::Ancient,
+        "apadana"
+        | "colosseum"
+        | "colossus"
+        | "great_library"
+        | "great_lighthouse"
+        | "jebel_barkal"
+        | "mahabodhi_temple"
+        | "mausoleum_at_halicarnassus"
+        | "petra"
+        | "statue_of_zeus"
+        | "terracotta_army" => Era::Classical,
+        "alhambra"
+        | "angkor_wat"
+        | "chichen_itza"
+        | "hag ia_sophia"
+        | "hagia_sophia"
+        | "huey_teocalli"
+        | "kilwa_kisiwani"
+        | "kotoku_in"
+        | "meenakshi_temple"
+        | "mont_st_michel"
+        | "sankore"
+        | "university_of_sankore" => Era::Medieval,
+        "casa_de_contratacion"
+        | "forbidden_city"
+        | "great_zimbabwe"
+        | "potala_palace"
+        | "st_basils_cathedral"
+        | "taj_mahal"
+        | "venetian_arsenal" => Era::Renaissance,
+        "big_ben" | "bolshoi_theatre" | "hermitage" | "orszaghaz" | "oxford_university"
+        | "panama_canal" | "ruhr_valley" | "statue_of_liberty" => Era::Industrial,
+        "broadway" | "cristo_redentor" | "eiffel_tower" | "golden_gate_bridge" => Era::Modern,
+        "amundsen_scott_research_station"
+        | "biosphere"
+        | "estadio_do_maracana"
+        | "sydney_opera_house" => Era::Atomic,
+        _ => Era::Ancient,
+    }
+}
+pub fn tourism_sources(game: &Game, actor: PlayerId) -> TourismSources {
+    tourism_sources_in(game, actor, None)
+}
+pub fn tourism_sources_in_city(game: &Game, actor: PlayerId, city: CityId) -> TourismSources {
+    tourism_sources_in(game, actor, Some(city))
+}
+fn tourism_sources_in(game: &Game, actor: PlayerId, only_city: Option<CityId>) -> TourismSources {
+    let Some(p) = game.players.get(actor) else {
+        return TourismSources::default();
+    };
+    let mut out = TourismSources::default();
+    let policy = |key: &str| p.policies.contains(key);
+    let included = |city: CityId| only_city.is_none_or(|c| c == city);
+    for (index, w) in game.systems.culture.works.iter().enumerate() {
+        if game
+            .systems
+            .culture
+            .destroyed_works
+            .contains(&(index as u32))
+        {
+            continue;
+        }
+        if !included(w.location.city)
+            || !owned(game, actor, w.location.city)
+            || !building(game, w.location.city, &w.location.building)
+        {
+            continue;
+        }
+        let mut n = i64::from(effective_work_yields(game, w).1)
+            * if themed(game, w.location.city, &w.location.building) {
+                2
+            } else {
+                1
+            };
+        let mut percent =
+            100 + crate::diplomacy::great_work_tourism_percent(game, w.location.city, w.kind);
+        match w.kind {
+            WorkKind::Art(_) | WorkKind::Artifact if policy("heritage_tourism") => percent += 100,
+            WorkKind::Music if policy("satellite_broadcasts") => percent += 200,
+            WorkKind::Writing if p.technologies.contains("printing") => percent += 100,
+            _ => {}
+        }
+        if w.kind == WorkKind::Artifact {
+            percent += empire_bonus(game, actor, EmpireBonusKind::ArtifactTourism);
+        }
+        if w.kind == WorkKind::Relic {
+            n *= i64::from(reliquaries(game, w.location.city));
+            if game.world.wonders.get("st_basils_cathedral") == Some(&w.location.city) {
+                percent += 100;
+            }
+        }
+        n = n * i64::from(percent) / 100;
+        if w.kind == WorkKind::Relic {
+            out.religious += n;
+        } else {
+            out.secular += n;
+        }
+    }
+    for (key, &city) in &game.world.wonders {
+        if included(city) && owned(game, actor, city) {
+            let mut percent = 100;
+            percent += crate::environment::governed_wonder_tourism_percent(game, city) - 100;
+            // Grand Tour doubles wonder tourism, independently from production bonuses.
+            if matches!(p.civilization.as_str(), "france" | "civilization_france") {
+                percent += 100;
+            }
+            out.secular +=
+                i64::from((2 + (era_number(p.era) - era_number(wonder_era(key))).max(0)) * percent);
+        }
+    }
+    for park in &game.systems.culture.parks {
+        if included(park.city) && owned(game, actor, park.city) {
+            let n = park
+                .plots
+                .iter()
+                .filter_map(|p| game.board.get(*p))
+                .map(|p| i64::from(p.appeal.max(0)) * 100)
+                .sum::<i64>();
+            out.secular += n * i64::from(
+                crate::environment::park_tourism_percent(game, actor)
+                    + if game.world.wonders.get("golden_gate_bridge") == Some(&park.city) {
+                        100
+                    } else {
+                        0
+                    },
+            ) / 100;
+        }
+    }
+    for (_, d) in game
+        .districts
+        .iter()
+        .filter(|(_, d)| !d.pillaged && included(d.city) && owned(game, actor, d.city))
+    {
+        out.secular += i64::from(match d.kind.as_str() {
+            "campus" => empire_bonus(game, actor, EmpireBonusKind::CampusTourism),
+            "industrial_zone" => empire_bonus(game, actor, EmpireBonusKind::IndustrialTourism),
+            _ => 0,
+        });
+    }
+    for (_, r) in game.world.religions.iter() {
+        if r.holy_city
+            .is_some_and(|c| included(c) && owned(game, actor, c))
+        {
+            out.religious +=
+                if game.world.wonders.get("st_basils_cathedral").copied() == r.holy_city {
+                    1600
+                } else {
+                    800
+                };
+        }
+    }
+    if p.civics.contains("conservation") {
+        for &c in p.cities.iter().filter(|&&c| included(c)) {
+            for (wall, n) in [
+                ("ancient_walls", 100),
+                ("medieval_walls", 200),
+                ("renaissance_walls", 300),
+            ] {
+                if building(game, c, wall) {
+                    out.secular += n;
+                }
+            }
+        }
+    }
+    out.secular += game
+        .board
+        .ids()
+        .filter(|&id| {
+            game.board.get(id).is_some_and(|t| {
+                t.owner == Some(actor)
+                    && !t.pillaged
+                    && only_city.is_none_or(|c| {
+                        game.cities
+                            .get(c)
+                            .is_some_and(|c| c.territory.contains(&id))
+                    })
+            })
+        })
+        .map(|id| {
+            let t = game.board.get(id).unwrap();
+            let base = crate::civilization::traits::plot_tourism(game, id);
+            let improvement = t.improvement.as_ref().filter(|i| !i.pillaged);
+            let n = match improvement.map(|i| i.kind.as_str()) {
+                Some("seaside_resort") => {
+                    i64::from(t.appeal.max(0))
+                        * 100
+                        * if game
+                            .world
+                            .wonders
+                            .get("cristo_redentor")
+                            .is_some_and(|&c| owned(game, actor, c))
+                        {
+                            2
+                        } else {
+                            1
+                        }
+                }
+                Some("ski_resort") => 400,
+                _ => i64::from(base),
+            };
+            n * if improvement.is_some()
+                && game
+                    .world
+                    .wonders
+                    .get("golden_gate_bridge")
+                    .and_then(|&c| game.cities.get(c))
+                    .is_some_and(|c| c.owner == actor && c.territory.contains(&id))
+            {
+                2
+            } else {
+                1
+            }
+        })
+        .sum::<i64>();
+    let global =
+        100 + if p.technologies.contains("computers") {
+            25
+        } else {
+            0
+        } + if p.civics.contains("environmentalism") {
+            25
+        } else {
+            0
+        };
+    out.secular = out.secular * i64::from(global) / 100;
+    out.religious = out.religious * i64::from(global) / 100;
+    out
+}
+/// Kenzo Tange's city district tourism uses the authoritative adjacency query.
+fn adjacency_tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
+    let mut total = 0i64;
+    for (_, d) in game
+        .districts
+        .iter()
+        .filter(|(_, d)| !d.pillaged && owned(game, actor, d.city))
+    {
+        let multiplier = city_bonus(game, d.city, CityBonusKind::AdjacencyTourism);
+        if multiplier == 0 {
+            continue;
+        }
+        let yields = crate::query::district_adjacency(rules, game, d.plot, &d.kind);
+        let mut n = i64::from(
+            yields.food
+                + yields.production
+                + yields.science
+                + yields.culture
+                + yields.faith
+                + yields.gold / 2,
+        ) * i64::from(multiplier);
+        let p = game.players.get(actor).unwrap();
+        n = n * i64::from(
+            100 + if p.technologies.contains("computers") {
+                25
+            } else {
+                0
+            } + if p.civics.contains("environmentalism") {
+                25
+            } else {
+                0
+            },
+        ) / 100;
+        total += n;
+    }
+    total
+}
+pub fn tourism_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    (i64::from(tourism(game, actor)) + adjacency_tourism(rules, game, actor))
+        .clamp(0, i64::from(i32::MAX)) as i32
+}
+pub fn tourism_to_with_rules(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    target: PlayerId,
+) -> i64 {
+    let extra = adjacency_tourism(rules, game, actor);
+    let Some(p) = game.players.get(actor) else {
+        return 0;
+    };
+    let Some(q) = game.players.get(target) else {
+        return 0;
+    };
+    let mut percent = 100 + government_tourism_percent(&p.government, &q.government);
+    if crate::diplomacy::has_open_borders(game, target, actor) {
+        percent += 25;
+    }
+    if game.trade_routes.iter().any(|(_, r)| {
+        r.owner == actor
+            && game
+                .cities
+                .get(r.destination)
+                .is_some_and(|c| c.owner == target)
+    }) {
+        percent += 25
+            + empire_bonus(game, actor, EmpireBonusKind::TradeTourism)
+            + if p.policies.contains("online_communities") {
+                50
+            } else {
+                0
+            };
+    }
+    tourism_to(game, actor, target) + extra * i64::from(percent.max(0)) / 100
+}
+pub fn tourism(game: &Game, actor: PlayerId) -> i32 {
+    let s = tourism_sources(game, actor);
+    (s.secular + s.religious).clamp(0, i64::from(i32::MAX)) as i32
+}
+fn advanced_government(k: &str) -> bool {
+    matches!(
+        k,
+        "democracy"
+            | "fascism"
+            | "communism"
+            | "digital_democracy"
+            | "synthetic_technocracy"
+            | "corporate_libertarianism"
+    )
+}
+pub fn government_tourism_percent(a: &str, b: &str) -> i32 {
+    if a == b {
+        0
+    } else {
+        match (advanced_government(a), advanced_government(b)) {
+            (true, true) => -40,
+            (true, false) | (false, true) => -20,
+            _ => 0,
+        }
+    }
+}
+fn majority_religion(game: &Game, actor: PlayerId) -> Option<ReligionId> {
+    let p = game.players.get(actor)?;
+    let mut n = BTreeMap::<ReligionId, usize>::new();
+    for city in &p.cities {
+        if let Some(r) = game.cities.get(*city).and_then(crate::religion::majority) {
+            *n.entry(r).or_default() += 1;
+        }
+    }
+    n.into_iter()
+        .find(|(_, n)| *n > p.cities.len() / 2)
+        .map(|(r, _)| r)
+}
+pub fn tourism_to(game: &Game, actor: PlayerId, target: PlayerId) -> i64 {
+    let Some(p) = game.players.get(actor) else {
+        return 0;
+    };
+    let Some(q) = game.players.get(target) else {
+        return 0;
+    };
+    if actor == target || q.kind != PlayerKind::Major {
+        return 0;
+    }
+    let mut s = tourism_sources(game, actor);
+    if q.era >= Era::Modern {
+        for &city in &p.cities {
+            if building(game, city, "film_studio") {
+                let bonus = tourism_sources_in_city(game, actor, city);
+                s.secular += bonus.secular;
+                s.religious += bonus.religious;
+            }
+        }
+    }
+    let mut religious_percent = 100;
+    if p.religion.is_some() && p.religion != majority_religion(game, target) {
+        religious_percent -= 50;
+    }
+    if q.civics.contains("the_enlightenment")
+        && !game
+            .world
+            .wonders
+            .get("cristo_redentor")
+            .is_some_and(|&c| owned(game, actor, c))
+    {
+        religious_percent -= 50;
+    }
+    let mut percent = 100 + government_tourism_percent(&p.government, &q.government);
+    // Permission is directional: the destination must open its borders to the source.
+    if crate::diplomacy::has_open_borders(game, target, actor) {
+        percent += 25;
+    }
+    if game.trade_routes.iter().any(|(_, r)| {
+        r.owner == actor
+            && game
+                .cities
+                .get(r.destination)
+                .is_some_and(|c| c.owner == target)
+    }) {
+        percent += 25 + empire_bonus(game, actor, EmpireBonusKind::TradeTourism);
+        if p.policies.contains("online_communities") {
+            percent += 50;
+        }
+    }
+    ((s.secular + s.religious * i64::from(religious_percent.max(0)) / 100)
+        * i64::from(percent.max(0))
+        / 100)
+        .max(0)
+}
+pub fn record_culture(game: &mut Game, actor: PlayerId, amount: i32) {
+    let n = game
+        .systems
+        .culture
+        .lifetime_culture
+        .entry(actor)
+        .or_default();
+    *n = n.saturating_add(i64::from(amount.max(0)));
+}
+pub fn tourist_threshold(game: &Game) -> i64 {
+    (20000 * i64::from(crate::environment::speed_percent(game)) / 100)
+        * i64::from(
+            game.systems
+                .culture
+                .initial_major_count
+                .unwrap_or_else(|| {
+                    game.players
+                        .iter()
+                        .filter(|(_, p)| p.kind == PlayerKind::Major)
+                        .count()
+                        .max(1) as u32
+                })
+                .max(1),
+        )
+}
+pub fn accrue_tourism(game: &mut Game, actor: PlayerId, target: PlayerId, amount: i64) {
+    if game.systems.culture.initial_major_count.is_none() {
+        game.systems.culture.initial_major_count = Some(
+            game.players
+                .iter()
+                .filter(|(_, p)| p.kind == PlayerKind::Major)
+                .count()
+                .max(1) as u32,
+        );
+    }
+    let n = game
+        .systems
+        .culture
+        .tourism_by_target
+        .entry(actor)
+        .or_default()
+        .entry(target)
+        .or_default();
+    *n = n.saturating_add(amount.max(0));
+}
+/// Derived views; lifetime Culture and target pressure are the authoritative counters.
+pub fn domestic_tourists(game: &Game, actor: PlayerId) -> u32 {
+    (game
+        .systems
+        .culture
+        .lifetime_culture
+        .get(&actor)
+        .copied()
+        .unwrap_or(0)
+        / (10000 * i64::from(crate::environment::speed_percent(game)) / 100))
+        .clamp(0, i64::from(u32::MAX)) as u32
+}
+pub fn visiting_tourists(game: &Game, actor: PlayerId) -> u32 {
+    let threshold = tourist_threshold(game);
+    game.systems
+        .culture
+        .tourism_by_target
+        .get(&actor)
+        .into_iter()
+        .flat_map(|flows| flows.iter())
+        .filter(|(target, _)| {
+            game.players
+                .get(**target)
+                .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+        })
+        .map(|(_, pressure)| pressure.max(&0) / threshold)
+        .sum::<i64>()
+        .min(i64::from(u32::MAX)) as u32
+}
+pub fn has_culture_victory(game: &Game, actor: PlayerId) -> bool {
+    let Some(p) = game.players.get(actor) else {
+        return false;
+    };
+    p.alive
+        && p.kind == PlayerKind::Major
+        && game
+            .players
+            .iter()
+            .any(|(id, q)| id != actor && q.alive && q.kind == PlayerKind::Major)
+        && game
+            .players
+            .iter()
+            .filter(|(id, q)| *id != actor && q.alive && q.kind == PlayerKind::Major)
+            .all(|(id, _)| visiting_tourists(game, actor) > domestic_tourists(game, id))
+}
+/// Creation consumes no RNG and creates no work when storage is full.
+pub fn create_relic(game: &mut Game, owner: PlayerId, city: Option<CityId>) -> bool {
+    const RELICS: [&str; 24] = [
+        "Ark of the Covenant",
+        "Beard of the Evangelist",
+        "Blood of the Martyr",
+        "Bones of the Magi",
+        "Book of Thoth",
+        "Casket of the Evangelist",
+        "Chains of the Apostle",
+        "Cincture of the Theotokos",
+        "Eight-Hand Mirror",
+        "Footprint of the Apostle",
+        "Grass-cutting Sword",
+        "Grapevine Cross",
+        "Gundestrup Cauldron",
+        "Holy Grail",
+        "Holy Lance",
+        "Philosopher's Stone",
+        "Robes of the Guru",
+        "Saint Aubert's Skull",
+        "Sandals of the Prophet",
+        "Shroud of Turin",
+        "Silk Texts",
+        "Splinter of the True Cross",
+        "Stone of Scone",
+        "Tooth of the Prophet",
+    ];
+    let Some(p) = game.players.get(owner) else {
+        return false;
+    };
+    let name = RELICS.iter().find(|&&name| {
+        !game
+            .systems
+            .culture
+            .works
+            .iter()
+            .any(|w| w.kind == WorkKind::Relic && w.name == name)
+    });
+    let Some(name) = name else { return false };
+    let mut cities = p.cities.clone();
+    cities.sort_by_key(|&c| (Some(c) != city, c));
+    let location = cities
+        .into_iter()
+        .flat_map(|c| slots(game, c))
+        .find(|s| accepts(s, WorkKind::Relic) && free(game, s));
+    let Some(location) = location else {
+        return false;
+    };
+    let era = p.era;
+    game.systems.culture.works.push(Work {
+        name: (*name).into(),
+        creator: "religious_relic".into(),
+        kind: WorkKind::Relic,
+        era,
+        origin: owner,
+        location,
+    });
+    true
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CultureObservation {
+    pub works: Vec<(u32, Work)>,
+    pub slots: Vec<Slot>,
+    pub race: Vec<(PlayerId, u32, u32)>,
+    pub tourism: i32,
+    pub lifetime_pressure: BTreeMap<PlayerId, i64>,
+}
+pub fn observation(game: &Game, actor: PlayerId) -> CultureObservation {
+    let met = game.players.get(actor).map(|p| &p.met);
+    CultureObservation {
+        works: game
+            .systems
+            .culture
+            .works
+            .iter()
+            .enumerate()
+            .filter(|(i, w)| {
+                !game.systems.culture.destroyed_works.contains(&(*i as u32))
+                    && owned(game, actor, w.location.city)
+            })
+            .map(|(i, w)| (i as u32, w.clone()))
+            .collect(),
+        slots: game
+            .cities
+            .iter()
+            .filter(|(_, c)| c.owner == actor)
+            .flat_map(|(id, _)| slots(game, id))
+            .collect(),
+        race: game
+            .players
+            .iter()
+            .filter(|(id, p)| {
+                p.kind == PlayerKind::Major && (*id == actor || met.is_some_and(|m| m.contains(id)))
+            })
+            .map(|(id, _)| (id, domestic_tourists(game, id), visiting_tourists(game, id)))
+            .collect(),
+        tourism: tourism(game, actor),
+        lifetime_pressure: game
+            .systems
+            .culture
+            .tourism_by_target
+            .get(&actor)
+            .cloned()
+            .unwrap_or_default(),
+    }
+}
+
+/// Permanent park amenities are derived so capture and razing cannot leave stale bonuses.
+pub fn park_amenities(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    game.systems
+        .culture
+        .parks
+        .iter()
+        .filter_map(|park| game.cities.get(park.city).map(|owner| (park, owner)))
+        .filter(|(_, owner)| owner.owner == c.owner)
+        .map(|(park, owner)| {
+            if park.city == city {
+                200
+            } else {
+                let mut closest: Vec<_> = game
+                    .cities
+                    .iter()
+                    .filter(|(id, c)| *id != park.city && c.owner == owner.owner)
+                    .map(|(id, c)| {
+                        (
+                            game.board.distance(owner.plot, c.plot).unwrap_or(u32::MAX),
+                            id,
+                        )
+                    })
+                    .collect();
+                closest.sort();
+                if closest.into_iter().take(4).any(|(_, id)| id == city) {
+                    100
+                } else {
+                    0
+                }
+            }
+        })
+        .sum()
+}
+
+/// Art has a ten-turn placement lock; artifacts must leave a full museum.
+pub fn work_move_allowed(game: &Game, work: u32) -> bool {
+    if game.systems.culture.destroyed_works.contains(&work) {
+        return false;
+    }
+    let Some(w) = game.systems.culture.works.get(work as usize) else {
+        return false;
+    };
+    match w.kind {
+        WorkKind::Art(_) => game
+            .systems
+            .culture
+            .work_created_turn
+            .get(&work)
+            .is_none_or(|&placed| game.turn.saturating_sub(placed) >= 10),
+        WorkKind::Artifact => {
+            game.systems
+                .culture
+                .works
+                .iter()
+                .enumerate()
+                .filter(|(i, w2)| {
+                    !game.systems.culture.destroyed_works.contains(&(*i as u32))
+                        && w2.location.city == w.location.city
+                        && w2.location.building == w.location.building
+                })
+                .count()
+                == slots(game, w.location.city)
+                    .iter()
+                    .filter(|s| s.building == w.location.building)
+                    .count()
+        }
+        _ => true,
+    }
+}
+pub fn on_city_removed(game: &mut Game, city: CityId) {
+    for (i, w) in game.systems.culture.works.iter().enumerate() {
+        if w.location.city == city {
+            game.systems.culture.destroyed_works.insert(i as u32);
+        }
+    }
+    game.systems.culture.parks.retain(|p| p.city != city);
+    game.systems
+        .culture
+        .archaeologist_museum
+        .retain(|_, c| *c != city);
+}
+
+pub fn observation_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureObservation {
+    let mut result = observation(game, actor);
+    result.tourism = tourism_with_rules(rules, game, actor);
+    result
+}

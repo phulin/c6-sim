@@ -1,0 +1,2543 @@
+//! Public-reference Great People effects. Numerical values use hundredths of yields.
+use super::*;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum EmpireBonusKind {
+    WarWearinessReduction,
+    LandHealing,
+    CityStateTradeFaith,
+    NavalSight,
+    NavalOcean,
+    NavalStrength,
+    NavalRangedProduction,
+    SeaPlunder,
+    DomesticDistrictGold,
+    HappinessYields,
+    IndustrialCultureBomb,
+    NavalFlanking,
+    NavalRaiderProduction,
+    TradeStrategicGold,
+    DiplomaticVisibility,
+    SpaceProduction,
+    TradeTourism,
+    MilitaryProduction,
+    LandFlanking,
+    ArtifactTourism,
+    CampusTourism,
+    IndustrialTourism,
+    FreePeoplePoints,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum CityBonusKind {
+    ForeignTradeGold,
+    ExtraDistricts,
+    Appeal,
+    Loyalty,
+    MediciBankSlots,
+    AdjacencyTourism,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DistrictBonusKind {
+    FaithAdjacencyScience,
+    AirSlots,
+    RegionalRange,
+    RegionalProduction,
+    RegionalAmenities,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum PersonEffect {
+    Boost {
+        technology: String,
+        complete_if_boosted: bool,
+    },
+    RandomResearch {
+        count: u32,
+        first: Era,
+        last: Era,
+        civic: bool,
+        complete: bool,
+    },
+    Building(String),
+    BuildingYield {
+        building: String,
+        yields: Yields,
+    },
+    Yield(Yields),
+    AdjacentScience {
+        feature: ScienceFeature,
+        amount: i32,
+    },
+    WonderProduction {
+        amount: i32,
+        early_double: bool,
+    },
+    TreasuryWonder,
+    ProjectProduction(i32),
+    Promotion {
+        experience_percent: i32,
+    },
+    Formation(crate::tactics::Formation),
+    Spawn {
+        unit: String,
+        promoted: bool,
+        movement: i32,
+    },
+    NavalMelee,
+    ConvertBarbarians,
+    Musketmen,
+    ExtraDistrict,
+    Housing(i32),
+    Amenities(i32),
+    GovernorTitle,
+    Envoys(u32),
+    Resource {
+        key: String,
+        copies: i32,
+    },
+    TileLuxury,
+    AnnexTile,
+    CityStateEnvoys(u32),
+    CityStateSuzerain,
+    AbsorbCityState,
+    CityBonus {
+        key: CityBonusKind,
+        value: i32,
+    },
+    DistrictBonus {
+        key: DistrictBonusKind,
+        value: i32,
+    },
+    EmpireBonus {
+        key: EmpireBonusKind,
+        value: i32,
+    },
+    ResourcePerTurn {
+        key: String,
+        copies: i32,
+    },
+    TradeCapacity(u32),
+    Reveal(String),
+    Relic,
+    FreePeoplePoints(i32),
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum ScienceFeature {
+    Mountain,
+    NaturalWonder,
+    Rainforest,
+    Artifact,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PeopleState {
+    #[serde(default)]
+    pub resource_income: BTreeMap<PlayerId, BTreeMap<String, i32>>,
+    #[serde(default)]
+    pub revealed_resources: BTreeMap<PlayerId, BTreeSet<String>>,
+    #[serde(default)]
+    pub races: BTreeMap<Class, Race>,
+    #[serde(default)]
+    pub pass_discounts: BTreeMap<String, i32>,
+    pub race_rng: BTreeMap<Class, crate::rng::Rng>,
+    pub empire: BTreeMap<PlayerId, BTreeMap<EmpireBonusKind, i32>>,
+    pub cities: BTreeMap<CityId, BTreeMap<CityBonusKind, i32>>,
+    pub districts: BTreeMap<DistrictId, BTreeMap<DistrictBonusKind, i32>>,
+    pub unit_experience_percent: BTreeMap<UnitId, i32>,
+    pub unit_movement: BTreeMap<UnitId, i32>,
+    pub building_yields: BTreeMap<PlayerId, BTreeMap<String, Yields>>,
+}
+pub fn empire_bonus(game: &Game, actor: PlayerId, key: EmpireBonusKind) -> i32 {
+    game.systems
+        .culture
+        .people_effects
+        .empire
+        .get(&actor)
+        .and_then(|m| m.get(&key))
+        .copied()
+        .unwrap_or(0)
+}
+pub fn city_bonus(game: &Game, city: CityId, key: CityBonusKind) -> i32 {
+    game.systems
+        .culture
+        .people_effects
+        .cities
+        .get(&city)
+        .and_then(|m| m.get(&key))
+        .copied()
+        .unwrap_or(0)
+}
+pub fn district_bonus(game: &Game, district: DistrictId, key: DistrictBonusKind) -> i32 {
+    game.systems
+        .culture
+        .people_effects
+        .districts
+        .get(&district)
+        .and_then(|m| m.get(&key))
+        .copied()
+        .unwrap_or(0)
+}
+fn add_empire(game: &mut Game, actor: PlayerId, key: EmpireBonusKind, n: i32) {
+    *game
+        .systems
+        .culture
+        .people_effects
+        .empire
+        .entry(actor)
+        .or_default()
+        .entry(key)
+        .or_default() += n;
+}
+fn era_cost(era: Era) -> i32 {
+    match era {
+        Era::Ancient | Era::Classical => 6000,
+        Era::Medieval => 12000,
+        Era::Renaissance => 24000,
+        Era::Industrial => 42000,
+        Era::Modern => 66000,
+        Era::Atomic => 96000,
+        _ => 132000,
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Race {
+    pub definition: String,
+    pub cost: i32,
+    pub appearance_era: Era,
+}
+fn race_pool(game: &Game, class: Class) -> Vec<&'static PersonDef> {
+    let available: Vec<_> = roster()
+        .iter()
+        .filter(|d| {
+            d.class == class
+                && !game.systems.culture.claimed.contains(&d.id)
+                && !game.systems.culture.skipped.contains(&d.id)
+        })
+        .collect();
+    let world = game.world.era.max(Era::Classical);
+    let era = available
+        .iter()
+        .filter(|d| d.era >= world)
+        .map(|d| d.era)
+        .min();
+    available
+        .into_iter()
+        .filter(|d| Some(d.era) == era)
+        .collect()
+}
+fn race_base_cost(game: &Game, d: &PersonDef) -> i32 {
+    let mut cost = i64::from(era_cost(d.era));
+    if !matches!(
+        d.class,
+        Class::Writer | Class::Artist | Class::Musician | Class::Prophet
+    ) {
+        let diff = (d.era as i32 - game.world.era.max(Era::Classical) as i32).max(0);
+        for _ in 0..diff {
+            cost = cost * (100 + 30 * i64::from(diff)) / 100;
+        }
+    }
+    let speed = crate::environment::speed_percent(game);
+    (cost * i64::from(speed) / 100).min(i64::from(i32::MAX)) as i32 / 100 * 100
+}
+pub(super) fn race_candidate(game: &Game, class: Class) -> Option<&'static PersonDef> {
+    if class == Class::Prophet
+        && (remaining_prophets(game) == 0
+            || game.world.religions.len() >= crate::religion::religion_limit(game))
+    {
+        return None;
+    }
+    if let Some(r) = game.systems.culture.people_effects.races.get(&class) {
+        if let Some(d) = roster().iter().find(|d| {
+            d.id == r.definition
+                && !game.systems.culture.claimed.contains(&d.id)
+                && !game.systems.culture.skipped.contains(&d.id)
+        }) {
+            return Some(d);
+        }
+    }
+    let pool = race_pool(game, class);
+    let mut rng = game
+        .systems
+        .culture
+        .people_effects
+        .race_rng
+        .get(&class)
+        .cloned()
+        .unwrap_or_else(|| crate::rng::Rng::new(game.seed ^ class as u64));
+    Some(pool[rng.below(pool.len() as u32)? as usize])
+}
+pub fn initialize_people_races(game: &mut Game) {
+    for class in Class::ALL {
+        prepare_race(game, class);
+    }
+}
+fn prepare_race(game: &mut Game, class: Class) {
+    let pool = race_pool(game, class);
+    if pool.is_empty() {
+        game.systems.culture.people_effects.races.remove(&class);
+        return;
+    }
+    let rng = game
+        .systems
+        .culture
+        .people_effects
+        .race_rng
+        .entry(class)
+        .or_insert_with(|| crate::rng::Rng::new(game.seed ^ class as u64));
+    let d = pool[rng.below(pool.len() as u32).unwrap() as usize];
+    let race = Race {
+        definition: d.id.clone(),
+        cost: race_base_cost(game, d),
+        appearance_era: game.world.era,
+    };
+    game.systems
+        .culture
+        .people_effects
+        .races
+        .insert(class, race);
+}
+pub(super) fn advance_race(game: &mut Game, class: Class) {
+    if !game
+        .systems
+        .culture
+        .people_effects
+        .races
+        .contains_key(&class)
+    {
+        let count = race_pool(game, class).len();
+        game.systems
+            .culture
+            .people_effects
+            .race_rng
+            .entry(class)
+            .or_insert_with(|| crate::rng::Rng::new(game.seed ^ class as u64))
+            .below(count as u32);
+    }
+    game.systems.culture.people_effects.races.remove(&class);
+}
+pub fn recruitment_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
+    let cost = game
+        .systems
+        .culture
+        .people_effects
+        .races
+        .get(&d.class)
+        .filter(|r| r.definition == d.id)
+        .map(|r| r.cost)
+        .unwrap_or_else(|| race_base_cost(game, d));
+    (cost
+        - game
+            .systems
+            .culture
+            .people_effects
+            .pass_discounts
+            .get(&d.id)
+            .copied()
+            .unwrap_or(0)
+        - empire_bonus(game, actor, EmpireBonusKind::FreePeoplePoints))
+    .max(0)
+}
+pub fn remaining_prophets(game: &Game) -> usize {
+    let cap = crate::religion::religion_limit(game);
+    cap.saturating_sub(
+        game.systems
+            .culture
+            .people
+            .iter()
+            .filter(|p| {
+                roster()
+                    .iter()
+                    .any(|d| d.id == p.definition && d.class == Class::Prophet)
+            })
+            .count(),
+    )
+}
+pub fn definition_charges(d: &PersonDef) -> u32 {
+    if let Ability::Works(works) = &d.ability {
+        return works.len() as u32;
+    }
+    match d.id.as_str() {
+        "marcus_licinius_crassus" | "james_of_st_george" => 3,
+        "imhotep"
+        | "isidore_of_miletus"
+        | "filippo_brunelleschi"
+        | "gustave_eiffel"
+        | "dandara"
+        | "john_a_roebling" => 2,
+        _ => 1,
+    }
+}
+pub(super) fn on_recruit(game: &mut Game, actor: PlayerId, d: &PersonDef, points_cost: i32) {
+    prepare_race(game, d.class);
+    crate::engine::emit_game_event(
+        game,
+        crate::engine::GameEvent::GreatPersonRecruited {
+            actor,
+            person: d.id.clone(),
+            class: d.class,
+            points_cost,
+        },
+    );
+}
+
+pub fn can_move(game: &Game, actor: PlayerId, person: u32, to: PlotId) -> bool {
+    let Some(p) = game.systems.culture.people.get(person as usize) else {
+        return false;
+    };
+    let Some((current, movement)) = p.on_map() else {
+        return false;
+    };
+    p.owner == actor
+        && p.charges > 0
+        && movement > 0
+        && game.board.neighbors(current).contains(&to)
+        && game
+            .players
+            .get(actor)
+            .is_some_and(|a| a.visible.contains(&to))
+        && game.board.get(to).is_some_and(|t| {
+            t.terrain != Terrain::Mountain
+                && person_terrain_access(game, p, t)
+                && (roster()
+                    .iter()
+                    .find(|d| d.id == p.definition)
+                    .is_none_or(|d| d.class != Class::Admiral)
+                    || crate::query::is_water(t)
+                    || t.city.is_some())
+                && (t.owner.is_none_or(|o| o == actor)
+                    || matches!(p.definition.as_str(), "matthew_perry" | "zhou_daguan")
+                    || t.owner.is_some_and(|o| {
+                        crate::diplomacy::has_open_borders(game, o, actor)
+                            || crate::systems::is_at_war(game, actor, o)
+                    }))
+        })
+}
+fn target_plot(game: &Game, t: &Target) -> Option<PlotId> {
+    match t {
+        Target::City(c) | Target::Slot(Slot { city: c, .. }) => game.cities.get(*c).map(|c| c.plot),
+        Target::Unit(u) => game.units.get(*u).map(|u| u.plot),
+        Target::Plot(p) => Some(*p),
+        Target::District(d) => game.districts.get(*d).map(|d| d.plot),
+    }
+}
+fn target_city(game: &Game, t: &Target) -> Option<CityId> {
+    match t {
+        Target::City(c) | Target::Slot(Slot { city: c, .. }) => Some(*c),
+        Target::District(d) => game.districts.get(*d).map(|d| d.city),
+        Target::Plot(p) => game
+            .cities
+            .iter()
+            .find(|(_, c)| c.territory.contains(p))
+            .map(|(id, _)| id),
+        _ => None,
+    }
+}
+fn target_district(game: &Game, t: &Target, kind: &str) -> Option<DistrictId> {
+    if let Target::District(d) = t {
+        return game
+            .districts
+            .get(*d)
+            .filter(|x| kind.is_empty() || district_family(&x.kind) == kind)
+            .map(|_| *d);
+    }
+    target_city(game, t)
+        .and_then(|c| game.cities.get(c))
+        .and_then(|c| {
+            c.districts.iter().copied().find(|id| {
+                game.districts
+                    .get(*id)
+                    .is_some_and(|d| kind.is_empty() || district_family(&d.kind) == kind)
+            })
+        })
+}
+fn citystate(game: &Game, t: &Target) -> Option<PlayerId> {
+    target_city(game, t)
+        .and_then(|c| game.cities.get(c))
+        .map(|c| c.owner)
+        .filter(|p| {
+            game.players
+                .get(*p)
+                .is_some_and(|p| p.kind == PlayerKind::CityState)
+        })
+}
+fn effects(d: &PersonDef) -> Vec<PersonEffect> {
+    if let Ability::Effects(e) = &d.ability {
+        e.clone()
+    } else {
+        vec![]
+    }
+}
+
+pub fn required_district(d: &PersonDef) -> Option<&'static str> {
+    match d.id.as_str() {
+        "joseph_paxton" => return Some("entertainment_complex"),
+        "horatio_nelson" => return Some("harbor"),
+        "carl_sagan" | "stephanie_kwolek" => return Some("spaceport"),
+        _ => {}
+    }
+    match d.class {
+        Class::Scientist => match d.id.as_str() {
+            "hildegard_of_bingen" => Some("holy_site"),
+            "galileo_galilei"
+            | "charles_darwin"
+            | "janaki_ammal"
+            | "mary_leakey"
+            | "margaret_mead"
+            | "abu_al_qasim_al_zahrawi" => None,
+            _ => Some("campus"),
+        },
+        Class::Engineer => match d.id.as_str() {
+            "leonardo_da_vinci" | "james_watt" | "mimar_sinan" | "nikola_tesla" => {
+                Some("industrial_zone")
+            }
+            "robert_goddard" | "sergei_korolev" | "wernher_von_braun" => Some("spaceport"),
+            _ => None,
+        },
+        Class::Merchant => match d.id.as_str() {
+            "colaeus" | "marcus_licinius_crassus" | "zhou_daguan" | "stamford_raffles" => None,
+            _ => Some("commercial_hub"),
+        },
+        _ => None,
+    }
+}
+pub(super) fn can_activate(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    index: u32,
+    target: &Target,
+) -> bool {
+    let Some(p) = game
+        .systems
+        .culture
+        .people
+        .get(index as usize)
+        .filter(|p| p.owner == actor && p.charges > 0)
+    else {
+        return false;
+    };
+    let Some((current, _movement)) = p.on_map().filter(|(_, movement)| *movement > 0) else {
+        return false;
+    };
+    let Some(d) = roster().iter().find(|d| d.id == p.definition) else {
+        return false;
+    };
+    let Some(plot) = activation_plot(game, d, target) else {
+        return false;
+    };
+    let allowed_distance = if matches!(target, Target::Unit(_)) {
+        1
+    } else {
+        0
+    };
+    if !game
+        .board
+        .distance(current, plot)
+        .is_some_and(|n| n <= allowed_distance)
+    {
+        return false;
+    }
+    if let Ability::Works(works) = &d.ability {
+        return matches!(target,Target::Slot(s) if works.get(p.activations as usize).is_some_and(|w|slot_valid(game,actor,s,w.1)&&free(game,s)));
+    }
+    let effects = effects(d);
+    if effects.is_empty() {
+        return false;
+    }
+    if let Some(kind) = required_district(d) {
+        if !target_district(game, target, kind)
+            .and_then(|i| game.districts.get(i))
+            .is_some_and(|x| !x.pillaged && owned(game, actor, x.city))
+        {
+            return false;
+        }
+    }
+    if effects
+        .iter()
+        .any(|e| matches!(e, PersonEffect::Promotion { .. }))
+    {
+        if !matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|!crate::tactics::promotion_choices(rules,u).is_empty()))
+        {
+            return false;
+        }
+    }
+    effects.iter().all(|e|match e{
+        PersonEffect::Promotion{..}=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&rules.units.get(&u.kind).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral {Domain::Sea}else{Domain::Land}))),
+        PersonEffect::Formation(n)=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&crate::tactics::formation(game,*id)<n.size()&&rules.units.get(&u.kind).is_some_and(|u|u.melee>0&&u.class!=UnitClass::GiantDeathRobot&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}))),
+        PersonEffect::WonderProduction{..}|PersonEffect::TreasuryWonder=>target_city(game,target).and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(c.production,Some(Production::Wonder{..}))),
+        PersonEffect::ProjectProduction(_)=>target_city(game,target).and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(&c.production,Some(Production::Project(k)) if space_project(k))),
+        PersonEffect::CityStateEnvoys(_)|PersonEffect::CityStateSuzerain|PersonEffect::AbsorbCityState=>citystate(game,target).is_some(),
+        PersonEffect::AnnexTile=>matches!(target,Target::Plot(id) if game.board.get(*id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&game.players.get(actor).is_some_and(|p|p.cities.iter().any(|c|game.cities.get(*c).is_some_and(|c|game.board.distance(c.plot,*id).is_some_and(|n|n<=3))))),
+        PersonEffect::TileLuxury=>game.board.get(plot).and_then(|t|t.resource.as_ref()).and_then(|r|rules.resources.get(r)).is_some_and(|r|r.class==ResourceClass::Luxury),
+        PersonEffect::Building(k)=>rules.buildings.get(k).is_some_and(|b|target_district(game,target,&b.district).is_some()),
+        PersonEffect::Spawn{unit,..}=>rules.units.contains_key(unit)&&game.board.get(plot).is_some_and(|t|rules.units[unit].domain==if crate::query::is_water(t){Domain::Sea}else{Domain::Land}),
+        PersonEffect::NavalMelee=>game.board.get(plot).is_some_and(crate::query::is_water)&&rules.units.values().any(|u|u.class==UnitClass::NavalMelee),
+        PersonEffect::Relic=>game.systems.culture.works.iter().filter(|w|w.kind==WorkKind::Relic).count()<24&&matches!(target,Target::Slot(s) if slot_valid(game,actor,s,WorkKind::Relic)&&free(game,s)),
+        PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>target_city(game,target).is_some_and(|c|owned(game,actor,c)),
+        PersonEffect::DistrictBonus{..}=>target_district(game,target,"").is_some_and(|i|game.districts.get(i).is_some_and(|d|owned(game,actor,d.city))),
+        _=>true,
+    })
+}
+fn grant_yields(game: &mut Game, actor: PlayerId, y: Yields) {
+    let p = game.players.get_mut(actor).unwrap();
+    p.gold += y.gold;
+    p.faith += y.faith;
+    p.science_progress += y.science;
+    p.culture_progress += y.culture;
+    *game
+        .systems
+        .culture
+        .lifetime_culture
+        .entry(actor)
+        .or_default() += i64::from(y.culture);
+}
+fn spawn(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    plot: PlotId,
+    key: &str,
+    promoted: bool,
+    movement: i32,
+) {
+    let id = crate::engine::create_unit(rules, game, actor, key, plot);
+    let u = game.units.get_mut(id).unwrap();
+    u.movement += movement;
+    if promoted {
+        crate::tactics::grant_free_promotion(rules, game, id, 1)
+            .expect("promotable granted military unit");
+    }
+    if movement != 0 {
+        game.systems
+            .culture
+            .people_effects
+            .unit_movement
+            .insert(id, movement);
+    }
+}
+fn boost(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: String,
+    civic: bool,
+    complete: bool,
+) {
+    if complete {
+        crate::engine::grant_research(rules, game, actor, &key, civic)
+            .expect("public GP research key");
+        return;
+    }
+    let p = game.players.get_mut(actor).unwrap();
+    if civic {
+        p.boosted_civics.insert(key.clone());
+    } else {
+        p.boosted_techs.insert(key.clone());
+    }
+    let progress = if civic {
+        p.culture_progress
+    } else {
+        p.science_progress
+    };
+    let selected = if civic {
+        p.civic.as_deref()
+    } else {
+        p.researching.as_deref()
+    } == Some(key.as_str());
+    if selected
+        && crate::query::research_cost_in_game(rules, game, actor, &key, civic)
+            .is_some_and(|n| progress >= n)
+    {
+        crate::engine::grant_research(rules, game, actor, &key, civic)
+            .expect("boosted GP research");
+    }
+}
+
+pub(super) fn activate(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    index: u32,
+    p: &Person,
+    d: &PersonDef,
+    target: Target,
+) {
+    let completion_city = target_city(game, &target);
+    if let Ability::Works(works) = &d.ability {
+        let (name, kind) = works[p.activations as usize].clone();
+        let Target::Slot(location) = target else {
+            unreachable!()
+        };
+        let work = game.systems.culture.works.len() as u32;
+        game.systems
+            .culture
+            .work_created_turn
+            .insert(work, game.turn);
+        game.systems.culture.works.push(Work {
+            name,
+            kind,
+            creator: d.id.clone(),
+            era: d.era,
+            origin: actor,
+            location,
+        });
+    } else {
+        let plot = activation_plot(game, d, &target).unwrap();
+        let city = target_city(game, &target);
+        for effect in effects(d) {
+            match effect {
+                PersonEffect::Boost {
+                    technology,
+                    complete_if_boosted,
+                } => {
+                    let complete = complete_if_boosted
+                        && game
+                            .players
+                            .get(actor)
+                            .unwrap()
+                            .boosted_techs
+                            .contains(&technology);
+                    boost(rules, game, actor, technology, false, complete);
+                }
+                PersonEffect::RandomResearch {
+                    count,
+                    first,
+                    last,
+                    civic,
+                    complete,
+                } => {
+                    let p = game.players.get(actor).unwrap();
+                    let defs = if civic {
+                        &rules.civics
+                    } else {
+                        &rules.technologies
+                    };
+                    let mut eligible: Vec<_> = defs
+                        .iter()
+                        .filter(|(k, d)| {
+                            d.era >= first
+                                && d.era <= last
+                                && (!complete
+                                    || d.prerequisites.iter().all(|k| {
+                                        if civic {
+                                            p.civics.contains(k)
+                                        } else {
+                                            p.technologies.contains(k)
+                                        }
+                                    }))
+                                && if civic {
+                                    !p.civics.contains(*k)
+                                        && (complete || !p.boosted_civics.contains(*k))
+                                } else {
+                                    !p.technologies.contains(*k)
+                                        && (complete || !p.boosted_techs.contains(*k))
+                                }
+                        })
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    for _ in 0..count {
+                        let Some(i) = game.rng.gameplay.below(eligible.len() as u32) else {
+                            break;
+                        };
+                        let key = eligible.remove(i as usize);
+                        boost(rules, game, actor, key, civic, complete);
+                    }
+                }
+                PersonEffect::Building(key) => {
+                    let key = crate::civilization::replacement_for(
+                        rules,
+                        game.players.get(actor).unwrap(),
+                        crate::civilization::ContentKind::Building,
+                        &key,
+                    )
+                    .to_owned();
+                    crate::engine::grant_building(rules, game, city.unwrap(), &key)
+                        .expect("validated free building grant");
+                }
+                PersonEffect::BuildingYield { building, yields } => {
+                    *game
+                        .systems
+                        .culture
+                        .people_effects
+                        .building_yields
+                        .entry(actor)
+                        .or_default()
+                        .entry(building)
+                        .or_default() += yields
+                }
+                PersonEffect::Yield(y) => grant_yields(game, actor, y),
+                PersonEffect::AdjacentScience { feature, amount } => {
+                    let count = match feature {
+                        ScienceFeature::Artifact => game
+                            .systems
+                            .culture
+                            .works
+                            .iter()
+                            .filter(|w| {
+                                Some(w.location.city) == city && w.kind == WorkKind::Artifact
+                            })
+                            .count(),
+                        _ => game
+                            .board
+                            .neighbors(plot)
+                            .into_iter()
+                            .chain(std::iter::once(plot))
+                            .filter(|id| {
+                                game.board.get(*id).is_some_and(|t| match feature {
+                                    ScienceFeature::Mountain => {
+                                        *id != plot && t.terrain == Terrain::Mountain
+                                    }
+                                    ScienceFeature::NaturalWonder => {
+                                        crate::geography::natural_wonder_at(game, *id).is_some()
+                                    }
+                                    ScienceFeature::Rainforest => {
+                                        t.feature == Some(Feature::Rainforest)
+                                    }
+                                    _ => false,
+                                })
+                            })
+                            .count(),
+                    };
+                    grant_yields(
+                        game,
+                        actor,
+                        Yields {
+                            science: amount * count as i32,
+                            ..Yields::ZERO
+                        },
+                    );
+                }
+                PersonEffect::WonderProduction {
+                    amount,
+                    early_double,
+                } => {
+                    let c = city.unwrap();
+                    let double=early_double&&game.cities.get(c).and_then(|c|c.production.as_ref()).is_some_and(|p|matches!(p,Production::Wonder{kind,..} if rules.wonders.get(kind).is_some_and(|w|w.requirements.technology.as_ref().and_then(|k|rules.technologies.get(k)).is_none_or(|d|d.era<=Era::Classical)&&w.requirements.civic.as_ref().and_then(|k|rules.civics.get(k)).is_none_or(|d|d.era<=Era::Classical))));
+                    game.cities.get_mut(c).unwrap().production_progress +=
+                        amount * if double { 2 } else { 1 };
+                }
+                PersonEffect::TreasuryWonder => {
+                    let c = city.unwrap();
+                    let max = game.players.get(actor).unwrap().gold / 2;
+                    let remaining = game
+                        .cities
+                        .get(c)
+                        .and_then(|c| {
+                            c.production.as_ref().and_then(|p| {
+                                if let Production::Wonder { kind, .. } = p {
+                                    rules
+                                        .wonders
+                                        .get(kind)
+                                        .map(|d| (d.cost - c.production_progress).max(0))
+                                } else {
+                                    None
+                                }
+                            })
+                        })
+                        .unwrap_or(0);
+                    let n = max.min(remaining);
+                    game.players.get_mut(actor).unwrap().gold -= 2 * n;
+                    game.cities.get_mut(c).unwrap().production_progress += n;
+                }
+                PersonEffect::ProjectProduction(n) => {
+                    game.cities
+                        .get_mut(city.unwrap())
+                        .unwrap()
+                        .production_progress += n
+                }
+                PersonEffect::Promotion { experience_percent } => {
+                    let Target::Unit(id) = target else {
+                        unreachable!()
+                    };
+                    crate::tactics::grant_free_promotion(rules, game, id, 1)
+                        .expect("validated GP promotion");
+                    *game
+                        .systems
+                        .culture
+                        .people_effects
+                        .unit_experience_percent
+                        .entry(id)
+                        .or_default() += experience_percent;
+                }
+                PersonEffect::Formation(n) => {
+                    let Target::Unit(id) = target else {
+                        unreachable!()
+                    };
+                    crate::tactics::grant_formation(rules, game, id, n)
+                        .expect("validated GP formation");
+                }
+                PersonEffect::Spawn {
+                    unit,
+                    promoted,
+                    movement,
+                } => spawn(rules, game, actor, plot, &unit, promoted, movement),
+                PersonEffect::NavalMelee => {
+                    let p = game.players.get(actor).unwrap();
+                    let key = rules
+                        .units
+                        .iter()
+                        .filter(|(_, u)| u.class == UnitClass::NavalMelee && u.era <= p.era)
+                        .max_by_key(|(_, u)| u.era)
+                        .map(|(k, _)| k.clone())
+                        .unwrap_or("galley".into());
+                    spawn(rules, game, actor, plot, &key, false, 2);
+                }
+                PersonEffect::ConvertBarbarians => {
+                    let units: Vec<_> = game
+                        .units
+                        .iter()
+                        .filter(|(_, u)| {
+                            game.players
+                                .get(u.owner)
+                                .is_some_and(|p| p.kind == PlayerKind::Barbarian)
+                                && game.board.distance(plot, u.plot).is_some_and(|d| d <= 1)
+                        })
+                        .map(|(id, _)| id)
+                        .collect();
+                    for id in units {
+                        let u = game.units.get_mut(id).unwrap();
+                        let old = u.owner;
+                        u.owner = actor;
+                        game.players
+                            .get_mut(old)
+                            .unwrap()
+                            .units
+                            .retain(|u| *u != id);
+                        game.players.get_mut(actor).unwrap().units.push(id);
+                    }
+                }
+                PersonEffect::Musketmen => {
+                    let plots: Vec<_> = game
+                        .cities
+                        .get(city.unwrap())
+                        .unwrap()
+                        .districts
+                        .iter()
+                        .filter_map(|id| game.districts.get(*id))
+                        .filter(|d| {
+                            d.kind != "encampment"
+                                && d.kind != "city_center"
+                                && !game.units.iter().any(|(_, u)| u.plot == d.plot)
+                        })
+                        .map(|d| d.plot)
+                        .collect();
+                    for p in plots {
+                        spawn(rules, game, actor, p, "musketman", false, 0);
+                    }
+                }
+                PersonEffect::ExtraDistrict => {
+                    *game
+                        .systems
+                        .culture
+                        .people_effects
+                        .cities
+                        .entry(city.unwrap())
+                        .or_default()
+                        .entry(CityBonusKind::ExtraDistricts)
+                        .or_default() += 1
+                }
+                PersonEffect::Housing(n) => {
+                    game.cities.get_mut(city.unwrap()).unwrap().housing_bonus += n
+                }
+                PersonEffect::Amenities(n) => {
+                    game.cities.get_mut(city.unwrap()).unwrap().amenities_bonus += n
+                }
+                PersonEffect::GovernorTitle => {
+                    game.players.get_mut(actor).unwrap().governor_titles += 1
+                }
+                PersonEffect::Envoys(n) => {
+                    game.players.get_mut(actor).unwrap().unassigned_envoys += n
+                }
+                PersonEffect::Resource { key, copies } => {
+                    *game
+                        .players
+                        .get_mut(actor)
+                        .unwrap()
+                        .resources
+                        .entry(key.clone())
+                        .or_default() += copies;
+                }
+                PersonEffect::TileLuxury => {
+                    let key = game.board.get(plot).unwrap().resource.clone().unwrap();
+                    *game
+                        .players
+                        .get_mut(actor)
+                        .unwrap()
+                        .resources
+                        .entry(key)
+                        .or_default() += 1;
+                }
+                PersonEffect::AnnexTile => {
+                    let c = game
+                        .players
+                        .get(actor)
+                        .unwrap()
+                        .cities
+                        .iter()
+                        .copied()
+                        .min_by_key(|c| {
+                            game.cities
+                                .get(*c)
+                                .and_then(|c| game.board.distance(c.plot, plot))
+                        })
+                        .unwrap();
+                    game.board.get_mut(plot).unwrap().owner = Some(actor);
+                    game.cities.get_mut(c).unwrap().territory.insert(plot);
+                }
+                PersonEffect::CityStateEnvoys(n) => {
+                    let cs = citystate(game, &target).unwrap();
+                    crate::diplomacy::grant_envoys(rules, game, actor, cs, n);
+                }
+                PersonEffect::CityStateSuzerain => {
+                    let cs = citystate(game, &target).unwrap();
+                    let max = game
+                        .players
+                        .iter()
+                        .filter(|(id, _)| *id != actor)
+                        .map(|(_, p)| p.envoys.get(&cs).copied().unwrap_or(0))
+                        .max()
+                        .unwrap_or(0);
+                    let own = game
+                        .players
+                        .get(actor)
+                        .unwrap()
+                        .envoys
+                        .get(&cs)
+                        .copied()
+                        .unwrap_or(0);
+                    game.players
+                        .get_mut(actor)
+                        .unwrap()
+                        .envoys
+                        .insert(cs, own.max(max + 1).max(3));
+                    for (id, p) in game.players.iter_mut() {
+                        if id != actor {
+                            p.envoys.remove(&cs);
+                        }
+                    }
+                }
+                PersonEffect::AbsorbCityState => {
+                    let cs = citystate(game, &target).unwrap();
+                    let cities = game.players.get(cs).unwrap().cities.clone();
+                    for c in cities {
+                        crate::engine::transfer_city(game, c, actor).unwrap();
+                        *game
+                            .systems
+                            .culture
+                            .people_effects
+                            .cities
+                            .entry(c)
+                            .or_default()
+                            .entry(CityBonusKind::Loyalty)
+                            .or_default() += 10;
+                    }
+                    game.players.get_mut(cs).unwrap().alive = false;
+                }
+                PersonEffect::CityBonus { key, value } => {
+                    *game
+                        .systems
+                        .culture
+                        .people_effects
+                        .cities
+                        .entry(city.unwrap())
+                        .or_default()
+                        .entry(key.clone())
+                        .or_default() += value;
+                    if key == CityBonusKind::Appeal {
+                        let plots = game.cities.get(city.unwrap()).unwrap().territory.clone();
+                        for p in plots {
+                            game.board.get_mut(p).unwrap().appeal += value as i16;
+                        }
+                    }
+                }
+                PersonEffect::DistrictBonus { key, value } => {
+                    let id = target_district(game, &target, "").unwrap();
+                    *game
+                        .systems
+                        .culture
+                        .people_effects
+                        .districts
+                        .entry(id)
+                        .or_default()
+                        .entry(key)
+                        .or_default() += value;
+                }
+                PersonEffect::EmpireBonus { key, value } => add_empire(game, actor, key, value),
+                PersonEffect::ResourcePerTurn { key, copies } => {
+                    *game
+                        .systems
+                        .culture
+                        .people_effects
+                        .resource_income
+                        .entry(actor)
+                        .or_default()
+                        .entry(key)
+                        .or_default() += copies;
+                }
+                PersonEffect::TradeCapacity(n) => {
+                    *game
+                        .systems
+                        .culture
+                        .trade_capacity
+                        .entry(actor)
+                        .or_default() += n
+                }
+                PersonEffect::Reveal(key) => {
+                    game.systems
+                        .culture
+                        .people_effects
+                        .revealed_resources
+                        .entry(actor)
+                        .or_default()
+                        .insert(key);
+                }
+                PersonEffect::Relic => {
+                    let Target::Slot(location) = target.clone() else {
+                        unreachable!()
+                    };
+                    assert!(
+                        create_relic(game, actor, Some(location.city)),
+                        "validated relic slot and remaining pool"
+                    );
+                    game.systems.culture.works.last_mut().unwrap().location = location;
+                }
+                PersonEffect::FreePeoplePoints(n) => {
+                    add_empire(game, actor, EmpireBonusKind::FreePeoplePoints, n)
+                }
+            }
+        }
+    }
+    if let Some(city) = completion_city {
+        let mut trace = vec![];
+        crate::engine::complete_city_production(rules, game, city, &mut trace);
+    }
+    crate::diplomacy::on_great_person_activated(rules, game, actor, p.on_map().unwrap().0);
+    if let PersonLocation::OnMap { movement, .. } =
+        &mut game.systems.culture.people[index as usize].location
+    {
+        *movement = 0;
+    }
+}
+/// Auras never stack; era/domain eligibility is checked for each nearby commander.
+pub fn military_aura(rules: &Ruleset, game: &Game, id: UnitId) -> (i32, i32) {
+    let Some(u) = game.units.get(id) else {
+        return (0, 0);
+    };
+    let Some(def) = rules.units.get(&u.kind) else {
+        return (0, 0);
+    };
+    if def.melee == 0 {
+        return (0, 0);
+    }
+    let class = if def.domain == Domain::Sea {
+        Class::Admiral
+    } else if def.domain == Domain::Land {
+        Class::General
+    } else {
+        return (0, 0);
+    };
+    if game.systems.culture.people.iter().any(|p| {
+        p.owner == u.owner
+            && p.charges > 0
+            && p.on_map()
+                .and_then(|(plot, _)| game.board.distance(plot, u.plot))
+                .is_some_and(|d| d <= 2)
+            && roster().iter().any(|d| {
+                d.id == p.definition
+                    && d.class == class
+                    && def.era >= d.era
+                    && (def.era as u32) <= (d.era as u32 + 1)
+            })
+    }) {
+        (5, 1)
+    } else {
+        (0, 0)
+    }
+}
+pub fn person_city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
+    let Some(c) = game.cities.get(city) else {
+        return Yields::ZERO;
+    };
+    let mut y = Yields::ZERO;
+    if let Some(m) = game
+        .systems
+        .culture
+        .people_effects
+        .building_yields
+        .get(&c.owner)
+    {
+        for (k, v) in m {
+            for id in &c.districts {
+                if game.districts.get(*id).is_some_and(|d| {
+                    !d.pillaged
+                        && d.buildings.iter().any(|building| {
+                            crate::civilization::is_kind(
+                                rules,
+                                crate::civilization::ContentKind::Building,
+                                building,
+                                k,
+                            )
+                        })
+                }) {
+                    y += *v;
+                }
+            }
+        }
+    }
+    for id in &c.districts {
+        if let Some(d) = game.districts.get(*id) {
+            if district_bonus(game, *id, DistrictBonusKind::FaithAdjacencyScience) > 0 {
+                y.science += crate::query::district_adjacency(rules, game, d.plot, &d.kind).faith;
+            }
+        }
+    }
+    y.gold += city_bonus(game, city, CityBonusKind::ForeignTradeGold)
+        * game
+            .trade_routes
+            .iter()
+            .filter(|(_, r)| r.destination == city && r.owner != c.owner)
+            .count() as i32;
+    y.production += regional_bonuses(game, city).0;
+    y
+}
+pub fn production_percent(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    production: &Production,
+) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    match production {
+        Production::Project(k) if space_project(k) => {
+            empire_bonus(game, c.owner, EmpireBonusKind::SpaceProduction)
+        }
+        Production::Unit(k) => rules
+            .units
+            .get(k)
+            .map(|d| {
+                let mut n = if d.melee > 0 {
+                    empire_bonus(game, c.owner, EmpireBonusKind::MilitaryProduction)
+                } else {
+                    0
+                };
+                n += match d.class {
+                    UnitClass::NavalRanged => {
+                        empire_bonus(game, c.owner, EmpireBonusKind::NavalRangedProduction)
+                    }
+                    UnitClass::NavalRaider => {
+                        empire_bonus(game, c.owner, EmpireBonusKind::NavalRaiderProduction)
+                    }
+                    _ => 0,
+                };
+                n
+            })
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+pub fn turn_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    refresh_people_charge_grants(game, actor);
+    let gold = monopoly_gold(rules, game, actor);
+    game.players.get_mut(actor).unwrap().gold += gold;
+    for p in &mut game.systems.culture.people {
+        if p.owner == actor && p.charges > 0 {
+            if let PersonLocation::OnMap { movement, .. } = &mut p.location {
+                *movement = 4;
+            }
+        }
+    }
+    let incomes = game
+        .systems
+        .culture
+        .people_effects
+        .resource_income
+        .get(&actor)
+        .cloned()
+        .unwrap_or_default();
+    for (resource, n) in incomes {
+        *game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .resources
+            .entry(resource)
+            .or_default() += n;
+    }
+    let cities = game.players.get(actor).unwrap().cities.clone();
+    for c in cities {
+        let n = city_bonus(game, c, CityBonusKind::Loyalty);
+        game.cities.get_mut(c).unwrap().loyalty =
+            (game.cities.get(c).unwrap().loyalty + n).min(100);
+    }
+}
+pub fn unit_retirement_bonuses(rules: &Ruleset, game: &Game, id: UnitId) -> (i32, i32, i32) {
+    let Some(u) = game.units.get(id) else {
+        return (0, 0, 0);
+    };
+    let sea = rules
+        .units
+        .get(&u.kind)
+        .is_some_and(|d| d.domain == Domain::Sea);
+    let state = &game.systems.culture.people_effects;
+    let strength = if sea {
+        empire_bonus(game, u.owner, EmpireBonusKind::NavalStrength)
+    } else {
+        0
+    };
+    (
+        strength,
+        state.unit_movement.get(&id).copied().unwrap_or(0),
+        state.unit_experience_percent.get(&id).copied().unwrap_or(0),
+    )
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PeopleObservation {
+    pub progress: BTreeMap<Class, Vec<RaceProgress>>,
+    pub people: Vec<(u32, Person)>,
+    pub works: Vec<(u32, Work)>,
+    pub races: Vec<(Class, String, i32)>,
+    pub claimed: BTreeSet<String>,
+}
+pub fn observe_people(game: &Game, actor: PlayerId) -> PeopleObservation {
+    PeopleObservation {
+        progress: Class::ALL
+            .into_iter()
+            .map(|class| {
+                (
+                    class,
+                    game.players
+                        .iter()
+                        .filter(|(_, p)| p.kind == PlayerKind::Major)
+                        .map(|(id, p)| RaceProgress {
+                            player: if id == actor
+                                || game.players.get(actor).is_some_and(|a| a.met.contains(&id))
+                            {
+                                Some(id)
+                            } else {
+                                None
+                            },
+                            points: p.great_people_points.get(class.key()).copied().unwrap_or(0),
+                            passed: candidate(game, class).is_some_and(|d| {
+                                game.systems
+                                    .culture
+                                    .passed
+                                    .get(&id)
+                                    .is_some_and(|s| s.contains(&d.id))
+                            }),
+                        })
+                        .collect(),
+                )
+            })
+            .collect(),
+        people: game
+            .systems
+            .culture
+            .people
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.owner == actor)
+            .map(|(i, p)| (i as u32, p.clone()))
+            .collect(),
+        works: game
+            .systems
+            .culture
+            .works
+            .iter()
+            .enumerate()
+            .filter(|(i, w)| {
+                !game.systems.culture.destroyed_works.contains(&(*i as u32))
+                    && owned(game, actor, w.location.city)
+            })
+            .map(|(i, w)| (i as u32, w.clone()))
+            .collect(),
+        races: Class::ALL
+            .into_iter()
+            .filter_map(|c| {
+                candidate(game, c).map(|d| (c, d.id.clone(), recruitment_cost(game, actor, d)))
+            })
+            .collect(),
+        claimed: game.systems.culture.claimed.clone(),
+    }
+}
+
+pub(super) fn complete_definition(d: &mut PersonDef) {
+    use PersonEffect::*;
+    let b = |k: &str| Boost {
+        technology: k.into(),
+        complete_if_boosted: false,
+    };
+    let random = |count, first, last| RandomResearch {
+        count,
+        first,
+        last,
+        civic: false,
+        complete: false,
+    };
+    let empire = |key: EmpireBonusKind, value| EmpireBonus { key, value };
+    let city = |key: CityBonusKind, value| CityBonus { key, value };
+    let district = |key: DistrictBonusKind, value| DistrictBonus { key, value };
+    let building = |key: &str| Building(key.into());
+    let by = |key: &str, yields| BuildingYield {
+        building: key.into(),
+        yields,
+    };
+    let spawn = |unit: &str, promoted| Spawn {
+        unit: unit.into(),
+        promoted,
+        movement: 0,
+    };
+    let gold = |n| {
+        Yield(Yields {
+            gold: n,
+            ..Yields::ZERO
+        })
+    };
+    let faith = |n| {
+        Yield(Yields {
+            faith: n,
+            ..Yields::ZERO
+        })
+    };
+    let resources = |key: &str, copies| Resource {
+        key: key.into(),
+        copies,
+    };
+    let wonder = |amount, early_double| WonderProduction {
+        amount,
+        early_double,
+    };
+    let promote = |experience_percent| Promotion { experience_percent };
+    if let Ability::Works(works) = &mut d.ability {
+        if d.class == Class::Artist {
+            use ArtKind::*;
+            let categories: &[ArtKind] = match d.id.as_str() {
+                "andrey_rublev" | "andrei_rublev" | "hieronymus_bosch" => {
+                    &[Religious, Religious, Religious]
+                }
+                "michelangelo" => &[Religious, Sculpture, Sculpture],
+                "donatello" | "edmonia_lewis" | "marie_anne_collot" | "boris_orlovsky" => {
+                    &[Sculpture, Sculpture, Sculpture]
+                }
+                "kamal_ud_din_behzad" => &[Landscape, Landscape, Portrait],
+                "rembrandt_van_rijn" => &[Portrait, Portrait, Religious],
+                "el_greco" => &[Religious, Religious, Landscape],
+                "titian" => &[Religious, Religious, Portrait],
+                "gustav_klimt" => &[Portrait, Landscape, Landscape],
+                "wassily_kandinsky" => &[Landscape, Portrait, Landscape],
+                "sofonisba_anguissola"
+                | "angelica_kauffman"
+                | "amrita_sher_gil"
+                | "mary_cassatt" => &[Portrait, Portrait, Portrait],
+                _ => &[Landscape, Landscape, Landscape],
+            };
+            for ((_, kind), category) in works.iter_mut().zip(categories) {
+                *kind = WorkKind::Art(*category);
+            }
+        }
+        d.limitations.clear();
+        return;
+    }
+    if matches!(d.ability, Ability::FoundReligion) {
+        d.limitations.clear();
+        return;
+    }
+    let e = match d.id.as_str() {
+        "artemisia" => vec![promote(0)],
+        "aryabhata" => vec![random(3, Era::Classical, Era::Medieval)],
+        "boudica" => vec![ConvertBarbarians],
+        "colaeus" => vec![TileLuxury, faith(10000)],
+        "euclid" => vec![b("mathematics"), random(1, Era::Medieval, Era::Medieval)],
+        "gaius_duilius" => vec![Formation(crate::tactics::Formation::CorpsOrFleet)],
+        "hannibal_barca" => vec![promote(0)],
+        "hanno_the_navigator" => vec![NavalMelee],
+        "hypatia" => vec![
+            building("library"),
+            by(
+                "library",
+                Yields {
+                    science: 100,
+                    ..Yields::ZERO
+                },
+            ),
+        ],
+        "marcus_licinius_crassus" => vec![AnnexTile, gold(6000)],
+        "themistocles" => vec![
+            spawn("quadrireme", false),
+            empire(EmpireBonusKind::NavalRangedProduction, 20),
+        ],
+        "trung_trac" => vec![empire(EmpireBonusKind::WarWearinessReduction, 25)],
+        "zhang_heng" => vec![
+            Boost {
+                technology: "celestial_navigation".into(),
+                complete_if_boosted: true,
+            },
+            Boost {
+                technology: "mathematics".into(),
+                complete_if_boosted: true,
+            },
+            Boost {
+                technology: "engineering".into(),
+                complete_if_boosted: true,
+            },
+        ],
+        "zhang_qian" => vec![TradeCapacity(1), city(CityBonusKind::ForeignTradeGold, 200)],
+        "abu_al_qasim_al_zahrawi" => vec![
+            random(1, Era::Medieval, Era::Renaissance),
+            empire(EmpireBonusKind::LandHealing, 5),
+        ],
+        "aethelflaed" => vec![spawn("knight", false)],
+        "bi_sheng" => vec![ExtraDistrict, b("printing")],
+        "el_cid" => vec![Formation(crate::tactics::Formation::CorpsOrFleet)],
+        "hildegard_of_bingen" => vec![
+            district(DistrictBonusKind::FaithAdjacencyScience, 1),
+            faith(10000),
+        ],
+        "himerios" => vec![promote(25)],
+        "ibn_fadlan" => vec![
+            TradeCapacity(1),
+            empire(EmpireBonusKind::CityStateTradeFaith, 200),
+        ],
+        "imhotep" => vec![wonder(17500, true)],
+        "irene_of_athens" => vec![GovernorTitle],
+        "isidore_of_miletus" => vec![wonder(21500, false)],
+        "james_of_st_george" => vec![building("ancient_walls"), building("medieval_walls")],
+        "leif_erikson" => vec![
+            empire(EmpireBonusKind::NavalSight, 1),
+            empire(EmpireBonusKind::NavalOcean, 1),
+        ],
+        "marco_polo" => vec![
+            spawn("trader", false),
+            TradeCapacity(1),
+            city(CityBonusKind::ForeignTradeGold, 200),
+        ],
+        "omar_khayyam" => vec![
+            random(2, Era::Medieval, Era::Renaissance),
+            RandomResearch {
+                count: 1,
+                first: Era::Medieval,
+                last: Era::Renaissance,
+                civic: true,
+                complete: false,
+            },
+        ],
+        "piero_de_bardi" => vec![gold(20000), Envoys(1)],
+        "rajendra_chola" => vec![empire(EmpireBonusKind::NavalStrength, 3)],
+        "timur" => vec![promote(25)],
+        "zheng_he" => vec![
+            spawn("trader", false),
+            TradeCapacity(1),
+            city(CityBonusKind::ForeignTradeGold, 200),
+        ],
+        "ana_nzinga" => vec![Envoys(1)],
+        "emilie_du_chatelet" => vec![random(3, Era::Renaissance, Era::Industrial)],
+        "ferdinand_magellan" => vec![city(CityBonusKind::Loyalty, 4)],
+        "filippo_brunelleschi" => vec![wonder(31500, false)],
+        "francis_drake" => vec![
+            spawn("privateer", true),
+            empire(EmpireBonusKind::SeaPlunder, 50),
+        ],
+        "galileo_galilei" => vec![AdjacentScience {
+            feature: ScienceFeature::Mountain,
+            amount: 25000,
+        }],
+        "giovanni_de_medici" => vec![
+            building("market"),
+            building("bank"),
+            city(CityBonusKind::MediciBankSlots, 2),
+        ],
+        "gustavus_adolphus" => vec![spawn("bombard", true)],
+        "ibn_khaldun" => vec![
+            Housing(2),
+            Amenities(1),
+            empire(EmpireBonusKind::HappinessYields, 40),
+        ],
+        "isaac_newton" => vec![
+            building("library"),
+            building("university"),
+            by(
+                "university",
+                Yields {
+                    science: 200,
+                    ..Yields::ZERO
+                },
+            ),
+        ],
+        "jakob_fugger" => vec![gold(20000), Envoys(2)],
+        "joan_of_arc" => vec![Relic],
+        "leonardo_da_vinci" => vec![
+            by(
+                "workshop",
+                Yields {
+                    culture: 300,
+                    ..Yields::ZERO
+                },
+            ),
+            random(1, Era::Modern, Era::Modern),
+        ],
+        "mimar_sinan" => vec![empire(EmpireBonusKind::IndustrialCultureBomb, 1)],
+        "raja_todar_mal" => vec![Envoys(1), empire(EmpireBonusKind::DomesticDistrictGold, 50)],
+        "santa_cruz" => vec![Formation(crate::tactics::Formation::ArmyOrArmada)],
+        "yi_sun_sin" => vec![
+            spawn("ironclad", true),
+            ResourcePerTurn {
+                key: "coal".into(),
+                copies: 1,
+            },
+        ],
+        "zhou_daguan" => vec![CityStateEnvoys(3)],
+        "ada_lovelace" => vec![ExtraDistrict, b("computers")],
+        "adam_smith" => vec![GovernorTitle, gold(50000)],
+        "charles_darwin" => vec![AdjacentScience {
+            feature: ScienceFeature::NaturalWonder,
+            amount: 50000,
+        }],
+        "ching_shih" => vec![gold(50000), empire(EmpireBonusKind::SeaPlunder, 60)],
+        "dandara" => vec![spawn("warrior_monk", true)],
+        "dmitri_mendeleev" => vec![b("chemistry"), random(1, Era::Industrial, Era::Industrial)],
+        "gustave_eiffel" => vec![wonder(48000, false)],
+        "horatio_nelson" => vec![
+            building("lighthouse"),
+            building("shipyard"),
+            empire(EmpireBonusKind::NavalFlanking, 50),
+        ],
+        "james_watt" => vec![
+            building("workshop"),
+            building("factory"),
+            by(
+                "factory",
+                Yields {
+                    production: 200,
+                    ..Yields::ZERO
+                },
+            ),
+        ],
+        "james_young" => vec![
+            Reveal("oil".into()),
+            random(2, Era::Industrial, Era::Modern),
+        ],
+        "john_jacob_astor" => vec![gold(50000), Envoys(2)],
+        "john_spilsbury" => vec![resources("toys", 1)],
+        "laskarina_bouboulina" => vec![promote(50)],
+        "napoleon_bonaparte" => vec![Formation(crate::tactics::Formation::ArmyOrArmada)],
+        "rani_lakshmibai" => vec![spawn("cavalry", true)],
+        "simon_bolivar" => vec![Envoys(4)],
+        "alan_turing" => vec![b("computers"), random(1, Era::Modern, Era::Modern)],
+        "albert_einstein" => vec![
+            by(
+                "research_lab",
+                Yields {
+                    science: 400,
+                    ..Yields::ZERO
+                },
+            ),
+            random(1, Era::Modern, Era::Atomic),
+        ],
+        "alfred_nobel" => vec![random(1, Era::Modern, Era::Atomic), FreePeoplePoints(10000)],
+        "alvar_aalto" => vec![city(CityBonusKind::Appeal, 1)],
+        "franz_von_hipper" => vec![
+            spawn("battleship", true),
+            ResourcePerTurn {
+                key: "coal".into(),
+                copies: 1,
+            },
+        ],
+        "joaquim_marques_lisboa" => vec![empire(EmpireBonusKind::WarWearinessReduction, 25)],
+        "john_monash" => vec![promote(75)],
+        "john_rockefeller" => vec![
+            ResourcePerTurn {
+                key: "oil".into(),
+                copies: 3,
+            },
+            empire(EmpireBonusKind::TradeStrategicGold, 200),
+        ],
+        "marina_raskova" => vec![district(DistrictBonusKind::AirSlots, 1)],
+        "mary_katherine_goddard" => vec![empire(EmpireBonusKind::DiplomaticVisibility, 1)],
+        "matthew_perry" => vec![CityStateSuzerain],
+        "nikola_tesla" => vec![
+            district(DistrictBonusKind::RegionalRange, 3),
+            district(DistrictBonusKind::RegionalProduction, 200),
+        ],
+        "robert_goddard" => vec![empire(EmpireBonusKind::SpaceProduction, 20), b("rocketry")],
+        "samori_ture" => vec![spawn("infantry", true)],
+        "sarah_breedlove" => vec![empire(EmpireBonusKind::TradeTourism, 25)],
+        "shah_jahan" => vec![TreasuryWonder],
+        "stamford_raffles" => vec![AbsorbCityState],
+        "togo_heihachiro" => vec![promote(75)],
+        "tupac_amaru" => vec![Musketmen],
+        "chester_nimitz" => vec![
+            spawn("submarine", true),
+            ResourcePerTurn {
+                key: "oil".into(),
+                copies: 1,
+            },
+            empire(EmpireBonusKind::NavalRaiderProduction, 20),
+        ],
+        "douglas_macarthur" => vec![
+            spawn("tank", true),
+            ResourcePerTurn {
+                key: "oil".into(),
+                copies: 1,
+            },
+        ],
+        "dwight_eisenhower" => vec![empire(EmpireBonusKind::MilitaryProduction, 5)],
+        "erwin_schrodinger" => vec![random(3, Era::Atomic, Era::Information)],
+        "georgy_zhukov" => vec![empire(EmpireBonusKind::LandFlanking, 50)],
+        "grace_hopper" => vec![RandomResearch {
+            count: 2,
+            first: Era::Ancient,
+            last: Era::Future,
+            civic: false,
+            complete: true,
+        }],
+        "helena_rubinstein" => vec![resources("cosmetics", 2)],
+        "janaki_ammal" => vec![AdjacentScience {
+            feature: ScienceFeature::Rainforest,
+            amount: 40000,
+        }],
+        "jane_drew" => vec![Housing(4), Amenities(3)],
+        "john_a_roebling" => vec![Housing(2), Amenities(1)],
+        "levi_strauss" => vec![resources("jeans", 2)],
+        "margaret_mead" => vec![Yield(Yields {
+            science: 100000,
+            culture: 100000,
+            ..Yields::ZERO
+        })],
+        "mary_leakey" => vec![
+            empire(EmpireBonusKind::ArtifactTourism, 200),
+            AdjacentScience {
+                feature: ScienceFeature::Artifact,
+                amount: 35000,
+            },
+        ],
+        "melitta_bentz" => vec![empire(EmpireBonusKind::TradeTourism, 25), TradeCapacity(1)],
+        "sergei_korolev" => vec![ProjectProduction(150000)],
+        "sergey_gorshkov" => vec![promote(100)],
+        "sudirman" => vec![promote(100)],
+        "abdus_salam" => vec![random(u32::MAX, Era::Information, Era::Information)],
+        "ahmad_shah_massoud" => vec![spawn("modern_at", true)],
+        "carl_sagan" => vec![ProjectProduction(300000)],
+        "charles_correa" => vec![city(CityBonusKind::Appeal, 2)],
+        "clancy_fernando" => vec![promote(200)],
+        "estee_lauder" => vec![resources("perfume", 2)],
+        "jamsetji_tata" => vec![empire(EmpireBonusKind::CampusTourism, 1000)],
+        "joseph_paxton" => vec![
+            district(DistrictBonusKind::RegionalRange, 3),
+            district(DistrictBonusKind::RegionalAmenities, 1),
+        ],
+        "kenzo_tange" => vec![city(CityBonusKind::AdjacencyTourism, 1)],
+        "masaru_ibuka" => vec![empire(EmpireBonusKind::IndustrialTourism, 1000)],
+        "stephanie_kwolek" => vec![empire(EmpireBonusKind::SpaceProduction, 100)],
+        "vijaya_wimalaratne" => vec![promote(100)],
+        "wernher_von_braun" => vec![empire(EmpireBonusKind::SpaceProduction, 100)],
+        _ => return,
+    };
+    d.ability = Ability::Effects(e);
+    d.limitations.clear();
+}
+/// Permanent route yield changes attached to the retirement city or empire.
+pub fn person_trade_yields(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    _origin: CityId,
+    destination: CityId,
+) -> Yields {
+    let Some(to) = game.cities.get(destination) else {
+        return Yields::ZERO;
+    };
+    let mut y = Yields::ZERO;
+    if to.owner == actor {
+        let districts = to
+            .districts
+            .iter()
+            .filter(|d| {
+                game.districts
+                    .get(**d)
+                    .and_then(|d| rules.districts.get(&d.kind))
+                    .is_some_and(|d| d.specialty)
+            })
+            .count() as i32;
+        y.gold += districts * empire_bonus(game, actor, EmpireBonusKind::DomesticDistrictGold);
+    } else {
+        y.gold += city_bonus(game, destination, CityBonusKind::ForeignTradeGold);
+        if game
+            .players
+            .get(to.owner)
+            .is_some_and(|p| p.kind == PlayerKind::CityState)
+        {
+            y.faith += empire_bonus(game, actor, EmpireBonusKind::CityStateTradeFaith);
+        }
+    }
+    let strategic = to
+        .territory
+        .iter()
+        .filter(|p| {
+            game.board
+                .get(**p)
+                .and_then(|t| t.resource.as_ref())
+                .and_then(|k| rules.resources.get(k))
+                .is_some_and(|r| r.class == ResourceClass::Strategic)
+        })
+        .count() as i32;
+    y.gold += strategic * empire_bonus(game, actor, EmpireBonusKind::TradeStrategicGold);
+    y
+}
+pub fn resource_revealed(game: &Game, actor: PlayerId, key: &str) -> bool {
+    game.systems
+        .culture
+        .people_effects
+        .revealed_resources
+        .get(&actor)
+        .is_some_and(|s| s.contains(key))
+}
+
+pub fn people_sight_sources(game: &Game, actor: PlayerId) -> Vec<PlotId> {
+    game.systems
+        .culture
+        .people
+        .iter()
+        .filter(|p| p.owner == actor && p.charges > 0)
+        .filter_map(|p| p.on_map().map(|(plot, _)| plot))
+        .collect()
+}
+/// Regional effect range and value remain attached to the source district on capture.
+pub fn regional_bonuses(game: &Game, city: CityId) -> (i32, i32) {
+    let Some(c) = game.cities.get(city) else {
+        return (0, 0);
+    };
+    let mut production = 0;
+    let mut amenities = 0;
+    for (id, d) in game.districts.iter() {
+        if d.pillaged || game.cities.get(d.city).is_none_or(|s| s.owner != c.owner) {
+            continue;
+        }
+        let range = 6 + district_bonus(game, id, DistrictBonusKind::RegionalRange);
+        if game
+            .board
+            .distance(c.plot, d.plot)
+            .is_none_or(|n| n > range as u32)
+        {
+            continue;
+        }
+        if d.buildings.contains("factory")
+            || d.buildings.contains("nuclear_power_plant")
+            || d.buildings.contains("oil_power_plant")
+            || d.buildings.contains("coal_power_plant")
+        {
+            production = production.max(district_bonus(
+                game,
+                id,
+                DistrictBonusKind::RegionalProduction,
+            ));
+        }
+        if d.buildings.contains("zoo")
+            || d.buildings.contains("stadium")
+            || d.buildings.contains("aquarium")
+            || d.buildings.contains("aquatics_center")
+        {
+            amenities = amenities.max(district_bonus(
+                game,
+                id,
+                DistrictBonusKind::RegionalAmenities,
+            ));
+        }
+    }
+    (production, amenities)
+}
+fn activation_plot(game: &Game, d: &PersonDef, target: &Target) -> Option<PlotId> {
+    match target {
+        Target::Slot(s) => {
+            let city = game.cities.get(s.city)?;
+            if s.building == "palace" {
+                return Some(city.plot);
+            }
+            if let Some(plot) = game.board.ids().find(|id| {
+                game.board.get(*id).is_some_and(|t| {
+                    t.owner == Some(city.owner) && t.wonder.as_ref() == Some(&s.building)
+                })
+            }) {
+                return Some(plot);
+            }
+            city.districts
+                .iter()
+                .filter_map(|id| game.districts.get(*id))
+                .find(|d| d.buildings.contains(&s.building))
+                .map(|d| d.plot)
+                .or(Some(city.plot))
+        }
+        Target::City(_) => required_district(d)
+            .and_then(|kind| target_district(game, target, kind))
+            .and_then(|id| game.districts.get(id))
+            .map(|d| d.plot)
+            .or_else(|| target_plot(game, target)),
+        _ => target_plot(game, target),
+    }
+}
+pub fn patronage_available(game: &Game, actor: PlayerId, d: &PersonDef) -> bool {
+    !game.players.iter().any(|(id, p)| {
+        id != actor
+            && p.alive
+            && p.kind == PlayerKind::Major
+            && !game
+                .systems
+                .culture
+                .passed
+                .get(&id)
+                .is_some_and(|s| s.contains(&d.id))
+            && p.great_people_points
+                .get(d.class.key())
+                .copied()
+                .unwrap_or(0)
+                >= recruitment_cost(game, id, d)
+    })
+}
+
+pub fn healing_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
+    let Some(u) = game.units.get(id) else {
+        return 0;
+    };
+    let mut bonus = if rules
+        .units
+        .get(&u.kind)
+        .is_some_and(|d| d.domain == Domain::Land)
+    {
+        empire_bonus(game, u.owner, EmpireBonusKind::LandHealing)
+    } else {
+        0
+    };
+    if game.systems.culture.people.iter().any(|p| {
+        p.owner == u.owner
+            && p.charges > 0
+            && p.definition == "abu_al_qasim_al_zahrawi"
+            && p.on_map()
+                .and_then(|(plot, _)| game.board.distance(plot, u.plot))
+                .is_some_and(|n| n <= 1)
+    }) {
+        bonus += 20;
+    }
+    bonus
+}
+/// A free grant still goes through the recruitment transition and never chooses beliefs.
+pub fn grant_person(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    class: Class,
+) -> Result<(), String> {
+    let d = candidate(game, class).ok_or("no candidate")?;
+    let price = recruitment_cost(game, actor, d);
+    let old = game
+        .players
+        .get(actor)
+        .ok_or("unknown player")?
+        .great_people_points
+        .get(class.key())
+        .copied()
+        .unwrap_or(0);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .great_people_points
+        .insert(class.key().into(), old.max(price));
+    let cmd = Command::Recruit {
+        class,
+        payment: Payment::Points,
+    };
+    if let Err(error) = validate(rules, game, actor, &cmd) {
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .great_people_points
+            .insert(class.key().into(), old);
+        return Err(error);
+    }
+    apply(rules, game, actor, cmd);
+    let after = game
+        .players
+        .get(actor)
+        .unwrap()
+        .great_people_points
+        .get(class.key())
+        .copied()
+        .unwrap_or(0);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .great_people_points
+        .insert(class.key().into(), after + price - (price - old).max(0));
+    Ok(())
+}
+fn space_project(key: &str) -> bool {
+    matches!(
+        key,
+        "launch_earth_satellite"
+            | "launch_moon_landing"
+            | "launch_mars_colony"
+            | "launch_mars_habitation"
+            | "launch_mars_hydroponics"
+            | "launch_mars_reactor"
+            | "exoplanet_expedition"
+            | "launch_exoplanet_expedition"
+            | "terrestrial_laser_station"
+            | "lagrange_laser_station"
+    )
+}
+fn district_family(key: &str) -> &str {
+    match key {
+        "seowon" | "observatory" => "campus",
+        "lavra" => "holy_site",
+        "suguba" => "commercial_hub",
+        "hansa" | "oppidum" => "industrial_zone",
+        "cothon" | "royal_navy_dockyard" => "harbor",
+        "acropolis" => "theater_square",
+        "street_carnival" | "hippodrome" => "entertainment_complex",
+        _ => key,
+    }
+}
+pub fn transfer_person_destination(game: &Game, person: u32, city: CityId) -> Option<PlotId> {
+    let p = game.systems.culture.people.get(person as usize)?;
+    let c = game.cities.get(city)?;
+    let (current, movement) = p.position(game)?;
+    if c.owner != p.owner || !person_active(game, p) || movement == 0 {
+        return None;
+    }
+    let origin = game.board.get(current)?;
+    if origin.city.is_none()
+        && !game.districts.iter().any(|(_, d)| {
+            d.plot == current
+                && district_family(&d.kind) == "harbor"
+                && owned(game, p.owner, d.city)
+        })
+    {
+        return None;
+    }
+    let admiral = roster()
+        .iter()
+        .any(|d| d.id == p.definition && d.class == Class::Admiral);
+    if admiral {
+        c.districts
+            .iter()
+            .filter_map(|d| game.districts.get(*d))
+            .find(|d| district_family(&d.kind) == "harbor")
+            .map(|d| d.plot)
+            .or_else(|| {
+                game.board
+                    .neighbors(c.plot)
+                    .into_iter()
+                    .find(|p| game.board.get(*p).is_some_and(crate::query::is_water))
+            })
+    } else {
+        Some(c.plot)
+    }
+}
+pub fn person_move_cost(game: &Game, person: u32, to: PlotId) -> i32 {
+    let Some(p) = game.systems.culture.people.get(person as usize) else {
+        return i32::MAX;
+    };
+    let Some(t) = game.board.get(to) else {
+        return i32::MAX;
+    };
+    let Some((current, _)) = p.position(game) else {
+        return i32::MAX;
+    };
+    if game.board.get(current).is_some_and(|t| t.road > 0) && t.road > 0 {
+        return 1;
+    }
+    1 + i32::from(t.hills)
+        + i32::from(matches!(
+            t.feature,
+            Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
+        ))
+        + if game.board.is_river_crossing(current, to) {
+            2
+        } else {
+            0
+        }
+}
+pub fn on_hostile_person_entry(game: &mut Game, actor: PlayerId, plot: PlotId) {
+    let affected: Vec<_> = game
+        .systems
+        .culture
+        .people
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| {
+            p.charges > 0
+                && p.owner != actor
+                && p.on_map().is_some_and(|(current, _)| current == plot)
+                && crate::systems::is_at_war(game, p.owner, actor)
+        })
+        .map(|(i, p)| (i, p.owner))
+        .collect();
+    for (i, owner) in affected {
+        if let Some((_, city)) = game
+            .cities
+            .iter()
+            .filter(|(_, c)| c.owner == owner)
+            .min_by_key(|(id, c)| (game.board.distance(plot, c.plot), *id))
+        {
+            let p = &mut game.systems.culture.people[i];
+            p.location = PersonLocation::OnMap {
+                plot: city.plot,
+                movement: 0,
+            };
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RaceProgress {
+    pub player: Option<PlayerId>,
+    pub points: i32,
+    pub passed: bool,
+}
+fn person_terrain_access(game: &Game, p: &Person, t: &Plot) -> bool {
+    if !crate::query::is_water(t) {
+        return true;
+    }
+    let Some(owner) = game.players.get(p.owner) else {
+        return false;
+    };
+    let admiral = roster()
+        .iter()
+        .any(|d| d.id == p.definition && d.class == Class::Admiral);
+    (admiral || owner.technologies.contains("shipbuilding"))
+        && (t.terrain != Terrain::Ocean
+            || owner.technologies.contains("cartography")
+            || admiral && empire_bonus(game, p.owner, EmpireBonusKind::NavalOcean) > 0)
+}
+pub fn install_people_rules(rules: &mut Ruleset) {
+    rules
+        .wonders
+        .entry("mausoleum_at_halicarnassus".into())
+        .or_insert_with(|| WonderDef {
+            name: "Mausoleum at Halicarnassus".into(),
+            cost: 40000,
+            requirements: Requirements {
+                civic: Some("defensive_tactics".into()),
+                ..Requirements::default()
+            },
+            ..WonderDef::default()
+        });
+    for (key, name, capacity) in [
+        ("toys", "Toys", 4),
+        ("cosmetics", "Cosmetics", 4),
+        ("jeans", "Jeans", 4),
+        ("perfume", "Perfume", 6),
+    ] {
+        rules.resources.insert(
+            key.into(),
+            ResourceDef {
+                name: name.into(),
+                class: ResourceClass::Luxury,
+                acquisition: ResourceAcquisition::Granted,
+                amenity_cities: capacity,
+                ..ResourceDef::default()
+            },
+        );
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ChargeGrantSource {
+    Mausoleum,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChargeGrantState {
+    Active,
+    Revoked,
+}
+/// Store the source and explicit revocation rather than deriving remaining charges in queries.
+pub fn refresh_people_charge_grants(game: &mut Game, actor: PlayerId) {
+    let owned = game
+        .world
+        .wonders
+        .get("mausoleum_at_halicarnassus")
+        .and_then(|c| game.cities.get(*c))
+        .is_some_and(|c| c.owner == actor);
+    for p in &mut game.systems.culture.people {
+        if p.owner != actor
+            || !roster()
+                .iter()
+                .any(|d| d.id == p.definition && d.class == Class::Engineer)
+        {
+            continue;
+        }
+        let active =
+            p.charge_grants.get(&ChargeGrantSource::Mausoleum) == Some(&ChargeGrantState::Active);
+        if owned && !active && p.charges > 0 {
+            p.charge_grants
+                .insert(ChargeGrantSource::Mausoleum, ChargeGrantState::Active);
+            p.charges += 1;
+        }
+        if !owned && active {
+            p.charge_grants
+                .insert(ChargeGrantSource::Mausoleum, ChargeGrantState::Revoked);
+            p.charges = p.charges.saturating_sub(1);
+            if p.charges == 0 {
+                p.location = PersonLocation::Retired;
+            }
+        }
+    }
+}
+
+pub fn great_people_wonder_allowed(
+    game: &Game,
+    city: CityId,
+    key: &str,
+    plot: PlotId,
+) -> Result<(), String> {
+    if key == "mausoleum_at_halicarnassus"
+        && (!game
+            .board
+            .get(plot)
+            .is_some_and(|t| !crate::query::is_water(t))
+            || !game.board.neighbors(plot).iter().any(|p| {
+                game.districts.iter().any(|(_, d)| {
+                    d.city == city
+                        && d.plot == *p
+                        && district_family(&d.kind) == "harbor"
+                        && !d.pillaged
+                })
+            }))
+    {
+        return Err("Mausoleum requires land adjacent to an owned Harbor".into());
+    }
+    Ok(())
+}
+pub fn mausoleum_coast_yields(game: &Game, city: CityId, plot: PlotId) -> Yields {
+    if game.world.wonders.get("mausoleum_at_halicarnassus") == Some(&city)
+        && game
+            .board
+            .get(plot)
+            .is_some_and(|t| t.terrain == Terrain::Coast)
+    {
+        Yields {
+            science: 100,
+            culture: 100,
+            faith: 100,
+            ..Yields::ZERO
+        }
+    } else {
+        Yields::ZERO
+    }
+}
+/// Reactions to one committed semantic fact; claim code never invokes these twice.
+pub fn on_great_people_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
+    use crate::engine::GameEvent;
+    match event {
+        GameEvent::GreatPersonRecruited {
+            actor,
+            person,
+            class,
+            points_cost,
+        } => {
+            crate::civilization::complete::gp_recruit(rules, game, *actor, *class, *points_cost);
+            crate::diplomacy::on_great_person_recruited(rules, game, *actor, *class);
+            crate::environment::historic_moment(
+                game,
+                *actor,
+                crate::environment::HistoricMoment::GreatPerson {
+                    person: person.clone(),
+                },
+            );
+            use crate::research_boosts::{Event, Historical};
+            let event = match class {
+                Class::Scientist => Some(Historical::GreatScientistRecruited),
+                Class::Artist => Some(Historical::GreatArtistRecruited),
+                Class::Musician => Some(Historical::GreatMusicianRecruited),
+                Class::Merchant => Some(Historical::GreatMerchantRecruited),
+                Class::Prophet => Some(Historical::GreatProphetRecruited),
+                _ => None,
+            };
+            if let Some(event) = event {
+                crate::research_boosts::record(game, *actor, Event::Occurred(event));
+            }
+        }
+        GameEvent::ProductionCompleted {
+            actor,
+            item: Production::District { kind, plot },
+            ..
+        } if district_family(kind) == "industrial_zone"
+            && empire_bonus(game, *actor, EmpireBonusKind::IndustrialCultureBomb) > 0 =>
+        {
+            crate::civilization::complete::culture_bomb(game, *actor, *plot, true);
+        }
+        GameEvent::ProductionCompleted {
+            actor,
+            item: Production::Wonder { kind, .. },
+            ..
+        } if kind == "mausoleum_at_halicarnassus" => refresh_people_charge_grants(game, *actor),
+        GameEvent::CityCaptured {
+            actor,
+            previous_owner,
+            ..
+        } => {
+            refresh_people_charge_grants(game, *actor);
+            refresh_people_charge_grants(game, *previous_owner);
+        }
+        GameEvent::CityLiberated { .. } => {
+            let actors: Vec<_> = game.players.ids().collect();
+            for actor in actors {
+                refresh_people_charge_grants(game, actor);
+            }
+        }
+        _ => {}
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PersonLocation {
+    OnMap { plot: PlotId, movement: i32 },
+    Unit(UnitId),
+    Retired,
+}
+impl Person {
+    pub fn on_map(&self) -> Option<(PlotId, i32)> {
+        match self.location {
+            PersonLocation::OnMap { plot, movement } => Some((plot, movement)),
+            _ => None,
+        }
+    }
+    pub fn position(&self, game: &Game) -> Option<(PlotId, i32)> {
+        match self.location {
+            PersonLocation::OnMap { plot, movement } => Some((plot, movement)),
+            PersonLocation::Unit(id) => game.units.get(id).map(|u| (u.plot, u.movement)),
+            PersonLocation::Retired => None,
+        }
+    }
+}
+pub fn person_position(game: &Game, index: u32) -> Option<(PlotId, i32)> {
+    game.systems
+        .culture
+        .people
+        .get(index as usize)?
+        .position(game)
+}
+pub fn person_active(game: &Game, p: &Person) -> bool {
+    match p.location {
+        PersonLocation::OnMap { .. } => p.charges > 0,
+        PersonLocation::Unit(id) => game.units.get(id).is_some_and(|u| u.charges > 0),
+        PersonLocation::Retired => false,
+    }
+}
+pub fn move_person_to(game: &mut Game, index: u32, plot: PlotId, movement: i32) {
+    match game.systems.culture.people[index as usize].location {
+        PersonLocation::Unit(id) => {
+            let u = game.units.get_mut(id).unwrap();
+            u.plot = plot;
+            u.movement = movement;
+        }
+        PersonLocation::OnMap { .. } => {
+            game.systems.culture.people[index as usize].location =
+                PersonLocation::OnMap { plot, movement }
+        }
+        PersonLocation::Retired => unreachable!("validated mobile person"),
+    }
+}
+pub fn reconcile_people(game: &mut Game) {
+    let actors: Vec<_> = game.players.ids().collect();
+    for actor in actors {
+        refresh_people_charge_grants(game, actor);
+    }
+    for p in &mut game.systems.culture.people {
+        match p.location {
+            PersonLocation::OnMap { .. } if p.charges == 0 => p.location = PersonLocation::Retired,
+            PersonLocation::Unit(id) if !game.units.contains(id) => {
+                p.location = PersonLocation::Retired
+            }
+            _ => {}
+        }
+    }
+}
+/// Populate immutable point definitions after base and civilization content registration.
+/// Values are public Civilopedia traits, not building-tier extrapolations.
+pub fn finalize_people_metadata(rules: &mut Ruleset) {
+    use Class::*;
+    for (key, def) in &mut rules.districts {
+        let base = rules
+            .unique_content
+            .get(key)
+            .and_then(|u| u.replaces.as_deref())
+            .unwrap_or(key);
+        def.great_people_points = match key.as_str() {
+            "lavra" => vec![(Prophet, 200)],
+            "royal_navy_dockyard" => vec![(Admiral, 200)],
+            _ => match base {
+                "campus" => vec![(Scientist, 100)],
+                "encampment" => vec![(General, 100)],
+                "harbor" => vec![(Admiral, 100)],
+                "industrial_zone" => vec![(Engineer, 100)],
+                "commercial_hub" => vec![(Merchant, 100)],
+                "holy_site" => vec![(Prophet, 100)],
+                "theater_square" => vec![(Writer, 100), (Artist, 100), (Musician, 100)],
+                _ => vec![],
+            },
+        };
+    }
+    for (key, def) in &mut rules.buildings {
+        let base = rules
+            .unique_content
+            .get(key)
+            .and_then(|u| u.replaces.as_deref())
+            .unwrap_or(key);
+        def.great_people_points = match key.as_str() {
+            "marae" => vec![],
+            "tlachtli" => vec![(General, 100)],
+            "queens_bibliotheque" => vec![(Writer, 200), (Artist, 200), (Musician, 200)],
+            _ => match base {
+                "library" | "university" | "research_lab" => vec![(Scientist, 100)],
+                "barracks" | "stable" | "armory" | "military_academy" => vec![(General, 100)],
+                "lighthouse" | "shipyard" | "seaport" => vec![(Admiral, 100)],
+                "workshop"
+                | "factory"
+                | "coal_power_plant"
+                | "oil_power_plant"
+                | "nuclear_power_plant" => vec![(Engineer, 100)],
+                "market" | "bank" | "stock_exchange" => vec![(Merchant, 100)],
+                "shrine" | "temple" => vec![(Prophet, 100)],
+                "amphitheater" => vec![(Writer, 100)],
+                "art_museum" | "archaeological_museum" => vec![(Writer, 100), (Artist, 200)],
+                "broadcast_center" => vec![(Artist, 100), (Musician, 200)],
+                _ => vec![],
+            },
+        };
+    }
+}
+pub fn building_active(game: &Game, id: DistrictId, key: &str) -> bool {
+    game.districts.get(id).is_some_and(|d| {
+        !d.pillaged
+            && d.buildings.contains(key)
+            && !game
+                .systems
+                .tactics
+                .pillaged_buildings
+                .get(&id)
+                .is_some_and(|keys| keys.contains(key))
+    })
+}
+/// Local sources receive local modifiers before the empire-wide class multiplier.
+pub fn city_great_people_points(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+) -> BTreeMap<Class, i32> {
+    let Some(c) = game.cities.get(city) else {
+        return BTreeMap::new();
+    };
+    let mut points = BTreeMap::<Class, i32>::new();
+    let mut oracle = 0;
+    for (id, effect) in crate::ordinary_content::wonder_effects(game, c.owner) {
+        if id != city {
+            continue;
+        }
+        match effect {
+            crate::ordinary_content::WonderEffect::DistrictGreatPeople(n) => oracle += n,
+            crate::ordinary_content::WonderEffect::GreatPeople { class, points: n } => {
+                *points.entry(class).or_default() += n
+            }
+            _ => {}
+        }
+    }
+    for id in &c.districts {
+        let Some(d) = game.districts.get(*id).filter(|d| !d.pillaged) else {
+            continue;
+        };
+        if let Some(def) = rules.districts.get(&d.kind) {
+            for (class, n) in &def.great_people_points {
+                *points.entry(*class).or_default() += n + oracle;
+            }
+        }
+        for key in &d.buildings {
+            if !building_active(game, *id, key) {
+                continue;
+            }
+            if let Some(def) = rules.buildings.get(key) {
+                for (class, n) in &def.great_people_points {
+                    *points.entry(*class).or_default() += n;
+                }
+            }
+        }
+    }
+    for class in Class::ALL {
+        *points.entry(class).or_default() +=
+            crate::religion::great_person_bonus(game, city, class.key())
+                + crate::diplomacy::citystate_great_people_bonus(game, city, class.key())
+                + crate::civilization::complete::gp_city_points(rules, game, city, class);
+    }
+    if game.systems.culture.corporations.enabled {
+        let industries = c
+            .territory
+            .iter()
+            .filter(|p| {
+                game.board
+                    .get(**p)
+                    .and_then(|t| t.improvement.as_ref())
+                    .is_some_and(|i| i.kind == "industry" && !i.pillaged)
+            })
+            .count();
+        *points.entry(Class::Merchant).or_default() += industries as i32 * 100;
+    }
+    let percent = 100 + crate::diplomacy::great_people_percent(game, city);
+    for n in points.values_mut() {
+        *n = n.saturating_mul(percent) / 100;
+    }
+    points
+}
+pub fn great_people_points_per_turn(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> BTreeMap<Class, i32> {
+    let Some(p) = game.players.get(actor) else {
+        return BTreeMap::new();
+    };
+    let mut points = BTreeMap::<Class, i32>::new();
+    for city in &p.cities {
+        for (class, n) in city_great_people_points(rules, game, *city) {
+            *points.entry(class).or_default() += n;
+        }
+    }
+    let mut percent = if p.government == "classical_republic" {
+        115
+    } else {
+        100
+    };
+    for effect in crate::ordinary_content::active_policy_effects(game, actor) {
+        match effect {
+            crate::ordinary_content::PolicyEffect::GreatPeople {
+                class,
+                flat,
+                building: None,
+            } => *points.entry(class).or_default() += flat,
+            crate::ordinary_content::PolicyEffect::GreatPeople {
+                class,
+                flat,
+                building: Some(key),
+            } => {
+                let count = game
+                    .districts
+                    .iter()
+                    .filter(|(_, d)| owned(game, actor, d.city))
+                    .flat_map(|(id, d)| d.buildings.iter().map(move |building| (id, building)))
+                    .filter(|(id, building)| {
+                        building_active(game, *id, building)
+                            && crate::civilization::is_kind(
+                                rules,
+                                crate::civilization::ContentKind::Building,
+                                building,
+                                key,
+                            )
+                    })
+                    .count();
+                *points.entry(class).or_default() += flat * count as i32;
+            }
+            crate::ordinary_content::PolicyEffect::GreatPeoplePercent(n) => percent += n,
+            _ => {}
+        }
+    }
+    for (class, n) in &mut points {
+        let class_percent =
+            percent + crate::civilization::complete::gp_points_percent(game, actor, *class) - 100
+                + crate::congress::great_person_percent(game, class.key());
+        *n = n.saturating_mul(class_percent.max(0)) / 100;
+    }
+    points
+}
