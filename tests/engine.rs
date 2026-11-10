@@ -209,3 +209,100 @@ fn combat_draws_only_gameplay_rng_and_replays() {
     assert_eq!(policy, s.game.rng.policy);
     assert!(s.game.units.get(target).unwrap().hp < 100);
 }
+#[test]
+fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
+    let mut s = sim();
+    let city = found(&mut s);
+    let actor = s.game.active_player;
+    let plot = s
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|p| s.game.board.get(*p).unwrap().city.is_none())
+        .unwrap();
+    let tile = s.game.board.get_mut(plot).unwrap();
+    tile.terrain = c6_sim::model::Terrain::Desert;
+    tile.feature = Some(c6_sim::model::Feature::Woods);
+    tile.improvement = Some(c6_sim::model::Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("masonry".into());
+    s.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Wonder {
+                kind: "pyramids".into(),
+                plot,
+            },
+        },
+    )
+    .unwrap();
+    s.game.cities.get_mut(city).unwrap().production_progress = s.rules.wonders["pyramids"].cost;
+    s.execute(
+        actor,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        actor,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    s.execute(actor, Command::EndTurn).unwrap();
+    let tile = s.game.board.get(plot).unwrap();
+    assert_eq!(tile.wonder.as_deref(), Some("pyramids"));
+    assert!(tile.improvement.is_none());
+    assert!(tile.feature.is_none());
+    assert_eq!(s.game.world.wonders["pyramids"], city);
+    assert!(
+        c6_sim::query::can_produce(
+            &s.rules,
+            &s.game,
+            city,
+            &Production::District {
+                kind: "campus".into(),
+                plot
+            }
+        )
+        .is_err()
+    );
+    let builder = s.game.units.insert(c6_sim::model::Unit {
+        owner: actor,
+        kind: "builder".into(),
+        plot,
+        hp: 100,
+        movement: 2,
+        charges: 3,
+        ..Default::default()
+    });
+    s.game.players.get_mut(actor).unwrap().units.push(builder);
+    s.game.active_player = actor;
+    let before = s.snapshot_json().unwrap();
+    assert!(
+        s.execute(
+            actor,
+            Command::ImproveTile {
+                builder,
+                improvement: "farm".into()
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(before, s.snapshot_json().unwrap());
+    Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
+}

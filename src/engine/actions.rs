@@ -42,9 +42,9 @@ fn builder<'a>(
         "builder needs a charge and movement",
     )?;
     require(
-        game.board
-            .get(u.plot)
-            .is_some_and(|p| p.owner == Some(actor) && p.city.is_none() && p.district.is_none()),
+        game.board.get(u.plot).is_some_and(|p| {
+            p.owner == Some(actor) && p.city.is_none() && p.district.is_none() && p.wonder.is_none()
+        }),
         "builder must stand on an owned undeveloped plot",
     )?;
     Ok(u)
@@ -115,6 +115,7 @@ pub(super) fn validate(
                     Terrain::Mountain | Terrain::Ocean | Terrain::Coast
                 ) && plot.city.is_none()
                     && plot.district.is_none()
+                    && plot.wonder.is_none()
                     && plot.owner.is_none_or(|o| o == actor),
                 "invalid city location",
             )?;
@@ -835,11 +836,10 @@ pub(super) fn complete_production(
         }
         Production::Wonder { kind, plot } => {
             game.world.wonders.insert(kind.clone(), city);
-            game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                kind: format!("wonder:{kind}"),
-                pillaged: false,
-            });
-            game.board.get_mut(plot).unwrap().feature = None;
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.wonder = Some(kind.clone());
+            tile.improvement = None;
+            tile.feature = None;
             events.push(format!("Completed wonder {kind}"));
         }
         Production::Project(k) => {
