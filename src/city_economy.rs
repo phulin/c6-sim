@@ -427,14 +427,7 @@ pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         n if n <= -5 => 0,
         _ => 100,
     };
-    let gardens = i32::from(
-        game.world
-            .wonders
-            .get("hanging_gardens")
-            .and_then(|id| game.cities.get(*id))
-            .is_some_and(|source| source.owner == c.owner),
-    ) * 15;
-    let bonus = gardens
+    let bonus = crate::ordinary_content::growth_percent(rules, game, city)
         + crate::religion::population_growth_percent(game, city)
         + crate::diplomacy::growth_percent(game, city)
         + crate::diplomacy::citystate_growth_percent(game, city)

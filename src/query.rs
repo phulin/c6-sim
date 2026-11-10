@@ -96,6 +96,7 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         + crate::civilization::traits::housing(rules, game, city_id)
         + crate::diplomacy::city_housing(rules, game, city_id)
         + crate::religion::housing(game, city_id)
+        + crate::ordinary_content::housing(rules, game, city_id)
 }
 pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let city_id = city;
@@ -141,6 +142,7 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         + crate::civilization::traits::amenities(rules, game, city_id)
         + crate::religion::amenities(game, city_id)
         + crate::environment::city_amenities(rules, game, city_id)
+        + crate::ordinary_content::amenities(rules, game, city_id)
         + crate::diplomacy::citystate_amenities(game, city_id)
         + crate::diplomacy::special_improvement_amenities(game, city_id)
         + crate::culture::regional_bonuses(game, city_id).1
@@ -272,7 +274,17 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
             y += district_adjacency(rules, game, d.plot, &d.kind);
             for b in &d.buildings {
                 if let Some(def) = rules.buildings.get(b) {
-                    y += def.yields;
+                    let family = rules
+                        .unique_content
+                        .get(&d.kind)
+                        .and_then(|u| u.replaces.as_deref())
+                        .unwrap_or(&d.kind);
+                    y += apply_yield_percent(
+                        def.yields,
+                        crate::ordinary_content::building_yield_percent(
+                            rules, game, d.city, family,
+                        ),
+                    );
                 }
             }
         }
@@ -292,11 +304,13 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     y += crate::trade::incoming_yields(game, id);
     y += crate::diplomacy::citystate_extra_city_yields(rules, game, id);
     y += crate::religion::city_yields(rules, game, id);
+    y += crate::ordinary_content::city_yields(rules, game, id);
     y += crate::civilization::traits::city_yields(rules, game, id);
     y += crate::culture::city_yields(rules, game, id);
     y += crate::environment::city_yield_adjustment(rules, game, id);
     let context = city_context(game, c);
-    let mut percent = crate::civilization::traits::city_yield_percent_by_type(rules, game, id);
+    let mut percent = crate::civilization::traits::city_yield_percent_by_type(rules, game, id)
+        + crate::ordinary_content::city_yield_percent(rules, game, id);
     percent.science +=
         crate::culture::corporation_city_bonus(game, id, crate::culture::IndustryBonus::Science);
     percent.culture +=
@@ -325,12 +339,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
             }
         }
     }
-    y.food = apply_percent(y.food, percent.food);
-    y.production = apply_percent(y.production, percent.production);
-    y.gold = apply_percent(y.gold, percent.gold);
-    y.science = apply_percent(y.science, percent.science);
-    y.culture = apply_percent(y.culture, percent.culture);
-    y.faith = apply_percent(y.faith, percent.faith);
+    y = apply_yield_percent(y, percent);
     let y = crate::diplomacy::modify_city_yields(game, id, y)
         .scale_percent(100 + crate::civilization::traits::city_yield_percent(rules, game, id));
     let happiness = match amenities(rules, game, id) {
@@ -764,7 +773,8 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
         .map_or(Yields::ZERO, |d| {
             crate::diplomacy::adjacency_bonus(game, d.city, family, base)
         });
-    let mut adjacency = base + bonus;
+    let mut adjacency =
+        base + bonus + crate::ordinary_content::extra_district_adjacency(game, plot, family);
     if let Some(player) = game
         .board
         .get(plot)
@@ -808,7 +818,7 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
         );
         context.district = Some(family);
         context.terrain = game.board.get(plot).map(|p| p.terrain);
-        let mut percent = 0;
+        let mut percent = crate::ordinary_content::district_adjacency_percent(game, owner, family);
         for modifier in modifiers(rules, game, owner, city) {
             if modifier.target == Target::City
                 && modifier.condition.matches(&context)
@@ -1070,6 +1080,7 @@ fn can_acquire(
         }
         Production::Wonder { kind, plot } => {
             crate::religion::wonder_allowed(game, city, kind, *plot)?;
+            crate::ordinary_content::wonder_allowed(rules, game, city, kind, *plot)?;
             crate::culture::great_people_wonder_allowed(game, city, kind, *plot)?;
             let d = rules.wonders.get(kind).ok_or("unknown wonder")?;
             let p = game.board.get(*plot).ok_or("unknown plot")?;
@@ -1081,6 +1092,10 @@ fn can_acquire(
                 || p.district.is_some()
                 || p.wonder.is_some()
                 || p.terrain == Terrain::Mountain
+                    && !crate::ordinary_content::wonder_rule(kind).is_some_and(|w| {
+                        w.placement
+                            .contains(&crate::ordinary_content::WonderPlacement::Mountain)
+                    })
                 || crate::geography::natural_wonder_at(game, *plot).is_some()
                 || d.required_terrain.is_some_and(|t| t != p.terrain)
                 || d.required_feature.is_some_and(|f| p.feature != Some(f))
@@ -1097,6 +1112,7 @@ fn can_acquire(
         }
         Production::Project(k) => {
             let d = rules.projects.get(k).ok_or("unknown project")?;
+            crate::civilization::complete::validate_project(rules, game, city, k)?;
             crate::air::validate_project(game, c.owner, k)?;
             if !crate::environment::project_allowed(game, city, k) {
                 return Err("project requires an operating power plant".into());
@@ -1129,6 +1145,17 @@ fn can_acquire(
         return Err("item cannot be purchased with this currency".into());
     }
     Ok(())
+}
+
+fn apply_yield_percent(y: Yields, p: Yields) -> Yields {
+    Yields {
+        food: apply_percent(y.food, p.food),
+        production: apply_percent(y.production, p.production),
+        gold: apply_percent(y.gold, p.gold),
+        science: apply_percent(y.science, p.science),
+        culture: apply_percent(y.culture, p.culture),
+        faith: apply_percent(y.faith, p.faith),
+    }
 }
 
 fn apply_percent(value: i32, percent: i32) -> i32 {
@@ -1347,6 +1374,7 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
             + crate::diplomacy::production_percent(game, city, p)
             + crate::religion::production_bonus(rules, game, city, p)
             + crate::culture::production_percent(rules, game, city, p)
+            + crate::ordinary_content::production_percent(rules, game, city, p)
             + match p {
                 Production::Building(_) => crate::culture::corporation_city_bonus(
                     game,
@@ -1473,6 +1501,7 @@ pub fn worked_plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: Plot
         + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
         + crate::diplomacy::special_improvement_yields(rules, game, city, plot)
         + crate::culture::mausoleum_coast_yields(game, city, plot)
+        + crate::ordinary_content::plot_yields(rules, game, city, plot)
 }
 
 /// Civilization restrictions on a potential route; action validation adds trader,
