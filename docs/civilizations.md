@@ -1,0 +1,156 @@
+# Official civilizations, leaders and unique content
+
+This is an independently authored approximate simulator catalog, not an exact Civ VI implementation or an official database. It registers **50 civilizations**, **75 distinct leader/persona definitions**, and **77 civilization–leader selections**. Eleanor and Kublai each have two civilization choices. Base, expansion, New Frontier Pass and Leader Pass identities are selectable together in one approximate Gathering Storm-inspired profile; there is no DLC ownership filter or separately accurate base-game balance profile. Original pre-persona names are stable keys for the corresponding default persona, not extra historical variants.
+
+A selectable identity is **registered**, not a mechanically complete civilization. Every definition has an explicit `unsupported` list. “Partial” below means a concrete gameplay consumer exists for the stated subset. “Unique only” means the civilization has typed, gated unique content but no implemented civilization-wide trait. No civilization or leader is claimed complete. Unit statistics are explicit approximate GS-era values; exact upkeep, strategic-resource quantities, upgrade exceptions, specialized combat abilities and acquisition triggers are not modeled by this catalog. Unique district costs use the simulator's fixed base-cost economy and do not claim the game's scaling formula.
+
+Unique units/buildings/districts/improvements are gated by the selected identity. A replacement suppresses its generic base for that owner; other civilizations retain the generic item. Nonreplacement units remain additional choices. Building district prerequisites understand replacement families. Six identities with unsupported creation/storage mechanisms (Comandante General, Roman Fort, Pa, Qhapaq Nan, Feitoria, Queen's Bibliotheque) have typed definitions with `constructible=false`, so they cannot accidentally become ordinary train/build actions. Ibrahim's unique Governor is an unsupported portion of Suleiman's trait, not a generic Governor implementation.
+
+Unique infrastructure supplies concrete base costs, yields, housing and amenities where available. Conditional adjacency, special placement, tourism, regional effects and later research scaling remain unsupported. Whole-number housing omits fractional housing from Hacienda, Outback Station and Polder. Districts inherit ordinary adjacency until their special adjacency is implemented. Marae, Chemamull and Open-Air Museum retain identity with conditional yield effects unsupported; they do not substitute flat generic culture. Improvements currently use the simulator's terrain constraints, so official adjacency/spacing/river/appeal restrictions are incomplete. This is an exposed approximation, not exact legal-action equivalence.
+
+## Sources and profile
+
+Roster and variant coverage follows the public [civilization list](https://civilization.fandom.com/wiki/Civilizations_%28Civ6%29), [leader list](https://civilization.fandom.com/wiki/Leaders_%28Civ6%29), and [Leader Pass](https://civilization.fandom.com/wiki/Civilization_VI:_Leader_Pass). Trait implementations use public Civilopedia/wiki descriptions: [Russia](https://civilization.fandom.com/wiki/Russian_%28Civ6%29), [China](https://civilization.fandom.com/wiki/Chinese_%28Civ6%29), [Trajan](https://www.civilopedia.net/en-US/rise-and-fall/civilizations/leader_trajan/), [Qin](https://civ6pedia.x0.com/GS/?l=en_US&p=LEADER_QIN), [Nubia](https://www.civilopedia.net/ru/gathering-storm/civilizations/civilization_nubia/), [Wilhelmina](https://civilization.fandom.com/wiki/Wilhelmina_%28Civ6%29), [Gaul](https://www.civilopedia.net/en-US/rise-and-fall/civilizations/civilization_gaul/), [Maya](https://www.civilopedia.net/en-US/rise-and-fall/civilizations/civilization_maya/), and [Maori](https://www.civilopedia.net/en-US/gathering-storm/civilizations/civilization_maori/). Unit/infrastructure references are the public Civilopedia and Civilization Wiki entries linked from those rosters. No original code, private reverse engineering material or proprietary binaries were consulted. Values initially authored from game knowledge remain approximate unless specifically verified; this document does not claim a full database transcription.
+
+## Civilization coverage
+
+All rows include their official unique content through the typed registry. “Partial” applies only to the explicitly stated trait subset.
+
+| Civilization | Coverage | Trait subset / outstanding scope |
+|---|---|---|
+| America | Unique only | Founding Fathers: diplomatic policy slots converted to wildcard; diplomatic favor from wildcard slots; civilization-wide trait unsupported. |
+| Arabia | Unique only | The Last Prophet: free last Prophet; science from foreign followers; civilization-wide trait unsupported. |
+| Australia | Unique only | Land Down Under: coastal housing, pasture culture bombs, appeal-based district yields; civilization-wide trait unsupported. |
+| Aztec | Unique only | Legend of the Five Suns: Builder charges rush districts; civilization-wide trait unsupported. |
+| Babylon | Unique only | Enuma Anu Enlil: Eurekas complete technologies; reduced science; civilization-wide trait unsupported. |
+| Brazil | Unique only | Amazon: rainforest adjacency and appeal; great-person refunds; civilization-wide trait unsupported. |
+| Byzantium | Unique only | Taxis: holy-city combat bonuses, religion spread on kills, Prophet points; civilization-wide trait unsupported. |
+| Canada | Unique only | Four Faces of Peace: surprise-war restrictions; diplomatic favor and competition bonuses; civilization-wide trait unsupported. |
+| China | Partial | Eureka/Inspirations cover 50% (GS baseline 40% + 10%). Wonder-triggered boosts remain unsupported. |
+| Cree | Unique only | Nihithaw: trade capacity and Trader at Pottery; trader tile acquisition; civilization-wide trait unsupported. |
+| Egypt | Unique only | Iteru: river district/wonder production; flood immunity; civilization-wide trait unsupported. |
+| England | Unique only | Workshop of the World: resource accumulation, engineer charges/production, powered building yields; civilization-wide trait unsupported. |
+| Ethiopia | Unique only | Aksumite Legacy: resource faith, international trade faith and faith archaeology; civilization-wide trait unsupported. |
+| France | Unique only | Grand Tour: medieval/renaissance/industrial wonder production and doubled wonder tourism; civilization-wide trait unsupported. |
+| Gaul | Partial | Mines +1 culture. Culture bombs and special district rules remain unsupported. |
+| Georgia | Unique only | Strength in Unity: era dedication effects and defensive building production; civilization-wide trait unsupported. |
+| Germany | Unique only | Free Imperial Cities: one extra specialty district per city; civilization-wide trait unsupported. |
+| Gran Colombia | Partial | All units +1 movement. Free promotions without consuming movement remain unsupported. |
+| Greece | Unique only | Plato's Republic: extra wildcard policy slot; civilization-wide trait unsupported. |
+| Hungary | Unique only | Pearl of the Danube: district/building production across rivers; civilization-wide trait unsupported. |
+| Inca | Unique only | Mit'a: mountain working and mountain yields; terrace-farm interactions; civilization-wide trait unsupported. |
+| India | Partial | Missionaries gain two spread charges. Other Dharma effects remain unsupported. |
+| Indonesia | Unique only | Great Nusantara: coastal adjacency and coastal Entertainment Complex amenities; civilization-wide trait unsupported. |
+| Japan | Unique only | Meiji Restoration: major district adjacency; civilization-wide trait unsupported. |
+| Khmer | Unique only | Grand Barays: river Holy Site yields/housing and Aqueduct amenities/faith; civilization-wide trait unsupported. |
+| Kongo | Unique only | Nkisi: relic/artifact/sculpture yields, Great Person points and extra Palace slots; civilization-wide trait unsupported. |
+| Korea | Unique only | Three Kingdoms: mine science and farm food beside Seowon; civilization-wide trait unsupported. |
+| Macedon | Unique only | Hellenistic Fusion: conquest Eurekas/Inspirations and wonder-city healing; civilization-wide trait unsupported. |
+| Mali | Unique only | Songs of the Jeli: desert city-center food/faith, mine gold/production exchange and reduced unit/building production; civilization-wide trait unsupported. |
+| Maori | Partial | Fishing Boats +1 food. Ocean start, free technologies, unimproved-feature yields and restrictions remain unsupported. |
+| Mapuche | Unique only | Toqui: Governor yields/experience/loyalty and combat against Golden Ages; civilization-wide trait unsupported. |
+| Maya | Partial | Farms +1 gold. Farm housing/Observatory adjacency and freshwater changes remain unsupported. |
+| Mongolia | Unique only | Ortoo: trading posts, visibility and diplomatic visibility combat bonus; civilization-wide trait unsupported. |
+| Netherlands | Unique only | Grote Rivieren: river Campus/Theater/Industrial adjacency, Harbor culture bomb and flood-defense production; civilization-wide trait unsupported. |
+| Norway | Unique only | Knarr: early ocean access, embarkation costs, neutral-territory naval healing; civilization-wide trait unsupported. |
+| Nubia | Partial | Ranged-unit production +30%. Ranged experience and resource-specific mine yields remain unsupported. |
+| Ottoman | Partial | Siege-unit production +50%. Siege strength and conquest effects remain unsupported. |
+| Persia | Partial | Domestic routes gain +2 gold/+1 culture. Capacity and road changes remain unsupported. |
+| Phoenicia | Unique only | Mediterranean Colonies: Writing Eureka; coastal same-continent loyalty; Settler embarkation; civilization-wide trait unsupported. |
+| Poland | Unique only | Golden Liberty: culture bombs from Encampments/forts; military-to-wildcard slot; civilization-wide trait unsupported. |
+| Portugal | Unique only | Casa da India: enhanced international routes, coastal destination restrictions and trader embarkation; civilization-wide trait unsupported. |
+| Rome | Unique only | All Roads Lead to Rome: free roads/trading posts and domestic route gold; civilization-wide trait unsupported. |
+| Russia | Partial | Five extra founded tiles; tundra +1 production/+1 faith. Tile selection is deterministic simulator ordering; blizzard rules remain unsupported. |
+| Scotland | Unique only | Scottish Enlightenment: happy/ecstatic yields and Great Person points; civilization-wide trait unsupported. |
+| Scythia | Unique only | People of the Steppe: double light cavalry and Saka Horse Archer production; civilization-wide trait unsupported. |
+| Spain | Partial | All routes +3 gold/+2 faith/+1 production. Intercontinental multiplier and other Treasure Fleet effects remain unsupported. |
+| Sumeria | Unique only | Epic Quest: tribal-village rewards from outposts; discounted levies; civilization-wide trait unsupported. |
+| Sweden | Unique only | Nobel Prize: Great Person favor, university/factory points and Nobel competitions; civilization-wide trait unsupported. |
+| Vietnam | Unique only | Nine Dragon River Delta: district feature restrictions and building terrain yields; early woods planting; civilization-wide trait unsupported. |
+| Zulu | Unique only | Isibongo: garrison loyalty and conquest corps/army upgrades; civilization-wide trait unsupported. |
+
+## Leader and persona coverage
+
+Leader “Registered” rows still use their civilization’s available mechanics and content, but their personal trait is unsupported. Every unsupported trait is named in the typed definition.
+
+| Leader/persona | Civilizations | Coverage | Personal trait scope |
+|---|---|---|---|
+| Teddy Roosevelt (Bull Moose) | america | Registered | Antiquities and Parks: appeal-dependent science/culture and National Park appeal; unsupported. |
+| Teddy Roosevelt (Rough Rider) | america | Registered | Roosevelt Corollary: home-continent strength, envoys and Rough Rider; unsupported. |
+| Abraham Lincoln | america | Registered | Emancipation Proclamation: Industrial Zone loyalty and free melee units; plantation loyalty penalty; unsupported. |
+| Saladin (Vizier) | arabia | Registered | Righteousness of the Faith: discounted worship buildings and their city yield bonuses; unsupported. |
+| Saladin (Sultan) | arabia | Registered | The Victorious: doubled flanking/support bonuses; unsupported. |
+| John Curtin | australia | Registered | Citadel of Civilization: temporary production after war declaration or liberation; unsupported. |
+| Montezuma | aztec | Registered | Gifts for the Tlatoani: luxury amenities and combat strength; unsupported. |
+| Hammurabi | babylon | Registered | Ninu Ilu Sirum: first district buildings and first district envoy; unsupported. |
+| Pedro II | brazil | Registered | Magnanimous: Great Person point refund; unsupported. |
+| Basil II | byzantium | Registered | Porphyrogennetos: cavalry wall damage and Tagma; unsupported. |
+| Theodora | byzantium | Registered | Metanoia: Holy Site culture, farms and Hippodrome/Holy Site faith adjacency; unsupported. |
+| Wilfrid Laurier | canada | Registered | The Last Best West: tundra/snow improvements, yields and tile purchase discounts; unsupported. |
+| Qin Shi Huang (Mandate of Heaven) | china | Partial | Builders +1 charge; wonder rush unsupported. |
+| Qin Shi Huang (Unifier) | china | Registered | Thirty-Six Stratagems: convert adjacent barbarians by sacrificing melee units; unsupported. |
+| Kublai Khan | china, mongolia | Registered | Gerege: economic policy slot; first foreign trading-post Eureka/Inspirations; unsupported. |
+| Yongle | china | Registered | Lijia: food/faith/gold conversion projects and population-based yields; unsupported. |
+| Wu Zetian | china | Registered | Manual of Entrapment: spy level, free spy and successful-mission science/culture; unsupported. |
+| Poundmaker | cree | Registered | Favorable Terms: alliance visibility and trade yields from camps/pastures; unsupported. |
+| Cleopatra (Egyptian) | egypt | Partial | Outgoing international routes +4 gold; incoming food/gold/alliance effects unsupported. |
+| Cleopatra (Ptolemaic) | egypt | Registered | Arrival of Hapi: floodplain resource food/culture and appeal; unsupported. |
+| Ramses II | egypt | Registered | Abu Simbel: culture from completed buildings and wonders; unsupported. |
+| Victoria (Age of Empire) | england | Registered | Pax Britannica: off-continent first-city units/capacity and Royal Navy Dockyard units; unsupported. |
+| Victoria (Age of Steam) | england | Registered | Age of Steam: Industrial Zone building production and strategic-resource production; unsupported. |
+| Elizabeth I | england | Registered | Drake's Legacy: Admiral route capacity, city-state trade gold and privateer pillage yields; unsupported. |
+| Eleanor of Aquitaine | england, france | Registered | Court of Love: Great Work loyalty pressure and peaceful city transfers; unsupported. |
+| Menelik II | ethiopia | Registered | Council of Ministers: hills city faith conversion to science/culture and hills combat; unsupported. |
+| Catherine de Medici (Black Queen) | france | Registered | Catherine's Flying Squadron: diplomatic visibility and spy bonuses; unsupported. |
+| Catherine de Medici (Magnificence) | france | Registered | Catherine's Magnificences: luxury culture and Court Festival project; unsupported. |
+| Ambiorix | gaul | Registered | King of the Eburones: culture from unit training and adjacent-unit combat strength; unsupported. |
+| Tamar | georgia | Partial | 50% defeated combat strength as faith; religious envoys unsupported. |
+| Frederick Barbarossa | germany | Registered | Holy Roman Emperor: military policy slot and city-state combat; unsupported. |
+| Ludwig II | germany | Registered | Swan King: unfinished wonder culture and early culture-adjacency tourism; unsupported. |
+| Simon Bolivar | gran_colombia | Registered | Campana Admirable: Comandante General each era; unsupported. |
+| Pericles | greece | Registered | Surrounded by Glory: culture per suzerained city-state; unsupported. |
+| Gorgo | greece | Partial | 50% defeated combat strength as culture; military policy strength unsupported. |
+| Matthias Corvinus | hungary | Registered | Raven King: levy movement/strength/upgrades/envoys and Black Army; unsupported. |
+| Pachacuti | inca | Registered | Qhapaq Nan: mountain domestic-route food and mountain tunnels; unsupported. |
+| Gandhi | india | Registered | Satyagraha: faith from peaceful religious civilizations and enemy war weariness; unsupported. |
+| Chandragupta | india | Registered | Arthashastra: early territorial wars and temporary combat/movement; unsupported. |
+| Gitarja | indonesia | Registered | Exalted Goddess of the Three Worlds: naval faith purchase and religious embarkation; coastal capital faith; unsupported. |
+| Hojo Tokimune | japan | Partial | Encampment/Holy Site/Theater Square +100% production; other Divine Wind effects unsupported. |
+| Tokugawa | japan | Registered | Bakuhan: domestic trade yields, international penalties, isolation tourism and capital loyalty; unsupported. |
+| Jayavarman VII | khmer | Registered | Monasteries of the King: Holy Site food/housing; river food and culture bombs; unsupported. |
+| Mvemba a Nzinga | kongo | Registered | Religious Convert: religion restrictions, majority religion beliefs and free Apostles; unsupported. |
+| Nzinga Mbande | kongo | Registered | Queen of Ndongo and Matamba: home-continent yields and other-continent penalty; unsupported. |
+| Seondeok | korea | Registered | Hwarang: Governor promotion science/culture; unsupported. |
+| Sejong | korea | Registered | Hangul: culture upon first technology of each era; unsupported. |
+| Alexander | macedon | Registered | To the World's End: no war weariness, military science and Hetairoi; unsupported. |
+| Mansa Musa | mali | Registered | Sahel Merchants: international trade desert gold and Golden Age route capacity; unsupported. |
+| Sundiata Keita | mali | Registered | Sogolon: gold Great Person discounts and writing gold/production; unsupported. |
+| Kupe | maori | Registered | Kupe's Voyage: ocean start yields, founding population/Builder/Palace housing and amenities; unsupported. |
+| Lautaro | mapuche | Registered | Swift Hawk: combat-kill loyalty damage and free-city combat bonus; unsupported. |
+| Lady Six Sky | maya | Registered | Ix Mutal Ajaw: nearby noncapital yield/combat/Builder bonuses and distant-city penalties; unsupported. |
+| Genghis Khan | mongolia | Partial | Light/heavy cavalry +3 strength; Keshig cavalry bonus and capture unsupported. |
+| Wilhelmina | netherlands | Partial | Outgoing international routes +2 culture; incoming culture and domestic loyalty unsupported. |
+| Harald Hardrada (Konge) | norway | Partial | Naval melee production +50%; raids and Longship special effects unsupported. |
+| Harald Hardrada (Varangian) | norway | Registered | Varangian Guard: discounted levies and levy-kill yields; unsupported. |
+| Amanitore | nubia | Partial | All district production +20%; adjacent Pyramid extra +20% unsupported. |
+| Suleiman (Kanuni) | ottoman | Registered | Grand Vizier: Ibrahim Governor and Janissary; unsupported. |
+| Suleiman (Muhtesem) | ottoman | Registered | The Magnificent: Golden Age science/culture and non-Golden combat bonus; unsupported. |
+| Cyrus | persia | Registered | Fall of Babylon: surprise-war movement and occupation rules; unsupported. |
+| Nader Shah | persia | Registered | Sword of Persia: full-health combat and conquered-city domestic route yields; unsupported. |
+| Dido | phoenicia | Registered | Founder of Carthage: capital relocation, Government Plaza capacity and Cothon Settlers; unsupported. |
+| Jadwiga | poland | Registered | Lithuanian Union: culture-bomb conversion, Holy Site adjacency and relic yields; unsupported. |
+| Joao III | portugal | Registered | Porta do Cerco: sight, city-state open borders and meet-civilization trade capacity; unsupported. |
+| Trajan | rome | Partial | Free Monument in founded cities (ancient-start scope). |
+| Julius Caesar | rome | Registered | Veni, Vidi, Vici: city/outpost gold, barbarian experience and combat; unsupported. |
+| Peter | russia | Registered | The Grand Embassy: trade science/culture from more advanced civilizations; unsupported. |
+| Robert the Bruce | scotland | Registered | Bannockburn: liberation-war timing and temporary production/movement; unsupported. |
+| Tomyris | scythia | Registered | Killer of Cyrus: combat against wounded units and kill healing; unsupported. |
+| Philip II | spain | Registered | El Escorial: Inquisitor charges, inquisition strength and combat against other religions; unsupported. |
+| Gilgamesh | sumeria | Registered | Adventures of Enkidu: joint war rules, alliance experience and shared pillage rewards; unsupported. |
+| Kristina | sweden | Registered | Minerva of the North: automatic theming and Queen's Bibliotheque; unsupported. |
+| Ba Trieu | vietnam | Registered | Drive Out the Aggressors: feature combat/movement doubled in own territory; unsupported. |
+| Shaka | zulu | Registered | Amabutho: earlier corps/armies and stronger formations; unsupported. |
+
+## Validation
+
+`tests/catalog_roster.rs` verifies official identity/variant counts, compatible defaults, concrete unique definitions, scoped replacement availability, generated-only construction rejection and fixed-point representative traits. `tests/civilization.rs` exercises the runtime trait hooks and Trajan founding. The stock content closure test verifies every research, building, district, resource and upgrade reference after assembling domain supplements. These tests establish simulator consistency, not native game parity.

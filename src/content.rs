@@ -1354,6 +1354,12 @@ pub fn stock_ruleset() -> Ruleset {
     add_improvements_resources(&mut rules);
     add_governments_policies(&mut rules);
     add_wonders_projects_beliefs(&mut rules);
+    crate::standard_rules::install(&mut rules);
+    crate::religion::install_rules(&mut rules);
+    crate::culture::install_rules(&mut rules);
+    crate::diplomacy::install_rules(&mut rules);
+    crate::environment::install_rules(&mut rules);
+    crate::civilization::catalog::register(&mut rules);
     rules
 }
 
@@ -2073,6 +2079,8 @@ fn add_buildings(r: &mut Ruleset) {
                 amenities,
                 defense,
                 prerequisite_building: key(previous),
+                prerequisite_building_any: Vec::new(),
+                mutually_exclusive_buildings: Vec::new(),
                 requirements: requirements(tech, civic, ""),
                 modifiers,
             },
@@ -3620,9 +3628,19 @@ mod tests {
         }
         for d in r.buildings.values() {
             check(&d.requirements, &r);
-            assert!(r.districts.contains_key(&d.district));
+            assert!(
+                r.districts.contains_key(&d.district),
+                "building {} district {}",
+                d.name,
+                d.district
+            );
             if let Some(k) = &d.prerequisite_building {
-                assert!(r.buildings.contains_key(k));
+                assert!(
+                    r.buildings.contains_key(k),
+                    "building {} prerequisite {}",
+                    d.name,
+                    k
+                );
             }
         }
         for d in r.improvements.values() {
