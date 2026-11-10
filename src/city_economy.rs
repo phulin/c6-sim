@@ -65,12 +65,20 @@ pub fn tile_purchase_cost(rules: &Ruleset, game: &Game, city: CityId, plot: Plot
         return None;
     }
     let p = game.players.get(c.owner)?;
-    let distance = game.board.distance(c.plot, plot)? as i64;
-    let bought = city_state(game, city).map_or(0, |s| s.purchased_tiles) as i64;
-    let progress = research_progress_percent(rules, p) as i64;
+    Some(tile_cost_for_facts(
+        research_progress_percent(rules, p),
+        game.board.distance(c.plot, plot)?,
+        city_state(game, city).map_or(0, |s| s.purchased_tiles),
+        crate::ordinary_content::plot_purchase_discount(game, c.owner),
+    ))
+}
+
+pub fn tile_cost_for_facts(progress: i32, distance: u32, bought: u32, discount: i32) -> i32 {
+    let distance = i64::from(distance);
+    let bought = i64::from(bought);
+    let progress = i64::from(progress);
     let gold = ((50 + 15 * (distance - 1) + 5 * bought) * (100 + progress) / 100 / 5) * 5;
-    let discount = crate::ordinary_content::plot_purchase_discount(game, c.owner);
-    Some((gold * i64::from((100 - discount).max(0))).min(i32::MAX as i64) as i32)
+    (gold * i64::from((100 - discount).max(0))).min(i32::MAX as i64) as i32
 }
 pub fn validate(
     rules: &Ruleset,
@@ -222,13 +230,16 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
 }
 /// One slot per building in supported economic specialty districts, at most three.
 pub fn specialist_slots(rules: &Ruleset, game: &Game, district: DistrictId) -> u32 {
-    let Some(d) = game.districts.get(district).filter(|d| !d.pillaged) else {
-        return 0;
-    };
-    if specialist_yield_per_citizen(rules, &d.kind) == Yields::ZERO {
+    game.districts
+        .get(district)
+        .map_or(0, |d| specialist_slots_for_district(rules, d))
+}
+
+pub fn specialist_slots_for_district(rules: &Ruleset, district: &District) -> u32 {
+    if district.pillaged || specialist_yield_per_citizen(rules, &district.kind) == Yields::ZERO {
         return 0;
     }
-    d.buildings.len().min(3) as u32
+    district.buildings.len().min(3) as u32
 }
 fn specialist_yield_per_citizen(rules: &Ruleset, kind: &str) -> Yields {
     let base = rules
