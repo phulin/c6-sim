@@ -1,209 +1,182 @@
 use super::*;
 use crate::rules::Ruleset;
 
-/// Observation-only construction. No synthetic Game and no hidden truth probes.
-/// Domain finite adapters must likewise preserve observation equivalence.
+/// Construct external choices from the supplied view. No Game, reconstructed
+/// board, hidden target lookup, validation oracle, or random draws are used.
 pub fn from_observation(rules: &Ruleset, o: &crate::visibility::Observation) -> ActionSpace {
-    let mut out = ActionSpace::default();
-    let conditional = || Availability::Conditional {
-        reason: "Order outcome depends on unrevealed or stale target facts".into(),
+    let mut out = ActionSpace {
+        obligations: o.pending_obligations.clone(),
+        ..ActionSpace::default()
     };
-    for (id, view) in &o.units {
-        let Some(unit) = view.owned.as_ref() else {
-            continue;
+    if !o.player.alive {
+        return out;
+    }
+    match &o.action_choices {
+        Some(commands) => out.extend_finite(
+            commands
+                .iter()
+                .filter(|command| {
+                    o.construction.is_none()
+                        || !matches!(
+                            command,
+                            crate::engine::Command::SetProduction { .. }
+                                | crate::engine::Command::Purchase { .. }
+                        )
+                })
+                .cloned(),
+            &o.pending_obligations,
+        ),
+        None => missing(
+            &mut out,
+            ActionDomain::Primitive,
+            "Rules-dependent owned primitive choices were not requested",
+        ),
+    }
+    if let Some(view) = &o.domains.ordinary_content {
+        let options = PolicyLoadoutOptions {
+            slots: view.slots,
+            current: view.current.clone(),
+            cards: view
+                .cards
+                .iter()
+                .filter(|c| c.unavailable_reason.is_none())
+                .map(|c| PolicyOption {
+                    key: c.key.clone(),
+                    slot: c.slot,
+                })
+                .collect(),
         };
-        if unit.owner != o.player_id || unit.movement <= 0 || unit.kind == "spy" {
-            continue;
-        }
-        let Some(def) = rules.units.get(&unit.kind) else {
-            continue;
-        };
-        if def.domain != crate::rules::Domain::Air {
-            let destinations = neighbors(o, unit.plot);
-            if !destinations.is_empty() {
-                out.push(
-                    ActionFamily::Navigation(NavigationOptions {
-                        unit: *id,
-                        destinations,
-                    }),
-                    conditional(),
-                    Vec::new(),
-                );
-            }
-        }
-        if def.can_found {
+        if options.contains(&[])
+            || options
+                .cards
+                .iter()
+                .any(|c| options.contains(std::slice::from_ref(&c.key)))
+        {
             out.push(
-                ActionFamily::FoundCity(FoundCityOptions {
-                    settler: *id,
-                    name: NameConstraint {
-                        max_bytes: 128,
-                        excluded: vec![],
-                    },
-                    suggested_name: format!("{} {}", o.player.name, o.player.cities.len() + 1),
-                }),
-                conditional(),
-                Vec::new(),
+                ActionFamily::PolicyLoadout(options),
+                Availability::Known,
+                vec![],
             );
         }
-    }
-    if let Some(government) = rules.governments.get(&o.player.government) {
-        let extra = crate::civilization::traits::extra_policy_slots(rules, &o.player);
-        let mut slots = [
-            government.military_slots + extra[0],
-            government.economic_slots + extra[1],
-            government.diplomatic_slots + extra[2],
-            government.wildcard_slots + extra[3],
-        ];
-        if crate::civilization::traits::convert_military_slot(rules, &o.player) && slots[0] > 0 {
-            slots[0] -= 1;
-        }
-        if crate::civilization::traits::convert_diplomatic_slots(rules, &o.player) {
-            slots[3] += slots[2];
-            slots[2] = 0;
-        }
-        let cards = rules
-            .policies
-            .iter()
-            .filter(|(_, p)| crate::query::requirements_met(&o.player, &p.requirements))
-            .map(|(key, p)| PolicyOption {
-                key: key.clone(),
-                slot: p.slot,
-            })
-            .collect();
-        out.push(
-            ActionFamily::PolicyLoadout(PolicyLoadoutOptions {
-                slots,
-                cards,
-                current: o.player.policies.clone(),
-            }),
-            conditional(),
-            Vec::new(),
+    } else {
+        missing(
+            &mut out,
+            ActionDomain::Government,
+            "Owned policy eligibility and slot context were not requested",
         );
     }
-    if let Some(religion) = &o.domains.religion {
-        // Finite domain selections are already redacted by the religion adapter.
-        // Founding products are lifted to a bounded-name lazy family below.
-        let mut founding = std::collections::BTreeMap::<UnitId, ReligionFoundingOptions>::new();
-        for command in &religion.legal_commands {
-            if let crate::religion::Command::Found {
-                prophet,
-                city,
-                name,
-                additional_belief,
-                follower,
-            } = command
-            {
-                let f = founding
-                    .entry(*prophet)
-                    .or_insert_with(|| ReligionFoundingOptions {
-                        prophet: *prophet,
-                        cities: Vec::new(),
-                        additional_beliefs: Vec::new(),
-                        followers: Vec::new(),
-                        name: NameConstraint {
-                            max_bytes: 80,
-                            excluded: religion
-                                .religions
-                                .iter()
-                                .map(|(_, r)| r.name.clone())
-                                .collect(),
-                        },
-                        suggested_name: name.clone(),
-                    });
-                if !f.cities.contains(city) {
-                    f.cities.push(*city);
-                }
-                if !f.additional_beliefs.contains(additional_belief) {
-                    f.additional_beliefs.push(additional_belief.clone());
-                }
-                if !f.followers.contains(follower) {
-                    f.followers.push(follower.clone());
-                }
-            } else {
-                out.push(
-                    ActionFamily::Religion(vec![command.clone()]),
-                    Availability::Known,
-                    Vec::new(),
-                );
-            }
-        }
-        for f in founding.into_values() {
-            out.push(ActionFamily::FoundReligion(f), conditional(), Vec::new());
-        }
+    super::domains::add_navigation(&mut out, rules, o);
+    super::domains::add_environment(&mut out, rules, o);
+    super::economy::add_city_economy(&mut out, rules, o);
+    if o.domains.tactics.is_some() {
+        out.families
+            .extend(crate::tactics::action_options(rules, o));
+    } else {
+        missing(
+            &mut out,
+            ActionDomain::Tactics,
+            "Tactical decision context was not requested",
+        );
     }
-    if let Some(tactics) = &o.domains.tactics {
-        for (unit, choices) in &tactics.promotion_choices {
-            let ready = o.player.alive
-                && tactics.liberation.is_empty()
-                && o.units
-                    .iter()
-                    .find(|(id, _)| id == unit)
-                    .and_then(|(_, view)| view.owned.as_ref())
-                    .is_some_and(|u| {
-                        u.owner == o.player_id
-                            && u.hp > 0
-                            && u.movement > 0
-                            && (u.experience
-                                >= crate::tactics::experience_required(u.promotions.len())
-                                || tactics.free_promotions.get(unit).copied().unwrap_or(0) > 0)
-                    });
-            if ready && !choices.is_empty() {
-                out.push(
-                    ActionFamily::Tactics(
-                        choices
-                            .iter()
-                            .map(|promotion| crate::tactics::Command::Promote {
-                                unit: *unit,
-                                promotion: promotion.clone(),
-                            })
-                            .collect(),
-                    ),
-                    Availability::Known,
-                    Vec::new(),
-                );
-            }
-        }
-        for unit in tactics.liberation.keys() {
-            out.push(
-                ActionFamily::Tactics(
-                    [false, true]
-                        .into_iter()
-                        .map(|liberate| crate::tactics::Command::ResolveCivilian {
-                            unit: *unit,
-                            liberate,
-                        })
-                        .collect(),
-                ),
-                Availability::Known,
-                vec![crate::engine::Obligation::Civilian(*unit)],
-            );
-        }
+    if o.domains.civilization.is_some() {
+        out.families
+            .extend(crate::civilization::complete::action_options(rules, o));
+    } else {
+        missing(
+            &mut out,
+            ActionDomain::Civilization,
+            "Owned civilization action context was not requested",
+        );
     }
-    if let Some(environment) = &o.domains.environment
-        && o.player.alive
-        && o.player.kind == crate::model::PlayerKind::Major
-        && let Some(era) = &environment.era
-        && era.pending_dedication
+    if o.domains.congress.is_some() {
+        out.families
+            .extend(crate::congress::action_options(rules, o));
+    } else {
+        missing(
+            &mut out,
+            ActionDomain::Congress,
+            "Public Congress decision context was not requested",
+        );
+    }
+    if o.domains
+        .culture
+        .as_ref()
+        .is_some_and(|v| v.actions.is_some())
+        && o.domains.people.is_some()
     {
-        out.obligations.push(crate::engine::Obligation::Dedication);
-        let choices: Vec<_> = environment
-            .available_dedications
+        out.families
+            .extend(crate::culture::action_options(rules, o));
+    } else {
+        missing(
+            &mut out,
+            ActionDomain::Culture,
+            "Owned culture action context was not requested",
+        );
+    }
+    if o.domains.rock_bands.is_none() {
+        missing(
+            &mut out,
+            ActionDomain::RockBand,
+            "Owned Rock Band state was not requested",
+        );
+    }
+    out.families.extend(crate::air::action_options(rules, o));
+    // Domain owners are replacing the old truth-filtered compatibility lists.
+    // A missing adapter remains explicit during that integration.
+    if o.domains.religion.is_some() {
+        out.families
+            .extend(crate::religion::action_options(rules, o));
+    } else {
+        missing(
+            &mut out,
+            ActionDomain::Religion,
+            "Owned religion action context was not requested",
+        );
+    }
+    if o.domains.diplomacy.is_some() {
+        out.families
+            .extend(crate::diplomacy::action_options(rules, o));
+    } else {
+        missing(
+            &mut out,
+            ActionDomain::Diplomacy,
+            "Owned diplomacy action context was not requested",
+        );
+    }
+    out.families
+        .extend(crate::espionage::action_options(rules, o));
+    super::trade::add_trade(&mut out, rules, o);
+    if let Some(facts) = &o.construction {
+        out.families
+            .extend(crate::query::construction::observed_production_options(
+                rules, o,
+            ));
+        if o.cities
             .iter()
-            .filter(|dedication| !era.dedications.contains(dedication))
-            .map(|dedication| crate::environment::Command::ChooseDedication {
-                dedication: *dedication,
-            })
-            .collect();
-        if !choices.is_empty() {
-            out.push(
-                ActionFamily::Environment(choices),
-                Availability::Known,
-                vec![crate::engine::Obligation::Dedication],
+            .any(|(id, c)| c.owned.is_some() && !facts.cities.contains_key(id))
+        {
+            missing(
+                &mut out,
+                ActionDomain::Primitive,
+                "An owned city construction context is missing",
             );
         }
+    } else {
+        missing(
+            &mut out,
+            ActionDomain::Primitive,
+            "Owned construction context was not requested",
+        );
     }
-    super::domains::add_espionage(&mut out, o);
     out
+}
+pub(super) fn missing(out: &mut ActionSpace, domain: ActionDomain, reason: &str) {
+    if !out.unavailable_domains.iter().any(|m| m.domain == domain) {
+        out.unavailable_domains.push(UnavailableDomain {
+            domain,
+            reason: reason.into(),
+        });
+    }
 }
 /// Neighbor IDs from public board dimensions; this never reads plot contents.
 pub fn neighbors(o: &crate::visibility::Observation, plot: PlotId) -> Vec<PlotId> {

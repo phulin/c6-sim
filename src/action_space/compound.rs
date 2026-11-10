@@ -186,8 +186,65 @@ pub struct JointWarOption {
     pub target: PlayerId,
     pub casus: Vec<CasusBelli>,
 }
-/// Typed terms, including both sides of negotiated offers. Interdependent terms
-/// remain conditional unless the domain adapter supplies their complete constraints.
+/// Signed installments: positive is outgoing, negative is incoming.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallmentCommitment {
+    pub gold_per_turn: i32,
+    pub until: u32,
+}
+/// Owned projected treasury constraints, matching the simulator's offer rule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TermsBudget {
+    pub treasury: i32,
+    pub net_income: i64,
+    pub turn: u32,
+    pub installments: Vec<InstallmentCommitment>,
+}
+impl TermsBudget {
+    fn mission_fee(t: &Terms) -> i64 {
+        if t.embassy {
+            5000
+        } else if t.delegation {
+            2500
+        } else {
+            0
+        }
+    }
+    fn available(&self, t: &Terms, duration: u32) -> i64 {
+        let contracted = self.installments.iter().fold(0i64, |sum, c| {
+            sum.saturating_add(
+                i64::from(c.gold_per_turn)
+                    .saturating_mul(i64::from(c.until.saturating_sub(self.turn).min(duration))),
+            )
+        });
+        i64::from(self.treasury)
+            .saturating_sub(i64::from(t.gold))
+            .saturating_sub(Self::mission_fee(t))
+            .saturating_add(self.net_income.saturating_mul(i64::from(duration)))
+            .saturating_sub(contracted)
+    }
+    pub fn contains(&self, t: &Terms, duration: u32) -> bool {
+        i64::from(t.gold).saturating_add(Self::mission_fee(t)) <= i64::from(self.treasury)
+            && (t.gold_per_turn == 0
+                || (duration > 0
+                    && i64::from(t.gold_per_turn).saturating_mul(i64::from(duration))
+                        <= self.available(t, duration)))
+    }
+}
+/// Factored work identities and receiving slots, each independently disclosed.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorkOptions {
+    pub sources: Knowledge<Vec<u32>>,
+    pub destinations: Knowledge<Vec<crate::culture::Slot>>,
+}
+impl WorkOptions {
+    pub fn contains(&self, transfer: &WorkTransfer) -> bool {
+        disclosed_contains(&self.sources, &transfer.work)
+            && disclosed_contains(&self.destinations, &transfer.destination)
+    }
+}
+/// Typed baskets with epistemic asset identity domains. Unknown is never an
+/// empty inventory. Sampling only uses disclosed identities, not fabricated IDs.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TermsOptions {
     pub gold: Amount,
@@ -195,9 +252,10 @@ pub struct TermsOptions {
     pub diplomatic_favor: Amount,
     pub resources: BTreeMap<String, Amount>,
     pub luxuries: BTreeMap<String, Amount>,
-    pub cities: Vec<CityId>,
-    pub great_works: Vec<WorkTransfer>,
-    pub prisoners: Vec<UnitId>,
+    pub cities: Knowledge<Vec<CityId>>,
+    pub great_works: Knowledge<Vec<WorkTransfer>>,
+    pub work_options: Option<WorkOptions>,
+    pub prisoners: Knowledge<Vec<UnitId>>,
     pub joint_wars: Vec<JointWarOption>,
     pub delegation: bool,
     pub embassy: bool,
@@ -205,10 +263,48 @@ pub struct TermsOptions {
     pub friendship: bool,
     pub alliances: Vec<AllianceKind>,
     pub peace: bool,
+    pub budget: Knowledge<TermsBudget>,
+}
+impl Default for TermsOptions {
+    fn default() -> Self {
+        let zero = || Amount {
+            maximum: Knowledge::Known(0),
+        };
+        Self {
+            gold: zero(),
+            gold_per_turn: zero(),
+            diplomatic_favor: zero(),
+            resources: BTreeMap::new(),
+            luxuries: BTreeMap::new(),
+            cities: Knowledge::Known(Vec::new()),
+            great_works: Knowledge::Known(Vec::new()),
+            work_options: None,
+            prisoners: Knowledge::Known(Vec::new()),
+            joint_wars: Vec::new(),
+            delegation: false,
+            embassy: false,
+            open_borders: false,
+            friendship: false,
+            alliances: Vec::new(),
+            peace: false,
+            budget: Knowledge::Unknown,
+        }
+    }
+}
+fn disclosed_contains<T: PartialEq>(options: &Knowledge<Vec<T>>, value: &T) -> bool {
+    match options {
+        Knowledge::Known(xs) => xs.contains(value),
+        Knowledge::Unknown => true,
+    }
+}
+fn disclosed<T>(options: &Knowledge<Vec<T>>) -> &[T] {
+    match options {
+        Knowledge::Known(xs) => xs,
+        Knowledge::Unknown => &[],
+    }
 }
 impl TermsOptions {
     pub fn contains(&self, t: &Terms) -> bool {
-        let unique = |xs: &[CityId]| xs.iter().collect::<BTreeSet<_>>().len() == xs.len();
         self.gold.contains(t.gold)
             && self.gold_per_turn.contains(t.gold_per_turn)
             && self.diplomatic_favor.contains(t.diplomatic_favor)
@@ -218,17 +314,37 @@ impl TermsOptions {
             && t.luxuries
                 .iter()
                 .all(|(k, n)| *n > 0 && self.luxuries.get(k).is_some_and(|a| a.contains(*n)))
-            && unique(&t.cities)
-            && t.cities.iter().all(|c| self.cities.contains(c))
-            && t.great_works.iter().all(|w| self.great_works.contains(w))
+            && t.cities.iter().collect::<BTreeSet<_>>().len() == t.cities.len()
+            && t.cities.iter().all(|c| disclosed_contains(&self.cities, c))
+            && t.great_works.iter().all(|w| match &self.great_works {
+                Knowledge::Known(pairs) => {
+                    pairs.contains(w)
+                        || self
+                            .work_options
+                            .as_ref()
+                            .is_some_and(|options| options.contains(w))
+                }
+                Knowledge::Unknown => self
+                    .work_options
+                    .as_ref()
+                    .is_none_or(|options| options.contains(w)),
+            })
             && t.great_works
                 .iter()
                 .map(|w| w.work)
                 .collect::<BTreeSet<_>>()
                 .len()
                 == t.great_works.len()
+            && t.great_works
+                .iter()
+                .map(|w| &w.destination)
+                .collect::<BTreeSet<_>>()
+                .len()
+                == t.great_works.len()
             && t.prisoners.iter().collect::<BTreeSet<_>>().len() == t.prisoners.len()
-            && t.prisoners.iter().all(|p| self.prisoners.contains(p))
+            && t.prisoners
+                .iter()
+                .all(|p| disclosed_contains(&self.prisoners, p))
             && t.joint_wars.iter().collect::<BTreeSet<_>>().len() == t.joint_wars.len()
             && t.joint_wars.iter().all(|p| {
                 self.joint_wars.iter().any(|o| {
@@ -240,23 +356,56 @@ impl TermsOptions {
             && t.joint_war_casus.keys().all(|p| t.joint_wars.contains(p))
             && (!t.delegation || self.delegation)
             && (!t.embassy || self.embassy)
+            && !(t.delegation && t.embassy)
             && (!t.open_borders || self.open_borders)
             && (!t.friendship || self.friendship)
             && t.alliance.is_none_or(|a| self.alliances.contains(&a))
             && (!t.peace || self.peace)
     }
-    fn sample(&self, rng: &mut Rng) -> Terms {
+    pub fn contains_at_duration(&self, t: &Terms, duration: u32) -> bool {
+        self.contains(t)
+            && match &self.budget {
+                Knowledge::Known(b) => b.contains(t, duration),
+                Knowledge::Unknown => true,
+            }
+    }
+    fn sample(&self, rng: &mut Rng, duration: u32) -> Terms {
         let subset = |rng: &mut Rng, n: usize| {
             (0..n)
                 .filter(|_| rng.below(2) == Some(1))
                 .collect::<Vec<_>>()
         };
         let mut t = Terms {
-            gold: self.gold.sample(rng),
-            gold_per_turn: self.gold_per_turn.sample(rng),
             diplomatic_favor: self.diplomatic_favor.sample(rng),
             ..Terms::default()
         };
+        t.embassy = self.embassy && rng.below(2) == Some(1);
+        t.delegation = !t.embassy && self.delegation && rng.below(2) == Some(1);
+        t.open_borders = self.open_borders && rng.below(2) == Some(1);
+        let mut gold = self.gold.clone();
+        if let Knowledge::Known(b) = &self.budget {
+            let max = (i64::from(b.treasury) - TermsBudget::mission_fee(&t))
+                .clamp(0, i64::from(i32::MAX)) as i32;
+            gold.maximum = Knowledge::Known(match gold.maximum {
+                Knowledge::Known(n) => n.min(max),
+                Knowledge::Unknown => max,
+            });
+        }
+        t.gold = gold.sample(rng);
+        let mut gpt = self.gold_per_turn.clone();
+        if let Knowledge::Known(b) = &self.budget {
+            let max = if duration == 0 {
+                0
+            } else {
+                (b.available(&t, duration) / i64::from(duration)).clamp(0, i64::from(i32::MAX))
+                    as i32
+            };
+            gpt.maximum = Knowledge::Known(match gpt.maximum {
+                Knowledge::Known(n) => n.min(max),
+                Knowledge::Unknown => max,
+            });
+        }
+        t.gold_per_turn = gpt.sample(rng);
         for (k, a) in &self.resources {
             let n = a.sample(rng);
             if n > 0 {
@@ -269,47 +418,57 @@ impl TermsOptions {
                 t.luxuries.insert(k.clone(), n);
             }
         }
-        t.cities = subset(rng, self.cities.len())
+        let cities = disclosed(&self.cities);
+        t.cities = subset(rng, cities.len())
             .into_iter()
-            .map(|i| self.cities[i])
+            .map(|i| cities[i])
             .collect();
-        // Work destination alternatives are chosen per work, not independently.
-        let works: BTreeSet<_> = self.great_works.iter().map(|w| w.work).collect();
-        for work in works {
+        let works = disclosed(&self.great_works);
+        let mut sources = works.iter().map(|w| w.work).collect::<BTreeSet<_>>();
+        if let Some(options) = &self.work_options {
+            sources.extend(disclosed(&options.sources));
+        }
+        for work in sources {
             if rng.below(2) == Some(1) {
-                let options: Vec<_> = self
-                    .great_works
+                let mut options: Vec<_> = works
                     .iter()
-                    .filter(|w| w.work == work)
+                    .filter(|w| {
+                        w.work == work
+                            && !t
+                                .great_works
+                                .iter()
+                                .any(|chosen| chosen.destination == w.destination)
+                    })
                     .cloned()
                     .collect();
+                if let Some(factored) = &self.work_options
+                    && disclosed(&factored.sources).contains(&work)
+                {
+                    for destination in disclosed(&factored.destinations) {
+                        let transfer = WorkTransfer {
+                            work,
+                            destination: destination.clone(),
+                        };
+                        if !options.contains(&transfer)
+                            && !t
+                                .great_works
+                                .iter()
+                                .any(|chosen| chosen.destination == *destination)
+                        {
+                            options.push(transfer);
+                        }
+                    }
+                }
                 if let Some(w) = pick(rng, &options) {
                     t.great_works.push(w);
                 }
             }
         }
-        t.prisoners = subset(rng, self.prisoners.len())
+        let prisoners = disclosed(&self.prisoners);
+        t.prisoners = subset(rng, prisoners.len())
             .into_iter()
-            .map(|i| self.prisoners[i])
+            .map(|i| prisoners[i])
             .collect();
-        for o in &self.joint_wars {
-            if rng.below(2) == Some(1)
-                && let Some(casus) = pick(rng, &o.casus)
-            {
-                t.joint_wars.push(o.target);
-                t.joint_war_casus.insert(o.target, casus);
-            }
-        }
-        t.delegation = self.delegation && rng.below(2) == Some(1);
-        t.embassy = self.embassy && rng.below(2) == Some(1);
-        t.open_borders = self.open_borders && rng.below(2) == Some(1);
-        t.friendship = self.friendship && rng.below(2) == Some(1);
-        t.peace = self.peace && rng.below(2) == Some(1);
-        t.alliance = if rng.below(2) == Some(1) {
-            pick(rng, &self.alliances)
-        } else {
-            None
-        };
         t
     }
 }
@@ -319,33 +478,92 @@ pub struct DealOptions {
     pub give: TermsOptions,
     pub receive: TermsOptions,
     pub duration: Quantity,
+    /// Public wartime relationship requires mutual peace in any submitted deal.
+    pub peace_required: bool,
 }
 impl DealOptions {
     pub fn contains(&self, c: &crate::diplomacy::Command) -> bool {
-        match c {
-            crate::diplomacy::Command::Propose {
-                target,
+        let crate::diplomacy::Command::Propose {
+            target,
+            give,
+            receive,
+            duration,
+        } = c
+        else {
+            return false;
+        };
+        *target == self.target
+            && self.duration.contains(*duration)
+            && self.give.contains_at_duration(give, *duration)
+            && self.receive.contains_at_duration(receive, *duration)
+            && (give != &Terms::default() || receive != &Terms::default())
+            && give.peace == self.peace_required
+            && give.peace == receive.peace
+            && give.friendship == receive.friendship
+            && give.alliance == receive.alliance
+            && !(give.friendship && (give.alliance.is_some() || give.peace))
+            && !(give.alliance.is_some() && give.peace)
+            && give.joint_wars.iter().copied().collect::<BTreeSet<_>>()
+                == receive.joint_wars.iter().copied().collect::<BTreeSet<_>>()
+            && give.joint_war_casus == receive.joint_war_casus
+    }
+    pub fn sample(&self, rng: &mut Rng) -> Option<crate::diplomacy::Command> {
+        for _ in 0..16 {
+            let duration = self.duration.sample(rng)?;
+            let mut give = self.give.sample(rng, duration);
+            let mut receive = self.receive.sample(rng, duration);
+            give.peace = self.peace_required;
+            receive.peace = self.peace_required;
+            if !self.peace_required {
+                let alliances: Vec<_> = self
+                    .give
+                    .alliances
+                    .iter()
+                    .filter(|a| self.receive.alliances.contains(a))
+                    .copied()
+                    .collect();
+                let choice = rng.below(3)?;
+                if choice == 1 && self.give.friendship && self.receive.friendship {
+                    give.friendship = true;
+                    receive.friendship = true;
+                } else if choice == 2 {
+                    give.alliance = pick(rng, &alliances);
+                    receive.alliance = give.alliance;
+                }
+            }
+            for option in &self.give.joint_wars {
+                if rng.below(2) == Some(1)
+                    && let Some(other) = self
+                        .receive
+                        .joint_wars
+                        .iter()
+                        .find(|o| o.target == option.target)
+                {
+                    let casus: Vec<_> = option
+                        .casus
+                        .iter()
+                        .filter(|c| other.casus.contains(c))
+                        .copied()
+                        .collect();
+                    if let Some(c) = pick(rng, &casus) {
+                        give.joint_wars.push(option.target);
+                        receive.joint_wars.push(option.target);
+                        give.joint_war_casus.insert(option.target, c);
+                        receive.joint_war_casus.insert(option.target, c);
+                    }
+                }
+            }
+            let c = crate::diplomacy::Command::Propose {
+                target: self.target,
                 give,
                 receive,
                 duration,
-            } => {
-                *target == self.target
-                    && self.duration.contains(*duration)
-                    && self.give.contains(give)
-                    && self.receive.contains(receive)
-                    && (give != &Terms::default() || receive != &Terms::default())
+            };
+            if self.contains(&c) {
+                return Some(c);
             }
-            _ => false,
         }
-    }
-    pub fn sample(&self, rng: &mut Rng) -> Option<crate::diplomacy::Command> {
-        let c = crate::diplomacy::Command::Propose {
-            target: self.target,
-            give: self.give.sample(rng),
-            receive: self.receive.sample(rng),
-            duration: self.duration.sample(rng)?,
-        };
-        self.contains(&c).then_some(c)
+        None
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

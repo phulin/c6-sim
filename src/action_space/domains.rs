@@ -1,137 +1,225 @@
-//! Small view-only domain adapters. Unknown targets retain conditional availability.
+//! Adjacent navigation, founding, and bounded era reward placement.
 use super::*;
-use crate::visibility::Observation;
+use crate::{
+    model::{PlayerKind, Terrain},
+    rules::{Domain, Ruleset, UnitClass},
+    visibility::Observation,
+};
+use std::collections::BTreeSet;
 
-pub(super) fn add_espionage(out: &mut ActionSpace, o: &Observation) {
-    use crate::espionage::{Command as C, EscapeRoute as E, MissionState as M};
-    if !o.player.alive || o.player.kind != crate::model::PlayerKind::Major {
-        return;
-    }
-    for (&spy, s) in &o.espionage.agents {
-        if s.owner != o.player_id {
+pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observation) {
+    let active_traders: BTreeSet<_> = o
+        .domains
+        .trade
+        .as_ref()
+        .into_iter()
+        .flat_map(|v| &v.routes)
+        .map(|r| r.trader)
+        .collect();
+    for (id, view) in &o.units {
+        let Some(u) = &view.owned else {
+            continue;
+        };
+        if u.owner != o.player_id
+            || u.hp <= 0
+            || u.movement <= 0
+            || u.kind == "spy"
+            || active_traders.contains(id)
+            || o.domains
+                .tactics
+                .as_ref()
+                .is_some_and(|t| t.liberation.contains_key(id))
+        {
             continue;
         }
-        if matches!(s.status, M::EscapeChoice { .. }) {
-            let mut choices = vec![
-                C::Escape {
-                    spy,
-                    route: E::Foot,
-                },
-                C::Escape {
-                    spy,
-                    route: E::Vehicle,
-                },
-            ];
-            if o.player.technologies.contains("flight") {
-                choices.push(C::Escape { spy, route: E::Air });
-            }
-            if let M::EscapeChoice { city, .. } = s.status
-                && o.cities
-                    .iter()
-                    .find(|(id, _)| *id == city)
-                    .is_some_and(|(_, c)| {
-                        super::observe::neighbors(o, c.plot).iter().any(|p| {
-                            o.known_tiles.get(p).is_some_and(|p| {
-                                matches!(
-                                    p.terrain,
-                                    crate::model::Terrain::Coast | crate::model::Terrain::Ocean
-                                )
-                            })
-                        })
-                    })
-            {
-                choices.push(C::Escape {
-                    spy,
-                    route: E::Boat,
-                });
-            }
-            out.push(
-                ActionFamily::Espionage(choices),
-                Availability::Known,
-                vec![crate::engine::Obligation::SpyEscape(spy)],
-            );
+        let Some(def) = rules.units.get(&u.kind) else {
+            continue;
+        };
+        if def.domain == Domain::Air {
+            continue;
         }
-        if !matches!(s.status, M::Captured { .. } | M::EscapeChoice { .. }) {
+        let Some(caps) = o.unit_movement.get(id) else {
+            super::observe::missing(
+                out,
+                ActionDomain::Navigation,
+                "Owned movement capabilities were not requested",
+            );
+            continue;
+        };
+        let destinations = neighbors(o, u.plot)
+            .into_iter()
+            .filter(|p| {
+                if !o.visible.contains(p) {
+                    return true;
+                }
+                let Some(tile) = o.known_tiles.get(p) else {
+                    return true;
+                };
+                !o.units.iter().any(|(other, v)| {
+                    if other == id || v.plot != *p {
+                        return false;
+                    }
+                    let active = active_traders.contains(other);
+                    if crate::query::stacking_layer(def.class) == 0
+                        && v.kind == "trader"
+                        && o.domains.trade.is_none()
+                    {
+                        return false;
+                    }
+                    crate::query::entry_blocks(
+                        def.class,
+                        rules.units.get(&v.kind).map(|d| d.class),
+                        v.owner == o.player_id,
+                        active,
+                        v.kind == "spy",
+                    )
+                }) && crate::query::terrain_entry_allowed(caps, tile)
+                    && !o.geography.wonders.values().any(|w| {
+                        w.tiles.contains(p) && !crate::geography::definition(w.kind).passable
+                    })
+                    && !o
+                        .cities
+                        .iter()
+                        .any(|(_, c)| c.plot == *p && c.owner != o.player_id)
+                    && (def.class == UnitClass::Religious && u.kind != "inquisitor"
+                        || u.kind == "rock_band"
+                        || tile.owner.is_none_or(|owner| {
+                            owner == o.player_id
+                                || o.known_players
+                                    .get(&owner)
+                                    .is_none_or(|v| v.at_war || v.open_borders)
+                        }))
+            })
+            .collect::<Vec<_>>();
+        if !destinations.is_empty() {
+            out.push(ActionFamily::Navigation(NavigationOptions{unit:*id,destinations}),Availability::Conditional{reason:"Adjacent order resolution may reveal an obstruction or stop at inaccessible terrain".into()},vec![]);
+        }
+        if def.can_found
+            && !crate::ordinary_content::no_settlers_for_player(&o.player)
+            && o.player.kind == PlayerKind::Major
+            && can_found_from_view(o, u.plot)
+        {
             out.push(
-                ActionFamily::Espionage(vec![C::Recall { spy }]),
-                Availability::Known,
+                ActionFamily::FoundCity(FoundCityOptions {
+                    settler: *id,
+                    name: NameConstraint {
+                        max_bytes: 128,
+                        excluded: vec![],
+                    },
+                    suggested_name: format!("City {}", o.player.cities.len() + 1),
+                }),
+                Availability::Conditional {
+                    reason: "City spacing outside current visibility may prevent founding".into(),
+                },
                 vec![],
             );
         }
-        if matches!(s.status, M::Home | M::Ready { .. }) {
-            if s.promotion_pending && s.promotions.len() < 3 {
-                let choices = crate::espionage::PROMOTIONS
-                    .into_iter()
-                    .filter(|p| !s.promotions.contains(p))
-                    .map(|promotion| C::Promote { spy, promotion })
-                    .collect();
+    }
+}
+fn can_found_from_view(o: &Observation, plot: PlotId) -> bool {
+    o.known_tiles.get(&plot).is_some_and(|t| {
+        !matches!(
+            t.terrain,
+            Terrain::Mountain | Terrain::Coast | Terrain::Ocean
+        ) && t.city.is_none()
+            && t.district.is_none()
+            && t.wonder.is_none()
+            && t.owner.is_none_or(|p| p == o.player_id)
+    }) && !o.air.fallout.contains_key(&plot)
+        && !o
+            .geography
+            .wonders
+            .values()
+            .any(|w| w.tiles.contains(&plot))
+        && !o
+            .cities
+            .iter()
+            .any(|(_, c)| distance(o, c.plot, plot).is_some_and(|d| d < 4))
+}
+pub(super) fn add_environment(out: &mut ActionSpace, rules: &Ruleset, o: &Observation) {
+    if !o.player.alive || o.player.kind != PlayerKind::Major {
+        return;
+    }
+    let Some(environment) = &o.domains.environment else {
+        super::observe::missing(
+            out,
+            ActionDomain::Environment,
+            "Owned era and reward context was not requested",
+        );
+        return;
+    };
+    if let Some(era) = &environment.era
+        && era.pending_dedication
+    {
+        if !out
+            .obligations
+            .contains(&crate::engine::Obligation::Dedication)
+        {
+            out.obligations.push(crate::engine::Obligation::Dedication);
+        }
+        let choices = environment
+            .available_dedications
+            .iter()
+            .filter(|d| !era.dedications.contains(d))
+            .map(|d| crate::environment::Command::ChooseDedication { dedication: *d })
+            .collect::<Vec<_>>();
+        if !choices.is_empty() {
+            out.push(
+                ActionFamily::Environment(choices),
+                Availability::Known,
+                vec![crate::engine::Obligation::Dedication],
+            );
+        }
+    }
+    if let Some((_, capital)) = o
+        .cities
+        .iter()
+        .find(|(id, _)| Some(*id) == o.player.capital)
+    {
+        for kind in &environment.pending_unit_rewards {
+            if kind != "giant_death_robot" || !rules.units.contains_key(kind) {
+                continue;
+            }
+            let mut plots = vec![capital.plot];
+            plots.extend(neighbors(o, capital.plot));
+            let commands = plots
+                .into_iter()
+                .filter(|p| {
+                    o.known_tiles.get(p).is_none_or(|t| {
+                        !matches!(
+                            t.terrain,
+                            Terrain::Coast | Terrain::Ocean | Terrain::Mountain
+                        ) && t.owner.is_none_or(|owner| owner == o.player_id)
+                    })
+                })
+                .filter(|p| {
+                    !o.units.iter().any(|(_, u)| {
+                        u.plot == *p
+                            && (u.owner != o.player_id
+                                || rules.units.get(&u.kind).is_some_and(|d| {
+                                    !matches!(
+                                        d.class,
+                                        UnitClass::Civilian
+                                            | UnitClass::Religious
+                                            | UnitClass::Support
+                                    )
+                                }))
+                    })
+                })
+                .map(|plot| crate::environment::Command::ClaimUnitReward {
+                    kind: kind.clone(),
+                    plot,
+                })
+                .collect::<Vec<_>>();
+            if !commands.is_empty() {
                 out.push(
-                    ActionFamily::Espionage(choices),
-                    Availability::Known,
+                    ActionFamily::Environment(commands),
+                    Availability::Conditional {
+                        reason: "Reward placement may meet a concealed occupant".into(),
+                    },
                     vec![],
                 );
             }
-            let travel = o
-                .cities
-                .iter()
-                .map(|(city, _)| C::Travel { spy, city: *city })
-                .collect();
-            out.push(
-                ActionFamily::Espionage(travel),
-                Availability::Conditional {
-                    reason: "Target diplomatic status or continued control must be established"
-                        .into(),
-                },
-                vec![],
-            );
         }
-        if let M::Ready { owner, .. } = s.status
-            && owner != o.player_id
-        {
-            let mut starts = Vec::new();
-            for d in crate::espionage::MISSIONS {
-                if d.mission == crate::espionage::Mission::Counterspy {
-                    continue;
-                }
-                if let Some(kind) = d.district {
-                    for intel in &s.intel {
-                        if intel.kind == kind {
-                            starts.push(C::Start {
-                                spy,
-                                mission: d.mission,
-                                district: Some(intel.district),
-                            });
-                        }
-                    }
-                } else {
-                    starts.push(C::Start {
-                        spy,
-                        mission: d.mission,
-                        district: None,
-                    });
-                }
-            }
-            out.push(
-                ActionFamily::Espionage(starts),
-                Availability::Conditional {
-                    reason: "Established target's continued ownership is not necessarily visible"
-                        .into(),
-                },
-                vec![],
-            );
-        }
-    }
-    if !o.espionage.prisoners.is_empty() {
-        out.push(
-            ActionFamily::Espionage(
-                o.espionage
-                    .prisoners
-                    .keys()
-                    .map(|spy| C::Release { spy: *spy })
-                    .collect(),
-            ),
-            Availability::Known,
-            vec![],
-        );
     }
 }

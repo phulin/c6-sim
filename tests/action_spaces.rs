@@ -92,9 +92,10 @@ fn terms(max: i32) -> TermsOptions {
             },
         )]),
         luxuries: BTreeMap::new(),
-        cities: vec![],
-        great_works: vec![],
-        prisoners: vec![],
+        cities: Knowledge::Known(vec![]),
+        great_works: Knowledge::Known(vec![]),
+        work_options: None,
+        prisoners: Knowledge::Known(vec![]),
         joint_wars: vec![],
         delegation: false,
         embassy: false,
@@ -102,6 +103,7 @@ fn terms(max: i32) -> TermsOptions {
         friendship: false,
         alliances: vec![],
         peace: false,
+        budget: Knowledge::Unknown,
     }
 }
 #[test]
@@ -112,6 +114,7 @@ fn negotiations_allow_large_amounts_and_both_sides() {
         give: terms(2_000_000),
         receive: terms(3_000_000),
         duration: Quantity { min: 10, max: 30 },
+        peace_required: false,
     };
     let c = D::Propose {
         target: PlayerId(2),
@@ -322,6 +325,7 @@ fn dedication_family_requires_actual_pending_choice_and_omits_consumed_choices()
         .as_mut()
         .unwrap()
         .pending_dedication = true;
+    o.pending_obligations = vec![Obligation::Dedication];
     let pending = from_observation(&rules, &o);
     assert!(pending.contains(&command));
     for seed in 0..20 {
@@ -414,4 +418,324 @@ fn promotion_families_require_xp_or_saved_credit_and_a_ready_owned_unit() {
         .unwrap()
         .movement = 0;
     assert!(!from_observation(&rules, &o).contains(&command));
+}
+
+#[test]
+fn negotiated_gold_and_installments_share_the_owned_budget() {
+    use c6_sim::diplomacy::{Command as D, Terms};
+    let mut give = terms(100_000);
+    give.gold_per_turn = Amount {
+        maximum: Knowledge::Known(10_000),
+    };
+    give.budget = Knowledge::Known(TermsBudget {
+        treasury: 100_000,
+        net_income: 1_000,
+        turn: 5,
+        installments: vec![InstallmentCommitment {
+            gold_per_turn: 300,
+            until: 25,
+        }],
+    });
+    let options = DealOptions {
+        target: PlayerId(2),
+        give,
+        receive: TermsOptions::default(),
+        duration: Quantity { min: 10, max: 30 },
+        peace_required: false,
+    };
+    let offer = |gold, gold_per_turn| D::Propose {
+        target: PlayerId(2),
+        give: Terms {
+            gold,
+            gold_per_turn,
+            ..Terms::default()
+        },
+        receive: Terms::default(),
+        duration: 20,
+    };
+    assert!(options.contains(&offer(100_000, 700)));
+    assert!(!options.contains(&offer(100_000, 701)));
+    assert!(options.contains(&offer(0, 5_700)));
+    let mut rng = Rng::new(611);
+    for _ in 0..500 {
+        let c = options.sample(&mut rng).unwrap();
+        assert!(options.contains(&c));
+    }
+}
+#[test]
+fn negotiated_mutual_terms_and_unknown_asset_domains_remain_explicit() {
+    use c6_sim::diplomacy::{Command as D, Terms};
+    let mut give = terms(10_000);
+    give.friendship = true;
+    give.peace = true;
+    let mut receive = terms(10_000);
+    receive.friendship = true;
+    receive.peace = true;
+    receive.cities = Knowledge::Unknown;
+    let mut options = DealOptions {
+        target: PlayerId(2),
+        give,
+        receive,
+        duration: Quantity { min: 10, max: 30 },
+        peace_required: false,
+    };
+    let asymmetric = D::Propose {
+        target: PlayerId(2),
+        give: Terms {
+            friendship: true,
+            ..Terms::default()
+        },
+        receive: Terms::default(),
+        duration: 30,
+    };
+    assert!(!options.contains(&asymmetric));
+    let unknown_city = D::Propose {
+        target: PlayerId(2),
+        give: Terms::default(),
+        receive: Terms {
+            cities: vec![CityId(31)],
+            ..Terms::default()
+        },
+        duration: 30,
+    };
+    assert!(options.contains(&unknown_city));
+    options.peace_required = true;
+    let mut rng = Rng::new(13);
+    for _ in 0..100 {
+        let c = options.sample(&mut rng).unwrap();
+        assert!(options.contains(&c));
+        if let D::Propose { give, receive, .. } = c {
+            assert!(give.peace && receive.peace);
+            assert!(!give.friendship);
+            assert!(receive.cities.is_empty());
+        }
+    }
+}
+
+#[test]
+fn work_identity_and_receiving_slot_knowledge_are_independent() {
+    use c6_sim::{
+        culture::Slot,
+        diplomacy::{Terms, WorkTransfer},
+    };
+    let slot = Slot {
+        city: CityId(9),
+        building: "museum".into(),
+        index: 0,
+    };
+    let other_slot = Slot {
+        city: CityId(9),
+        building: "museum".into(),
+        index: 1,
+    };
+    let giving = TermsOptions {
+        great_works: Knowledge::Unknown,
+        work_options: Some(WorkOptions {
+            sources: Knowledge::Known(vec![4]),
+            destinations: Knowledge::Unknown,
+        }),
+        ..TermsOptions::default()
+    };
+    let transfer = |work, destination| Terms {
+        great_works: vec![WorkTransfer { work, destination }],
+        ..Terms::default()
+    };
+    assert!(giving.contains(&transfer(4, slot.clone())));
+    assert!(!giving.contains(&transfer(5, slot.clone())));
+    let receiving = TermsOptions {
+        great_works: Knowledge::Unknown,
+        work_options: Some(WorkOptions {
+            sources: Knowledge::Unknown,
+            destinations: Knowledge::Known(vec![slot.clone()]),
+        }),
+        ..TermsOptions::default()
+    };
+    assert!(receiving.contains(&transfer(5, slot)));
+    assert!(!receiving.contains(&transfer(5, other_slot)));
+}
+#[test]
+fn parameterized_congress_emergencies_and_unicode_band_names_are_complete() {
+    use c6_sim::{
+        congress::{Command as C, EmergencyCommand as E},
+        rock_bands::Command as B,
+        systems::SystemCommand as S,
+    };
+    let aid = ActionFamily::CongressAid(c6_sim::congress::AidOptions {
+        competition: 3,
+        min_gold: 1,
+        max_gold: 1_000_000,
+    });
+    assert!(
+        aid.contains(&Command::System(S::Congress(C::Emergency(E::SendAid {
+            competition: 3,
+            gold: 734_221
+        }))))
+    );
+    let invitation = ActionFamily::CongressInvitation(c6_sim::congress::InvitationOptions {
+        competition: 4,
+        max_votes: 100,
+    });
+    assert!(
+        invitation.contains(&Command::System(S::Congress(C::Emergency(E::Vote {
+            competition: 4,
+            approve: false,
+            votes: 73
+        }))))
+    );
+    let naming = ActionFamily::RockBandName(RockBandNameOptions {
+        unit: UnitId(2),
+        name: BandNameConstraint { max_characters: 80 },
+        suggested_name: "Example".into(),
+    });
+    assert!(naming.contains(&Command::System(S::RockBand(B::Name {
+        unit: UnitId(2),
+        name: "🎸".repeat(80)
+    }))));
+    assert!(!naming.contains(&Command::System(S::RockBand(B::Name {
+        unit: UnitId(2),
+        name: "🎸".repeat(81)
+    }))));
+    assert!(!naming.contains(&Command::System(S::RockBand(B::Name {
+        unit: UnitId(2),
+        name: "Control\n".into()
+    }))));
+}
+
+#[test]
+fn compatibility_preserves_every_finite_choice_without_expanding_compounds() {
+    let mut space = ActionSpace::default();
+    let first = Command::ChooseResearch {
+        technology: "a".into(),
+    };
+    let second = Command::ChooseResearch {
+        technology: "b".into(),
+    };
+    space.extend_finite(vec![first.clone(), second.clone()], &[]);
+    space.push(
+        ActionFamily::Navigation(NavigationOptions {
+            unit: UnitId(4),
+            destinations: vec![PlotId(1), PlotId(2), PlotId(3)],
+        }),
+        Availability::Known,
+        vec![],
+    );
+    space.push(
+        ActionFamily::PolicyLoadout(PolicyLoadoutOptions {
+            slots: [0, 0, 0, 6],
+            cards: (0..120)
+                .map(|i| PolicyOption {
+                    key: format!("p{i}"),
+                    slot: PolicySlot::Wildcard,
+                })
+                .collect(),
+            current: BTreeSet::new(),
+        }),
+        Availability::Known,
+        vec![],
+    );
+    let commands = space.representative_commands();
+    assert!(commands.contains(&first) && commands.contains(&second));
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|c| matches!(c, Command::MoveUnit { .. }))
+            .count(),
+        3
+    );
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|c| matches!(c, Command::SetPolicies { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(commands.len(), 6);
+}
+#[test]
+fn culture_set_selections_accept_semantically_equal_orders() {
+    use c6_sim::{culture::Command as C, systems::SystemCommand as S};
+    let family = ActionFamily::Culture(vec![
+        C::SwapWorks {
+            first: 1,
+            second: 2,
+        },
+        C::FoundPark {
+            unit: UnitId(3),
+            city: CityId(4),
+            plots: [PlotId(1), PlotId(2), PlotId(3), PlotId(4)],
+        },
+    ]);
+    assert!(family.contains(&Command::System(S::Culture(C::SwapWorks {
+        first: 2,
+        second: 1
+    }))));
+    assert!(family.contains(&Command::System(S::Culture(C::FoundPark {
+        unit: UnitId(3),
+        city: CityId(4),
+        plots: [PlotId(4), PlotId(2), PlotId(1), PlotId(3)]
+    }))));
+    assert!(!family.contains(&Command::System(S::Culture(C::FoundPark {
+        unit: UnitId(3),
+        city: CityId(4),
+        plots: [PlotId(1), PlotId(2), PlotId(3), PlotId(3)]
+    }))));
+}
+
+#[test]
+fn city_economy_choices_from_owned_facts_pass_authoritative_preflight() {
+    use c6_sim::{engine::Simulator, systems::SystemCommand as S};
+    use std::sync::Arc;
+    let rules = Arc::new(c6_sim::content::stock_ruleset());
+    let mut game = c6_sim::setup::new_game(
+        &rules,
+        c6_sim::GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let actor = game.active_player;
+    game.players.get_mut(actor).unwrap().gold = 100_000;
+    let settler = game
+        .units
+        .iter()
+        .find(|(_, u)| u.owner == actor && rules.units.get(&u.kind).is_some_and(|d| d.can_found))
+        .unwrap()
+        .0;
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: "Policy City".into(),
+        },
+    )
+    .unwrap();
+    let o = c6_sim::visibility::observe_with_rules(&rules, &sim.game, actor).unwrap();
+    let space = from_observation(&rules, &o);
+    let choices = space
+        .families
+        .iter()
+        .filter(|f| f.availability == Availability::Known)
+        .flat_map(|f| match &f.choices {
+            ActionFamily::CityEconomy(cs) => cs.clone(),
+            _ => vec![],
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        choices
+            .iter()
+            .any(|c| matches!(c, c6_sim::city_economy::Command::BuyTile { .. }))
+    );
+    assert!(
+        choices
+            .iter()
+            .any(|c| matches!(c, c6_sim::city_economy::Command::LockTile { .. }))
+    );
+    for c in choices {
+        sim.validate(actor, &Command::System(S::CityEconomy(c)))
+            .unwrap();
+    }
 }

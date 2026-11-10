@@ -2,7 +2,9 @@
 //! This is the approximate independent simulator, not native Civ VI rules.
 mod compound;
 mod domains;
+mod economy;
 mod observe;
+mod trade;
 use crate::{
     engine::{Command, Obligation},
     ids::*,
@@ -30,22 +32,52 @@ pub struct Family {
     pub resolves: Vec<Obligation>,
     pub choices: ActionFamily,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ActionDomain {
+    Primitive,
+    CityEconomy,
+    Navigation,
+    Government,
+    Trade,
+    Religion,
+    Tactics,
+    Culture,
+    Diplomacy,
+    Environment,
+    Espionage,
+    Air,
+    Civilization,
+    Congress,
+    RockBand,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnavailableDomain {
+    pub domain: ActionDomain,
+    pub reason: String,
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ActionSpace {
     pub families: Vec<Family>,
     /// Pending semantic decisions; absence of a matching family remains explicit.
     pub obligations: Vec<Obligation>,
+    /// Missing observation context is different from a known empty choice set.
+    pub unavailable_domains: Vec<UnavailableDomain>,
 }
 /// Finite domain choices contain complete typed commands, never mutable templates.
 /// Compound families below represent their full parameter space without products.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ActionFamily {
     Navigation(NavigationOptions),
+    Attack(AttackOptions),
     FoundCity(FoundCityOptions),
     PolicyLoadout(PolicyLoadoutOptions),
     NegotiatedDeal(Box<DealOptions>),
     CongressBallot(BallotOptions),
+    CongressAid(crate::congress::AidOptions),
+    CongressInvitation(crate::congress::InvitationOptions),
     FoundReligion(ReligionFoundingOptions),
+    RockBandName(RockBandNameOptions),
+    RockBandPurchase(RockBandPurchaseOptions),
     Base(Vec<Command>),
     Trade(Vec<crate::trade::Command>),
     Civilization(Vec<crate::civilization::complete::Command>),
@@ -70,10 +102,38 @@ pub struct NavigationOptions {
     pub destinations: Vec<PlotId>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AttackOptions {
+    pub attacker: UnitId,
+    pub targets: Vec<crate::engine::AttackTarget>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FoundCityOptions {
     pub settler: UnitId,
     pub name: NameConstraint,
     pub suggested_name: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RockBandNameOptions {
+    pub unit: UnitId,
+    pub name: BandNameConstraint,
+    pub suggested_name: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RockBandPurchaseOptions {
+    pub city: CityId,
+    pub name: BandNameConstraint,
+    pub suggested_name: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BandNameConstraint {
+    pub max_characters: usize,
+}
+impl BandNameConstraint {
+    pub fn contains(&self, name: &str) -> bool {
+        !name.trim().is_empty()
+            && name.chars().count() <= self.max_characters
+            && !name.chars().any(char::is_control)
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NameConstraint {
@@ -169,12 +229,22 @@ impl ActionSpace {
             );
         }
     }
-    /// Compatibility samples: one command per family. Never a full enumeration.
+    /// All finite choices and one deterministic member of each compound family.
+    /// Parameter ranges and products are never materialized by this compatibility API.
     pub fn representative_commands(&self) -> Vec<Command> {
         let mut rng = Rng::new(0);
+        let barrier = self
+            .obligations
+            .iter()
+            .map(obligation_priority)
+            .min()
+            .filter(|p| *p < 2);
         self.families
             .iter()
-            .filter_map(|f| f.choices.sample(&mut rng))
+            .filter(|f| {
+                barrier.is_none_or(|p| f.resolves.iter().any(|o| obligation_priority(o) == p))
+            })
+            .flat_map(|f| f.choices.representative_commands(&mut rng))
             .collect()
     }
     /// Extend using finite choices already derived by an owner-safe domain adapter.
@@ -291,12 +361,109 @@ impl ActionFamily {
             Environment
         );
     }
+    fn representative_commands(&self, rng: &mut Rng) -> Vec<Command> {
+        use crate::systems::SystemCommand as S;
+        match self {
+            Self::Navigation(o) => o
+                .destinations
+                .iter()
+                .map(|to| Command::MoveUnit {
+                    unit: o.unit,
+                    to: *to,
+                })
+                .collect(),
+            Self::Attack(o) => o
+                .targets
+                .iter()
+                .cloned()
+                .map(|target| Command::Attack {
+                    attacker: o.attacker,
+                    target,
+                })
+                .collect(),
+            Self::Base(cs) => cs.clone(),
+            Self::Trade(cs) => cs
+                .iter()
+                .cloned()
+                .map(|c| Command::System(S::Trade(c)))
+                .collect(),
+            Self::Civilization(cs) => cs
+                .iter()
+                .cloned()
+                .map(|c| Command::System(S::Civilization(c)))
+                .collect(),
+            Self::RockBand(cs) => cs
+                .iter()
+                .cloned()
+                .map(|c| Command::System(S::RockBand(c)))
+                .collect(),
+            Self::Espionage(cs) => cs
+                .iter()
+                .cloned()
+                .map(|c| Command::System(S::Espionage(c)))
+                .collect(),
+            Self::Congress(cs) => cs
+                .iter()
+                .cloned()
+                .map(|c| Command::System(S::Congress(c)))
+                .collect(),
+            Self::Air(cs) => cs
+                .iter()
+                .cloned()
+                .map(|c| Command::System(S::Air(c)))
+                .collect(),
+            Self::CityEconomy(cs) => cs
+                .iter()
+                .cloned()
+                .map(|c| Command::System(S::CityEconomy(c)))
+                .collect(),
+            Self::Tactics(cs) => cs
+                .iter()
+                .cloned()
+                .map(|c| Command::System(S::Tactics(c)))
+                .collect(),
+            Self::Religion(cs) => cs
+                .iter()
+                .cloned()
+                .map(|c| Command::System(S::Religion(c)))
+                .collect(),
+            Self::Culture(cs) => cs
+                .iter()
+                .cloned()
+                .map(|c| Command::System(S::Culture(c)))
+                .collect(),
+            Self::Diplomacy(cs) => cs
+                .iter()
+                .cloned()
+                .map(|c| Command::System(S::Diplomacy(c)))
+                .collect(),
+            Self::Environment(cs) => cs
+                .iter()
+                .cloned()
+                .map(|c| Command::System(S::Environment(c)))
+                .collect(),
+            Self::CapturedCity { city, dispositions } => dispositions
+                .iter()
+                .map(|disposition| {
+                    Command::System(S::ResolveCapturedCity {
+                        city: *city,
+                        disposition: *disposition,
+                    })
+                })
+                .collect(),
+            _ => self.sample(rng).into_iter().collect(),
+        }
+    }
     pub fn sample(&self, rng: &mut Rng) -> Option<Command> {
         use crate::systems::SystemCommand as S;
         Some(match self {
             Self::Navigation(o) => Command::MoveUnit {
                 unit: o.unit,
                 to: pick(rng, &o.destinations)?,
+            },
+            Self::Attack(o) => Command::Attack {
+                attacker: o.attacker,
+                target: pick(rng, &o.targets)?,
             },
             Self::FoundCity(o) => Command::FoundCity {
                 settler: o.settler,
@@ -307,7 +474,46 @@ impl ActionFamily {
             },
             Self::NegotiatedDeal(o) => Command::System(S::Diplomacy(o.sample(rng)?)),
             Self::CongressBallot(o) => Command::System(S::Congress(o.sample(rng)?)),
+            Self::CongressAid(o) => Command::System(S::Congress(
+                crate::congress::Command::Emergency(crate::congress::EmergencyCommand::SendAid {
+                    competition: o.competition,
+                    gold: Quantity {
+                        min: u32::try_from(o.min_gold).ok()?,
+                        max: u32::try_from(o.max_gold).ok()?,
+                    }
+                    .sample(rng)? as i32,
+                }),
+            )),
+            Self::CongressInvitation(o) => Command::System(S::Congress(
+                crate::congress::Command::Emergency(crate::congress::EmergencyCommand::Vote {
+                    competition: o.competition,
+                    approve: rng.below(2)? == 1,
+                    votes: Quantity {
+                        min: 1,
+                        max: o.max_votes,
+                    }
+                    .sample(rng)?,
+                }),
+            )),
             Self::FoundReligion(o) => Command::System(S::Religion(o.sample(rng)?)),
+            Self::RockBandName(o) => {
+                if !o.name.contains(&o.suggested_name) {
+                    return None;
+                }
+                Command::System(S::RockBand(crate::rock_bands::Command::Name {
+                    unit: o.unit,
+                    name: o.suggested_name.clone(),
+                }))
+            }
+            Self::RockBandPurchase(o) => {
+                if !o.name.contains(&o.suggested_name) {
+                    return None;
+                }
+                Command::System(S::RockBand(crate::rock_bands::Command::Purchase {
+                    city: o.city,
+                    name: o.suggested_name.clone(),
+                }))
+            }
             Self::Base(c) => pick(rng, c)?,
             Self::Trade(c) => Command::System(S::Trade(pick(rng, c)?)),
             Self::Civilization(c) => Command::System(S::Civilization(pick(rng, c)?)),
@@ -333,13 +539,43 @@ impl ActionFamily {
             (Self::Navigation(o), Command::MoveUnit { unit, to }) => {
                 o.unit == *unit && o.destinations.contains(to)
             }
+            (Self::Attack(o), Command::Attack { attacker, target }) => {
+                o.attacker == *attacker && o.targets.contains(target)
+            }
             (Self::FoundCity(o), Command::FoundCity { settler, name }) => {
                 o.settler == *settler && o.name.contains(name)
             }
             (Self::PolicyLoadout(o), Command::SetPolicies { policies }) => o.contains(policies),
             (Self::NegotiatedDeal(o), Command::System(S::Diplomacy(c))) => o.contains(c),
             (Self::CongressBallot(o), Command::System(S::Congress(c))) => o.contains(c),
+            (
+                Self::CongressAid(o),
+                Command::System(S::Congress(crate::congress::Command::Emergency(
+                    crate::congress::EmergencyCommand::SendAid { competition, gold },
+                ))),
+            ) => {
+                *competition == o.competition
+                    && *gold > 0
+                    && *gold >= o.min_gold
+                    && *gold <= o.max_gold
+            }
+            (
+                Self::CongressInvitation(o),
+                Command::System(S::Congress(crate::congress::Command::Emergency(
+                    crate::congress::EmergencyCommand::Vote {
+                        competition, votes, ..
+                    },
+                ))),
+            ) => *competition == o.competition && *votes > 0 && *votes <= o.max_votes,
             (Self::FoundReligion(o), Command::System(S::Religion(c))) => o.contains(c),
+            (
+                Self::RockBandName(o),
+                Command::System(S::RockBand(crate::rock_bands::Command::Name { unit, name })),
+            ) => *unit == o.unit && o.name.contains(name),
+            (
+                Self::RockBandPurchase(o),
+                Command::System(S::RockBand(crate::rock_bands::Command::Purchase { city, name })),
+            ) => *city == o.city && o.name.contains(name),
             (Self::Base(cs), c) => cs.contains(c),
             (Self::Trade(cs), Command::System(S::Trade(c))) => cs.contains(c),
             (Self::Civilization(cs), Command::System(S::Civilization(c))) => cs.contains(c),
@@ -350,7 +586,9 @@ impl ActionFamily {
             (Self::CityEconomy(cs), Command::System(S::CityEconomy(c))) => cs.contains(c),
             (Self::Tactics(cs), Command::System(S::Tactics(c))) => cs.contains(c),
             (Self::Religion(cs), Command::System(S::Religion(c))) => cs.contains(c),
-            (Self::Culture(cs), Command::System(S::Culture(c))) => cs.contains(c),
+            (Self::Culture(cs), Command::System(S::Culture(c))) => {
+                cs.iter().any(|candidate| culture_equivalent(candidate, c))
+            }
             (Self::Diplomacy(cs), Command::System(S::Diplomacy(c))) => cs.contains(c),
             (Self::Environment(cs), Command::System(S::Environment(c))) => cs.contains(c),
             (
@@ -362,5 +600,39 @@ impl ActionFamily {
             ) => city == c && dispositions.contains(disposition),
             _ => false,
         }
+    }
+}
+
+fn culture_equivalent(a: &crate::culture::Command, b: &crate::culture::Command) -> bool {
+    use crate::culture::Command as C;
+    match (a, b) {
+        (
+            C::SwapWorks {
+                first: a,
+                second: b,
+            },
+            C::SwapWorks {
+                first: c,
+                second: d,
+            },
+        ) => (a == c && b == d) || (a == d && b == c),
+        (
+            C::FoundPark {
+                unit: a,
+                city: b,
+                plots: c,
+            },
+            C::FoundPark {
+                unit: d,
+                city: e,
+                plots: f,
+            },
+        ) => {
+            a == d
+                && b == e
+                && c.iter().collect::<std::collections::BTreeSet<_>>()
+                    == f.iter().collect::<std::collections::BTreeSet<_>>()
+        }
+        _ => a == b,
     }
 }
