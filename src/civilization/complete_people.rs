@@ -10,9 +10,8 @@ pub fn gp_patronage_percent(g: &Game, actor: PlayerId, _class: Class) -> i32 {
     }
 }
 
-pub fn gp_extra_charges(g: &Game, actor: PlayerId, class: Class) -> u32 {
-    u32::from(class == Class::Engineer && identity(g, actor).is_some_and(|(c, _)| c == "england"))
-        * 2
+pub fn gp_extra_charges(_g: &Game, _actor: PlayerId, _class: Class) -> u32 {
+    0
 }
 
 pub fn gp_points_percent(g: &Game, actor: PlayerId, class: Class) -> i32 {
@@ -21,8 +20,6 @@ pub fn gp_points_percent(g: &Game, actor: PlayerId, class: Class) -> i32 {
     };
     100 + if c == "kongo" && matches!(class, Class::Artist | Class::Musician | Class::Merchant) {
         50
-    } else if c == "england" && class == Class::Engineer {
-        100
     } else {
         0
     }

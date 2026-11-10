@@ -878,6 +878,15 @@ fn active_building(g: &Game, c: &City, kind: &str) -> bool {
         .any(|d| !d.pillaged && d.buildings.contains(kind))
 }
 fn terrain_diversity(g: &Game, owner: PlayerId) -> i32 {
+    if let Some(history) = g
+        .systems
+        .civilization
+        .city_terrain
+        .get(&owner)
+        .filter(|h| !h.is_empty())
+    {
+        return history.len() as i32;
+    }
     let mut seen = Vec::new();
     for (_, c) in g.cities.iter().filter(|(_, c)| c.owner == owner) {
         if let Some(p) = g.board.get(c.plot)
@@ -944,9 +953,6 @@ pub fn plot_tourism(g: &Game, id: PlotId) -> i32 {
     }
     if owner.technologies.contains("flight")
         && (p.feature.is_some() || crate::geography::natural_wonder_at(g, id).is_some())
-        && p.terrain != Terrain::Mountain
-        && p.district.is_none()
-        && p.wonder.is_none()
         && let Some((_, c)) = plot_city(g, id)
         && active_building(g, c, "marae")
     {

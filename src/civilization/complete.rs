@@ -12,26 +12,29 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(default)]
 pub struct State {
     pub players: BTreeMap<PlayerId, PlayerState>,
-    pub trading_posts: BTreeMap<CityId, BTreeSet<PlayerId>>,
-    pub city_terrain: BTreeMap<PlayerId, BTreeSet<String>>,
-    pub generals: BTreeMap<UnitId, Era>,
+    pub city_terrain: BTreeMap<PlayerId, Vec<Terrain>>,
+    pub generals: BTreeMap<UnitId, General>,
+    pub generals_earned: BTreeSet<Comandante>,
     pub units: BTreeMap<UnitId, UnitState>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UnitState {
-    pub free_promotions: u32,
     pub emancipation: bool,
     pub resource_exempt: bool,
-    pub experience_percent: i32,
+    pub permanent_strength: i32,
+    pub district_strength: i32,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlayerState {
     pub first_districts: BTreeSet<String>,
+    pub conquered_cities: BTreeSet<CityId>,
     pub technology_eras: BTreeSet<Era>,
     pub foreign_posts: BTreeSet<PlayerId>,
     pub settled_continents: BTreeSet<u32>,
+    pub golden_eras: BTreeSet<Era>,
+    pub retired_generals: BTreeSet<Comandante>,
     pub bonus_until: u32,
     pub movement_until: u32,
     pub combat_until: u32,
@@ -60,6 +63,7 @@ fn owns(r: &Ruleset, g: &Game, actor: PlayerId, t: Trait) -> bool {
     g.players.get(actor).is_some_and(|p| has(r, p, t))
 }
 pub fn install(r: &mut Ruleset) {
+    install_projects(r);
     use Trait::*;
     for (id, ability) in [
         ("arabia", LastProphet),
@@ -235,6 +239,8 @@ fn caesar_gold(g: &Game, p: PlayerId) -> i32 {
     g.players.get(p).map_or(300, |p| {
         if p.technologies.contains("steel") {
             700
+        } else if p.technologies.contains("metal_casting") {
+            500
         } else {
             300
         }
@@ -278,8 +284,15 @@ fn free_melee(r: &Ruleset, g: &mut Game, actor: PlayerId, plot: PlotId) {
     }
 }
 fn free_cavalry(r: &Ruleset, g: &mut Game, actor: PlayerId, plot: PlotId) {
-    if let Some(key) = best_unit(r, g, actor, UnitClass::HeavyCavalry) {
-        spawn(r, g, actor, &key, plot);
+    if let Some(key) = best_unit(r, g, actor, UnitClass::HeavyCavalry)
+        && let Some(id) = spawn(r, g, actor, &key, plot)
+    {
+        g.systems
+            .civilization
+            .units
+            .entry(id)
+            .or_default()
+            .resource_exempt = true;
     }
 }
 fn road_path(g: &mut Game, mut from: PlotId, to: PlotId, actor: PlayerId) {
@@ -360,3 +373,15 @@ pub use diplomacy::*;
 #[path = "complete_people.rs"]
 mod people;
 pub use people::*;
+
+#[path = "complete_generals.rs"]
+mod generals;
+pub use generals::*;
+
+#[path = "complete_projects.rs"]
+mod projects;
+pub use projects::*;
+
+#[path = "complete_espionage.rs"]
+mod espionage;
+pub use espionage::*;

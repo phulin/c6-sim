@@ -99,7 +99,6 @@ fn unique_replacements_and_generated_content_are_semantic() {
         "qhapaq_nan",
         "feitoria",
         "comandante_general",
-        "queens_bibliotheque",
     ] {
         let u = &r.unique_content[key];
         assert!(!u.constructible);
@@ -114,6 +113,33 @@ fn unique_replacements_and_generated_content_are_semantic() {
         };
         assert!(!civilization::content_available(&r, &player, u.kind, key));
     }
+    // Kristina's Bibliotheque is a constructible tier-two Government Plaza
+    // option, rather than a generated building or Intelligence Agency clone.
+    let kristina = Player {
+        civilization: "sweden".into(),
+        leader: "kristina".into(),
+        ..Player::default()
+    };
+    let library = &r.unique_content["queens_bibliotheque"];
+    assert!(library.constructible);
+    assert!(library.replaces.is_none());
+    assert!(civilization::content_available(
+        &r,
+        &kristina,
+        ContentKind::Building,
+        "queens_bibliotheque"
+    ));
+    assert!(!civilization::content_available(
+        &r,
+        &roman,
+        ContentKind::Building,
+        "queens_bibliotheque"
+    ));
+    let library = &r.buildings["queens_bibliotheque"];
+    assert_eq!(library.cost, 21700);
+    assert_eq!(library.district, "government_plaza");
+    assert_eq!(library.prerequisite_building_any.len(), 3);
+    assert_eq!(library.mutually_exclusive_buildings.len(), 3);
     assert_eq!(r.improvements["chemamull"].yields.production, 100);
     for key in ["marae", "chemamull", "open_air_museum"] {
         assert!(r.unique_content[key].constructible);

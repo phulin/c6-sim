@@ -10,12 +10,15 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 return log;
             };
             if let Some(tile) = g.board.get(c.plot) {
-                g.systems
+                let history = g
+                    .systems
                     .civilization
                     .city_terrain
                     .entry(actor)
-                    .or_default()
-                    .insert(format!("{:?}", tile.terrain));
+                    .or_default();
+                if !history.contains(&tile.terrain) {
+                    history.push(tile.terrain);
+                }
             }
             if owns(r, g, actor, Trait::Kupe)
                 && g.players.get(actor).is_some_and(|p| p.cities.len() == 1)
@@ -33,13 +36,28 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             if owns(r, g, actor, Trait::MediterraneanColonies) {
                 grant_boost(r, g, actor, "writing", false);
             }
+            if let Some(continent) = crate::geography::continent(g, c.plot) {
+                let foreign =
+                    Some(continent) != crate::geography::original_capital_continent(g, actor);
+                if owns(r, g, actor, Trait::PaxBritannica)
+                    && foreign
+                    && g.systems
+                        .civilization
+                        .players
+                        .entry(actor)
+                        .or_default()
+                        .settled_continents
+                        .insert(continent.0)
+                    && let Some(key) = best_unit(r, g, actor, UnitClass::Melee)
+                {
+                    spawn(r, g, actor, &key, c.plot);
+                }
+                if owns(r, g, actor, Trait::TreasureFleet) && foreign {
+                    spawn(r, g, actor, "builder", c.plot);
+                }
+            }
             if owns(r, g, actor, Trait::RoadsRome) {
-                g.systems
-                    .civilization
-                    .trading_posts
-                    .entry(city)
-                    .or_default()
-                    .insert(actor);
+                crate::trade::establish_post(r, g, city, actor);
                 if let Some(capital) = g
                     .players
                     .get(actor)
@@ -87,7 +105,10 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                             },
                         );
                     }
-                    if city_building(g, &c, "basilikoi_paides") && d.class != UnitClass::Civilian {
+                    if source == crate::engine::ProductionSource::Production
+                        && city_building(g, &c, "basilikoi_paides")
+                        && d.class != UnitClass::Civilian
+                    {
                         reward(
                             g,
                             actor,
@@ -109,12 +130,20 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                             .first_districts
                             .insert(fam.clone())
                     {
-                        if r.districts.get(kind).is_some_and(|d| d.specialty) {
+                        if fam != "government_plaza"
+                            && r.districts.get(kind).is_some_and(|d| d.specialty)
+                        {
                             let building = r
                                 .buildings
                                 .iter()
-                                .filter(|(_, b)| {
+                                .filter(|(key, b)| {
                                     b.district == fam
+                                        && crate::civilization::content_available(
+                                            r,
+                                            g.players.get(actor).unwrap(),
+                                            ContentKind::Building,
+                                            key,
+                                        )
                                         && b.prerequisite_building.is_none()
                                         && b.prerequisite_building_any.is_empty()
                                 })
@@ -128,10 +157,11 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                                     &key,
                                 )
                                 .to_owned();
-                                if let Some(did) = c.districts.iter().copied().find(|id| {
-                                    g.districts.get(*id).is_some_and(|d| d.kind == *kind)
-                                }) {
-                                    g.districts.get_mut(did).unwrap().buildings.insert(key);
+                                if let Err(error) = crate::engine::grant_building(r, g, city, &key)
+                                {
+                                    log.push(format!(
+                                        "First-district building grant rejected: {error}"
+                                    ));
                                 }
                             }
                         } else {
@@ -147,27 +177,29 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     if owns(r, g, actor, Trait::Emancipation) && fam == "industrial_zone" {
                         free_melee(r, g, actor, c.plot);
                     }
-                    if kind == "royal_navy_dockyard" && owns(r, g, actor, Trait::PaxBritannica) {
-                        if let Some(key) = best_unit(r, g, actor, UnitClass::NavalMelee) {
-                            spawn(r, g, actor, &key, c.plot);
-                        }
+                    if kind == "royal_navy_dockyard"
+                        && owns(r, g, actor, Trait::PaxBritannica)
+                        && let Some(key) = best_unit(r, g, actor, UnitClass::NavalMelee)
+                    {
+                        spawn(r, g, actor, &key, c.plot);
                     }
                     if kind == "hippodrome" {
                         free_cavalry(r, g, actor, c.plot);
                     }
                 }
                 Production::Building(kind) => {
-                    if owns(r, g, actor, Trait::AbuSimbel) {
-                        if let Some(d) = r.buildings.get(kind) {
-                            reward(
-                                g,
-                                actor,
-                                Yields {
-                                    culture: d.cost * 15 / 100,
-                                    ..Yields::ZERO
-                                },
-                            );
-                        }
+                    if source == crate::engine::ProductionSource::Production
+                        && owns(r, g, actor, Trait::AbuSimbel)
+                        && let Some(d) = r.buildings.get(kind)
+                    {
+                        reward(
+                            g,
+                            actor,
+                            Yields {
+                                culture: d.cost * 15 / 100,
+                                ..Yields::ZERO
+                            },
+                        );
                     }
                     if owns(r, g, actor, Trait::Emancipation)
                         && r.buildings
@@ -187,17 +219,18 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     }
                 }
                 Production::Wonder { kind, .. } => {
-                    if owns(r, g, actor, Trait::AbuSimbel) {
-                        if let Some(d) = r.wonders.get(kind) {
-                            reward(
-                                g,
-                                actor,
-                                Yields {
-                                    culture: d.cost * 30 / 100,
-                                    ..Yields::ZERO
-                                },
-                            );
-                        }
+                    if source == crate::engine::ProductionSource::Production
+                        && owns(r, g, actor, Trait::AbuSimbel)
+                        && let Some(d) = r.wonders.get(kind)
+                    {
+                        reward(
+                            g,
+                            actor,
+                            Yields {
+                                culture: d.cost * 30 / 100,
+                                ..Yields::ZERO
+                            },
+                        );
                     }
                     if g.players
                         .get(actor)
@@ -220,10 +253,46 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         random_boost(r, g, actor, true, era);
                     }
                 }
-                Production::Project(_) | Production::Repair(..) => {}
+                Production::Project(kind) => {
+                    if source == crate::engine::ProductionSource::Production {
+                        project_completed(r, g, actor, city, kind);
+                    }
+                }
+                Production::Repair(..) => {}
             }
         }
         Event::ResearchCompleted { actor, key, civic } => {
+            let spy = (!civic && key == "castles" && owns(r, g, actor, Trait::FlyingSquadron))
+                || (civic && key == "defensive_tactics" && owns(r, g, actor, Trait::Entrapment));
+            if spy
+                && !g
+                    .systems
+                    .civilization
+                    .players
+                    .entry(actor)
+                    .or_default()
+                    .espionage_spy
+            {
+                g.systems
+                    .civilization
+                    .players
+                    .entry(actor)
+                    .or_default()
+                    .espionage_spy = true;
+                if let Some(plot) = g
+                    .players
+                    .get(actor)
+                    .and_then(|p| p.capital)
+                    .and_then(|id| g.cities.get(id))
+                    .map(|c| c.plot)
+                {
+                    spawn(r, g, actor, "spy", plot);
+                }
+            }
+            if !civic && key == "gunpowder" && owns(r, g, actor, Trait::GrandVizier) {
+                g.players.get_mut(actor).unwrap().governor_titles += 1;
+            }
+
             if !civic
                 && key == "pottery"
                 && owns(r, g, actor, Trait::Nihithaw)
@@ -254,34 +323,32 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             if !civic
                 && owns(r, g, actor, Trait::Hangul)
                 && let Some(d) = r.technologies.get(&key)
-            {
-                if g.systems
+                && g.systems
                     .civilization
                     .players
                     .entry(actor)
                     .or_default()
                     .technology_eras
                     .insert(d.era)
-                {
-                    let culture = g
-                        .players
-                        .get(actor)
-                        .map(|p| {
-                            p.cities
-                                .iter()
-                                .map(|id| crate::query::city_yields(r, g, *id).science)
-                                .sum::<i32>()
-                        })
-                        .unwrap_or(0);
-                    reward(
-                        g,
-                        actor,
-                        Yields {
-                            culture: culture.saturating_mul(2),
-                            ..Yields::ZERO
-                        },
-                    );
-                }
+            {
+                let culture = g
+                    .players
+                    .get(actor)
+                    .map(|p| {
+                        p.cities
+                            .iter()
+                            .map(|id| crate::query::city_yields(r, g, *id).science)
+                            .sum::<i32>()
+                    })
+                    .unwrap_or(0);
+                reward(
+                    g,
+                    actor,
+                    Yields {
+                        culture: culture.saturating_mul(2),
+                        ..Yields::ZERO
+                    },
+                );
             }
         }
         Event::UnitKilled {
@@ -310,8 +377,8 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         .get(&victim_kind)
                         .map_or(victim_strength, |d| d.melee);
                     let own = r.units.get(&unit.kind).map_or(28, |d| d.melee);
-                    let chance = (50 + 2 * (own - target)).clamp(0, 100) as u32;
-                    if g.rng.gameplay.below(100).is_some_and(|roll| roll < chance) {
+                    let chance = (100 + 5 * (own - target)).clamp(0, 200) as u32;
+                    if g.rng.gameplay.below(200).is_some_and(|roll| roll < chance) {
                         spawn(r, g, actor, "builder", plot);
                     }
                 }
@@ -323,25 +390,54 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
                     })
                     && g.rng.gameplay.below(100).is_some_and(|roll| roll < 50)
+                    && let Some(captured) = spawn(r, g, actor, &victim_kind, plot)
                 {
-                    if let Some(captured) = spawn(r, g, actor, &victim_kind, plot) {
-                        let u = g.units.get_mut(captured).unwrap();
-                        u.hp = 50;
-                        u.movement = 0;
-                    }
+                    let u = g.units.get_mut(captured).unwrap();
+                    u.hp = 50;
+                    u.movement = 0;
+                }
+                if owns(r, g, actor, Trait::VarangianGuard)
+                    && crate::diplomacy::is_levied_unit(g, id)
+                {
+                    let amount = r
+                        .units
+                        .get(&victim_kind)
+                        .map_or(victim_strength, |d| d.melee)
+                        .max(0)
+                        * 50;
+                    reward(
+                        g,
+                        actor,
+                        Yields {
+                            science: amount,
+                            culture: amount,
+                            faith: amount,
+                            ..Yields::ZERO
+                        },
+                    );
                 }
                 if unit.kind == "mandekalu_cavalry" {
-                    reward(g, actor, y(0, 0, victim_strength, 0, 0, 0));
+                    reward(
+                        g,
+                        actor,
+                        y(
+                            0,
+                            0,
+                            r.units
+                                .get(&victim_kind)
+                                .map_or(victim_strength, |d| d.melee),
+                            0,
+                            0,
+                            0,
+                        ),
+                    );
                 }
                 if owns(r, g, actor, Trait::SwiftHawk) {
                     let loss = if golden(g, victim_owner) { 40 } else { 20 };
                     let cities: Vec<_> = g
                         .cities
                         .iter()
-                        .filter(|(_, c)| {
-                            c.owner == victim_owner
-                                && g.board.distance(c.plot, plot).is_some_and(|d| d <= 9)
-                        })
+                        .filter(|(_, c)| c.owner == victim_owner && c.territory.contains(&plot))
                         .map(|(id, _)| id)
                         .collect();
                     for id in cities {
@@ -350,6 +446,9 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 }
             }
             if owns(r, g, actor, Trait::Taxis)
+                && g.players
+                    .get(victim_owner)
+                    .is_some_and(|p| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
                 && let Some(religion) = g.players.get(actor).and_then(|p| p.religion)
             {
                 let ids: Vec<_> = g
@@ -403,38 +502,23 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 c.amenities_bonus += 1;
                 c.loyalty += 4;
             }
-            if owns(r, g, actor, Trait::VeniVidiVici) {
-                reward(g, actor, y(0, 0, caesar_gold(g, actor), 0, 0, 0));
-            }
-        }
-        Event::TradeEstablished {
-            actor,
-            origin: _,
-            destination,
-        } => {
-            let Some(target) = g.cities.get(destination).map(|c| c.owner) else {
-                return log;
-            };
-            let first = g
-                .systems
-                .civilization
-                .trading_posts
-                .entry(destination)
-                .or_default()
-                .insert(actor);
-            if first
-                && target != actor
-                && owns(r, g, actor, Trait::KublaiKhan)
+            if owns(r, g, actor, Trait::VeniVidiVici)
                 && g.systems
                     .civilization
                     .players
                     .entry(actor)
                     .or_default()
-                    .foreign_posts
-                    .insert(target)
+                    .conquered_cities
+                    .insert(city)
             {
-                random_boost(r, g, actor, false, None);
-                random_boost(r, g, actor, true, None);
+                reward(g, actor, y(0, 0, caesar_gold(g, actor), 0, 0, 0));
+            }
+        }
+        Event::TradeEstablished {
+            actor, destination, ..
+        } => {
+            if owns(r, g, actor, Trait::Ortoo) {
+                crate::trade::establish_post(r, g, destination, actor);
             }
         }
         Event::TurnStarted { actor } => {
@@ -458,16 +542,17 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             }
         }
         Event::EraChanged { actor, era } => {
-            if owns(r, g, actor, Trait::CampanaAdmirable)
-                && let Some(plot) = g
+            if owns(r, g, actor, Trait::SahelMerchants) && golden(g, actor) {
+                g.systems
+                    .civilization
                     .players
-                    .get(actor)
-                    .and_then(|p| p.capital)
-                    .and_then(|id| g.cities.get(id))
-                    .map(|c| c.plot)
-                && let Some(id) = spawn(r, g, actor, "comandante_general", plot)
-            {
-                g.systems.civilization.generals.insert(id, era);
+                    .entry(actor)
+                    .or_default()
+                    .golden_eras
+                    .insert(era);
+            }
+            if owns(r, g, actor, Trait::CampanaAdmirable) {
+                grant_general(r, g, actor, era);
             }
         }
         Event::ImprovementBuilt { actor, plot, kind } => {
@@ -481,7 +566,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 culture_bomb(g, actor, plot, true);
             }
         }
-        Event::WarDeclared { actor:_, target } => {
+        Event::WarDeclared { actor: _, target } => {
             if owns(r, g, target, Trait::CitadelCivilization) {
                 g.systems
                     .civilization
@@ -491,21 +576,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     .bonus_until = g.turn + 10;
             }
         }
-        Event::UnitMoved {
-            actor,
-            unit,
-            from: _,
-            to,
-        } => {
-            if owns(r, g, actor, Trait::Nihithaw)
-                && g.units
-                    .get(unit)
-                    .and_then(|u| r.units.get(&u.kind))
-                    .is_some_and(|d| d.can_trade)
-            {
-                culture_bomb(g, actor, to, false);
-            }
-        }
+        Event::UnitMoved { .. } => {}
         Event::OutpostCleared { actor, plot: _ } => {
             if owns(r, g, actor, Trait::VeniVidiVici) {
                 reward(g, actor, y(0, 0, caesar_gold(g, actor), 0, 0, 0));
@@ -519,7 +590,8 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 }
             }
         }
-        Event::ReligionConverted { .. }
+        Event::GreatPersonRecruited { .. }
+        | Event::ReligionConverted { .. }
         | Event::PantheonFounded { .. }
         | Event::ReligionFounded { .. }
         | Event::ReligionCompleted { .. }
@@ -572,9 +644,16 @@ pub fn culture_bomb(g: &mut Game, actor: PlayerId, plot: PlotId, foreign: bool) 
 }
 
 /// Spawn generated units through the same stable stores and identity charge rules as training.
-pub fn spawn(r:&Ruleset,g:&mut Game,actor:PlayerId,kind:&str,plot:PlotId)->Option<UnitId>{
-    r.units.get(kind)?;g.players.get(actor)?;
-    Some(crate::engine::create_unit(r,g,actor,kind,plot))
+pub fn spawn(
+    r: &Ruleset,
+    g: &mut Game,
+    actor: PlayerId,
+    kind: &str,
+    plot: PlotId,
+) -> Option<UnitId> {
+    r.units.get(kind)?;
+    g.players.get(actor)?;
+    Some(crate::engine::create_unit(r, g, actor, kind, plot))
 }
 /// Grant a boost once. Babylon directly discovers technologies, including completion callbacks.
 pub fn grant_boost(r: &Ruleset, g: &mut Game, actor: PlayerId, key: &str, civic: bool) {
@@ -626,7 +705,13 @@ pub fn grant_boost(r: &Ruleset, g: &mut Game, actor: PlayerId, key: &str, civic:
     }
 }
 
-pub fn unit_created(r: &Ruleset, g: &mut Game, id: UnitId, city: Option<CityId>) {
+pub fn unit_created(
+    r: &Ruleset,
+    g: &mut Game,
+    id: UnitId,
+    city: Option<CityId>,
+    source: crate::engine::ProductionSource,
+) {
     let Some(u) = g.units.get(id).cloned() else {
         return;
     };
@@ -634,14 +719,10 @@ pub fn unit_created(r: &Ruleset, g: &mut Game, id: UnitId, city: Option<CityId>)
         u.kind.as_str(),
         "okihtcitaw" | "hetairoi" | "janissary" | "nau"
     ) {
-        g.systems
-            .civilization
-            .units
-            .entry(id)
-            .or_default()
-            .free_promotions = 1;
+        let _ = crate::tactics::grant_free_promotion(r, g, id, 1);
     }
-    if owns(r, g, u.owner, Trait::Toqui)
+    if source == crate::engine::ProductionSource::Production
+        && owns(r, g, u.owner, Trait::Toqui)
         && let Some(c) = city.and_then(|id| g.cities.get(id))
         && g.players.get(u.owner).is_some_and(|p| {
             p.governors
@@ -649,11 +730,38 @@ pub fn unit_created(r: &Ruleset, g: &mut Game, id: UnitId, city: Option<CityId>)
                 .any(|gov| gov.city == city && gov.established_turn <= g.turn)
         })
     {
-        g.systems
+        g.units.get_mut(id).unwrap().training_experience_percent +=
+            if c.founder == c.owner { 10 } else { 30 };
+    }
+}
+
+/// Remove only state attached to entities that have ceased to exist; history is retained.
+pub fn reconcile(g: &mut Game) {
+    g.systems
+        .civilization
+        .units
+        .retain(|id, _| g.units.contains(*id));
+    g.systems
+        .civilization
+        .generals
+        .retain(|id, _| g.units.contains(*id));
+}
+
+pub fn trading_post_established(r: &Ruleset, g: &mut Game, actor: PlayerId, city: CityId) {
+    let Some(target) = g.cities.get(city).map(|c| c.owner) else {
+        return;
+    };
+    if target != actor
+        && owns(r, g, actor, Trait::KublaiKhan)
+        && g.systems
             .civilization
-            .units
-            .entry(id)
+            .players
+            .entry(actor)
             .or_default()
-            .experience_percent = if c.founder == c.owner { 10 } else { 30 };
+            .foreign_posts
+            .insert(target)
+    {
+        random_boost(r, g, actor, false, None);
+        random_boost(r, g, actor, true, None);
     }
 }

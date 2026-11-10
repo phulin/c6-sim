@@ -112,6 +112,14 @@ fn japanese_major_adjacency_and_unique_family_use_real_query_without_leaking() {
         350
     );
     g.board.get_mut(plot).unwrap().appeal = 1;
+    assert_eq!(c6_sim::geography::appeal(&rules, &g, plot), 2);
+    assert_eq!(
+        query::district_adjacency(&rules, &g, plot, "campus").science,
+        150
+    );
+    // Plot.appeal is a local modifier; the river supplies the remaining +1.
+    g.board.get_mut(plot).unwrap().appeal = 0;
+    assert_eq!(c6_sim::geography::appeal(&rules, &g, plot), 1);
     assert_eq!(
         query::district_adjacency(&rules, &g, plot, "campus").science,
         50
@@ -275,7 +283,7 @@ fn age_of_steam_counts_completed_industrial_buildings_and_only_their_city() {
             c,
             &Production::Building("factory".into())
         ),
-        0
+        20
     );
     g.districts.get_mut(d).unwrap().pillaged = true;
     assert_eq!(

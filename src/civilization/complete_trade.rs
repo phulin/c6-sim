@@ -5,14 +5,20 @@ pub fn trade_capacity_bonus(r: &Ruleset, g: &Game, actor: PlayerId) -> usize {
     let Some(p) = g.players.get(actor) else {
         return 0;
     };
-    let mut n = 0;
+    let history = g.systems.civilization.players.get(&actor);
+    let mut n = history.map_or(0, |h| {
+        usize::from(h.retired_generals.contains(&Comandante::AntonioNarino))
+    });
+    if has(r, p, Trait::SahelMerchants) {
+        n += history.map_or(0, |h| h.golden_eras.len());
+    }
+    if has(r, p, Trait::PaxBritannica) {
+        n += history.map_or(0, |h| h.settled_continents.len());
+    }
     if has(r, p, Trait::Nihithaw) && p.technologies.contains("pottery") {
         n += 1;
     }
     if has(r, p, Trait::Satrapies) && p.civics.contains("political_philosophy") {
-        n += 1;
-    }
-    if has(r, p, Trait::SahelMerchants) && golden(g, actor) {
         n += 1;
     }
     if has(r, p, Trait::PortaCerco) {
@@ -100,16 +106,6 @@ pub fn trade_yields(r: &Ruleset, g: &Game, origin: CityId, destination: CityId) 
         && crate::geography::continent(g, a.plot) != crate::geography::continent(g, b.plot)
     {
         out += y(0, 2, 6, 0, 0, 4);
-    }
-    if has(r, p, Trait::RoadsRome) {
-        out.gold += 100
-            * i32::from(
-                g.systems
-                    .civilization
-                    .trading_posts
-                    .get(&destination)
-                    .is_some_and(|ps| ps.contains(&a.owner)),
-            );
     }
     if !foreign && has(r, p, Trait::SwordPersia) && a.founder != a.owner {
         out += y(0, 0, 3, 0, 0, 2);

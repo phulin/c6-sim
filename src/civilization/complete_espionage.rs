@@ -1,0 +1,53 @@
+//! Leader espionage effects from the public August 2023 rules descriptions.
+use super::*;
+pub fn spy_capacity_bonus(g: &Game, actor: PlayerId) -> usize {
+    identity(g, actor).map_or(0, |(_, leader)| {
+        usize::from(
+            leader == "wu_zetian"
+                && g.players
+                    .get(actor)
+                    .unwrap()
+                    .civics
+                    .contains("defensive_tactics")
+                || leader == "catherine_de_medici"
+                    && g.players
+                        .get(actor)
+                        .unwrap()
+                        .technologies
+                        .contains("castles"),
+        )
+    })
+}
+pub fn spy_level_bonus(g: &Game, actor: PlayerId) -> u8 {
+    u8::from(identity(g, actor).is_some_and(|(_, leader)| leader == "wu_zetian"))
+}
+pub fn offensive_spy_level_bonus(g: &Game, actor: PlayerId) -> u8 {
+    spy_level_bonus(g, actor)
+}
+pub fn spy_initial_level(g: &Game, actor: PlayerId) -> u8 {
+    u8::from(identity(g, actor).is_some_and(|(_, leader)| leader == "catherine_de_medici"))
+}
+pub fn spy_mission_succeeded(r: &Ruleset, g: &mut Game, actor: PlayerId, target: CityId) {
+    if owns(r, g, actor, Trait::Entrapment) {
+        let output = crate::query::city_yields(r, g, target);
+        reward(
+            g,
+            actor,
+            Yields {
+                science: output.science,
+                culture: output.culture,
+                faith: output.faith,
+                ..Yields::ZERO
+            },
+        );
+    }
+}
+pub fn supplemental_influence(r: &Ruleset, g: &Game, actor: PlayerId) -> u32 {
+    if !owns(r, g, actor, Trait::VarangianGuard) {
+        return 0;
+    }
+    g.cities
+        .iter()
+        .filter(|(_, c)| c.owner == actor && city_building(g, c, "stave_church"))
+        .count() as u32
+}

@@ -1880,6 +1880,17 @@ fn install_units(r: &mut Ruleset) {
         d.melee = melee;
         d.ranged = ranged;
         d.range = range;
+        d.charges = match id {
+            "legion" | "toa" => 1,
+            "nau" | "mountie" => 2,
+            _ => d.charges,
+        };
+        if id == "sabum_kibittum" {
+            d.sight = 3;
+        }
+        if id == "mountie" {
+            d.can_create_national_park = true;
+        }
         let inherited_resource = d.requirements.resource.clone();
         d.requirements = req(tech, civic);
         d.requirements.resource = inherited_resource;
@@ -2741,7 +2752,11 @@ fn install_infrastructure(r: &mut Ruleset) {
             ImprovementDef {
                 name: name.into(),
                 yields: y(food, prod, gold, science, culture, faith),
-                housing,
+                housing_hundredths: if matches!(id, "hacienda" | "outback_station" | "polder") {
+                    50
+                } else {
+                    housing * 100
+                },
                 amenities,
                 valid_terrains,
                 valid_resources: vec![],
@@ -2767,6 +2782,7 @@ fn install_generated_content(r: &mut Ruleset) {
             class: UnitClass::Support,
             movement: 4,
             sight: 2,
+            charges: 1,
             ..UnitDef::default()
         },
     );
@@ -2778,6 +2794,7 @@ fn install_generated_content(r: &mut Ruleset) {
         "",
         "",
     );
+    r.units.get_mut("comandante_general").unwrap().acquisition = UnitAcquisition::GrantedOnly;
     r.unique_content
         .get_mut("comandante_general")
         .unwrap()
@@ -2811,7 +2828,18 @@ fn install_generated_content(r: &mut Ruleset) {
             name: "Queen's Bibliotheque".into(),
             district: "government_plaza".into(),
             cost: 21700,
-            requirements: req("", "diplomatic_service"),
+            requirements: req("", ""),
+            maintenance: 200,
+            prerequisite_building_any: vec![
+                "ancestral_hall".into(),
+                "audience_chamber".into(),
+                "warlords_throne".into(),
+            ],
+            mutually_exclusive_buildings: vec![
+                "foreign_ministry".into(),
+                "grand_masters_chapel".into(),
+                "intelligence_agency".into(),
+            ],
             ..BuildingDef::default()
         },
     );
@@ -2826,7 +2854,7 @@ fn install_generated_content(r: &mut Ruleset) {
     r.unique_content
         .get_mut("queens_bibliotheque")
         .unwrap()
-        .constructible = false;
+        .constructible = true;
     // The Bibliotheque's Great Work slots and per-city construction limit need
     // dedicated storage; retain its identity without presenting a useless build.
 }

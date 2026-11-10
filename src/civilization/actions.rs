@@ -7,12 +7,29 @@ use crate::{ids::*, model::*, rules::*};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
-    RushDistrict { unit: UnitId, city: CityId },
-    RushWonder { unit: UnitId, city: CityId },
-    ConvertBarbarians { unit: UnitId },
-    CreateInfrastructure { unit: UnitId, kind: String },
-    MoveCapital { city: CityId },
-    RetireGeneral { unit: UnitId },
+    RushDistrict {
+        unit: UnitId,
+        city: CityId,
+    },
+    RushWonder {
+        unit: UnitId,
+        city: CityId,
+    },
+    ConvertBarbarians {
+        unit: UnitId,
+    },
+    CreateInfrastructure {
+        unit: UnitId,
+        kind: String,
+        plot: PlotId,
+    },
+    PlantWoods {
+        unit: UnitId,
+    },
+    RetireGeneral {
+        unit: UnitId,
+        target: Option<UnitId>,
+    },
 }
 pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result<(), String> {
     let p = g.players.get(actor).ok_or("unknown player")?;
@@ -75,9 +92,23 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
                 return Err("no adjacent Barbarian units".into());
             }
         }
-        Command::CreateInfrastructure { unit: id, kind } => {
+        Command::CreateInfrastructure {
+            unit: id,
+            kind,
+            plot,
+        } => {
             let u = unit(*id).ok_or("unit not ready")?;
-            let t = g.board.get(u.plot).ok_or("unknown plot")?;
+            let t = g.board.get(*plot).ok_or("unknown plot")?;
+            if kind == "qhapaq_nan" {
+                if g.board.distance(u.plot, *plot).is_none_or(|d| d > 1) {
+                    return Err("Qhapaq Nan target must be adjacent".into());
+                }
+            } else if u.plot != *plot {
+                return Err("charged infrastructure must be built under its unit".into());
+            }
+            if crate::geography::natural_wonder_at(g, *plot).is_some() {
+                return Err("cannot replace a natural wonder".into());
+            }
             if u.charges == 0
                 || t.improvement.is_some()
                 || t.city.is_some()
@@ -128,31 +159,33 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
                 return Err("invalid unique infrastructure action or placement".into());
             }
         }
-        Command::MoveCapital { city } => {
-            let c = g
-                .cities
-                .get(*city)
-                .filter(|c| c.owner == actor)
-                .ok_or("city not owned")?;
-            if !has(r, p, Trait::FounderCarthage)
-                || p.capital == Some(*city)
-                || !c.districts.iter().any(|id| {
-                    g.districts
-                        .get(*id)
-                        .is_some_and(|d| d.kind == "cothon" && !d.pillaged)
-                })
+        Command::PlantWoods { unit: id } => {
+            let u = unit(*id)
+                .filter(|u| u.kind == "builder" && u.charges > 0)
+                .ok_or("a ready Builder charge is required")?;
+            let t = g.board.get(u.plot).ok_or("unknown tile")?;
+            if !(p.civics.contains("conservation")
+                || has(r, p, Trait::NineDragonRiverDelta) && p.civics.contains("medieval_faires"))
             {
-                return Err("capital relocation requires Dido and a noncapital Cothon city".into());
+                return Err("Woods planting civic not researched".into());
             }
-            return Err("use the Move Capital city project to relocate the capital".into());
+            if t.owner != Some(actor)
+                || t.feature.is_some()
+                || t.district.is_some()
+                || t.wonder.is_some()
+                || t.city.is_some()
+                || !matches!(
+                    t.terrain,
+                    Terrain::Grassland | Terrain::Plains | Terrain::Tundra
+                )
+            {
+                return Err(
+                    "Woods require an owned empty Grassland, Plains, or Tundra tile".into(),
+                );
+            }
         }
-        Command::RetireGeneral { unit: id } => {
-            let u = unit(*id).ok_or("unit not ready")?;
-            if u.kind != "comandante_general" || !g.systems.civilization.generals.contains_key(id) {
-                return Err("not a Comandante General".into());
-            }
-            // Named historical retirement effects require a selected generated identity.
-            return Err("Comandante retirement requires a named general identity".into());
+        Command::RetireGeneral { unit: id, target } => {
+            super::complete::validate_retirement(r, g, actor, *id, *target)?;
         }
     }
     Ok(())
@@ -199,10 +232,9 @@ pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<St
                 })
                 .map(|(id, u)| (id, u.owner))
                 .collect();
-            for (id, old) in targets {
-                g.players.get_mut(old).unwrap().units.retain(|x| *x != id);
-                g.units.get_mut(id).unwrap().owner = actor;
-                g.players.get_mut(actor).unwrap().units.push(id);
+            for (id, _) in targets {
+                crate::engine::transfer_unit(g, id, actor)
+                    .expect("validated conversion actors and units exist");
             }
             g.units.remove(unit);
             g.players
@@ -211,8 +243,7 @@ pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<St
                 .units
                 .retain(|id| *id != unit);
         }
-        Command::CreateInfrastructure { unit, kind } => {
-            let plot = g.units.get(unit).unwrap().plot;
+        Command::CreateInfrastructure { unit, kind, plot } => {
             g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
                 kind: kind.clone(),
                 pillaged: false,
@@ -220,7 +251,14 @@ pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<St
             charge(g, unit);
             crate::engine::emit_game_event(g, Event::ImprovementBuilt { actor, plot, kind });
         }
-        Command::MoveCapital { .. } | Command::RetireGeneral { .. } => {}
+        Command::RetireGeneral { unit, target } => {
+            super::complete::retire_general(r, g, actor, unit, target)
+        }
+        Command::PlantWoods { unit } => {
+            let plot = g.units.get(unit).unwrap().plot;
+            g.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
+            charge(g, unit);
+        }
     }
     events.push("civilization decision applied".into());
     events
@@ -235,6 +273,11 @@ pub fn legal_commands(r: &Ruleset, g: &Game, actor: PlayerId) -> Vec<Command> {
             continue;
         };
         if u.kind == "builder" {
+            let cmd = Command::PlantWoods { unit: id };
+            if validate(r, g, actor, &cmd).is_ok() {
+                out.push(cmd);
+            }
+
             for &city in &p.cities {
                 for cmd in [
                     Command::RushDistrict { unit: id, city },
@@ -252,6 +295,19 @@ pub fn legal_commands(r: &Ruleset, g: &Game, actor: PlayerId) -> Vec<Command> {
                 out.push(cmd);
             }
         }
+        if let Some(general) = g.systems.civilization.generals.get(&id) {
+            let targets: Vec<_> = if general.identity.needs_target() {
+                p.units.iter().copied().map(Some).collect()
+            } else {
+                vec![None]
+            };
+            for target in targets {
+                let cmd = Command::RetireGeneral { unit: id, target };
+                if validate(r, g, actor, &cmd).is_ok() {
+                    out.push(cmd);
+                }
+            }
+        }
         for kind in match u.kind.as_str() {
             "legion" => &["roman_fort"][..],
             "toa" => &["pa"][..],
@@ -259,12 +315,20 @@ pub fn legal_commands(r: &Ruleset, g: &Game, actor: PlayerId) -> Vec<Command> {
             "builder" => &["qhapaq_nan"][..],
             _ => &[],
         } {
-            let cmd = Command::CreateInfrastructure {
-                unit: id,
-                kind: (*kind).into(),
+            let plots = if *kind == "qhapaq_nan" {
+                g.board.neighbors(u.plot)
+            } else {
+                vec![u.plot]
             };
-            if validate(r, g, actor, &cmd).is_ok() {
-                out.push(cmd);
+            for plot in plots {
+                let cmd = Command::CreateInfrastructure {
+                    unit: id,
+                    kind: (*kind).into(),
+                    plot,
+                };
+                if validate(r, g, actor, &cmd).is_ok() {
+                    out.push(cmd);
+                }
             }
         }
     }

@@ -186,8 +186,6 @@ pub fn plot_yields(rules: &Ruleset, player: &Player, plot: &Plot) -> Yields {
 }
 pub fn unit_charge_bonus(rules: &Ruleset, player: &Player, kind: &str) -> u32 {
     let special = match kind {
-        "legion" | "toa" => 1,
-        "nau" => 2,
         "inquisitor" if traits::has(rules, player, traits::Trait::ElEscorial) => 1,
         "military_engineer" if traits::has(rules, player, traits::Trait::WorkshopWorld) => 2,
         _ => 0,
@@ -219,7 +217,9 @@ pub fn founding_extra_tiles(rules: &Ruleset, player: &Player) -> u32 {
         .fold(0, u32::saturating_add)
 }
 pub fn research_boost_percent(rules: &Ruleset, player: &Player, civic: bool) -> i32 {
-    if !civic && traits::has(rules,player,traits::Trait::EnumaAnuEnlil){return 100;}
+    if !civic && traits::has(rules, player, traits::Trait::EnumaAnuEnlil) {
+        return 100;
+    }
     abilities(rules, player)
         .filter_map(|a| match a {
             Ability::ResearchBoostPercent {

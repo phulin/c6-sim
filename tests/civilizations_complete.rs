@@ -236,3 +236,101 @@ fn canada_war_rules_and_explicit_early_casus_do_not_leak_to_other_leaders() {
         None
     );
 }
+
+#[test]
+fn all_ten_comandante_retirements_apply_their_public_effect_and_remove_the_general() {
+    for identity in civ::Comandante::ALL {
+        let (r, mut g, a, c) = fixture("gran_colombia", "simon_bolivar");
+        let plot = g.cities.get(c).unwrap().plot;
+        let general = civ::spawn(&r, &mut g, a, "comandante_general", plot).unwrap();
+        g.systems.civilization.generals.insert(
+            general,
+            civ::General {
+                identity,
+                era: Era::Classical,
+            },
+        );
+        let target = civ::spawn(&r, &mut g, a, "warrior", plot).unwrap();
+        let horse = civ::spawn(&r, &mut g, a, "horseman", plot).unwrap();
+        let llanero = civ::spawn(&r, &mut g, a, "llanero", plot).unwrap();
+        g.units.get_mut(llanero).unwrap().hp = 1;
+        let enemy = g.players.insert(Player {
+            kind: PlayerKind::Barbarian,
+            alive: true,
+            ..Default::default()
+        });
+        let enemy_unit = civ::spawn(&r, &mut g, enemy, "warrior", plot).unwrap();
+        g.units.get_mut(target).unwrap().movement = 0;
+        g.units.get_mut(target).unwrap().attacks_remaining = 0;
+        let chosen = identity.needs_target().then_some(target);
+        let command = civ::Command::RetireGeneral {
+            unit: general,
+            target: chosen,
+        };
+        civ::validate(&r, &g, a, &command).unwrap();
+        let before_gold = g.players.get(a).unwrap().gold;
+        civ::apply(&r, &mut g, a, command);
+        assert!(g.units.get(general).is_none(), "{identity:?}");
+        assert!(!g.systems.civilization.generals.contains_key(&general));
+        assert_eq!(g.units.get(llanero).unwrap().hp, 100);
+        use civ::Comandante::*;
+        match identity {
+            AntonioPaez => assert_eq!(g.systems.civilization.units[&horse].permanent_strength, 4),
+            SantiagoMarino => {
+                assert_eq!(g.systems.civilization.units[&target].permanent_strength, 4)
+            }
+            MarianoMontilla => {
+                assert_eq!(g.systems.civilization.units[&target].district_strength, 4)
+            }
+            AntonioJoseDeSucre => assert!(
+                g.systems
+                    .civilization
+                    .units
+                    .iter()
+                    .any(|(id, s)| *id != target
+                        && s.resource_exempt
+                        && c6_sim::tactics::free_promotion_count(&g, *id) > 0)
+            ),
+            GregorMacGregor => {
+                assert_eq!(c6_sim::tactics::free_promotion_count(&g, target), 1);
+                assert_eq!(
+                    g.players.get(a).unwrap().gold - before_gold,
+                    r.units["warrior"].gold_cost / 2
+                );
+            }
+            AntonioNarino => {
+                assert_eq!(civ::trade_capacity_bonus(&r, &g, a), 1);
+                assert!(
+                    g.units
+                        .iter()
+                        .any(|(_, u)| u.owner == a && u.kind == "trader")
+                );
+            }
+            FranciscoPaulaSantander => assert_eq!(g.players.get(a).unwrap().governor_titles, 1),
+            ManuelPiar => assert_eq!(g.systems.civilization.units[&target].permanent_strength, 7),
+            JoseFelixRibas => assert_eq!(g.units.get(enemy_unit).unwrap().hp, 70),
+            RafaelUrdaneta => {
+                assert!(g.units.get(target).unwrap().movement > 0);
+                assert_eq!(g.units.get(target).unwrap().attacks_remaining, 1);
+            }
+        }
+    }
+}
+#[test]
+fn comandante_pool_is_unique_serialized_and_exhaustion_does_not_draw_rng() {
+    let (r, mut g, a, _) = fixture("gran_colombia", "simon_bolivar");
+    for _ in 0..10 {
+        civ::grant_general(&r, &mut g, a, Era::Classical);
+    }
+    assert_eq!(g.systems.civilization.generals_earned.len(), 10);
+    assert_eq!(g.systems.civilization.generals.len(), 10);
+    let mut loaded: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+    let rng = g.rng.clone();
+    civ::grant_general(&r, &mut g, a, Era::Medieval);
+    civ::grant_general(&r, &mut loaded, a, Era::Medieval);
+    assert_eq!(g.rng, rng);
+    assert_eq!(
+        serde_json::to_value(g.systems.civilization).unwrap(),
+        serde_json::to_value(loaded.systems.civilization).unwrap()
+    );
+}

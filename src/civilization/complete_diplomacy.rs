@@ -63,14 +63,9 @@ pub fn visibility_bonus(g: &Game, actor: PlayerId, target: PlayerId) -> i32 {
     i32::from(l == "catherine_de_medici")
         + i32::from(
             c == "mongolia"
-                && g.systems
-                    .civilization
-                    .trading_posts
+                && g.cities
                     .iter()
-                    .any(|(city, owners)| {
-                        owners.contains(&actor)
-                            && g.cities.get(*city).is_some_and(|c| c.owner == target)
-                    }),
+                    .any(|(city, c)| c.owner == target && crate::trade::has_post(g, city, actor)),
         )
 }
 
@@ -151,7 +146,6 @@ pub fn loyalty(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             .iter()
             .filter(|(_, t)| {
                 t.origin == id
-                    && t.remaining_turns > 0
                     && g.cities.get(t.destination).is_some_and(|c| {
                         c.owner
                             == p.capital
@@ -207,7 +201,6 @@ pub fn envoy_multiplier(r: &Ruleset, g: &Game, actor: PlayerId, target: PlayerId
     let route = has(r, p, Trait::RoughRider)
         && g.trade_routes.iter().any(|(_, route)| {
             route.owner == actor
-                && route.remaining_turns > 0
                 && g.cities
                     .get(route.destination)
                     .is_some_and(|c| c.owner == target)
@@ -237,4 +230,14 @@ pub fn alliance_common_war_experience(g: &Game, a: PlayerId, b: PlayerId) -> u32
     } else {
         0
     }
+}
+
+pub fn city_state_open_borders(g: &Game, actor: PlayerId) -> bool {
+    identity(g, actor).is_some_and(|(_, l)| l == "joao_iii")
+}
+
+pub fn alliance_shares_visibility(g: &Game, a: PlayerId, b: PlayerId) -> bool {
+    [a, b]
+        .into_iter()
+        .any(|actor| identity(g, actor).is_some_and(|(_, leader)| leader == "poundmaker"))
 }

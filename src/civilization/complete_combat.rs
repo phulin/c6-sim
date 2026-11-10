@@ -17,28 +17,44 @@ pub fn strength(
     let Some(def) = r.units.get(&u.kind) else {
         return 0;
     };
-    let tile = g.board.get(target);
+    let battle = if attacking { target } else { u.plot };
+    let tile = g.board.get(battle);
     let enemy = opponent.and_then(|id| g.units.get(id));
-    let mut bonus = 0;
-    if has(r, p, Trait::RoughRider) && same_home_continent(g, u.owner, target) {
+    let mut bonus = general_aura(r, g, id)
+        + g.systems.civilization.units.get(&id).map_or(0, |s| {
+            s.permanent_strength
+                + if attacking && tile.is_some_and(|t| t.district.is_some()) {
+                    s.district_strength
+                } else {
+                    0
+                }
+        });
+    if has(r, p, Trait::RoughRider) && same_home_continent(g, u.owner, battle) {
         bonus += 5;
     }
     if attacking && has(r, p, Trait::GiftsTlatoani) {
-        bonus += p
-            .resources
+        bonus += g
+            .board
+            .plots
             .iter()
-            .filter(|(key, n)| {
-                **n > 0
-                    && r.resources
-                        .get(*key)
-                        .is_some_and(|d| d.class == ResourceClass::Luxury)
+            .filter(|t| {
+                t.owner == Some(u.owner) && t.improvement.as_ref().is_some_and(|i| !i.pillaged)
             })
-            .count() as i32;
+            .filter_map(|t| t.resource.as_deref())
+            .filter(|key| {
+                r.resources
+                    .get(*key)
+                    .is_some_and(|d| d.class == ResourceClass::Luxury)
+            })
+            .collect::<BTreeSet<_>>()
+            .len() as i32;
     }
     if attacking
         && has(r, p, Trait::Barbarossa)
         && enemy
-            .and_then(|u| g.players.get(u.owner))
+            .map(|u| u.owner)
+            .or_else(|| tile.and_then(|t| t.owner))
+            .and_then(|owner| g.players.get(owner))
             .is_some_and(|p| p.kind == PlayerKind::CityState)
     {
         bonus += 7;
@@ -66,12 +82,7 @@ pub fn strength(
             .filter(|(other, v)| {
                 *other != id
                     && g.board.distance(u.plot, v.plot) == Some(1)
-                    && r.units.get(&v.kind).is_some_and(|d| {
-                        matches!(
-                            d.class,
-                            UnitClass::Melee | UnitClass::AntiCavalry | UnitClass::Ranged
-                        )
-                    })
+                    && r.units.get(&v.kind).is_some_and(|d| d.melee > 0)
             })
             .count() as i32;
     }
@@ -175,6 +186,89 @@ pub fn strength(
     }
     let adjacent = g.board.neighbors(u.plot);
     match u.kind.as_str() {
+        "sabum_kibittum" => {
+            if enemy.and_then(|v| r.units.get(&v.kind)).is_some_and(|d| {
+                matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
+            }) {
+                bonus += 17;
+            }
+        }
+        "dromon" => {
+            if opponent.is_some() {
+                bonus += 10;
+            }
+        }
+        "hulche" => {
+            if attacking && enemy.is_some_and(|v| v.hp < 100) {
+                bonus += 5;
+            }
+        }
+        "khevsur" => {
+            if tile.is_some_and(|t| t.hills) {
+                bonus += 7;
+            }
+        }
+        "highlander" => {
+            if tile.is_some_and(|t| t.hills || t.feature == Some(Feature::Woods)) {
+                bonus += 5;
+            }
+        }
+        "cossack" => {
+            if g.board
+                .get(battle)
+                .is_some_and(|t| t.owner == Some(u.owner))
+                || g.board
+                    .neighbors(battle)
+                    .iter()
+                    .any(|id| g.board.get(*id).is_some_and(|t| t.owner == Some(u.owner)))
+            {
+                bonus += 5;
+            }
+        }
+        "carolean" => bonus += 3 * u.movement.max(0),
+        "hypaspist" => {
+            if attacking && tile.is_some_and(|t| t.district.is_some()) {
+                bonus += 5;
+            }
+        }
+        "de_zeven_provincien" => {
+            if attacking && tile.is_some_and(|t| t.district.is_some()) {
+                bonus += 7;
+            }
+        }
+        "conquistador" => {
+            if g.units.iter().any(|(_, v)| {
+                v.owner == u.owner
+                    && g.board.distance(u.plot, v.plot).is_some_and(|d| d <= 1)
+                    && r.units
+                        .get(&v.kind)
+                        .is_some_and(|d| d.class == UnitClass::Religious)
+            }) {
+                bonus += 10;
+            }
+        }
+        "mountie" => {
+            let parks: Vec<_> = g
+                .systems
+                .culture
+                .parks
+                .iter()
+                .filter(|park| {
+                    park.plots
+                        .iter()
+                        .any(|id| g.board.distance(battle, *id).is_some_and(|d| d <= 2))
+                })
+                .collect();
+            if !parks.is_empty() {
+                bonus += 5;
+            }
+            if parks
+                .iter()
+                .any(|park| g.cities.get(park.city).is_some_and(|c| c.owner == u.owner))
+            {
+                bonus += 5;
+            }
+        }
         "gaesatae" => {
             if enemy
                 .and_then(|e| r.units.get(&e.kind))
@@ -197,7 +291,7 @@ pub fn strength(
             }
         }
         "rough_rider" => {
-            if g.board.get(u.plot).is_some_and(|t| t.hills) {
+            if tile.is_some_and(|t| t.hills) {
                 bonus += 10;
             }
         }
@@ -206,15 +300,21 @@ pub fn strength(
                 bonus += 10;
             }
         }
-        "berserker" => bonus += if attacking { 10 } else { -5 },
-        "malon_raider" => {
-            if g.board
-                .get(u.plot)
-                .is_some_and(|t| t.owner == Some(u.owner))
-                || adjacent
-                    .iter()
-                    .any(|id| g.board.get(*id).is_some_and(|t| t.owner == Some(u.owner)))
+        "berserker" => {
+            if attacking {
+                bonus += 10;
+            } else if enemy
+                .and_then(|v| r.units.get(&v.kind))
+                .is_some_and(|d| d.ranged == 0 && d.bombard == 0)
             {
+                bonus -= 5;
+            }
+        }
+        "malon_raider" => {
+            if g.board.ids().any(|id| {
+                g.board.get(id).is_some_and(|t| t.owner == Some(u.owner))
+                    && g.board.distance(id, battle).is_some_and(|d| d <= 4)
+            }) {
                 bonus += 5;
             }
         }
@@ -227,13 +327,10 @@ pub fn strength(
             }
         }
         "digger" => {
-            if g.board
-                .get(u.plot)
-                .is_some_and(|t| t.terrain == Terrain::Coast)
-            {
+            if coastal(g, battle) {
                 bonus += 10;
             }
-            if tile.is_some_and(|t| t.owner.is_some_and(|o| o != u.owner)) {
+            if tile.is_some_and(|t| t.owner != Some(u.owner)) {
                 bonus += 5;
             }
         }
@@ -273,17 +370,20 @@ pub fn strength(
                 })
                 .count() as i32;
         }
-        "crouching_tiger" => {
-            if g.board.distance(u.plot, target) == Some(1) {
-                bonus += 10;
-            }
-        }
         _ => {}
     }
     // Varu penalties apply once, even if several elephants are adjacent.
     if g.units.iter().any(|(_, v)| {
         v.owner != u.owner
             && v.kind == "varu"
+            && adjacent.contains(&v.plot)
+            && crate::systems::is_at_war(g, v.owner, u.owner)
+    }) {
+        bonus -= 5;
+    }
+    if g.units.iter().any(|(_, v)| {
+        v.owner != u.owner
+            && v.kind == "toa"
             && adjacent.contains(&v.plot)
             && crate::systems::is_at_war(g, v.owner, u.owner)
     }) {
@@ -326,18 +426,18 @@ pub fn experience_percent(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
     };
     i32::from(owns(r, g, u.owner, Trait::TaSeti) && d.class == UnitClass::Ranged) * 50
         + i32::from(u.kind == "p51_mustang") * 50
-        + g.systems
-            .civilization
-            .units
-            .get(&id)
-            .map(|s| s.experience_percent)
-            .unwrap_or(0)
+        + i32::from(u.kind == "impi") * 25
 }
 
 pub fn movement_bonus(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
     let Some(u) = g.units.get(id) else { return 0 };
     let mut n = 0;
-    if u.embarked && (owns(r,g,u.owner,Trait::Mana)||u.kind=="settler"&&owns(r,g,u.owner,Trait::MediterraneanColonies)){n+=2;}
+    if u.embarked
+        && (owns(r, g, u.owner, Trait::Mana)
+            || u.kind == "settler" && owns(r, g, u.owner, Trait::MediterraneanColonies))
+    {
+        n += 2;
+    }
     if g.systems
         .civilization
         .players
@@ -454,7 +554,7 @@ pub fn on_pillage(r: &Ruleset, g: &mut Game, id: UnitId, _plot: PlotId, kind: &s
     let Some(u) = g.units.get(id) else { return };
     let actor = u.owner;
     if owns(r, g, actor, Trait::ThunderboltNorth) {
-        let amount = 2500 + g.players.get(actor).unwrap().era as i32 * 500;
+        let amount = crate::tactics::scaled_pillage_amount(r, g, actor, 25);
         let bonus = match kind {
             "mine" => Yields {
                 science: amount,
@@ -541,22 +641,106 @@ pub fn formation_strength_bonus(r: &Ruleset, p: &Player, size: u8) -> i32 {
 pub fn promotion_ends_movement(r: &Ruleset, p: &Player) -> bool {
     !has(r, p, Trait::EjercitoPatriota)
 }
-pub fn free_promotion_count(g: &Game, id: UnitId) -> u32 {
-    g.systems
-        .civilization
-        .units
-        .get(&id)
-        .map_or(0, |s| s.free_promotions)
-}
-pub fn promotion_used(g: &mut Game, id: UnitId) {
-    if let Some(s) = g.systems.civilization.units.get_mut(&id) {
-        s.free_promotions = s.free_promotions.saturating_sub(1);
-    }
-}
 pub fn unit_resource_exempt(g: &Game, id: UnitId) -> bool {
     g.systems
         .civilization
         .units
         .get(&id)
         .is_some_and(|s| s.resource_exempt)
+}
+
+pub fn extra_attacks(g: &Game, id: UnitId) -> u32 {
+    u32::from(g.units.get(id).is_some_and(|u| u.kind == "warakaq"))
+}
+pub fn ignores_wound_penalty(g: &Game, id: UnitId) -> bool {
+    g.units.get(id).is_some_and(|u| u.kind == "samurai")
+}
+pub fn unique_moves_after_attacking(g: &Game, id: UnitId) -> bool {
+    g.units
+        .get(id)
+        .is_some_and(|u| matches!(u.kind.as_str(), "cossack" | "voi_chien"))
+}
+pub fn unique_heals_after_acting(g: &Game, id: UnitId) -> bool {
+    g.units.get(id).is_some_and(|u| u.kind == "mamluk")
+}
+pub fn support_percent(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
+    let unique = g
+        .units
+        .get(id)
+        .map_or(100, |u| if u.kind == "hypaspist" { 150 } else { 100 });
+    unique * flanking_multiplier(r, g, id)
+}
+pub fn unique_terrain_cost(g: &Game, id: UnitId, to: PlotId) -> Option<i32> {
+    let u = g.units.get(id)?;
+    let t = g.board.get(to)?;
+    (matches!(u.kind.as_str(), "oromo_cavalry" | "khevsur") && t.hills
+        || u.kind == "ngao_mbeba"
+            && matches!(t.feature, Some(Feature::Woods | Feature::Rainforest)))
+    .then_some(1)
+}
+pub fn trader_protected(r: &Ruleset, g: &Game, id: UnitId) -> bool {
+    let Some(u) = g.units.get(id) else {
+        return false;
+    };
+    let Some(d) = r.units.get(&u.kind) else {
+        return false;
+    };
+    if !d.can_trade {
+        return false;
+    }
+    let water = g
+        .board
+        .get(u.plot)
+        .is_some_and(|t| matches!(t.terrain, Terrain::Coast | Terrain::Ocean));
+    g.units.iter().any(|(_, v)| {
+        v.owner == u.owner
+            && v.kind == if water { "bireme" } else { "mandekalu_cavalry" }
+            && g.board.distance(u.plot, v.plot).is_some_and(|d| d <= 4)
+    })
+}
+
+pub fn player_flanking_multiplier(r: &Ruleset, g: &Game, actor: PlayerId) -> i32 {
+    if owns(r, g, actor, Trait::Victorious) {
+        2
+    } else {
+        1
+    }
+}
+pub fn maintenance_discount(r: &Ruleset, p: &Player) -> i32 {
+    if has(r, p, Trait::VarangianGuard) {
+        200
+    } else {
+        0
+    }
+}
+pub fn full_barbarian_experience(r: &Ruleset, g: &Game, actor: PlayerId) -> bool {
+    owns(r, g, actor, Trait::VeniVidiVici)
+}
+pub fn unique_healing_bonus(g: &Game, id: UnitId) -> i32 {
+    g.units
+        .get(id)
+        .and_then(|u| g.board.get(u.plot))
+        .and_then(|p| p.improvement.as_ref())
+        .filter(|i| i.kind == "pa" && !i.pillaged)
+        .map_or(0, |_| 10)
+}
+pub fn merge_unit_effects(
+    g: &mut Game,
+    survivor: UnitId,
+    consumed: UnitId,
+    keep_source_experience: bool,
+) {
+    if keep_source_experience
+        && let Some(percent) = g.units.get(consumed).map(|u| u.training_experience_percent)
+        && let Some(unit) = g.units.get_mut(survivor)
+    {
+        unit.training_experience_percent = percent;
+    }
+    if let Some(source) = g.systems.civilization.units.remove(&consumed) {
+        let dest = g.systems.civilization.units.entry(survivor).or_default();
+        dest.emancipation |= source.emancipation;
+        dest.resource_exempt |= source.resource_exempt;
+        dest.permanent_strength = dest.permanent_strength.max(source.permanent_strength);
+        dest.district_strength = dest.district_strength.max(source.district_strength);
+    }
 }

@@ -71,8 +71,14 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
         out.food += 100;
     }
     if let Some(i) = t.improvement.as_ref().filter(|i| !i.pillaged) {
-        if has(r, p, Trait::Mayab) && i.kind == "farm" && adjacent_district("campus") > 0 {
-            out += y(0, 1, 0, 0, 0, 0);
+        if has(r, p, Trait::Mayab) && i.kind == "farm" {
+            out.production += 100
+                * neighbors
+                    .iter()
+                    .filter_map(|t| t.district)
+                    .filter_map(|id| g.districts.get(id))
+                    .filter(|d| d.kind == "observatory" && !d.pillaged)
+                    .count() as i32;
         }
         if has(r, p, Trait::TaSeti)
             && i.kind == "mine"
@@ -82,16 +88,6 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                 ResourceClass::Strategic => y(0, 1, 0, 0, 0, 0),
                 ResourceClass::Bonus | ResourceClass::Luxury => y(0, 0, 2, 0, 0, 0),
             };
-        }
-        if has(r, p, Trait::Metanoia) && i.kind == "farm" {
-            out += y(
-                0,
-                0,
-                0,
-                0,
-                0,
-                adjacent_district("holy_site") + adjacent_district("entertainment_complex"),
-            );
         }
         if has(r, p, Trait::GrandBarays) && i.kind == "farm" {
             out += y(
@@ -289,7 +285,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
             "kampung" => {
                 out += y(
                     adjacent_improvement("fishing_boats"),
-                    i32::from(p.technologies.contains("mass_production")),
+                    i32::from(p.civics.contains("civil_engineering")),
                     0,
                     0,
                     0,
@@ -428,17 +424,16 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
     let mut out = Yields::ZERO;
     if has(r, p, Trait::LastProphet)
         && let Some(religion) = p.religion
+        && p.capital == Some(id)
     {
-        if p.capital == Some(id) {
-            let cities = g
-                .cities
-                .iter()
-                .filter(|(_, city)| {
-                    city.owner != c.owner && crate::religion::majority(city) == Some(religion)
-                })
-                .count() as i32;
-            out += y(0, 0, 0, cities, 0, 0);
-        }
+        let cities = g
+            .cities
+            .iter()
+            .filter(|(_, city)| {
+                city.owner != c.owner && crate::religion::majority(city) == Some(religion)
+            })
+            .count() as i32;
+        out += y(0, 0, 0, cities, 0, 0);
     }
     if has(r, p, Trait::AksumiteLegacy) {
         let mut copies = BTreeMap::<&str, i32>::new();
@@ -458,11 +453,15 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
     }
     if has(r, p, Trait::Satyagraha) && p.capital == Some(id) {
         out.faith += 500
-            * p.met
+            * g.players
                 .iter()
-                .filter(|other| {
-                    g.players.get(**other).is_some_and(|q| q.religion.is_some())
-                        && !crate::systems::is_at_war(g, c.owner, **other)
+                .filter(|(other, q)| {
+                    (*other == c.owner || p.met.contains(other))
+                        && q.religion.is_some()
+                        && !g
+                            .players
+                            .ids()
+                            .any(|enemy| crate::systems::is_at_war(g, *other, enemy))
                 })
                 .count() as i32;
     }
@@ -496,6 +495,15 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
         let fam = family(r, &d.kind);
         if has(r, p, Trait::GrandBarays) && fam == "aqueduct" {
             out += y(0, 0, 0, 0, 0, c.population as i32);
+        }
+        if d.buildings.contains("madrasa") {
+            out.faith += crate::query::district_adjacency(r, g, d.plot, &d.kind).science;
+        }
+        if has(r, p, Trait::MonasteriesKing) && fam == "holy_site" {
+            out.food += crate::query::district_adjacency(r, g, d.plot, &d.kind).faith;
+        }
+        if d.buildings.contains("tsikhe") && golden(g, c.owner) {
+            out.faith += 400;
         }
         if d.buildings.contains("prasat") {
             out.culture += c.population as i32 * 50;
@@ -547,7 +555,10 @@ pub fn city_percent(r: &Ruleset, g: &Game, id: CityId) -> Yields {
         out.culture += 15;
     }
     if has(r, p, Trait::Hwarang)
-        && let Some(gov) = p.governors.iter().find(|gov| gov.city == Some(id))
+        && let Some(gov) = p
+            .governors
+            .iter()
+            .find(|gov| gov.city == Some(id) && gov.established_turn <= g.turn)
     {
         let n = 3 * (gov.promotions.len() + 1) as i32;
         out.science += n;
@@ -617,6 +628,7 @@ pub fn faith_purchase_allowed(r: &Ruleset, g: &Game, actor: PlayerId, item: &Pro
             has(r, p, Trait::ExaltedGoddess)
                 && r.units.get(k).is_some_and(|d| d.domain == Domain::Sea)
                 || has(r, p, Trait::AksumiteLegacy) && k == "archaeologist"
+                || has(r, p, Trait::Entrapment) && k == "spy"
         }
         _ => false,
     }
@@ -670,7 +682,9 @@ pub fn validate_district(
         return Err("Gaul specialty districts cannot adjoin a City Center".into());
     }
     if has(r, p, Trait::NineDragonRiverDelta)
-        && r.districts.get(kind).is_some_and(|d| d.specialty)
+        && r.districts
+            .get(kind)
+            .is_some_and(|d| d.specialty && !d.coastal)
         && kind != "thanh"
         && !matches!(
             t.feature,
@@ -679,10 +693,8 @@ pub fn validate_district(
     {
         return Err("Vietnam specialty districts require Woods, Rainforest, or Marsh".into());
     }
-    if kind == "seowon" || kind == "acropolis" {
-        if !t.hills {
-            return Err("unique district requires hills".into());
-        }
+    if (kind == "seowon" || kind == "acropolis") && !t.hills {
+        return Err("unique district requires hills".into());
     }
     if has(r, p, Trait::ReligiousConvert) && fam == "holy_site" {
         return Err("Mvemba cannot construct Holy Sites".into());
@@ -699,6 +711,25 @@ pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base:
     };
     let fam = family(r, kind);
     let mut out = base;
+    if has(r, p, Trait::MonasteriesKing) && fam == "holy_site" && t.river {
+        out.faith += 200;
+    }
+    if fam == "holy_site"
+        && t.district
+            .and_then(|id| g.districts.get(id))
+            .is_some_and(|d| !d.pillaged && d.buildings.contains("stave_church"))
+    {
+        out.faith += 100
+            * g.board
+                .neighbors(plot)
+                .iter()
+                .filter(|id| {
+                    g.board
+                        .get(**id)
+                        .is_some_and(|t| t.feature == Some(Feature::Woods))
+                })
+                .count() as i32;
+    }
     if has(r, p, Trait::Metanoia) && matches!(fam, "holy_site" | "entertainment_complex") {
         let farms = g
             .board
@@ -727,6 +758,48 @@ pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base:
                 .filter(|id| g.board.get(**id).is_some_and(|t| t.district.is_some()))
                 .count() as i32;
     }
+    if kind == "oppidum" {
+        let ns: Vec<_> = g
+            .board
+            .neighbors(plot)
+            .into_iter()
+            .filter_map(|id| g.board.get(id))
+            .collect();
+        let mines = ns
+            .iter()
+            .filter(|t| {
+                t.improvement
+                    .as_ref()
+                    .is_some_and(|i| i.kind == "mine" && !i.pillaged)
+            })
+            .count() as i32;
+        let quarries = ns
+            .iter()
+            .filter(|t| {
+                t.improvement
+                    .as_ref()
+                    .is_some_and(|i| i.kind == "quarry" && !i.pillaged)
+            })
+            .count() as i32;
+        let strategic = ns
+            .iter()
+            .filter(|t| {
+                t.resource
+                    .as_ref()
+                    .and_then(|k| r.resources.get(k))
+                    .is_some_and(|d| d.class == ResourceClass::Strategic)
+            })
+            .count() as i32;
+        out = Yields {
+            production: 200 * (quarries + strategic)
+                + if has(r, p, Trait::Hallstatt) {
+                    50 * mines
+                } else {
+                    50 * ns.iter().filter(|t| t.district.is_some()).count() as i32
+                },
+            ..Yields::ZERO
+        };
+    }
     if kind == "suguba" {
         out.gold += 200
             * g.board
@@ -752,7 +825,7 @@ pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base:
     if kind == "royal_navy_dockyard" && !same_home_continent(g, t.owner.unwrap(), plot) {
         out.gold += 200;
     }
-    if has(r, p, Trait::Hallstatt) {
+    if kind != "oppidum" && has(r, p, Trait::Hallstatt) {
         // Mines grant minor adjacency to every specialty district; ordinary district adjacency is removed.
         if let Some(def) = r.districts.get(kind) {
             let adjacent = g.board.neighbors(plot);
@@ -808,6 +881,13 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
     {
         n += 50;
     }
+    if has(r, p, Trait::TreasureFleet)
+        && matches!(item, Production::District { .. })
+        && crate::geography::continent(g, c.plot)
+            != crate::geography::original_capital_continent(g, c.owner)
+    {
+        n += 25;
+    }
     if has(r, p, Trait::WorkshopWorld) {
         if matches!(item,Production::Unit(k) if k=="military_engineer") {
             n += 100;
@@ -849,10 +929,9 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
             .iter()
             .filter_map(|id| g.districts.get(*id))
             .any(|d| d.kind == "government_plaza")
+        && matches!(item, Production::District { .. })
     {
-        if matches!(item, Production::District { .. }) {
-            n += 50;
-        }
+        n += 50;
     }
     n
 }
@@ -878,6 +957,21 @@ pub fn housing(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             }
         }
     }
+    n += c
+        .territory
+        .iter()
+        .filter_map(|id| g.board.get(*id))
+        .filter_map(|t| t.improvement.as_ref())
+        .filter(|i| {
+            !i.pillaged
+                && match i.kind.as_str() {
+                    "stepwell" => p.technologies.contains("sanitation"),
+                    "mekewap" => p.civics.contains("civil_service"),
+                    "kampung" => p.technologies.contains("mass_production"),
+                    _ => false,
+                }
+        })
+        .count() as i32;
     n
 }
 
@@ -887,6 +981,18 @@ pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
         return 0;
     };
     let mut n = 0;
+    if has(r, p, Trait::Emancipation) {
+        n += 2 * c
+            .districts
+            .iter()
+            .filter_map(|id| g.districts.get(*id))
+            .filter(|d| !d.pillaged && family(r, &d.kind) == "industrial_zone")
+            .count() as i32;
+    }
+    if matches!(c.production.as_ref(),Some(Production::Project(kind)) if matches!(kind.as_str(),"carnival"|"water_carnival"))
+    {
+        n += 1;
+    }
     if has(r, p, Trait::GrandBarays)
         && c.districts
             .iter()
