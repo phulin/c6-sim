@@ -893,3 +893,286 @@ fn culture_action_space_targets_visible_city_state_district_without_private_buil
     assert!(families.iter().any(|f| f.availability==Availability::Known && matches!(&f.choices,ActionFamily::Culture(commands) if commands.contains(&command))));
     culture::validate(&rules, &game, PlayerId(0), &command).unwrap();
 }
+
+#[test]
+fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
+    let (rules, mut game, city) = fixture();
+    game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    let abstract_person = person(&mut game, "homer", PlotId(66));
+    let prophet_person = person(&mut game, "confucius", PlotId(66));
+    let prophet = game.units.insert(Unit {
+        owner: PlayerId(0),
+        kind: "great_prophet".into(),
+        plot: PlotId(66),
+        hp: 100,
+        movement: 400,
+        charges: 1,
+        ..Unit::default()
+    });
+    game.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .units
+        .push(prophet);
+    let p = &mut game.systems.culture.people[prophet_person as usize];
+    p.charges = 0;
+    p.location = culture::PersonLocation::Unit(prophet);
+    game.systems.culture.claimed.insert("confucius".into());
+    let attacker = game.units.insert(Unit {
+        owner: PlayerId(1),
+        kind: "warrior".into(),
+        plot: PlotId(67),
+        hp: 100,
+        movement: 200,
+        ..Unit::default()
+    });
+    game.players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .units
+        .push(attacker);
+    assert!(
+        c6_sim::tactics::validate(
+            &rules,
+            &game,
+            PlayerId(1),
+            &c6_sim::tactics::Command::CaptureCivilian {
+                unit: attacker,
+                target: prophet
+            }
+        )
+        .is_err()
+    );
+    game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = false;
+    assert!(culture::on_hostile_person_entry(&mut game, PlayerId(1), PlotId(66)).is_empty());
+    assert_eq!(
+        culture::person_position(&game, abstract_person),
+        Some((PlotId(66), 4))
+    );
+    game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    let before = game.rng.clone();
+    let events = culture::on_hostile_person_entry(&mut game, PlayerId(1), PlotId(66));
+    assert_eq!(events.len(), 2);
+    let destination = game.cities.get(city).unwrap().plot;
+    assert_eq!(
+        culture::person_position(&game, abstract_person),
+        Some((destination, 0))
+    );
+    assert_eq!(
+        culture::person_position(&game, prophet_person),
+        Some((destination, 0))
+    );
+    assert_eq!(
+        game.systems.culture.people[prophet_person as usize].location,
+        culture::PersonLocation::Unit(prophet)
+    );
+    assert_eq!(game.units.get(prophet).unwrap().owner, PlayerId(0));
+    assert_eq!(game.units.get(prophet).unwrap().charges, 1);
+    assert!(game.systems.culture.claimed.contains("confucius"));
+    assert_eq!(
+        serde_json::to_value(before).unwrap(),
+        serde_json::to_value(&game.rng).unwrap()
+    );
+    assert!(culture::on_hostile_person_entry(&mut game, PlayerId(1), PlotId(66)).is_empty());
+    game.players.get_mut(PlayerId(0)).unwrap().alive = false;
+    culture::reconcile_people(&mut game);
+    assert_eq!(
+        game.systems.culture.people[abstract_person as usize].location,
+        culture::PersonLocation::Retired
+    );
+    assert_eq!(
+        game.systems.culture.people[prophet_person as usize].location,
+        culture::PersonLocation::Retired
+    );
+    assert!(!game.units.contains(prophet));
+}
+
+#[test]
+fn prophet_without_a_city_is_removed_and_recruited_history_survives() {
+    for linked in [false, true] {
+        let (_, mut game, _) = fixture();
+        game.cities = Store::new();
+        game.districts = Store::new();
+        for plot in &mut game.board.plots {
+            plot.city = None;
+            plot.district = None;
+            plot.owner = None;
+        }
+        for (_, p) in game.players.iter_mut() {
+            p.cities.clear();
+            p.capital = None;
+        }
+        game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+        let prophet = game.units.insert(Unit {
+            owner: PlayerId(0),
+            kind: "great_prophet".into(),
+            plot: PlotId(66),
+            hp: 100,
+            charges: 1,
+            movement: 400,
+            ..Unit::default()
+        });
+        let settler = game.units.insert(Unit {
+            owner: PlayerId(0),
+            kind: "settler".into(),
+            plot: PlotId(67),
+            hp: 100,
+            ..Unit::default()
+        });
+        game.players
+            .get_mut(PlayerId(0))
+            .unwrap()
+            .units
+            .extend([prophet, settler]);
+        let record = if linked {
+            let index = person(&mut game, "confucius", PlotId(66));
+            let p = &mut game.systems.culture.people[index as usize];
+            p.location = culture::PersonLocation::Unit(prophet);
+            p.charges = 0;
+            game.systems.culture.claimed.insert("confucius".into());
+            Some(index)
+        } else {
+            None
+        };
+        let before = game.rng.clone();
+        assert_eq!(
+            culture::on_hostile_person_entry(&mut game, PlayerId(1), PlotId(66)).len(),
+            1
+        );
+        assert!(!game.units.contains(prophet));
+        assert!(
+            !game
+                .players
+                .get(PlayerId(0))
+                .unwrap()
+                .units
+                .contains(&prophet)
+        );
+        assert!(game.units.contains(settler));
+        if let Some(index) = record {
+            assert_eq!(
+                game.systems.culture.people[index as usize].location,
+                culture::PersonLocation::Retired
+            );
+            assert!(game.systems.culture.claimed.contains("confucius"));
+        }
+        assert_eq!(
+            serde_json::to_value(before).unwrap(),
+            serde_json::to_value(&game.rng).unwrap()
+        );
+    }
+}
+
+#[test]
+fn giant_death_robots_reject_commanders_and_unit_effect_merge_selects_whole_xp_source() {
+    let (rules, mut game, _) = fixture();
+    person(&mut game, "douglas_macarthur", PlotId(65));
+    let robot = game.units.insert(Unit {
+        owner: PlayerId(0),
+        kind: "giant_death_robot".into(),
+        plot: PlotId(65),
+        hp: 100,
+        ..Unit::default()
+    });
+    let armor = game.units.insert(Unit {
+        owner: PlayerId(0),
+        kind: "modern_armor".into(),
+        plot: PlotId(65),
+        hp: 100,
+        ..Unit::default()
+    });
+    game.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .units
+        .extend([robot, armor]);
+    assert_eq!(culture::military_aura(&rules, &game, armor), (5, 1));
+    assert_eq!(culture::military_aura(&rules, &game, robot), (0, 0));
+    let sudirman = person(&mut game, "sudirman", PlotId(65));
+    assert!(
+        culture::validate(
+            &rules,
+            &game,
+            PlayerId(0),
+            &Command::Activate {
+                person: sudirman,
+                target: Target::Unit(robot)
+            }
+        )
+        .is_err()
+    );
+    let source = game.units.insert(Unit {
+        owner: PlayerId(0),
+        kind: "modern_armor".into(),
+        plot: PlotId(66),
+        hp: 100,
+        ..Unit::default()
+    });
+    game.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .units
+        .push(source);
+    let effects = &mut game.systems.culture.people_effects;
+    effects.unit_movement.extend([(armor, 1), (source, 2)]);
+    effects
+        .unit_experience_percent
+        .extend([(armor, 100), (source, 25)]);
+    culture::merge_unit_effects(&mut game, armor, source, false);
+    let effects = &game.systems.culture.people_effects;
+    assert_eq!(effects.unit_movement.get(&armor), Some(&2));
+    assert_eq!(effects.unit_experience_percent.get(&armor), Some(&100));
+    assert!(!effects.unit_movement.contains_key(&source));
+    assert!(!effects.unit_experience_percent.contains_key(&source));
+    // A selected source with a stronger civilization bonus can have no GP XP bonus.
+    culture::merge_unit_effects(&mut game, armor, source, true);
+    assert!(
+        !game
+            .systems
+            .culture
+            .people_effects
+            .unit_experience_percent
+            .contains_key(&armor)
+    );
+    game.systems
+        .culture
+        .people_effects
+        .unit_movement
+        .insert(source, 1);
+    game.systems
+        .culture
+        .people_effects
+        .unit_experience_percent
+        .insert(source, 50);
+    game.units.remove(source);
+    game.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .units
+        .retain(|&id| id != source);
+    culture::reconcile_people(&mut game);
+    assert!(
+        !game
+            .systems
+            .culture
+            .people_effects
+            .unit_movement
+            .contains_key(&source)
+    );
+    assert!(
+        !game
+            .systems
+            .culture
+            .people_effects
+            .unit_experience_percent
+            .contains_key(&source)
+    );
+    assert_eq!(
+        game.systems
+            .culture
+            .people_effects
+            .unit_movement
+            .get(&armor),
+        Some(&2)
+    );
+}

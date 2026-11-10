@@ -1120,7 +1120,7 @@ pub fn military_aura(rules: &Ruleset, game: &Game, id: UnitId) -> (i32, i32) {
     let Some(def) = rules.units.get(&u.kind) else {
         return (0, 0);
     };
-    if def.melee == 0 {
+    if def.melee == 0 || def.class == UnitClass::GiantDeathRobot {
         return (0, 0);
     }
     let class = if def.domain == Domain::Sea {
@@ -1286,6 +1286,39 @@ pub fn unit_retirement_bonuses(rules: &Ruleset, game: &Game, id: UnitId) -> (i32
         state.unit_movement.get(&id).copied().unwrap_or(0),
         state.unit_experience_percent.get(&id).copied().unwrap_or(0),
     )
+}
+/// Formations retain the stronger movement grant and one complete XP source.
+/// The caller chooses the XP source using the combined tactical/civilization/GP bonus.
+pub fn merge_unit_effects(
+    game: &mut Game,
+    survivor: UnitId,
+    consumed: UnitId,
+    keep_source_experience: bool,
+) {
+    if survivor == consumed {
+        return;
+    }
+    let state = &mut game.systems.culture.people_effects;
+    let source_movement = state.unit_movement.remove(&consumed).unwrap_or(0);
+    let movement = state
+        .unit_movement
+        .get(&survivor)
+        .copied()
+        .unwrap_or(0)
+        .max(source_movement);
+    if movement != 0 {
+        state.unit_movement.insert(survivor, movement);
+    }
+    let source_experience = state.unit_experience_percent.remove(&consumed).unwrap_or(0);
+    if keep_source_experience {
+        if source_experience == 0 {
+            state.unit_experience_percent.remove(&survivor);
+        } else {
+            state
+                .unit_experience_percent
+                .insert(survivor, source_experience);
+        }
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PeopleObservation {
@@ -2051,7 +2084,31 @@ pub fn person_move_cost(game: &Game, person: u32, to: PlotId) -> i32 {
             0
         }
 }
-pub fn on_hostile_person_entry(game: &mut Game, actor: PlayerId, plot: PlotId) {
+fn retreat_destination(game: &Game, owner: PlayerId, from: PlotId) -> Option<PlotId> {
+    if !game.players.get(owner).is_some_and(|p| p.alive) {
+        return None;
+    }
+    game.cities
+        .iter()
+        .filter(|(_, c)| c.owner == owner && c.plot != from)
+        .min_by_key(|(id, c)| (game.board.distance(from, c.plot).unwrap_or(u32::MAX), *id))
+        .map(|(_, c)| c.plot)
+}
+fn retire_person(game: &mut Game, index: usize) {
+    let linked = match game.systems.culture.people[index].location {
+        PersonLocation::Unit(id) => Some(id),
+        _ => None,
+    };
+    let p = &mut game.systems.culture.people[index];
+    p.location = PersonLocation::Retired;
+    p.charges = 0;
+    if let Some(id) = linked {
+        crate::engine::remove_unit(game, id);
+    }
+}
+/// Military entry displaces Great People, preserving ownership and recruited history.
+/// With no available owned city center, remove the mobile actor rather than capturing it.
+pub fn on_hostile_person_entry(game: &mut Game, actor: PlayerId, plot: PlotId) -> Vec<String> {
     let affected: Vec<_> = game
         .systems
         .culture
@@ -2059,27 +2116,56 @@ pub fn on_hostile_person_entry(game: &mut Game, actor: PlayerId, plot: PlotId) {
         .iter()
         .enumerate()
         .filter(|(_, p)| {
-            p.charges > 0
-                && p.owner != actor
-                && p.on_map().is_some_and(|(current, _)| current == plot)
+            p.owner != actor
+                && person_active(game, p)
+                && p.position(game).is_some_and(|(current, _)| current == plot)
                 && crate::systems::is_at_war(game, p.owner, actor)
         })
         .map(|(i, p)| (i, p.owner))
         .collect();
-    for (i, owner) in affected {
-        if let Some((_, city)) = game
-            .cities
-            .iter()
-            .filter(|(_, c)| c.owner == owner)
-            .min_by_key(|(id, c)| (game.board.distance(plot, c.plot), *id))
-        {
-            let p = &mut game.systems.culture.people[i];
-            p.location = PersonLocation::OnMap {
-                plot: city.plot,
-                movement: 0,
-            };
+    let mut events = vec![];
+    for (index, owner) in affected {
+        if let Some(to) = retreat_destination(game, owner, plot) {
+            move_person_to(game, index as u32, to, 0);
+            events.push(format!(
+                "great person {} retreated",
+                game.systems.culture.people[index].definition
+            ));
+        } else {
+            retire_person(game, index);
+            events.push("great person removed: no city available for retreat".into());
         }
     }
+    // Imported or directly granted Prophets may predate a recruitment record.
+    let prophets: Vec<_> = game
+        .units
+        .iter()
+        .filter(|(id, u)| {
+            u.kind == "great_prophet"
+                && u.owner != actor
+                && u.plot == plot
+                && crate::systems::is_at_war(game, u.owner, actor)
+                && !game
+                    .systems
+                    .culture
+                    .people
+                    .iter()
+                    .any(|p| p.location == PersonLocation::Unit(*id))
+        })
+        .map(|(id, u)| (id, u.owner))
+        .collect();
+    for (id, owner) in prophets {
+        if let Some(to) = retreat_destination(game, owner, plot) {
+            let unit = game.units.get_mut(id).unwrap();
+            unit.plot = to;
+            unit.movement = 0;
+            events.push("great prophet retreated".into());
+        } else {
+            crate::engine::remove_unit(game, id);
+            events.push("great prophet removed: no city available for retreat".into());
+        }
+    }
+    events
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -2335,6 +2421,21 @@ pub fn reconcile_people(game: &mut Game) {
     for actor in actors {
         refresh_people_charge_grants(game, actor);
     }
+    let eliminated: Vec<_> = game
+        .systems
+        .culture
+        .people
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| {
+            p.location != PersonLocation::Retired
+                && !game.players.get(p.owner).is_some_and(|owner| owner.alive)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    for index in eliminated {
+        retire_person(game, index);
+    }
     for p in &mut game.systems.culture.people {
         match p.location {
             PersonLocation::OnMap { .. } if p.charges == 0 => p.location = PersonLocation::Retired,
@@ -2344,6 +2445,13 @@ pub fn reconcile_people(game: &mut Game) {
             _ => {}
         }
     }
+    let effects = &mut game.systems.culture.people_effects;
+    effects
+        .unit_movement
+        .retain(|id, _| game.units.contains(*id));
+    effects
+        .unit_experience_percent
+        .retain(|id, _| game.units.contains(*id));
 }
 /// Populate immutable point definitions after base and civilization content registration.
 /// Values are public Civilopedia traits, not building-tier extrapolations.
