@@ -255,6 +255,7 @@ pub fn validate(
                     d <= rules.units[&u.kind].range
                         + crate::tactics::range_bonus(rules, game, *unit)
                 })
+                || matches!(target,Target::Unit(id) if !crate::visibility::unit_visible(rules, game, actor, *id))
                 || matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|v|rules.units[&v.kind].domain==Domain::Air||rules.units[&v.kind].melee<=0||matches!(rules.units[&v.kind].class,UnitClass::Civilian|UnitClass::Support|UnitClass::Religious)))
             {
                 return Err("invalid strike target or range".into());
@@ -826,4 +827,208 @@ pub fn fallout_at(game: &Game, plot: PlotId) -> bool {
         .get(&plot)
         .is_some_and(|until| *until > game.turn)
         || crate::environment::has_fallout(game, plot)
+}
+
+/// Air choices derived only from owned aircraft and visible targets. Base
+/// capacity and target interception uncertainty remain explicit to policies.
+pub fn action_options(
+    rules: &Ruleset,
+    o: &crate::visibility::Observation,
+) -> Vec<crate::action_space::Family> {
+    use crate::action_space::{ActionFamily, Availability, Family, distance};
+    if !o.player.alive {
+        return Vec::new();
+    }
+    let mut known = Vec::new();
+    let mut conditional = Vec::new();
+    let mut bases: Vec<(Base, PlotId)> = o
+        .cities
+        .iter()
+        .filter(|(_, c)| c.owner == o.player_id)
+        .map(|(id, c)| (Base::City(*id), c.plot))
+        .collect();
+    bases.extend(
+        o.owned_districts
+            .iter()
+            .filter(|(_, d)| d.kind == "aerodrome" && !d.pillaged)
+            .map(|(id, d)| (Base::Aerodrome(*id), d.plot)),
+    );
+    bases.extend(
+        o.known_tiles
+            .iter()
+            .filter(|(_, t)| {
+                t.owner == Some(o.player_id)
+                    && t.improvement
+                        .as_ref()
+                        .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
+            })
+            .map(|(plot, _)| (Base::Airstrip(*plot), *plot)),
+    );
+    bases.extend(
+        o.units
+            .iter()
+            .filter(|(_, u)| {
+                u.owner == o.player_id
+                    && rules
+                        .units
+                        .get(&u.kind)
+                        .is_some_and(|d| d.class == UnitClass::NavalCarrier)
+            })
+            .map(|(id, u)| (Base::Carrier(*id), u.plot)),
+    );
+    let mut launchers = Vec::new();
+    for (id, view) in &o.units {
+        let Some(u) = view
+            .owned
+            .as_ref()
+            .filter(|u| u.owner == o.player_id && u.hp > 0)
+        else {
+            continue;
+        };
+        let Some(d) = rules.units.get(&u.kind) else {
+            continue;
+        };
+        if let Some(aircraft) = o.air.aircraft.get(id) {
+            if aircraft.patrol.is_some() {
+                known.push(Command::ReturnToBase { unit: *id });
+            }
+            if u.movement > 0 {
+                conditional.extend(
+                    bases
+                        .iter()
+                        .filter(|(b, p)| {
+                            *b != aircraft.base
+                                && distance(o, u.plot, *p)
+                                    .is_some_and(|n| n <= d.movement.max(0) as u32 * 2)
+                        })
+                        .map(|(base, _)| Command::Rebase {
+                            unit: *id,
+                            base: *base,
+                        }),
+                );
+                if d.class == UnitClass::AirFighter
+                    && let Some((_, home)) = bases.iter().find(|(b, _)| *b == aircraft.base)
+                {
+                    known.extend(
+                        o.visible
+                            .iter()
+                            .filter(|p| {
+                                distance(o, *home, **p)
+                                    .is_some_and(|n| n <= d.movement.max(0) as u32)
+                            })
+                            .map(|plot| Command::Patrol {
+                                unit: *id,
+                                plot: *plot,
+                            }),
+                    );
+                }
+                if u.attacks_remaining > 0 {
+                    let range = o.owned_unit_stats.get(id).map_or(d.range, |s| s.range);
+                    conditional.extend(
+                        o.units
+                            .iter()
+                            .filter(|(_, v)| {
+                                o.known_players.get(&v.owner).is_some_and(|p| p.at_war)
+                                    && rules.units.get(&v.kind).is_some_and(|d| {
+                                        d.domain != Domain::Air
+                                            && d.melee > 0
+                                            && !matches!(
+                                                d.class,
+                                                UnitClass::Civilian
+                                                    | UnitClass::Religious
+                                                    | UnitClass::Support
+                                            )
+                                    })
+                                    && distance(o, u.plot, v.plot).is_some_and(|n| n <= range)
+                            })
+                            .map(|(target, _)| Command::Strike {
+                                unit: *id,
+                                target: Target::Unit(*target),
+                            }),
+                    );
+                    conditional.extend(
+                        o.cities
+                            .iter()
+                            .filter(|(_, c)| {
+                                o.known_players.get(&c.owner).is_some_and(|p| p.at_war)
+                                    && distance(o, u.plot, c.plot).is_some_and(|n| n <= range)
+                            })
+                            .map(|(target, _)| Command::Strike {
+                                unit: *id,
+                                target: Target::City(*target),
+                            }),
+                    );
+                    if d.class == UnitClass::AirBomber {
+                        launchers.push((Launcher::Bomber(*id), u.plot, d.range));
+                    }
+                }
+            }
+        }
+        if u.movement > 0 && u.attacks_remaining > 0 && u.kind == "nuclear_submarine" {
+            launchers.push((Launcher::NuclearSubmarine(*id), u.plot, 12));
+        }
+        if u.movement > 0
+            && u.charges > 0
+            && matches!(u.kind.as_str(), "builder" | "military_engineer")
+            && o.air.fallout.contains_key(&u.plot)
+            && o.known_tiles
+                .get(&u.plot)
+                .is_some_and(|t| t.owner == Some(o.player_id))
+        {
+            known.push(Command::CleanFallout { unit: *id });
+        }
+    }
+    launchers.extend(
+        o.known_tiles
+            .iter()
+            .filter(|(_, t)| {
+                t.owner == Some(o.player_id)
+                    && t.improvement
+                        .as_ref()
+                        .is_some_and(|i| i.kind == "missile_silo" && !i.pillaged)
+            })
+            .map(|(plot, _)| (Launcher::MissileSilo(*plot), *plot, 12)),
+    );
+    if let Some(arsenal) = o.air.arsenals.get(&o.player_id) {
+        for (launcher, from, range) in launchers {
+            for device in [Device::Nuclear, Device::Thermonuclear] {
+                if match device {
+                    Device::Nuclear => arsenal.nuclear == 0,
+                    Device::Thermonuclear => arsenal.thermonuclear == 0,
+                } {
+                    continue;
+                }
+                conditional.extend(
+                    o.visible
+                        .iter()
+                        .filter(|p| distance(o, from, **p).is_some_and(|n| n > 0 && n <= range))
+                        .map(|plot| Command::Launch {
+                            launcher,
+                            device,
+                            plot: *plot,
+                        }),
+                );
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if !known.is_empty() {
+        out.push(Family {
+            availability: Availability::Known,
+            resolves: Vec::new(),
+            choices: ActionFamily::Air(known),
+        });
+    }
+    if !conditional.is_empty() {
+        out.push(Family {
+            availability: Availability::Conditional {
+                reason:
+                    "Airbase capacity, interception or diplomatic protection may prevent the order"
+                        .into(),
+            },
+            resolves: Vec::new(),
+            choices: ActionFamily::Air(conditional),
+        });
+    }
+    out
 }

@@ -605,3 +605,56 @@ fn siege_without_expert_crew_can_fire_before_moving() {
         .insert("expert_crew".into());
     assert!(tactics::can_attack_after_moving(&r, &g, id));
 }
+
+#[test]
+fn tactical_observation_families_preserve_unknown_targets_and_gate_owned_choices() {
+    use c6_sim::action_space::{ActionFamily, Availability};
+    let (r, mut g) = fixture();
+    let actor = PlayerId(0);
+    g.players.get_mut(actor).unwrap().met.insert(PlayerId(1));
+    let military = unit(&mut g, 0, "warrior", PlotId(0));
+    let repairer = unit(&mut g, 0, "builder", PlotId(0));
+    let enemy = unit(&mut g, 1, "settler", PlotId(1));
+    g.units.get_mut(military).unwrap().experience = 0;
+    g.board.get_mut(PlotId(0)).unwrap().owner = Some(actor);
+    g.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: true,
+    });
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
+    let before = g.rng.clone();
+    let observed = c6_sim::visibility::observe_with_rules(&r, &g, actor).unwrap();
+    let options = tactics::action_options(&r, &observed);
+    let contains = |command: &Command| {
+        options
+            .iter()
+            .any(|f| matches!(&f.choices, ActionFamily::Tactics(cs) if cs.contains(command)))
+    };
+    assert!(!contains(&Command::Promote {
+        unit: military,
+        promotion: "battlecry".into()
+    }));
+    assert!(
+        options
+            .iter()
+            .any(|f| matches!(f.availability, Availability::Known)
+                && matches!(&f.choices, ActionFamily::Tactics(cs) if cs.contains(&Command::Repair {
+                    unit: repairer, target: PillageTarget::Improvement
+                })))
+    );
+    assert!(options.iter().any(|f| matches!(f.availability, Availability::Conditional { .. })
+        && matches!(&f.choices, ActionFamily::Tactics(cs) if cs.contains(&Command::CaptureCivilian {
+            unit: military, target: enemy
+        }))));
+    assert_eq!(
+        serde_json::to_string(&before).unwrap(),
+        serde_json::to_string(&g.rng).unwrap()
+    );
+    tactics::grant_free_promotion(&r, &mut g, military, 1).unwrap();
+    let observed = c6_sim::visibility::observe_with_rules(&r, &g, actor).unwrap();
+    assert!(tactics::action_options(&r, &observed).iter().any(
+        |f| matches!(&f.choices, ActionFamily::Tactics(cs) if cs.contains(&Command::Promote {
+            unit: military, promotion: "battlecry".into()
+        }))
+    ));
+}

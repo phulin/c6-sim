@@ -290,7 +290,7 @@ pub fn validate(
                     < 1 + crate::diplomacy::extra_city_ranged_attacks(game, *city)
                 && game.units.get(*target).is_some_and(|u| {
                     military(rules, u)
-                        && p.visible.contains(&u.plot)
+                        && crate::visibility::unit_visible(rules, game, actor, *target)
                         && crate::systems::is_at_war(game, actor, u.owner)
                         && game.board.distance(c.plot, u.plot).is_some_and(|d| d <= 2)
                         && crate::geography::line_of_sight(game, c.plot, u.plot)
@@ -302,7 +302,7 @@ pub fn validate(
                 && escort(game, *unit).is_none()
                 && game.units.get(*target).is_some_and(|v| {
                     capturable_civilian(rules, game, *target)
-                        && p.visible.contains(&v.plot)
+                        && crate::visibility::unit_visible(rules, game, actor, *target)
                         && crate::systems::is_at_war(game, actor, v.owner)
                         && game.board.distance(u.plot, v.plot).is_some_and(|d| d <= 1)
                         && !game.units.iter().any(|(id, w)| {
@@ -759,6 +759,8 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         .retain(|id| game.cities.get(*id).is_some_and(|c| c.owner != actor));
     cleanup(game);
 }
+mod observation;
+pub use observation::{action_options, concealed, reveals_concealed};
 mod cities;
 pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
 mod experience;
@@ -1062,9 +1064,115 @@ pub struct Observation {
     pub promotion_choices: BTreeMap<UnitId, Vec<String>>,
     pub liberation: BTreeMap<UnitId, PlayerId>,
     pub city_attacks: BTreeSet<CityId>,
+    #[serde(default)]
+    pub city_attacks_remaining: BTreeMap<CityId, u32>,
+    #[serde(default)]
+    pub formation_limits: BTreeMap<UnitId, u8>,
+    #[serde(default)]
+    pub coastal_raiders: BTreeSet<UnitId>,
+    #[serde(default)]
+    pub visible_districts: BTreeMap<DistrictId, VisibleDistrict>,
+    #[serde(default)]
+    pub visible_outposts: BTreeSet<PlotId>,
+    #[serde(default)]
+    pub living_liberation_owners: BTreeSet<PlayerId>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VisibleDistrict {
+    pub city: CityId,
+    pub plot: PlotId,
+    pub kind: String,
+    pub pillaged: bool,
 }
 pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
+    let Some(player) = game.players.get(actor) else {
+        return Observation::default();
+    };
     Observation {
+        city_attacks_remaining: game
+            .cities
+            .iter()
+            .filter(|(_, c)| c.owner == actor)
+            .map(|(id, _)| {
+                (
+                    id,
+                    (1 + crate::diplomacy::extra_city_ranged_attacks(game, id)).saturating_sub(
+                        game.systems
+                            .tactics
+                            .city_attack_counts
+                            .get(&id)
+                            .copied()
+                            .unwrap_or(u32::from(game.systems.tactics.city_attacks.contains(&id))),
+                    ),
+                )
+            })
+            .collect(),
+        formation_limits: game
+            .units
+            .iter()
+            .filter(|(_, u)| u.owner == actor)
+            .map(|(id, u)| {
+                let naval = rules
+                    .units
+                    .get(&u.kind)
+                    .is_some_and(|d| d.domain == Domain::Sea);
+                let limit =
+                    if player.kind == PlayerKind::CityState
+                        || crate::diplomacy::is_levied_unit(game, id)
+                    {
+                        1
+                    } else if player.civics.contains(
+                        crate::civilization::complete::formation_civic(rules, player, naval, 3),
+                    ) {
+                        3
+                    } else if player.civics.contains(
+                        crate::civilization::complete::formation_civic(rules, player, naval, 2),
+                    ) {
+                        2
+                    } else {
+                        1
+                    };
+                (id, limit)
+            })
+            .collect(),
+        coastal_raiders: game
+            .units
+            .iter()
+            .filter(|(_, u)| u.owner == actor)
+            .filter(|(id, _)| crate::civilization::complete::can_coastal_raid(rules, game, *id))
+            .map(|(id, _)| id)
+            .collect(),
+        visible_districts: game
+            .districts
+            .iter()
+            .filter(|(_, d)| player.visible.contains(&d.plot))
+            .map(|(id, d)| {
+                (
+                    id,
+                    VisibleDistrict {
+                        city: d.city,
+                        plot: d.plot,
+                        kind: d.kind.clone(),
+                        pillaged: d.pillaged,
+                    },
+                )
+            })
+            .collect(),
+        visible_outposts: game
+            .world
+            .camps
+            .keys()
+            .filter(|plot| player.visible.contains(plot))
+            .copied()
+            .collect(),
+        living_liberation_owners: game
+            .systems
+            .tactics
+            .liberation
+            .values()
+            .filter(|id| game.players.get(**id).is_some_and(|p| p.alive))
+            .copied()
+            .collect(),
         free_promotions: game
             .systems
             .tactics

@@ -282,11 +282,38 @@ pub fn can_attack_after_moving(rules: &Ruleset, game: &Game, id: UnitId) -> bool
     let Some(d) = rules.units.get(&u.kind) else {
         return false;
     };
+    attack_after_movement(d, u, near_support(game, id, &["supply_convoy"], 1))
+}
+fn attack_after_movement(d: &crate::rules::UnitDef, u: &Unit, convoy: bool) -> bool {
     d.class != UnitClass::Siege
         || u.movement >= d.movement
-        || has(game, id, "expert_crew")
-        || near_support(game, id, &["supply_convoy"], 1)
+        || u.promotions.contains("expert_crew")
+        || convoy
 }
+pub fn can_attack_after_moving_observed(
+    rules: &Ruleset,
+    o: &crate::visibility::Observation,
+    id: UnitId,
+) -> bool {
+    let Some(u) = o
+        .units
+        .iter()
+        .find(|(i, _)| *i == id)
+        .and_then(|(_, v)| v.owned.as_ref())
+    else {
+        return false;
+    };
+    let Some(d) = rules.units.get(&u.kind) else {
+        return false;
+    };
+    let convoy = o.units.iter().any(|(_, v)| {
+        v.owner == u.owner
+            && v.kind == "supply_convoy"
+            && crate::action_space::distance(o, u.plot, v.plot).is_some_and(|n| n <= 1)
+    });
+    attack_after_movement(d, u, convoy)
+}
+
 pub fn flanking_multiplier(game: &Game, id: UnitId) -> i32 {
     if has(game, id, "double_envelopment") || has(game, id, "shadow_strike") {
         2

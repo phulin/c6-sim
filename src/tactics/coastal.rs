@@ -28,6 +28,7 @@ pub(super) fn validate(
         PillageTarget::Civilian(target) => {
             game.units.get(*target).is_some_and(|v| {
                 v.plot == plot
+                    && crate::visibility::unit_visible(rules, game, actor, *target)
                     && capturable_civilian(rules, game, *target)
                     && crate::systems::is_at_war(game, actor, v.owner)
             }) && !game
