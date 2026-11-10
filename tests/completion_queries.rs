@@ -583,3 +583,39 @@ fn escorts_use_both_derived_speeds_and_both_terrain_costs() {
         2
     );
 }
+
+#[test]
+fn continuous_process_consumes_effective_production_once_without_a_finite_cost() {
+    use c6_sim::{
+        modifier::{Condition, Effect, Modifier, Target},
+        rules::{ProjectDef, ProjectProcess},
+    };
+    let (mut rules, mut game, a, _) = fixture();
+    let city_id = city(&mut game, a, PlotId(20));
+    game.players.get_mut(a).unwrap().modifiers.push(Modifier {
+        target: Target::City,
+        condition: Condition::Always,
+        effect: Effect::ProductionPercent(50),
+    });
+    let before = query::city_yields(&rules, &game, city_id);
+    rules.projects.insert(
+        "mint".into(),
+        ProjectDef {
+            name: "Mint".into(),
+            process: Some(ProjectProcess::Gold),
+            ..Default::default()
+        },
+    );
+    let item = Production::Project("mint".into());
+    game.cities.get_mut(city_id).unwrap().production = Some(item.clone());
+    assert!(query::production_cost(&rules, &item).is_none());
+    assert!(query::production_cost_in_city(&rules, &game, city_id, &item).is_none());
+    let processed = query::city_yields(&rules, &game, city_id);
+    assert_eq!(processed.production, 0);
+    assert_eq!(processed.gold, before.gold + before.production);
+    assert_eq!(processed.food, before.food);
+    rules.projects.get_mut("mint").unwrap().process = Some(ProjectProcess::Faith);
+    let faith = query::city_yields(&rules, &game, city_id);
+    assert_eq!(faith.faith, before.faith + before.production / 2);
+    assert_eq!(faith.gold, before.gold);
+}

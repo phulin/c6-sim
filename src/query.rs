@@ -359,7 +359,18 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     y.science = apply_percent(y.science, happiness);
     y.culture = apply_percent(y.culture, happiness);
     y.faith = apply_percent(y.faith, happiness);
-    let y = y.scale_percent(100 + crate::diplomacy::loyalty_yield_percent(game, id));
+    let mut y = y.scale_percent(100 + crate::diplomacy::loyalty_yield_percent(game, id));
+    if let Some(Production::Project(key)) = &c.production
+        && let Some(process) = rules.projects.get(key).and_then(|d| d.process)
+    {
+        let production = production_yield(rules, game, id, y.production);
+        match process {
+            ProjectProcess::Food => y.food += production / 2,
+            ProjectProcess::Faith => y.faith += production / 2,
+            ProjectProcess::Gold => y.gold += production,
+        }
+        y.production = 0;
+    }
     crate::civilization::complete::final_city_yields(rules, game, id, y)
 }
 #[derive(Clone, Debug)]
@@ -667,7 +678,11 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
         Production::Building(k) => rules.buildings.get(k).map(|d| d.cost),
         Production::District { kind, .. } => rules.districts.get(kind).map(|d| d.cost),
         Production::Wonder { kind, .. } => rules.wonders.get(kind).map(|d| d.cost),
-        Production::Project(k) => rules.projects.get(k).map(|d| d.cost),
+        Production::Project(k) => rules
+            .projects
+            .get(k)
+            .filter(|d| d.process.is_none())
+            .map(|d| d.cost),
         Production::Repair(_) => None,
     }
 }
