@@ -742,10 +742,14 @@ pub struct CultureObservation {
     pub race: Vec<(PlayerId, u32, u32)>,
     pub tourism: i32,
     pub lifetime_pressure: BTreeMap<PlayerId, i64>,
+    /// Own state and public prices needed to derive choices without reading Game.
+    #[serde(default)]
+    pub actions: Option<CultureActionFacts>,
 }
 pub fn observation(game: &Game, actor: PlayerId) -> CultureObservation {
     let met = game.players.get(actor).map(|p| &p.met);
     CultureObservation {
+        actions: None,
         works: game
             .systems
             .culture
@@ -871,5 +875,6 @@ pub fn on_city_removed(game: &mut Game, city: CityId) {
 pub fn observation_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureObservation {
     let mut result = observation(game, actor);
     result.tourism = tourism_with_rules(rules, game, actor);
+    result.actions = Some(action_facts(rules, game, actor));
     result
 }

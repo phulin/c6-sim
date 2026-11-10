@@ -1,7 +1,9 @@
 //! Typed, deterministic, approximate culture simulation. No native parity claim.
 mod corporations;
+mod options;
 mod people;
 pub use corporations::*;
+pub use options::*;
 mod roster;
 mod tourism;
 pub use people::*;

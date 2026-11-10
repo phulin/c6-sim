@@ -1964,7 +1964,7 @@ pub fn grant_person(
         .insert(class.key().into(), after + price - (price - old).max(0));
     Ok(())
 }
-fn space_project(key: &str) -> bool {
+pub(super) fn space_project(key: &str) -> bool {
     matches!(
         key,
         "launch_earth_satellite"
@@ -1979,7 +1979,7 @@ fn space_project(key: &str) -> bool {
             | "lagrange_laser_station"
     )
 }
-fn district_family(key: &str) -> &str {
+pub(super) fn district_family(key: &str) -> &str {
     match key {
         "seowon" | "observatory" => "campus",
         "lavra" => "holy_site",
@@ -2456,7 +2456,7 @@ pub fn city_great_people_points(
     }
     for class in Class::ALL {
         *points.entry(class).or_default() +=
-            crate::religion::great_person_bonus(game, city, class.key())
+            crate::religion::great_person_bonus(rules, game, city, class.key())
                 + crate::diplomacy::citystate_great_people_bonus(game, city, class.key())
                 + crate::civilization::complete::gp_city_points(rules, game, city, class);
     }

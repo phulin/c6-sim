@@ -16,7 +16,7 @@ fn tile_city(game: &Game, plot: PlotId) -> Option<CityId> {
 fn resource(game: &Game, plot: PlotId) -> Option<&str> {
     game.board.get(plot)?.resource.as_deref()
 }
-fn control_count(rules: &Ruleset, game: &Game, actor: PlayerId, key: &str) -> usize {
+pub(super) fn control_count(rules: &Ruleset, game: &Game, actor: PlayerId, key: &str) -> usize {
     game.board
         .plots
         .iter()

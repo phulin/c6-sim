@@ -741,3 +741,155 @@ fn mausoleum_charge_grant_and_revocation_are_explicit_and_idempotent() {
     assert!(culture::validate_state(&g).is_empty());
     let _ = r;
 }
+
+#[test]
+fn culture_action_space_uses_observed_local_targets_and_work_locks() {
+    use c6_sim::{
+        action_space::{ActionFamily, ActionSpace, Availability},
+        engine,
+        systems::SystemCommand,
+    };
+    let (rules, mut game, city) = fixture();
+    let theater = district(&game, city, "theater_square");
+    game.districts
+        .get_mut(theater)
+        .unwrap()
+        .buildings
+        .extend(["amphitheater".into(), "art_museum".into()]);
+    let homer = person(&mut game, "homer", PlotId(65));
+    let galileo = person(&mut game, "galileo_galilei", PlotId(65));
+    game.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .great_people_points
+        .insert("writer".into(), 1_000_000);
+    game.systems.culture.works.push(culture::Work {
+        name: "Locked sculpture".into(),
+        creator: "donatello".into(),
+        kind: WorkKind::Art(culture::ArtKind::Sculpture),
+        era: Era::Renaissance,
+        origin: PlayerId(0),
+        location: Slot {
+            city,
+            building: "art_museum".into(),
+            index: 0,
+        },
+    });
+    game.systems.culture.work_created_turn.insert(0, game.turn);
+    let known = game
+        .board
+        .ids()
+        .map(|id| (id, game.board.get(id).unwrap().clone()))
+        .collect();
+    game.players.get_mut(PlayerId(0)).unwrap().known_plots = known;
+    let before = serde_json::to_value(&game).unwrap();
+    let observation = c6_sim::visibility::observe_with_rules(&rules, &game, PlayerId(0)).unwrap();
+    let families = culture::action_options(&rules, &observation);
+    let space = ActionSpace {
+        families,
+        obligations: vec![],
+        ..ActionSpace::default()
+    };
+    let wrap = |c| engine::Command::System(SystemCommand::Culture(c));
+    assert!(space.contains(&wrap(Command::Recruit {
+        class: Class::Writer,
+        payment: culture::Payment::Points
+    })));
+    assert!(space.contains(&wrap(Command::Pass {
+        class: Class::Writer
+    })));
+    assert!(space.contains(&wrap(Command::Activate {
+        person: homer,
+        target: Target::Slot(Slot {
+            city,
+            building: "amphitheater".into(),
+            index: 0
+        })
+    })));
+    assert!(space.contains(&wrap(Command::Activate {
+        person: galileo,
+        target: Target::Plot(PlotId(65))
+    })));
+    assert!(!space.contains(&wrap(Command::Activate {
+        person: galileo,
+        target: Target::Plot(PlotId(64))
+    })));
+    let move_work = Command::MoveWork {
+        work: 0,
+        to: Slot {
+            city,
+            building: "palace".into(),
+            index: 0,
+        },
+    };
+    assert!(!space.contains(&wrap(move_work.clone())));
+    for family in &space.families {
+        if family.availability == Availability::Known
+            && let ActionFamily::Culture(commands) = &family.choices
+        {
+            for command in commands {
+                culture::validate(&rules, &game, PlayerId(0), command)
+                    .unwrap_or_else(|e| panic!("{command:?}: {e}"));
+            }
+        }
+    }
+    assert_eq!(before, serde_json::to_value(&game).unwrap());
+    game.turn += 10;
+    let observation = c6_sim::visibility::observe_with_rules(&rules, &game, PlayerId(0)).unwrap();
+    let space = ActionSpace {
+        families: culture::action_options(&rules, &observation),
+        obligations: vec![],
+        ..ActionSpace::default()
+    };
+    assert!(space.contains(&wrap(move_work)));
+}
+
+#[test]
+fn culture_action_space_targets_visible_city_state_district_without_private_buildings() {
+    use c6_sim::action_space::{ActionFamily, Availability};
+    let (rules, mut game, _) = fixture();
+    let owner = PlayerId(3);
+    let city = game.cities.insert(City {
+        owner,
+        founder: owner,
+        plot: PlotId(14),
+        territory: [PlotId(14), PlotId(15)].into(),
+        ..City::default()
+    });
+    game.players.get_mut(owner).unwrap().cities.push(city);
+    game.board.get_mut(PlotId(14)).unwrap().owner = Some(owner);
+    game.board.get_mut(PlotId(14)).unwrap().city = Some(city);
+    let harbor = game.districts.insert(District {
+        city,
+        kind: "harbor".into(),
+        plot: PlotId(15),
+        buildings: ["lighthouse".into()].into(),
+        ..District::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(harbor);
+    let plot = game.board.get_mut(PlotId(15)).unwrap();
+    plot.owner = Some(owner);
+    plot.terrain = Terrain::Coast;
+    plot.district = Some(harbor);
+    let perry = person(&mut game, "matthew_perry", PlotId(15));
+    let known = game
+        .board
+        .ids()
+        .map(|id| (id, game.board.get(id).unwrap().clone()))
+        .collect();
+    game.players.get_mut(PlayerId(0)).unwrap().known_plots = known;
+    let observation = c6_sim::visibility::observe_with_rules(&rules, &game, PlayerId(0)).unwrap();
+    assert!(
+        !observation
+            .owned_districts
+            .iter()
+            .any(|(id, _)| *id == harbor)
+    );
+    let command = Command::Activate {
+        person: perry,
+        target: Target::District(harbor),
+    };
+    let families = culture::action_options(&rules, &observation);
+    assert!(families.iter().any(|f| f.availability==Availability::Known && matches!(&f.choices,ActionFamily::Culture(commands) if commands.contains(&command))));
+    culture::validate(&rules, &game, PlayerId(0), &command).unwrap();
+}
