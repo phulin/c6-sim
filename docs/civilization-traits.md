@@ -8,33 +8,33 @@ Before this extension, the catalog executed bounded flat tile/trade/kill yields,
 |---|---|---|
 | Japan | +1 adjacency per adjacent district, replacing ordinary half adjacency | Other unique-unit/building effects |
 | Netherlands | +2 Campus/Theater/Industrial adjacency on rivers | Harbor culture bombs; flood-defense production |
-| Australia | +3 coastal housing; +1/+3 appropriate district adjacency at Charming/Breathtaking appeal | Pasture culture bombs; Curtin war/liberation triggers |
-| Brazil | Rainforest adjacency for Campus/Commercial/Holy/Theater families | Rainforest appeal; great-person refunds |
+| Australia | Coastal housing; dynamic-appeal district adjacency; Pasture culture bombs; Curtin temporary production after war/liberation | Underlying river, production and territory models remain approximate |
+| Brazil | Rainforest district adjacency and appeal; Pedro Great Person point refunds | Carnival project cost/point progression remains approximate |
 | Indonesia | Minor coastal adjacency for Campus/Holy/Industrial/Theater families | Coastal entertainment amenities; other uniques |
-| Korea | Seowon +4 science minus adjacent districts; farm food/mine science near Seowon | Hill-only Seowon placement; leader governor/era rules |
-| Maya | Farms add housing; freshwater/coast premium removed; adjacent luxury amenities; Observatory plantation/farm adjacency | Farm production beside Observatory; unique placement details |
+| Korea | Hill-only Seowon with fixed adjacency and district penalties; adjacent farm/mine yields; established-Governor promotion yields; Sejong first-era technology culture | The ordinary research, Governor and adjacency models remain approximate |
+| Maya | Farm housing/gold and Observatory-adjacent production; freshwater/coastal premium cancellation; adjacent-luxury amenities; Observatory adjacency | Unique content still relies on the approximate ordinary placement model |
 | Germany | One extra specialty district; Hansa resource and infrastructure adjacency | Other unique effects; Barbarossa city-state combat |
-| Greece | Wildcard policy slot; Acropolis major district/city-center adjacency | Acropolis free envoy and placement details; Pericles policy |
+| Greece | Wildcard slot; hill-only Acropolis adjacency and completion envoy; Pericles suzerainty culture; Gorgo military-policy strength | Shared policy, envoy and combat models remain approximate |
 | Mali | City-center food/faith per adjacent desert; mine -1 production/+4 gold; -30% unit/building production | Commercial-building faith purchases |
-| Inca | Mountain working; +2 mountain production; food beside Terrace Farms | Tunnels and detailed Terrace Farm infrastructure rules |
-| Māori | Unimproved Woods/Rainforest production and Mercantilism/Conservation scaling | Sea start/access, embarkation, starting technologies, resource harvest/Writer restrictions, fishing culture bombs |
-| France | +20% production for Medieval/Renaissance/Industrial wonders, using unlock era | Doubled wonder tourism |
-| Egypt | +15% river district/wonder production | Flood immunity |
-| Vietnam | District buildings gain culture/science/production on Woods/Rainforest/Marsh | District placement and early Woods planting |
+| Inca | Mountain working and era-scaled production; Terrace Farm infrastructure yields; explicit adjacent-mountain Qhapaq Nan construction | Shared tunnel traversal is a separate tactics integration; no native terrain parity |
+| Māori | Unimproved feature production/scaling; Fishing Boat food and culture bombs; Great Writer exclusion; ocean/embarkation query exceptions | Starting technologies, ocean starting placement and resource harvesting remain open |
+| France | Wonder-era production modifier and doubled wonder tourism | Uses shared independently authored wonder, economy and tourism models |
+| Egypt | River district/wonder production and environmental flood immunity | The environmental disaster model remains approximate |
+| Vietnam | District feature placement and building yields; explicit Woods planting at Medieval Faires | Builder work preflight and the shared terrain model remain approximate |
 | America | Diplomatic slots converted to wildcard | Wildcard diplomatic favor |
-| Poland | One military slot converted to wildcard | District/fort culture bombs |
-| Georgia | +50% defensive-building production | Dedication/Golden Age rules |
-| Lady Six Sky | Noncapital cities within six tiles gain 10% yields; others lose 15% | Free founding Builder; nearby combat strength |
+| Poland | Military-to-wildcard conversion and Fort culture bombs | Encampment culture bombs and Jadwiga conversion callbacks remain open |
+| Georgia | Defensive-building production and environmental normal/Golden dedication bonuses | Depends on the shared approximate era/dedication model |
+| Lady Six Sky | Noncapital distance-based city yields; nearby founding Builder and combat strength | Uses shared approximate hex/production models |
 | Frederick Barbarossa | Extra military policy slot | City-state combat strength |
-| Kublai Khan | Extra economic policy slot for either civilization | Trading-post research/civic triggers |
-| Kupe | First city population two; capital +3 housing/+1 amenity | Pre-settlement yields, free Builder, sea start |
-| Gitarja | Coastal city-center +2 faith | Naval faith purchases, religious embarkation |
-| Yongle | Cities at population ten receive per-population gold/science/culture | Lijia conversion projects |
+| Kublai Khan | Economic policy slot and first-foreign-owner trading-post boosts through the canonical trade callback | Major-versus-city-state eligibility still needs tightening |
+| Kupe | First city population two, free Builder, capital housing/amenity; pre-settlement yields and ocean/embarkation query exceptions | Starting technology grants and ocean starting placement remain open |
+| Gitarja | Coastal faith and naval Faith-purchase eligibility | Religious embarkation and shared purchase/transport edge cases still require review |
+| Yongle | Population-ten city yields; three externally selected typed Lijia process projects | Uses the shared approximate city production/yield model |
 | Wilfrid Laurier | Tundra farm/camp food and mine/lumber production bonuses | Snow/tundra placement exceptions, purchase discounts |
-| Teddy Bull Moose | Breathtaking tiles adjacent to mountains gain science; Woods gain culture | Natural-wonder alternative, National Park appeal |
+| Teddy Bull Moose | Dynamic-appeal science/culture with mountain, Woods, natural-wonder and constructed-wonder alternatives; park appeal through geography | Uses shared park placement and independently authored Appeal model |
 | Victoria, Age of Steam | Strategic resource +2 production; city production +10% per completed active Industrial Zone building | Uses simulator resource revelation/production model |
 | Pachacuti | Domestic route food per mountain in origin territory | Mountain tunnels |
-| Mansa Musa | International route gold per flat desert in origin territory | Golden Age trade capacity |
+| Mansa Musa | International route gold per flat desert; permanent capacity derived from recorded Golden Ages | Route/path yields and era progression remain approximate |
 | Peter | International routes gain science/culture per three technologies/civics behind destination owner | Uses counts, never unequal branch-set size |
 
 District replacements use their registered base family for common adjacency, production and prerequisite rules. Seowon/Observatory/Hansa replace the corresponding generic adjacency result rather than accidentally stacking incompatible mountain/forest rules. Pillaged improvements and districts do not contribute the ability portions that depend on them. All hooks inspect authoritative state without consuming RNG or executing a player policy.
@@ -49,9 +49,9 @@ The same contextual boundary also executes three unique infrastructure rules, in
 
 | Infrastructure | Executable behavior | Limits |
 |---|---|---|
-| Marae | +1 culture/+1 faith on city tiles with passable features; +1 tourism per such tile after Flight; disabled when its district is pillaged | Natural wonders are not represented; harvesting/Great Writer restrictions remain Māori-wide gaps |
-| Chemamull | Breathtaking appeal required to build; +1 base production; culture equals the whole-number floor of 75% of current appeal; equal tourism after Flight | Uses stored simulator appeal; no native appeal parity |
-| Open-Air Museum | One per city, including a pillaged existing museum; +2 city loyalty; +2 culture and tourism per distinct Grassland/Plains/Desert/Tundra/Snow terrain hosting one of the owner's city centers | Uses current owner city-center terrain; broader continental/loyalty simulation is approximate |
+| Marae | Culture/faith on city tiles with passable features or natural wonders; Flight tourism; pillaged district disables effects | Resource harvesting remains a Māori-wide unsupported action |
+| Chemamull | Breathtaking build requirement; base production; culture from 75% of dynamic appeal rounded down; Flight tourism | Shared Appeal implementation is independently authored and approximate |
+| Open-Air Museum | One per city including pillaged museums; loyalty; culture/tourism per distinct recorded founding terrain | Synthetic states without founding history fall back to current city-center terrain; loyalty remains approximate |
 
 These tile tourism effects include owned unworked tiles and are recomputed from current feature, building, appeal and empire terrain state. Pillaged improvements provide no ability yields, tourism or loyalty. Infrastructure effects survive capture through actual building/improvement ownership rather than requiring the constructing civilization's identity.
 
@@ -68,3 +68,5 @@ Contextual queries additionally evaluate Ethiopia's improved-resource faith, Men
 The current Gathering Storm Civilopedia descriptions were read directly for all 50 civilizations and leader/persona pages. Representative references: [Babylon](https://www.civilopedia.net/en-US/gathering-storm/civilizations/civilization_babylon_stk/), [Hammurabi](https://www.civilopedia.net/en-US/gathering-storm/civilizations/leader_hammurabi/), [Ramses](https://www.civilopedia.net/en-US/gathering-storm/civilizations/leader_ramses/), [Sejong](https://www.civilopedia.net/en-US/gathering-storm/civilizations/leader_sejong/), [Khmer](https://www.civilopedia.net/en-US/gathering-storm/civilizations/civilization_khmer/), [Château](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_chateau/), [Hacienda](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_hacienda/), [Palgum](https://www.civilopedia.net/en-US/gathering-storm/buildings/building_palgum/). The module uses the common approximate simulator economy, map, trade-route representation and combat model; it does not reproduce undisclosed game algorithms. Capture probability formulas remain a documented simulator approximation where public descriptions provide only a chance.
 
 `tests/civilizations_complete.rs` adds focused synthetic scenarios for off-selection Babylon boosts, one-time first-district rewards, production/purchase causes, actual Builder charge spending, ownership reconciliation during conversion, pure post-yield conversion and diplomacy restrictions. Two additional cases exercise all ten Comandante retirement effects and pool exhaustion/snapshot continuation. The filename describes the ongoing feature area; it is not a full-roster completion certificate.
+
+The tested checkpoint includes all ten Comandante retirements and their persistent pool, canonical free-unit initialization, ownership transfer, free-promotion delegation and trading-post reward history. The current eight `civilizations_complete` cases, twelve contextual-trait cases and three roster cases pass in the coordinated test run. They do not test every registered ability. Explicit remaining integration gaps include observation-based civilization action choices, Cyrus surprise-war penalty normalization, Wu reward snapshots before mission mutation, Palgum river construction eligibility, several unique-building secondary effects, and Māori starting grants. The older coverage table in `civilizations.md` is conservative and still needs clause-by-clause reconciliation; it must not be read as an exhaustive executable inventory.
