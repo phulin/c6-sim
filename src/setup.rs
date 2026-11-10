@@ -228,7 +228,8 @@ pub fn new_game_with_roster(
         starts.push(p);
     }
     let mut game = Game {
-        schema_version: 2,
+        flow: crate::engine::Flow::default(),
+        schema_version: crate::engine::SNAPSHOT_VERSION,
         ruleset_id: rules.id.clone(),
         seed: config.seed,
         turn: 1,
@@ -399,6 +400,9 @@ pub fn new_game_with_roster(
     for (id, allowance) in movement {
         game.units.get_mut(id).unwrap().movement = allowance;
     }
+    game.systems.culture.initial_major_count = Some(config.major_players);
+    crate::culture::initialize_people_races(&mut game);
+    crate::geography::initialize(rules, &mut game);
     crate::environment::init_game(&mut game);
     crate::diplomacy::ensure_city_states(&mut game);
     crate::visibility::refresh_visibility(rules, &mut game);

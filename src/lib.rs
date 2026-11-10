@@ -37,3 +37,7 @@ pub mod congress;
 pub mod espionage;
 
 pub mod research_boosts;
+
+pub mod geography;
+
+pub mod rock_bands;

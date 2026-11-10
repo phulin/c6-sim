@@ -107,9 +107,6 @@ pub struct Player {
     pub diplomatic_favor: i32,
     pub diplomatic_victory_points: u32,
     pub science_victory_steps: u32,
-    pub tourism: i32,
-    pub visiting_tourists: u32,
-    pub domestic_tourists: u32,
     pub modifiers: Vec<Modifier>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -160,6 +157,7 @@ pub enum CitizenFocus {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Production {
+    Repair(crate::tactics::RepairTarget),
     Unit(Key),
     Building(Key),
     District { kind: Key, plot: PlotId },
@@ -186,6 +184,8 @@ pub struct Unit {
     pub promotions: BTreeSet<Key>,
     pub charges: u32,
     pub fortified: bool,
+    #[serde(default)]
+    pub fortified_turns: u8,
     pub asleep: bool,
     pub religion: Option<ReligionId>,
     pub religious_strength: i32,
@@ -211,7 +211,6 @@ pub struct Relationship {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Diplomacy {
     pub relations: BTreeMap<u64, Relationship>,
-    pub deals: Vec<Deal>,
 }
 impl Diplomacy {
     pub fn key(a: PlayerId, b: PlayerId) -> u64 {
@@ -224,13 +223,6 @@ impl Diplomacy {
     pub fn relation_mut(&mut self, a: PlayerId, b: PlayerId) -> &mut Relationship {
         self.relations.entry(Self::key(a, b)).or_default()
     }
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Deal {
-    pub from: PlayerId,
-    pub to: PlayerId,
-    pub gold_per_turn: i32,
-    pub remaining_turns: u32,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Religion {
@@ -245,19 +237,10 @@ pub struct World {
     pub era: Era,
     pub wonders: BTreeMap<Key, CityId>,
     pub religions: Store<ReligionId, Religion>,
-    pub great_people_claimed: BTreeSet<Key>,
-    pub congress: Option<Congress>,
     pub climate: i32,
     pub co2: i32,
     pub winner: Option<Victory>,
     pub turn_limit: u32,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Congress {
-    pub session: u32,
-    pub resolution: Key,
-    pub votes: BTreeMap<PlayerId, i32>,
-    pub deadline_turn: u32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VictoryKind {
@@ -282,6 +265,8 @@ pub enum Phase {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Game {
+    #[serde(default)]
+    pub flow: crate::engine::Flow,
     pub schema_version: u32,
     pub ruleset_id: String,
     pub seed: u64,

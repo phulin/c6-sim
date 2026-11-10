@@ -6,6 +6,8 @@ pub(super) fn end_turn(
     actor: PlayerId,
     events: &mut Vec<String>,
 ) {
+    emit_game_event(game, GameEvent::TurnStarted { actor });
+    super::events::resolve_events(rules, game, events);
     events.extend(crate::environment::on_player_turn(rules, game, actor));
     let cities = game.players.get(actor).unwrap().cities.clone();
     let mut total = crate::yields::Yields::ZERO;
@@ -30,7 +32,7 @@ pub(super) fn end_turn(
             yields.culture,
         ));
         if game.cities.get(id).unwrap().population != old_population {
-            super::actions::normalize_followers(game, id);
+            crate::religion::on_population_changed(game, id, old_population);
         }
         let c = game.cities.get_mut(id).unwrap();
         c.hp = (c.hp + 10).min(200);
@@ -59,7 +61,14 @@ pub(super) fn end_turn(
                 let c = game.cities.get_mut(id).unwrap();
                 c.production_progress -= cost;
                 c.production = None;
-                super::actions::complete_production(rules, game, id, item, events);
+                super::actions::complete_production(
+                    rules,
+                    game,
+                    id,
+                    item,
+                    ProductionSource::Production,
+                    events,
+                );
             } else {
                 let c = game.cities.get_mut(id).unwrap();
                 c.production = None;
@@ -77,13 +86,45 @@ pub(super) fn end_turn(
             .aircraft
             .get(&id)
             .is_none_or(|a| a.patrol.is_none());
+        let unit = game.units.get(id).unwrap();
+        let territory = game.board.get(unit.plot).and_then(|p| p.owner);
+        let heal_base = if territory == Some(actor) {
+            20
+        } else if territory.is_some_and(|p| query::at_war(game, actor, p)) {
+            5
+        } else {
+            10
+        };
+        let sea = rules
+            .units
+            .get(&unit.kind)
+            .is_some_and(|d| d.domain == crate::rules::Domain::Sea);
+        let can_heal = rules
+            .units
+            .get(&unit.kind)
+            .is_none_or(|d| d.class != crate::rules::UnitClass::Religious)
+            && can_heal
+            && (!sea
+                || territory == Some(actor)
+                || crate::geography::healing_bonus(game, id) >= 100
+                || (crate::tactics::heals_neutral_sea(game, id)
+                    || crate::civilization::complete::heals_neutral_sea(rules, game, id)));
+        let active_heal = crate::tactics::heals_after_attack(game, id);
+        let heal_bonus = crate::tactics::heal_bonus(rules, game, id)
+            + crate::religion::healing_bonus(game, unit)
+            + crate::culture::healing_bonus(rules, game, id)
+            + crate::geography::healing_bonus(game, id);
+        let attacks = crate::tactics::attacks_per_turn(game, id);
         if let Some(u) = game.units.get_mut(id) {
             maintenance += rules.units.get(&u.kind).map_or(0, |d| d.maintenance);
-            if can_heal && (u.movement == movement || u.fortified) {
-                u.hp = (u.hp + if u.fortified { 20 } else { 10 }).min(100);
+            if can_heal && (u.movement == movement || u.fortified || active_heal) {
+                u.hp = (u.hp + heal_base + heal_bonus).min(100);
             }
             u.movement = movement;
-            u.attacks_remaining = 1;
+            if u.fortified {
+                u.fortified_turns = u.fortified_turns.saturating_add(1).min(2);
+            }
+            u.attacks_remaining = attacks;
         }
     }
     for (_, d) in game.districts.iter() {
@@ -124,6 +165,13 @@ pub(super) fn end_turn(
             p.technologies.insert(k.clone());
             p.researching = None;
             p.era = p.era.max(d.era);
+            game.flow
+                .pending_events
+                .push_back(GameEvent::ResearchCompleted {
+                    actor,
+                    key: k.clone(),
+                    civic: false,
+                });
             events.push(format!("Researched {k}"));
         }
     }
@@ -135,6 +183,13 @@ pub(super) fn end_turn(
             p.civics.insert(k.clone());
             p.civic = None;
             p.era = p.era.max(d.era);
+            game.flow
+                .pending_events
+                .push_back(GameEvent::ResearchCompleted {
+                    actor,
+                    key: k.clone(),
+                    civic: true,
+                });
             events.push(format!("Completed civic {k}"));
         }
     }
@@ -211,6 +266,13 @@ pub(super) fn finish_boosted_research(
             p.civics.insert(key.into());
             p.civic = None;
             p.era = p.era.max(rules.civics[key].era);
+            game.flow
+                .pending_events
+                .push_back(GameEvent::ResearchCompleted {
+                    actor,
+                    key: key.into(),
+                    civic: true,
+                });
             events.push(format!("Completed civic {key} after inspiration"));
         }
     } else if p.researching.as_deref() == Some(key) && p.science_progress >= cost {
@@ -218,6 +280,13 @@ pub(super) fn finish_boosted_research(
         p.technologies.insert(key.into());
         p.researching = None;
         p.era = p.era.max(rules.technologies[key].era);
+        game.flow
+            .pending_events
+            .push_back(GameEvent::ResearchCompleted {
+                actor,
+                key: key.into(),
+                civic: false,
+            });
         events.push(format!("Researched {key} after eureka"));
     }
 }

@@ -65,3 +65,126 @@ fn external_decisions_remain_pure_and_execution_snapshots_stay_valid() {
         "integration fixture must exercise multiple activations"
     );
 }
+
+#[test]
+fn capture_disposition_is_a_persisted_external_decision() {
+    use c6_sim::{
+        Command,
+        engine::Obligation,
+        ids::PlayerId,
+        systems::{CaptureDisposition, PendingCapture, SystemCommand},
+    };
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    let actor = sim.game.active_player;
+    let founding = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, founding).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    sim.game.systems.pending_captures.insert(
+        city,
+        PendingCapture {
+            captor: actor,
+            previous_owner: PlayerId(1),
+        },
+    );
+    let before = sim.snapshot_json().unwrap();
+    assert!(
+        sim.decision()
+            .mandatory
+            .contains(&Obligation::CapturedCity(city))
+    );
+    assert!(
+        sim.execute(
+            actor,
+            Command::System(SystemCommand::ResolveCapturedCity {
+                city,
+                disposition: CaptureDisposition::Raze
+            })
+        )
+        .is_err()
+    );
+    assert_eq!(
+        before,
+        sim.snapshot_json().unwrap(),
+        "original capital raze must reject atomically"
+    );
+    let mut resumed = Simulator::from_snapshot_json(rules, &before).unwrap();
+    let keep = Command::System(SystemCommand::ResolveCapturedCity {
+        city,
+        disposition: CaptureDisposition::Keep,
+    });
+    assert!(resumed.decision().is_required_command(&keep));
+    resumed.execute(actor, keep).unwrap();
+    assert!(resumed.game.systems.pending_captures.is_empty());
+    assert!(resumed.game.cities.contains(city));
+}
+
+#[test]
+fn foreign_views_do_not_fabricate_private_gameplay_fields() {
+    use c6_sim::{Command, ids::PlayerId};
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    let founding = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, founding).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let plot = sim.game.cities.get(city).unwrap().plot;
+    let observer = PlayerId(1);
+    sim.game
+        .players
+        .get_mut(observer)
+        .unwrap()
+        .visible
+        .insert(plot);
+    let view = observe(&sim.game, observer).unwrap();
+    let foreign = &view.cities.iter().find(|(id, _)| *id == city).unwrap().1;
+    assert!(foreign.owned.is_none());
+    let serialized = serde_json::to_value(foreign).unwrap();
+    assert!(serialized.get("production").is_none());
+    assert!(serialized.get("religious_pressure").is_none());
+    let own = observe(&sim.game, actor).unwrap();
+    assert!(
+        own.cities
+            .iter()
+            .find(|(id, _)| *id == city)
+            .unwrap()
+            .1
+            .owned
+            .is_some()
+    );
+    assert!(sim.game.flow.pending_events.is_empty());
+    assert_eq!(
+        sim.game.flow.phase,
+        c6_sim::engine::ResolutionPhase::Decisions
+    );
+}

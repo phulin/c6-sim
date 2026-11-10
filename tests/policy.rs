@@ -3,11 +3,13 @@ use c6_sim::{
     ids::{CityId, PlayerId, UnitId},
     model::{Player, PlayerKind, Production, Unit},
     policy::{NpcPolicy, Policy, RandomPolicy},
-    visibility::Observation,
+    visibility::{Observation, UnitView},
 };
 use std::collections::{BTreeMap, BTreeSet};
 fn observation(kind: PlayerKind) -> Observation {
     Observation {
+        domains: Default::default(),
+        geography: Default::default(),
         air: Default::default(),
         city_economy: Default::default(),
         espionage: c6_sim::espionage::Observation {
@@ -102,11 +104,14 @@ fn npc_attacks_visible_vulnerable_enemy() {
     for (id, hp) in [(1, 90), (2, 15)] {
         o.units.push((
             UnitId(id),
-            Unit {
-                owner: PlayerId(1),
-                hp,
-                ..Unit::default()
-            },
+            UnitView::from_unit(
+                &Unit {
+                    owner: PlayerId(1),
+                    hp,
+                    ..Unit::default()
+                },
+                o.player_id,
+            ),
         ));
     }
     let strong = Command::Attack {
@@ -183,7 +188,10 @@ fn barbarian_raider_approaches_observed_enemy() {
                 ..Unit::default()
             },
         ),
-    ];
+    ]
+    .into_iter()
+    .map(|(id, u)| (id, UnitView::from_unit(&u, o.player_id)))
+    .collect();
     let approach = Command::MoveUnit {
         unit: UnitId(0),
         to: PlotId(26),

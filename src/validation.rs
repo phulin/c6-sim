@@ -14,7 +14,10 @@ fn require(valid: bool, message: impl Into<String>) -> Result<(), String> {
 /// Checks owned state and references before imported state reaches engine indexing.
 /// Historical fog-of-war plot copies may retain references to removed objects.
 pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
-    require(game.schema_version == 2, "unsupported game schema")?;
+    require(
+        game.schema_version == crate::engine::SNAPSHOT_VERSION,
+        "unsupported game schema",
+    )?;
     require(
         !rules.id.is_empty() && game.ruleset_id == rules.id,
         "ruleset identity mismatch",
@@ -24,6 +27,20 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     validate_players(rules, game)?;
     validate_entities(rules, game)?;
     validate_world(rules, game)?;
+    for (&city, pending) in &game.systems.pending_captures {
+        require(
+            game.cities
+                .get(city)
+                .is_some_and(|c| c.owner == pending.captor)
+                && game
+                    .players
+                    .get(pending.captor)
+                    .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+                && game.players.contains(pending.previous_owner),
+            "invalid pending city capture",
+        )?;
+    }
+    crate::geography::validate_state(rules, game)?;
     crate::diplomacy::validate_state(rules, game)?;
     crate::environment::validate_state(rules, game)?;
     crate::religion::validate_state(rules, game)?;
@@ -404,6 +421,7 @@ fn validate_production(
     p: &Production,
 ) -> Result<(), String> {
     match p {
+        Production::Repair(target) => crate::tactics::validate_repair(rules, game, city_id, target),
         Production::Unit(k) => require(rules.units.contains_key(k), "unknown production unit"),
         Production::Building(k) => require(
             rules.buildings.get(k).is_some_and(|b| {
@@ -449,28 +467,8 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
             "invalid winner player or turn",
         )?;
     }
-    for &key in game
-        .diplomacy
-        .relations
-        .keys()
-        .chain(game.systems.border_expiry.keys())
-    {
+    for &key in game.diplomacy.relations.keys() {
         validate_pair(game, key)?;
-    }
-    for d in &game.diplomacy.deals {
-        require(
-            d.from != d.to && game.players.contains(d.from) && game.players.contains(d.to),
-            "invalid deal participants",
-        )?;
-    }
-    for d in &game.systems.proposals {
-        require(
-            d.proposer != d.target
-                && game.players.contains(d.proposer)
-                && game.players.contains(d.target)
-                && d.gold >= 0,
-            "invalid proposal participants or gold",
-        )?;
     }
     for (_, r) in game.trade_routes.iter() {
         require(
@@ -502,27 +500,10 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
             "invalid world wonder",
         )?;
     }
-    if let Some(c) = &game.world.congress {
-        for &player in c.votes.keys() {
-            require(game.players.contains(player), "invalid congress voter")?;
-        }
-    }
-    for (&voter, &(candidate, _)) in &game.systems.congress_votes {
+    for &player in game.systems.science.keys() {
         require(
-            game.players.contains(voter) && game.players.contains(candidate),
-            "invalid congress vote references",
-        )?;
-    }
-    for (&player, s) in &game.systems.players {
-        require(game.players.contains(player), "invalid systems player")?;
-        for &target in s.tourism_by_target.keys() {
-            require(game.players.contains(target), "invalid tourism target")?;
-        }
-    }
-    for &city in game.systems.governor_established.keys() {
-        require(
-            game.cities.contains(city),
-            "invalid established governor city",
+            game.players.contains(player),
+            "invalid science progress player",
         )?;
     }
     Ok(())

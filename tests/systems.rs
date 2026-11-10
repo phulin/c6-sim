@@ -121,12 +121,18 @@ fn science_projects_ordered_and_expedition_requires_travel() {
 fn persisted_advanced_state_is_json_safe() {
     let (rules, mut game) = fixture();
     game.systems
-        .border_expiry
-        .insert(Diplomacy::key(PlayerId(0), PlayerId(1)), 30);
+        .science
+        .entry(PlayerId(0))
+        .or_default()
+        .expedition_speed = 3;
     systems::on_player_turn(&rules, &mut game, PlayerId(0));
     let encoded = serde_json::to_string(&game).unwrap();
     let restored: Game = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(restored.systems.border_expiry, game.systems.border_expiry);
+    assert_eq!(
+        restored.systems.science[&PlayerId(0)].expedition_distance,
+        game.systems.science[&PlayerId(0)].expedition_distance
+    );
+    assert_eq!(restored.systems.science[&PlayerId(0)].expedition_speed, 3);
 }
 
 #[test]
@@ -475,16 +481,30 @@ fn religious_victory_requires_strict_majority_of_cities_in_each_major() {
 fn culture_victory_must_exceed_largest_opponent_domestic_total() {
     let (_, mut game) = empty_world();
     let a = PlayerId(0);
-    game.players.get_mut(PlayerId(1)).unwrap().domestic_tourists = 10;
-    game.players.insert(Player {
+    game.systems
+        .culture
+        .lifetime_culture
+        .insert(PlayerId(1), 100_000);
+    let third = game.players.insert(Player {
         name: "Third".into(),
         alive: true,
-        domestic_tourists: 20,
         ..Player::default()
     });
-    game.players.get_mut(a).unwrap().visiting_tourists = 20;
+    game.systems.culture.lifetime_culture.insert(third, 200_000);
+    let threshold = c6_sim::culture::tourist_threshold(&game);
+    game.systems
+        .culture
+        .tourism_by_target
+        .entry(a)
+        .or_default()
+        .insert(PlayerId(1), 20 * threshold);
     assert!(!won(&game, a, VictoryKind::Culture));
-    game.players.get_mut(a).unwrap().visiting_tourists = 21;
+    game.systems
+        .culture
+        .tourism_by_target
+        .entry(a)
+        .or_default()
+        .insert(PlayerId(1), 21 * threshold);
     assert!(won(&game, a, VictoryKind::Culture));
 }
 #[test]
@@ -638,7 +658,6 @@ fn single_major_reaches_score_limit_without_trivial_competitive_victory() {
         .unwrap()
         .religion_followers
         .insert(religion, 3);
-    game.players.get_mut(actor).unwrap().visiting_tourists = 1;
     game.turn = 9;
     assert!(systems::victories(&game).is_empty());
     game.turn = 10;

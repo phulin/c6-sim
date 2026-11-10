@@ -84,6 +84,8 @@ pub enum Command {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Obligation {
+    CapturedCity(CityId),
+    Civilian(UnitId),
     SpyEscape(UnitId),
     Congress,
     Dedication,
@@ -122,6 +124,18 @@ impl Decision {
     /// Whether this command resolves a currently mandatory decision.
     pub fn is_required_command(&self, command: &Command) -> bool {
         self.mandatory.iter().any(|need| match (need, command) {
+            (
+                Obligation::Civilian(required),
+                Command::System(crate::systems::SystemCommand::Tactics(
+                    crate::tactics::Command::ResolveCivilian { unit, .. },
+                )),
+            ) => required == unit,
+            (
+                Obligation::CapturedCity(required),
+                Command::System(crate::systems::SystemCommand::ResolveCapturedCity {
+                    city, ..
+                }),
+            ) => required == city,
             (
                 Obligation::SpyEscape(required),
                 Command::System(crate::systems::SystemCommand::Espionage(

@@ -2819,7 +2819,10 @@ fn add_governments_policies(r: &mut Ruleset) {
             "recorded_history",
             PolicySlot::Economic,
             Target::City,
-            percent(15, 0, 0, 0),
+            Effect::DistrictAdjacencyPercent {
+                district: "campus".into(),
+                percent: 100,
+            },
         ),
         (
             "scripture",
@@ -2827,7 +2830,10 @@ fn add_governments_policies(r: &mut Ruleset) {
             "theology",
             PolicySlot::Economic,
             Target::City,
-            percent(0, 0, 0, 15),
+            Effect::DistrictAdjacencyPercent {
+                district: "holy_site".into(),
+                percent: 100,
+            },
         ),
         (
             "serfdom",
@@ -2859,7 +2865,10 @@ fn add_governments_policies(r: &mut Ruleset) {
             "medieval_faires",
             PolicySlot::Economic,
             Target::City,
-            percent(0, 15, 0, 0),
+            Effect::DistrictAdjacencyPercent {
+                district: "theater_square".into(),
+                percent: 100,
+            },
         ),
         (
             "trade_confederation",

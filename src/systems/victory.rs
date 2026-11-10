@@ -31,7 +31,7 @@ pub fn victories(game: &Game) -> Vec<Victory> {
         }
         if game
             .systems
-            .players
+            .science
             .get(&id)
             .is_some_and(|s| s.expedition_distance >= 50)
         {

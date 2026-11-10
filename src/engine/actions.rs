@@ -20,7 +20,7 @@ pub(super) fn requirements(game: &Game, actor: PlayerId, r: &Requirements) -> bo
 fn own_unit(game: &Game, actor: PlayerId, id: UnitId) -> Result<&Unit, String> {
     game.units
         .get(id)
-        .filter(|u| u.owner == actor)
+        .filter(|u| u.owner == actor && !crate::tactics::unit_pending(game, id))
         .ok_or("unit is not owned".into())
 }
 fn own_city(game: &Game, actor: PlayerId, id: CityId) -> Result<&City, String> {
@@ -42,6 +42,10 @@ fn builder<'a>(
     require(
         rules.units.get(&u.kind).is_some_and(|d| d.can_improve) && u.charges > 0 && u.movement > 0,
         "builder needs a charge and movement",
+    )?;
+    require(
+        crate::geography::natural_wonder_at(game, u.plot).is_none(),
+        "natural wonder cannot be improved",
     )?;
     require(
         !crate::culture::protected_plot(game, u.plot),
@@ -69,6 +73,35 @@ pub(super) fn validate(
     cmd: &Command,
 ) -> Result<(), String> {
     let p = game.players.get(actor).ok_or("player does not exist")?;
+    let captures = game
+        .systems
+        .pending_captures
+        .values()
+        .any(|v| v.captor == actor);
+    if captures
+        && !matches!(
+            cmd,
+            Command::System(crate::systems::SystemCommand::ResolveCapturedCity { .. })
+        )
+    {
+        return Err("resolve captured city disposition before other actions".into());
+    }
+    let civilian = game
+        .systems
+        .tactics
+        .liberation
+        .keys()
+        .any(|id| game.units.get(*id).is_some_and(|u| u.owner == actor));
+    if civilian
+        && !matches!(
+            cmd,
+            Command::System(crate::systems::SystemCommand::Tactics(
+                crate::tactics::Command::ResolveCivilian { .. }
+            ))
+        )
+    {
+        return Err("resolve captured civilian disposition before other actions".into());
+    }
     match cmd {
         Command::MoveUnit { unit, to } => {
             let u = own_unit(game, actor, *unit)?;
@@ -82,7 +115,12 @@ pub(super) fn validate(
                 game.board.neighbors(u.plot).contains(to),
                 "move must be adjacent",
             )?;
-            query::movement_cost(rules, game, *unit, *to)?;
+            let cost = query::movement_cost(rules, game, *unit, *to)?;
+            require(
+                cost <= u.movement
+                    || u.movement == query::unit_stats(rules, game, *unit).unwrap().movement,
+                "insufficient movement for terrain",
+            )?;
             crate::tactics::escort_destination(rules, game, *unit, *to).map(|_| ())
         }
         Command::Attack { attacker, target } => {
@@ -118,6 +156,16 @@ pub(super) fn validate(
                 "unit cannot attack",
             )?;
             let ranged = d.ranged.max(d.bombard) > 0;
+            if ranged && query::unit_stats(rules, game, *attacker).unwrap().range <= 2 {
+                require(
+                    crate::geography::line_of_sight(game, u.plot, plot),
+                    "ranged target obscured",
+                )?;
+            }
+            require(
+                crate::tactics::can_attack_after_moving(rules, game, *attacker),
+                "unit cannot attack after moving",
+            )?;
             require(d.melee > 0 || ranged, "civilian cannot attack")?;
             require(
                 game.board.distance(u.plot, plot).is_some_and(|n| {
@@ -146,6 +194,10 @@ pub(super) fn validate(
             require(
                 rules.units.get(&u.kind).is_some_and(|d| d.can_found) && u.movement > 0,
                 "unit cannot found a city",
+            )?;
+            require(
+                crate::geography::natural_wonder_at(game, u.plot).is_none(),
+                "natural wonder cannot host a city",
             )?;
             let plot = game.board.get(u.plot).ok_or("invalid plot")?;
             require(
@@ -289,6 +341,10 @@ pub(super) fn validate(
             currency,
         } => {
             own_city(game, actor, *city)?;
+            require(
+                !matches!(item, Production::Repair(_)),
+                "repairs require city production",
+            )?;
             query::can_produce(rules, game, *city, item)?;
             if let Production::Unit(k) = item {
                 require(
@@ -425,55 +481,7 @@ fn purchase_cost(
     item: &Production,
     currency: Currency,
 ) -> Option<i32> {
-    if let Production::Unit(k) = item {
-        return rules.units.get(k).and_then(|d| {
-            crate::environment::purchase_cost(game, actor, d, currency == Currency::Faith).map(
-                |cost| {
-                    cost.saturating_mul(
-                        100 + if matches!(
-                            d.class,
-                            crate::rules::UnitClass::Civilian
-                                | crate::rules::UnitClass::Religious
-                                | crate::rules::UnitClass::Support
-                        ) {
-                            0
-                        } else {
-                            crate::congress::purchase_percent(
-                                game,
-                                if currency == Currency::Faith {
-                                    "faith"
-                                } else {
-                                    "gold"
-                                },
-                            )
-                        },
-                    ) / 100
-                },
-            )
-        });
-    }
-    if let (Production::Building(k), Currency::Faith) = (item, currency) {
-        return rules
-            .buildings
-            .get(k)
-            .filter(|_| crate::religion::allows_building_faith_purchase(game, city, k))
-            .map(|d| d.cost.saturating_mul(2));
-    }
-    match (item, currency) {
-        (Production::Unit(k), Currency::Gold) => rules
-            .units
-            .get(k)
-            .and_then(|d| (d.gold_cost > 0).then_some(d.gold_cost)),
-        (Production::Unit(k), Currency::Faith) => rules
-            .units
-            .get(k)
-            .and_then(|d| (d.faith_cost > 0).then_some(d.faith_cost)),
-        (Production::Building(k), Currency::Gold) => rules
-            .buildings
-            .get(k)
-            .and_then(|d| (d.gold_cost > 0).then_some(d.gold_cost)),
-        _ => None,
-    }
+    query::purchase_cost(rules, game, actor, city, item, currency == Currency::Faith)
 }
 pub(super) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Obligation> {
     if game.phase == Phase::Finished {
@@ -485,6 +493,16 @@ pub(super) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
     let mut out = Vec::new();
     if p.kind != PlayerKind::Major {
         return out;
+    }
+    for &unit in game.systems.tactics.liberation.keys() {
+        if game.units.get(unit).is_some_and(|u| u.owner == actor) {
+            out.push(Obligation::Civilian(unit));
+        }
+    }
+    for (&city, capture) in &game.systems.pending_captures {
+        if capture.captor == actor {
+            out.push(Obligation::CapturedCity(city));
+        }
     }
     for (&id, spy) in &game.systems.espionage.spies {
         if spy.owner == actor
@@ -539,6 +557,7 @@ pub(super) fn apply(
     let mut events = Vec::new();
     match cmd {
         Command::MoveUnit { unit, to } => {
+            let from = game.units.get(unit).unwrap().plot;
             let mut cost = query::movement_cost(rules, game, unit, to).unwrap();
             let water = matches!(
                 game.board.get(to).unwrap().terrain,
@@ -552,12 +571,30 @@ pub(super) fn apply(
             u.plot = to;
             u.movement = (u.movement - cost).max(0);
             u.fortified = false;
+            u.fortified_turns = 0;
             u.asleep = false;
             u.embarked = water && rules.units[&u.kind].domain == Domain::Land;
             if let Some(other) = escort {
                 crate::tactics::move_escort(rules, game, other, to, cost);
             }
             events.extend(crate::tactics::on_unit_enter(rules, game, unit));
+            crate::geography::unit_moved(rules, game, unit);
+            crate::religion::on_unit_moved(game);
+            crate::culture::on_hostile_person_entry(
+                game,
+                actor,
+                game.units.get(unit).map_or(to, |u| u.plot),
+            );
+            let actual_to = game.units.get(unit).map_or(to, |u| u.plot);
+            emit_game_event(
+                game,
+                GameEvent::UnitMoved {
+                    actor,
+                    unit,
+                    from,
+                    to: actual_to,
+                },
+            );
             events.push(format!("Unit {} moved to {}", unit.0, to.0));
         }
         Command::Attack { attacker, target } => combat(rules, game, attacker, target, &mut events),
@@ -640,6 +677,8 @@ pub(super) fn apply(
                     BoostEvent::Occurred(Historical::CoastalCityFounded),
                 );
             }
+            crate::religion::on_city_founded(game, city);
+            emit_game_event(game, GameEvent::CityFounded { actor, city });
             events.push(format!("Founded {name}"));
         }
         Command::SkipUnit { unit } => {
@@ -673,6 +712,7 @@ pub(super) fn apply(
             u.kind = key;
             u.movement = 0;
             u.attacks_remaining = 0;
+            crate::tactics::on_unit_created(rules, game, unit);
             events.push(format!("Unit {} upgraded", unit.0));
         }
         Command::ImproveTile {
@@ -713,6 +753,14 @@ pub(super) fn apply(
                 research_boosts::record(game, actor, BoostEvent::Occurred(h));
             }
             consume_charge(game, builder);
+            emit_game_event(
+                game,
+                GameEvent::ImprovementBuilt {
+                    actor,
+                    plot,
+                    kind: improvement.clone(),
+                },
+            );
             events.push(format!("Built {improvement}"));
         }
         Command::RepairTile { builder } => {
@@ -727,6 +775,7 @@ pub(super) fn apply(
         }
         Command::RemoveFeature { builder } => {
             let plot = game.units.get(builder).unwrap().plot;
+            crate::environment::record_feature_cleared(game);
             game.board.get_mut(plot).unwrap().feature = None;
             let city = game
                 .cities
@@ -756,7 +805,14 @@ pub(super) fn apply(
                 Currency::Gold => p.gold -= cost,
                 Currency::Faith => p.faith -= cost,
             };
-            complete_production(rules, game, city, item, &mut events);
+            complete_production(
+                rules,
+                game,
+                city,
+                item,
+                ProductionSource::Purchase,
+                &mut events,
+            );
         }
         Command::ChooseResearch { technology } => {
             game.players.get_mut(actor).unwrap().researching = Some(technology)
@@ -843,6 +899,12 @@ pub(super) fn spawn_unit(
         .expect("spawned unit has rule definition")
         .movement;
     game.units.get_mut(id).unwrap().movement = allowance;
+    crate::tactics::on_unit_created(rules, game, id);
+    let home = game.board.get(plot).and_then(|p| p.city);
+    crate::civilization::complete::unit_created(rules, game, id, home);
+    if let Some(city) = home {
+        crate::religion::unit_created(game, id, city);
+    }
     id
 }
 fn combat(
@@ -855,29 +917,89 @@ fn combat(
     let attacker = game.units.get(id).unwrap().clone();
     let def = query::unit_stats(rules, game, id).unwrap();
     let ranged = def.ranged.max(def.bombard) > 0;
-    let attack = if ranged {
+    let (_, plot, _) = target_data(game, &target).unwrap();
+    let opponent = match target {
+        AttackTarget::Unit(t) => Some(t),
+        _ => None,
+    };
+    let target_city = match target {
+        AttackTarget::City(c) => Some(c),
+        _ => None,
+    };
+    let attack_ctx = crate::tactics::CombatContext {
+        attacking: true,
+        ranged,
+        target_city,
+        opponent,
+        from: attacker.plot,
+        to: plot,
+    };
+    let mut attack = if ranged {
         def.ranged.max(def.bombard)
     } else {
         def.melee
-    } + crate::tactics::combat_bonus(
-        rules,
-        game,
-        id,
-        match target {
-            AttackTarget::Unit(t) => Some(t),
-            _ => None,
-        },
-        true,
-        ranged,
-    );
+    } + crate::tactics::combat_modifier(rules, game, id, &attack_ctx);
+    if !ranged {
+        attack += super::combat_context::flanking(rules, game, id, plot);
+        if !crate::tactics::amphibious(game, id)
+            && (game.board.is_river_crossing(attacker.plot, plot) || attacker.embarked)
+        {
+            attack -= if attacker.embarked { 10 } else { 5 };
+        }
+    }
+    if let Some(enemy) = opponent {
+        attack += super::combat_context::class_modifier(rules, game, id, enemy);
+    }
+    if target_city.is_some() && rules.units[&attacker.kind].class == crate::rules::UnitClass::Ranged
+    {
+        attack -= 17;
+    }
     let (owner, plot, _) = target_data(game, &target).unwrap();
-    let attack = attack + query::diplomatic_combat_bonus(game, attacker.owner, owner);
+    let attack = attack
+        + crate::diplomacy::visibility_combat_bonus(game, attacker.owner, owner)
+        + crate::diplomacy::alliance_combat_bonus(game, attacker.owner, owner)
+        + crate::religion::military_strength_bonus(game, &attacker, plot)
+        + crate::civilization::complete::strength(rules, game, id, opponent, true, plot)
+        + crate::geography::combat_bonus_at(game, id, plot);
     let defense = match &target {
         AttackTarget::Unit(t) => {
             let u = game.units.get(*t).unwrap();
             query::unit_stats(rules, game, *t).unwrap().melee
-                + crate::tactics::combat_bonus(rules, game, *t, Some(id), false, ranged)
-                + if u.fortified { 6 } else { 0 }
+                + crate::tactics::combat_modifier(
+                    rules,
+                    game,
+                    *t,
+                    &crate::tactics::CombatContext {
+                        attacking: false,
+                        ranged,
+                        target_city: None,
+                        opponent: Some(id),
+                        from: attacker.plot,
+                        to: plot,
+                    },
+                )
+                + crate::diplomacy::visibility_combat_bonus(game, u.owner, attacker.owner)
+                + crate::diplomacy::alliance_combat_bonus(game, u.owner, attacker.owner)
+                + crate::diplomacy::defensive_unit_bonus(game, u.owner, u.plot)
+                + crate::religion::military_strength_bonus(game, u, attacker.plot)
+                + crate::civilization::complete::strength(
+                    rules,
+                    game,
+                    *t,
+                    Some(id),
+                    false,
+                    attacker.plot,
+                )
+                + crate::geography::combat_bonus_at(game, *t, u.plot)
+                + crate::geography::defense_bonus(game, u.plot)
+                + super::combat_context::terrain_defense(game, u.plot)
+                + super::combat_context::support(rules, game, *t)
+                + super::combat_context::class_modifier(rules, game, *t, id)
+                + if u.fortified {
+                    3 * i32::from(u.fortified_turns.min(2))
+                } else {
+                    0
+                }
         }
         AttackTarget::City(c) => {
             let c = game.cities.get(*c).unwrap();
@@ -893,20 +1015,55 @@ fn combat(
         }
     };
     // Approximate Civ-style exponential damage; one independent gameplay draw per damage roll.
-    let roll = game.rng.gameplay.below(11).unwrap() as i32 - 5;
-    let damage = ((30.0 * ((attack - defense) as f64 * 0.04).exp()) as i32 + roll).clamp(1, 100);
+    let roll = 24 + game.rng.gameplay.below(13).unwrap() as i32;
+    let damage = crate::tactics::combat_damage(attack - defense, roll as u32);
     let retaliation = if ranged {
         0
     } else {
-        let roll = game.rng.gameplay.below(11).unwrap() as i32 - 5;
-        ((30.0 * ((defense - attack) as f64 * 0.04).exp()) as i32 + roll).clamp(1, 100)
+        let roll = 24 + game.rng.gameplay.below(13).unwrap() as i32;
+        crate::tactics::combat_damage(defense - attack, roll as u32)
     };
+    let expert_extra = crate::tactics::has(game, id, "expert_marksman")
+        && attacker.attacks_remaining > 1
+        && attacker.movement == def.movement;
+    let moves_after = crate::tactics::moves_after_attacking(game, id);
+    let xp_percent = crate::civilization::complete::experience_percent(rules, game, id)
+        + crate::culture::unit_retirement_bonuses(rules, game, id).2;
+    let foreign = game
+        .board
+        .get(plot)
+        .is_some_and(|p| p.owner != Some(attacker.owner));
+    let victim_lost = match target {
+        AttackTarget::Unit(t) => game.units.get(t).is_some_and(|u| u.hp <= damage),
+        _ => false,
+    };
+    crate::diplomacy::record_combat(
+        game,
+        attacker.owner,
+        owner,
+        foreign,
+        attacker.hp <= retaliation,
+    );
+    crate::diplomacy::record_combat(
+        game,
+        owner,
+        attacker.owner,
+        game.board.get(plot).is_some_and(|p| p.owner != Some(owner)),
+        victim_lost,
+    );
     let u = game.units.get_mut(id).unwrap();
     u.hp -= retaliation;
-    u.movement = 0;
+    u.movement = if expert_extra {
+        attacker.movement
+    } else if moves_after {
+        (attacker.movement - 1).max(0)
+    } else {
+        0
+    };
     u.attacks_remaining -= 1;
     u.fortified = false;
-    u.experience += if ranged { 2 } else { 5 };
+    u.fortified_turns = 0;
+    u.experience += ((if ranged { 2 } else { 5 }) * (100 + xp_percent).max(0) / 100) as u32;
     let mut won = false;
     match target {
         AttackTarget::Unit(t) => {
@@ -941,70 +1098,84 @@ fn combat(
                             .is_some_and(|p| p.kind == PlayerKind::Barbarian),
                     },
                 );
+                let victim = game.units.get(t).unwrap().clone();
+                crate::religion::on_military_kill(rules, game, &attacker, &victim);
+                crate::tactics::on_kill(rules, game, id, &victim);
+                emit_game_event(
+                    game,
+                    GameEvent::UnitKilled {
+                        actor: attacker.owner,
+                        attacker: Some(id),
+                        victim_owner: victim.owner,
+                        victim_kind: victim.kind.clone(),
+                        victim_strength: defeated_strength,
+                        plot: victim.plot,
+                    },
+                );
                 remove_unit(game, t);
                 won = true;
             }
         }
         AttackTarget::City(c) => {
+            let bypass = crate::tactics::bypasses_walls(rules, game, id, c);
+            let wall_percent = crate::tactics::siege_wall_multiplier(rules, game, id, c);
             let city = game.cities.get_mut(c).unwrap();
-            let absorbed = damage.min(city.walls);
+            let absorbed = if bypass {
+                0
+            } else {
+                (damage * wall_percent / 100).max(1).min(city.walls)
+            };
+            let hp_damage = if city.walls > 0 && !bypass {
+                (damage * 15 / 100).max(1)
+            } else {
+                damage
+            };
             city.walls -= absorbed;
-            city.hp = (city.hp - (damage - absorbed)).max(if ranged { 1 } else { 0 });
+            city.hp = (city.hp - hp_damage).max(if ranged { 1 } else { 0 });
             if city.hp == 0 && game.units.get(id).unwrap().hp > 0 {
-                let city = game.cities.get_mut(c).unwrap();
-                city.owner = attacker.owner;
-                city.hp = 100;
-                city.population = city.population.saturating_sub(1).max(1);
-                city.occupied = true;
-                city.governor = None;
-                city.production = None;
-                city.production_progress = 0;
-                let territory = city.territory.clone();
-                game.players
-                    .get_mut(owner)
-                    .unwrap()
-                    .cities
-                    .retain(|x| *x != c);
-                let defender = game.players.get_mut(owner).unwrap();
-                if defender.capital == Some(c) {
-                    defender.capital = defender.cities.first().copied();
-                }
-                let victor = game.players.get_mut(attacker.owner).unwrap();
-                victor.cities.push(c);
-                if victor.capital.is_none() {
-                    victor.capital = Some(c);
-                }
-                for t in territory {
-                    game.board.get_mut(t).unwrap().owner = Some(attacker.owner);
-                }
-                let routes: Vec<_> = game
-                    .trade_routes
-                    .iter()
-                    .filter(|(_, r)| r.origin == c || r.destination == c)
-                    .map(|(id, _)| id)
-                    .collect();
-                for id in routes {
-                    game.trade_routes.remove(id);
-                }
-                for governor in &mut game.players.get_mut(owner).unwrap().governors {
-                    if governor.city == Some(c) {
-                        governor.city = None;
+                let barbarian = game
+                    .players
+                    .get(attacker.owner)
+                    .is_some_and(|p| p.kind == PlayerKind::Barbarian);
+                if barbarian {
+                    if !game.cities.get(c).unwrap().capital {
+                        super::capture::raze(rules, game, c).expect("non-capital city");
+                        won = true;
+                        events.push(format!("Barbarians razed city {}", c.0));
                     }
-                }
-                for (_, p) in game.players.iter_mut() {
-                    for g in &mut p.governors {
-                        if g.city == Some(c) {
-                            g.city = None;
-                        }
+                } else {
+                    super::transfer_city(game, c, attacker.owner).expect("combat owners validated");
+                    let city = game.cities.get_mut(c).unwrap();
+                    city.hp = 100;
+                    city.population = city.population.saturating_sub(1).max(1);
+                    city.occupied = true;
+                    if game
+                        .players
+                        .get(attacker.owner)
+                        .is_some_and(|p| p.kind == PlayerKind::Major)
+                    {
+                        game.systems.pending_captures.insert(
+                            c,
+                            crate::systems::PendingCapture {
+                                captor: attacker.owner,
+                                previous_owner: owner,
+                            },
+                        );
                     }
+                    assign_citizens(rules, game, c);
+                    normalize_followers(game, c);
+                    won = true;
+                    crate::congress::city_captured(game, c, owner, attacker.owner);
+                    emit_game_event(
+                        game,
+                        GameEvent::CityCaptured {
+                            actor: attacker.owner,
+                            city: c,
+                            previous_owner: owner,
+                        },
+                    );
+                    events.push(format!("Captured city {}", c.0));
                 }
-                game.systems.diplomacy.defections.remove(&c);
-                game.systems.governor_established.remove(&c);
-                assign_citizens(rules, game, c);
-                normalize_followers(game, c);
-                won = true;
-                crate::congress::city_captured(game, c, owner, attacker.owner);
-                events.push(format!("Captured city {}", c.0));
             }
         }
     }
@@ -1037,11 +1208,17 @@ pub(super) fn complete_production(
     game: &mut Game,
     city: CityId,
     item: Production,
+    source: ProductionSource,
     events: &mut Vec<String>,
 ) {
     let c = game.cities.get(city).unwrap();
     let actor = c.owner;
+    let completed_item = item.clone();
     match item {
+        Production::Repair(target) => {
+            crate::tactics::complete_repair(game, target);
+            events.push(format!("City {} completed repair", city.0));
+        }
         Production::Unit(k) => {
             if rules.units[&k].can_found
                 && crate::diplomacy::settler_consumes_population(game, city)
@@ -1097,6 +1274,7 @@ pub(super) fn complete_production(
                 ..District::default()
             });
             game.cities.get_mut(city).unwrap().districts.push(id);
+            crate::religion::district_completed(game, city, id);
             let p = game.board.get_mut(plot).unwrap();
             p.district = Some(id);
             p.feature = None;
@@ -1138,6 +1316,9 @@ pub(super) fn complete_production(
                 research_boosts::record(game, actor, BoostEvent::Occurred(h));
             }
             crate::air::on_project_completed(game, actor, &k);
+            if k == "create_product" {
+                crate::culture::product_project_completed(game, city);
+            }
             *game
                 .cities
                 .get_mut(city)
@@ -1163,6 +1344,15 @@ pub(super) fn complete_production(
             events.push(format!("Completed project {k}"));
         }
     }
+    emit_game_event(
+        game,
+        GameEvent::ProductionCompleted {
+            actor,
+            city,
+            item: completed_item,
+            source,
+        },
+    );
 }
 pub(super) fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
     if game.phase == Phase::Finished {
@@ -1261,6 +1451,11 @@ pub(super) fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> V
                 });
             }
         }
+        production.extend(
+            crate::tactics::repair_candidates(game, *city)
+                .into_iter()
+                .map(Production::Repair),
+        );
         for item in production {
             candidates.push(Command::SetProduction {
                 city: *city,
@@ -1323,5 +1518,12 @@ pub(super) fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> V
 }
 
 pub(super) fn normalize_followers(game: &mut Game, city: CityId) {
-    crate::religion::recompute_followers(game.cities.get_mut(city).unwrap());
+    let old = game
+        .systems
+        .religion
+        .population
+        .get(&city)
+        .copied()
+        .unwrap_or_else(|| game.cities.get(city).unwrap().population);
+    crate::religion::on_population_changed(game, city, old);
 }

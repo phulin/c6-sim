@@ -1,4 +1,10 @@
 mod actions;
+pub(crate) mod capture;
+mod combat_context;
+mod events;
+pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event};
+/// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
+pub const SNAPSHOT_VERSION: u32 = 3;
 mod commands;
 mod turn;
 use crate::{
@@ -24,7 +30,7 @@ struct Snapshot {
 }
 impl Simulator {
     pub fn new(rules: Arc<Ruleset>, game: Game) -> Result<Self, Error> {
-        if game.schema_version != 2 || game.ruleset_id != rules.id {
+        if game.schema_version != SNAPSHOT_VERSION || game.ruleset_id != rules.id {
             return Err(Error::Snapshot(
                 "schema or ruleset identity mismatch".into(),
             ));
@@ -43,7 +49,7 @@ impl Simulator {
         }
         serde_json::to_string(&SnapshotRef {
             format: "c6-sim",
-            version: 2,
+            version: SNAPSHOT_VERSION,
             ruleset: &self.rules.id,
             rules_digest: rules_digest(&self.rules)?,
             game: &self.game,
@@ -54,7 +60,7 @@ impl Simulator {
         let snapshot: Snapshot =
             serde_json::from_str(json).map_err(|e| Error::Snapshot(e.to_string()))?;
         if snapshot.format != "c6-sim"
-            || snapshot.version != 2
+            || snapshot.version != SNAPSHOT_VERSION
             || snapshot.ruleset != rules.id
             || snapshot.rules_digest != rules_digest(&rules)?
         {
@@ -84,36 +90,7 @@ impl Simulator {
             self.game.world.winner = None;
             events.push("Game finished without a winner: no surviving major civilizations".into());
         }
-        events.extend(crate::air::reconcile(&self.rules, &mut self.game));
-        events.extend(crate::city_economy::reconcile(&self.rules, &mut self.game));
-        crate::espionage::reconcile(&self.rules, &mut self.game);
-        crate::tactics::cleanup(&mut self.game);
-        crate::visibility::refresh_visibility(&self.rules, &mut self.game);
-        let players: Vec<_> = self.game.players.ids().collect();
-        let mut boosted = false;
-        for owner in players {
-            for _ in 0..self.rules.technologies.len() + self.rules.civics.len() {
-                let boosts = crate::research_boosts::apply(&self.rules, &mut self.game, owner);
-                if boosts.is_empty() {
-                    break;
-                }
-                boosted = true;
-                for b in boosts {
-                    events.push(format!("Research boost: {}", b.key));
-                    turn::finish_boosted_research(
-                        &self.rules,
-                        &mut self.game,
-                        owner,
-                        &b.key,
-                        b.civic,
-                        &mut events,
-                    );
-                }
-            }
-        }
-        if boosted {
-            crate::visibility::refresh_visibility(&self.rules, &mut self.game);
-        }
+        events::resolve_transition(&self.rules, &mut self.game, &mut events);
         Ok(Report {
             events,
             next_player: (self.game.phase != Phase::Finished).then_some(self.game.active_player),
@@ -195,7 +172,94 @@ pub fn transfer_city(game: &mut Game, city: CityId, new_owner: PlayerId) -> Resu
     for id in routes {
         game.trade_routes.remove(id);
     }
-    game.systems.governor_established.remove(&city);
     game.systems.diplomacy.defections.remove(&city);
+    game.systems.diplomacy.defection_rejections.remove(&city);
+    game.systems.diplomacy.free_city_pressure.remove(&city);
     Ok(())
+}
+
+/// Complete the selected item when its validated requirements and deployment permit it.
+/// Returns false without mutation when completion is blocked.
+pub fn complete_city_production(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    trace: &mut Vec<String>,
+) -> bool {
+    let Some(c) = game.cities.get(city) else {
+        return false;
+    };
+    let Some(item) = c.production.clone() else {
+        return false;
+    };
+    let Some(cost) = crate::query::production_cost_in_city(rules, game, city, &item) else {
+        return false;
+    };
+    if c.production_progress < cost || crate::query::can_produce(rules, game, city, &item).is_err()
+    {
+        return false;
+    }
+    if let Production::Unit(ref kind) = item {
+        if crate::query::deployment_plot(rules, game, city, kind).is_none() {
+            return false;
+        }
+    }
+    let c = game.cities.get_mut(city).unwrap();
+    c.production_progress -= cost;
+    c.production = None;
+    actions::complete_production(rules, game, city, item, ProductionSource::Production, trace);
+    true
+}
+
+/// Grant research once, keeping completion facts and the selected commitment coherent.
+pub fn grant_research(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    civic: bool,
+) -> Result<bool, String> {
+    let definition = if civic {
+        rules.civics.get(key)
+    } else {
+        rules.technologies.get(key)
+    }
+    .ok_or("unknown research")?;
+    let p = game.players.get_mut(actor).ok_or("unknown player")?;
+    let changed = if civic {
+        p.civics.insert(key.into())
+    } else {
+        p.technologies.insert(key.into())
+    };
+    if !changed {
+        return Ok(false);
+    }
+    if civic {
+        if p.civic.as_deref() == Some(key) {
+            p.civic = None
+        }
+    } else if p.researching.as_deref() == Some(key) {
+        p.researching = None
+    }
+    p.era = p.era.max(definition.era);
+    emit_game_event(
+        game,
+        GameEvent::ResearchCompleted {
+            actor,
+            key: key.into(),
+            civic,
+        },
+    );
+    Ok(true)
+}
+
+/// Internal constructor; callers preflight owner, rule identity and deployment.
+pub(crate) fn create_unit(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    plot: PlotId,
+) -> UnitId {
+    actions::spawn_unit(rules, game, actor, key, plot)
 }

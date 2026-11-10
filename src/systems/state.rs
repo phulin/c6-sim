@@ -3,6 +3,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SystemsState {
+    #[serde(default)]
+    pub geography: crate::geography::State,
+    #[serde(default)]
+    pub civilization: crate::civilization::traits::State,
+    #[serde(default)]
+    pub pending_captures: BTreeMap<CityId, PendingCapture>,
     pub research_boosts: crate::research_boosts::State,
     pub espionage: crate::espionage::State,
     pub congress: crate::congress::State,
@@ -13,27 +19,15 @@ pub struct SystemsState {
     pub culture: crate::culture::State,
     pub diplomacy: crate::diplomacy::State,
     pub environment: crate::environment::State,
-    pub proposals: Vec<Proposal>,
-    pub border_expiry: BTreeMap<u64, u32>,
-    pub players: BTreeMap<PlayerId, PlayerSystems>,
-    pub congress_votes: BTreeMap<PlayerId, (PlayerId, u32)>,
-    pub governor_established: BTreeMap<CityId, u32>,
+    pub science: BTreeMap<PlayerId, ScienceProgress>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct PlayerSystems {
-    pub lifetime_culture: i64,
-    pub tourism_by_target: BTreeMap<PlayerId, i64>,
-    pub great_people: u32,
+pub struct ScienceProgress {
     pub expedition_distance: u32,
     pub expedition_speed: u32,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Proposal {
-    pub proposer: PlayerId,
-    pub target: PlayerId,
-    pub gold: i32,
-    pub open_borders: bool,
-    pub peace: bool,
-    pub expires: u32,
-    pub resolved: bool,
+pub struct PendingCapture {
+    pub captor: PlayerId,
+    pub previous_owner: PlayerId,
 }

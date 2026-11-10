@@ -4,7 +4,7 @@ use crate::engine::{AttackTarget, Command, Decision, Simulator};
 use crate::ids::{PlayerId, PlotId};
 use crate::model::{Phase, PlayerKind, Production};
 use crate::rng::Rng;
-use crate::visibility::{Observation, observe};
+use crate::visibility::{Observation, observe_with_rules};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -215,6 +215,10 @@ impl NpcPolicy {
                     Tactical::FormFormation { .. } => 5500,
                     Tactical::LinkEscort { .. } => 1500,
                     Tactical::UnlinkEscort { .. } => -200,
+                    Tactical::ResolveCivilian { .. } => 9500,
+                    Tactical::CoastalRaid { .. } => 8000,
+                    Tactical::Engineer { .. } => 6000,
+                    Tactical::Jump { .. } => 4000,
                 }
             }
             Command::System(crate::systems::SystemCommand::Diplomacy(
@@ -358,10 +362,9 @@ impl Policy for NpcPolicy {
                     matches!(c, Command::EndTurn)
                 } else {
                     let useful = match c {
-                        Command::SetProduction { city, .. } => o
-                            .cities
-                            .iter()
-                            .any(|(id, c)| id == city && c.production.is_none()),
+                        Command::SetProduction { city, .. } => o.cities.iter().any(|(id, c)| {
+                            id == city && c.owned.as_ref().is_some_and(|c| c.production.is_none())
+                        }),
                         Command::ChooseResearch { .. } => o.player.researching.is_none(),
                         Command::ChooseCivic { .. } => o.player.civic.is_none(),
                         // City states defend their territory without conquering a second city.
@@ -429,7 +432,7 @@ pub fn run_self_play(sim: &mut Simulator) -> Result<ArenaSummary, String> {
             policies.insert(d.player, policy);
             activation = Some((d.turn, d.player));
         }
-        let o = observe(&sim.game, d.player)?;
+        let o = observe_with_rules(&sim.rules, &sim.game, d.player)?;
         let command = policies
             .get_mut(&d.player)
             .unwrap()

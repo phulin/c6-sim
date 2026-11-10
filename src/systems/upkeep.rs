@@ -7,7 +7,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     if !p.alive || p.kind != PlayerKind::Major {
         return vec![];
     }
-    let s = game.systems.players.entry(actor).or_default();
+    let s = game.systems.science.entry(actor).or_default();
     if s.expedition_speed > 0 {
         s.expedition_distance = s.expedition_distance.saturating_add(s.expedition_speed);
     }
@@ -18,12 +18,6 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         .count() as i32;
     let p = game.players.get_mut(actor).unwrap();
     p.diplomatic_favor = p.diplomatic_favor.saturating_add(1 + suzerains);
-    if game.turn.is_multiple_of(15) {
-        p.unassigned_envoys += 1;
-    }
-    if game.turn.is_multiple_of(30) {
-        p.governor_titles += 1;
-    }
     let ids: Vec<_> = game
         .trade_routes
         .iter()
@@ -64,6 +58,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
             game.trade_routes.get_mut(id).unwrap().remaining_turns -= 1;
         }
     }
+    crate::geography::turn(rules, game, actor);
     crate::tactics::on_player_turn(rules, game, actor);
     let mut events = crate::culture::on_player_turn(rules, game, actor);
     events.extend(crate::religion::on_player_turn(rules, game, actor));
@@ -78,19 +73,6 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
 /// scheduled congress resolution and camp spawning. No major-player policy is run.
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let mut events = vec![];
-    let expired: Vec<_> = game
-        .systems
-        .border_expiry
-        .iter()
-        .filter(|(_, until)| **until <= game.turn)
-        .map(|(k, _)| *k)
-        .collect();
-    for key in expired {
-        game.systems.border_expiry.remove(&key);
-        if let Some(r) = game.diplomacy.relations.get_mut(&key) {
-            r.open_borders = false;
-        }
-    }
     events.extend(crate::religion::on_round(rules, game));
     events.extend(crate::air::on_round(rules, game));
     events.extend(crate::congress::on_round(rules, game));
@@ -186,14 +168,14 @@ pub fn project_completed(
         "launch_exoplanet_expedition" if p.science_victory_steps == 3 => {
             p.science_victory_steps = 4;
             game.systems
-                .players
+                .science
                 .entry(actor)
                 .or_default()
                 .expedition_speed = 1;
         }
         "terrestrial_laser_station" if p.science_victory_steps >= 4 => {
             game.systems
-                .players
+                .science
                 .entry(actor)
                 .or_default()
                 .expedition_speed += 1
