@@ -1,0 +1,1176 @@
+use super::*;
+
+pub fn available_dedications(era: Era) -> Vec<Dedication> {
+    use Dedication::*;
+    match era {
+        Era::Ancient => vec![],
+        Era::Classical | Era::Medieval => vec![FreeInquiry, PenBrushVoice, Monumentality, Exodus],
+        Era::Renaissance => vec![Monumentality, Exodus, HicSuntDracones, ReformTheCoinage],
+        Era::Industrial | Era::Modern => {
+            vec![HicSuntDracones, ReformTheCoinage, HeartbeatOfSteam, ToArms]
+        }
+        Era::Atomic => vec![HeartbeatOfSteam, ToArms, BodyguardOfLies, WishYouWereHere],
+        Era::Information | Era::Future => vec![
+            BodyguardOfLies,
+            WishYouWereHere,
+            SkyAndStars,
+            AutomatonWarfare,
+        ],
+    }
+}
+pub fn speed_percent(game: &Game) -> u32 {
+    if game.systems.environment.speed_percent == 0 {
+        100
+    } else {
+        game.systems.environment.speed_percent
+    }
+}
+pub fn loyalty_pressure_multiplier(game: &Game, actor: PlayerId) -> i32 {
+    match game
+        .systems
+        .environment
+        .eras
+        .get(&actor)
+        .map(|e| e.age)
+        .unwrap_or_default()
+    {
+        Age::Dark => 50,
+        Age::Golden | Age::Heroic => 150,
+        Age::Normal => 100,
+    }
+}
+pub fn dark_policy_available(game: &Game, actor: PlayerId) -> bool {
+    game.systems
+        .environment
+        .eras
+        .get(&actor)
+        .is_some_and(|e| e.age == Age::Dark)
+}
+pub fn production_percent(rules: &Ruleset, game: &Game, actor: PlayerId, item: &Production) -> i32 {
+    let mut bonus = 0;
+    if golden_dedication(game, actor, Dedication::ToArms)
+        && let Production::Unit(k) = item
+        && rules.units.get(k).is_some_and(|d| {
+            !matches!(
+                d.class,
+                crate::rules::UnitClass::Civilian
+                    | crate::rules::UnitClass::Religious
+                    | crate::rules::UnitClass::Support
+            )
+        })
+    {
+        bonus += 15;
+    }
+    if golden_dedication(game, actor, Dedication::HeartbeatOfSteam)
+        && let Production::Wonder { kind, .. } = item
+        && wonder_era(rules, kind) >= Era::Industrial
+    {
+        bonus += 10;
+    }
+    bonus
+}
+pub fn dedication_trade_yields(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    destination: CityId,
+) -> Yields {
+    if !golden_dedication(game, actor, Dedication::ReformTheCoinage) {
+        return Yields::ZERO;
+    }
+    let Some(c) = game.cities.get(destination).filter(|c| c.owner != actor) else {
+        return Yields::ZERO;
+    };
+    let districts = game
+        .districts
+        .iter()
+        .filter(|(_, d)| {
+            d.city == destination
+                && !d.pillaged
+                && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
+        })
+        .count() as i32;
+    let _ = c;
+    Yields {
+        gold: districts * 300,
+        ..Yields::ZERO
+    }
+}
+pub fn trader_plunder_immune(game: &Game, actor: PlayerId) -> bool {
+    golden_dedication(game, actor, Dedication::ReformTheCoinage)
+}
+pub fn spy_time_percent(game: &Game, actor: PlayerId, offensive: bool) -> u32 {
+    if offensive && golden_dedication(game, actor, Dedication::BodyguardOfLies) {
+        75
+    } else {
+        100
+    }
+}
+pub fn spy_establishment_turns(game: &Game, actor: PlayerId, base: u32) -> u32 {
+    if golden_dedication(game, actor, Dedication::BodyguardOfLies) {
+        0
+    } else {
+        base
+    }
+}
+pub fn air_experience_percent(game: &Game, actor: PlayerId) -> u32 {
+    if golden_dedication(game, actor, Dedication::SkyAndStars) {
+        200
+    } else {
+        100
+    }
+}
+pub fn park_tourism_percent(game: &Game, actor: PlayerId) -> i32 {
+    if golden_dedication(game, actor, Dedication::WishYouWereHere) {
+        200
+    } else {
+        100
+    }
+}
+pub fn governed_wonder_tourism_percent(game: &Game, city: CityId) -> i32 {
+    if game.cities.get(city).is_some_and(|c| {
+        c.governor.is_some() && golden_dedication(game, c.owner, Dedication::WishYouWereHere)
+    }) {
+        150
+    } else {
+        100
+    }
+}
+pub fn golden_war_available(game: &Game, actor: PlayerId) -> bool {
+    golden_dedication(game, actor, Dedication::ToArms)
+}
+
+/// Event identities belong to the producer. Persistent moments are awarded once per
+/// player (or once per distinct object); repeatable dedication events use their
+/// unique action identity, never an inferred count of technologies per turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HistoricMoment {
+    TribalVillage {
+        plot: PlotId,
+    },
+    BarbarianCamp {
+        plot: PlotId,
+        near_city: bool,
+    },
+    NaturalWonder {
+        key: String,
+    },
+    Continent {
+        id: u32,
+    },
+    MetCivilization {
+        player: PlayerId,
+    },
+    MetAllCivilizations,
+    Circumnavigated,
+    TechnologyEra {
+        era: Era,
+    },
+    CivicEra {
+        era: Era,
+    },
+    Wonder {
+        key: String,
+        era: Era,
+    },
+    UniqueUnit {
+        key: String,
+    },
+    UniqueInfrastructure {
+        key: String,
+    },
+    ReligionFounded,
+    ReligionCompleted,
+    PantheonFounded,
+    GovernmentTier {
+        tier: u8,
+    },
+    CityPopulation {
+        city: CityId,
+        population: u32,
+    },
+    DistrictAdjacency {
+        city: CityId,
+        kind: String,
+        adjacency: i32,
+    },
+    GreatPerson {
+        person: String,
+    },
+    FirstUnit {
+        class: String,
+    },
+    CityFounded {
+        city: CityId,
+        foreign_continent: bool,
+        desert: bool,
+        tundra: bool,
+        near_volcano: bool,
+    },
+    CityConquered {
+        city: CityId,
+        capital: bool,
+    },
+    CivilizationEliminated {
+        player: PlayerId,
+    },
+    ReligionConversion {
+        city: CityId,
+        holy_city: bool,
+        during_war: bool,
+    },
+    EmergencyWon {
+        id: u32,
+    },
+    AllianceLevel {
+        partner: PlayerId,
+        level: u8,
+    },
+    TradingPost {
+        player: PlayerId,
+    },
+    TradeCompleted {
+        route: u64,
+    },
+    SpyOperation {
+        operation: u64,
+    },
+    Artifact {
+        id: u64,
+    },
+    UnitKilled {
+        action: u64,
+        naval: bool,
+        barbarian: bool,
+        giant_robot: bool,
+    },
+    NationalPark {
+        plot: PlotId,
+    },
+    SeasideResort {
+        plot: PlotId,
+    },
+    Canal {
+        plot: PlotId,
+    },
+    RailroadConnected {
+        city: CityId,
+    },
+    PowerConnected {
+        city: CityId,
+    },
+    GreenImprovement {
+        plot: PlotId,
+    },
+    ImprovedAfterDisaster {
+        plot: PlotId,
+    },
+    FloodPrevented {
+        city: CityId,
+    },
+    VolcanoSettlement {
+        city: CityId,
+    },
+    WorldCongressResolution {
+        session: u32,
+    },
+    Project {
+        city: CityId,
+        key: String,
+    },
+}
+impl HistoricMoment {
+    fn definition(&self) -> (String, i32, Option<Dedication>, i32) {
+        use HistoricMoment::*;
+        match self {
+            TribalVillage { plot } => (format!("village:{}", plot.0), 1, None, 0),
+            BarbarianCamp { plot, near_city } => (
+                format!("camp:{}", plot.0),
+                if *near_city { 3 } else { 2 },
+                None,
+                0,
+            ),
+            NaturalWonder { key } => (
+                format!("natural-wonder:{key}"),
+                1,
+                Some(Dedication::HicSuntDracones),
+                3,
+            ),
+            Continent { id } => (
+                format!("continent:{id}"),
+                0,
+                Some(Dedication::HicSuntDracones),
+                3,
+            ),
+            MetCivilization { player } => (format!("met:{}", player.0), 1, None, 0),
+            MetAllCivilizations => ("met-all".into(), 3, None, 0),
+            Circumnavigated => ("circumnavigation".into(), 3, None, 0),
+            TechnologyEra { era } => (format!("technology-era:{era:?}"), 1, None, 0),
+            CivicEra { era } => (format!("civic-era:{era:?}"), 1, None, 0),
+            Wonder { key, .. } => (format!("wonder:{key}"), 3, None, 0),
+            UniqueUnit { key } => (format!("unique-unit:{key}"), 4, None, 0),
+            UniqueInfrastructure { key } => (format!("unique-infrastructure:{key}"), 4, None, 0),
+            ReligionFounded => ("religion-founded".into(), 2, None, 0),
+            ReligionCompleted => ("religion-completed".into(), 3, None, 0),
+            PantheonFounded => ("pantheon".into(), 1, None, 0),
+            GovernmentTier { tier } => (format!("government:{tier}"), 2, None, 0),
+            CityPopulation {
+                city: _,
+                population,
+            } => (
+                format!("population:{population}"),
+                if [10, 15, 20, 25].contains(population) {
+                    1
+                } else {
+                    0
+                },
+                None,
+                0,
+            ),
+            DistrictAdjacency {
+                city: _,
+                kind,
+                adjacency,
+            } => (
+                format!("splendid-district:{kind}"),
+                if *adjacency
+                    >= if matches!(
+                        kind.as_str(),
+                        "commercial_hub" | "harbor" | "industrial_zone"
+                    ) {
+                        4
+                    } else {
+                        3
+                    }
+                {
+                    3
+                } else {
+                    0
+                },
+                None,
+                0,
+            ),
+            GreatPerson { person } => (
+                format!("great-person:{person}"),
+                1,
+                Some(Dedication::SkyAndStars),
+                1,
+            ),
+            FirstUnit { class } => (
+                format!("first-unit:{class}"),
+                if class == "sea" {
+                    2
+                } else if class == "air" {
+                    3
+                } else {
+                    1
+                },
+                None,
+                0,
+            ),
+            CityFounded {
+                city,
+                foreign_continent,
+                desert,
+                tundra,
+                near_volcano,
+            } => (
+                format!("founded:{}", city.0),
+                if *foreign_continent { 2 } else { 0 }
+                    + if *desert || *tundra { 1 } else { 0 }
+                    + if *near_volcano { 1 } else { 0 },
+                None,
+                0,
+            ),
+            CityConquered { city, capital } => (
+                format!("conquered:{}", city.0),
+                if *capital { 4 } else { 0 },
+                None,
+                0,
+            ),
+            CivilizationEliminated { player } => (format!("eliminated:{}", player.0), 5, None, 0),
+            ReligionConversion {
+                city,
+                holy_city,
+                during_war,
+            } => (
+                format!("religion-conversion:{}", city.0),
+                if *holy_city {
+                    4
+                } else if *during_war {
+                    3
+                } else {
+                    0
+                },
+                Some(Dedication::Exodus),
+                2,
+            ),
+            EmergencyWon { id } => (format!("emergency:{id}"), 3, None, 0),
+            AllianceLevel { partner, level } => (
+                format!("alliance:{}:{level}", partner.0),
+                if *level == 3 { 2 } else { 0 },
+                None,
+                0,
+            ),
+            TradingPost { player } => (format!("trading-post:{}", player.0), 1, None, 0),
+            TradeCompleted { route } => (
+                format!("trade-completed:{route}"),
+                0,
+                Some(Dedication::ReformTheCoinage),
+                1,
+            ),
+            SpyOperation { operation } => (
+                format!("spy-operation:{operation}"),
+                0,
+                Some(Dedication::BodyguardOfLies),
+                1,
+            ),
+            Artifact { id } => (
+                format!("artifact:{id}"),
+                0,
+                Some(Dedication::WishYouWereHere),
+                1,
+            ),
+            UnitKilled {
+                action,
+                naval,
+                barbarian,
+                giant_robot,
+            } => (
+                format!("kill:{action}"),
+                0,
+                if *barbarian {
+                    None
+                } else if *giant_robot {
+                    Some(Dedication::AutomatonWarfare)
+                } else if *naval {
+                    Some(Dedication::HicSuntDracones)
+                } else {
+                    Some(Dedication::ToArms)
+                },
+                1,
+            ),
+            NationalPark { plot } => (format!("national-park:{}", plot.0), 3, None, 0),
+            SeasideResort { .. } => ("first-seaside-resort".into(), 2, None, 0),
+            Canal { .. } => ("first-canal".into(), 2, None, 0),
+            RailroadConnected { .. } => ("first-railroad".into(), 2, None, 0),
+            PowerConnected { .. } => ("first-power".into(), 2, None, 0),
+            GreenImprovement { .. } => ("first-green-improvement".into(), 2, None, 0),
+            ImprovedAfterDisaster { .. } => ("first-improvement-after-disaster".into(), 1, None, 0),
+            FloodPrevented { city } => (format!("flood-prevented:{}", city.0), 1, None, 0),
+            VolcanoSettlement { city } => (format!("volcano-settlement:{}", city.0), 1, None, 0),
+            WorldCongressResolution { session } => (format!("congress:{session}"), 2, None, 0),
+            Project { key, .. } => (
+                format!("project:{key}"),
+                if key.starts_with("launch_") { 2 } else { 0 },
+                None,
+                0,
+            ),
+        }
+    }
+}
+pub fn historic_moment(game: &mut Game, actor: PlayerId, moment: HistoricMoment) {
+    if !game
+        .players
+        .get(actor)
+        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+    {
+        return;
+    }
+    let (key, mut points, dedication, dedication_points) = moment.definition();
+    if matches!(
+        moment,
+        HistoricMoment::TechnologyEra { era: Era::Ancient }
+            | HistoricMoment::CivicEra { era: Era::Ancient }
+    ) {
+        return;
+    }
+    let first_score = match &moment {
+        HistoricMoment::TechnologyEra { era } if *era > Era::Ancient => Some(2),
+        HistoricMoment::CivicEra { era } if *era > Era::Ancient => Some(2),
+        HistoricMoment::NaturalWonder { .. } => Some(3),
+        HistoricMoment::GovernmentTier { .. } | HistoricMoment::ReligionFounded => Some(3),
+        HistoricMoment::ReligionCompleted | HistoricMoment::NationalPark { .. } => Some(4),
+        HistoricMoment::PantheonFounded => Some(2),
+        HistoricMoment::MetAllCivilizations => Some(5),
+        HistoricMoment::CityPopulation { population, .. }
+            if [10, 15, 20, 25].contains(population) =>
+        {
+            Some(2)
+        }
+        HistoricMoment::SeasideResort { .. } => Some(3),
+        HistoricMoment::GreenImprovement { .. }
+        | HistoricMoment::PowerConnected { .. }
+        | HistoricMoment::RailroadConnected { .. } => Some(3),
+        HistoricMoment::FirstUnit { class } if class == "air" => Some(5),
+        HistoricMoment::FirstUnit { class } if class == "sea" => Some(3),
+        HistoricMoment::FirstUnit { .. } => Some(2),
+        HistoricMoment::Project { key, .. } if key.starts_with("launch_") => Some(4),
+        _ => None,
+    };
+    if let HistoricMoment::Wonder { era, .. } = &moment
+        && *era < game.world.era
+    {
+        points = 4;
+    }
+    if let Some(first) = first_score
+        && game.systems.environment.world_firsts.insert(key.clone())
+    {
+        points = first;
+    }
+    if matches!(
+        moment,
+        HistoricMoment::TechnologyEra { era: Era::Ancient }
+            | HistoricMoment::CivicEra { era: Era::Ancient }
+    ) {
+        return;
+    }
+    // Moment-specific era windows prevent late village/camp farming.
+    if matches!(moment, HistoricMoment::TribalVillage { .. }) && game.world.era > Era::Medieval {
+        return;
+    }
+    if matches!(moment, HistoricMoment::BarbarianCamp { .. }) && game.world.era > Era::Medieval {
+        return;
+    }
+    if points == 0 && dedication_points == 0 {
+        return;
+    }
+    if !game
+        .systems
+        .environment
+        .historic_moments
+        .entry(actor)
+        .or_default()
+        .insert(key.clone())
+    {
+        return;
+    }
+    let e = game.systems.environment.eras.get(&actor);
+    let normal = e.is_some_and(|e| matches!(e.age, Age::Normal | Age::Dark))
+        || game
+            .players
+            .get(actor)
+            .is_some_and(|p| p.civilization == "georgia");
+    if normal && dedication.is_some_and(|d| e.is_some_and(|e| e.dedications.contains(&d))) {
+        points += dedication_points;
+    }
+    if let HistoricMoment::UnitKilled {
+        barbarian: false, ..
+    } = moment
+        && normal
+        && e.is_some_and(|e| e.dedications.contains(&Dedication::ToArms))
+        && dedication != Some(Dedication::ToArms)
+    {
+        points += 1;
+    }
+    if points > 0 {
+        award_era_score(game, actor, points, &key);
+        game.systems.environment.events.push(Event::HistoricMoment {
+            player: actor,
+            moment,
+            points,
+        });
+    }
+}
+pub(super) fn dedication_upkeep(_rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    if golden_dedication(game, actor, Dedication::AutomatonWarfare)
+        && let Some(p) = game.players.get_mut(actor)
+    {
+        *p.resources.entry("uranium".into()).or_default() += 3;
+    }
+}
+/// Apply immediate golden dedication rewards once, immediately after the choice.
+pub fn dedication_chosen(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    dedication: Dedication,
+) {
+    if !golden_dedication(game, actor, dedication) {
+        return;
+    }
+    if dedication == Dedication::SkyAndStars {
+        let keys = if game.world.era == Era::Future {
+            vec!["smart_materials", "predictive_systems", "offworld_mission"]
+        } else {
+            vec!["satellites", "nuclear_fusion", "nanotechnology"]
+        };
+        if let Some(p) = game.players.get_mut(actor) {
+            for key in keys {
+                if rules.technologies.contains_key(key) {
+                    p.boosted_techs.insert(key.into());
+                }
+            }
+        }
+    }
+    if dedication == Dedication::AutomatonWarfare {
+        game.systems
+            .environment
+            .pending_unit_rewards
+            .entry(actor)
+            .or_default()
+            .push("giant_death_robot".into());
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EnvironmentObservation {
+    pub climate_phase: u8,
+    pub world_co2: i32,
+    pub own_emissions: i32,
+    pub power: BTreeMap<CityId, PowerBreakdown>,
+    pub pending_unit_rewards: Vec<String>,
+    pub known_hazards: BTreeMap<PlotId, HazardMetadata>,
+    pub era: Option<PlayerEra>,
+    pub available_dedications: Vec<Dedication>,
+}
+pub fn observation(game: &Game, actor: PlayerId) -> EnvironmentObservation {
+    let p = game.players.get(actor);
+    EnvironmentObservation {
+        climate_phase: game.systems.environment.climate_phase,
+        world_co2: game.world.co2,
+        own_emissions: game
+            .systems
+            .environment
+            .emissions
+            .get(&actor)
+            .copied()
+            .unwrap_or(0),
+        pending_unit_rewards: game
+            .systems
+            .environment
+            .pending_unit_rewards
+            .get(&actor)
+            .cloned()
+            .unwrap_or_default(),
+        power: game
+            .cities
+            .iter()
+            .filter(|(_, c)| c.owner == actor)
+            .map(|(id, _)| (id, power_breakdown(game, id)))
+            .collect(),
+        known_hazards: game
+            .systems
+            .environment
+            .hazards
+            .iter()
+            .filter(|(id, _)| p.is_some_and(|p| p.visible.contains(id)))
+            .map(|(id, h)| (*id, h.clone()))
+            .collect(),
+        era: game.systems.environment.eras.get(&actor).cloned(),
+        available_dedications: available_dedications(game.world.era),
+    }
+}
+
+/// Consumer for core semantic transitions. The core dispatches this before
+/// publishing the next decision, so points and one-time rewards are immediate.
+pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
+    use crate::engine::GameEvent as E;
+    let mut moments = Vec::new();
+    match event {
+        E::ResearchCompleted { actor, key, civic } => {
+            let def = if *civic {
+                rules.civics.get(key)
+            } else {
+                rules.technologies.get(key)
+            };
+            if let Some(d) = def {
+                moments.push((
+                    *actor,
+                    if *civic {
+                        HistoricMoment::CivicEra { era: d.era }
+                    } else {
+                        HistoricMoment::TechnologyEra { era: d.era }
+                    },
+                ));
+            }
+        }
+        E::ProductionCompleted {
+            actor, city, item, ..
+        } => match item {
+            Production::Repair(_) => (),
+            Production::Unit(key) => {
+                if rules.unique_content.contains_key(key) {
+                    moments.push((*actor, HistoricMoment::UniqueUnit { key: key.clone() }));
+                }
+                if let Some(d) = rules.units.get(key) {
+                    if d.domain == crate::rules::Domain::Sea {
+                        moments.push((
+                            *actor,
+                            HistoricMoment::FirstUnit {
+                                class: "sea".into(),
+                            },
+                        ));
+                    }
+                    if d.domain == crate::rules::Domain::Air {
+                        moments.push((
+                            *actor,
+                            HistoricMoment::FirstUnit {
+                                class: "air".into(),
+                            },
+                        ));
+                    }
+                    if let Some(resource) = &d.requirements.resource {
+                        moments.push((
+                            *actor,
+                            HistoricMoment::FirstUnit {
+                                class: format!("strategic:{resource}"),
+                            },
+                        ));
+                    }
+                }
+            }
+            Production::Wonder { kind, .. } => {
+                let era = rules
+                    .wonders
+                    .get(kind)
+                    .and_then(|d| d.requirements.technology.as_ref())
+                    .and_then(|t| rules.technologies.get(t))
+                    .map_or(game.world.era, |t| t.era);
+                moments.push((
+                    *actor,
+                    HistoricMoment::Wonder {
+                        key: kind.clone(),
+                        era,
+                    },
+                ));
+            }
+            Production::Building(key) => {
+                if rules.unique_content.contains_key(key) {
+                    moments.push((
+                        *actor,
+                        HistoricMoment::UniqueInfrastructure { key: key.clone() },
+                    ));
+                }
+            }
+            Production::District { kind, plot } => {
+                if kind == "canal" {
+                    moments.push((*actor, HistoricMoment::Canal { plot: *plot }));
+                }
+                if rules.unique_content.contains_key(kind) {
+                    moments.push((
+                        *actor,
+                        HistoricMoment::UniqueInfrastructure { key: kind.clone() },
+                    ));
+                }
+                let adj = crate::query::district_adjacency(rules, game, *plot, kind);
+                let value = match kind.as_str() {
+                    "campus" => adj.science,
+                    "holy_site" => adj.faith,
+                    "theater_square" => adj.culture,
+                    "harbor" | "commercial_hub" => adj.gold,
+                    "industrial_zone" => adj.production,
+                    _ => 0,
+                };
+                if value > 0 {
+                    moments.push((
+                        *actor,
+                        HistoricMoment::DistrictAdjacency {
+                            city: *city,
+                            kind: kind.clone(),
+                            adjacency: value / 100,
+                        },
+                    ));
+                }
+            }
+            Production::Project(key) => {
+                project_completed(game, *actor, *city, key);
+                moments.push((
+                    *actor,
+                    HistoricMoment::Project {
+                        city: *city,
+                        key: key.clone(),
+                    },
+                ));
+            }
+        },
+        E::OutpostCleared { actor, plot } => {
+            let near = game.cities.iter().any(|(_, c)| {
+                c.owner == *actor && game.board.distance(c.plot, *plot).is_some_and(|n| n <= 6)
+            });
+            moments.push((
+                *actor,
+                HistoricMoment::BarbarianCamp {
+                    plot: *plot,
+                    near_city: near,
+                },
+            ));
+        }
+        E::UnitKilled {
+            actor,
+            attacker,
+            victim_owner,
+            victim_kind,
+            ..
+        } => {
+            let action = game.systems.environment.next_moment_event;
+            game.systems.environment.next_moment_event = action.saturating_add(1);
+            let naval = rules
+                .units
+                .get(victim_kind)
+                .is_some_and(|d| d.domain == crate::rules::Domain::Sea);
+            let barbarian = game
+                .players
+                .get(*victim_owner)
+                .is_some_and(|p| p.kind == PlayerKind::Barbarian);
+            let giant_robot = attacker
+                .and_then(|id| game.units.get(id))
+                .is_some_and(|u| u.kind == "giant_death_robot");
+            moments.push((
+                *actor,
+                HistoricMoment::UnitKilled {
+                    action,
+                    naval,
+                    barbarian,
+                    giant_robot,
+                },
+            ));
+        }
+        E::CityFounded { actor, city } => {
+            if let Some(c) = game.cities.get(*city) {
+                let home = game
+                    .systems
+                    .geography
+                    .knowledge
+                    .get(actor)
+                    .and_then(|k| k.home_continent)
+                    .or_else(|| {
+                        game.players
+                            .get(*actor)
+                            .and_then(|p| p.capital)
+                            .and_then(|id| game.cities.get(id))
+                            .and_then(|c| crate::geography::continent(game, c.plot))
+                    });
+                let foreign = home.is_some() && crate::geography::continent(game, c.plot) != home;
+                let terrain = game.board.get(c.plot).map(|p| p.terrain);
+                let near_volcano = game.board.neighbors(c.plot).iter().any(|p| {
+                    game.systems
+                        .environment
+                        .hazards
+                        .get(p)
+                        .is_some_and(|h| h.volcano)
+                });
+                moments.push((
+                    *actor,
+                    HistoricMoment::CityFounded {
+                        city: *city,
+                        foreign_continent: foreign,
+                        desert: terrain == Some(Terrain::Desert),
+                        tundra: matches!(terrain, Some(Terrain::Tundra | Terrain::Snow)),
+                        near_volcano,
+                    },
+                ));
+                if foreign && golden_dedication(game, *actor, Dedication::HicSuntDracones) {
+                    game.cities.get_mut(*city).unwrap().population += 3;
+                }
+            }
+        }
+        E::CityCaptured { actor, city, .. } => {
+            moments.push((
+                *actor,
+                HistoricMoment::CityConquered {
+                    city: *city,
+                    capital: game.cities.get(*city).is_some_and(|c| c.capital),
+                },
+            ));
+        }
+        E::ImprovementBuilt { actor, plot, kind } => {
+            if matches!(
+                kind.as_str(),
+                "wind_farm" | "solar_farm" | "offshore_wind_farm" | "geothermal_plant"
+            ) {
+                moments.push((*actor, HistoricMoment::GreenImprovement { plot: *plot }));
+            }
+            if game
+                .systems
+                .environment
+                .hazards
+                .get(plot)
+                .is_some_and(|h| h.fertility.food > 0 || h.fertility.production > 0)
+            {
+                moments.push((
+                    *actor,
+                    HistoricMoment::ImprovedAfterDisaster { plot: *plot },
+                ));
+            }
+            if rules.unique_content.contains_key(kind) {
+                moments.push((
+                    *actor,
+                    HistoricMoment::UniqueInfrastructure { key: kind.clone() },
+                ));
+            }
+            if kind == "seaside_resort" {
+                moments.push((*actor, HistoricMoment::SeasideResort { plot: *plot }));
+            }
+        }
+        _ => (),
+    }
+    if let E::ProductionCompleted {
+        actor, city, item, ..
+    } = event
+    {
+        match item {
+            Production::District { kind, plot } => {
+                let district = game
+                    .districts
+                    .iter()
+                    .find(|(_, d)| d.city == *city && d.plot == *plot)
+                    .map(|(id, _)| id);
+                if rules.districts.get(kind).is_some_and(|d| d.specialty)
+                    && let Some(id) = district
+                {
+                    dedication_score(
+                        game,
+                        *actor,
+                        Dedication::Monumentality,
+                        format!("dedication-district:{}", id.0),
+                        1,
+                    );
+                }
+            }
+            Production::Building(key) => {
+                let id = game
+                    .districts
+                    .iter()
+                    .find(|(_, d)| d.city == *city && d.buildings.contains(key))
+                    .map(|(id, _)| id);
+                if let Some(id) = id {
+                    if rules
+                        .buildings
+                        .get(key)
+                        .is_some_and(|b| b.yields.science > 0)
+                    {
+                        dedication_score(
+                            game,
+                            *actor,
+                            Dedication::FreeInquiry,
+                            format!("science-building:{}:{key}", id.0),
+                            1,
+                        );
+                    }
+                    if matches!(
+                        key.as_str(),
+                        "amphitheater"
+                            | "art_museum"
+                            | "archaeological_museum"
+                            | "broadcast_center"
+                            | "film_studio"
+                            | "palace"
+                    ) {
+                        dedication_score(
+                            game,
+                            *actor,
+                            Dedication::PenBrushVoice,
+                            format!("greatwork-building:{}:{key}", id.0),
+                            1,
+                        );
+                    }
+                    if building_era(rules, key) >= Era::Industrial {
+                        dedication_score(
+                            game,
+                            *actor,
+                            Dedication::HeartbeatOfSteam,
+                            format!("industrial-building:{}:{key}", id.0),
+                            2,
+                        );
+                    }
+                    if game
+                        .districts
+                        .get(id)
+                        .is_some_and(|d| d.kind == "aerodrome")
+                    {
+                        dedication_score(
+                            game,
+                            *actor,
+                            Dedication::SkyAndStars,
+                            format!("aerodrome-building:{}:{key}", id.0),
+                            1,
+                        );
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+    for (actor, moment) in moments {
+        historic_moment(game, actor, moment);
+    }
+    reconcile_barriers(game);
+}
+
+/// Naval and embarked movement is determined by the unit's actual definition.
+pub fn naval_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
+    if let Some(u) = game.units.get(unit)
+        && golden_dedication(game, u.owner, Dedication::HicSuntDracones)
+        && (u.embarked
+            || rules
+                .units
+                .get(&u.kind)
+                .is_some_and(|d| d.domain == crate::rules::Domain::Sea))
+    {
+        2
+    } else {
+        0
+    }
+}
+pub fn foreign_continent_loyalty(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    if !golden_dedication(game, c.owner, Dedication::HicSuntDracones) {
+        return 0;
+    }
+    let home = game
+        .systems
+        .geography
+        .knowledge
+        .get(&c.owner)
+        .and_then(|k| k.home_continent);
+    if home.is_some() && crate::geography::continent(game, c.plot) != home {
+        2
+    } else {
+        0
+    }
+}
+/// Stockpile increments apply to improved resource deposits on the owner's turn.
+pub fn resource_extraction_bonus(game: &Game, actor: PlayerId, resource: &str) -> i32 {
+    if resource == "aluminum" && golden_dedication(game, actor, Dedication::SkyAndStars) {
+        2
+    } else if resource == "uranium" && golden_dedication(game, actor, Dedication::AutomatonWarfare)
+    {
+        1
+    } else {
+        0
+    }
+}
+
+pub fn dedication_score(
+    game: &mut Game,
+    actor: PlayerId,
+    dedication: Dedication,
+    key: String,
+    points: i32,
+) {
+    let georgia = game
+        .players
+        .get(actor)
+        .is_some_and(|p| p.civilization == "georgia");
+    let Some(e) = game.systems.environment.eras.get_mut(&actor) else {
+        return;
+    };
+    if (matches!(e.age, Age::Normal | Age::Dark) || georgia)
+        && e.dedications.contains(&dedication)
+        && e.milestones.insert(key.clone())
+    {
+        award_era_score(game, actor, points, &key);
+    }
+}
+pub fn research_boosted(game: &mut Game, actor: PlayerId, key: &str, civic: bool) {
+    let (dedication, prefix) = if civic {
+        (Dedication::PenBrushVoice, "inspiration")
+    } else {
+        (Dedication::FreeInquiry, "eureka")
+    };
+    dedication_score(game, actor, dedication, format!("{prefix}:{key}"), 1);
+}
+
+pub(super) fn building_era(rules: &Ruleset, key: &str) -> Era {
+    let Some(d) = rules.buildings.get(key) else {
+        return Era::Ancient;
+    };
+    d.requirements
+        .technology
+        .as_ref()
+        .and_then(|t| rules.technologies.get(t))
+        .or_else(|| {
+            d.requirements
+                .civic
+                .as_ref()
+                .and_then(|t| rules.civics.get(t))
+        })
+        .map_or(Era::Ancient, |d| d.era)
+}
+
+pub fn unit_reward_plots(rules: &Ruleset, game: &Game, actor: PlayerId, kind: &str) -> Vec<PlotId> {
+    if kind != "giant_death_robot" || !rules.units.contains_key(kind) {
+        return vec![];
+    }
+    let Some(c) = game
+        .players
+        .get(actor)
+        .and_then(|p| p.capital)
+        .and_then(|id| game.cities.get(id))
+    else {
+        return vec![];
+    };
+    let mut plots = vec![c.plot];
+    plots.extend(game.board.neighbors(c.plot));
+    plots.retain(|id| {
+        game.board.get(*id).is_some_and(|p| {
+            !crate::query::is_water(p)
+                && p.terrain != Terrain::Mountain
+                && p.owner.is_none_or(|p| p == actor)
+        }) && !game.units.iter().any(|(_, u)| {
+            u.plot == *id
+                && (u.owner != actor
+                    || rules.units.get(&u.kind).is_some_and(|d| {
+                        !matches!(
+                            d.class,
+                            crate::rules::UnitClass::Civilian
+                                | crate::rules::UnitClass::Religious
+                                | crate::rules::UnitClass::Support
+                        )
+                    }))
+        })
+    });
+    plots
+}
+pub(super) fn claim_unit_reward(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    kind: &str,
+    plot: PlotId,
+) -> Vec<String> {
+    let Some(rewards) = game
+        .systems
+        .environment
+        .pending_unit_rewards
+        .get_mut(&actor)
+    else {
+        return vec![];
+    };
+    let Some(index) = rewards.iter().position(|reward| reward == kind) else {
+        return vec![];
+    };
+    rewards.remove(index);
+    let d = &rules.units[kind];
+    let id = game.units.insert(Unit {
+        owner: actor,
+        kind: kind.into(),
+        plot,
+        hp: 100,
+        movement: d.movement,
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(id);
+    vec![format!("claimed {kind} reward")]
+}
+
+pub(super) fn wonder_era(rules: &Ruleset, key: &str) -> Era {
+    let Some(d) = rules.wonders.get(key) else {
+        return Era::Ancient;
+    };
+    d.requirements
+        .technology
+        .as_ref()
+        .and_then(|t| rules.technologies.get(t))
+        .or_else(|| {
+            d.requirements
+                .civic
+                .as_ref()
+                .and_then(|t| rules.civics.get(t))
+        })
+        .map_or(Era::Ancient, |d| d.era)
+}

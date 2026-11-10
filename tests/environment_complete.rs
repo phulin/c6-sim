@@ -1,0 +1,550 @@
+use c6_sim::{
+    environment::*,
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+};
+fn fixture() -> (Ruleset, Game, PlayerId, CityId, DistrictId) {
+    let rules = Ruleset::stock();
+    let mut g = new_game(&rules, GameConfig::default()).unwrap();
+    let p = g.active_player;
+    let plot = PlotId(0);
+    *g.board.get_mut(plot).unwrap() = Plot {
+        owner: Some(p),
+        river: true,
+        ..Default::default()
+    };
+    let c = g.cities.insert(City {
+        owner: p,
+        founder: p,
+        plot,
+        population: 6,
+        hp: 200,
+        food: 1000,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    g.board.get_mut(plot).unwrap().city = Some(c);
+    g.players.get_mut(p).unwrap().cities.push(c);
+    g.players.get_mut(p).unwrap().capital = Some(c);
+    let d = g.districts.insert(District {
+        city: c,
+        kind: "industrial_zone".into(),
+        plot,
+        buildings: [
+            "factory".into(),
+            "coal_power_plant".into(),
+            "research_lab".into(),
+        ]
+        .into(),
+        ..Default::default()
+    });
+    g.cities.get_mut(c).unwrap().districts.push(d);
+    g.board.get_mut(plot).unwrap().district = Some(d);
+    (rules, g, p, c, d)
+}
+#[test]
+fn power_reacts_to_purchase_pillage_fuel_and_owner_without_query_side_effects() {
+    let (r, mut g, p, c, d) = fixture();
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .resources
+        .insert("coal".into(), 2);
+    let before = serde_json::to_string(&g).unwrap();
+    assert_eq!(power_breakdown(&g, c).supplied, 5);
+    assert_eq!(before, serde_json::to_string(&g).unwrap());
+    on_player_turn(&r, &mut g, p);
+    assert_eq!(effective_power(&g, c).supplied, 5);
+    assert_eq!(g.players.get(p).unwrap().resources["coal"], 0);
+    assert_eq!(g.world.co2, 6560);
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .insert("broadcast_center".into());
+    assert_eq!(effective_power(&g, c).demand, 8);
+    assert_eq!(effective_power(&g, c).supplied, 0);
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .resources
+        .insert("coal".into(), 2);
+    assert_eq!(effective_power(&g, c).supplied, 8);
+    g.districts.get_mut(d).unwrap().pillaged = true;
+    assert_eq!(effective_power(&g, c).demand, 0);
+    let other = g.players.ids().find(|id| *id != p).unwrap();
+    g.cities.get_mut(c).unwrap().owner = other;
+    assert_eq!(effective_power(&g, c).supplied, 0);
+}
+#[test]
+fn surplus_is_shared_within_one_plant_region_and_fuel_never_negative() {
+    let (_, mut g, p, c, d) = fixture();
+    g.districts.get_mut(d).unwrap().buildings =
+        ["factory".into(), "nuclear_power_plant".into()].into();
+    let plot = g.board.neighbors(PlotId(0))[0];
+    let c2 = g.cities.insert(City {
+        owner: p,
+        plot,
+        population: 3,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    g.players.get_mut(p).unwrap().cities.push(c2);
+    g.districts.insert(District {
+        city: c2,
+        plot,
+        kind: "campus".into(),
+        buildings: ["research_lab".into()].into(),
+        ..Default::default()
+    });
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .resources
+        .insert("uranium".into(), 1);
+    let (power, burn) = preview_power(&g, p);
+    assert_eq!(power[&c].supplied, 2);
+    assert_eq!(power[&c2].supplied, 3);
+    assert_eq!(burn["uranium"], 1);
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .resources
+        .insert("uranium".into(), -1);
+    assert_eq!(preview_power(&g, p).0[&c].supplied, 0);
+}
+#[test]
+fn hydro_and_recommission_have_real_state_effects() {
+    let (r, mut g, p, c, d) = fixture();
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .insert("hydroelectric_dam".into());
+    assert!(preview_power(&g, p).1.is_empty());
+    assert_eq!(effective_power(&g, c).supplied, 5);
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .insert("nuclear_power_plant".into());
+    g.systems.environment.reactor_age.insert(d, 42);
+    assert!(project_allowed(&g, c, "recommission_nuclear_reactor"));
+    project_completed(&mut g, p, c, "recommission_nuclear_reactor");
+    assert_eq!(reactor_age(&g, c), Some(0));
+    let rng = g.rng.clone();
+    on_player_turn(&r, &mut g, p);
+    assert_eq!(reactor_age(&g, c), Some(1));
+    assert_eq!(rng, g.rng);
+    g.world.co2 = 100_000;
+    project_completed(&mut g, p, c, "carbon_recapture");
+    assert_eq!(g.world.co2, 50_000);
+    g.districts.get_mut(d).unwrap().kind = "hansa".into();
+    assert!(project_allowed(&g, c, "convert_to_oil_power"));
+    project_completed(&mut g, p, c, "convert_to_oil_power");
+    assert!(
+        g.districts
+            .get(d)
+            .unwrap()
+            .buildings
+            .contains("oil_power_plant")
+    );
+    assert!(
+        !g.districts
+            .get(d)
+            .unwrap()
+            .buildings
+            .contains("nuclear_power_plant")
+    );
+    assert!(!project_allowed(&g, c, "convert_to_oil_power"));
+}
+#[test]
+fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
+    for kind in [
+        DisasterKind::Flood,
+        DisasterKind::Drought,
+        DisasterKind::Storm,
+        DisasterKind::Volcano,
+        DisasterKind::ForestFire,
+        DisasterKind::Blizzard,
+        DisasterKind::Sandstorm,
+        DisasterKind::Tornado,
+        DisasterKind::Hurricane,
+        DisasterKind::NuclearAccident,
+    ] {
+        let (_, mut g, _, c, d) = fixture();
+        let plot = g.cities.get(c).unwrap().plot;
+        let terrain = match kind {
+            DisasterKind::Blizzard => Terrain::Snow,
+            DisasterKind::Sandstorm => Terrain::Desert,
+            DisasterKind::Hurricane | DisasterKind::Storm => Terrain::Coast,
+            _ => Terrain::Grassland,
+        };
+        for p in &mut g.board.plots {
+            p.terrain = terrain;
+            p.river = kind == DisasterKind::Flood;
+            p.feature = if kind == DisasterKind::ForestFire {
+                Some(Feature::Woods)
+            } else {
+                None
+            };
+        }
+        g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+            kind: "farm".into(),
+            pillaged: false,
+        });
+        g.systems
+            .environment
+            .hazards
+            .get_mut(&plot)
+            .unwrap()
+            .volcano = true;
+        g.districts
+            .get_mut(d)
+            .unwrap()
+            .buildings
+            .insert("nuclear_power_plant".into());
+        assert!(disaster_eligible(&g, kind, plot), "{kind:?}");
+        let before = g.rng.clone();
+        resolve_disaster(&mut g, kind, plot, 3);
+        assert_eq!(before, g.rng);
+        assert!(
+            matches!(g.systems.environment.events.last(),Some(Event::Disaster{kind:k,affected,..})if *k==kind&&!affected.is_empty())
+        );
+        if kind == DisasterKind::Drought {
+            assert!(g.systems.environment.hazards[&plot].drought_until > g.turn);
+            assert!(!g.districts.get(d).unwrap().pillaged);
+        } else {
+            assert!(g.cities.get(c).unwrap().hp < 200);
+        }
+    }
+}
+#[test]
+fn dam_egypt_and_unit_civilization_immunity_block_damage() {
+    let (_, mut g, p, c, d) = fixture();
+    let plot = g.cities.get(c).unwrap().plot;
+    g.players.get_mut(p).unwrap().civilization = "egypt".into();
+    resolve_disaster(&mut g, DisasterKind::Flood, plot, 3);
+    assert!(!g.districts.get(d).unwrap().pillaged);
+    assert_eq!(g.cities.get(c).unwrap().population, 6);
+    g.players.get_mut(p).unwrap().civilization = "russia".into();
+    let u = g.units.insert(Unit {
+        owner: p,
+        plot,
+        hp: 100,
+        ..Default::default()
+    });
+    resolve_disaster(&mut g, DisasterKind::Blizzard, plot, 3);
+    assert_eq!(g.units.get(u).unwrap().hp, 100);
+    g.players.get_mut(p).unwrap().civilization = "japan".into();
+    g.players.get_mut(p).unwrap().leader = "hojo_tokimune".into();
+    resolve_disaster(&mut g, DisasterKind::Hurricane, plot, 3);
+    assert_eq!(g.units.get(u).unwrap().hp, 100);
+}
+#[test]
+fn forest_fire_duration_and_snapshot_rng_are_stable() {
+    let (r, mut g, _, c, _) = fixture();
+    let plot = g.cities.get(c).unwrap().plot;
+    g.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
+    resolve_disaster(&mut g, DisasterKind::ForestFire, plot, 1);
+    assert_eq!(g.systems.environment.hazards[&plot].fire_until, g.turn + 3);
+    g.turn += 3;
+    let mut copy: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+    on_round(&r, &mut g);
+    on_round(&r, &mut copy);
+    assert_eq!(
+        serde_json::to_string(&g).unwrap(),
+        serde_json::to_string(&copy).unwrap()
+    );
+    assert!(g.systems.environment.hazards[&plot].fertility.production >= 100);
+}
+#[test]
+fn public_climate_threshold_table_and_irreversible_sea_levels() {
+    let (r, mut g, _, c, _) = fixture();
+    g.systems.environment.co2_per_point = 250_000;
+    g.systems.environment.initial_removable_features = 100;
+    g.systems.environment.cleared_features = 10;
+    for (points, phase) in [
+        (0, 0),
+        (1, 0),
+        (2, 1),
+        (3, 2),
+        (4, 3),
+        (5, 4),
+        (6, 5),
+        (7, 6),
+        (8, 7),
+    ] {
+        g.world.co2 = points * 250_000;
+        assert_eq!(climate_phase_for_emissions(&g), phase);
+    }
+    let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
+    g.systems
+        .environment
+        .hazards
+        .get_mut(&plot)
+        .unwrap()
+        .lowland = Some(1);
+    g.world.co2 = 750_000;
+    on_round(&r, &mut g);
+    assert!(g.systems.environment.hazards[&plot].flooded);
+    assert!(!g.systems.environment.hazards[&plot].submerged);
+    g.world.co2 = 1_250_000;
+    on_round(&r, &mut g);
+    assert!(g.systems.environment.hazards[&plot].submerged);
+    g.world.co2 = 0;
+    on_round(&r, &mut g);
+    assert_eq!(g.systems.environment.climate_phase, 4);
+}
+#[test]
+fn full_dedication_catalog_has_four_choices_and_era_gates() {
+    let (r, mut g, p, _, _) = fixture();
+    let mut all = std::collections::BTreeSet::new();
+    for era in [
+        Era::Classical,
+        Era::Medieval,
+        Era::Renaissance,
+        Era::Industrial,
+        Era::Modern,
+        Era::Atomic,
+        Era::Information,
+        Era::Future,
+    ] {
+        g.world.era = era;
+        let e = g.systems.environment.eras.get_mut(&p).unwrap();
+        e.pending_dedication = true;
+        e.dedications.clear();
+        e.remaining_dedications = 1;
+        let choices = legal_commands(&r, &g, p);
+        assert_eq!(choices.len(), 4);
+        all.extend(available_dedications(era));
+    }
+    assert_eq!(all.len(), 12);
+    g.world.era = Era::Information;
+    assert!(
+        validate(
+            &r,
+            &g,
+            p,
+            &Command::ChooseDedication {
+                dedication: Dedication::Monumentality
+            }
+        )
+        .is_err()
+    );
+}
+#[test]
+fn semantic_moments_award_once_and_normal_late_dedications_score() {
+    let (_, mut g, p, _, _) = fixture();
+    let old = g.players.get(p).unwrap().era_score;
+    historic_moment(
+        &mut g,
+        p,
+        HistoricMoment::UniqueUnit {
+            key: "samurai".into(),
+        },
+    );
+    historic_moment(
+        &mut g,
+        p,
+        HistoricMoment::UniqueUnit {
+            key: "samurai".into(),
+        },
+    );
+    assert_eq!(g.players.get(p).unwrap().era_score, old + 4);
+    g.systems
+        .environment
+        .eras
+        .get_mut(&p)
+        .unwrap()
+        .dedications
+        .insert(Dedication::BodyguardOfLies);
+    historic_moment(&mut g, p, HistoricMoment::SpyOperation { operation: 1 });
+    historic_moment(&mut g, p, HistoricMoment::SpyOperation { operation: 1 });
+    assert_eq!(g.players.get(p).unwrap().era_score, old + 5);
+}
+#[test]
+fn late_golden_effects_and_observation_redact_hidden_map() {
+    let (r, mut g, p, c, _) = fixture();
+    g.world.era = Era::Information;
+    let e = g.systems.environment.eras.get_mut(&p).unwrap();
+    e.age = Age::Golden;
+    e.dedications = [
+        Dedication::BodyguardOfLies,
+        Dedication::WishYouWereHere,
+        Dedication::SkyAndStars,
+    ]
+    .into();
+    assert_eq!(spy_time_percent(&g, p, true), 75);
+    assert_eq!(spy_establishment_turns(&g, p, 3), 0);
+    assert_eq!(park_tourism_percent(&g, p), 200);
+    assert_eq!(air_experience_percent(&g, p), 200);
+    dedication_chosen(&r, &mut g, p, Dedication::SkyAndStars);
+    assert!(
+        g.players
+            .get(p)
+            .unwrap()
+            .boosted_techs
+            .contains("satellites")
+    );
+    let visible = g.players.get(p).unwrap().visible.clone();
+    let obs = observation(&g, p);
+    assert!(obs.known_hazards.keys().all(|id| visible.contains(id)));
+    assert!(obs.power.contains_key(&c));
+    assert!(
+        obs.power
+            .keys()
+            .all(|cid| g.cities.get(*cid).unwrap().owner == p)
+    );
+}
+
+#[test]
+fn automaton_reward_remains_pending_until_an_external_legal_placement() {
+    let (r, mut g, p, _, _) = fixture();
+    g.world.era = Era::Information;
+    let e = g.systems.environment.eras.get_mut(&p).unwrap();
+    e.age = Age::Golden;
+    e.pending_dedication = true;
+    e.remaining_dedications = 1;
+    let choose = Command::ChooseDedication {
+        dedication: Dedication::AutomatonWarfare,
+    };
+    validate(&r, &g, p, &choose).unwrap();
+    apply(&r, &mut g, p, choose);
+    assert_eq!(
+        g.systems.environment.pending_unit_rewards[&p],
+        vec!["giant_death_robot"]
+    );
+    let command = legal_commands(&r, &g, p)
+        .into_iter()
+        .find(|c| matches!(c, Command::ClaimUnitReward { .. }))
+        .unwrap();
+    validate(&r, &g, p, &command).unwrap();
+    let units = g.units.len();
+    apply(&r, &mut g, p, command.clone());
+    assert_eq!(g.units.len(), units + 1);
+    assert!(validate(&r, &g, p, &command).is_err());
+}
+#[test]
+fn barrier_cost_follows_lowland_count_and_completed_barrier_reclaims_land() {
+    let (_, mut g, _, c, d) = fixture();
+    let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
+    g.cities.get_mut(c).unwrap().territory.insert(plot);
+    g.systems
+        .environment
+        .hazards
+        .get_mut(&plot)
+        .unwrap()
+        .lowland = Some(1);
+    // Remove independently generated lowland metadata from the center for this fixture.
+    g.systems
+        .environment
+        .hazards
+        .get_mut(&PlotId(0))
+        .unwrap()
+        .lowland = None;
+    assert_eq!(coastal_lowland_count(&g, c), 1);
+    assert_eq!(flood_barrier_cost(&g, c), 8000);
+    g.systems.environment.climate_phase = 2;
+    assert_eq!(flood_barrier_cost(&g, c), 16000);
+    g.systems
+        .environment
+        .hazards
+        .get_mut(&plot)
+        .unwrap()
+        .flooded = true;
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .insert("flood_barrier".into());
+    reconcile_barriers(&mut g);
+    assert!(!g.systems.environment.hazards[&plot].flooded);
+}
+#[test]
+fn later_dedication_production_and_trade_benefits_use_actual_targets() {
+    let (r, mut g, p, c, _) = fixture();
+    let other = g.players.ids().find(|id| *id != p).unwrap();
+    let plot = g.board.neighbors(PlotId(0))[0];
+    let foreign = g.cities.insert(City {
+        owner: other,
+        plot,
+        ..Default::default()
+    });
+    g.districts.insert(District {
+        city: foreign,
+        kind: "campus".into(),
+        plot,
+        ..Default::default()
+    });
+    let e = g.systems.environment.eras.get_mut(&p).unwrap();
+    e.age = Age::Golden;
+    e.dedications = [
+        Dedication::ToArms,
+        Dedication::ReformTheCoinage,
+        Dedication::HeartbeatOfSteam,
+    ]
+    .into();
+    assert_eq!(
+        production_percent(&r, &g, p, &Production::Unit("warrior".into())),
+        15
+    );
+    assert_eq!(
+        production_percent(&r, &g, p, &Production::Unit("builder".into())),
+        0
+    );
+    assert_eq!(dedication_trade_yields(&r, &g, p, foreign).gold, 300);
+    assert_eq!(dedication_trade_yields(&r, &g, p, c).gold, 0);
+    assert!(trader_plunder_immune(&g, p));
+}
+#[test]
+fn era_thresholds_remember_golden_dark_history_and_speed_changes_era_windows() {
+    let (r, mut g, p, _, _) = fixture();
+    g.systems.environment.speed_percent = 200;
+    award_era_score(&mut g, p, 30, "score fixture");
+    g.turn = 40;
+    on_round(&r, &mut g);
+    assert_eq!(g.world.era, Era::Ancient);
+    g.turn = 80;
+    on_round(&r, &mut g);
+    let e = &g.systems.environment.eras[&p];
+    assert_eq!(e.age, Age::Golden);
+    assert_eq!(e.golden_ages, 1);
+    assert_eq!(e.dark_threshold, 18);
+    assert_eq!(e.golden_threshold, 30);
+    assert_eq!(loyalty_pressure_multiplier(&g, p), 150);
+    assert!(!dark_policy_available(&g, p));
+    g.turn = 160;
+    on_round(&r, &mut g);
+    assert_eq!(g.systems.environment.eras[&p].age, Age::Dark);
+    assert_eq!(loyalty_pressure_multiplier(&g, p), 50);
+    assert!(dark_policy_available(&g, p));
+}
+
+#[test]
+fn bath_protects_connected_river_adds_city_faith_and_dam_only_stops_drought_food_loss() {
+    let (_, mut g, p, c, d) = fixture();
+    let plot = g.cities.get(c).unwrap().plot;
+    g.board.get_mut(plot).unwrap().wonder = Some("great_bath".into());
+    g.world.wonders.insert("great_bath".into(), c);
+    resolve_disaster(&mut g, DisasterKind::Flood, plot, 3);
+    assert!(!g.districts.get(d).unwrap().pillaged);
+    assert_eq!(g.cities.get(c).unwrap().population, 6);
+    assert_eq!(g.systems.environment.hazards[&plot].fertility.faith, 100);
+    assert_eq!(g.systems.environment.hazards[&plot].fertility.food, 50);
+    for tile in &mut g.board.plots {
+        tile.terrain = Terrain::Grassland;
+        tile.river = false;
+    }
+    g.board.get_mut(plot).unwrap().wonder = None;
+    g.districts.get_mut(d).unwrap().kind = "dam".into();
+    g.board.get_mut(plot).unwrap().river = false;
+    let before = plot_yield_adjustment(&g, plot);
+    resolve_disaster(&mut g, DisasterKind::Drought, plot, 2);
+    let after = plot_yield_adjustment(&g, plot);
+    assert_eq!(before.food, after.food);
+    assert_eq!(after.production, before.production - 100);
+    assert!(g.players.get(p).unwrap().alive);
+}

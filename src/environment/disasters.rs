@@ -1,0 +1,335 @@
+use super::*;
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ActiveWeather {
+    pub kind: DisasterKind,
+    pub plot: PlotId,
+    pub severity: u32,
+    pub remaining: u32,
+    pub direction: usize,
+}
+pub(super) fn speed_percent_raw(speed: u32) -> u32 {
+    if speed == 0 { 100 } else { speed }
+}
+pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
+    let Some(p) = game.board.get(id) else {
+        return false;
+    };
+    match kind {
+        DisasterKind::Flood => p.river || p.feature == Some(Feature::Floodplains),
+        DisasterKind::Drought => {
+            matches!(
+                p.terrain,
+                Terrain::Grassland | Terrain::Plains | Terrain::Desert
+            ) && !p.river
+                && !game.board.neighbors(id).iter().any(|n| {
+                    game.board
+                        .get(*n)
+                        .is_some_and(|p| p.river || crate::query::is_water(p))
+                })
+        }
+        DisasterKind::Storm | DisasterKind::Hurricane => crate::query::is_water(p),
+        DisasterKind::Volcano => game
+            .systems
+            .environment
+            .hazards
+            .get(&id)
+            .is_some_and(|h| h.volcano),
+        DisasterKind::ForestFire => {
+            matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
+                && game
+                    .systems
+                    .environment
+                    .hazards
+                    .get(&id)
+                    .is_none_or(|h| h.fire_until <= game.turn)
+        }
+        DisasterKind::Blizzard => matches!(p.terrain, Terrain::Tundra | Terrain::Snow),
+        DisasterKind::Sandstorm => p.terrain == Terrain::Desert,
+        DisasterKind::Tornado => {
+            matches!(p.terrain, Terrain::Grassland | Terrain::Plains) && !p.hills
+        }
+        DisasterKind::NuclearAccident => game
+            .districts
+            .iter()
+            .any(|(_, d)| d.plot == id && d.buildings.contains("nuclear_power_plant")),
+    }
+}
+pub fn disaster_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {
+    let mut result = Vec::new();
+    for id in game.board.ids() {
+        for kind in [
+            DisasterKind::Flood,
+            DisasterKind::Drought,
+            DisasterKind::Hurricane,
+            DisasterKind::Volcano,
+            DisasterKind::ForestFire,
+            DisasterKind::Blizzard,
+            DisasterKind::Sandstorm,
+            DisasterKind::Tornado,
+        ] {
+            if disaster_eligible(game, kind, id) {
+                let weight = if kind == DisasterKind::Volcano {
+                    crate::geography::volcano_profile(game, id).map_or(1, |v| v.eruption_weight)
+                } else {
+                    1
+                };
+                for _ in 0..weight {
+                    result.push((kind, id));
+                }
+            }
+        }
+    }
+    result
+}
+/// Flood footprints follow a connected river/floodplain corridor; forest fires
+/// follow connected woodland. Moving weather uses a bounded adjacent footprint.
+pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) -> Vec<PlotId> {
+    let mut ids = BTreeSet::from([epicenter]);
+    if matches!(kind, DisasterKind::Flood | DisasterKind::ForestFire) {
+        let mut frontier = vec![epicenter];
+        while let Some(id) = frontier.pop() {
+            for n in game.board.neighbors(id) {
+                if ids.len() >= 12 {
+                    break;
+                }
+                let eligible = match kind {
+                    DisasterKind::Flood => game
+                        .board
+                        .get(n)
+                        .is_some_and(|p| p.river || p.feature == Some(Feature::Floodplains)),
+                    _ => game.board.get(n).is_some_and(|p| {
+                        matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
+                    }),
+                };
+                if eligible && ids.insert(n) {
+                    frontier.push(n);
+                }
+            }
+        }
+    } else {
+        ids.extend(game.board.neighbors(epicenter));
+    }
+    ids.into_iter()
+        .filter(|id| {
+            game.board.get(*id).is_some_and(|p| match kind {
+                DisasterKind::Flood => p.river || p.feature == Some(Feature::Floodplains),
+                DisasterKind::Drought => disaster_eligible(game, kind, *id),
+                DisasterKind::ForestFire => {
+                    matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
+                }
+                DisasterKind::Blizzard | DisasterKind::Sandstorm | DisasterKind::Tornado => {
+                    !crate::query::is_water(p) && p.terrain != Terrain::Mountain
+                }
+                _ => true,
+            })
+        })
+        .collect()
+}
+pub(super) fn advance_weather(game: &mut Game) {
+    let fires: Vec<_> = game
+        .systems
+        .environment
+        .hazards
+        .iter()
+        .filter(|(_, h)| h.fire_until > 0 && h.fire_until <= game.turn)
+        .map(|(id, _)| *id)
+        .collect();
+    for id in fires {
+        let h = game.systems.environment.hazards.get_mut(&id).unwrap();
+        h.fire_until = 0;
+        h.fertility.food += 100;
+        h.fertility.production += 100;
+    }
+    let burning: BTreeSet<_> = game
+        .systems
+        .environment
+        .hazards
+        .iter()
+        .filter(|(_, h)| h.fire_until > game.turn)
+        .map(|(id, _)| *id)
+        .collect();
+    for (_, u) in game.units.iter_mut() {
+        if burning.contains(&u.plot) {
+            u.hp -= 20;
+        }
+    }
+    let fallout: BTreeSet<_> = game
+        .systems
+        .environment
+        .hazards
+        .iter()
+        .filter(|(_, h)| h.fallout_until > game.turn)
+        .map(|(id, _)| *id)
+        .collect();
+    for (_, u) in game.units.iter_mut() {
+        if fallout.contains(&u.plot) {
+            u.hp -= 50;
+        }
+    }
+    let dead: Vec<_> = game
+        .units
+        .iter()
+        .filter(|(_, u)| u.hp <= 0)
+        .map(|(id, u)| (id, u.owner))
+        .collect();
+    for (id, owner) in dead {
+        game.units.remove(id);
+        if let Some(p) = game.players.get_mut(owner) {
+            p.units.retain(|u| *u != id);
+        }
+    }
+    let weather = std::mem::take(&mut game.systems.environment.weather);
+    for mut w in weather {
+        if w.remaining == 0 {
+            continue;
+        }
+        let neighbors = game.board.neighbors(w.plot);
+        if let Some(next) = neighbors.get(w.direction % neighbors.len().max(1)) {
+            w.plot = *next;
+            // Hurricanes dissipate over land; other weather dissipates over water.
+            let water = game.board.get(w.plot).is_some_and(crate::query::is_water);
+            if water != (w.kind == DisasterKind::Hurricane) {
+                continue;
+            }
+            resolve_disaster(game, w.kind, w.plot, w.severity);
+            w.remaining -= 1;
+            if w.remaining > 0 {
+                game.systems.environment.weather.push(w);
+            }
+        }
+    }
+}
+
+pub fn flood_phase(level: u8) -> u8 {
+    match level {
+        1 => 2,
+        2 => 3,
+        _ => 5,
+    }
+}
+pub fn submerge_phase(level: u8) -> u8 {
+    match level {
+        1 => 4,
+        2 => 6,
+        _ => 7,
+    }
+}
+pub fn record_feature_cleared(game: &mut Game) {
+    game.systems.environment.cleared_features =
+        game.systems.environment.cleared_features.saturating_add(1);
+}
+pub fn deforestation_percent(game: &Game) -> i32 {
+    let state = &game.systems.environment;
+    let cleared =
+        state.cleared_features.saturating_mul(100) / state.initial_removable_features.max(1);
+    match cleared {
+        0..=9 => 80,
+        10..=24 => 100,
+        25..=39 => 110,
+        40..=49 => 130,
+        _ => 150,
+    }
+}
+pub fn climate_phase_for_emissions(game: &Game) -> u8 {
+    let per = if game.systems.environment.co2_per_point <= 0 {
+        1_000_000
+    } else {
+        game.systems.environment.co2_per_point
+    };
+    let points = i64::from(game.world.co2.max(0)) * i64::from(deforestation_percent(game))
+        / 100
+        / i64::from(per);
+    points.saturating_sub(1).clamp(0, 7) as u8
+}
+/// Barriers reclaim flooded land immediately; permanently submerged tiles remain sea.
+pub fn reconcile_barriers(game: &mut Game) {
+    let protected: Vec<_> = game
+        .cities
+        .iter()
+        .filter(|(cid, _)| buildings(game, *cid).any(|b| b == "flood_barrier"))
+        .flat_map(|(_, c)| c.territory.iter().copied())
+        .collect();
+    for plot in protected {
+        if let Some(h) = game.systems.environment.hazards.get_mut(&plot)
+            && !h.submerged
+        {
+            h.flooded = false;
+        }
+    }
+}
+
+pub fn has_fallout(game: &Game, plot: PlotId) -> bool {
+    game.systems
+        .environment
+        .hazards
+        .get(&plot)
+        .is_some_and(|h| h.fallout_until > game.turn)
+}
+pub fn clear_fallout(game: &mut Game, plot: PlotId) {
+    if let Some(h) = game.systems.environment.hazards.get_mut(&plot) {
+        h.fallout_until = 0;
+    }
+}
+
+pub fn drought_food_protected(game: &Game, plot: PlotId) -> bool {
+    if game
+        .board
+        .get(plot)
+        .and_then(|p| p.improvement.as_ref())
+        .is_some_and(|i| i.kind == "stepwell" && !i.pillaged)
+    {
+        return true;
+    }
+    game.cities.iter().any(|(city, c)| {
+        c.territory.contains(&plot)
+            && game
+                .districts
+                .iter()
+                .any(|(_, d)| d.city == city && d.kind == "dam" && !d.pillaged)
+    })
+}
+pub fn flood_at(game: &Game, plot: PlotId) -> bool {
+    game.systems
+        .environment
+        .hazards
+        .get(&plot)
+        .is_some_and(|h| h.flooded && !h.submerged)
+        && !game.cities.iter().any(|(city, c)| {
+            c.territory.contains(&plot) && buildings(game, city).any(|b| b == "flood_barrier")
+        })
+}
+
+/// Connected river/floodplain corridor, with deterministic fallback for custom
+/// maps that expose the coarse `Plot.river` flag instead of named river IDs.
+pub fn river_corridor(game: &Game, start: PlotId) -> BTreeSet<PlotId> {
+    let mut found = BTreeSet::from([start]);
+    let mut queue = vec![start];
+    while let Some(plot) = queue.pop() {
+        for next in game.board.neighbors(plot) {
+            if game
+                .board
+                .get(next)
+                .is_some_and(|p| p.river || p.feature == Some(Feature::Floodplains))
+                && found.insert(next)
+            {
+                queue.push(next);
+            }
+        }
+    }
+    found
+}
+pub fn river_flood_protection(game: &Game, plot: PlotId) -> (bool, bool) {
+    let corridor = river_corridor(game, plot);
+    let dam = game
+        .districts
+        .iter()
+        .any(|(_, d)| d.kind == "dam" && !d.pillaged && corridor.contains(&d.plot));
+    let bath = game.board.ids().any(|id| {
+        corridor.contains(&id)
+            && game
+                .board
+                .get(id)
+                .is_some_and(|p| p.wonder.as_deref() == Some("great_bath"))
+    });
+    (dam, bath)
+}
