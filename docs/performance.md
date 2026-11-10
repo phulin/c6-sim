@@ -1,0 +1,131 @@
+# Performance
+
+This standalone model approximates Civilization-inspired gameplay. These numbers
+measure implemented rules, external random major policies and explicit NPC
+policies. They do not measure complete Civilization VI gameplay or establish
+native parity.
+
+## Reproduce
+
+```sh
+cargo build --release --bin c6-sim --example query_bench
+target/release/c6-sim --seed 1 --turns 50 --width 24 --height 16 --players 2 --city-states 2 --barbarians true --games 3 --benchmark --json
+target/release/c6-sim --seed 1 --turns 150 --width 24 --height 16 --players 2 --city-states 2 --barbarians true --games 3 --benchmark --json
+target/release/examples/query_bench 1000
+```
+
+`--games 3` runs consecutive seeds 1, 2 and 3. Repeat each self-play command twice.
+CLI timing includes world setup, observations, legal-action enumeration, policy
+selection and command execution. It excludes compilation and summary printing.
+No `--save` or `--load` is used here. Actions count accepted commands, including
+choices and explicit end-turn commands. A round traverses all active players;
+`total_turns` sums completed round counters across games, not player activations.
+
+Measurements use Cargo's default optimized release profile, Linux x86_64,
+`rustc 1.98.1 (48a229cea 2026-09-01)`, LLVM 22.1.8, and a KVM guest exposing 12
+AMD EPYC 7642 vCPUs. Single-process runs are not pinned; other development work
+can affect timings. Rules identity is `c6-sim-stock-v1`. Date: 2026-11-10.
+
+## Recorded baseline
+
+All compiled sources and benchmark code were committed at
+`268d7f0f2bc4c32b7ca6c5761413116329711083`; only this report was untracked during
+measurement. There were no source changes during the build or runs. CLI binary
+SHA-256: `9dd11bf67b2e80252a78f586685b877059883f436742fb34ee15cbe32ad177e6`.
+
+| Rounds/game | Games | Total commands | Elapsed seconds, run 1 / 2 | Commands/s, run 1 / 2 |
+| --- | --- | --- | --- | --- |
+| 50 | 3 | 7,712 | 2.332 / 2.285 | 3,307 / 3,374 |
+| 150 | 3 | 32,152 | 12.973 / 12.910 | 2,478 / 2,490 |
+
+Every game completed with a score victory at its configured round limit. Both
+repetitions produced identical gameplay summaries. All games had five players
+and four cities. Per-seed results are retained here to detect policy/gameplay
+changes that would make timing comparisons misleading:
+
+| Round limit | Seed | Commands | Final units | Winner player ID |
+| --- | --- | --- | --- | --- |
+| 50 | 1 | 2,506 | 10 | 1 |
+| 50 | 2 | 2,417 | 13 | 1 |
+| 50 | 3 | 2,789 | 17 | 0 |
+| 150 | 1 | 10,391 | 12 | 1 |
+| 150 | 2 | 10,387 | 30 | 1 |
+| 150 | 3 | 11,374 | 19 | 0 |
+
+Query timings below are microseconds per call, from one sequential probe run
+following self-play. Every actor knows the full board; there are five players,
+eight starting units, and no cities in these setup-only stress fixtures.
+
+| Board | Total units | Legal commands | Decision µs | Observe µs | Refresh all players µs | JSON snapshot µs |
+| --- | --- | --- | --- | --- | --- | --- |
+| 24×16 | 8 | 23 | 44.4 | 30.7 | 18.6 | 1,366 |
+| 24×16 | 72 | 98 | 170.8 | 30.9 | 240.8 | 1,401 |
+| 24×16 | 264 | 201 | 696.6 | 47.1 | 576.5 | 1,501 |
+| 48×32 | 8 | 23 | 38.7 | 99.3 | 21.2 | 4,679 |
+| 48×32 | 72 | 83 | 173.0 | 109.2 | 307.5 | 4,576 |
+| 48×32 | 264 | 310 | 1,133.9 | 126.2 | 1,180.9 | 4,593 |
+
+The concrete scaling concerns are dense-army decision enumeration and visibility
+refresh. Observations and snapshots grow with known terrain. The small starting
+army does not establish late-game throughput; the synthetic dense army does not
+establish late-game gameplay performance. This baseline includes the delivered
+attack prefilter, removal of duplicate observation map copies, and borrowed JSON
+snapshot serialization. Earlier runs used evolving mechanics and different action
+counts, so no before/after speedup is claimed.
+
+## Scope of the query probe
+
+`examples/query_bench.rs` uses seed 42, two major players, two city states and
+barbarians, varying 24×16/48×32 boards and 0/64/256 extra warriors. Added warriors
+are synthetic stress data: positions can overlap or be unsuitable terrain. This
+is an allocation/query scaling probe, not a legal late-game fixture. Every player
+initially knows and sees every tile to stress observation copies and legal target
+enumeration. Legal-command counts therefore differ from normal hidden-map play.
+
+Each operation has three warmup calls; decision, observation and visibility use
+1,000 timed iterations, JSON snapshots use 20. Setup and fixture construction are
+excluded. Visibility refresh runs after immutable queries and returns visibility
+to sight-derived values; known terrain remains full. Snapshots include all five
+players' knowledge and the rules fingerprint. The probe checks that all RNG
+streams remain unchanged. Visibility refresh changes derived knowledge, so it is
+reported separately from pure queries. These timings are not a sampled profile
+of self-play, and their percentages cannot be extrapolated to a full game.
+
+## Review and next measurements
+
+- Legal-command enumeration constructs and validates production, placement,
+  purchase, research and policy candidates at every decision. District/wonder
+  placement scales with city territory × catalog size; each production item also
+  creates two purchase candidates. Reject obviously ineligible families before
+  allocating owned strings if larger rulesets make this dominant. Preserve the
+  existing ordering and final validation.
+- Attack enumeration now filters hostility, visibility and distance before
+  creating commands. It still scans global unit/city stores per owned unit;
+  consider an occupancy index only when dense-army measurements justify its
+  maintenance cost.
+- Every accepted command refreshes sight and known tiles for every player,
+  including commands that do not change map visibility. With more entities this
+  repeats radius sets, tree inserts, terrain clones and entity scans. A narrow
+  command-effect classification is the next candidate; it must retain updates
+  for movement, conquest, new units, resource reveals and changed visible tiles.
+- Observations now move knowledge and visibility out of their cloned player into
+  the top-level fields, eliminating duplicate tree copies. This is documented in
+  `Observation`; policies use the top-level maps. Observation cost still scales
+  with explored terrain because the API returns an owned snapshot.
+- `Store::len()` scans historical slots including tombstones. The self-play
+  safety check calls player length every command; a once-per-run count would be
+  cheaper, but five players make this lower priority. Dense entity iteration
+  also scales with lifetime slots, not just live count.
+- `Board::neighbors()` allocates up to six IDs per call. An iterator or fixed
+  buffer could reduce small allocations without a global cache, after measuring
+  a workload dominated by movement/adjacency queries.
+- Rules and state use deterministic BTree collections and string keys. This
+  supports reproducibility and simple extension. No measurements here justify
+  an interned registry, ECS rewrite, global query cache or extra benchmark
+  framework. Snapshot serialization already borrows the game instead of cloning
+  it; snapshot work is excluded from the self-play runs above.
+
+Keep the CLI benchmark for end-to-end regressions and this small query probe for
+scaling investigations. Recheck gameplay summaries and RNG invariants after a
+performance change; faster execution with different accepted actions is not a
+like-for-like improvement.
