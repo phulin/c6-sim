@@ -101,6 +101,12 @@ fn ordinary_upgrade_chains_retain_intermediate_units_and_late_unlocks() {
         if let Some(target) = &unit.upgrades_to {
             assert!(rules.units.contains_key(target), "{id}: {target}");
         }
+        let mut seen = BTreeSet::new();
+        let mut cursor = Some(id.as_str());
+        while let Some(current) = cursor {
+            assert!(seen.insert(current), "upgrade cycle from {id}");
+            cursor = rules.units[current].upgrades_to.as_deref();
+        }
     }
     assert_eq!(rules.units["knight"].cost, 22_000);
     assert_eq!(rules.units["tank"].melee, 85);
@@ -162,4 +168,46 @@ fn ordinary_building_requirements_and_unpowered_values() {
             assert!(rules.buildings.contains_key(other), "{id}: {other}");
         }
     }
+}
+
+#[test]
+fn ordinary_improvement_research_stages_are_additive_and_pillage_safe() {
+    use c6_sim::model::{Improvement, Player, Plot};
+    let mut player = Player::default();
+    let mut plot = Plot {
+        improvement: Some(Improvement {
+            kind: "mine".into(),
+            pillaged: false,
+        }),
+        ..Plot::default()
+    };
+    assert_eq!(
+        standard_rules::improvement_yield_bonus(&player, &plot).production,
+        0
+    );
+    player
+        .technologies
+        .extend(["apprenticeship", "industrialization", "smart_materials"].map(String::from));
+    assert_eq!(
+        standard_rules::improvement_yield_bonus(&player, &plot).production,
+        300
+    );
+    plot.improvement.as_mut().unwrap().pillaged = true;
+    assert_eq!(
+        standard_rules::improvement_yield_bonus(&player, &plot).production,
+        0
+    );
+    plot.improvement = Some(Improvement {
+        kind: "camp".into(),
+        pillaged: false,
+    });
+    player.civics.insert("mercantilism".into());
+    player.technologies.insert("synthetic_materials".into());
+    let bonus = standard_rules::improvement_yield_bonus(&player, &plot);
+    assert_eq!((bonus.food, bonus.production, bonus.gold), (100, 100, 200));
+    plot.pillaged = true;
+    assert_eq!(
+        standard_rules::improvement_yield_bonus(&player, &plot),
+        c6_sim::yields::Yields::ZERO
+    );
 }

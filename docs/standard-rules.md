@@ -130,3 +130,33 @@ conditional housing are not established by this factual cost/unlock table.
 
 Other sources follow `/en-US/gathering-storm/districts/district_ID/`, with
 `theater_square` using `theater` and `government_plaza` using `government`.
+
+## Consumed ordinary improvement research yields
+
+The tile-yield query consumes `standard_rules::improvement_yield_bonus` for
+unpillaged ordinary improvements. Its additive stages follow the GS Civilopedia
+Traits panel: mine (Apprenticeship, Industrialization, Smart Materials), quarry
+(Gunpowder, Rocketry, Predictive Systems), pasture (Stirrups, Replaceable Parts,
+Robotics), camp (Mercantilism, Synthetic Materials), plantation (Feudalism,
+Scientific Theory, Globalization), fishing boats (Cartography, Plastics,
+Colonialism), lumber mill (Steel, Cybernetics), and both oil improvements
+(Predictive Systems). Each row stores its actual displayed yield type and amount.
+Unique improvements do not inherit stages from an inferred ordinary replacement.
+
+- [Mine](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_mine/)
+- [Quarry](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_quarry/)
+- [Pasture](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_pasture/)
+- [Camp](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_camp/)
+- [Plantation](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_plantation/)
+- [Fishing Boats](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_fishing_boats/)
+- [Lumber Mill](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_lumber_mill/)
+- [Oil Well](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_oil_well/)
+- [Offshore Oil Rig](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_offshore_oil_rig/)
+- [Solar Farm](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_solar_farm/)
+
+The installer also corrects these ordinary improvements' displayed base yields
+and gates. This does not establish complete placement restrictions. Fractional
+half-point improvement housing, Farm/unique-district/Seastead adjacency, feature
+requirements, appeal changes, resource harvest and river-dependent effects remain
+outside this helper. In particular the existing integer housing field still
+cannot represent the displayed 0.5 housing faithfully.
