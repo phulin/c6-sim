@@ -15,6 +15,8 @@ fn six_card_loadouts_are_lazy_complete_subsets() {
         .collect();
     let options = PolicyLoadoutOptions {
         slots: [2, 2, 1, 1],
+        maximum_cards: 6,
+        quote: free_quote(),
         cards,
         current: BTreeSet::new(),
     };
@@ -622,6 +624,8 @@ fn compatibility_preserves_every_finite_choice_without_expanding_compounds() {
     space.push(
         ActionFamily::PolicyLoadout(PolicyLoadoutOptions {
             slots: [0, 0, 0, 6],
+            maximum_cards: 6,
+            quote: free_quote(),
             cards: (0..120)
                 .map(|i| PolicyOption {
                     key: format!("p{i}"),
@@ -850,4 +854,13 @@ fn escort_orders_check_the_visible_stacking_layer_of_both_units() {
     sim.execute(actor, order).unwrap();
     assert_eq!(sim.game.units.get(civilian).unwrap().plot, to);
     assert_eq!(sim.game.units.get(military).unwrap().plot, to);
+}
+
+fn free_quote() -> c6_sim::government::ConfigurationQuote {
+    c6_sim::government::ConfigurationQuote {
+        gold_cost: 0,
+        affordable: true,
+        free_opportunity: true,
+        repair_required: false,
+    }
 }

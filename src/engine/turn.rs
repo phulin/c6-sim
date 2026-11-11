@@ -6,6 +6,7 @@ pub(super) fn end_turn(
     actor: PlayerId,
     events: &mut Vec<String>,
 ) {
+    game.players.get_mut(actor).unwrap().free_configuration = false;
     settle_activation(rules, game, actor, events);
     advance_after_activation(rules, game, actor, events);
 }

@@ -2,8 +2,8 @@
 
 This independent simulator implements a bounded, approximate Gathering Storm-inspired
 profile from public descriptions. It has no original-engine dependency or native
-parity claim. Complete official gameplay and paid policy-change/free-change-window
-economics remain unsupported.
+parity claim. Complete official gameplay is not claimed. Paid/free political
+configuration has its own [documented profile](policy-configuration.md).
 
 Government definitions own tiers 0–4. Chiefdom is tier 0, the ordinary governments
 are tiers 1–3, and future governments are tier 4. Renamed/custom definitions use

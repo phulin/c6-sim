@@ -23,4 +23,10 @@ Income suppression never skips a reward producer, action cost, callback or rando
 
 [Ordinary government effects](ordinary-governments.md) now use installed active definitions,
 including tier Favor, wall Favor and supported purchase discounts. These benefits
-stop throughout anarchy. [Plaza lifecycle](government-plaza-lifecycle.md) defines tier-matched awards and physical destruction on ownership change. Paid policy changes/free-change windows remain deferred.
+stop throughout anarchy. [Plaza lifecycle](government-plaza-lifecycle.md) defines tier-matched awards and physical destruction on ownership change.
+
+Political adoption now uses the actor's paid/free government configuration quote;
+card repair alone does not waive that quote. Adoption still clears cards, and the
+accompanying maximum-feasible complete `SetPolicies` is free external repair.
+See [political configuration](policy-configuration.md) for provisional pricing,
+opportunity timing and rejection purity.

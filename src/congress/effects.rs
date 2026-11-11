@@ -100,13 +100,14 @@ pub fn policy_allowed(game: &Game, policy: &str) -> bool {
     !active(game, Resolution::PolicyTreaty)
         .any(|e| e.side == Side::B && e.target == Target::Policy(policy.into()))
 }
-pub fn policy_favor(game: &Game, actor: PlayerId) -> i32 {
+pub fn policy_favor(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     let Some(p) = game.players.get(actor) else {
         return 0;
     };
+    let enabled = crate::ordinary_content::policy_effects_enabled(rules, game, actor);
     active(game, Resolution::PolicyTreaty)
         .filter(|e| {
-            e.side == Side::A && matches!(&e.target,Target::Policy(k) if p.policies.contains(k))
+            enabled && e.side == Side::A && matches!(&e.target,Target::Policy(k) if p.policies.contains(k) && crate::ordinary_content::policy_allowed(rules, game, actor, k).is_ok())
         })
         .count() as i32
 }

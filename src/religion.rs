@@ -1641,7 +1641,7 @@ fn strength_bonus(rules: &Ruleset, game: &Game, u: &Unit) -> i32 {
     {
         modifiers.extend(gov.modifiers.iter());
     }
-    for policy in &p.policies {
+    for policy in crate::ordinary_content::active_policy_keys(rules, game, u.owner) {
         if let Some(def) = rules.policies.get(policy) {
             modifiers.extend(def.modifiers.iter());
         }
@@ -1676,9 +1676,7 @@ fn strength_bonus(rules: &Ruleset, game: &Game, u: &Unit) -> i32 {
                     .relation(u.owner, owner)
                     .is_some_and(|r| r.alliance)
         });
-    let typed: i32 = p
-        .policies
-        .iter()
+    let typed: i32 = crate::ordinary_content::active_policy_keys(rules, game, u.owner)
         .filter_map(|key| rules.policies.get(key))
         .flat_map(|r| {
             r.effects.iter().filter_map(move |e| match e {

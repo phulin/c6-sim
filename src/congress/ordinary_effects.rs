@@ -54,7 +54,14 @@ pub(crate) fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::
     }
 }
 pub fn government_wildcard_delta(game: &Game, government: &str) -> i32 {
-    laws(game, Resolution::WorldIdeology)
+    government_wildcard_delta_at_turn(game, government, game.turn)
+}
+pub(crate) fn government_wildcard_delta_at_turn(game: &Game, government: &str, turn: u32) -> i32 {
+    game.systems
+        .congress
+        .active
+        .iter()
+        .filter(|e| e.resolution == Resolution::WorldIdeology && e.expires > turn)
         .filter(|e| e.target == Target::Government(government.into()))
         .map(|e| if e.side == Side::A { 1 } else { -1 })
         .sum()

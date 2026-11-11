@@ -63,9 +63,7 @@ pub fn strength(
         bonus += 7;
     }
     if has(r, p, Trait::Thermopylae) {
-        bonus += p
-            .policies
-            .iter()
+        bonus += crate::ordinary_content::active_policy_keys(r, g, u.owner)
             .filter(|key| {
                 r.policies
                     .get(*key)

@@ -591,6 +591,14 @@ fn validate_requirements(rules: &Ruleset, r: &Requirements) -> Result<(), String
 fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     crate::unit_economy::validate_registry(rules)?;
     require(
+        rules.political_configuration_pricing.base_gold >= 0
+            && rules
+                .political_configuration_pricing
+                .per_completed_civic_gold
+                >= 0,
+        "negative political configuration pricing",
+    )?;
+    require(
         rules.units.contains_key("settler")
             && rules.units.contains_key("warrior")
             && rules.districts.contains_key("city_center")

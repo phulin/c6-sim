@@ -42,6 +42,14 @@ fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
     .unwrap();
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
     let actor = sim.game.active_player;
+    if let Some(command) = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::SetPolicies { .. }))
+    {
+        sim.execute(actor, command).unwrap();
+    }
     let command = sim
         .decision()
         .legal_commands
@@ -58,6 +66,7 @@ fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
         },
     )
     .unwrap();
+    sim.game.players.get_mut(actor).unwrap().policies.clear();
     (rules, sim.game, city)
 }
 
@@ -93,6 +102,7 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
     let context = ProductionContext {
         rules: &rules,
         player: &player,
+        eligible_policies: &player.policies,
         city: &city,
         unit_key: "anything",
         unit: &unit,
@@ -133,6 +143,7 @@ fn selectors_respect_class_era_and_city_source_scope() {
     let mut context = ProductionContext {
         rules: &rules,
         player: &player,
+        eligible_policies: &player.policies,
         city: &city,
         unit_key: "warrior",
         unit: &unit,
@@ -281,6 +292,11 @@ fn stock_policy_rules_are_serialized_and_do_not_double_count_bounded_modifiers()
     let (rules, mut game, city) = fixture(Ruleset::stock());
     let actor = game.active_player;
     game.players.get_mut(actor).unwrap().policies = ["agoge".into()].into();
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("craftsmanship".into());
     let rate =
         production_rules::adapter::unit_production_breakdown(&rules, &game, city, "warrior", 100)
             .unwrap();

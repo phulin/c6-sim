@@ -110,6 +110,9 @@ pub(crate) fn validate(
     game: &Game,
     p: &crate::model::Player,
 ) -> Result<(), String> {
+    if p.kind != crate::model::PlayerKind::Major && p.free_configuration {
+        return Err("nonmajor has political configuration opportunity".into());
+    }
     if p.government.is_empty()
         && matches!(
             p.kind,
@@ -269,4 +272,109 @@ pub(crate) fn unit_combat_strength(rules: &Ruleset, game: &Game, unit: crate::id
             effect.classes.contains(&def.class) && !effect.excluded_units.contains(&u.kind)
         })
         .map_or(0, |effect| effect.strength)
+}
+
+/// Chosen provisional balance curve, not an official or native-calibrated equation.
+/// Values are hundredths of Gold; no purchase discounts apply.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigurationPricing {
+    pub base_gold: i32,
+    pub per_completed_civic_gold: i32,
+}
+impl Default for ConfigurationPricing {
+    fn default() -> Self {
+        Self {
+            base_gold: 10_000,
+            per_completed_civic_gold: 500,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConfigurationKind {
+    Government,
+    Policies,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigurationQuote {
+    pub gold_cost: i32,
+    pub affordable: bool,
+    pub free_opportunity: bool,
+    pub repair_required: bool,
+}
+/// Pure widened evaluator. Distinct completed identities exclude repeat-cycle counters.
+pub fn paid_configuration_cost(
+    pricing: &ConfigurationPricing,
+    completed_civics: usize,
+    speed_percent: u32,
+) -> Result<i32, String> {
+    if pricing.base_gold < 0 || pricing.per_completed_civic_gold < 0 {
+        return Err("negative political configuration pricing".into());
+    }
+    let speed = if speed_percent == 0 {
+        100
+    } else {
+        speed_percent
+    };
+    let amount = (pricing.base_gold as u128
+        + pricing.per_completed_civic_gold as u128 * completed_civics as u128)
+        * u128::from(speed);
+    i32::try_from(amount.div_ceil(100))
+        .map_err(|_| "political configuration price exceeds supported treasury".into())
+}
+pub fn configuration_quote(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    kind: ConfigurationKind,
+) -> Result<ConfigurationQuote, String> {
+    let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor);
+    quote_with_repair(rules, game, actor, kind, repair)
+}
+pub(crate) fn quote_with_repair(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    kind: ConfigurationKind,
+    repair: bool,
+) -> Result<ConfigurationQuote, String> {
+    let p = game
+        .players
+        .get(actor)
+        .ok_or("unknown configuration player")?;
+    if p.kind != crate::model::PlayerKind::Major || p.in_anarchy() {
+        return Err("political configuration unavailable".into());
+    }
+    let gold_cost = if p.free_configuration || kind == ConfigurationKind::Policies && repair {
+        0
+    } else {
+        paid_configuration_cost(
+            &rules.political_configuration_pricing,
+            p.civics.len(),
+            crate::environment::speed_percent(game),
+        )?
+    };
+    Ok(ConfigurationQuote {
+        gold_cost,
+        affordable: gold_cost == 0 || p.gold >= gold_cost,
+        free_opportunity: p.free_configuration,
+        repair_required: repair,
+    })
+}
+pub(crate) fn open_configuration(game: &mut Game, actor: PlayerId) {
+    if let Some(p) = game.players.get_mut(actor)
+        && p.kind == crate::model::PlayerKind::Major
+    {
+        p.free_configuration = true;
+    }
+}
+/// Ephemeral before/after values belong to transition owners, never serialized caches.
+pub(crate) fn slots_changed(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    previous: Option<[u32; 4]>,
+) {
+    if previous != crate::ordinary_content::policy_slots(rules, game, actor).ok() {
+        open_configuration(game, actor);
+    }
 }

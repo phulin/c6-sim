@@ -164,6 +164,12 @@ pub(crate) fn transfer_city(
         return Err("missing previous owner".into());
     }
 
+    let previous_slots = [old_owner, recipient].map(|actor| {
+        (
+            actor,
+            crate::ordinary_content::policy_slots(rules, game, actor).ok(),
+        )
+    });
     let plazas: Vec<_> = game
         .cities
         .get(city)
@@ -172,9 +178,9 @@ pub(crate) fn transfer_city(
         .iter()
         .copied()
         .filter(|id| {
-            game.districts.get(*id).is_some_and(|d| {
-                crate::ordinary_content::government_plaza_district(rules, &d.kind)
-            })
+            game.districts
+                .get(*id)
+                .is_some_and(|d| crate::ordinary_content::government_plaza_district(rules, &d.kind))
         })
         .collect();
     for district in plazas {
@@ -218,6 +224,9 @@ pub(crate) fn transfer_city(
     clear_ownership_decisions(game, city);
     crate::culture::retire_city_archaeologists(rules, game, city);
     crate::espionage::reconcile(rules, game);
+    for (actor, slots) in previous_slots {
+        crate::government::slots_changed(rules, game, actor, slots);
+    }
     Ok(())
 }
 
@@ -232,6 +241,7 @@ pub fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), S
         return Err("missing previous owner".into());
     }
 
+    let previous_slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();
     lose_city(game, owner, city);
     crate::trade::city_removed(game, city);
     crate::culture::retire_city_archaeologists(rules, game, city);
@@ -307,6 +317,7 @@ pub fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), S
 
     crate::espionage::reconcile(rules, game);
     let _ = crate::air::reconcile(rules, game);
+    crate::government::slots_changed(rules, game, owner, previous_slots);
     Ok(())
 }
 

@@ -144,6 +144,8 @@ pub struct ActivatedSource {
 pub struct ProductionContext<'a> {
     pub rules: &'a Ruleset,
     pub player: &'a Player,
+    /// Prevalidated active identities; the Game-aware adapter filters retained pending cards.
+    pub eligible_policies: &'a std::collections::BTreeSet<Key>,
     pub city: &'a City,
     pub unit_key: &'a str,
     pub unit: &'a UnitDef,
@@ -225,7 +227,7 @@ pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
             percent: def.abilities.unit_production_percent,
         });
     }
-    for key in &context.player.policies {
+    for key in context.eligible_policies {
         if let Some(policy) = context.rules.policies.get(key) {
             for (index, effect) in policy.effects.iter().enumerate() {
                 if let PolicyEffect::Production(selector, percent) = effect

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Ruleset {
+    pub political_configuration_pricing: crate::government::ConfigurationPricing,
     #[serde(default)]
     pub future_layout: crate::research::layout::Config,
     #[serde(default)]

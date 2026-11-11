@@ -387,7 +387,7 @@ fn government_generic_modifiers_policy_effects_and_earned_legacy_are_inactive() 
     s.execute(
         actor,
         Command::SetPolicies {
-            policies: vec!["god_king".into()],
+            policies: vec!["god_king".into(), "urban_planning".into()],
         },
     )
     .unwrap();
@@ -450,9 +450,9 @@ fn maintenance_strategic_upkeep_and_stored_investments_survive() {
     p.resources.insert("iron".into(), 10);
     p.research.investments.insert("pottery".into(), 1234);
     p.faith = 1000;
-    let gold = p.gold;
     production::add(&s.rules, &mut s.game, city, 2345).unwrap();
     return_chiefdom(&mut s);
+    let gold = s.game.players.get(actor).unwrap().gold;
     let maintenance = c6_sim::unit_economy::total_gold_maintenance(&s.rules, &s.game, actor);
     end(&mut s);
     let p = s.game.players.get(actor).unwrap();

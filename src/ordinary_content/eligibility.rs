@@ -160,8 +160,21 @@ pub struct PolicyLoadoutView {
     pub slots: [u32; 4],
     pub current: BTreeSet<Key>,
     pub cards: Vec<PolicyCardStatus>,
+    pub maximum_cards: usize,
+    pub repair_required: bool,
+    pub effects_enabled: bool,
+    pub policy_quote: Option<crate::government::ConfigurationQuote>,
+    pub government_quote: Option<crate::government::ConfigurationQuote>,
 }
 pub fn policy_slots(rules: &Ruleset, game: &Game, actor: PlayerId) -> Result<[u32; 4], String> {
+    policy_slots_at_turn(rules, game, actor, game.turn)
+}
+pub(crate) fn policy_slots_at_turn(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    turn: u32,
+) -> Result<[u32; 4], String> {
     let p = game.players.get(actor).ok_or("unknown policy player")?;
     if p.in_anarchy() {
         return Ok([0; 4]);
@@ -195,9 +208,10 @@ pub fn policy_slots(rules: &Ruleset, game: &Game, actor: PlayerId) -> Result<[u3
         slots[3] = slots[3].saturating_add(slots[2]);
         slots[2] = 0;
     }
-    slots[3] = slots[3].saturating_add_signed(crate::congress::government_wildcard_delta(
+    slots[3] = slots[3].saturating_add_signed(crate::congress::government_wildcard_delta_at_turn(
         game,
         &p.government,
+        turn,
     ));
     Ok(slots)
 }
@@ -208,20 +222,73 @@ pub fn policy_loadout(
     actor: PlayerId,
 ) -> Result<PolicyLoadoutView, String> {
     let p = game.players.get(actor).ok_or("unknown policy player")?;
-    Ok(PolicyLoadoutView {
-        slots: policy_slots(rules, game, actor)?,
-        current: p.policies.clone(),
-        cards: rules
-            .policies
+    let slots = policy_slots(rules, game, actor)?;
+    let cards: Vec<_> = rules
+        .policies
+        .iter()
+        .map(|(key, card)| PolicyCardStatus {
+            key: key.clone(),
+            slot: card.slot,
+            unavailable_reason: policy_allowed(rules, game, actor, key).err(),
+        })
+        .collect();
+    let maximum_cards = maximum_policy_cards(
+        slots,
+        cards
             .iter()
-            .map(|(key, card)| PolicyCardStatus {
-                key: key.clone(),
-                slot: card.slot,
-                unavailable_reason: policy_allowed(rules, game, actor, key).err(),
+            .filter(|c| c.unavailable_reason.is_none())
+            .map(|c| c.slot),
+    );
+    let repair_required = p.kind == PlayerKind::Major
+        && !p.in_anarchy()
+        && (p.policies.len() != maximum_cards
+            || p.policies.iter().any(|k| {
+                cards
+                    .iter()
+                    .all(|c| &c.key != k || c.unavailable_reason.is_some())
             })
-            .collect(),
+            || !policies_fit(rules, &p.policies, slots));
+    Ok(PolicyLoadoutView {
+        slots,
+        current: p.policies.clone(),
+        cards,
+        maximum_cards,
+        repair_required,
+        effects_enabled: !p.in_anarchy()
+            && (p.kind != PlayerKind::Major || policies_fit(rules, &p.policies, slots)),
+        policy_quote: crate::government::quote_with_repair(
+            rules,
+            game,
+            actor,
+            crate::government::ConfigurationKind::Policies,
+            repair_required,
+        )
+        .ok(),
+        government_quote: crate::government::quote_with_repair(
+            rules,
+            game,
+            actor,
+            crate::government::ConfigurationKind::Government,
+            repair_required,
+        )
+        .ok(),
     })
 }
+/// Four-bin maximum matching: typed capacity first, wildcard capacity from the remainder.
+pub fn maximum_policy_cards(slots: [u32; 4], cards: impl IntoIterator<Item = PolicySlot>) -> usize {
+    let mut counts = [0usize; 4];
+    for slot in cards {
+        counts[match slot {
+            PolicySlot::Military => 0,
+            PolicySlot::Economic => 1,
+            PolicySlot::Diplomatic => 2,
+            PolicySlot::Wildcard => 3,
+        }] += 1;
+    }
+    let typed: usize = (0..3).map(|i| counts[i].min(slots[i] as usize)).sum();
+    typed + (counts.iter().sum::<usize>() - typed).min(slots[3] as usize)
+}
+
 pub fn policy_loadout_allowed(
     rules: &Ruleset,
     game: &Game,
@@ -249,16 +316,50 @@ pub fn policy_loadout_allowed(
     if !policies_fit(rules, keys, policy_slots(rules, game, actor)?) {
         return Err("government has no matching policy slot".into());
     }
+    let maximum = maximum_policy_cards(
+        policy_slots(rules, game, actor)?,
+        rules
+            .policies
+            .iter()
+            .filter(|(k, _)| policy_allowed(rules, game, actor, k).is_ok())
+            .map(|(_, c)| c.slot),
+    );
+    if keys.len() != maximum {
+        return Err("policy loadout must be maximum-feasible complete".into());
+    }
     Ok(())
 }
 
-pub(crate) fn policy_loadout_fits(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
-    let Some(player) = game.players.get(actor) else {
+pub(crate) fn policy_loadout_ready(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    let Some(p) = game.players.get(actor) else {
         return false;
     };
-    player.policies.is_empty()
-        || policy_slots(rules, game, actor)
-            .is_ok_and(|slots| policies_fit(rules, &player.policies, slots))
+    if p.kind != PlayerKind::Major || p.in_anarchy() {
+        return true;
+    }
+    let Ok(slots) = policy_slots(rules, game, actor) else {
+        return false;
+    };
+    if !policies_fit(rules, &p.policies, slots)
+        || p.policies
+            .iter()
+            .any(|key| policy_allowed(rules, game, actor, key).is_err())
+    {
+        return false;
+    }
+    // Ordinary full loadouts need no catalog scan in per-command admission.
+    if p.policies.len() as u64 == slots.iter().map(|n| u64::from(*n)).sum::<u64>() {
+        return true;
+    }
+    p.policies.len()
+        == maximum_policy_cards(
+            slots,
+            rules
+                .policies
+                .iter()
+                .filter(|(key, _)| policy_allowed(rules, game, actor, key).is_ok())
+                .map(|(_, c)| c.slot),
+        )
 }
 
 fn policies_fit<'a>(
@@ -285,4 +386,39 @@ fn policies_fit<'a>(
             .sum::<u32>(),
     );
     overflow <= slots[3]
+}
+
+/// No hidden-state fallback: missing policy context does not grant card effects.
+pub fn observed_policy_active(o: &crate::visibility::Observation, key: &str) -> bool {
+    !o.player.in_anarchy()
+        && o.player.policies.contains(key)
+        && o.domains.ordinary_content.as_ref().is_some_and(|v| {
+            v.effects_enabled
+                && v.cards
+                    .iter()
+                    .any(|c| c.key == key && c.unavailable_reason.is_none())
+        })
+}
+
+/// Structural overcapacity suspends all benefits; underfull valid cards remain active.
+/// Capacity derives only from government/traits/wonders/Congress, never policy effects.
+pub fn policy_effects_enabled(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    game.players.get(actor).is_some_and(|p| {
+        !p.in_anarchy()
+            && (p.kind != PlayerKind::Major
+                || policy_slots(rules, game, actor)
+                    .is_ok_and(|slots| policies_fit(rules, &p.policies, slots)))
+    })
+}
+pub fn active_policy_keys<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = &'a Key> + 'a {
+    let enabled = policy_effects_enabled(rules, game, actor);
+    game.players
+        .get(actor)
+        .into_iter()
+        .flat_map(|p| &p.policies)
+        .filter(move |key| enabled && policy_allowed(rules, game, actor, key).is_ok())
 }

@@ -387,12 +387,12 @@ pub fn active_policy_effects<'a>(
     game: &'a Game,
     actor: PlayerId,
 ) -> impl Iterator<Item = &'a PolicyEffect> + 'a {
-    game.players
-        .get(actor)
-        .into_iter()
-        .flat_map(|p| player_policy_effects(rules, p))
+    active_policy_keys(rules, game, actor)
+        .filter_map(|key| rules.policies.get(key))
+        .flat_map(|policy| policy.effects.iter())
 }
 
+/// Trusted Player-only evaluator: callers must prevalidate world-dependent eligibility.
 pub(crate) fn player_policy_effects<'a>(
     rules: &'a Ruleset,
     player: &'a Player,

@@ -1027,6 +1027,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             e.remaining_dedications = if e.age == Age::Heroic { 3 } else { 1 };
             e.dedication = None;
             e.dedications.clear();
+            crate::government::open_configuration(game, id);
             crate::engine::emit_game_event(
                 game,
                 crate::engine::GameEvent::EraChanged { actor: id, era },

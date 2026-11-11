@@ -663,3 +663,24 @@ completion actors remain unchanged through queued replay. Schema 30/mechanics 40
 reject older contracts without inventing adoption/title history. The permanent
 card, lifetime title, rebuild-spy and work-loss profiles are explicit in
 [Government Plaza lifecycle](government-plaza-lifecycle.md).
+
+
+## Political configuration decisions
+
+Game retains one unconsumed free opportunity per player; Ruleset owns editable
+political pricing data. Pure quotes distinguish government changes from card
+repair. Disjoint prepared targets retain one validated debit, so application
+cannot combine a government destination with a conflicting card payload or
+charge for accompanying repair twice. Successful EndTurn expires old permission
+before settlement, allowing new completion opportunities to survive normally.
+
+Loadout readiness means eligible, fitting and maximum-feasible complete; structural
+capacity is a separate predicate used for benefit suspension. The existing card
+eligibility owner supplies active identities to effects and pure production/
+upgrade adapters. Invalid cards remain facts pending external repair, without
+being silently purged or continuing fresh effects. Overcapacity suspends benefits
+rather than choosing a subset for the policy. Observations carry the same quotes
+and card/slot facts; four-bin matching represents all complete alternatives
+without a Cartesian catalog or persistent derived cache. Nominal-full admission
+checks only slotted cards. Schema 31/mechanics 41 and the provisional pricing/
+callback timing choices are described in [political configuration](policy-configuration.md).

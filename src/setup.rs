@@ -518,6 +518,7 @@ pub fn new_game_with_roster(
             government_history: Default::default(),
             last_adopted_government_by_tier: Default::default(),
             government_phase: crate::government::GovernmentPhase::Stable,
+            free_configuration: false,
             civilization: "barbarian".into(),
             kind: PlayerKind::Barbarian,
             alive: true,

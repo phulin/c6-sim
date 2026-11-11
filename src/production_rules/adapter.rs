@@ -261,10 +261,14 @@ pub fn unit_order_production_breakdown(
     let modifiers = crate::query::modifiers(rules, game, c.owner, Some(c));
     let mut modifier_context = crate::query::city_context(game, c);
     modifier_context.unit_class = Some(crate::query::class_key(unit.class));
+    let eligible_policies = crate::ordinary_content::active_policy_keys(rules, game, c.owner)
+        .cloned()
+        .collect();
     Some(evaluate(
         &ProductionContext {
             rules,
             player,
+            eligible_policies: &eligible_policies,
             city: c,
             unit_key: key,
             unit,

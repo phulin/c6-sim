@@ -33,9 +33,14 @@ pub fn from_observation(rules: &Ruleset, o: &crate::visibility::Observation) -> 
         ),
     }
     if let Some(view) = &o.domains.ordinary_content {
-        if !o.player.in_anarchy() {
+        if o.player.kind == crate::model::PlayerKind::Major
+            && !o.player.in_anarchy()
+            && let Some(quote) = &view.policy_quote
+        {
             let options = PolicyLoadoutOptions {
                 slots: view.slots,
+                maximum_cards: view.maximum_cards,
+                quote: quote.clone(),
                 current: view.current.clone(),
                 cards: view
                     .cards
@@ -47,12 +52,7 @@ pub fn from_observation(rules: &Ruleset, o: &crate::visibility::Observation) -> 
                     })
                     .collect(),
             };
-            if options.contains(&[])
-                || options
-                    .cards
-                    .iter()
-                    .any(|c| options.contains(std::slice::from_ref(&c.key)))
-            {
+            if options.first_change().is_some() {
                 out.push(
                     ActionFamily::PolicyLoadout(options),
                     Availability::Known,

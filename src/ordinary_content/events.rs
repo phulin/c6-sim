@@ -329,6 +329,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
             if let Some(d) = installed_infrastructure_rule(rules, kind)
                 && d.tier > 0
             {
+                crate::government::open_configuration(game, *actor);
                 plaza_title(game, *actor, d.tier);
                 award_legacy(rules, game, *actor, d.tier);
                 // Separate physical-completion callback, even after lifetime rewards.

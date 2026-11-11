@@ -13,62 +13,78 @@ pub struct PolicyOption {
     pub key: String,
     pub slot: PolicySlot,
 }
-/// All distinct subsets fitting the actual slots; no Cartesian products are stored.
+/// All changed maximum-feasible complete loadouts; no Cartesian products are stored.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyLoadoutOptions {
     /// Military, economic, diplomatic, wildcard after civilization effects.
     pub slots: [u32; 4],
     pub cards: Vec<PolicyOption>,
     pub current: BTreeSet<String>,
+    pub maximum_cards: usize,
+    pub quote: crate::government::ConfigurationQuote,
 }
 impl PolicyLoadoutOptions {
     pub fn contains(&self, policies: &[String]) -> bool {
         let unique: BTreeSet<_> = policies.iter().cloned().collect();
-        if unique.len() != policies.len() || unique == self.current {
+        if !self.quote.affordable
+            || policies.len() != self.maximum_cards
+            || unique.len() != policies.len()
+            || unique == self.current
+        {
             return false;
         }
         self.fits(policies)
     }
     pub fn sample(&self, rng: &mut Rng) -> Option<Vec<String>> {
-        // Every permutation/subset has nonzero support, including a full six-card loadout.
-        // A shuffled single pass needs O(cards + slots), independent of subset count.
+        // Greedy bases of this four-bin matching matroid are maximum-cardinality.
+        // Every valid complete set occurs for a permutation with its members first.
         for _ in 0..16 {
             let mut order: Vec<_> = (0..self.cards.len()).collect();
             for i in (1..order.len()).rev() {
                 let j = rng.below((i + 1) as u32)? as usize;
                 order.swap(i, j);
             }
-            let capacity = self
-                .slots
-                .iter()
-                .copied()
-                .fold(0u32, u32::saturating_add)
-                .min(self.cards.len() as u32);
-            let wanted = rng.below(capacity.saturating_add(1))? as usize;
-            let mut selected = Vec::new();
-            for i in order {
-                if selected.len() >= wanted {
-                    break;
-                }
-                selected.push(self.cards[i].key.clone());
-                // Current set exclusion is applied after constructing the complete choice.
-                if !self.fits(&selected) {
-                    selected.pop();
-                }
-            }
-            selected.sort();
+            let selected = self.greedy(order);
             if self.contains(&selected) {
                 return Some(selected);
             }
         }
-        // Deterministic small fallback ensures a finite space never loses all samples.
-        if !self.current.is_empty() {
-            return Some(Vec::new());
+        self.first_change()
+    }
+    fn greedy(&self, order: impl IntoIterator<Item = usize>) -> Vec<String> {
+        let mut selected = Vec::new();
+        for i in order {
+            if selected.len() == self.maximum_cards {
+                break;
+            }
+            selected.push(self.cards[i].key.clone());
+            if !self.fits(&selected) {
+                selected.pop();
+            }
         }
-        self.cards.iter().find_map(|c| {
-            let p = vec![c.key.clone()];
-            self.contains(&p).then_some(p)
-        })
+        selected.sort();
+        selected
+    }
+    /// A different base, if one exists, includes an element outside the current base.
+    /// Putting each such element first finds one without enumerating subsets.
+    pub fn first_change(&self) -> Option<Vec<String>> {
+        if !self.quote.affordable {
+            return None;
+        }
+        let first = self.greedy(0..self.cards.len());
+        if self.contains(&first) {
+            return Some(first);
+        }
+        for (i, card) in self.cards.iter().enumerate() {
+            if !self.current.contains(&card.key) {
+                let selected = self
+                    .greedy(std::iter::once(i).chain((0..self.cards.len()).filter(|j| *j != i)));
+                if self.contains(&selected) {
+                    return Some(selected);
+                }
+            }
+        }
+        None
     }
     fn fits(&self, policies: &[String]) -> bool {
         let mut counts = [0u32; 4];

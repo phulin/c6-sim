@@ -16,7 +16,7 @@ pub use events::{
     CombatKiller, Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event,
 };
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
-pub const SNAPSHOT_VERSION: u32 = 30;
+pub const SNAPSHOT_VERSION: u32 = 31;
 mod commands;
 mod turn;
 use crate::{
@@ -140,7 +140,7 @@ fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
     let bytes = serde_json::to_vec(rules).map_err(|e| Error::Snapshot(e.to_string()))?;
     let mut hash = 0xcbf29ce484222325u64;
     // Bind snapshots to the mechanics revision as well as installed definitions.
-    for b in b"c6-sim/rules/mechanics/v40\0".iter().copied().chain(bytes) {
+    for b in b"c6-sim/rules/mechanics/v41\0".iter().copied().chain(bytes) {
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x100000001b3);
     }
@@ -249,6 +249,9 @@ pub fn grant_research(
             .ok_or("too many repeat research completions")?;
     }
     track.clear_completed(key);
+    if civic && p.kind == PlayerKind::Major {
+        p.free_configuration = true;
+    }
     let previous_road = crate::RouteTier::for_era(p.era);
     p.era = p.era.max(definition.era);
     let road = crate::RouteTier::for_era(p.era);

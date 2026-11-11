@@ -1,4 +1,6 @@
 //! Independent approximate Plaza lifecycle; no native parity claim.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, Simulator,
     culture::{Slot, Work, WorkKind},
@@ -52,6 +54,7 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, PlotId) {
     }
     s.game.cities.get_mut(city).unwrap().population = 10;
     for (_, p) in s.game.players.iter_mut() {
+        p.gold = 1_000_000;
         p.research.selected = Some("pottery".into());
         p.civic_research.selected = Some("code_of_laws".into());
     }
@@ -71,9 +74,11 @@ fn adopt(s: &mut Simulator, key: &str) {
         },
     )
     .unwrap();
+    configuration_fixture::repair(s, s.game.active_player);
 }
 fn order(s: &mut Simulator, city: CityId, item: Production) {
     let description = format!("{item:?}");
+    configuration_fixture::repair(s, s.game.active_player);
     s.execute(
         ACTOR,
         Command::SetProduction {
@@ -190,6 +195,8 @@ fn adoption_order_return_anarchy_and_late_lower_tier_awards_are_distinct_from_co
     assert_eq!(serde_json::to_value(&s.game.rng).unwrap(), before);
     // Finish the actual owner settlements; the foreign interval at zero remains anarchy.
     for _ in 0..6 {
+        let actor = s.game.active_player;
+        configuration_fixture::repair(&mut s, actor);
         s.execute(s.game.active_player, Command::EndTurn).unwrap();
     }
     assert!(!s.game.players.get(ACTOR).unwrap().in_anarchy());
@@ -621,6 +628,7 @@ fn actual_capture_removes_plaza_before_external_keep_and_liberation() {
         .push(attacker);
     s.game.diplomacy.relation_mut(ACTOR, PlayerId(1)).at_war = true;
     s.game.active_player = PlayerId(1);
+    configuration_fixture::repair(&mut s, PlayerId(1));
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     s.execute(
         PlayerId(1),
@@ -699,6 +707,7 @@ fn found_extra(s: &mut Simulator, owner: PlayerId) -> CityId {
     });
     s.game.players.get_mut(owner).unwrap().units.push(settler);
     s.game.active_player = owner;
+    configuration_fixture::repair(s, owner);
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     s.execute(
         owner,
@@ -748,7 +757,9 @@ fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_re
         .unwrap()
         .units
         .retain(|id| *id != unblock);
+    configuration_fixture::repair(&mut s, ACTOR);
     s.execute(ACTOR, Command::EndTurn).unwrap();
+    configuration_fixture::repair(&mut s, PlayerId(1));
     s.execute(PlayerId(1), Command::EndTurn).unwrap();
     assert!(ordinary_content::pending_unit_grants(&s.game, ACTOR).is_empty());
     assert_eq!(
@@ -819,6 +830,7 @@ fn actual_noncapital_capture_allows_external_raze_after_plaza_teardown() {
         .units
         .push(attacker);
     s.game.active_player = PlayerId(1);
+    configuration_fixture::repair(&mut s, PlayerId(1));
     s.game.diplomacy.relation_mut(ACTOR, PlayerId(1)).at_war = true;
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     s.execute(

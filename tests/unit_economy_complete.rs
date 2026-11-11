@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, GameConfig, Simulator,
     civilization::CivilizationSelection,
@@ -272,6 +274,7 @@ fn purchasing_a_separate_copy_requires_its_own_stock_and_gold() {
 }
 
 fn ready_to_settle(sim: &mut Simulator, actor: PlayerId, city: CityId) {
+    configuration_fixture::repair(sim, actor);
     let p = sim.game.players.get_mut(actor).unwrap();
     p.research.selected = Some("pottery".into());
     p.civic_research.selected = Some("code_of_laws".into());
@@ -390,6 +393,12 @@ fn strategic_income_connects_revealed_sites_and_applies_one_building_cap() {
     p.technologies.extend([iron_tech, oil_tech]);
     p.resources.insert("iron".into(), 59);
     p.policies.insert("equestrian_orders".into());
+    let civic = sim.rules.policies["equestrian_orders"]
+        .requirements
+        .civic
+        .clone()
+        .unwrap();
+    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &civic, true).unwrap();
     add_district(&mut sim, city, sites[2], "encampment", "barracks");
     let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
     assert_eq!(income["iron"], 3);
@@ -427,6 +436,12 @@ fn fuel_is_paid_before_power_and_recovery_checks_remaining_stock() {
     let p = sim.game.players.get_mut(actor).unwrap();
     p.resources.insert("oil".into(), 1);
     p.policies.insert("conscription".into());
+    let civic = sim.rules.policies["conscription"]
+        .requirements
+        .civic
+        .clone()
+        .unwrap();
+    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &civic, true).unwrap();
     assert_eq!(
         unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor),
         1000

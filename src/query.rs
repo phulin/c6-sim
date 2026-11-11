@@ -1132,7 +1132,7 @@ pub(crate) fn modifiers<'a>(
     {
         result.extend(government.modifiers.iter());
     }
-    for policy in player.policies.iter().filter(|_| !player.in_anarchy()) {
+    for policy in crate::ordinary_content::active_policy_keys(rules, game, owner) {
         if let Some(p) = rules.policies.get(policy) {
             result.extend(p.modifiers.iter());
         }

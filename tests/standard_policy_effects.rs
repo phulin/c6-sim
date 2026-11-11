@@ -27,11 +27,27 @@ fn simulator() -> Simulator {
 
 fn slot(sim: &mut Simulator, keys: &[&str]) {
     let actor = PlayerId(0);
+    // Each effect fixture intentionally uses a complete small wildcard government.
+    let government = sim.game.players.get(actor).unwrap().government.clone();
+    let definition = Arc::make_mut(&mut sim.rules)
+        .governments
+        .get_mut(&government)
+        .unwrap();
+    definition.military_slots = 0;
+    definition.economic_slots = 0;
+    definition.diplomatic_slots = 0;
+    definition.wildcard_slots = keys.len() as u32;
+    sim.game.players.get_mut(actor).unwrap().free_configuration = true;
     let observation = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
     let loadout = observation.domains.ordinary_content.unwrap();
     for key in keys {
         let card = loadout.cards.iter().find(|card| card.key == *key).unwrap();
         assert_eq!(card.unavailable_reason, None, "{key}");
+    }
+    if sim.game.players.get(actor).unwrap().policies
+        == keys.iter().map(|key| (*key).into()).collect()
+    {
+        return;
     }
     sim.execute(
         actor,
@@ -244,6 +260,7 @@ fn propaganda_legacy_martial_law_and_defense_of_the_motherland_apply_weariness()
     slot(&mut sim, &["propaganda", "gov_fascism"]);
     diplomacy::record_combat(&sim.rules, &mut sim.game, actor, opponent, true, false);
     assert_eq!(sim.game.systems.diplomacy.weariness[&actor], 48);
+    sim.game.players.get_mut(actor).unwrap().free_configuration = true;
     sim.execute(
         actor,
         Command::SetGovernment {
@@ -254,6 +271,7 @@ fn propaganda_legacy_martial_law_and_defense_of_the_motherland_apply_weariness()
     slot(&mut sim, &["propaganda", "martial_law"]);
     diplomacy::record_combat(&sim.rules, &mut sim.game, actor, opponent, true, false);
     assert_eq!(sim.game.systems.diplomacy.weariness[&actor], 76);
+    sim.game.players.get_mut(actor).unwrap().free_configuration = true;
     sim.execute(
         actor,
         Command::SetGovernment {
@@ -407,6 +425,7 @@ fn native_conquest_awards_gold_for_earlier_era_units_after_combat() {
         rules: sim.rules.clone(),
         game: sim.game.clone(),
     };
+    slot(&mut baseline, &[]);
     slot(&mut sim, &["native_conquest"]);
     for simulation in [&mut sim, &mut baseline] {
         simulation

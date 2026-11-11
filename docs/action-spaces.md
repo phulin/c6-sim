@@ -29,3 +29,8 @@ Pending city dispositions take priority over pending civilian dispositions for t
 The observation constructor and each domain adapter must be reviewed separately from the representational coverage of `ActionFamily`. Having a typed variant for a domain does not establish complete discovery of its available commands. Native parity and complete Civilization VI coverage are not claimed.
 
 Ordinary attack families include a required `mode` alongside attacker and targets. Hybrid units yield separate melee and ranged families, so sampling, membership and representative commands preserve the external policy's exact choice. `Command::Attack` also requires `mode`; a defensive melee stat alone does not permit a melee attack. Unsupported modes reject without gameplay or RNG mutation.
+
+Policy loadout families now contain changed maximum-feasible complete selections,
+with actor-owned quotes and maximum-fill facts. Sampling/fallback never manufactures
+sparse repairs. Government quotes are distinct from policy-repair quotes. See
+[political configuration](policy-configuration.md).

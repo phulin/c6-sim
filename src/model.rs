@@ -156,6 +156,8 @@ pub struct Player {
     /// Adoption order within each installed tier; counts cannot reconstruct it.
     pub last_adopted_government_by_tier: BTreeMap<u8, Key>,
     pub government_phase: crate::government::GovernmentPhase,
+    /// Unconsumed political configuration opportunity; expires at own EndTurn entry.
+    pub free_configuration: bool,
     pub policies: BTreeSet<Key>,
     pub era: Era,
     pub era_score: i32,

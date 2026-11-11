@@ -74,9 +74,10 @@ Science and Democracy/Theocracy discounts) are not granted by those cards.
 Government Plaza completion now uses the latest adopted government at the building's
 matching installed tier; see [Plaza lifecycle](government-plaza-lifecycle.md) for
 award, transfer, rebuild and uncertainty rules. Government support remains bounded.
-Paid policy changes, free-change windows and their consumption are deferred;
-current validated loadout changes have no Gold charge. No save/native parity or
-complete government lifecycle claim is made.
+[Political configuration](policy-configuration.md) now supplies paid/free quotes,
+maximum-feasible complete loadouts and external repair of retained invalid cards.
+Its progression fee is an explicit simulator balance profile with no verified
+official equation. No save/native parity or complete government claim is made.
 
 Public evidence used:
 
@@ -86,3 +87,8 @@ Public evidence used:
 - [Gathering Storm government descriptions](https://www.civilopedia.net/en-US/gathering-storm/governments/government_democracy/) and the sibling government entries, reviewed in the feature proposal; direct Autocracy/Theocracy fetches returned HTTP 403 during implementation.
 - [Classical Republic public description](https://civilization.fandom.com/wiki/Classical_Republic_%28Civ6%29) supports district-qualified Housing/Amenities; the precise operational predicate above is a simulator choice.
 - [Gathering Storm public overview](https://www.well-of-souls.com/civ/civ6_gatheringstorm.html) corroborates the changed Communism clauses.
+
+Government and policy configuration have a shared, provisional paid/free economy.
+`SetPolicies` now requires maximum-feasible complete distinct eligible cards;
+retained invalid cards yield to external repair. This deliberately changes the
+old sparse-loadout contract. See [political configuration](policy-configuration.md).

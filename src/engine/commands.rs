@@ -159,7 +159,8 @@ impl Obligation {
         match (self, command) {
             (Self::Research, Command::ChooseResearch { .. })
             | (Self::Civic, Command::ChooseCivic { .. })
-            | (Self::PolicyLoadout, Command::SetPolicies { .. }) => true,
+            | (Self::PolicyLoadout, Command::SetPolicies { .. })
+            | (Self::PolicyLoadout, Command::SetGovernment { .. }) => true,
             (Self::Production(a), Command::SetProduction { city, .. }) => a == city,
             (
                 Self::Defection(a),

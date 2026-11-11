@@ -1,4 +1,6 @@
 //! Independent approximate public-reference government profile; no native parity claim.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator, culture, diplomacy,
     ids::*,
@@ -83,6 +85,7 @@ fn adopt(s: &mut Simulator, key: &str) {
         },
     )
     .unwrap();
+    configuration_fixture::repair(s, s.game.active_player);
 }
 fn district(s: &mut Simulator, city: CityId, plot: PlotId, key: &str) -> DistrictId {
     let id = s.game.districts.insert(District {
@@ -96,6 +99,7 @@ fn district(s: &mut Simulator, city: CityId, plot: PlotId, key: &str) -> Distric
     id
 }
 fn order(s: &mut Simulator, city: CityId, item: Production) {
+    configuration_fixture::repair(s, s.game.active_player);
     s.execute(
         s.game.active_player,
         Command::SetProduction {
@@ -113,6 +117,7 @@ fn end(s: &mut Simulator) {
             order(s, city, Production::Unit("scout".into()));
         }
     }
+    configuration_fixture::repair(s, s.game.active_player);
     s.execute(s.game.active_player, Command::EndTurn).unwrap();
 }
 fn neutral(s: &mut Simulator) {
@@ -123,6 +128,7 @@ fn neutral(s: &mut Simulator) {
     p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, "neutral");
     p.government_phase = c6_sim::government::GovernmentPhase::Stable;
     p.policies.clear();
+    configuration_fixture::repair(s, s.game.active_player);
 }
 fn paired(s: &Simulator) -> Simulator {
     Simulator {
@@ -480,6 +486,7 @@ fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_s
     neutral(&mut s);
     let naturalist = culture::naturalist_cost(&s.rules, &s.game, PlayerId(0));
     let rock = c6_sim::rock_bands::purchase_cost(&s.rules, &s.game, PlayerId(0));
+    s.game.players.get_mut(PlayerId(0)).unwrap().gold = 100_000;
     adopt(&mut s, "theocracy");
     assert_eq!(
         culture::naturalist_cost(&s.rules, &s.game, PlayerId(0)),
@@ -674,13 +681,7 @@ fn owner_settlement_favor_legacy_and_anarchy_snapshot_restore() {
         .entry(PlayerId(0))
         .or_default()
         .insert("gov_monarchy".into());
-    s.execute(
-        PlayerId(0),
-        Command::SetPolicies {
-            policies: vec!["gov_monarchy".into()],
-        },
-    )
-    .unwrap();
+    configuration_fixture::select(&mut s, PlayerId(0), &["gov_monarchy"]);
     let prior = s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor;
     end(&mut s);
     assert_eq!(
@@ -877,13 +878,7 @@ fn government_and_legacy_membership_stay_distinct() {
         .is_err()
     );
     adopt(&mut s, "democracy");
-    s.execute(
-        PlayerId(0),
-        Command::SetPolicies {
-            policies: vec!["gov_monarchy".into()],
-        },
-    )
-    .unwrap();
+    configuration_fixture::select(&mut s, PlayerId(0), &["gov_monarchy"]);
     assert!(
         s.execute(
             PlayerId(0),
@@ -1060,6 +1055,7 @@ fn tier_favor_replaces_flat_upkeep_placeholder_including_chiefdom_and_tier_four(
 fn theological_modifier_removal_has_no_named_fallback_and_fascist_weariness_is_installed() {
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);
+    s.game.players.get_mut(PlayerId(0)).unwrap().gold = 100_000;
     adopt(&mut s, "theocracy");
     s.game.units = Default::default();
     for (_, player) in s.game.players.iter_mut() {
@@ -1158,6 +1154,7 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
     use c6_sim::systems::SystemCommand;
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);
+    s.game.players.get_mut(PlayerId(0)).unwrap().gold = 100_000;
     adopt(&mut s, "theocracy");
     s.game.units = Default::default();
     for (_, player) in s.game.players.iter_mut() {

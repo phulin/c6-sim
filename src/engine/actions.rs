@@ -85,7 +85,16 @@ pub(super) enum PreparedAction<'r, C> {
     Harvest(harvest::Plan<'r>),
     RemoveImprovement(harvest::RemovalPlan),
     Espionage(crate::espionage::Plan),
+    Configuration {
+        target: ConfigurationTarget,
+        gold_cost: i32,
+    },
     Legacy(C),
+}
+
+pub(super) enum ConfigurationTarget {
+    Government(String),
+    Policies(Vec<String>),
 }
 
 pub(super) struct MovementAttempt {
@@ -231,8 +240,18 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             )
             .is_friendly();
             let facts = crate::unit_economy::adapter::upgrade_facts(game, *unit);
-            return crate::unit_economy::plan_upgrade(rules, u, p, friendly, facts)
-                .map(|plan| PreparedAction::Upgrade { unit: *unit, plan });
+            let eligible_policies = crate::ordinary_content::active_policy_keys(rules, game, actor)
+                .cloned()
+                .collect();
+            return crate::unit_economy::plan_upgrade(
+                rules,
+                u,
+                p,
+                friendly,
+                &eligible_policies,
+                facts,
+            )
+            .map(|plan| PreparedAction::Upgrade { unit: *unit, plan });
         }
         Command::ImproveTile { .. }
         | Command::RepairTile { .. }
@@ -345,14 +364,42 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                     && p.government != *government
                     && requirements(game, actor, &d.requirements),
                 "government unavailable",
-            )
+            )?;
+            let quote = crate::government::configuration_quote(
+                rules,
+                game,
+                actor,
+                crate::government::ConfigurationKind::Government,
+            )?;
+            require(
+                quote.affordable,
+                "insufficient Gold for political configuration",
+            )?;
+            return Ok(PreparedAction::Configuration {
+                target: ConfigurationTarget::Government(government.clone()),
+                gold_cost: quote.gold_cost,
+            });
         }
         Command::SetPolicies { policies } => {
             require(
                 p.kind == PlayerKind::Major,
                 "policies require a major player",
             )?;
-            crate::ordinary_content::policy_loadout_allowed(rules, game, actor, policies)
+            crate::ordinary_content::policy_loadout_allowed(rules, game, actor, policies)?;
+            let quote = crate::government::configuration_quote(
+                rules,
+                game,
+                actor,
+                crate::government::ConfigurationKind::Policies,
+            )?;
+            require(
+                quote.affordable,
+                "insufficient Gold for political configuration",
+            )?;
+            return Ok(PreparedAction::Configuration {
+                target: ConfigurationTarget::Policies(policies.clone()),
+                gold_cost: quote.gold_cost,
+            });
         }
         Command::System(crate::systems::SystemCommand::Air(crate::air::Command::Pillage {
             unit,
@@ -406,7 +453,7 @@ fn blocking_obligations<'a>(
         .get(actor)
         .is_some_and(|p| {
             p.kind == PlayerKind::Major
-                && !crate::ordinary_content::policy_loadout_fits(rules, game, actor)
+                && !crate::ordinary_content::policy_loadout_ready(rules, game, actor)
         })
         .then_some(Obligation::PolicyLoadout);
     civilians.chain(captures).chain(policy)
@@ -485,6 +532,26 @@ pub(super) fn apply(
     let mut events = Vec::new();
     let mut movement = None;
     match action {
+        PreparedAction::Configuration { target, gold_cost } => {
+            let p = game.players.get_mut(actor).unwrap();
+            p.gold -= gold_cost;
+            p.free_configuration = false;
+            match target {
+                ConfigurationTarget::Government(destination) => {
+                    crate::government::adopt(rules, game, actor, destination)
+                }
+                ConfigurationTarget::Policies(policies) => {
+                    if policies.len() >= 6 {
+                        research_boosts::record(
+                            game,
+                            actor,
+                            BoostEvent::Occurred(Historical::GovernmentWithSixPolicies),
+                        );
+                    }
+                    game.players.get_mut(actor).unwrap().policies = policies.into_iter().collect();
+                }
+            }
+        }
         PreparedAction::Attack {
             attacker,
             target,
@@ -699,18 +766,8 @@ fn apply_legacy(
             game.cities.get_mut(city).unwrap().focus = focus;
             assign_citizens(rules, game, city);
         }
-        Command::SetGovernment { government } => {
-            crate::government::adopt(rules, game, actor, government);
-        }
-        Command::SetPolicies { policies } => {
-            if policies.len() >= 6 {
-                research_boosts::record(
-                    game,
-                    actor,
-                    BoostEvent::Occurred(Historical::GovernmentWithSixPolicies),
-                );
-            }
-            game.players.get_mut(actor).unwrap().policies = policies.into_iter().collect()
+        Command::SetGovernment { .. } | Command::SetPolicies { .. } => {
+            unreachable!("configuration has a prepared action")
         }
         Command::System(command) => {
             events.extend(crate::systems::apply(rules, game, actor, command))
@@ -1442,6 +1499,7 @@ pub(super) fn complete_production(
             events.push(format!("Completed {kind}"));
         }
         Production::Wonder { kind, plot, layout } => {
+            let previous_slots = crate::ordinary_content::policy_slots(rules, game, actor).ok();
             crate::production::complete_wonder_site(rules, game, city, &kind, plot, &layout);
             if let crate::model::WonderLayout::Canal(plan) = &layout {
                 crate::canals::complete_sides(rules, game, city, plan);
@@ -1450,6 +1508,7 @@ pub(super) fn complete_production(
                 crate::bridges::complete(game, plot, *axis);
             }
             game.world.wonders.insert(kind.clone(), city);
+            crate::government::slots_changed(rules, game, actor, previous_slots);
             crate::religion::wonder_completed(rules, game, city, &kind);
             let req = &rules.wonders[&kind].requirements;
             let era = req

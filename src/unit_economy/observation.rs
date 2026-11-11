@@ -6,6 +6,16 @@ pub fn observed_upgrades(rules: &Ruleset, view: &Observation) -> Vec<Command> {
     let (Some(tactics), Some(trade)) = (&view.domains.tactics, &view.domains.trade) else {
         return Vec::new();
     };
+    if !view.player.policies.is_empty() && view.domains.ordinary_content.is_none() {
+        return Vec::new();
+    }
+    let eligible_policies = view
+        .player
+        .policies
+        .iter()
+        .filter(|key| crate::ordinary_content::observed_policy_active(view, key))
+        .cloned()
+        .collect();
     view.units
         .iter()
         .filter_map(|(id, unit_view)| {
@@ -23,9 +33,16 @@ pub fn observed_upgrades(rules: &Ruleset, view: &Observation) -> Vec<Command> {
                 && view.known_tiles.get(&unit.plot).is_some_and(|tile| {
                     crate::territory::from_observation(view, tile.owner).is_friendly()
                 });
-            plan_upgrade(rules, unit, &view.player, friendly_territory, facts)
-                .ok()
-                .map(|_| Command::UpgradeUnit { unit: *id })
+            plan_upgrade(
+                rules,
+                unit,
+                &view.player,
+                friendly_territory,
+                &eligible_policies,
+                facts,
+            )
+            .ok()
+            .map(|_| Command::UpgradeUnit { unit: *id })
         })
         .collect()
 }

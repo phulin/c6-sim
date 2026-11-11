@@ -75,7 +75,15 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
             out.push(ActionFamily::Navigation(NavigationOptions{unit:*id,destinations}),Availability::Conditional{reason:"Movement order resolution may reveal an obstruction or stop at inaccessible terrain".into()},vec![]);
         }
         if def.can_found
-            && !crate::ordinary_content::no_settlers_for_player(rules, &o.player)
+            && (o.player.policies.is_empty() || o.domains.ordinary_content.is_some())
+            && !o
+                .player
+                .policies
+                .iter()
+                .filter(|key| crate::ordinary_content::observed_policy_active(o, key))
+                .filter_map(|key| rules.policies.get(key))
+                .flat_map(|p| &p.effects)
+                .any(|e| e == &crate::ordinary_content::PolicyEffect::NoSettlers)
             && o.player.kind == PlayerKind::Major
             && o.founding
                 .get(id)

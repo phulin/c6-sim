@@ -1,0 +1,819 @@
+//! Provisional independent political configuration profile, not native parity.
+use c6_sim::{
+    Command, Simulator,
+    action_space::{self, ActionFamily, PolicyLoadoutOptions, PolicyOption},
+    engine::{self, Obligation},
+    government::{self, ConfigurationKind as Kind, ConfigurationPricing},
+    ids::*,
+    model::*,
+    ordinary_content,
+    rng::Rng,
+    rules::{GovernmentDef, PolicyDef, PolicySlot, Requirements, Ruleset},
+    setup::{GameConfig, new_game},
+};
+use std::{collections::BTreeSet, sync::Arc};
+const A: PlayerId = PlayerId(0);
+fn rules() -> Ruleset {
+    let mut r = Ruleset::stock();
+    r.policies.clear();
+    for (key, slot) in [
+        ("m1", PolicySlot::Military),
+        ("m2", PolicySlot::Military),
+        ("e1", PolicySlot::Economic),
+        ("e2", PolicySlot::Economic),
+    ] {
+        r.policies.insert(
+            key.into(),
+            PolicyDef {
+                slot,
+                requirements: Requirements {
+                    civic: Some("code_of_laws".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+    }
+    for key in ["gov_a", "gov_b", "gov_c"] {
+        r.governments.insert(
+            key.into(),
+            GovernmentDef {
+                military_slots: 1,
+                economic_slots: 1,
+                ..Default::default()
+            },
+        );
+    }
+    r
+}
+fn fixture(r: Ruleset) -> Simulator {
+    let game = new_game(
+        &r,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    Simulator::new(Arc::new(r), game).unwrap()
+}
+fn grant(s: &mut Simulator, key: &str, civic: bool) -> bool {
+    engine::grant_research(&s.rules, &mut s.game, A, key, civic).unwrap()
+}
+fn set(s: &mut Simulator, cards: &[&str]) {
+    s.execute(
+        A,
+        Command::SetPolicies {
+            policies: cards.iter().map(|k| (*k).into()).collect(),
+        },
+    )
+    .unwrap();
+}
+fn quote(s: &Simulator, kind: Kind) -> government::ConfigurationQuote {
+    government::configuration_quote(&s.rules, &s.game, A, kind).unwrap()
+}
+fn reject_pure(s: &mut Simulator, command: Command) {
+    let before = serde_json::to_vec(&s.game).unwrap();
+    assert!(s.validate(A, &command).is_err());
+    assert!(s.execute(A, command).is_err());
+    assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
+}
+#[test]
+fn civic_opportunity_complete_commit_price_debit_and_rejection_purity() {
+    let mut s = fixture(rules());
+    assert!(grant(&mut s, "code_of_laws", true));
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    for cards in [vec![], vec!["m1"], vec!["m1", "m1"], vec!["m1", "m2"]] {
+        reject_pure(
+            &mut s,
+            Command::SetPolicies {
+                policies: cards.into_iter().map(str::to_owned).collect(),
+            },
+        );
+    }
+    s.game.players.get_mut(A).unwrap().gold = 30_000;
+    set(&mut s, &["m1", "e1"]);
+    assert!(!s.game.players.get(A).unwrap().free_configuration);
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, 10_500);
+    reject_pure(
+        &mut s,
+        Command::SetPolicies {
+            policies: vec!["e1".into(), "m1".into()],
+        },
+    );
+    set(&mut s, &["m2", "e1"]);
+    assert_eq!(s.game.players.get(A).unwrap().gold, 19_500);
+    s.game.players.get_mut(A).unwrap().gold = 10_499;
+    reject_pure(
+        &mut s,
+        Command::SetPolicies {
+            policies: vec!["m2".into(), "e2".into()],
+        },
+    );
+    assert!(!grant(&mut s, "code_of_laws", true));
+    assert!(!s.game.players.get(A).unwrap().free_configuration);
+}
+#[test]
+fn government_quote_ignores_repair_and_accompanying_cards_are_free() {
+    let mut s = fixture(rules());
+    grant(&mut s, "code_of_laws", true);
+    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    s.execute(
+        A,
+        Command::SetGovernment {
+            government: "gov_a".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(s.game.players.get(A).unwrap().gold, 50_000);
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, 0);
+    assert_eq!(quote(&s, Kind::Government).gold_cost, 10_500);
+    // Government changes remain available through the card-repair blocker but pay their own quote.
+    s.execute(
+        A,
+        Command::SetGovernment {
+            government: "gov_b".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(s.game.players.get(A).unwrap().gold, 39_500);
+    set(&mut s, &["m1", "e1"]);
+    assert_eq!(s.game.players.get(A).unwrap().gold, 39_500);
+    s.execute(
+        A,
+        Command::SetGovernment {
+            government: "gov_c".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(s.game.players.get(A).unwrap().gold, 29_000);
+    assert!(s.game.players.get(A).unwrap().policies.is_empty());
+}
+#[test]
+fn provisional_curve_speed_rounding_zero_and_overflow() {
+    let p = ConfigurationPricing::default();
+    for (speed, expected) in [
+        (0, 11_500),
+        (50, 5750),
+        (67, 7705),
+        (100, 11_500),
+        (150, 17_250),
+        (300, 34_500),
+    ] {
+        assert_eq!(
+            government::paid_configuration_cost(&p, 3, speed).unwrap(),
+            expected
+        );
+    }
+    assert_eq!(
+        government::paid_configuration_cost(
+            &ConfigurationPricing {
+                base_gold: 1,
+                per_completed_civic_gold: 0
+            },
+            0,
+            67
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        government::paid_configuration_cost(
+            &ConfigurationPricing {
+                base_gold: 0,
+                per_completed_civic_gold: 0
+            },
+            usize::MAX,
+            u32::MAX
+        )
+        .unwrap(),
+        0
+    );
+    assert!(
+        government::paid_configuration_cost(
+            &ConfigurationPricing {
+                base_gold: -1,
+                per_completed_civic_gold: 0
+            },
+            0,
+            100
+        )
+        .is_err()
+    );
+    assert!(government::paid_configuration_cost(&p, usize::MAX, u32::MAX).is_err());
+    let mut r = rules();
+    r.political_configuration_pricing.base_gold = -1;
+    let game = new_game(&r, GameConfig::default()).unwrap();
+    assert!(Simulator::new(Arc::new(r), game).is_err());
+}
+#[test]
+fn repeatable_grants_reopen_but_count_one_identity_and_technology_does_not() {
+    let mut s = fixture(rules());
+    grant(&mut s, "code_of_laws", true);
+    set(&mut s, &["m1", "e1"]);
+    grant(&mut s, "pottery", false);
+    assert!(!s.game.players.get(A).unwrap().free_configuration);
+    grant(&mut s, "future_civic", true);
+    set(&mut s, &["m2", "e1"]);
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, 11_000);
+    grant(&mut s, "future_civic", true);
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    assert_eq!(s.game.players.get(A).unwrap().civics.len(), 2);
+    set(&mut s, &["m1", "e2"]);
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, 11_000);
+}
+#[test]
+fn ineligible_cards_are_retained_pending_external_repair_and_snapshot_roundtrip() {
+    let mut r = rules();
+    r.policies.get_mut("m1").unwrap().eligibility.max_era = Era::Ancient;
+    r.policies.get_mut("m1").unwrap().effects = vec![ordinary_content::PolicyEffect::NoSettlers];
+    let mut s = fixture(r);
+    grant(&mut s, "code_of_laws", true);
+    set(&mut s, &["m1", "e1"]);
+    assert!(ordinary_content::no_settlers(&s.rules, &s.game, A));
+    s.game.world.era = Era::Classical;
+    assert!(!ordinary_content::no_settlers(&s.rules, &s.game, A));
+    assert!(s.game.players.get(A).unwrap().policies.contains("m1"));
+    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, 0);
+    assert_eq!(quote(&s, Kind::Government).gold_cost, 10_500);
+    reject_pure(&mut s, Command::EndTurn);
+    let snapshot = s.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    assert_eq!(snapshot, restored.snapshot_json().unwrap());
+    set(&mut restored, &["m2", "e1"]);
+    assert!(
+        !restored
+            .decision()
+            .mandatory
+            .contains(&Obligation::PolicyLoadout)
+    );
+    // Required state is also checked directly without assuming Store's wire representation.
+    let mut player = serde_json::to_value(s.game.players.get(A).unwrap()).unwrap();
+    player.as_object_mut().unwrap().remove("free_configuration");
+    assert!(serde_json::from_value::<Player>(player).is_err());
+}
+#[test]
+fn observed_quotes_complete_families_and_zero_catalog_do_not_deadlock() {
+    let mut s = fixture(rules());
+    grant(&mut s, "code_of_laws", true);
+    let before = serde_json::to_vec(&s.game).unwrap();
+    let observation = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
+    let view = observation.domains.ordinary_content.as_ref().unwrap();
+    assert_eq!(view.maximum_cards, 2);
+    assert_eq!(view.policy_quote, Some(quote(&s, Kind::Policies)));
+    assert_eq!(view.government_quote, Some(quote(&s, Kind::Government)));
+    let space = action_space::from_observation(&s.rules, &observation);
+    assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
+    assert!(space.contains(&Command::SetPolicies {
+        policies: vec!["m1".into(), "e1".into()]
+    }));
+    assert!(!space.contains(&Command::SetPolicies { policies: vec![] }));
+    let mut rng = Rng::new(17);
+    for family in &space.families {
+        if let ActionFamily::PolicyLoadout(options) = &family.choices {
+            for _ in 0..100 {
+                let target = options.sample(&mut rng).unwrap();
+                assert_eq!(target.len(), 2);
+                assert!(
+                    s.validate(A, &Command::SetPolicies { policies: target })
+                        .is_ok()
+                );
+            }
+        }
+    }
+    let mut r = rules();
+    r.policies.clear();
+    let empty = fixture(r);
+    assert!(
+        !empty
+            .decision()
+            .mandatory
+            .contains(&Obligation::PolicyLoadout)
+    );
+    assert_eq!(
+        ordinary_content::policy_loadout(&empty.rules, &empty.game, A)
+            .unwrap()
+            .maximum_cards,
+        0
+    );
+}
+#[test]
+fn maximum_matching_and_fallback_find_only_complete_changes() {
+    for (slots, expected_rank) in [
+        ([2, 0, 0, 0], 2),
+        ([1, 1, 0, 1], 3),
+        ([0, 0, 0, 3], 3),
+        ([8, 8, 8, 8], 4),
+        ([0; 4], 0),
+    ] {
+        let cards = vec![
+            PolicyOption {
+                key: "m1".into(),
+                slot: PolicySlot::Military,
+            },
+            PolicyOption {
+                key: "m2".into(),
+                slot: PolicySlot::Military,
+            },
+            PolicyOption {
+                key: "e1".into(),
+                slot: PolicySlot::Economic,
+            },
+            PolicyOption {
+                key: "w1".into(),
+                slot: PolicySlot::Wildcard,
+            },
+        ];
+        let maximum = ordinary_content::maximum_policy_cards(slots, cards.iter().map(|c| c.slot));
+        assert_eq!(maximum, expected_rank);
+        let mut options = PolicyLoadoutOptions {
+            slots,
+            cards,
+            maximum_cards: maximum,
+            current: BTreeSet::new(),
+            quote: government::ConfigurationQuote {
+                gold_cost: 0,
+                affordable: true,
+                free_opportunity: false,
+                repair_required: true,
+            },
+        };
+        let mut targets = Vec::new();
+        for mask in 0..16 {
+            let target: Vec<_> = options
+                .cards
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, c)| c.key.clone())
+                .collect();
+            if options.contains(&target) {
+                targets.push(target);
+            }
+        }
+        assert_eq!(options.first_change().is_some(), !targets.is_empty());
+        for current in targets.clone() {
+            options.current = current.into_iter().collect();
+            let alternative = targets
+                .iter()
+                .any(|t| t.iter().cloned().collect::<BTreeSet<_>>() != options.current);
+            assert_eq!(options.first_change().is_some(), alternative);
+            if let Some(target) = options.sample(&mut Rng::new(9)) {
+                assert!(options.contains(&target));
+            }
+        }
+    }
+}
+
+fn ready_end(s: &mut Simulator, actor: PlayerId) {
+    // Trusted fixture setup selects unfinished tracks; tested transitions still use EndTurn.
+    let p = s.game.players.get_mut(actor).unwrap();
+    p.research.selected = Some("pottery".into());
+    p.civic_research.selected = Some(
+        if p.civics.contains("code_of_laws") {
+            "craftsmanship"
+        } else {
+            "code_of_laws"
+        }
+        .into(),
+    );
+    for city in p.cities.clone() {
+        c6_sim::production::select(
+            &s.rules,
+            &mut s.game,
+            city,
+            Production::Unit("scout".into()),
+        )
+        .unwrap();
+    }
+}
+#[test]
+fn successful_endturn_expires_old_opportunity_and_outgoing_completion_survives() {
+    let mut s = fixture(rules());
+    let found = s
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    s.execute(A, found).unwrap();
+    grant(&mut s, "code_of_laws", true);
+    set(&mut s, &["m1", "e1"]);
+    grant(&mut s, "foreign_trade", true);
+    ready_end(&mut s, A);
+    ready_end(&mut s, PlayerId(1));
+    // One full own activation without a new trigger expires the old bit.
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    s.execute(A, Command::EndTurn).unwrap();
+    assert!(!s.game.players.get(A).unwrap().free_configuration);
+    let other = s.game.active_player;
+    s.execute(other, Command::EndTurn).unwrap();
+    assert_eq!(s.game.active_player, A);
+    // Actual culture accrual completes a nearly funded civic during outgoing settlement.
+    let cost = c6_sim::research::full_cost(
+        &s.rules,
+        &s.game,
+        c6_sim::research::ResearchKind::Civic,
+        "craftsmanship",
+    )
+    .unwrap();
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .civic_research
+        .investments
+        .insert("craftsmanship".into(), cost - 1);
+    s.execute(A, Command::EndTurn).unwrap();
+    assert!(
+        s.game
+            .players
+            .get(A)
+            .unwrap()
+            .civics
+            .contains("craftsmanship")
+    );
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    let other = s.game.active_player;
+    s.execute(other, Command::EndTurn).unwrap();
+    assert_eq!(s.game.active_player, A);
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+}
+#[test]
+fn instant_selected_civic_publishes_free_opportunity_without_advancing_activation() {
+    let mut s = fixture(rules());
+    s.game.players.get_mut(A).unwrap().civic_research.overflow = 100_000;
+    let rng = serde_json::to_vec(&s.game.rng).unwrap();
+    s.execute(
+        A,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(s.game.active_player, A);
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert_eq!(rng, serde_json::to_vec(&s.game.rng).unwrap());
+    set(&mut s, &["m1", "e1"]);
+    assert!(!s.game.players.get(A).unwrap().free_configuration);
+}
+#[test]
+fn world_era_opportunity_and_dark_age_departure_use_world_context() {
+    let mut r = rules();
+    r.policies.get_mut("m1").unwrap().eligibility.dark_age = true;
+    let mut s = fixture(r);
+    grant(&mut s, "code_of_laws", true);
+    s.game.systems.environment.eras.get_mut(&A).unwrap().age = c6_sim::environment::Age::Dark;
+    set(&mut s, &["m1", "e1"]);
+    // Player era alone does not open a configuration opportunity.
+    grant(&mut s, "rocketry", false);
+    assert!(!s.game.players.get(A).unwrap().free_configuration);
+    s.game.turn = 100;
+    s.game.players.get_mut(A).unwrap().era_score = 100;
+    c6_sim::environment::on_round(&s.rules, &mut s.game);
+    assert_eq!(s.game.world.era, Era::Classical);
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(s.game.players.get(A).unwrap().policies.contains("m1"));
+}
+#[test]
+fn insufficient_catalog_is_complete_and_new_eligibility_requires_external_fill() {
+    let mut r = rules();
+    r.policies.retain(|key, _| key == "m1");
+    let mut s = fixture(r);
+    grant(&mut s, "code_of_laws", true);
+    set(&mut s, &["m1"]);
+    assert!(!s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert_eq!(
+        ordinary_content::policy_loadout(&s.rules, &s.game, A)
+            .unwrap()
+            .maximum_cards,
+        1
+    );
+    let mut r = rules();
+    r.policies.get_mut("e1").unwrap().requirements.civic = Some("craftsmanship".into());
+    r.policies.get_mut("e2").unwrap().requirements.civic = Some("craftsmanship".into());
+    let mut s = fixture(r);
+    grant(&mut s, "code_of_laws", true);
+    set(&mut s, &["m1"]);
+    grant(&mut s, "craftsmanship", true);
+    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, 0);
+    set(&mut s, &["m1", "e1"]);
+}
+
+fn found_city(s: &mut Simulator) -> (CityId, Vec<PlotId>) {
+    let command = s
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    s.execute(A, command).unwrap();
+    let city = s.game.players.get(A).unwrap().cities[0];
+    let center = s.game.cities.get(city).unwrap().plot;
+    let plots = s.game.board.neighbors(center);
+    s.game.cities.get_mut(city).unwrap().population = 10;
+    for plot in &plots {
+        s.game.cities.get_mut(city).unwrap().territory.insert(*plot);
+        let tile = s.game.board.get_mut(*plot).unwrap();
+        tile.owner = Some(A);
+        tile.terrain = Terrain::Grassland;
+        tile.feature = None;
+        tile.original_vegetation = OriginalVegetation::Absent;
+        tile.hills = false;
+        tile.resource = None;
+        tile.improvement = None;
+    }
+    (city, plots)
+}
+fn complete_physical(s: &mut Simulator, city: CityId, item: Production) {
+    c6_sim::production::select(&s.rules, &mut s.game, city, item.clone()).unwrap();
+    let cost = c6_sim::query::production_cost_in_city(&s.rules, &s.game, city, &item).unwrap();
+    c6_sim::production::add(&s.rules, &mut s.game, city, cost).unwrap();
+    assert!(engine::complete_city_production(
+        &s.rules,
+        &mut s.game,
+        city,
+        &mut vec![]
+    ));
+    if s.decision().mandatory.contains(&Obligation::PolicyLoadout) {
+        return;
+    }
+    // A harmless checked command drains the actual queued completion callbacks.
+    let old = s.game.cities.get(city).unwrap().focus;
+    let focus = if old == CitizenFocus::Food {
+        CitizenFocus::Production
+    } else {
+        CitizenFocus::Food
+    };
+    s.execute(A, Command::SetCitizenFocus { city, focus })
+        .unwrap();
+}
+#[test]
+fn physical_plaza_building_opens_opportunity_but_district_and_repair_do_not() {
+    let mut r = rules();
+    r.governments.get_mut("gov_a").unwrap().tier = 1;
+    let mut s = fixture(r);
+    let (city, plots) = found_city(&mut s);
+    grant(&mut s, "code_of_laws", true);
+    grant(&mut s, "state_workforce", true);
+    s.execute(
+        A,
+        Command::SetGovernment {
+            government: "gov_a".into(),
+        },
+    )
+    .unwrap();
+    set(&mut s, &["m1", "e1"]);
+    complete_physical(
+        &mut s,
+        city,
+        Production::District {
+            kind: "government_plaza".into(),
+            plot: plots[0],
+            layout: Default::default(),
+        },
+    );
+    assert!(!s.game.players.get(A).unwrap().free_configuration);
+    complete_physical(&mut s, city, Production::Building("ancestral_hall".into()));
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    set(&mut s, &["m2", "e1"]);
+    let district = s.game.board.get(plots[0]).unwrap().district.unwrap();
+    s.game
+        .districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged("ancestral_hall", true);
+    assert!(!s.game.players.get(A).unwrap().free_configuration);
+    complete_physical(
+        &mut s,
+        city,
+        Production::Repair(c6_sim::tactics::RepairTarget::Building {
+            district,
+            building: "ancestral_hall".into(),
+        }),
+    );
+    assert!(!s.game.players.get(A).unwrap().free_configuration);
+}
+#[test]
+fn physical_wonder_slot_gain_and_transfer_suspend_overcapacity_until_repair() {
+    let mut r = rules();
+    r.policies.get_mut("m1").unwrap().effects = vec![ordinary_content::PolicyEffect::NoSettlers];
+    // A bounded fixture wonder uses the stock slot capability and ordinary physical lifecycle.
+    let mut wonder = r.wonders["forbidden_city"].clone();
+    wonder.requirements = Default::default();
+    r.wonders.insert("configuration_wonder".into(), wonder);
+    let mut s = fixture(r);
+    let (city, plots) = found_city(&mut s);
+    grant(&mut s, "code_of_laws", true);
+    set(&mut s, &["m1", "e1"]);
+    complete_physical(
+        &mut s,
+        city,
+        Production::Wonder {
+            kind: "configuration_wonder".into(),
+            plot: plots[0],
+            layout: Default::default(),
+        },
+    );
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    assert_eq!(
+        ordinary_content::policy_slots(&s.rules, &s.game, A).unwrap(),
+        [1, 1, 0, 1]
+    );
+    set(&mut s, &["m1", "e1", "e2"]);
+    assert!(ordinary_content::no_settlers(&s.rules, &s.game, A));
+    s.game
+        .systems
+        .congress
+        .active
+        .push(c6_sim::congress::Enactment {
+            resolution: c6_sim::congress::Resolution::PolicyTreaty,
+            side: c6_sim::congress::Side::A,
+            target: c6_sim::congress::Target::Policy("m1".into()),
+            expires: 1000,
+        });
+    assert_eq!(c6_sim::congress::policy_favor(&s.rules, &s.game, A), 1);
+    // Existing city ownership transition transfers the installed wonder's slot source.
+    engine::transfer_city(&s.rules, &mut s.game, city, PlayerId(1)).unwrap();
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    assert!(s.game.players.get(PlayerId(1)).unwrap().free_configuration);
+    assert_eq!(s.game.players.get(A).unwrap().policies.len(), 3);
+    assert_eq!(c6_sim::congress::policy_favor(&s.rules, &s.game, A), 0);
+    assert!(!ordinary_content::no_settlers(&s.rules, &s.game, A));
+    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    let view = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
+    assert!(
+        !view
+            .domains
+            .ordinary_content
+            .as_ref()
+            .unwrap()
+            .effects_enabled
+    );
+    let snapshot = s.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    set(&mut restored, &["m1", "e1"]);
+    assert_eq!(
+        c6_sim::congress::policy_favor(&restored.rules, &restored.game, A),
+        1
+    );
+    assert!(ordinary_content::no_settlers(
+        &restored.rules,
+        &restored.game,
+        A
+    ));
+}
+
+#[test]
+fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
+    use c6_sim::congress::{self as c, Agenda, Command as C, Resolution, Session, Side, Target};
+    let mut s = fixture(rules());
+    grant(&mut s, "code_of_laws", true);
+    set(&mut s, &["m1", "e1"]);
+    for (_, p) in s.game.players.iter_mut() {
+        p.diplomatic_favor = 1000;
+    }
+    s.game.systems.congress.session = Some(Session {
+        opened: s.game.turn,
+        participants: vec![A, PlayerId(1)],
+        agenda: vec![Agenda {
+            resolution: Resolution::WorldIdeology,
+            ballots: Default::default(),
+        }],
+    });
+    for actor in [A, PlayerId(1)] {
+        let vote = C::Vote {
+            agenda: 0,
+            side: Side::A,
+            target: Target::Government("chiefdom".into()),
+            votes: 1,
+        };
+        c::validate(&s.rules, &s.game, actor, &vote).unwrap();
+        c::apply(&s.rules, &mut s.game, actor, vote);
+    }
+    assert_eq!(
+        ordinary_content::policy_slots(&s.rules, &s.game, A).unwrap(),
+        [1, 1, 0, 1]
+    );
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    assert!(s.game.players.get(PlayerId(1)).unwrap().free_configuration);
+    set(&mut s, &["m1", "e1", "e2"]);
+    let expiry = s
+        .game
+        .systems
+        .congress
+        .active
+        .iter()
+        .find(|e| e.resolution == Resolution::WorldIdeology)
+        .unwrap()
+        .expires;
+    s.game.turn = expiry;
+    assert!(!s.game.players.get(A).unwrap().free_configuration);
+    c::on_round(&s.rules, &mut s.game);
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    assert_eq!(
+        ordinary_content::policy_slots(&s.rules, &s.game, A).unwrap(),
+        [1, 1, 0, 0]
+    );
+    assert!(!ordinary_content::policy_effects_enabled(
+        &s.rules, &s.game, A
+    ));
+    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    set(&mut s, &["m1", "e1"]);
+    assert!(ordinary_content::policy_effects_enabled(
+        &s.rules, &s.game, A
+    ));
+}
+
+#[test]
+fn installed_zero_cost_is_usable_and_purchase_discounts_do_not_change_configuration() {
+    let mut r = rules();
+    r.governments
+        .get_mut("chiefdom")
+        .unwrap()
+        .abilities
+        .gold_purchase_discount = 100;
+    let mut s = fixture(r.clone());
+    grant(&mut s, "code_of_laws", true);
+    set(&mut s, &["m1", "e1"]);
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, 10_500);
+    s.game.players.get_mut(A).unwrap().gold = 0;
+    reject_pure(
+        &mut s,
+        Command::SetGovernment {
+            government: "gov_a".into(),
+        },
+    );
+    r.political_configuration_pricing = ConfigurationPricing {
+        base_gold: 0,
+        per_completed_civic_gold: 0,
+    };
+    let mut s = fixture(r);
+    s.game.players.get_mut(A).unwrap().gold = 0;
+    grant(&mut s, "code_of_laws", true);
+    set(&mut s, &["m1", "e1"]);
+    set(&mut s, &["m2", "e2"]);
+    s.execute(
+        A,
+        Command::SetGovernment {
+            government: "gov_a".into(),
+        },
+    )
+    .unwrap();
+    set(&mut s, &["m1", "e2"]);
+    assert_eq!(s.game.players.get(A).unwrap().gold, 0);
+}
+
+#[test]
+fn zero_eligible_catalog_repairs_retained_invalid_card_with_changed_empty_loadout() {
+    let mut r = rules();
+    r.policies.retain(|key, _| key == "m1");
+    let mut s = fixture(r);
+    let p = s.game.players.get_mut(A).unwrap();
+    p.policies.insert("m1".into());
+    p.free_configuration = true;
+    let snapshot = s.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    let observation =
+        c6_sim::visibility::observe_with_rules(&restored.rules, &restored.game, A).unwrap();
+    let view = observation.domains.ordinary_content.as_ref().unwrap();
+    assert_eq!(view.maximum_cards, 0);
+    assert!(view.repair_required);
+    let space = action_space::from_observation(&restored.rules, &observation);
+    let options = space
+        .families
+        .iter()
+        .find_map(|f| {
+            if let ActionFamily::PolicyLoadout(options) = &f.choices {
+                Some(options)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert_eq!(options.first_change(), Some(vec![]));
+    let command = Command::SetPolicies { policies: vec![] };
+    assert!(space.contains(&command));
+    let rng = serde_json::to_vec(&restored.game.rng).unwrap();
+    restored.execute(A, command).unwrap();
+    assert!(restored.game.players.get(A).unwrap().policies.is_empty());
+    assert!(!restored.game.players.get(A).unwrap().free_configuration);
+    assert!(
+        !restored
+            .decision()
+            .mandatory
+            .contains(&Obligation::PolicyLoadout)
+    );
+    assert_eq!(rng, serde_json::to_vec(&restored.game.rng).unwrap());
+}

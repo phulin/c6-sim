@@ -103,7 +103,10 @@ tier-four governments use the same base-Favor owner. [Government Plaza lifecycle
 now uses installed tiers, latest adoption identities and independent title/card
 eligibility. It enforces empire uniqueness and shared ownership-change teardown,
 including Dido capacity and explicit Great Work loss. Rebuild/card retention and
-work-loss choices remain approximate; paid policy changes remain incomplete.
+work-loss choices remain approximate. [Political configuration](policy-configuration.md)
+now models free opportunities, paid quotes and mandatory external loadout repair;
+its configurable progression price is explicitly provisional, with no verified
+official equation.
 
 [Basil's cavalry city damage](basil-city-damage.md) now reaches ordinary melee
 combat: matching-current-majority cities take normal wall and HP damage from

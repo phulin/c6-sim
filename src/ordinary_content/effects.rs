@@ -355,8 +355,8 @@ pub fn city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
 }
 pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>) {
     use crate::query::housing::{HousingEffect, HousingSource};
-    if let Some(player) = evaluation.game.players.get(evaluation.city.owner) {
-        for key in &player.policies {
+    if evaluation.game.players.contains(evaluation.city.owner) {
+        for key in active_policy_keys(evaluation.rules, evaluation.game, evaluation.city.owner) {
             let Some(policy) = evaluation.rules.policies.get(key) else {
                 continue;
             };
@@ -897,13 +897,12 @@ pub fn suzerain_favor_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
 pub fn governors_disabled(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
     active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::GovernorsDisabled)
 }
+/// Trusted fixture/pure evaluator over caller-validated cards; live queries use `no_settlers`.
 pub fn no_settlers_for_player(rules: &Ruleset, player: &Player) -> bool {
     player_policy_effects(rules, player).any(|e| e == &PolicyEffect::NoSettlers)
 }
 pub fn no_settlers(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
-    game.players
-        .get(actor)
-        .is_some_and(|player| no_settlers_for_player(rules, player))
+    active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::NoSettlers)
 }
 pub fn policy_slot_bonus(rules: &Ruleset, game: &Game, actor: PlayerId, slot: PolicySlot) -> u32 {
     wonder_effects(rules, game, actor)
@@ -972,6 +971,7 @@ pub fn adjacency_conversion(
     }
     out
 }
+/// Trusted pure evaluator over caller-validated cards; no world eligibility is inferred.
 pub fn plot_purchase_discount_for_player(rules: &Ruleset, player: &Player) -> i32 {
     player_policy_effects(rules, player)
         .filter_map(|effect| {
@@ -984,9 +984,15 @@ pub fn plot_purchase_discount_for_player(rules: &Ruleset, player: &Player) -> i3
         .sum()
 }
 pub fn plot_purchase_discount(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    game.players
-        .get(actor)
-        .map_or(0, |player| plot_purchase_discount_for_player(rules, player))
+    active_policy_effects(rules, game, actor)
+        .filter_map(|effect| {
+            if let PolicyEffect::PlotPurchaseDiscount(n) = effect {
+                Some(*n)
+            } else {
+                None
+            }
+        })
+        .sum()
 }
 pub fn resource_accumulation_bonus(
     rules: &Ruleset,

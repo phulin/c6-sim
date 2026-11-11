@@ -326,6 +326,7 @@ pub fn action_options(
         .player
         .policies
         .iter()
+        .filter(|key| crate::ordinary_content::observed_policy_active(o, key))
         .filter_map(|k| rules.policies.get(k))
         .any(|p| {
             p.effects.iter().any(|e| {
@@ -394,7 +395,10 @@ pub fn action_options(
                         }
                     }
                 }
-                if u.charges >= inquisition_charges && !v.inquisitions.contains(rid) {
+                if (o.player.policies.is_empty() || o.domains.ordinary_content.is_some())
+                    && u.charges >= inquisition_charges
+                    && !v.inquisitions.contains(rid)
+                {
                     add(Command::LaunchInquisition { apostle: *id }, unknown)
                 }
             }

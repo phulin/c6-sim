@@ -38,8 +38,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 30, matching installed definitions
-and mechanics revision 40. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 31, matching installed definitions
+and mechanics revision 41. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -288,3 +288,27 @@ infrastructure before inherited benefits are queried. Trusted grant/production
 helpers may queue completion callbacks, whose government choice is evaluated at
 dispatch; standard checked commands settle before publishing the next decision.
 See [Plaza lifecycle](government-plaza-lifecycle.md) for source/profile limits.
+
+
+Schema 31 requires `Player.free_configuration`, one unconsumed configuration
+opportunity. Rules own `political_configuration_pricing`; stock provisional
+hundredth-Gold coefficients are 10,000 base and 500 per distinct completed civic,
+speed-scaled upward. This chosen curve is not an official or calibrated equation.
+Mechanics revision 41 covers opportunity triggers/expiry, paid configuration,
+complete loadouts, mandatory external repair and fresh card eligibility.
+
+Government and policy quotes distinguish command kind: card repair is free while
+an invalid/empty loadout does not waive another government switch's price.
+Prepared targets are disjoint Government/Policies variants carrying one validated
+debit. `SetPolicies` requires a changed, distinct, eligible, fitting maximum-feasible
+set; a changed empty repair is legal when maximum fill is zero. Owned policy views
+provide both quotes, maximum cardinality, repair and effect-suspension facts.
+Missing quote/world-policy context grants no permission or free price.
+
+Pending invalid/obsolete/overcapacity cards remain serializable for external
+repair. Fresh effects omit ineligible cards; structural overcapacity suspends
+all card benefits until repair, while valid underfull cards retain eligible
+benefits. Player-only pure kernels require caller-validated card identities;
+Game/observation adapters provide those identities. See
+[political configuration](policy-configuration.md) for timing, pricing and
+suspension profiles. All major choices remain external and NPC policy is separate.

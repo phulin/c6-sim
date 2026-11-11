@@ -223,6 +223,15 @@ fn session_complete(game: &Game) -> bool {
     })
 }
 fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let previous_slots: Vec<_> = majors(game)
+        .into_iter()
+        .map(|actor| {
+            (
+                actor,
+                crate::ordinary_content::policy_slots(rules, game, actor).ok(),
+            )
+        })
+        .collect();
     let s = game.systems.congress.session.take().unwrap();
     let mut events = vec![];
     for a in s.agenda {
@@ -384,13 +393,34 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         }
         game.systems.congress.history.push(e);
     }
+    for (actor, slots) in previous_slots {
+        crate::government::slots_changed(rules, game, actor, slots);
+    }
     events
 }
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let previous_slots: Vec<_> = majors(game)
+        .into_iter()
+        .map(|actor| {
+            (
+                actor,
+                crate::ordinary_content::policy_slots_at_turn(
+                    rules,
+                    game,
+                    actor,
+                    game.turn.saturating_sub(1),
+                )
+                .ok(),
+            )
+        })
+        .collect();
     game.systems
         .congress
         .active
         .retain(|e| e.expires > game.turn);
+    for (actor, slots) in previous_slots {
+        crate::government::slots_changed(rules, game, actor, slots);
+    }
     let mut events = emergency_round(rules, game);
     events.extend(scored_round(rules, game));
     if session_complete(game) {
@@ -418,8 +448,9 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     }
     events
 }
-pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-    let favor = policy_favor(game, actor).saturating_sub(pollution_favor_penalty(game, actor));
+pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    let favor =
+        policy_favor(rules, game, actor).saturating_sub(pollution_favor_penalty(game, actor));
     add_favor(game, actor, favor);
     let gold = emergency_envoy_gold(game, actor);
     if let Some(player) = game.players.get_mut(actor) {

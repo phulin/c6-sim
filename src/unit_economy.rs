@@ -202,12 +202,14 @@ pub fn upgrade_quote(
 }
 
 /// Shared preflight for an owned unit's direct upgrade. The caller supplies
-/// territory ownership and authoritative or observed facts about that unit.
+/// territory ownership, currently eligible policy identities, and authoritative
+/// or observed facts about that unit.
 pub fn plan_upgrade<'r>(
     rules: &'r Ruleset,
     unit: &Unit,
     player: &Player,
     friendly_territory: bool,
+    eligible_policies: &BTreeSet<Key>,
     facts: UpgradeFacts,
 ) -> Result<UpgradePlan<'r>, String> {
     if unit.movement.is_empty() || !friendly_territory {
@@ -244,7 +246,7 @@ pub fn plan_upgrade<'r>(
     let quote = upgrade_quote(
         old,
         next,
-        policy_upgrade_discount(rules, &player.policies),
+        policy_upgrade_discount(rules, eligible_policies),
         facts,
     );
     if !can_afford_upgrade(player.gold, &player.resources, &quote) {
