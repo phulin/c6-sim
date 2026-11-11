@@ -341,6 +341,21 @@ fn tourism_sources_in(
             "industrial_zone" => empire_bonus(game, actor, EmpireBonusKind::IndustrialTourism),
             _ => 0,
         });
+        // Convert current Culture adjacency, excluding building and city Culture.
+        // Ordinary global and per-rival Tourism modifiers apply downstream once.
+        if p.technologies.contains("flight")
+            && crate::production::district_operational(d)
+            && rules
+                .districts
+                .get(&d.kind)
+                .is_some_and(|def| def.flight_culture_adjacency_tourism)
+        {
+            out.secular += i64::from(
+                crate::query::district_adjacency(rules, game, d.plot, &d.kind)
+                    .culture
+                    .max(0),
+            );
+        }
     }
     for (_, r) in game.world.religions.iter() {
         if r.holy_city

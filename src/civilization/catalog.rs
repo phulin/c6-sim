@@ -2442,6 +2442,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             d.base_yields = y(2, 0, 4, 0, 0, 0);
         }
         if id == "thanh" {
+            d.flight_culture_adjacency_tourism = true;
             d.specialty = false;
             d.population_required = 0;
         }

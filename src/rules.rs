@@ -125,6 +125,9 @@ pub struct ResearchDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DistrictDef {
+    /// Convert this district's current Culture adjacency to Tourism after Flight.
+    #[serde(default)]
+    pub flight_culture_adjacency_tourism: bool,
     #[serde(default)]
     pub great_people_points: Vec<(crate::culture::Class, i32)>,
     pub name: String,
