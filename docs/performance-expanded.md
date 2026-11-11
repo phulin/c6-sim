@@ -2233,11 +2233,52 @@ majorities versus founded/carried faith, carry, final-charge retirement, atomic
 rejection, anarchy and validated snapshot/upkeep replay. No new RNG draws,
 mutable majority cache or additional authoritative fields were added.
 
-A separate release run is live at this same pin in
-`/tmp/c6sim-feature-replays-dn7bjhs0`, metadata `c6sim-release-214c52b1f877`.
-The build and first five games have passed; remaining cases/probes are not yet
-claimed. CLI SHA-256 so far:
+Release validation at this same pin passed the build, all seven unfiltered
+games and both query probes. Logs: `/tmp/c6sim-feature-replays-dn7bjhs0`;
+metadata `c6sim-release-214c52b1f877`. Build command/profile/environment match
+the preceding checkpoint. CLI SHA-256:
 `48514817ce15a0a05c56e006efc4410e4bdb8d4477c0f169067045b622f95354`.
-Spain civilization/unique-content work remains off-tree and excluded. Full
-official gameplay and optional modes remain incomplete; none of these results
-establish original-engine equivalence.
+Army probe SHA-256:
+`f4a7d53363a4ee0cbcb144c04bcffa3464b976ff9f6b3f94304d005c3f12d683`.
+Worker probe SHA-256:
+`bd5d5c61a6128ab8a269a99602faaad3e5c739039df9fd0b21cde29a2dd4b832`.
+
+All games finished with Score at their requested limits, using the same seed,
+board, rosters, NPC settings and flags as the preceding cases. No filtering or
+shortening was applied.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,476 | 61 | 36.558 | 204.5 |
+| kupe50 | 50 | 7,364 | 53 | 35.596 | 206.9 |
+| named150 | 150 | 24,735 | 105 | 172.018 | 143.8 |
+| unique100 | 100 | 16,189 | 81 | 89.215 | 181.5 |
+| districts100 | 100 | 15,957 | 77 | 89.598 | 178.1 |
+| formations100 | 100 | 16,220 | 77 | 88.910 | 182.4 |
+| dual100 | 100 | 16,282 | 84 | 94.167 | 172.9 |
+
+The army probe passed state/RNG assertions with 200 iterations. Microseconds per
+operation:
+
+| Board | Added / total units | Frame | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3302.7 | 45.6 | 200.4 | 3451.3 | 3786.4 |
+| 24×16 | 128 / 145 | 5285.1 | 66.1 | 1534.0 | 3612.4 | 3150.2 |
+| 36×24 | 0 / 17 | 3672.2 | 103.7 | 239.9 | 5808.2 | 3930.2 |
+| 36×24 | 128 / 145 | 6110.3 | 142.8 | 2248.9 | 6129.3 | 3953.0 |
+
+The worker probe passed state/snapshot/RNG and choice/admission assertions with
+100 iterations. Microseconds per operation:
+
+| Builders | Total units | Builders with choices | Work choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 11967.177 | 2278.836 | NA |
+| 8 | 11 | 8 | 149 | 13695.689 | 3472.559 | 1.181 |
+| 24 | 27 | 24 | 448 | 15208.610 | 4941.699 | 1.008 |
+
+Checks overlapped debug validation/development on the shared host; no controlled
+speedup is claimed. These fixed self-play rosters and query fixtures do not
+systematically exercise Philip's religious capture/pressure edge cases; focused
+command/combat/replay tests supply those checks. Spain civilization/unique-content
+work remains off-tree and excluded. Full official gameplay and optional modes
+remain incomplete; none of these results establish original-engine equivalence.
