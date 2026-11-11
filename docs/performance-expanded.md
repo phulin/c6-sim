@@ -824,3 +824,111 @@ duplicates. Aura evaluation scans the recipient owner's unit roster and adds
 no stored bonus or persistent cache. Movement projects directional prices once
 with other owner-known capabilities. These fixtures do not measure dense
 late-game aura networks or every official rule.
+
+
+## Charged work, improvements and joint-war contract
+
+Measured source `fa0dc176c7f643c1a9026d612355102301093846` includes shared
+borrowed worker preparation, military capability inheritance, Seasteads and
+installed adjacency/base Tourism, permanent Ski Resorts, and participant-owned
+joint-war grants. Schema 15 requires mechanics revision 11. Optimized CLI SHA-256:
+`c81f4deeeb64c2699a0fb185a06585069fa4f968d9b34b0ba91bdc38d061264e`.
+The compiler/host remain rustc 1.98.1, LLVM 22.1.8, Linux 6.8.0-31-generic
+x86_64 and the 12-vCPU AMD EPYC 7642 KVM guest.
+
+Final checks passed **949 tests across 105 targets**, zero failures and ignored
+tests; zero doctests; strict all-target Clippy. Commands:
+
+```sh
+cargo test --locked --all-targets
+cargo test --locked --doc
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked --release --bin c6-sim --example expansion_bench --example worker_query_bench
+```
+
+Committed-input temporary exports shared the Cargo target and were removed
+after completion. Builds used `CARGO_INCREMENTAL=0`; debug validation also used
+`CARGO_PROFILE_DEV_DEBUG=0`. Metadata flags were
+`RUSTFLAGS='-C metadata=c6sim-final-fa0dc176c7f6'` and
+`RUSTFLAGS='-C metadata=c6sim-release-fa0dc176c7f6'` respectively.
+
+Initial integrated source `add6c9ba9da873754f9d26aafcf087248deb381f`
+passed 940 tests across 104 targets, doctests and strict Clippy. Its CLI SHA-256
+was `bb8126df774df840fc03021dfa01fc3cc699386a52d1839c7ab57016d71c6b49`.
+Both 50-round cases passed, but the Rome 150-round case failed after 131.81
+seconds: on turn 132, Player 0 proposed to Player 3 a joint war against Player 5
+with Protectorate casus after 22,298 accepted actions. Player 5 was a known
+visible identity, while the proposer's diplomatic contacts were only Players 3
+and 6. Admission rejected the advertised conditional order for missing contact
+or treaty eligibility. Remaining cases and probes were not reached in that batch.
+The full CLI seed/configuration and that source pin reproduce the failure.
+
+The final projection consumes participant-owned commitments from the same
+assessment as admission, rather than interpreting known identity as contact.
+It preserves existing-war commitments without map contact, and defers recipient
+private eligibility to consent. The actual captured command remains atomically
+invalid and is absent from the candidate menu. Policies neither filter nor retry
+failed commands. A separate old free-removal test fixture now retains one
+military charge, as required; free removal spends no charge.
+
+All seven final replay cases use seed 1, 24×16, four majors, two city-states,
+barbarians enabled, one game and `--benchmark --json`, retaining the rosters and
+limits below. Both probes ran after the complete replay batch:
+
+```sh
+target/release/examples/expansion_bench 200
+target/release/examples/worker_query_bench 100
+```
+
+| Roster | Rounds | Actions | Seconds | Actions/s | Score winner | Cities | Units |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rome, Russia, Korea, Japan | 50 | 7,580 | 32.51 | 233.18 | 0 | 6 | 81 |
+| Māori, Russia, Korea, Japan | 50 | 7,784 | 33.26 | 234.04 | 0 | 6 | 69 |
+| Rome, Russia, Korea, Japan | 150 | 25,573 | 158.14 | 161.71 | 2 | 6 | 126 |
+| Mongolia, Portugal, Ottomans, Poland | 100 | 17,148 | 86.87 | 197.40 | 0 | 6 | 79 |
+| Khmer, Phoenicia, Vietnam, Kongo | 100 | 17,422 | 90.30 | 192.94 | 2 | 7 | 92 |
+| England, Zulu, Poland, Mongolia | 100 | 16,724 | 83.79 | 199.60 | 2 | 6 | 84 |
+| Persia, Byzantium, England, Rome | 100 | 17,477 | 91.47 | 191.08 | 0 | 8 | 81 |
+
+All seven exited successfully at the requested limits. The long Rome case had
+eight player records, including dynamically created NPC state. These are single
+shared-host timings; earlier cases overlapped debug checks. Changed choices
+change trajectories, so these establish no controlled speedup or complete
+original-game behavior. Focused tests directly exercise late Ski/Seastead,
+worker inheritance, work permissions, charge exhaustion, adjacency and treaty
+boundaries beyond the replay states.
+
+The army query probe preserved serialized state and RNG; visibility refresh also
+preserved RNG. Microseconds per operation, 200 iterations per case and fewer
+snapshot/reload calls; legal counts 37/132/37/149:
+
+| Board | Added / total units | Frame | Compatibility decision plus rules-aware observation | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3,113.5 | 4,562.5 | 41.7 | 142.5 | 3,527.0 | 3,293.6 |
+| 24×16 | 128 / 145 | 3,919.5 | 5,536.6 | 59.7 | 1,089.1 | 3,263.6 | 2,661.6 |
+| 36×24 | 0 / 17 | 3,331.0 | 4,995.3 | 105.7 | 161.9 | 5,383.0 | 3,429.0 |
+| 36×24 | 128 / 145 | 4,094.3 | 5,966.8 | 112.4 | 1,485.6 | 5,441.2 | 3,334.8 |
+
+The new worker probe starts with stock generation and a legal founding, then
+prepares a validated synthetic radius-three land workload. It grants all
+research, cleans and claims unprotected sites, and places charged Builders on
+distinct plots. It is not a reachable economic trajectory, a full-turn workload,
+or a marine/mountain construction benchmark. Every advertised construction
+choice validates. Deterministic choices and full Game/snapshot/RNG purity are
+checked outside timed loops; setup and serialization checks are not timed.
+
+Microseconds per operation, 100 iterations plus three warmups:
+
+| Builders | Total units | Builders with choices | Construction choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 9,629.4 | 2,190.8 | — |
+| 8 | 11 | 8 | 149 | 11,013.3 | 3,400.9 | 0.867 |
+| 24 | 27 | 24 | 448 | 13,311.1 | 4,837.9 | 1.074 |
+
+Order preparation borrows local inputs; it does not rebuild an observation.
+Frame projection reuses its observation and separates work sites from ordinary
+construction sites, without projecting construction for religious or military-only
+workers. Empty adjacency declarations return before neighborhood traversal.
+These samples demonstrate the implemented workload and its limits, not a
+before/after optimization claim. Activity/rest, neutral infrastructure and
+friendly foreign territory remain open coverage tasks.

@@ -40,7 +40,7 @@ Commands validate before mutation. Authoritative transitions emit concrete `Game
 
 `CityView` and `UnitView` contain visible public facts and an optional exact owned entity. `observe_with_rules` adds each domain's redacted view. Its optional domain fields distinguish an unrequested view from a known empty collection. `Simulator::decision_frame` bundles one actor observation with the action space derived from it. Both supplied policies consume that frame, and sampling advances only their private policy RNG. The compatibility `Decision` also exposes deterministic representatives from the same action space. The rule-free `observe` conservatively exposes owned units. `observe_with_rules` applies the shared concealment predicate for foreign units.
 
-Movement admission uses the actor's known terrain, occupants and budgets. Linked escorts assess both units. An admitted attempt can encounter a hidden obstruction during execution, spend the remaining movement, reveal the attempted plot with strategic resources still redacted, and return a typed `MovementOutcome` with `MovementResult::Stopped`. The step cost uses the same terrain and route rules in action discovery and execution. Resource-sensitive builder eligibility still has unresolved observation boundaries.
+Movement admission uses the actor's known terrain, occupants and budgets. Linked escorts assess both units. An admitted attempt can encounter a hidden obstruction during execution, spend the remaining movement, reveal the attempted plot with strategic resources still redacted, and return a typed `MovementOutcome` with `MovementResult::Stopped`. The step cost uses the same terrain and route rules in action discovery and execution. Worker construction now projects bounded reachable-site permission from the shared placement kernel; unrevealed resources remain redacted.
 
 Construction shares borrowed facts and placement predicates between the truth query and observation path. A city keeps its selected order and per-item investments in separate fields. Starting an order records any strategic payment with the investment. A placed district retains its identity and its original quote through completion. Technology and civic tracks each keep a selection, per-item investments, and overflow. A boost credits its own item even while the player is researching another.
 
@@ -106,7 +106,7 @@ owner and category. Patrol status is public for visible aircraft, while home-bas
 state remains private. Automatic interception readiness follows patrol status
 and surviving combat strength.
 
-Schema 14 snapshots also require the current mechanics fingerprint, revision 9.
+Schema 15 snapshots also require the current mechanics fingerprint, revision 11.
 An older revision is rejected even when its schema number matches, because its
 installed definitions or transition semantics differ.
 
@@ -185,3 +185,37 @@ stock declarations select one mode, while hybrid declarations install both;
 execution never chooses a method from whichever strength happens to be largest.
 Dedicated air and city methods remain separate. Duplicate installed modes reject
 when rules are validated.
+
+
+Construction work distinguishes the acting unit from its explicit target plot.
+`UnitDef.worker` declares repair, clearing and cleanup capabilities separately
+from ordinary construction. An upgrade retains earned military work capability
+in `Unit.inherited_worker`; remaining charges stay on the unit. Schema 15 adds
+this durable inheritance. One charge-spending transition serves ordinary and
+civilization work plus fallout cleanup, while religious and Great Person
+expenditure keep their own semantics.
+
+The worker assessment borrows one unit, its owner, target and local placement
+facts. Commands prepare a typed operation once, then apply it. Frame projection
+reuses its existing observation and limits placement permissions to reachable
+work sites, rather than cloning the world or asking command validation to filter
+candidate menus. A public constructibility result can reflect an unseen spacing
+blocker without publishing its identity or tile record. Protection and ownership
+apply to the target, so an adjacent construction action can originate in a city.
+
+Improvement definitions own construction reach, same-kind spacing, forbidden
+features, removal/pillage permissions and workability. Derived yields and tourism
+consume bounded definition-owned neighbor contributions. Source improvements
+must operate; route damage does not stand in for improvement damage. Base tourism
+and feature/improvement adjacency are shared calculations, while an ability such
+as Seaside Resort's appeal-derived value stays in its domain. Ordinary and
+compatibility placement helpers delegate to one kernel. No persistent derived
+cache or general scripting layer is introduced.
+
+
+Known player identity is distinct from diplomatic contact and permission to
+make a commitment. Joint-war offer options use participant-owned grants from
+the same assessment as admission, including existing wars that arose without
+map contact. Submission checks the proposer; consent rechecks both parties and
+coupled justification. The projection publishes no recipient-private treaty or
+civic state and does not infer diplomatic permission from `KnownPlayerView`.

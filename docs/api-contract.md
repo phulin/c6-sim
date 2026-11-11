@@ -28,6 +28,16 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 14, matching installed definitions
-and mechanics revision 9. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 15, matching installed definitions
+and mechanics revision 11. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
+
+
+`Command::ImproveTile {builder,plot,improvement}` requires an explicit target.
+`ImprovementDef.work_target` controls under-unit or adjacent work. Its spacing,
+feature, pillage/removal and workability declarations govern the shared
+assessment. Base `tourism` and `adjacency_effects` use hundredths.
+`UnitDef.worker` owns nonconstruction work permissions; `Unit.inherited_worker`
+preserves earned capabilities after upgrades. Observation's optional `worker`
+field contains public `visibility::WorkerFacts`, including bounded local
+construction permission. These are derived facts, not authoritative game state.

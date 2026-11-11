@@ -114,7 +114,7 @@ The selected method also controls siege support and GDR ranged-only city bonuses
 Focused command, observation, atomic rejection, query-purity and snapshot tests
 cover these branches. These changes do not establish full official rules.
 
-## Next concrete ordinary features
+## Worker and improvement findings
 
 Read-only review at `9673e6226339095a6b3078b58dfdf39c1a328bb0` inspected
 actual construction, charge, upkeep and yield consumers. The subsequent attack,
@@ -126,11 +126,35 @@ landing and aura changes do not implement the missing work below.
 | [Ski Resort](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_ski_resort/) | Tourism and amenity machinery exist, but there is no installed definition or mountain-target construction action. Implement adjacent Builder work, Professional Sports, spacing, charge spending, permanence, unworkability and pillage rejection together. Merely registering the key cannot let an ordinary Builder reach a mountain. |
 | [Seastead](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_seastead/) | Research exists, but no installed improvement, construction choice or reciprocal marine adjacency consumer. Implement water/spacing assessment, food/housing, production from Fishing Boats and their reciprocal production, and Reef culture/tourism. State the profile's lake/terrain representation explicitly. |
 
-These features expose one bounded architecture need: improvement definitions
-currently cannot express target reach, spacing, workability and permanence,
-while a unit's broad construction flag also gates repair and clearing. Shared
-fact-based worker assessments and prepared operations should own admission and
-spending, with domain declarations for these actual cases. They do not justify
+These findings exposed a bounded architecture need: improvement definitions
+then could not express target reach, spacing, workability and permanence,
+while a unit's broad construction flag also gated repair and clearing. The worker
+implementation below now shares fact-based assessments and prepared operations
+for admission and spending, with declarations for these actual cases. They do not justify
 an arbitrary scripting system. Own-territory requirements remain the existing
 profile until public evidence establishes additional exceptions. Optional modes
 and other standard-game clauses also remain incomplete.
+
+
+Shared borrowed worker assessments, explicit targets, military work capabilities
+and upgrade inheritance landed in `c74a21e`; the free-removal fixture now retains
+a charge in `a129f2d`. Seasteads and definition-owned adjacency/base tourism
+landed in `14e38fd`, and Ski Resorts in `304b0ff`. These add the missing choices;
+[worker profile limits](workers.md), [resort limits](ski-resorts.md) and
+[marine limits](seasteads.md) remain explicit. They do not close general activity,
+foreign work, technology-gated clearing or all terrain/placement behavior.
+
+## Next confirmed ordinary features
+
+The next source-backed tasks use actual consumers at `1f43aac` and remain open
+after this worker batch:
+
+| Feature | Concrete missing behavior and complete scope |
+|---|---|
+| Rest/activity and defensive stance | `SkipUnit` spends movement, so an untouched skipped unit fails the full-budget recovery test. `FortifyUnit` instead makes recovery/defense possible after prior movement and for ineligible classes. Store activation activity separately from remaining budget and use it for stance, recovery and worker-first repair. The [official manual](https://downloads.2kgames.com/civilization/vi/manuals/eu/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf) distinguishes fortifiable classes; the [Rome GS guide](https://steamcommunity.com/sharedfiles/filedetails/?id=2244514508) confirms repair-first recovery. Fortification timing needs an explicit public-reference profile. |
+| Forward Forts and usable neutral Airstrips | Engineer construction requires owned land, while [GS Territory](https://www.civilopedia.net/en-US/gathering-storm/concepts/diplo_15/) permits these in neutral territory. Air-base ownership currently comes from plot ownership, so merely allowing construction would produce an unusable neutral airfield. Implement construction, base access/control, observed rebase choices, persistence, capacity, pillage and later territorial changes together. Resolve Bath through the Aqueduct replacement family for engineer contribution. Neutral airfield access needs further public confirmation. |
+| Friendly foreign territory for upgrades/recovery | Upgrade assessment and observed discovery accept only owned plots; recovery treats allied/suzerain land as neutral. The same [GS Territory description](https://www.civilopedia.net/en-US/gathering-storm/concepts/diplo_15/) includes allied and suzerain city-state territory. Share this classification for these consumers, including alliance expiry and lost/tied suzerainty; ordinary Open Borders and friendship do not imply the same privilege. Other ownership predicates retain their own scopes. |
+
+Voluntary unit disband is also absent, but current eligibility/refund rules need
+stronger public confirmation before implementation. These tasks are not a claim
+that the remaining standard game or optional modes are complete.
