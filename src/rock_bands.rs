@@ -378,14 +378,17 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::Purchase { city, name } => {
             let cost = purchase_cost(game, actor);
             let plot = crate::query::deployment_plot(rules, game, city, "rock_band").unwrap();
-            let unit = crate::lifecycle::insert_unit(game, Unit {
-                owner: actor,
-                kind: "rock_band".into(),
-                plot,
-                hp: 100,
-                movement: crate::MovementPoints::ZERO,
-                ..Unit::default()
-            });
+            let unit = crate::lifecycle::insert_unit(
+                game,
+                Unit {
+                    owner: actor,
+                    kind: "rock_band".into(),
+                    plot,
+                    hp: 100,
+                    movement: crate::MovementPoints::ZERO,
+                    ..Unit::default()
+                },
+            );
             let p = game.players.get_mut(actor).unwrap();
             p.faith -= cost;
             *state_mut(game).purchased.entry(actor).or_default() += 1;
@@ -426,8 +429,11 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 5 => (150, 0),
                 _ => (200, 200),
             };
-            let album_sales = b.album_sales.saturating_add(crate::congress::rock_album_sales(game, actor));
-            let amount = i64::from(v.base_tourism) * (100 + i64::from(bomb) + i64::from(album_sales));
+            let album_sales = b
+                .album_sales
+                .saturating_add(crate::congress::rock_album_sales(game, actor));
+            let amount =
+                i64::from(v.base_tourism) * (100 + i64::from(bomb) + i64::from(album_sales));
             culture::accrue_tourism(game, actor, v.target, amount);
             let peace_percent = crate::ordinary_content::tourism_percent(
                 rules,
@@ -506,7 +512,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             };
             state_mut(game).concerts.push(concert);
             if retired {
-                crate::lifecycle::remove_unit(game, unit);
+                crate::lifecycle::remove_unit(rules, game, unit);
             } else {
                 let b = state_mut(game).bands.get_mut(&unit).unwrap();
                 b.performed.insert(plot);

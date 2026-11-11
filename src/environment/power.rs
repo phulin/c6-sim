@@ -620,7 +620,8 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
         if removed {
             if let Some(dispatch) = game.systems.environment.power_dispatch.get_mut(&actor) {
                 for generation in &mut dispatch.generation {
-                    if generation.source.city == city && generation.source.plant.building() == plant {
+                    if generation.source.city == city && generation.source.plant.building() == plant
+                    {
                         generation.disconnected = true;
                     }
                 }
@@ -690,7 +691,7 @@ pub fn project_allowed(game: &Game, city: CityId, key: &str) -> bool {
         _ => true,
     }
 }
-pub(super) fn advance_reactors(game: &mut Game, actor: PlayerId) {
+pub(super) fn advance_reactors(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let plants: Vec<_> = game
         .districts
         .iter()
@@ -712,7 +713,7 @@ pub(super) fn advance_reactors(game: &mut Game, actor: PlayerId) {
             _ => 3,
         };
         if risk > 0 && game.rng.gameplay.below(100).unwrap() < risk {
-            resolve_disaster(game, DisasterKind::NuclearAccident, plot, risk);
+            resolve_disaster(rules, game, DisasterKind::NuclearAccident, plot, risk);
         }
     }
 }

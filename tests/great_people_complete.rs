@@ -985,14 +985,16 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
         .is_err()
     );
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = false;
-    assert!(culture::on_hostile_person_entry(&mut game, PlayerId(1), PlotId(66)).is_empty());
+    assert!(
+        culture::on_hostile_person_entry(&rules, &mut game, PlayerId(1), PlotId(66)).is_empty()
+    );
     assert_eq!(
         culture::person_position(&game, abstract_person),
         Some((PlotId(66), c6_sim::MovementPoints::from_whole(4)))
     );
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     let before = game.rng.clone();
-    let events = culture::on_hostile_person_entry(&mut game, PlayerId(1), PlotId(66));
+    let events = culture::on_hostile_person_entry(&rules, &mut game, PlayerId(1), PlotId(66));
     assert_eq!(events.len(), 2);
     let destination = game.cities.get(city).unwrap().plot;
     assert_eq!(
@@ -1014,7 +1016,9 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
         serde_json::to_value(before).unwrap(),
         serde_json::to_value(&game.rng).unwrap()
     );
-    assert!(culture::on_hostile_person_entry(&mut game, PlayerId(1), PlotId(66)).is_empty());
+    assert!(
+        culture::on_hostile_person_entry(&rules, &mut game, PlayerId(1), PlotId(66)).is_empty()
+    );
     game.players.get_mut(PlayerId(0)).unwrap().alive = false;
     culture::reconcile_people(&rules, &mut game);
     assert_eq!(
@@ -1031,7 +1035,7 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
 #[test]
 fn prophet_without_a_city_is_removed_and_recruited_history_survives() {
     for linked in [false, true] {
-        let (_, mut game, _) = fixture();
+        let (rules, mut game, _) = fixture();
         game.cities = Store::new();
         game.districts = Store::new();
         for plot in &mut game.board.plots {
@@ -1077,7 +1081,7 @@ fn prophet_without_a_city_is_removed_and_recruited_history_survives() {
         };
         let before = game.rng.clone();
         assert_eq!(
-            culture::on_hostile_person_entry(&mut game, PlayerId(1), PlotId(66)).len(),
+            culture::on_hostile_person_entry(&rules, &mut game, PlayerId(1), PlotId(66)).len(),
             1
         );
         assert!(!game.units.contains(prophet));

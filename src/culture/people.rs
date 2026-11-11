@@ -860,6 +860,7 @@ pub(super) fn activate(
                         .collect();
                     for id in units {
                         crate::lifecycle::transfer_unit(
+                            rules,
                             game,
                             id,
                             actor,
@@ -2033,7 +2034,7 @@ fn retreat_destination(game: &Game, owner: PlayerId, from: PlotId) -> Option<Plo
         .min_by_key(|(id, c)| (game.board.distance(from, c.plot).unwrap_or(u32::MAX), *id))
         .map(|(_, c)| c.plot)
 }
-fn retire_person(game: &mut Game, index: usize) {
+fn retire_person(rules: &Ruleset, game: &mut Game, index: usize) {
     let linked = match game.systems.culture.people[index].location {
         PersonLocation::Unit(id) => Some(id),
         _ => None,
@@ -2042,12 +2043,17 @@ fn retire_person(game: &mut Game, index: usize) {
     p.location = PersonLocation::Retired;
     p.charges = 0;
     if let Some(id) = linked {
-        crate::engine::remove_unit(game, id);
+        crate::engine::remove_unit(rules, game, id);
     }
 }
 /// Military entry displaces Great People, preserving ownership and recruited history.
 /// With no available owned city center, remove the mobile actor rather than capturing it.
-pub fn on_hostile_person_entry(game: &mut Game, actor: PlayerId, plot: PlotId) -> Vec<String> {
+pub fn on_hostile_person_entry(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    plot: PlotId,
+) -> Vec<String> {
     let affected: Vec<_> = game
         .systems
         .culture
@@ -2071,7 +2077,7 @@ pub fn on_hostile_person_entry(game: &mut Game, actor: PlayerId, plot: PlotId) -
                 game.systems.culture.people[index].definition
             ));
         } else {
-            retire_person(game, index);
+            retire_person(rules, game, index);
             events.push("great person removed: no city available for retreat".into());
         }
     }
@@ -2100,7 +2106,7 @@ pub fn on_hostile_person_entry(game: &mut Game, actor: PlayerId, plot: PlotId) -
             unit.movement = crate::MovementPoints::ZERO;
             events.push("great prophet retreated".into());
         } else {
-            crate::engine::remove_unit(game, id);
+            crate::engine::remove_unit(rules, game, id);
             events.push("great prophet removed: no city available for retreat".into());
         }
     }
@@ -2327,7 +2333,7 @@ pub fn reconcile_people(rules: &Ruleset, game: &mut Game) {
         .map(|(i, _)| i)
         .collect();
     for index in eliminated {
-        retire_person(game, index);
+        retire_person(rules, game, index);
     }
     for p in &mut game.systems.culture.people {
         match p.location {

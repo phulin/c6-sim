@@ -334,8 +334,14 @@ pub(super) fn execute_levy(
 ) -> Result<(), &'static str> {
     let levy = prepare_levy(rules, game, actor, city_state)?;
     for &id in &levy.units {
-        crate::lifecycle::transfer_unit(game, id, actor, crate::lifecycle::UnitTransfer::Levy)
-            .expect("validated levy players and units exist");
+        crate::lifecycle::transfer_unit(
+            rules,
+            game,
+            id,
+            actor,
+            crate::lifecycle::UnitTransfer::Levy,
+        )
+        .expect("validated levy players and units exist");
         if let Some(kind) = game.units.get(id).map(|u| u.kind.clone()) {
             on_unit_acquired(rules, game, actor, &kind);
         }
@@ -362,7 +368,7 @@ pub fn levy_army(
         Err(e) => format!("levy rejected: {e}"),
     }]
 }
-pub fn advance_levies(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
+pub fn advance_levies(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let returning: Vec<_> = game
         .systems
         .diplomacy
@@ -381,8 +387,14 @@ pub fn advance_levies(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
     for (i, cs, controller, units) in returning {
         for id in units {
             if game.units.get(id).is_some_and(|u| u.owner == controller) {
-                crate::lifecycle::transfer_unit(game, id, cs, crate::lifecycle::UnitTransfer::Levy)
-                    .expect("recorded levy players and units exist");
+                crate::lifecycle::transfer_unit(
+                    rules,
+                    game,
+                    id,
+                    cs,
+                    crate::lifecycle::UnitTransfer::Levy,
+                )
+                .expect("recorded levy players and units exist");
             }
         }
         game.systems.diplomacy.levies[i].returned = true;
@@ -821,14 +833,22 @@ pub(crate) fn citystate_resource_income(
     domestic_deposits: &BTreeMap<Key, i32>,
 ) -> BTreeMap<Key, i32> {
     let mut additions = BTreeMap::new();
-    if !game.players.get(actor).is_some_and(|p| p.alive && p.kind == PlayerKind::Major) {
+    if !game
+        .players
+        .get(actor)
+        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+    {
         return additions;
     }
     for (&cs, state) in &game.systems.diplomacy.city_states {
         if crate::systems::is_at_war(game, actor, cs) {
             continue;
         }
-        let Some(city_state) = game.players.get(cs).filter(|p| p.alive && p.kind == PlayerKind::CityState) else {
+        let Some(city_state) = game
+            .players
+            .get(cs)
+            .filter(|p| p.alive && p.kind == PlayerKind::CityState)
+        else {
             continue;
         };
         let sovereign = suzerain(game, cs) == Some(actor);
@@ -837,7 +857,11 @@ pub(crate) fn citystate_resource_income(
             continue;
         }
         let mut seen = std::collections::BTreeSet::new();
-        for city in city_state.cities.iter().filter_map(|id| game.cities.get(*id)) {
+        for city in city_state
+            .cities
+            .iter()
+            .filter_map(|id| game.cities.get(*id))
+        {
             for &plot in &city.territory {
                 let Some(tile) = game.board.get(plot).filter(|tile| tile.owner == Some(cs)) else {
                     continue;
@@ -846,15 +870,18 @@ pub(crate) fn citystate_resource_income(
                     continue;
                 };
                 if rules.resources[key].class == crate::rules::ResourceClass::Strategic
-                    && crate::resources::resource_revealed(rules, game, actor, key) && seen.insert(plot) {
-                    *additions.entry(key.into()).or_default() += if sovereign && investor { 4 } else { 2 };
+                    && crate::resources::resource_revealed(rules, game, actor, key)
+                    && seen.insert(plot)
+                {
+                    *additions.entry(key.into()).or_default() +=
+                        if sovereign && investor { 4 } else { 2 };
                 }
             }
         }
         if sovereign
             && crate::congress::citystate_unique_allowed(game, state.category)
             && city_state_definition(state.identity.key())
-            .is_some_and(|definition| definition.ability == SuzerainAbility::Hattusa)
+                .is_some_and(|definition| definition.ability == SuzerainAbility::Hattusa)
         {
             for key in rules.resources.keys() {
                 if !domestic_deposits.contains_key(key)

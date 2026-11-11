@@ -246,7 +246,7 @@ pub(super) fn launch(
         .map(|(id, _)| id)
         .collect();
     for id in dead {
-        remove_unit(game, id)
+        remove_unit(rules, game, id)
     }
     let city_ids: Vec<_> = game
         .cities

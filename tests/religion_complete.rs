@@ -561,6 +561,7 @@ fn dar_e_mehr_survives_real_flood_damage_but_military_pillaging_removes_its_outp
     p.owner = Some(PlayerId(0));
     p.river = true;
     c6_sim::environment::resolve_disaster(
+        &r,
         &mut g,
         c6_sim::environment::DisasterKind::Flood,
         plot,

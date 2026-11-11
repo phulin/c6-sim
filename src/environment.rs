@@ -520,7 +520,7 @@ pub fn award_era_score(game: &mut Game, actor: PlayerId, points: i32, reason: &s
         reason: reason.into(),
     });
 }
-pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     if !game.players.contains(actor)
         || game
             .systems
@@ -531,8 +531,8 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec
     {
         return Vec::new();
     }
-    advance_reactors(game, actor);
-    if let Some(city) = settle_power(_rules, game, actor) {
+    advance_reactors(rules, game, actor);
+    if let Some(city) = settle_power(rules, game, actor) {
         historic_moment(game, actor, HistoricMoment::PowerConnected { city });
     }
     let mut milestones = Vec::new();
@@ -563,7 +563,7 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec
         for &city in &p.cities {
             for (id, d) in game.districts.iter().filter(|(_, d)| d.city == city) {
                 if dedication == Some(Dedication::Monumentality)
-                    && _rules
+                    && rules
                         .districts
                         .get(&d.kind)
                         .is_some_and(|def| def.specialty)
@@ -572,11 +572,11 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec
                 }
                 if dedication == Some(Dedication::HeartbeatOfSteam) {
                     for b in d.buildings.unpillaged() {
-                        if _rules
+                        if rules
                             .buildings
                             .get(b)
                             .and_then(|def| def.requirements.technology.as_ref())
-                            .and_then(|t| _rules.technologies.get(t))
+                            .and_then(|t| rules.technologies.get(t))
                             .is_some_and(|t| t.era >= Era::Industrial)
                         {
                             milestones.push((format!("industrial-building:{}:{b}", id.0), 2));
@@ -604,7 +604,7 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec
                 }
                 if dedication == Some(Dedication::FreeInquiry) {
                     for b in d.buildings.unpillaged() {
-                        if _rules
+                        if rules
                             .buildings
                             .get(b)
                             .is_some_and(|def| def.yields.science > 0)
@@ -636,7 +636,13 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec
 }
 
 /// Deterministic damage once an event has been selected. This helper consumes no RNG.
-pub fn resolve_disaster(game: &mut Game, kind: DisasterKind, epicenter: PlotId, severity: u32) {
+pub fn resolve_disaster(
+    rules: &Ruleset,
+    game: &mut Game,
+    kind: DisasterKind,
+    epicenter: PlotId,
+    severity: u32,
+) {
     if game.board.get(epicenter).is_none() {
         return;
     }
@@ -862,7 +868,7 @@ pub fn resolve_disaster(game: &mut Game, kind: DisasterKind, epicenter: PlotId, 
         .filter_map(|(id, u)| (u.hp <= 0).then_some(id))
         .collect();
     for unit in dead {
-        crate::lifecycle::remove_unit(game, unit);
+        crate::lifecycle::remove_unit(rules, game, unit);
     }
     for victim in victims {
         crate::congress::disaster(game, victim);
@@ -967,8 +973,8 @@ const ERAS: [Era; 9] = [
     Era::Information,
     Era::Future,
 ];
-pub fn on_round(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    advance_weather(game);
+pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    advance_weather(rules, game);
     let phase = climate_phase_for_emissions(game);
     if phase > game.systems.environment.climate_phase {
         for level in game.systems.environment.climate_phase + 1..=phase {
@@ -1049,7 +1055,7 @@ pub fn on_round(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
         if let Some(index) = game.rng.gameplay.below(candidates.len() as u32) {
             let (kind, id) = candidates[index as usize];
             let severity = game.rng.gameplay.below(3).unwrap() + 1;
-            resolve_disaster(game, kind, id, severity);
+            resolve_disaster(rules, game, kind, id, severity);
             if matches!(
                 kind,
                 DisasterKind::Hurricane

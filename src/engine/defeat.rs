@@ -76,7 +76,7 @@ pub(crate) fn resolve(
     if let Some(id) = live {
         crate::ordinary_content::award_earlier_era_kill(rules, game, id, victim_id);
     }
-    crate::lifecycle::remove_unit(game, victim_id);
+    crate::lifecycle::remove_unit(rules, game, victim_id);
     super::events::dispatch_event(
         rules,
         game,

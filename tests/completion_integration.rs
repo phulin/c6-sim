@@ -245,7 +245,7 @@ fn npc_policy_resolves_its_pending_civilian_disposition() {
         .unwrap()
         .0;
     let original_owner = PlayerId(0);
-    transfer_unit(&mut game, civilian, actor).unwrap();
+    transfer_unit(&rules, &mut game, civilian, actor).unwrap();
     game.systems
         .tactics
         .civilian_origins

@@ -70,6 +70,12 @@ pub enum UnitAcquisition {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
+    /// Linked companions inherit this unit's movement allowance.
+    #[serde(default)]
+    pub escort_mobility: bool,
+    /// Strength while reciprocally linked in an escort formation (not corps).
+    #[serde(default)]
+    pub escort_strength: i32,
     /// Cavalry training eligibility for units outside cavalry promotion classes.
     #[serde(default)]
     pub cavalry_training: bool,

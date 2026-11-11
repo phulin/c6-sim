@@ -155,7 +155,10 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
             for (civilian_id, civilian_view) in &o.units {
                 if civilian_id != id
                     && civilian_view.owned.as_ref().is_some_and(|c| {
-                        c.owner == o.player_id && c.plot == u.plot && civilian(rules, c) && c.hp > 0
+                        c.owner == o.player_id
+                            && c.plot == u.plot
+                            && escort_compatible(rules, u, c)
+                            && c.hp > 0
                     })
                     && !o.domains.trade.as_ref().is_some_and(|t| {
                         t.routes

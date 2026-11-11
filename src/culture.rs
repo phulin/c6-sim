@@ -584,7 +584,7 @@ pub fn validate(
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     match cmd {
-        Command::BuildIndustry { unit, plot } => build_industry(game, actor, unit, plot),
+        Command::BuildIndustry { unit, plot } => build_industry(rules, game, actor, unit, plot),
         Command::CreateCorporation { person, plot } => create_corporation(game, person, plot),
         Command::PlaceProduct { city, to } => place_product(game, actor, city, to),
         Command::TransferPerson { person, city } => {
@@ -796,7 +796,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 origin,
                 location: to,
             });
-            consume_unit(game, unit);
+            consume_unit(rules, game, unit);
             crate::research_boosts::record(
                 game,
                 actor,
@@ -822,18 +822,18 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 u.charges -= 1;
                 u.movement = crate::MovementPoints::ZERO;
             } else {
-                consume_unit(game, unit);
+                consume_unit(rules, game, unit);
             }
         }
     }
     vec!["culture action completed".into()]
 }
-fn consume_unit(game: &mut Game, id: UnitId) {
+fn consume_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.charges -= 1;
     u.movement = crate::MovementPoints::ZERO;
     if u.charges == 0 {
-        crate::lifecycle::remove_unit(game, id);
+        crate::lifecycle::remove_unit(rules, game, id);
     }
 }
 

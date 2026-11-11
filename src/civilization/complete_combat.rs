@@ -170,6 +170,9 @@ pub fn strength(
     {
         bonus += 5;
     }
+    if crate::tactics::reciprocal_escort(r, g, id).is_some() {
+        bonus += def.escort_strength;
+    }
     let adjacent = g.board.neighbors(u.plot);
     match u.kind.as_str() {
         "sabum_kibittum" => {

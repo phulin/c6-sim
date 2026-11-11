@@ -125,7 +125,7 @@ pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) ->
         })
         .collect()
 }
-pub(super) fn advance_weather(game: &mut Game) {
+pub(super) fn advance_weather(rules: &Ruleset, game: &mut Game) {
     let fires: Vec<_> = game
         .systems
         .environment
@@ -172,7 +172,7 @@ pub(super) fn advance_weather(game: &mut Game) {
         .filter_map(|(id, u)| (u.hp <= 0).then_some(id))
         .collect();
     for id in dead {
-        crate::lifecycle::remove_unit(game, id);
+        crate::lifecycle::remove_unit(rules, game, id);
     }
     let weather = std::mem::take(&mut game.systems.environment.weather);
     for mut w in weather {
@@ -187,7 +187,7 @@ pub(super) fn advance_weather(game: &mut Game) {
             if water != (w.kind == DisasterKind::Hurricane) {
                 continue;
             }
-            resolve_disaster(game, w.kind, w.plot, w.severity);
+            resolve_disaster(rules, game, w.kind, w.plot, w.severity);
             w.remaining -= 1;
             if w.remaining > 0 {
                 game.systems.environment.weather.push(w);

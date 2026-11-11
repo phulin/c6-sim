@@ -113,7 +113,7 @@ pub(super) fn validate(
     }
 }
 pub(super) fn apply(
-    _rules: &Ruleset,
+    rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     id: UnitId,
@@ -127,8 +127,8 @@ pub(super) fn apply(
         EngineerWork::Contribute { city } => {
             let production = game.cities.get(*city).unwrap().production.clone().unwrap();
             let cost =
-                crate::query::production_cost_in_city(_rules, game, *city, &production).unwrap();
-            crate::production::add(_rules, game, *city, cost / 5)
+                crate::query::production_cost_in_city(rules, game, *city, &production).unwrap();
+            crate::production::add(rules, game, *city, cost / 5)
                 .expect("validated engineer commitment");
         }
         EngineerWork::Road => {
@@ -178,9 +178,9 @@ pub(super) fn apply(
     }
     game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
     if game.units.get(id).unwrap().charges == 0 {
-        remove_unit(game, id);
+        remove_unit(rules, game, id);
     }
     if let EngineerWork::Contribute { city } = work {
-        crate::engine::complete_city_production(_rules, game, city, &mut Vec::new());
+        crate::engine::complete_city_production(rules, game, city, &mut Vec::new());
     }
 }

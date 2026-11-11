@@ -358,21 +358,70 @@ pub struct UnitStats {
 }
 pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats> {
     let mut own = unescorted_unit_stats(rules, game, id)?;
-    if let Some(peer) = crate::tactics::escort(game, id)
+    if let Some(peer) = crate::tactics::reciprocal_escort(rules, game, id)
         && let Some(other) = unescorted_unit_stats(rules, game, peer)
     {
-        own.movement = if crate::tactics::has(game, id, "escort_mobility") {
-            own.movement
-        } else if crate::tactics::has(game, peer, "escort_mobility") {
-            other.movement
-        } else {
-            own.movement.min(other.movement)
+        let mobility = |id| {
+            crate::tactics::has(game, id, "escort_mobility")
+                || game
+                    .units
+                    .get(id)
+                    .and_then(|u| rules.units.get(&u.kind))
+                    .is_some_and(|d| d.escort_mobility)
+        };
+        own.movement = match (mobility(id), mobility(peer)) {
+            (true, true) => own.movement.max(other.movement),
+            (true, false) => own.movement,
+            (false, true) => other.movement,
+            (false, false) => own.movement.min(other.movement),
         };
     }
     Some(own)
 }
 
-fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats> {
+/// Capture only the participants affected by a formation-changing operation.
+pub(crate) fn escort_allowances(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+) -> Vec<(UnitId, crate::MovementPoints)> {
+    std::iter::once(id)
+        .chain(crate::tactics::escort(game, id))
+        .filter_map(|member| unit_stats(rules, game, member).map(|s| (member, s.movement)))
+        .collect()
+}
+
+/// Preserve movement already spent and historical activation allowances. Empty
+/// budgets stay empty, so toggling a formation cannot revive an exhausted unit.
+pub(crate) fn reconcile_escort_allowances(
+    rules: &Ruleset,
+    game: &mut Game,
+    previous: Vec<(UnitId, crate::MovementPoints)>,
+) {
+    for (id, before) in previous {
+        let Some(after) = unit_stats(rules, game, id).map(|s| s.movement) else {
+            continue;
+        };
+        let adjust = |value: crate::MovementPoints| {
+            crate::MovementPoints::from_quarters(if after >= before {
+                value
+                    .quarters()
+                    .saturating_add(after.quarters() - before.quarters())
+            } else {
+                value
+                    .quarters()
+                    .saturating_sub(before.quarters() - after.quarters())
+            })
+        };
+        let unit = game.units.get_mut(id).unwrap();
+        if !unit.movement.is_empty() {
+            unit.movement = adjust(unit.movement);
+        }
+        unit.movement_start = Some(adjust(unit.movement_start.unwrap_or(before)));
+    }
+}
+
+pub(crate) fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats> {
     let unit = game.units.get(id)?;
     let d = rules.units.get(&unit.kind)?;
     let melee =

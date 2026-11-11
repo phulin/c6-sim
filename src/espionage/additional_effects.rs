@@ -31,7 +31,7 @@ impl Operation {
             Mission::SabotageProduction => {
                 self.district.is_some_and(|id| pillage_buildings(game, id))
             }
-            Mission::BreachDam => self.district.is_some_and(|d| breach_dam(game, d)),
+            Mission::BreachDam => self.district.is_some_and(|d| breach_dam(rules, game, d)),
             Mission::RecruitPartisans => self
                 .district
                 .is_some_and(|d| recruit_partisans(rules, game, d)),
@@ -179,7 +179,7 @@ fn pillage_buildings(game: &mut Game, id: DistrictId) -> bool {
     district.buildings.pillage_all()
 }
 
-fn breach_dam(game: &mut Game, district: DistrictId) -> bool {
+fn breach_dam(rules: &Ruleset, game: &mut Game, district: DistrictId) -> bool {
     let plot = game.districts.get(district).unwrap().plot;
     let populations: Vec<_> =
         crate::environment::disaster_footprint(game, crate::environment::DisasterKind::Flood, plot)
@@ -188,7 +188,13 @@ fn breach_dam(game: &mut Game, district: DistrictId) -> bool {
             .filter_map(|id| Some((id, game.cities.get(id)?.population)))
             .collect();
     pillage_district(game, district);
-    crate::environment::resolve_disaster(game, crate::environment::DisasterKind::Flood, plot, 2);
+    crate::environment::resolve_disaster(
+        rules,
+        game,
+        crate::environment::DisasterKind::Flood,
+        plot,
+        2,
+    );
     for (city, old) in populations {
         if game.cities.get(city).is_some_and(|c| c.population != old) {
             crate::religion::on_population_changed(game, city, old);
@@ -295,7 +301,7 @@ pub(super) fn capture_or_kill(
             .expect("valid Chancery research track");
     }
     if killed {
-        turns::kill(game, id);
+        turns::kill(rules, game, id);
         crate::research_boosts::record(
             game,
             captor,

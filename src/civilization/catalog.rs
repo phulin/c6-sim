@@ -1950,6 +1950,8 @@ fn install_units(r: &mut Ruleset) {
             _ => {}
         }
         d.cavalry_training = id == "keshig";
+        d.escort_mobility = matches!(id, "keshig" | "jong");
+        d.escort_strength = if id == "jong" { 5 } else { 0 };
         r.units.insert(id.into(), d);
         unique(r, id, ContentKind::Unit, civ, leader, replacement);
         let owner_gap = "Unique unit base statistics and availability are modeled; special promotions, triggered abilities, exact resource costs and upgrade exceptions are unsupported";

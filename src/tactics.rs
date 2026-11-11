@@ -132,6 +132,71 @@ fn civilian(rules: &Ruleset, u: &Unit) -> bool {
         .get(&u.kind)
         .is_some_and(|d| d.class == UnitClass::Civilian)
 }
+/// Lend the provider's remaining budget; movement spends both participants.
+fn lend_escort_movement(rules: &Ruleset, game: &mut Game, first: UnitId, second: UnitId) {
+    let provider = [first, second]
+        .into_iter()
+        .filter(|&id| {
+            has(game, id, "escort_mobility")
+                || rules.units[&game.units.get(id).unwrap().kind].escort_mobility
+        })
+        .max_by_key(|&id| {
+            (
+                crate::query::unescorted_unit_stats(rules, game, id)
+                    .unwrap()
+                    .movement,
+                id,
+            )
+        });
+    if let Some(provider) = provider {
+        let source = game.units.get(provider).unwrap();
+        let remaining = source.movement;
+        let allowance = source.movement_start.unwrap_or_else(|| {
+            crate::query::unit_stats(rules, game, provider)
+                .unwrap()
+                .movement
+        });
+        let companion = if provider == first { second } else { first };
+        let target = game.units.get_mut(companion).unwrap();
+        target.movement = remaining;
+        target.movement_start = Some(allowance);
+    }
+}
+
+/// Eligibility shared by execution, snapshots and observation-only choices.
+/// A naval escort can carry an embarked land combat unit; air and religious
+/// units cannot join this simulator's two-member escort representation.
+pub fn escort_compatible(rules: &Ruleset, military_unit: &Unit, companion: &Unit) -> bool {
+    let Some(m) = rules.units.get(&military_unit.kind) else {
+        return false;
+    };
+    let Some(c) = rules.units.get(&companion.kind) else {
+        return false;
+    };
+    if !military(rules, military_unit) || m.domain == Domain::Air || c.domain != Domain::Land {
+        return false;
+    }
+    let companion_class = matches!(c.class, UnitClass::Civilian | UnitClass::Support);
+    match m.domain {
+        Domain::Land => companion_class && military_unit.embarked == companion.embarked,
+        Domain::Sea => companion.embarked && (companion_class || military(rules, companion)),
+        Domain::Air => false,
+    }
+}
+
+/// Derive a live formation only from a valid reciprocal link.
+pub fn reciprocal_escort(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitId> {
+    let peer = escort(game, id)?;
+    let u = game.units.get(id)?;
+    let v = game.units.get(peer)?;
+    (peer != id
+        && escort(game, peer) == Some(id)
+        && u.owner == v.owner
+        && u.plot == v.plot
+        && (escort_compatible(rules, u, v) || escort_compatible(rules, v, u)))
+    .then_some(peer)
+}
+
 pub fn formation(game: &Game, id: UnitId) -> u8 {
     game.systems
         .tactics
@@ -285,8 +350,7 @@ pub fn validate(
         } => {
             m != c
                 && own(*m).is_some_and(|u| {
-                    military(rules, u)
-                        && own(*c).is_some_and(|v| civilian(rules, v) && u.plot == v.plot)
+                    own(*c).is_some_and(|v| escort_compatible(rules, u, v) && u.plot == v.plot)
                         && !crate::trade::is_active_trader(game, *c)
                         && escort(game, *m).is_none()
                         && escort(game, *c).is_none()
@@ -310,6 +374,32 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     if let Err(e) = validate(rules, game, actor, &cmd) {
         return vec![e];
     }
+    let gained_mobility = match &cmd {
+        Command::Promote { unit, promotion }
+            if promotion == "escort_mobility" && !has(game, *unit, promotion) =>
+        {
+            Some(*unit)
+        }
+        _ => None,
+    };
+    let previous = match &cmd {
+        Command::LinkEscort { military, civilian } => {
+            if [*military, *civilian].into_iter().any(|id| {
+                has(game, id, "escort_mobility")
+                    || rules.units[&game.units.get(id).unwrap().kind].escort_mobility
+            }) {
+                Vec::new()
+            } else {
+                let mut previous = crate::query::escort_allowances(rules, game, *military);
+                previous.extend(crate::query::escort_allowances(rules, game, *civilian));
+                previous
+            }
+        }
+        Command::UnlinkEscort { unit }
+        | Command::Promote { unit, .. }
+        | Command::Jump { unit, .. } => crate::query::escort_allowances(rules, game, *unit),
+        _ => Vec::new(),
+    };
     let mut events = vec![];
     let repair = matches!(cmd, Command::Repair { .. });
     match cmd {
@@ -413,7 +503,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 game.systems.tactics.free_promotions.insert(unit, credits);
             }
             game.systems.tactics.promotion_levels.insert(unit, level);
-            unlink(game, unit);
+            detach_unit(rules, game, unit);
             crate::civilization::complete::merge_unit_effects(
                 game,
                 unit,
@@ -422,7 +512,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             );
             crate::culture::merge_unit_effects(game, unit, other, keep_source_experience);
             crate::geography::merge_unit_effects(game, unit, other);
-            remove_unit(game, other);
+            remove_unit(rules, game, other);
             grant_formation(
                 rules,
                 game,
@@ -448,6 +538,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .entry(civilian)
                 .or_default()
                 .escort = Some(military);
+            lend_escort_movement(rules, game, military, civilian);
         }
         Command::UnlinkEscort { unit } => unlink(game, unit),
         Command::Promote { unit, promotion } => {
@@ -477,6 +568,13 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
     }
     cleanup(game);
+    crate::query::reconcile_escort_allowances(rules, game, previous);
+    if let Some(id) = gained_mobility
+        && game.units.get(id).is_some_and(|u| !u.movement.is_empty())
+        && let Some(peer) = reciprocal_escort(rules, game, id)
+    {
+        lend_escort_movement(rules, game, id, peer);
+    }
     events.push("tactical action completed".into());
     events
 }
@@ -591,7 +689,7 @@ fn apply_pillage(
         u.hp = (u.hp + healing).min(100);
     }
 }
-fn capture(_rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
+fn capture(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
     let old = game.units.get(id).unwrap().owner;
     let original = *game
         .systems
@@ -599,7 +697,7 @@ fn capture(_rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
         .civilian_origins
         .entry(id)
         .or_insert(old);
-    crate::engine::transfer_unit(game, id, actor).expect("validated civilian recipient");
+    crate::engine::transfer_unit(rules, game, id, actor).expect("validated civilian recipient");
     if original != old && original != actor && !crate::systems::is_at_war(game, actor, original) {
         game.systems.tactics.liberation.insert(id, original);
     }
@@ -632,7 +730,9 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
     if !is_military || embarked {
         return events;
     }
-    events.extend(crate::culture::on_hostile_person_entry(game, actor, plot));
+    events.extend(crate::culture::on_hostile_person_entry(
+        rules, game, actor, plot,
+    ));
     let destroyed: Vec<_> = game
         .units
         .iter()
@@ -666,7 +766,7 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
             );
             crate::engine::defeat::resolve(rules, game, target, &killer, &mut events);
         } else {
-            remove_unit(game, target);
+            remove_unit(rules, game, target);
         }
         events.push("hostile noncapturable unit destroyed".into());
     }
@@ -686,7 +786,7 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
             .iter()
             .any(|(_, u)| u.owner == actor && u.plot == plot && civilian(rules, u))
         {
-            remove_unit(game, target);
+            remove_unit(rules, game, target);
             events.push("hostile civilian removed: civilian slot occupied".into());
         } else {
             capture(rules, game, actor, target);
@@ -1027,8 +1127,8 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 || unit.owner != companion.owner
                 || unit.plot != companion.plot
                 || escort(game, other) != Some(id)
-                || !(military(rules, unit) && civilian(rules, companion)
-                    || civilian(rules, unit) && military(rules, companion))
+                || !(escort_compatible(rules, unit, companion)
+                    || escort_compatible(rules, companion, unit))
             {
                 return Err("invalid reciprocal escort".into());
             }
@@ -1361,8 +1461,10 @@ pub fn free_promotion_count(game: &Game, id: UnitId) -> u32 {
         .copied()
         .unwrap_or(0)
 }
-pub fn detach_unit(game: &mut Game, id: UnitId) {
+pub fn detach_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
+    let previous = crate::query::escort_allowances(rules, game, id);
     unlink(game, id);
+    crate::query::reconcile_escort_allowances(rules, game, previous);
 }
 
 /// Ordinary capture transfers only builder/settler capabilities. Other civilians

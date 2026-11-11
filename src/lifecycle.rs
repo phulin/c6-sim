@@ -9,12 +9,12 @@ pub(crate) fn insert_unit(game: &mut Game, unit: Unit) -> UnitId {
     id
 }
 
-pub(crate) fn remove_unit(game: &mut Game, unit: UnitId) {
+pub(crate) fn remove_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     let Some(owner) = game.units.get(unit).map(|u| u.owner) else {
         return;
     };
     crate::trade::unit_removed(game, unit);
-    crate::tactics::detach_unit(game, unit);
+    crate::tactics::detach_unit(rules, game, unit);
     game.units.remove(unit);
     if let Some(player) = game.players.get_mut(owner) {
         player.units.retain(|id| *id != unit);
@@ -71,6 +71,7 @@ pub(crate) enum UnitTransfer {
 }
 
 pub(crate) fn transfer_unit(
+    rules: &Ruleset,
     game: &mut Game,
     unit: UnitId,
     recipient: PlayerId,
@@ -86,6 +87,7 @@ pub(crate) fn transfer_unit(
     {
         return Err("invalid unit recipient".into());
     }
+    crate::tactics::detach_unit(rules, game, unit);
     game.players
         .get_mut(old_owner)
         .ok_or("missing previous owner")?
@@ -107,7 +109,6 @@ pub(crate) fn transfer_unit(
         state.fortified = false;
         state.fortified_turns = 0;
     }
-    crate::tactics::detach_unit(game, unit);
     game.systems.tactics.liberation.remove(&unit);
     crate::trade::unit_removed(game, unit);
     Ok(())

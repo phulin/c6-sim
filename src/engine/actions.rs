@@ -678,6 +678,7 @@ pub(super) fn apply(
             );
         }
         PreparedAction::Upgrade { unit, plan } => {
+            let previous = crate::query::escort_allowances(rules, game, unit);
             let player = game.players.get_mut(actor).unwrap();
             crate::unit_economy::pay_upgrade(&mut player.gold, &mut player.resources, &plan.quote)
                 .expect("upgrade quote is still funded");
@@ -686,6 +687,7 @@ pub(super) fn apply(
             u.movement = crate::MovementPoints::ZERO;
             u.attacks_remaining = 0;
             crate::tactics::on_unit_created(rules, game, unit);
+            crate::query::reconcile_escort_allowances(rules, game, previous);
             events.push(format!("Unit {} upgraded", unit.0));
         }
         PreparedAction::Harvest(plan) => plan.apply(rules, game, actor, &mut events),
@@ -820,7 +822,7 @@ fn apply_legacy(
             tile.improvement = None;
             tile.feature = None;
             crate::capital::city_founded(game, actor, city);
-            remove_unit(game, settler);
+            remove_unit(rules, game, settler);
             assign_citizens(rules, game, city);
             if game
                 .board
@@ -891,7 +893,7 @@ fn apply_legacy(
             if let Some(h) = history {
                 research_boosts::record(game, actor, BoostEvent::Occurred(h));
             }
-            consume_charge(game, builder);
+            consume_charge(rules, game, builder);
             emit_game_event(
                 game,
                 GameEvent::ImprovementBuilt {
@@ -934,7 +936,7 @@ fn apply_legacy(
                 p.gold = p.gold.saturating_add(gold);
                 crate::production::add(rules, game, id, amount).expect("valid production bank");
             }
-            consume_charge(game, builder);
+            consume_charge(rules, game, builder);
             events.push("Removed feature".into());
         }
         Command::ChooseResearch { technology } => {
@@ -988,12 +990,12 @@ fn apply_legacy(
         }
     }
 }
-pub(super) fn consume_charge(game: &mut Game, id: UnitId) {
+pub(super) fn consume_charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.charges -= 1;
     u.movement = crate::MovementPoints::ZERO;
     if u.charges == 0 {
-        remove_unit(game, id);
+        remove_unit(rules, game, id);
     }
 }
 pub(super) fn spawn_unit(
@@ -1384,7 +1386,7 @@ fn combat(
     {
         let units = game.players.get(owner).unwrap().units.clone();
         for u in units {
-            remove_unit(game, u);
+            remove_unit(rules, game, u);
         }
         game.players.get_mut(owner).unwrap().alive = false;
     }

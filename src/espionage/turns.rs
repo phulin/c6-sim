@@ -1,7 +1,7 @@
 use super::*;
 
-pub(super) fn kill(game: &mut Game, id: UnitId) {
-    crate::lifecycle::remove_unit(game, id);
+pub(super) fn kill(rules: &Ruleset, game: &mut Game, id: UnitId) {
+    crate::lifecycle::remove_unit(rules, game, id);
 }
 
 pub(crate) fn unit_removed(game: &mut Game, id: UnitId) {
@@ -14,13 +14,13 @@ pub(crate) fn unit_removed(game: &mut Game, id: UnitId) {
 }
 
 /// Reconcile obsolete references without selecting missions, promotions or escape routes.
-pub fn reconcile(_rules: &Ruleset, game: &mut Game) {
+pub fn reconcile(rules: &Ruleset, game: &mut Game) {
     let ids: Vec<_> = game.systems.espionage.spies.keys().copied().collect();
     for id in ids {
         let s = &game.systems.espionage.spies[&id];
         if !own_spy(game, s.owner, id) || game.players.get(s.owner).is_none_or(|p| !p.alive) {
             if own_spy(game, s.owner, id) {
-                kill(game, id);
+                kill(rules, game, id);
             } else {
                 game.systems.espionage.spies.remove(&id);
             }

@@ -1312,6 +1312,8 @@ pub fn stock_ruleset() -> Ruleset {
         rules.units.insert(
             id.into(),
             UnitDef {
+                escort_mobility: false,
+                escort_strength: 0,
                 cavalry_training: false,
                 resource_cost: None,
                 can_create_national_park: false,

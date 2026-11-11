@@ -197,12 +197,12 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
     }
     Ok(())
 }
-fn charge(g: &mut Game, id: UnitId) {
+fn charge(r: &Ruleset, g: &mut Game, id: UnitId) {
     let u = g.units.get_mut(id).unwrap();
     u.charges -= 1;
     u.movement = crate::MovementPoints::ZERO;
     if u.charges == 0 && u.kind == "builder" {
-        crate::lifecycle::remove_unit(g, id);
+        crate::lifecycle::remove_unit(r, g, id);
     }
 }
 pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
@@ -219,7 +219,7 @@ pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<St
             };
             crate::production::add(r, g, city, cost.saturating_mul(percent) / 100)
                 .expect("validated rush commitment");
-            charge(g, unit);
+            charge(r, g, unit);
             crate::engine::complete_city_production(r, g, city, &mut events);
         }
         Command::ConvertBarbarians { unit } => {
@@ -236,17 +236,17 @@ pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<St
                 .map(|(id, u)| (id, u.owner))
                 .collect();
             for (id, _) in targets {
-                crate::engine::transfer_unit(g, id, actor)
+                crate::engine::transfer_unit(r, g, id, actor)
                     .expect("validated conversion actors and units exist");
             }
-            crate::lifecycle::remove_unit(g, unit);
+            crate::lifecycle::remove_unit(r, g, unit);
         }
         Command::CreateInfrastructure { unit, kind, plot } => {
             g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
                 kind: kind.clone(),
                 pillaged: false,
             });
-            charge(g, unit);
+            charge(r, g, unit);
             crate::engine::emit_game_event(g, Event::ImprovementBuilt { actor, plot, kind });
         }
         Command::RetireGeneral { unit, target } => {
@@ -255,7 +255,7 @@ pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<St
         Command::PlantWoods { unit } => {
             let plot = g.units.get(unit).unwrap().plot;
             g.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
-            charge(g, unit);
+            charge(r, g, unit);
         }
     }
     events.push("civilization decision applied".into());

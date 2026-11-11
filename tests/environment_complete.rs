@@ -532,7 +532,7 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
         DisasterKind::Hurricane,
         DisasterKind::NuclearAccident,
     ] {
-        let (_, mut g, _, c, d) = fixture();
+        let (r, mut g, _, c, d) = fixture();
         let plot = g.cities.get(c).unwrap().plot;
         let terrain = match kind {
             DisasterKind::Blizzard => Terrain::Snow,
@@ -566,7 +566,7 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
             .install("nuclear_power_plant".into());
         assert!(disaster_eligible(&g, kind, plot), "{kind:?}");
         let before = g.rng.clone();
-        resolve_disaster(&mut g, kind, plot, 3);
+        resolve_disaster(&r, &mut g, kind, plot, 3);
         assert_eq!(before, g.rng);
         assert!(
             matches!(g.systems.environment.events.last(),Some(Event::Disaster{kind:k,affected,..})if *k==kind&&!affected.is_empty())
@@ -581,10 +581,10 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
 }
 #[test]
 fn dam_egypt_and_unit_civilization_immunity_block_damage() {
-    let (_, mut g, p, c, d) = fixture();
+    let (r, mut g, p, c, d) = fixture();
     let plot = g.cities.get(c).unwrap().plot;
     g.players.get_mut(p).unwrap().civilization = "egypt".into();
-    resolve_disaster(&mut g, DisasterKind::Flood, plot, 3);
+    resolve_disaster(&r, &mut g, DisasterKind::Flood, plot, 3);
     assert!(!g.districts.get(d).unwrap().pillaged);
     assert_eq!(g.cities.get(c).unwrap().population, 6);
     g.players.get_mut(p).unwrap().civilization = "russia".into();
@@ -594,11 +594,11 @@ fn dam_egypt_and_unit_civilization_immunity_block_damage() {
         hp: 100,
         ..Default::default()
     });
-    resolve_disaster(&mut g, DisasterKind::Blizzard, plot, 3);
+    resolve_disaster(&r, &mut g, DisasterKind::Blizzard, plot, 3);
     assert_eq!(g.units.get(u).unwrap().hp, 100);
     g.players.get_mut(p).unwrap().civilization = "japan".into();
     g.players.get_mut(p).unwrap().leader = "hojo_tokimune".into();
-    resolve_disaster(&mut g, DisasterKind::Hurricane, plot, 3);
+    resolve_disaster(&r, &mut g, DisasterKind::Hurricane, plot, 3);
     assert_eq!(g.units.get(u).unwrap().hp, 100);
 }
 #[test]
@@ -606,7 +606,7 @@ fn forest_fire_duration_and_snapshot_rng_are_stable() {
     let (r, mut g, _, c, _) = fixture();
     let plot = g.cities.get(c).unwrap().plot;
     g.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
-    resolve_disaster(&mut g, DisasterKind::ForestFire, plot, 1);
+    resolve_disaster(&r, &mut g, DisasterKind::ForestFire, plot, 1);
     assert_eq!(g.systems.environment.hazards[&plot].fire_until, g.turn + 3);
     g.turn += 3;
     let mut copy: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
@@ -890,11 +890,11 @@ fn era_thresholds_remember_golden_dark_history_and_speed_changes_era_windows() {
 
 #[test]
 fn bath_protects_connected_river_adds_city_faith_and_dam_only_stops_drought_food_loss() {
-    let (_, mut g, p, c, d) = fixture();
+    let (r, mut g, p, c, d) = fixture();
     let plot = g.cities.get(c).unwrap().plot;
     g.board.get_mut(plot).unwrap().wonder = Some("great_bath".into());
     g.world.wonders.insert("great_bath".into(), c);
-    resolve_disaster(&mut g, DisasterKind::Flood, plot, 3);
+    resolve_disaster(&r, &mut g, DisasterKind::Flood, plot, 3);
     assert!(!g.districts.get(d).unwrap().pillaged);
     assert_eq!(g.cities.get(c).unwrap().population, 6);
     assert_eq!(g.systems.environment.hazards[&plot].fertility.faith, 100);
@@ -907,7 +907,7 @@ fn bath_protects_connected_river_adds_city_faith_and_dam_only_stops_drought_food
     g.districts.get_mut(d).unwrap().kind = "dam".into();
     g.board.get_mut(plot).unwrap().river = false;
     let before = plot_yield_adjustment(&g, plot);
-    resolve_disaster(&mut g, DisasterKind::Drought, plot, 2);
+    resolve_disaster(&r, &mut g, DisasterKind::Drought, plot, 2);
     let after = plot_yield_adjustment(&g, plot);
     assert_eq!(before.food, after.food);
     assert_eq!(after.production, before.production - 100);

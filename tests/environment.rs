@@ -100,7 +100,7 @@ fn disasters_damage_and_fertilize_and_rng_roundtrips() {
         kind: "farm".into(),
         pillaged: false,
     });
-    resolve_disaster(&mut g, DisasterKind::Flood, plot, 2);
+    resolve_disaster(&rules, &mut g, DisasterKind::Flood, plot, 2);
     assert!(
         g.board
             .get(plot)
@@ -281,7 +281,7 @@ fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
     });
     let count = g.systems.congress.opportunities.len();
     let before = g.rng.clone();
-    resolve_disaster(&mut g, DisasterKind::Flood, center, 2);
+    resolve_disaster(&rules, &mut g, DisasterKind::Flood, center, 2);
     assert_eq!(before, g.rng);
     let opportunities = &g.systems.congress.opportunities[count..];
     assert_eq!(
@@ -318,13 +318,13 @@ fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
     empty.systems.congress.opportunities.clear();
     let before = empty.rng.clone();
     // Storm with no infrastructure, units or cities changes no victim gameplay assets.
-    resolve_disaster(&mut empty, DisasterKind::Storm, PlotId(0), 3);
+    resolve_disaster(&rules, &mut empty, DisasterKind::Storm, PlotId(0), 3);
     assert!(empty.systems.congress.opportunities.is_empty());
     assert_eq!(before, empty.rng);
     empty.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
         kind: "farm".into(),
         pillaged: true,
     });
-    resolve_disaster(&mut empty, DisasterKind::Drought, PlotId(0), 1);
+    resolve_disaster(&rules, &mut empty, DisasterKind::Drought, PlotId(0), 1);
     assert!(empty.systems.congress.opportunities.is_empty());
 }

@@ -324,7 +324,7 @@ impl Plan<'_> {
         events: &mut Vec<String>,
     ) {
         game.board.get_mut(self.plot).unwrap().resource = None;
-        super::actions::consume_charge(game, self.builder);
+        super::actions::consume_charge(rules, game, self.builder);
         match self.yield_kind {
             HarvestYield::Food => {
                 let population = game.cities.get(self.city).unwrap().population;

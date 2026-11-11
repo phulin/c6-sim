@@ -250,7 +250,7 @@ pub fn retire_general(
                 let u = g.units.get_mut(unit).unwrap();
                 u.hp = (u.hp - 30).max(0);
                 if u.hp == 0 {
-                    crate::lifecycle::remove_unit(g, unit);
+                    crate::lifecycle::remove_unit(r, g, unit);
                 }
             }
         }
@@ -278,5 +278,5 @@ pub fn retire_general(
         .or_default()
         .retired_generals
         .insert(identity);
-    crate::lifecycle::remove_unit(g, id);
+    crate::lifecycle::remove_unit(r, g, id);
 }

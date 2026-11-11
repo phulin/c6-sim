@@ -139,11 +139,7 @@ fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
     let bytes = serde_json::to_vec(rules).map_err(|e| Error::Snapshot(e.to_string()))?;
     let mut hash = 0xcbf29ce484222325u64;
     // Bind snapshots to the mechanics revision as well as installed definitions.
-    for b in b"c6-sim/rules/mechanics/v3\0"
-        .iter()
-        .copied()
-        .chain(bytes)
-    {
+    for b in b"c6-sim/rules/mechanics/v3\0".iter().copied().chain(bytes) {
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x100000001b3);
     }
@@ -284,8 +280,14 @@ pub(crate) fn create_unit(
 }
 
 /// Change a unit's owner while preserving identity and clearing incompatible orders.
-pub fn transfer_unit(game: &mut Game, unit: UnitId, new_owner: PlayerId) -> Result<(), String> {
+pub fn transfer_unit(
+    rules: &Ruleset,
+    game: &mut Game,
+    unit: UnitId,
+    new_owner: PlayerId,
+) -> Result<(), String> {
     crate::lifecycle::transfer_unit(
+        rules,
         game,
         unit,
         new_owner,

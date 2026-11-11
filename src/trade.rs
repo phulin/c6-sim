@@ -180,7 +180,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     match cmd {
         Command::ChangeOrigin { trader, city } => {
             let plot = game.cities.get(city).unwrap().plot;
-            crate::tactics::detach_unit(game, trader);
+            crate::tactics::detach_unit(rules, game, trader);
             let u = game.units.get_mut(trader).unwrap();
             u.plot = plot;
             u.movement = crate::MovementPoints::ZERO;
@@ -193,7 +193,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         } => {
             let from = origin(game, actor, trader).unwrap();
             let path = find_path(rules, game, actor, from, destination).unwrap();
-            crate::tactics::detach_unit(game, trader);
+            crate::tactics::detach_unit(rules, game, trader);
             game.units.get_mut(trader).unwrap().movement = crate::MovementPoints::ZERO;
             game.trade_routes.insert(TradeRoute {
                 owner: actor,
@@ -565,7 +565,7 @@ pub fn plunder(
     let amount = (100_i64 * i64::from((100 + percent).max(0))).min(i64::from(i32::MAX)) as i32;
     game.players.get_mut(actor).unwrap().gold += amount;
     game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
-    crate::lifecycle::remove_unit(game, r.trader);
+    crate::lifecycle::remove_unit(rules, game, r.trader);
     vec![format!("Trade route plundered for {} Gold", amount / 100)]
 }
 /// Foreign observations reveal a currently visible traveller, never its hidden itinerary.

@@ -134,12 +134,18 @@ pub fn can_create_corporation(
                     .is_some_and(|i| i.kind == "corporation")
         })
 }
-pub fn build_industry(game: &mut Game, _actor: PlayerId, unit: UnitId, plot: PlotId) {
+pub fn build_industry(
+    rules: &Ruleset,
+    game: &mut Game,
+    _actor: PlayerId,
+    unit: UnitId,
+    plot: PlotId,
+) {
     game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
         kind: "industry".into(),
         pillaged: false,
     });
-    consume_unit(game, unit);
+    consume_unit(rules, game, unit);
 }
 pub fn create_corporation(game: &mut Game, person: u32, plot: PlotId) {
     game.board.get_mut(plot).unwrap().improvement = Some(Improvement {

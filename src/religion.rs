@@ -535,12 +535,12 @@ pub fn validate(
     }
     Ok(())
 }
-fn charge(game: &mut Game, id: UnitId) {
+fn charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.charges -= 1;
     u.movement = crate::MovementPoints::ZERO;
     if u.charges == 0 {
-        remove_unit(game, id);
+        remove_unit(rules, game, id);
     }
 }
 /// Largest-remainder proportional followers with a persistent secular pressure baseline.
@@ -661,12 +661,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             promotions::promote(rules, game, apostle, promotion)
         }
         Command::ConvertBarbarians { apostle } => {
-            promotions::convert_barbarians(game, actor, apostle)
+            promotions::convert_barbarians(rules, game, actor, apostle)
         }
         Command::Condemn {
             military,
             religious,
-        } => promotions::condemn(game, military, religious),
+        } => promotions::condemn(rules, game, military, religious),
         Command::SelectPantheon { belief } => {
             if matches!(belief.as_str(), "religious_settlements" | "fertility_rites") {
                 let kind = if belief == "religious_settlements" {
@@ -717,7 +717,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             for cid in cities {
                 force_majority(game, cid, id);
             }
-            remove_unit(game, prophet);
+            remove_unit(rules, game, prophet);
             crate::engine::emit_game_event(
                 game,
                 crate::engine::GameEvent::ReligionFounded {
@@ -740,7 +740,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .unwrap()
                 .beliefs
                 .insert(belief);
-            remove_unit(game, apostle);
+            remove_unit(rules, game, apostle);
             if game.world.religions.get(id).unwrap().beliefs.len() == 5 {
                 crate::engine::emit_game_event(
                     game,
@@ -761,7 +761,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .religion
                 .inquisitions
                 .insert(game.units.get(apostle).unwrap().religion.unwrap());
-            remove_unit(game, apostle);
+            remove_unit(rules, game, apostle);
         }
         Command::Spread { unit, city } => {
             let u = game.units.get(unit).unwrap().clone();
@@ -812,7 +812,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             {
                 game.players.get_mut(actor).unwrap().gold += 10000;
             }
-            charge(game, unit);
+            charge(rules, game, unit);
         }
         Command::RemoveHeresy { unit, city } => {
             let id = game.units.get(unit).unwrap().religion.unwrap();
@@ -821,7 +821,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .get(actor)
                 .is_some_and(|p| p.leader == "philip_ii");
             pressure(game, city, id, 0, if spanish { 100 } else { 75 });
-            charge(game, unit);
+            charge(rules, game, unit);
         }
         Command::Heal { guru } => {
             let u = game.units.get(guru).unwrap().clone();
@@ -839,7 +839,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 let v = game.units.get_mut(id).unwrap();
                 v.hp = (v.hp + 40).min(100);
             }
-            charge(game, guru);
+            charge(rules, game, guru);
         }
         Command::TheologicalCombat { attacker, defender } => {
             let a = game.units.get(attacker).unwrap().clone();
@@ -917,7 +917,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                         let city = game.players.get(loser.owner).and_then(|p| p.capital);
                         crate::culture::create_relic(game, loser.owner, city);
                     }
-                    remove_unit(game, id);
+                    remove_unit(rules, game, id);
                 }
             }
             crate::engine::emit_game_event(

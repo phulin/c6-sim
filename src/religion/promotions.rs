@@ -156,7 +156,7 @@ pub(super) fn validate_conversion(
     }
     Ok(())
 }
-pub(super) fn convert_barbarians(game: &mut Game, actor: PlayerId, id: UnitId) {
+pub(super) fn convert_barbarians(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
     let plot = game.units.get(id).unwrap().plot;
     let visible = game.players.get(actor).unwrap().visible.clone();
     let ids: Vec<_> = game
@@ -172,9 +172,9 @@ pub(super) fn convert_barbarians(game: &mut Game, actor: PlayerId, id: UnitId) {
         .map(|(id, _)| id)
         .collect();
     for i in ids {
-        crate::engine::transfer_unit(game, i, actor).expect("validated living recipient");
+        crate::engine::transfer_unit(rules, game, i, actor).expect("validated living recipient");
     }
-    charge(game, id);
+    charge(rules, game, id);
 }
 pub(super) fn validate_condemn(
     rules: &Ruleset,
@@ -211,7 +211,7 @@ pub(super) fn validate_condemn(
     }
     Ok(())
 }
-pub(super) fn condemn(game: &mut Game, m: UnitId, r: UnitId) {
+pub(super) fn condemn(rules: &Ruleset, game: &mut Game, m: UnitId, r: UnitId) {
     let u = game.units.get(r).unwrap().clone();
     if let Some(religion) = u.religion {
         let actor = game.units.get(m).unwrap().owner;
@@ -234,7 +234,7 @@ pub(super) fn condemn(game: &mut Game, m: UnitId, r: UnitId) {
             notify_majority_changed(game, c, before);
         }
     }
-    remove_unit(game, r);
+    remove_unit(rules, game, r);
     let a = game.units.get_mut(m).unwrap();
     a.attacks_remaining -= 1;
     a.movement = crate::MovementPoints::ZERO;

@@ -520,7 +520,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             u.charges -= 1;
             u.movement = crate::MovementPoints::ZERO;
             if u.charges == 0 {
-                remove_unit(game, unit)
+                remove_unit(rules, game, unit)
             }
         }
     }
@@ -565,7 +565,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             Some((o, p, capacity)) if o == owner => {
                 let count = occupied.entry(a.base).or_default();
                 if *count >= capacity {
-                    remove_unit(game, id);
+                    remove_unit(rules, game, id);
                     e.push("aircraft lost after air base capacity reduction".into());
                     continue;
                 }
@@ -583,7 +583,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                 }
             }
             _ => {
-                remove_unit(game, id);
+                remove_unit(rules, game, id);
                 e.push("aircraft lost with air base".into())
             }
         }
@@ -609,7 +609,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                 .aircraft
                 .insert(id, Aircraft { base, patrol: None });
         } else {
-            remove_unit(game, id);
+            remove_unit(rules, game, id);
             e.push("unbased aircraft lost: no available air slot".into())
         }
     }
@@ -644,7 +644,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         let u = game.units.get_mut(id).unwrap();
         u.hp -= 50;
         if u.hp <= 0 {
-            remove_unit(game, id)
+            remove_unit(rules, game, id)
         }
     }
     e
@@ -1037,7 +1037,7 @@ pub(crate) fn scatter_pillaged_base(rules: &Ruleset, game: &mut Game, base: Base
             a.base = destination;
             a.patrol = None;
         } else {
-            remove_unit(game, id);
+            remove_unit(rules, game, id);
         }
     }
 }
