@@ -2362,3 +2362,61 @@ systematically exercise Mission networks or Conquistador religious capture;
 focused command/turn/replay fixtures supply those checks. The next shared
 conversion implementation remains excluded from this pin. Complete official
 gameplay and optional modes remain incomplete.
+
+
+## Shared conversion integration
+
+Production source: `a4cf8f272a4fef736614f068fa85a4ab6f7c447e`, snapshot
+schema 29 and mechanics revision 38. [Shared conversions](shared-conversion-rules.md)
+use one majority-transition consequence kernel with concrete sources and optional
+actual converters. Existing religion/city founder history and actor/city Fez
+history remain separate. No new authoritative cache, RNG draw or generic effect
+framework was introduced. Older snapshot event/history contracts reject.
+
+The final focused candidate passed **170 tests across nine targets** and scoped
+strict Clippy (`--lib --test shared_conversion_rules --test spain_content`).
+Seven unchanged direct-consumer suites passed 135 tests, followed by all ten new
+shared-conversion tests and 25 migrated Spain tests. Tests cover actual Spread,
+Remove Heresy, Condemn, defending theological combat, military attack and passive
+EndTurn paths, including full snapshot continuation and separate RNG streams.
+The selective export used the exact final production sources before root's
+schema/mechanics constant bump, temporary `autobins=false`, shared target,
+jobs 2, incremental 0, dev/test debug 0 and metadata
+`c6sim-shared-conversion-fe5d950`. Final logs:
+`/tmp/c6sim-shared-conversion-tests.log`,
+`/tmp/c6sim-shared-conversion-final-tests.log`,
+`/tmp/c6sim-shared-conversion-clippy.log`. Source/build-input manifest:
+`/tmp/c6sim-shared-conversion-hashes.json`.
+
+Initial synthetic board fixtures failed full snapshot admission; identities,
+continent/wonder/cliff metadata and promise incident bindings were corrected.
+Those failures remain in the iteration logs. An extreme custom strength 1000
+fixture also exposed an existing wounded-HP arithmetic overflow after saturated
+damage. The final defender-win regression uses ordinary-scale strengths
+110/130; extreme custom combat arithmetic is not claimed fixed by this feature.
+
+The preceding seven-game release and query measurements remain tied to Spain's
+`fe5d950` source and exclude these conversion changes. Focused action/turn tests
+supply conversion coverage; a subsequent combined release batch may measure later
+shared-content work. Fez eligibility/history, holy recurrence, passive base
+moments, Taj components and emergency source restrictions retain the explicit
+public-rule interpretations in the feature document. Complete official religion
+or game coverage is not claimed.
+
+
+The first committed full run at `a4cf8f2` completed **1,448 passed and three
+failed tests across 157 targets**, zero ignored. Command:
+`cargo test --locked --all-targets --no-fail-fast`; log:
+`/tmp/c6sim-final-check-qt8_7otb/tests.log`, metadata
+`c6sim-final-a4cf8f272a4f`, shared target, incremental 0 and dev debug 0.
+Failures were `shared_religious_conversion_hook_remains_available_to_custom_trait_combinations`
+in `tests/dutch_rivers.rs`, plus
+`engineer_fort_converts_founded_faith_with_lifecycle_and_snapshot_determinism`
+and `citystate_conversion_semantic_event_grants_quest_and_religious_unity_once`
+in `tests/poland_culture_bombs.rs`. Each expected one conversion-ledger entry
+and observed zero. The feature owner is checking these against the intentional
+Spread-only diplomacy profile while preserving actual ability conversion,
+founder rewards and quests. This run is a failure, not a passing full-suite
+claim. Docs and all-target Clippy were not executed after the test command
+failed. The temporary source was removed and only closed generated debug
+outputs were reclaimed; the committed source and failure logs remain.
