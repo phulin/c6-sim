@@ -267,3 +267,9 @@ With both escort members checked in observed navigation at
 completed with status 0. It accepted 7,387 actions in 50 rounds in 26.11 seconds
 (282.94 actions/s). Player 0 won by Score. The final state had six cities and
 66 units. This run includes the new outpost and village behavior.
+
+After the space race and city-wide power refactors at
+`ae9ec405c4abcd1ad6f0e0444f609eff54183851`, the same release workload completed
+with status 0. It accepted 7,387 actions in 50 rounds in 26.90 seconds
+(274.62 actions/s), with Player 0 winning by Score. The early-game fixture
+still leaves late-game laser and fuel performance unmeasured.
