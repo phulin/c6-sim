@@ -91,6 +91,20 @@ fn legion_and_toa_forestry_spends_last_charge_but_preserves_military_unit() {
     for kind in ["legion", "toa"] {
         for feature in [Feature::Woods, Feature::Rainforest, Feature::Marsh] {
             let (mut sim, actor, city, unit, plot) = fixture(kind);
+            sim.game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .technologies
+                .insert(
+                    match feature {
+                        Feature::Woods => "mining",
+                        Feature::Rainforest => "bronze_working",
+                        Feature::Marsh => "irrigation",
+                        _ => unreachable!(),
+                    }
+                    .into(),
+                );
             sim.game.board.get_mut(plot).unwrap().feature = Some(feature);
             reset(&mut sim, unit);
             let before = c6_sim::production::progress(&sim.game, city);
@@ -113,6 +127,12 @@ fn legion_and_toa_forestry_spends_last_charge_but_preserves_military_unit() {
 fn builder_disappears_after_final_clearing_charge() {
     let (mut sim, actor, _, unit, plot) = fixture("builder");
     sim.game.units.get_mut(unit).unwrap().charges = 1;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("mining".into());
     sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
     sim.execute(actor, Command::RemoveFeature { builder: unit })
         .unwrap();
@@ -228,6 +248,12 @@ fn upgrade_keeps_earned_maintenance_and_remaining_charge_without_construction() 
     sim.execute(actor, Command::RepairTile { builder: unit })
         .unwrap();
     reset(&mut sim, unit);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("mining".into());
     sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
     sim.execute(actor, Command::RemoveFeature { builder: unit })
         .unwrap();

@@ -2,6 +2,7 @@
 pub mod civilization;
 pub mod content;
 pub mod engine;
+mod feature_removal;
 pub mod hex;
 pub mod ids;
 mod lifecycle;

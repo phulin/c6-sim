@@ -1,5 +1,5 @@
 //! Charged work uses one actor-known assessment for commands and action menus.
-//! The simulator deliberately retains its existing simplified clearing rewards.
+//! Feature removal shares prerequisites and credits with construction and harvesting.
 use super::*;
 use crate::{
     civilization::{self, ContentKind},
@@ -159,6 +159,7 @@ pub(super) enum Plan {
         unit: UnitId,
         plot: PlotId,
         feature: Feature,
+        removal: crate::feature_removal::Removal,
     },
 }
 
@@ -414,6 +415,7 @@ fn assess_core(rules: &Ruleset, input: Input<'_>, command: &Command) -> Result<P
                 unit: *builder,
                 plot: u.plot,
                 feature,
+                removal: crate::feature_removal::assess(player, feature)?,
             })
         }
         _ => Err("not a worker command".into()),
@@ -655,22 +657,63 @@ impl Plan {
                 unit,
                 plot,
                 feature,
+                removal,
             } => {
-                game.board.get_mut(plot).unwrap().feature = None;
-                crate::environment::record_feature_cleared(game);
-                let city = game
+                let credit = game
                     .cities
                     .iter()
                     .find(|(_, c)| c.owner == actor && c.territory.contains(&plot))
-                    .map(|(id, _)| id);
-                if let Some(id) = city {
-                    let amount = 2000 * (100 + crate::diplomacy::harvest_percent(game, id)) / 100;
-                    let gold = crate::congress::feature_clear_gold(game, feature, 0, amount);
+                    .map(|(id, _)| {
+                        // Quote both yields before clearing, charge consumption or callbacks.
+                        let food =
+                            super::harvest::scaled_credit(rules, game, actor, id, removal.food);
+                        let raw_production = super::harvest::scaled_credit(
+                            rules,
+                            game,
+                            actor,
+                            id,
+                            removal.production,
+                        );
+                        let production =
+                            super::harvest::production_credit(rules, game, id, raw_production);
+                        let gold = crate::congress::feature_clear_gold(
+                            game,
+                            feature,
+                            food,
+                            raw_production,
+                        );
+                        (id, food, production, gold)
+                    });
+                game.board.get_mut(plot).unwrap().feature = None;
+                crate::environment::record_feature_cleared(game);
+                super::actions::consume_charge(rules, game, unit);
+                if let Some((id, food, production, gold)) = credit {
                     let p = game.players.get_mut(actor).unwrap();
                     p.gold = p.gold.saturating_add(gold);
-                    crate::production::add(rules, game, id, amount).expect("valid production bank");
+                    if food > 0 {
+                        super::harvest::credit_yield(
+                            rules,
+                            game,
+                            actor,
+                            id,
+                            crate::rules::HarvestYield::Food,
+                            food,
+                            events,
+                        );
+                    }
+                    if production > 0 {
+                        super::harvest::credit_yield(
+                            rules,
+                            game,
+                            actor,
+                            id,
+                            crate::rules::HarvestYield::Production,
+                            production,
+                            events,
+                        );
+                    }
+                    crate::city_economy::assign_citizens(rules, game, id);
                 }
-                super::actions::consume_charge(rules, game, unit);
                 events.push("Removed feature".into());
             }
         }

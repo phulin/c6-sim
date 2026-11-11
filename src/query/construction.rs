@@ -255,22 +255,26 @@ mod price_entries {
 }
 
 fn check_feature_clearing(
+    player: &Player,
+    preserve_feature: bool,
     facts: &ConstructionFacts,
     map: &PlacementMap<'_>,
     plot: PlotId,
     uncertain: &mut Option<String>,
 ) -> Result<(), String> {
-    if facts.protected_features.is_empty() {
-        return Ok(());
-    }
     require(
         map.check(plot, |tile| {
-            !facts
-                .protected_features
-                .iter()
-                .any(|feature| tile.feature == Some(feature.feature()))
+            preserve_feature
+                || tile.feature.is_none_or(|feature| {
+                    (crate::feature_removal::definition(feature).is_none()
+                        || crate::feature_removal::assess(player, feature).is_ok())
+                        && !facts
+                            .protected_features
+                            .iter()
+                            .any(|f| f.feature() == feature)
+                })
         }),
-        "feature clearing banned by World Congress",
+        "feature removal technology missing or clearing banned by World Congress",
         uncertain,
     )
 }
@@ -810,9 +814,29 @@ fn district_placement(
     {
         return Err("Mvemba cannot construct Holy Sites".into());
     }
-    if !has(rules, player, Trait::NineDragonRiverDelta) {
-        check_feature_clearing(facts, map, plot, uncertain)?;
-    }
+    check_feature_clearing(
+        player,
+        has(rules, player, Trait::NineDragonRiverDelta),
+        facts,
+        map,
+        plot,
+        uncertain,
+    )?;
+    require(
+        map.check(plot, |tile| {
+            tile.resource.as_ref().is_none_or(|key| {
+                rules.resources.get(key).is_none_or(|resource| {
+                    resource.class != ResourceClass::Bonus
+                        || resource
+                            .harvest
+                            .as_ref()
+                            .is_some_and(|h| player.technologies.contains(&h.technology))
+                })
+            })
+        }),
+        "resource removal technology missing",
+        uncertain,
+    )?;
     require(
         map.check(plot, |p| {
             p.owner == Some(c.owner)
@@ -941,7 +965,7 @@ fn wonder_placement(
     if !c.territory.contains(&plot) || facts.protected_plots.contains(&plot) {
         return Err("invalid wonder placement".into());
     }
-    check_feature_clearing(facts, map, plot, uncertain)?;
+    check_feature_clearing(player, false, facts, map, plot, uncertain)?;
     let mountain = def.placement.contains(&WonderPlacement::Mountain);
     require(
         map.check(plot, |p| {

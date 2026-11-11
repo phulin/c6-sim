@@ -1419,6 +1419,16 @@ pub(super) fn complete_production(
                         game.players.get(actor).unwrap(),
                         crate::civilization::traits::Trait::NineDragonRiverDelta,
                     );
+                    if !preserve_feature
+                        && game
+                            .board
+                            .get(plot)
+                            .and_then(|t| t.feature)
+                            .and_then(crate::feature_removal::definition)
+                            .is_some()
+                    {
+                        crate::environment::record_feature_cleared(game);
+                    }
                     let tile = game.board.get_mut(plot).unwrap();
                     tile.district = Some(id);
                     tile.improvement = None;
@@ -1441,6 +1451,15 @@ pub(super) fn complete_production(
         Production::Wonder { kind, plot } => {
             game.world.wonders.insert(kind.clone(), city);
             crate::religion::wonder_completed(rules, game, city, &kind);
+            if game
+                .board
+                .get(plot)
+                .and_then(|t| t.feature)
+                .and_then(crate::feature_removal::definition)
+                .is_some()
+            {
+                crate::environment::record_feature_cleared(game);
+            }
             let tile = game.board.get_mut(plot).unwrap();
             tile.wonder = Some(kind.clone());
             tile.improvement = None;

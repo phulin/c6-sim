@@ -628,6 +628,11 @@ fn deforestation_pays_real_gold_and_blocks_builder_and_observed_placement_until_
         .unwrap()
         .technologies
         .insert("writing".into());
+    game.players
+        .get_mut(ACTOR)
+        .unwrap()
+        .technologies
+        .insert("mining".into());
     enact(
         &rules,
         &mut game,
@@ -640,9 +645,13 @@ fn deforestation_pays_real_gold_and_blocks_builder_and_observed_placement_until_
     simulator
         .execute(ACTOR, EngineCommand::RemoveFeature { builder })
         .unwrap();
+    let progress = c6_sim::city_economy::research_progress_percent(
+        &simulator.rules,
+        simulator.game.players.get(ACTOR).unwrap(),
+    );
     assert_eq!(
         simulator.game.players.get(ACTOR).unwrap().gold,
-        before + 2000
+        before + 2000 * (100 + 9 * progress) / 100
     );
     simulator.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
     simulator.game.units.get_mut(builder).unwrap().movement = c6_sim::MovementPoints::from_whole(3);

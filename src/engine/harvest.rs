@@ -222,11 +222,7 @@ pub(super) fn prepare<'r>(
             restricted: restricted(game, builder, unit.plot),
         },
     )?;
-    let progress = crate::city_economy::research_progress_percent(rules, player);
-    let scaled = i64::from(harvest.base_yield) * (100 + 9 * i64::from(progress)) / 100;
-    let scaled = scaled * i64::from(crate::environment::speed_percent(game)) / 100;
-    let amount = (scaled * i64::from(100 + crate::diplomacy::harvest_percent(game, city)) / 100)
-        .min(i64::from(i32::MAX)) as i32;
+    let amount = scaled_credit(rules, game, actor, city, harvest.base_yield);
     let amount = if harvest.yield_kind == HarvestYield::Production {
         production_credit(rules, game, city, amount)
     } else {
@@ -243,7 +239,7 @@ pub(super) fn prepare<'r>(
 }
 
 /// Item bonuses help finish the current investment and never multiply its raw overflow.
-fn production_credit(rules: &Ruleset, game: &Game, city: CityId, base: i32) -> i32 {
+pub(super) fn production_credit(rules: &Ruleset, game: &Game, city: CityId, base: i32) -> i32 {
     let Some(item) = game.cities.get(city).and_then(|c| c.production.as_ref()) else {
         return base;
     };
@@ -340,33 +336,64 @@ impl Plan<'_> {
     ) {
         game.board.get_mut(self.plot).unwrap().resource = None;
         super::actions::consume_charge(rules, game, self.builder);
-        match self.yield_kind {
-            HarvestYield::Food => {
-                let population = game.cities.get(self.city).unwrap().population;
-                events.extend(crate::city_economy::credit_food(
-                    rules,
-                    game,
-                    self.city,
-                    self.amount,
-                ));
-                if game.cities.get(self.city).unwrap().population != population {
-                    crate::religion::on_population_changed(game, self.city, population);
-                }
-            }
-            HarvestYield::Production => {
-                crate::production::add(rules, game, self.city, self.amount)
-                    .expect("validated production bank");
-                super::complete_city_production(rules, game, self.city, events);
-            }
-            HarvestYield::Gold => {
-                let player = game.players.get_mut(actor).unwrap();
-                player.gold = player.gold.saturating_add(self.amount);
-            }
-        }
+        credit_yield(
+            rules,
+            game,
+            actor,
+            self.city,
+            self.yield_kind,
+            self.amount,
+            events,
+        );
         crate::city_economy::assign_citizens(rules, game, self.city);
         events.push(format!(
             "Harvested {} for {} hundredths of {:?}",
             self.resource, self.amount, self.yield_kind
         ));
+    }
+}
+
+/// Existing approximate research/speed/governor profile, shared with feature removal.
+pub(super) fn scaled_credit(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city: CityId,
+    base: i32,
+) -> i32 {
+    let progress =
+        crate::city_economy::research_progress_percent(rules, game.players.get(actor).unwrap());
+    let scaled = i64::from(base) * (100 + 9 * i64::from(progress)) / 100;
+    let scaled = scaled * i64::from(crate::environment::speed_percent(game)) / 100;
+    (scaled * i64::from(100 + crate::diplomacy::harvest_percent(game, city)) / 100)
+        .min(i64::from(i32::MAX)) as i32
+}
+
+/// Apply an already quoted credit through existing gameplay callbacks.
+pub(super) fn credit_yield(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city: CityId,
+    kind: HarvestYield,
+    amount: i32,
+    events: &mut Vec<String>,
+) {
+    match kind {
+        HarvestYield::Food => {
+            let population = game.cities.get(city).unwrap().population;
+            events.extend(crate::city_economy::credit_food(rules, game, city, amount));
+            if game.cities.get(city).unwrap().population != population {
+                crate::religion::on_population_changed(game, city, population);
+            }
+        }
+        HarvestYield::Production => {
+            crate::production::add(rules, game, city, amount).expect("validated production bank");
+            super::complete_city_production(rules, game, city, events);
+        }
+        HarvestYield::Gold => {
+            let player = game.players.get_mut(actor).unwrap();
+            player.gold = player.gold.saturating_add(amount);
+        }
     }
 }
