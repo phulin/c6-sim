@@ -1010,6 +1010,9 @@ fn combat(
     events: &mut Vec<String>,
 ) {
     let attacker = game.units.get(id).unwrap().clone();
+    // Retain the original relationship and budget before any encounter effects.
+    let advancing_escort = crate::tactics::reciprocal_escort(rules, game, id)
+        .map(|peer| (peer, game.units.get(peer).unwrap().movement));
     let attacking_killer = super::defeat::Killer::unit(game, id);
     let defending_killer = match target {
         AttackTarget::Unit(t) => super::defeat::Killer::unit(game, t),
@@ -1127,6 +1130,13 @@ fn combat(
         let roll = 24 + game.rng.gameplay.below(13).unwrap() as i32;
         crate::tactics::combat_damage(defense - attack, roll as u32)
     };
+    let knockback = opponent.map_or(crate::tactics::Knockback::None, |other| {
+        crate::tactics::knockback_plan(rules, game, id, other, method, damage, retaliation)
+    });
+    let damage = damage.saturating_add(match knockback {
+        crate::tactics::Knockback::Blocked(extra) => extra,
+        _ => 0,
+    });
     let expert_extra = crate::tactics::has(game, id, "expert_marksman")
         && attacker.attacks_remaining > 1
         && attacker.has_full_movement(crate::query::unit_stats(rules, game, id).unwrap().movement);
@@ -1200,6 +1210,10 @@ fn combat(
             if u.hp <= 0 {
                 super::defeat::resolve(rules, game, t, &attacking_killer, events);
                 advance = true;
+            } else if let crate::tactics::Knockback::Retreat(to) = knockback {
+                combat_displace(rules, game, t, to, None, events);
+                advance = true;
+                events.push(format!("Unit {} retreated to {}", t.0, to.0));
             }
         }
         AttackTarget::City(c) => {
@@ -1292,8 +1306,7 @@ fn combat(
         })
     {
         // A successful military capture can fill the defeated unit's slot.
-        game.units.get_mut(id).unwrap().plot = plot;
-        events.extend(crate::tactics::on_unit_enter(rules, game, id));
+        combat_displace(rules, game, id, plot, advancing_escort, events);
     }
     // Capturing the final city eliminates the defender and removes its remaining armies.
     if game
@@ -1309,6 +1322,69 @@ fn combat(
         game.players.get_mut(owner).unwrap().alive = false;
     }
     events.push(format!("Attack dealt {damage}; retaliation {retaliation}"));
+}
+/// Retreat detaches its defender; an advancing attacker retains its original
+/// companion only when that companion can legally enter the vacated destination.
+fn combat_displace(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    to: PlotId,
+    advancing_escort: Option<(UnitId, crate::MovementPoints)>,
+    events: &mut Vec<String>,
+) {
+    let from = game.units.get(id).unwrap().plot;
+    let actor = game.units.get(id).unwrap().owner;
+    let following = advancing_escort.and_then(|(peer, original_budget)| {
+        if crate::tactics::reciprocal_escort(rules, game, id) != Some(peer)
+            || !query::can_enter(rules, game, peer, to)
+        {
+            return None;
+        }
+        // Embark/disembark transitions must leave a valid formation, including
+        // naval escorts at land city tiles and robots that never embark.
+        let at_destination = |member| {
+            let mut unit = game.units.get(member).unwrap().clone();
+            let definition = &rules.units[&unit.kind];
+            unit.plot = to;
+            unit.embarked = query::is_water(game.board.get(to).unwrap())
+                && definition.domain == Domain::Land
+                && definition.class != crate::rules::UnitClass::GiantDeathRobot;
+            unit
+        };
+        if !crate::tactics::escort_compatible(rules, &at_destination(id), &at_destination(peer)) {
+            return None;
+        }
+        // Use shared terrain/transition pricing after the defender vacates its
+        // slot. Automatic advance may exhaust a companion, never refill it.
+        let cost = query::movement_cost(rules, game, peer, to).ok()?;
+        let budget = game.units.get(peer)?.movement.min(original_budget);
+        Some((peer, budget.spend(cost)))
+    });
+    if following.is_none() {
+        crate::tactics::detach_unit(rules, game, id);
+    }
+    let movement = game.units.get(id).unwrap().movement;
+    crate::tactics::move_escort(rules, game, id, to, movement);
+    if let Some((peer, remaining)) = following {
+        crate::tactics::move_escort(rules, game, peer, to, remaining);
+    }
+    // Move both linked members before callbacks inspect authoritative positions.
+    for member in std::iter::once(id).chain(following.map(|(peer, _)| peer)) {
+        events.extend(crate::tactics::on_unit_enter(rules, game, member));
+        crate::geography::unit_moved(rules, game, member);
+        let actual_to = game.units.get(member).map_or(to, |unit| unit.plot);
+        emit_game_event(
+            game,
+            GameEvent::UnitMoved {
+                actor,
+                unit: member,
+                from,
+                to: actual_to,
+            },
+        );
+    }
+    crate::religion::on_unit_moved(rules, game);
 }
 pub(super) fn assign_citizens(rules: &Ruleset, game: &mut Game, city: CityId) {
     crate::city_economy::assign_citizens(rules, game, city);

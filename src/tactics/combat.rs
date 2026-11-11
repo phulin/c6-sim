@@ -709,3 +709,74 @@ pub fn fortification_bonus(game: &Game, id: UnitId) -> i32 {
         0
     })
 }
+
+/// Immutable encounter consequence, computed before damage or defeat callbacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Knockback {
+    None,
+    Retreat(PlotId),
+    Blocked(i32),
+}
+
+/// Independent profile: surviving land military defenders outside city centers
+/// and Encampments retreat to a legal adjacent tile farther from the attacker.
+/// Plot ID breaks ties; an entirely blocked retreat adds half the normal damage
+/// (rounded up). These numeric/selection rules are not claims of native parity.
+pub(crate) fn knockback_plan(
+    rules: &Ruleset,
+    game: &Game,
+    attacker: UnitId,
+    defender: UnitId,
+    method: AttackMethod,
+    damage: i32,
+    retaliation: i32,
+) -> Knockback {
+    let Some(a) = game.units.get(attacker) else {
+        return Knockback::None;
+    };
+    let Some(d) = game.units.get(defender) else {
+        return Knockback::None;
+    };
+    let tile = game.board.get(d.plot).expect("validated defender plot");
+    if method != AttackMethod::Melee
+        || !rules.units[&a.kind].knockback
+        || a.hp <= retaliation
+        || d.hp <= damage
+        || damage <= retaliation
+        || rules.units[&d.kind].domain != Domain::Land
+        || !military(rules, d)
+        || tile.city.is_some()
+        || tile
+            .district
+            .and_then(|id| game.districts.get(id))
+            .is_some_and(|district| {
+                crate::civilization::is_kind(
+                    rules,
+                    crate::civilization::ContentKind::District,
+                    &district.kind,
+                    "encampment",
+                )
+            })
+    {
+        return Knockback::None;
+    }
+    let destination = game
+        .board
+        .neighbors(d.plot)
+        .into_iter()
+        .filter(|to| {
+            game.board
+                .distance(a.plot, *to)
+                .is_some_and(|distance| distance > 1)
+        })
+        .filter(|to| crate::query::can_enter(rules, game, defender, *to))
+        // Forced retreat cannot capture or destroy another participant on entry.
+        .filter(|to| {
+            !game
+                .units
+                .iter()
+                .any(|(_, u)| u.plot == *to && u.owner != d.owner)
+        })
+        .min();
+    destination.map_or(Knockback::Blocked((damage + 1) / 2), Knockback::Retreat)
+}

@@ -70,6 +70,9 @@ pub enum UnitAcquisition {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
+    /// Melee victories in damage force surviving land defenders to retreat.
+    #[serde(default)]
+    pub knockback: bool,
     /// Allows siege bombardment after spending movement, without Expert Crew.
     #[serde(default)]
     pub move_and_fire: bool,

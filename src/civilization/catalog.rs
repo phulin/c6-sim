@@ -1874,6 +1874,7 @@ fn install_units(r: &mut Ruleset) {
         // replacement relationship itself is recorded separately below.
         let mut d = r.units.get(base).cloned().unwrap_or_default();
         d.name = name.into();
+        d.knockback = id == "winged_hussar";
         d.cost = cost * 100;
         d.gold_cost = cost * 400;
         d.movement = moves;

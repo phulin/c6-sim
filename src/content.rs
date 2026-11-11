@@ -1312,6 +1312,7 @@ pub fn stock_ruleset() -> Ruleset {
         rules.units.insert(
             id.into(),
             UnitDef {
+                knockback: false,
                 move_and_fire: false,
                 exerts_zone_of_control: false,
                 escort_mobility: false,
