@@ -66,7 +66,7 @@ All rows include their official unique content through the typed registry. “Pa
 | Persia | Partial | Domestic routes gain +2 gold/+1 culture. Capacity and road changes remain unsupported. |
 | Phoenicia | Unique only | Mediterranean Colonies: Writing Eureka; coastal same-continent loyalty; Settler embarkation; civilization-wide trait unsupported. |
 | Poland | Partial | Military-to-wildcard conversion and Encampment/Fort culture bombs use the approximate shared production/ownership model. |
-| Portugal | Unique only | Casa da India: enhanced international routes, coastal destination restrictions and trader embarkation; civilization-wide trait unsupported. |
+| Portugal | Partial | Enhanced international routes, coastal destination restrictions and trader embarkation, Navigation School and [Nau-built Feitoria economics/access/capture](feitoria.md). Shared trade and lifecycle models retain documented profiles. |
 | Rome | Unique only | All Roads Lead to Rome: free roads/trading posts and domestic route gold; civilization-wide trait unsupported. |
 | Russia | Partial | Five extra founded tiles; tundra +1 production/+1 faith. Tile selection is deterministic simulator ordering; blizzard rules remain unsupported. |
 | Scotland | Unique only | Scottish Enlightenment: happy/ecstatic yields and Great Person points; civilization-wide trait unsupported. |

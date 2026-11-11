@@ -114,3 +114,9 @@ Dido's [government infrastructure capacity](dido-capacity.md) derives from
 currently owned completed Plaza-family districts and compatible installed
 buildings. Placement grants nothing; each completed item contributes once.
 Pillage persistence and current-owner attribution are explicit simulator profiles.
+
+
+Portugal’s [Feitorias](feitoria.md) provide ordinary host tile yields and
+installed destination-route grants, including stacking, live income and redacted
+previews. Their capture-removal declaration is separate from the route grant;
+city transfer applies it through the rules-aware lifecycle.

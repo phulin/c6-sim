@@ -38,8 +38,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 22, matching installed definitions
-and mechanics revision 22. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 23, matching installed definitions
+and mechanics revision 23. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 
@@ -131,3 +131,15 @@ map means unknown. Observation projects that memory rather than hidden terrain.
 Standalone `PersonLocation::OnMap` stores its `embarked` surface independently
 of the underlying plot, so a bridge deck and its underpass remain distinct.
 See [shoreline cliffs](cliffs.md) for movement and serialization contracts.
+
+
+City transfer takes `Ruleset` explicitly: `engine::transfer_city(rules, game,
+city, recipient)`. The structural ownership change and installed improvement
+owner-change consequences complete together. The same operation serves conquest,
+loyalty, liberation and diplomatic transfers. `ImprovementDef` owns optional
+`destination_route_yields` and `owner_change` rules; absent fields mean no such
+effect. See [Feitoria](feitoria.md).
+
+`SystemsState.bankruptcy` retains the last unfunded budget and actual pending
+installment cashflows. These are historical settlement facts; queries do not
+recompute them from a surviving army or mutate them. See [bankruptcy](bankruptcy.md).

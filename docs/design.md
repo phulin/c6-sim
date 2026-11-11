@@ -452,3 +452,19 @@ this ownership refactor. Runtime and caller-customized definitions remain
 immutable inputs; no normalization runs during queries or snapshot loading.
 See [unit definition ownership](unit-definitions.md). Trait ability and coverage
 declarations remain a separate authoring cleanup.
+
+
+Schema 23 retains bankruptcy settlement history. The outgoing activation records
+its opening treasury, settles all economy/system income and semantic effects,
+then resolves the unfunded current budget. Actual round-paid installments are
+consumed once as cashflow history. Old debt alone does not trigger new losses.
+Amenities read the resulting consequence in O(1) per player, and military losses
+use the same cargo-aware structural deletion as voluntary Disband. Report text
+does not control the loss quota.
+
+Feitoria economics use ordinary improvement tile yields plus an installed typed
+destination-route grant, evaluated for the current origin trait and destination
+territory. Pillage, repair and city ownership derive current benefits without an
+award ledger. City transfer now receives Ruleset so installed owner-change rules
+resolve with ownership; physical capture effects are not hidden in an unchecked
+legacy API. Capture and economic eligibility remain separate declarations.

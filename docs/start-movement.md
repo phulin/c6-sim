@@ -5,9 +5,10 @@ capability for the Maryannu Chariot Archer (OpenTerrain, +2) and Berserker
 (EnemyTerritory, +2). Both retain base movement 2. Installed capabilities, rather
 than names or civilization identity, control the behavior: custom definitions can
 add/change/remove them. The optional serialized field defaults to no bonus when
-absent and participates in the existing rules identity. Integration versions the
-mechanics and snapshot boundary at 22; older snapshots are not implicitly granted
-new readiness on import. New rules definitions reject zero/negative bonuses,
+absent and participates in the existing rules identity. This field was introduced at
+schema/mechanics 22; the current [snapshot contract](api-contract.md) also carries
+bankruptcy history. Older snapshots are not implicitly granted new readiness
+on import. New rules definitions reject zero/negative bonuses,
 base-plus-bonus integer overflow and capability installation on non-land units.
 Removal uses `None`, rather than a zero-valued installed bonus.
 
