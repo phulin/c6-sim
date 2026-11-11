@@ -22,6 +22,8 @@ Compound choices use domain types rather than a generic form schema:
 
 `ActionFamily::contains` checks view-level parameter membership. It does not replace authoritative command validation. `ActionSpace::sample` selects a family and then its parameters, prioritizing families that resolve a pending obligation. It consumes only the `Rng` explicitly supplied by the caller; policies must supply their private stream. Sampling is intentionally not uniform over all possible complete commands. All supported loadout subsets and numeric amounts have nonzero sampling support. Unknown identity collections remain explicit; random sampling uses disclosed identities only.
 
+Pending city dispositions take priority over pending civilian dispositions for the acting player. The engine and action space admit choices for the highest pending priority, and the policy can resolve any owned pending entity at that priority. This also exposes pending civilian dispositions to NPC policies. Other obligations must be resolved before ending the turn and are preferred by sampling. Ordinary orders remain available when only those obligations are pending.
+
 `representative_commands` returns every bounded finite choice and one deterministic sample per compound family for compatibility. Neither it nor `Decision.legal_commands` is an exhaustive enumeration. Policies requiring arbitrary quantities, names, ballots or policy sets should use the structured family constraints.
 
 The observation constructor and each domain adapter must be reviewed separately from the representational coverage of `ActionFamily`. Having a typed variant for a domain does not establish complete discovery of its available commands. Native parity and complete Civilization VI coverage are not claimed.

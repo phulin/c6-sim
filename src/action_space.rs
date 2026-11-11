@@ -6,7 +6,7 @@ mod economy;
 mod observe;
 mod trade;
 use crate::{
-    engine::{Command, Obligation},
+    engine::{Command, Obligation, ObligationPriority},
     ids::*,
     rng::Rng,
 };
@@ -42,6 +42,11 @@ pub struct Family {
     pub availability: Availability,
     pub resolves: Vec<Obligation>,
     pub choices: ActionFamily,
+}
+impl Family {
+    fn resolves_priority(&self, priority: ObligationPriority) -> bool {
+        self.resolves.iter().any(|need| need.priority() == priority)
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ActionDomain {
@@ -163,6 +168,14 @@ fn pick<T: Clone>(rng: &mut Rng, xs: &[T]) -> Option<T> {
         .map(|i| xs[i as usize].clone())
 }
 impl ActionSpace {
+    fn blocking_priority(&self) -> Option<ObligationPriority> {
+        self.obligations
+            .iter()
+            .map(Obligation::priority)
+            .max()
+            .filter(|p| *p != ObligationPriority::BeforeEndTurn)
+    }
+
     /// Family-first sampling consumes only the policy's explicitly supplied stream.
     pub fn sample(&self, rng: &mut Rng) -> Option<Command> {
         Self::sample_families(
@@ -183,12 +196,10 @@ impl ActionSpace {
         let priority = obligations
             .iter()
             .chain(families.clone().flat_map(|f| &f.resolves))
-            .map(obligation_priority)
-            .min();
+            .map(Obligation::priority)
+            .max();
         let choices: Vec<_> = families
-            .filter(|f| {
-                priority.is_none_or(|p| f.resolves.iter().any(|o| obligation_priority(o) == p))
-            })
+            .filter(|f| priority.is_none_or(|p| f.resolves_priority(p)))
             .collect();
         let start = rng.below(u32::try_from(choices.len()).ok()?)? as usize;
         for offset in 0..choices.len() {
@@ -205,16 +216,18 @@ impl ActionSpace {
     }
     /// The strongest availability advertised for this order, including unconfirmed placement.
     pub fn availability(&self, command: &Command) -> Option<&Availability> {
-        let barrier = self
-            .obligations
-            .iter()
-            .map(obligation_priority)
-            .min()
-            .filter(|p| *p < 2);
+        let barrier = self.blocking_priority();
+        if let Some(priority) = barrier
+            && !self
+                .obligations
+                .iter()
+                .any(|need| priority.resolved_by(need, command))
+        {
+            return None;
+        }
         let mut fallback = None;
         for f in self.families.iter().filter(|f| {
-            barrier.is_none_or(|p| f.resolves.iter().any(|o| obligation_priority(o) == p))
-                && f.choices.contains(command)
+            barrier.is_none_or(|p| f.resolves_priority(p)) && f.choices.contains(command)
         }) {
             match &f.availability {
                 Availability::Known => return Some(&f.availability),
@@ -265,18 +278,11 @@ impl ActionSpace {
     /// Parameter ranges and products are never materialized by this compatibility API.
     pub fn representative_commands(&self) -> Vec<Command> {
         let mut rng = Rng::new(0);
-        let barrier = self
-            .obligations
-            .iter()
-            .map(obligation_priority)
-            .min()
-            .filter(|p| *p < 2);
+        let barrier = self.blocking_priority();
         self.families
             .iter()
             .filter(|f| {
-                f.availability.selectable()
-                    && barrier
-                        .is_none_or(|p| f.resolves.iter().any(|o| obligation_priority(o) == p))
+                f.availability.selectable() && barrier.is_none_or(|p| f.resolves_priority(p))
             })
             .flat_map(|f| f.choices.representative_commands(&mut rng))
             .collect()
@@ -334,40 +340,8 @@ impl ActionSpace {
         }
     }
 }
-fn obligation_priority(need: &Obligation) -> u8 {
-    match need {
-        Obligation::CapturedCity(_) => 0,
-        Obligation::Civilian(_) => 1,
-        // Other mandatory commitments do not block one another in core preflight.
-        _ => 2,
-    }
-}
 pub fn resolves(need: &Obligation, command: &Command) -> bool {
-    use crate::systems::SystemCommand as S;
-    match (need, command) {
-        (Obligation::Research, Command::ChooseResearch { .. })
-        | (Obligation::Civic, Command::ChooseCivic { .. }) => true,
-        (Obligation::Production(a), Command::SetProduction { city, .. }) => a == city,
-        (Obligation::CapturedCity(a), Command::System(S::ResolveCapturedCity { city, .. })) => {
-            a == city
-        }
-        (
-            Obligation::Civilian(a),
-            Command::System(S::Tactics(crate::tactics::Command::ResolveCivilian { unit, .. })),
-        ) => a == unit,
-        (
-            Obligation::SpyEscape(a),
-            Command::System(S::Espionage(crate::espionage::Command::Escape { spy, .. })),
-        ) => a == spy,
-        (Obligation::Congress, Command::System(S::Congress(c))) => crate::congress::is_required(c),
-        (
-            Obligation::Dedication,
-            Command::System(S::Environment(crate::environment::Command::ChooseDedication {
-                ..
-            })),
-        ) => true,
-        _ => false,
-    }
+    need.resolves(command)
 }
 impl ActionFamily {
     pub(crate) fn sample_with_base_filter(

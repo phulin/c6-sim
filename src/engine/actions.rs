@@ -153,34 +153,14 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
 ) -> Result<PreparedAction<'r, C>, String> {
     let cmd = command.borrow();
     let p = game.players.get(actor).ok_or("player does not exist")?;
-    let captures = game
-        .systems
-        .pending_captures
-        .values()
-        .any(|v| v.captor == actor);
-    if captures
-        && !matches!(
-            cmd,
-            Command::System(crate::systems::SystemCommand::ResolveCapturedCity { .. })
-        )
+    let mut blocking = blocking_obligations(game, actor);
+    if let Some(priority) = blocking.clone().map(|need| need.priority()).max()
+        && let Some(message) = priority.blocking_message()
     {
-        return Err("resolve captured city disposition before other actions".into());
-    }
-    let civilian = game
-        .systems
-        .tactics
-        .liberation
-        .keys()
-        .any(|id| game.units.get(*id).is_some_and(|u| u.owner == actor));
-    if civilian
-        && !matches!(
-            cmd,
-            Command::System(crate::systems::SystemCommand::Tactics(
-                crate::tactics::Command::ResolveCivilian { .. }
-            ))
-        )
-    {
-        return Err("resolve captured civilian disposition before other actions".into());
+        require(
+            blocking.any(|need| priority.resolved_by(&need, cmd)),
+            message,
+        )?;
     }
     match cmd {
         Command::MoveUnit { unit, to } => {
@@ -520,6 +500,28 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
     }
     .map(|_| PreparedAction::Legacy(command))
 }
+
+fn blocking_obligations(
+    game: &Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = Obligation> + Clone + '_ {
+    let civilians = game
+        .systems
+        .tactics
+        .liberation
+        .keys()
+        .filter(move |&&unit| game.units.get(unit).is_some_and(|u| u.owner == actor))
+        .copied()
+        .map(Obligation::Civilian);
+    let captures = game
+        .systems
+        .pending_captures
+        .iter()
+        .filter(move |(_, capture)| capture.captor == actor)
+        .map(|(&city, _)| Obligation::CapturedCity(city));
+    civilians.chain(captures)
+}
+
 pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Obligation> {
     if game.phase == Phase::Finished {
         return vec![];
@@ -527,19 +529,9 @@ pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
     let Some(p) = game.players.get(actor) else {
         return vec![];
     };
-    let mut out = Vec::new();
+    let mut out: Vec<_> = blocking_obligations(game, actor).collect();
     if p.kind != PlayerKind::Major {
         return out;
-    }
-    for &unit in game.systems.tactics.liberation.keys() {
-        if game.units.get(unit).is_some_and(|u| u.owner == actor) {
-            out.push(Obligation::Civilian(unit));
-        }
-    }
-    for (&city, capture) in &game.systems.pending_captures {
-        if capture.captor == actor {
-            out.push(Obligation::CapturedCity(city));
-        }
     }
     for (&id, spy) in &game.systems.espionage.spies {
         if spy.owner == actor

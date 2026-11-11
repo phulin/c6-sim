@@ -72,12 +72,14 @@ fn external_decisions_remain_pure_and_execution_snapshots_stay_valid() {
 }
 
 #[test]
-fn capture_disposition_is_a_persisted_external_decision() {
+fn overlapping_capture_dispositions_resolve_in_order_after_resume() {
     use c6_sim::{
         Command,
         engine::Obligation,
         ids::PlayerId,
+        rng::Rng,
         systems::{CaptureDisposition, PendingCapture, SystemCommand},
+        tactics,
     };
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
@@ -92,51 +94,190 @@ fn capture_disposition_is_a_persisted_external_decision() {
     .unwrap();
     let mut sim = Simulator::new(rules.clone(), game).unwrap();
     let actor = sim.game.active_player;
+    let opponent = PlayerId(1);
     let founding = sim
         .decision()
         .legal_commands
         .into_iter()
         .find(|c| matches!(c, Command::FoundCity { .. }))
         .unwrap();
+    let Command::FoundCity { settler, .. } = founding else {
+        unreachable!();
+    };
+    let captured_unit = sim.game.units.get(settler).unwrap().clone();
+    let foreign_civilian = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == opponent && unit.kind == captured_unit.kind)
+        .unwrap()
+        .0;
     sim.execute(actor, founding).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
+    let warrior = *sim
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .units
+        .iter()
+        .next()
+        .unwrap();
+    let civilian = sim.game.units.insert(captured_unit);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .units
+        .push(civilian);
+    let tactics = &mut sim.game.systems.tactics;
+    for (unit, original_owner) in [(civilian, opponent), (foreign_civilian, actor)] {
+        tactics.civilian_origins.insert(unit, original_owner);
+        tactics.liberation.insert(unit, original_owner);
+    }
     sim.game.systems.pending_captures.insert(
         city,
         PendingCapture {
             captor: actor,
-            previous_owner: PlayerId(1),
+            previous_owner: opponent,
         },
     );
     let before = sim.snapshot_json().unwrap();
-    assert!(
-        sim.decision()
-            .mandatory
-            .contains(&Obligation::CapturedCity(city))
-    );
-    assert!(
-        sim.execute(
-            actor,
-            Command::System(SystemCommand::ResolveCapturedCity {
-                city,
-                disposition: CaptureDisposition::Raze
-            })
-        )
-        .is_err()
-    );
-    assert_eq!(
-        before,
-        sim.snapshot_json().unwrap(),
-        "original capital raze must reject atomically"
-    );
     let mut resumed = Simulator::from_snapshot_json(rules, &before).unwrap();
+    let rng = resumed.game.rng.clone();
     let keep = Command::System(SystemCommand::ResolveCapturedCity {
         city,
         disposition: CaptureDisposition::Keep,
     });
-    assert!(resumed.decision().is_required_command(&keep));
-    resumed.execute(actor, keep).unwrap();
+    let raze = Command::System(SystemCommand::ResolveCapturedCity {
+        city,
+        disposition: CaptureDisposition::Raze,
+    });
+    let resolve_civilian = |unit| {
+        Command::System(SystemCommand::Tactics(tactics::Command::ResolveCivilian {
+            unit,
+            liberate: false,
+        }))
+    };
+    let retain = resolve_civilian(civilian);
+    let foreign = resolve_civilian(foreign_civilian);
+    let skip = Command::SkipUnit { unit: warrior };
+    let reject = |sim: &mut Simulator, command: &Command| {
+        let snapshot = sim.snapshot_json().unwrap();
+        assert!(sim.validate(actor, command).is_err(), "{command:?}");
+        assert!(sim.execute(actor, command.clone()).is_err(), "{command:?}");
+        assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+    };
+
+    let decision = resumed.decision();
+    assert!(decision.mandatory.contains(&Obligation::CapturedCity(city)));
+    assert!(decision.mandatory.contains(&Obligation::Civilian(civilian)));
+    assert!(decision.is_required_command(&keep));
+    assert!(decision.action_space.contains(&keep));
+    assert_eq!(decision.legal_commands, vec![keep.clone()]);
+    assert_eq!(
+        decision.action_space.sample(&mut Rng::new(1)),
+        Some(keep.clone())
+    );
+    for command in [&retain, &raze, &skip, &Command::EndTurn] {
+        assert!(!decision.action_space.contains(command));
+        reject(&mut resumed, command);
+    }
+    resumed.validate(actor, &keep).unwrap();
+    resumed.execute(actor, keep.clone()).unwrap();
     assert!(resumed.game.systems.pending_captures.is_empty());
     assert!(resumed.game.cities.contains(city));
+
+    let decision = resumed.decision();
+    assert!(decision.action_space.contains(&retain));
+    assert!(decision.legal_commands.contains(&retain));
+    assert!(decision.legal_commands.iter().all(|command| matches!(command,
+        Command::System(SystemCommand::Tactics(tactics::Command::ResolveCivilian { unit, .. }))
+        if *unit == civilian
+    )));
+    for command in [&foreign, &keep, &skip, &Command::EndTurn] {
+        assert!(!decision.action_space.contains(command));
+        reject(&mut resumed, command);
+    }
+    resumed.validate(actor, &retain).unwrap();
+    resumed.execute(actor, retain).unwrap();
+    assert!(!tactics::unit_pending(&resumed.game, civilian));
+    assert!(tactics::unit_pending(&resumed.game, foreign_civilian));
+    assert_eq!(resumed.game.active_player, actor);
+    assert_eq!(resumed.game.rng, rng);
+    validate_game(&resumed.rules, &resumed.game).unwrap();
+
+    let decision = resumed.decision();
+    assert!(decision.mandatory.contains(&Obligation::Research));
+    assert!(decision.action_space.contains(&skip));
+    resumed.validate(actor, &skip).unwrap();
+    reject(&mut resumed, &Command::EndTurn);
+}
+
+#[test]
+fn npc_policy_resolves_its_pending_civilian_disposition() {
+    use c6_sim::{
+        Command,
+        engine::{Obligation, transfer_unit},
+        ids::PlayerId,
+        model::PlayerKind,
+        policy::NpcPolicy,
+        rules::UnitClass,
+        systems::SystemCommand,
+        tactics,
+    };
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 1,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let actor = game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::CityState)
+        .unwrap()
+        .0;
+    let civilian = game
+        .units
+        .iter()
+        .find(|(_, unit)| {
+            unit.owner == PlayerId(1) && rules.units[&unit.kind].class == UnitClass::Civilian
+        })
+        .unwrap()
+        .0;
+    let original_owner = PlayerId(0);
+    transfer_unit(&mut game, civilian, actor).unwrap();
+    game.systems
+        .tactics
+        .civilian_origins
+        .insert(civilian, original_owner);
+    game.systems
+        .tactics
+        .liberation
+        .insert(civilian, original_owner);
+    game.active_player = actor;
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let frame = sim.decision_frame().unwrap();
+    assert_eq!(frame.obligations(), &[Obligation::Civilian(civilian)]);
+    assert!(!frame.action_space().contains(&Command::EndTurn));
+    assert!(sim.validate(actor, &Command::EndTurn).is_err());
+    let choice = NpcPolicy::new(3).choose_frame(&frame).unwrap();
+    assert!(matches!(choice,
+        Command::System(SystemCommand::Tactics(tactics::Command::ResolveCivilian { unit, .. }))
+        if unit == civilian
+    ));
+    let rng = sim.game.rng.clone();
+    sim.execute(actor, choice).unwrap();
+    assert!(!tactics::unit_pending(&sim.game, civilian));
+    assert!(sim.decision().action_space.contains(&Command::EndTurn));
+    assert_eq!(sim.game.rng, rng);
+    validate_game(&sim.rules, &sim.game).unwrap();
 }
 
 #[test]

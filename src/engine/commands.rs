@@ -95,6 +95,69 @@ pub enum Obligation {
     Civic,
     Production(CityId),
 }
+
+/// Higher priorities take precedence when several decisions are pending.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ObligationPriority {
+    BeforeEndTurn,
+    Civilian,
+    CapturedCity,
+}
+
+impl ObligationPriority {
+    pub(crate) fn blocking_message(self) -> Option<&'static str> {
+        match self {
+            Self::CapturedCity => Some("resolve captured city disposition before other actions"),
+            Self::Civilian => Some("resolve captured civilian disposition before other actions"),
+            Self::BeforeEndTurn => None,
+        }
+    }
+
+    pub(crate) fn resolved_by(self, need: &Obligation, command: &Command) -> bool {
+        need.priority() == self && need.resolves(command)
+    }
+}
+
+impl Obligation {
+    pub(crate) fn priority(&self) -> ObligationPriority {
+        match self {
+            Self::CapturedCity(_) => ObligationPriority::CapturedCity,
+            Self::Civilian(_) => ObligationPriority::Civilian,
+            _ => ObligationPriority::BeforeEndTurn,
+        }
+    }
+
+    pub(crate) fn resolves(&self, command: &Command) -> bool {
+        use crate::systems::SystemCommand as S;
+        match (self, command) {
+            (Self::Research, Command::ChooseResearch { .. })
+            | (Self::Civic, Command::ChooseCivic { .. }) => true,
+            (Self::Production(a), Command::SetProduction { city, .. }) => a == city,
+            (Self::CapturedCity(a), Command::System(S::ResolveCapturedCity { city, .. })) => {
+                a == city
+            }
+            (
+                Self::Civilian(a),
+                Command::System(S::Tactics(crate::tactics::Command::ResolveCivilian {
+                    unit, ..
+                })),
+            ) => a == unit,
+            (
+                Self::SpyEscape(a),
+                Command::System(S::Espionage(crate::espionage::Command::Escape { spy, .. })),
+            ) => a == spy,
+            (Self::Congress, Command::System(S::Congress(c))) => crate::congress::is_required(c),
+            (
+                Self::Dedication,
+                Command::System(S::Environment(crate::environment::Command::ChooseDedication {
+                    ..
+                })),
+            ) => true,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Decision {
     pub player: PlayerId,
@@ -145,8 +208,6 @@ impl std::error::Error for Error {}
 impl Decision {
     /// Whether this command resolves a currently mandatory decision.
     pub fn is_required_command(&self, command: &Command) -> bool {
-        self.mandatory
-            .iter()
-            .any(|need| crate::action_space::resolves(need, command))
+        self.mandatory.iter().any(|need| need.resolves(command))
     }
 }
