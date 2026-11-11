@@ -349,7 +349,7 @@ pub fn action_options(
             continue;
         };
         if u.kind == "apostle" {
-            if u.movement > 0 {
+            if !u.movement.is_empty() {
                 for promotion in v
                     .pending_promotions
                     .get(id)
@@ -403,7 +403,10 @@ pub fn action_options(
                     add(Command::LaunchInquisition { apostle: *id }, unknown)
                 }
             }
-            if u.charges > 0 && u.movement > 0 && u.promotions.contains("heathen_conversion") {
+            if u.charges > 0
+                && !u.movement.is_empty()
+                && u.promotions.contains("heathen_conversion")
+            {
                 let targets: Vec<_> = o
                     .units
                     .iter()
@@ -423,7 +426,7 @@ pub fn action_options(
                 }
             }
         }
-        if u.religion.is_some() && u.charges > 0 && u.movement > 0 {
+        if u.religion.is_some() && u.charges > 0 && !u.movement.is_empty() {
             for (city, c) in &o.cities {
                 if o.visible.contains(&c.plot) && near(u.plot, c.plot) {
                     if matches!(u.kind.as_str(), "missionary" | "apostle") {
@@ -465,7 +468,7 @@ pub fn action_options(
                 }
             }
         }
-        if u.movement <= 0 || u.attacks_remaining == 0 {
+        if u.movement.is_empty() || u.attacks_remaining == 0 {
             continue;
         }
         let military = rules.units.get(&u.kind).is_some_and(|d| !civilian(d.class));

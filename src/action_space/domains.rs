@@ -22,7 +22,7 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         };
         if u.owner != o.player_id
             || u.hp <= 0
-            || u.movement <= 0
+            || u.movement.is_empty()
             || u.kind == "spy"
             || active_traders.contains(id)
             || o.domains

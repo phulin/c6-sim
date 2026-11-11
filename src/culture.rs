@@ -552,7 +552,7 @@ pub fn validate(
                     u.owner == actor
                         && u.kind == "archaeologist"
                         && u.charges > 0
-                        && u.movement > 0
+                        && !u.movement.is_empty()
                         && u.plot == *site
                 })
                 && game
@@ -577,12 +577,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::PlaceProduct { city, to } => place_product(game, actor, city, to),
         Command::TransferPerson { person, city } => {
             let plot = transfer_person_destination(game, person, city).unwrap();
-            move_person_to(game, person, plot, 0);
+            move_person_to(game, person, plot, crate::MovementPoints::ZERO);
         }
         Command::MovePerson { person, to } => {
             let cost = person_move_cost(game, person, to);
             let movement = person_position(game, person).unwrap().1;
-            move_person_to(game, person, to, (movement - cost).max(0));
+            move_person_to(game, person, to, movement.spend(cost));
         }
         Command::PurchaseNaturalist { city } => {
             let cost = naturalist_cost(game, actor);
@@ -592,7 +592,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 kind: "naturalist".into(),
                 plot,
                 hp: 100,
-                movement: rules.units["naturalist"].movement,
+                movement: crate::MovementPoints::from_whole(rules.units["naturalist"].movement),
                 charges: 1,
                 ..Unit::default()
             });
@@ -643,7 +643,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                     kind: "great_prophet".into(),
                     plot,
                     hp: 100,
-                    movement: def.movement,
+                    movement: crate::MovementPoints::from_whole(def.movement),
                     charges: 1,
                     ..Unit::default()
                 });
@@ -664,7 +664,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                             .and_then(|c| game.cities.get(c))
                             .unwrap()
                             .plot,
-                        movement: 4,
+                        movement: crate::MovementPoints::from_whole(4),
                     }
                 }),
                 activations: 0,
@@ -804,7 +804,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             if retain {
                 let u = game.units.get_mut(unit).unwrap();
                 u.charges -= 1;
-                u.movement = 0;
+                u.movement = crate::MovementPoints::ZERO;
             } else {
                 consume_unit(game, actor, unit);
             }
@@ -815,7 +815,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
 fn consume_unit(game: &mut Game, actor: PlayerId, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.charges -= 1;
-    u.movement = 0;
+    u.movement = crate::MovementPoints::ZERO;
     if u.charges == 0 {
         game.units.remove(id);
         game.players

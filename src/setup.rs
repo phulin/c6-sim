@@ -344,7 +344,7 @@ pub fn new_game_with_roster(
                     kind: kind.into(),
                     plot: *start,
                     hp: 100,
-                    movement: def.movement,
+                    movement: crate::MovementPoints::from_whole(def.movement),
                     attacks_remaining: 1,
                     charges,
                     ..Unit::default()
@@ -387,7 +387,7 @@ pub fn new_game_with_roster(
                 kind: "warrior".into(),
                 plot: *start,
                 hp: 100,
-                movement: warrior.movement,
+                movement: crate::MovementPoints::from_whole(warrior.movement),
                 attacks_remaining: 1,
                 ..Unit::default()
             });
@@ -419,7 +419,7 @@ pub fn new_game_with_roster(
         })
         .collect();
     for (id, allowance) in movement {
-        game.units.get_mut(id).unwrap().movement = allowance;
+        game.units.get_mut(id).unwrap().reset_movement(allowance);
     }
     game.systems.culture.initial_major_count = Some(config.major_players);
     crate::culture::initialize_people_races(&mut game);

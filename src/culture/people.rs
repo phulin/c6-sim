@@ -386,7 +386,10 @@ pub fn can_move(game: &Game, actor: PlayerId, person: u32, to: PlotId) -> bool {
     };
     p.owner == actor
         && p.charges > 0
-        && movement > 0
+        && movement.can_step(
+            person_move_cost(game, person, to),
+            crate::MovementPoints::from_whole(4),
+        )
         && game.board.neighbors(current).contains(&to)
         && game
             .players
@@ -517,7 +520,7 @@ pub(super) fn can_activate(
     else {
         return false;
     };
-    let Some((current, _movement)) = p.on_map().filter(|(_, movement)| *movement > 0) else {
+    let Some((current, _movement)) = p.on_map().filter(|(_, movement)| !movement.is_empty()) else {
         return false;
     };
     let Some(d) = roster().iter().find(|d| d.id == p.definition) else {
@@ -595,7 +598,7 @@ fn spawn(
 ) {
     let id = crate::engine::create_unit(rules, game, actor, key, plot);
     let u = game.units.get_mut(id).unwrap();
-    u.movement += movement;
+    u.reset_movement(u.movement.with_whole_bonus(movement));
     if promoted {
         crate::tactics::grant_free_promotion(rules, game, id, 1)
             .expect("promotable granted military unit");
@@ -1076,7 +1079,7 @@ pub(super) fn activate(
     if let PersonLocation::OnMap { movement, .. } =
         &mut game.systems.culture.people[index as usize].location
     {
-        *movement = 0;
+        *movement = crate::MovementPoints::ZERO;
     }
 }
 /// Auras never stack; era/domain eligibility is checked for each nearby commander.
@@ -1187,7 +1190,7 @@ pub fn turn_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             && p.charges > 0
             && let PersonLocation::OnMap { movement, .. } = &mut p.location
         {
-            *movement = 4;
+            *movement = crate::MovementPoints::from_whole(4);
         }
     }
     let cities = game.players.get(actor).unwrap().cities.clone();
@@ -1956,7 +1959,7 @@ pub fn transfer_person_destination(game: &Game, person: u32, city: CityId) -> Op
     let p = game.systems.culture.people.get(person as usize)?;
     let c = game.cities.get(city)?;
     let (current, movement) = p.position(game)?;
-    if c.owner != p.owner || !person_active(game, p) || movement == 0 {
+    if c.owner != p.owner || !person_active(game, p) || movement.is_empty() {
         return None;
     }
     let origin = game.board.get(current)?;
@@ -1990,29 +1993,36 @@ pub fn transfer_person_destination(game: &Game, person: u32, city: CityId) -> Op
         Some(c.plot)
     }
 }
-pub fn person_move_cost(game: &Game, person: u32, to: PlotId) -> i32 {
+pub fn person_move_cost(game: &Game, person: u32, to: PlotId) -> crate::MovementPoints {
+    use crate::MovementPoints;
+    let invalid = MovementPoints::from_whole(i32::MAX);
     let Some(p) = game.systems.culture.people.get(person as usize) else {
-        return i32::MAX;
+        return invalid;
     };
     let Some(t) = game.board.get(to) else {
-        return i32::MAX;
+        return invalid;
     };
     let Some((current, _)) = p.position(game) else {
-        return i32::MAX;
+        return invalid;
     };
-    if game.board.get(current).is_some_and(|t| t.road > 0) && t.road > 0 {
-        return 1;
-    }
-    1 + i32::from(t.hills)
-        + i32::from(matches!(
-            t.feature,
-            Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
-        ))
-        + if game.board.is_river_crossing(current, to) {
-            2
-        } else {
-            0
-        }
+    let Some(from) = game.board.get(current) else {
+        return invalid;
+    };
+    let river = game.board.is_river_crossing(current, to);
+    person_step_cost(from, t, river)
+}
+
+pub(crate) fn person_step_cost(from: &Plot, to: &Plot, river: bool) -> crate::MovementPoints {
+    crate::query::movement::route_edge_cost(from, to, river).unwrap_or_else(|| {
+        crate::MovementPoints::from_whole(
+            1 + i32::from(to.hills)
+                + i32::from(matches!(
+                    to.feature,
+                    Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
+                ))
+                + if river { 2 } else { 0 },
+        )
+    })
 }
 fn retreat_destination(game: &Game, owner: PlayerId, from: PlotId) -> Option<PlotId> {
     if !game.players.get(owner).is_some_and(|p| p.alive) {
@@ -2056,7 +2066,7 @@ pub fn on_hostile_person_entry(game: &mut Game, actor: PlayerId, plot: PlotId) -
     let mut events = vec![];
     for (index, owner) in affected {
         if let Some(to) = retreat_destination(game, owner, plot) {
-            move_person_to(game, index as u32, to, 0);
+            move_person_to(game, index as u32, to, crate::MovementPoints::ZERO);
             events.push(format!(
                 "great person {} retreated",
                 game.systems.culture.people[index].definition
@@ -2088,7 +2098,7 @@ pub fn on_hostile_person_entry(game: &mut Game, actor: PlayerId, plot: PlotId) -
         if let Some(to) = retreat_destination(game, owner, plot) {
             let unit = game.units.get_mut(id).unwrap();
             unit.plot = to;
-            unit.movement = 0;
+            unit.movement = crate::MovementPoints::ZERO;
             events.push("great prophet retreated".into());
         } else {
             crate::engine::remove_unit(game, id);
@@ -2299,18 +2309,21 @@ pub fn on_great_people_event(rules: &Ruleset, game: &mut Game, event: &crate::en
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PersonLocation {
-    OnMap { plot: PlotId, movement: i32 },
+    OnMap {
+        plot: PlotId,
+        movement: crate::MovementPoints,
+    },
     Unit(UnitId),
     Retired,
 }
 impl Person {
-    pub fn on_map(&self) -> Option<(PlotId, i32)> {
+    pub fn on_map(&self) -> Option<(PlotId, crate::MovementPoints)> {
         match self.location {
             PersonLocation::OnMap { plot, movement } => Some((plot, movement)),
             _ => None,
         }
     }
-    pub fn position(&self, game: &Game) -> Option<(PlotId, i32)> {
+    pub fn position(&self, game: &Game) -> Option<(PlotId, crate::MovementPoints)> {
         match self.location {
             PersonLocation::OnMap { plot, movement } => Some((plot, movement)),
             PersonLocation::Unit(id) => game.units.get(id).map(|u| (u.plot, u.movement)),
@@ -2318,7 +2331,7 @@ impl Person {
         }
     }
 }
-pub fn person_position(game: &Game, index: u32) -> Option<(PlotId, i32)> {
+pub fn person_position(game: &Game, index: u32) -> Option<(PlotId, crate::MovementPoints)> {
     game.systems
         .culture
         .people
@@ -2332,7 +2345,7 @@ pub fn person_active(game: &Game, p: &Person) -> bool {
         PersonLocation::Retired => false,
     }
 }
-pub fn move_person_to(game: &mut Game, index: u32, plot: PlotId, movement: i32) {
+pub fn move_person_to(game: &mut Game, index: u32, plot: PlotId, movement: crate::MovementPoints) {
     match game.systems.culture.people[index as usize].location {
         PersonLocation::Unit(id) => {
             let u = game.units.get_mut(id).unwrap();

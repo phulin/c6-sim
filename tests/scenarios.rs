@@ -135,7 +135,7 @@ fn founding_production_research_and_builder_lifecycle() {
     let unit = sim.game.units.get_mut(builder).unwrap();
     unit.plot = plot;
     unit.charges = 1;
-    unit.movement = 2;
+    unit.movement = c6_sim::MovementPoints::from_whole(2);
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.terrain = c6_sim::model::Terrain::Grassland;
     tile.hills = false;
@@ -266,7 +266,7 @@ fn melee_capture_updates_city_ownership_and_capital_references() {
     sim.game.board.get_mut(neighbor).unwrap().terrain = c6_sim::model::Terrain::Grassland;
     let unit = sim.game.units.get_mut(attacker).unwrap();
     unit.plot = neighbor;
-    unit.movement = 2;
+    unit.movement = c6_sim::MovementPoints::from_whole(2);
     unit.hp = 100;
     sim.game.cities.get_mut(city).unwrap().hp = 1;
     sim.game.cities.get_mut(city).unwrap().walls = 0;

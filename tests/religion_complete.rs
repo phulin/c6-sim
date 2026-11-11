@@ -66,7 +66,7 @@ fn add_unit(
         religion,
         charges,
         hp: 100,
-        movement: 4,
+        movement: c6_sim::MovementPoints::from_whole(4),
         attacks_remaining: 1,
         religious_strength: 110,
         ..Default::default()

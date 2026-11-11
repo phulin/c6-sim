@@ -736,7 +736,7 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let plot = u.plot;
     let not_attacked = u.attacks_remaining > 0;
     let stationary = crate::query::unit_stats(rules, game, id)
-        .is_some_and(|stats| u.movement == stats.movement)
+        .is_some_and(|stats| u.has_full_movement(stats.movement))
         || u.asleep
         || u.fortified;
     let holy = if stationary && not_attacked {

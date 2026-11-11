@@ -290,7 +290,7 @@ pub fn validate(
             }) && game
                 .units
                 .get(*unit)
-                .is_some_and(|u| u.owner == actor && u.movement > 0)
+                .is_some_and(|u| u.owner == actor && !u.movement.is_empty())
         }
         Command::Concert { unit } => {
             state(game).bands.get(unit).is_some_and(|b| {
@@ -307,7 +307,7 @@ pub fn validate(
             }) && game
                 .units
                 .get(*unit)
-                .is_some_and(|u| u.owner == actor && u.movement > 0)
+                .is_some_and(|u| u.owner == actor && !u.movement.is_empty())
                 && venue(game, *unit).is_some()
         }
     };
@@ -376,7 +376,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 kind: "rock_band".into(),
                 plot,
                 hp: 100,
-                movement: 0,
+                movement: crate::MovementPoints::ZERO,
                 ..Unit::default()
             });
             let p = game.players.get_mut(actor).unwrap();
@@ -402,7 +402,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let b = state_mut(game).bands.get_mut(&unit).unwrap();
             b.promotions.insert(promotion);
             b.offered.clear();
-            game.units.get_mut(unit).unwrap().movement = 0;
+            game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
         }
         Command::Concert { unit } => {
             let v = venue(game, unit).unwrap();
@@ -487,7 +487,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 if stars >= 5 {
                     b.level = b.level.saturating_add(1).min(4);
                 }
-                game.units.get_mut(unit).unwrap().movement = 0;
+                game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
                 if stars >= 5 {
                     offer(game, unit);
                 }

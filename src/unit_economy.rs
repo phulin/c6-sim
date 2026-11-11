@@ -222,7 +222,7 @@ pub fn plan_upgrade<'r>(
     friendly_territory: bool,
     facts: UpgradeFacts,
 ) -> Result<UpgradePlan<'r>, String> {
-    if unit.movement <= 0 || !friendly_territory {
+    if unit.movement.is_empty() || !friendly_territory {
         return Err("upgrade requires movement and friendly territory".into());
     }
     let old = rules

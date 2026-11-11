@@ -464,7 +464,7 @@ fn unit_modifiers_include_owned_wonders_and_unpillaged_buildings_once() {
     game.world.wonders.insert("great_lighthouse".into(), city);
     assert_eq!(
         query::unit_stats(&rules, &game, unit).unwrap().movement,
-        baseline + 2
+        baseline.with_whole_bonus(2)
     );
     rules
         .buildings
@@ -485,12 +485,12 @@ fn unit_modifiers_include_owned_wonders_and_unpillaged_buildings_once() {
     game.cities.get_mut(city).unwrap().districts.push(district);
     assert_eq!(
         query::unit_stats(&rules, &game, unit).unwrap().movement,
-        baseline + 3
+        baseline.with_whole_bonus(3)
     );
     game.districts.get_mut(district).unwrap().pillaged = true;
     assert_eq!(
         query::unit_stats(&rules, &game, unit).unwrap().movement,
-        baseline + 2
+        baseline.with_whole_bonus(2)
     );
     game.world.wonders.clear();
     assert_eq!(

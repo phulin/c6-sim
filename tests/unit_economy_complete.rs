@@ -298,7 +298,7 @@ fn add_unit(
         kind: kind.into(),
         plot,
         hp: 50,
-        movement: sim.rules.units[kind].movement,
+        movement: c6_sim::MovementPoints::from_whole(sim.rules.units[kind].movement),
         attacks_remaining: 1,
         fortified: true,
         ..Default::default()

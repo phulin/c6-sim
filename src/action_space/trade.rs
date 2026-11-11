@@ -57,7 +57,7 @@ pub(super) fn add_trade(out: &mut ActionSpace, rules: &Ruleset, o: &Observation)
         };
         if own.owner != o.player_id
             || own.kind != "trader"
-            || own.movement <= 0
+            || own.movement.is_empty()
             || active.contains(trader)
         {
             continue;

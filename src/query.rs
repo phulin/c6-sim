@@ -157,14 +157,25 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 }
 
 pub fn zone_of_control(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> bool {
-    game.units.iter().any(|(_, u)| {
-        u.owner != owner
-            && at_war(game, owner, u.owner)
-            && game.board.neighbors(u.plot).contains(&plot)
+    zone_of_control_with_knowledge(rules, game, owner, plot, false)
+}
+
+fn zone_of_control_with_knowledge(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    plot: PlotId,
+    observed: bool,
+) -> bool {
+    game.units.iter().any(|(id, u)| {
+        at_war(game, owner, u.owner)
+            && game.board.distance(u.plot, plot) == Some(1)
+            && !game.board.is_river_crossing(u.plot, plot)
             && rules
                 .units
                 .get(&u.kind)
                 .is_some_and(movement::projects_zone_of_control)
+            && (!observed || crate::visibility::unit_visible(rules, game, owner, id))
     })
 }
 pub fn at_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {
@@ -403,7 +414,7 @@ pub struct UnitStats {
     pub melee: i32,
     pub ranged: i32,
     pub bombard: i32,
-    pub movement: i32,
+    pub movement: crate::MovementPoints,
     pub range: u32,
     pub sight: u32,
 }
@@ -517,7 +528,7 @@ fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Uni
         } else {
             0
         },
-        movement: movement.max(1),
+        movement: crate::MovementPoints::from_whole(movement.max(1)),
         range: d.range
             + policy_range
             + crate::tactics::range_bonus(rules, game, id)
@@ -619,6 +630,16 @@ pub fn entry_blocks(
 }
 
 pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
+    can_enter_with_knowledge(rules, game, id, to, false)
+}
+
+fn can_enter_with_knowledge(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+    observed: bool,
+) -> bool {
     let Some(u) = game.units.get(id) else {
         return false;
     };
@@ -658,6 +679,7 @@ pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
     !game.units.iter().any(|(other, v)| {
         other != id
             && v.plot == to
+            && (!observed || crate::visibility::unit_visible(rules, game, u.owner, other))
             && !crate::tactics::hostile_entry_allowed(rules, game, id, other)
             && entry_blocks(
                 d.class,
@@ -668,7 +690,12 @@ pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
             )
     })
 }
-pub fn movement_cost(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Result<i32, String> {
+pub fn movement_cost(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+) -> Result<crate::MovementPoints, String> {
     movement::truth_cost(rules, game, id, to)
 }
 pub fn requirements_met(player: &Player, r: &Requirements) -> bool {

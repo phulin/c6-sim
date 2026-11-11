@@ -70,7 +70,7 @@ pub fn can_build_industry(
             u.owner == actor
                 && u.plot == plot
                 && u.kind == "builder"
-                && u.movement > 0
+                && !u.movement.is_empty()
                 && u.charges > 0
         })
         && rules
@@ -123,7 +123,7 @@ pub fn can_create_corporation(
                     && p.charges > 0
                     && p.activations == 0
                     && p.on_map()
-                        .is_some_and(|(current, movement)| current == plot && movement > 0)
+                        .is_some_and(|(current, movement)| current == plot && !movement.is_empty())
                     && roster()
                         .iter()
                         .any(|d| d.id == p.definition && d.class == Class::Merchant)

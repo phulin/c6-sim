@@ -133,7 +133,7 @@ fn legal_targets_do_not_reveal_hidden_foreign_cities() {
         kind: "trader".into(),
         plot: PlotId(0),
         hp: 100,
-        movement: rules.units["trader"].movement,
+        movement: c6_sim::MovementPoints::from_whole(rules.units["trader"].movement),
         ..Unit::default()
     });
     game.players.get_mut(actor).unwrap().units.push(trader);
@@ -142,7 +142,7 @@ fn legal_targets_do_not_reveal_hidden_foreign_cities() {
         kind: "missionary".into(),
         plot: PlotId(0),
         hp: 100,
-        movement: 200,
+        movement: c6_sim::MovementPoints::from_whole(200),
         charges: 3,
         religion: Some(ReligionId(0)),
         ..Unit::default()
@@ -623,7 +623,10 @@ fn completed_route_retains_trader_identity_and_rules_movement() {
     assert!(!game.trade_routes.contains(route));
     let unit = game.units.get(trader).unwrap();
     assert_eq!(unit.plot, PlotId(0));
-    assert_eq!(unit.movement, rules.units["trader"].movement + 1);
+    assert_eq!(
+        unit.movement,
+        c6_sim::MovementPoints::from_whole(rules.units["trader"].movement + 1)
+    );
     assert!(game.players.get(actor).unwrap().units.contains(&trader));
     systems::on_player_turn(&rules, &mut game, actor);
     assert_eq!(
@@ -733,7 +736,7 @@ fn trade_capacity_modifiers_change_command_eligibility() {
         kind: "trader".into(),
         plot: PlotId(0),
         hp: 100,
-        movement: rules.units["trader"].movement,
+        movement: c6_sim::MovementPoints::from_whole(rules.units["trader"].movement),
         ..Unit::default()
     });
     game.players.get_mut(actor).unwrap().units.push(unit);

@@ -80,7 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     kind: "warrior".into(),
                     plot: c6_sim::ids::PlotId((n * 7 % sim.game.board.plots.len()) as u32),
                     hp: 100,
-                    movement: 2,
+                    movement: c6_sim::MovementPoints::from_whole(2),
                     ..Unit::default()
                 });
                 sim.game.players.get_mut(owner).unwrap().units.push(id);

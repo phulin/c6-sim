@@ -75,7 +75,11 @@ pub fn is_active_trader(game: &Game, unit: UnitId) -> bool {
 }
 fn origin(game: &Game, actor: PlayerId, trader: UnitId) -> Result<CityId, String> {
     let u = game.units.get(trader).ok_or("unknown Trader")?;
-    if u.owner != actor || u.kind != "trader" || is_active_trader(game, trader) || u.movement <= 0 {
+    if u.owner != actor
+        || u.kind != "trader"
+        || is_active_trader(game, trader)
+        || u.movement.is_empty()
+    {
         return Err("Trader must be owned, idle and have movement".into());
     }
     game.cities
@@ -162,7 +166,7 @@ pub fn legacy_command(
             (u.owner == actor
                 && u.kind == "trader"
                 && u.plot == plot
-                && u.movement > 0
+                && !u.movement.is_empty()
                 && !is_active_trader(game, id))
             .then_some(id)
         })
@@ -179,7 +183,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             crate::tactics::detach_unit(game, trader);
             let u = game.units.get_mut(trader).unwrap();
             u.plot = plot;
-            u.movement = 0;
+            u.movement = crate::MovementPoints::ZERO;
             u.asleep = false;
             u.fortified = false;
         }
@@ -190,7 +194,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let from = origin(game, actor, trader).unwrap();
             let path = find_path(rules, game, actor, from, destination).unwrap();
             crate::tactics::detach_unit(game, trader);
-            game.units.get_mut(trader).unwrap().movement = 0;
+            game.units.get_mut(trader).unwrap().movement = crate::MovementPoints::ZERO;
             game.trade_routes.insert(TradeRoute {
                 owner: actor,
                 origin: from,
@@ -260,7 +264,7 @@ fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
             u.plot = plot;
             u.embarked = false;
         }
-        u.movement = 0;
+        u.movement = crate::MovementPoints::ZERO;
     }
 }
 pub fn city_owner_changed(game: &mut Game, city: CityId) {
@@ -335,7 +339,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         let u = game.units.get_mut(r.trader).unwrap();
         u.plot = plot;
         u.embarked = water;
-        u.movement = 0;
+        u.movement = crate::MovementPoints::ZERO;
         if crate::civilization::traits::has(
             rules,
             game.players.get(actor).unwrap(),
@@ -368,15 +372,15 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                 to: plot,
             },
         );
-        if !water && let Some(tile) = game.board.get_mut(plot) {
-            let era = game.players.get(actor).unwrap().era;
-            tile.road = tile.road.max(if era >= Era::Industrial {
-                3
-            } else if era >= Era::Classical {
-                2
-            } else {
-                1
-            });
+        let road = crate::RouteTier::for_era(game.players.get(actor).unwrap().era);
+        for tile in [previous, plot] {
+            if let Some(tile) = game
+                .board
+                .get_mut(tile)
+                .filter(|t| !crate::query::is_water(t))
+            {
+                tile.road = tile.road.max(road);
+            }
         }
         if r.path_index == r.path.len() - 1 {
             r.returning = true;
@@ -398,7 +402,10 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                 let movement = crate::query::unit_stats(rules, game, r.trader)
                     .expect("live Trader has registered unit stats")
                     .movement;
-                game.units.get_mut(r.trader).unwrap().movement = movement;
+                game.units
+                    .get_mut(r.trader)
+                    .unwrap()
+                    .reset_movement(movement);
                 events.push("Trade route completed; Trader awaits a destination".into());
                 continue;
             }
@@ -478,7 +485,7 @@ pub fn validate_plunder(
     let u = game.units.get(unit).ok_or("unknown plundering unit")?;
     let d = rules.units.get(&u.kind).ok_or("unknown unit type")?;
     if u.owner != actor
-        || u.movement <= 0
+        || u.movement.is_empty()
         || u.embarked
         || d.melee <= 0
         || !crate::systems::is_at_war(game, actor, r.owner)
@@ -557,7 +564,7 @@ pub fn plunder(
     }
     let amount = (100_i64 * i64::from((100 + percent).max(0))).min(i64::from(i32::MAX)) as i32;
     game.players.get_mut(actor).unwrap().gold += amount;
-    game.units.get_mut(unit).unwrap().movement = 0;
+    game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
     crate::tactics::detach_unit(game, r.trader);
     game.units.remove(r.trader);
     game.players

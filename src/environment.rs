@@ -943,7 +943,7 @@ fn sea_rise(game: &mut Game, phase: u8) {
             p.resource = None;
             p.improvement = None;
             p.wonder = None;
-            p.road = 0;
+            p.road = crate::RouteTier::None;
             if let Some(did) = p.district.take()
                 && let Some(d) = game.districts.remove(did)
             {

@@ -47,7 +47,7 @@ fn add_ship(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> U
         kind: kind.into(),
         plot,
         hp: 100,
-        movement: sim.rules.units[kind].movement,
+        movement: c6_sim::MovementPoints::from_whole(sim.rules.units[kind].movement),
         attacks_remaining: 1,
         ..Default::default()
     });
@@ -119,7 +119,10 @@ fn naval_raider_stays_visible_to_opponent_until_its_next_activation() {
     assert_eq!((report.round, report.next_player), (2, Some(actor)));
     let ready = sim.game.units.get(raider).unwrap();
     assert_eq!(ready.attacks_remaining, 1);
-    assert_eq!(ready.movement, sim.rules.units["privateer"].movement);
+    assert_eq!(
+        ready.movement,
+        c6_sim::MovementPoints::from_whole(sim.rules.units["privateer"].movement)
+    );
     let view = visibility::observe_with_rules(&sim.rules, &sim.game, other).unwrap();
     assert!(view.visible.contains(&raider_plot));
     assert!(!view.units.iter().any(|(id, _)| *id == raider));
@@ -140,7 +143,7 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     assert_eq!((first.turn(), first.player()), (1, actor));
     assert!(major_units.iter().all(|&id| {
         let unit = sim.game.units.get(id).unwrap();
-        unit.movement > 0 && unit.attacks_remaining == 1
+        !unit.movement.is_empty() && unit.attacks_remaining == 1
     }));
     assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
     assert!(sim.game.flow.pending_events.is_empty());
@@ -149,7 +152,7 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     for id in [rested, moved, npc_unit] {
         sim.game.units.get_mut(id).unwrap().hp = 70;
     }
-    sim.game.units.get_mut(npc_unit).unwrap().movement = 0;
+    sim.game.units.get_mut(npc_unit).unwrap().movement = c6_sim::MovementPoints::from_whole(0);
     sim.game.units.get_mut(npc_unit).unwrap().attacks_remaining = 0;
     sim.game
         .systems
@@ -179,10 +182,16 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     );
     let npc_unit_state = sim.game.units.get(npc_unit).unwrap();
     assert_eq!(npc_unit_state.hp, 70);
-    assert_eq!(npc_unit_state.movement, sim.rules.units["warrior"].movement);
+    assert_eq!(
+        npc_unit_state.movement,
+        c6_sim::MovementPoints::from_whole(sim.rules.units["warrior"].movement)
+    );
     assert_eq!(npc_unit_state.attacks_remaining, 1);
     assert_eq!(sim.game.units.get(rested).unwrap().hp, 70);
-    assert_eq!(sim.game.units.get(moved).unwrap().movement, 0);
+    assert_eq!(
+        sim.game.units.get(moved).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(0)
+    );
 
     sim.game.systems.tactics.city_attacks.insert(npc_city);
     sim.game
@@ -195,10 +204,13 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     let report = sim.execute(city_state, Command::EndTurn).unwrap();
     assert_eq!((report.round, report.next_player), (2, Some(actor)));
     assert!(sim.game.systems.tactics.city_attacks.contains(&npc_city));
-    assert_eq!(sim.game.units.get(npc_unit).unwrap().movement, 0);
+    assert_eq!(
+        sim.game.units.get(npc_unit).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(0)
+    );
     assert!(sim.game.units.get(rested).unwrap().hp > 70);
     assert_eq!(sim.game.units.get(moved).unwrap().hp, 70);
-    assert!(sim.game.units.get(moved).unwrap().movement > 0);
+    assert!(!sim.game.units.get(moved).unwrap().movement.is_empty());
 
     let report = sim.execute(actor, Command::EndTurn).unwrap();
     assert_eq!((report.round, report.next_player), (2, Some(city_state)));
@@ -211,5 +223,5 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
             .contains_key(&npc_city)
     );
     assert_eq!(sim.game.units.get(npc_unit).unwrap().hp, 70);
-    assert!(sim.game.units.get(npc_unit).unwrap().movement > 0);
+    assert!(!sim.game.units.get(npc_unit).unwrap().movement.is_empty());
 }

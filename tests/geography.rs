@@ -72,7 +72,7 @@ fn unit(g: &mut Game, p: PlayerId, kind: &str, coords: (i32, i32)) -> UnitId {
         kind: kind.into(),
         plot,
         hp: 50,
-        movement: 2,
+        movement: c6_sim::MovementPoints::from_whole(2),
         attacks_remaining: 1,
         ..Default::default()
     });

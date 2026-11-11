@@ -42,7 +42,7 @@ fn unit(g: &mut Game, owner: u32, kind: &str, plot: u32) -> UnitId {
         kind: kind.into(),
         plot: PlotId(plot),
         hp: 100,
-        movement: 4,
+        movement: c6_sim::MovementPoints::from_whole(4),
         attacks_remaining: 1,
         charges: 3,
         ..Default::default()
@@ -83,7 +83,10 @@ fn pillage_rewards_cost_and_repair_preserve_rng() {
             .unwrap()
             .pillaged
     );
-    assert_eq!(g.units.get(u).unwrap().movement, 1);
+    assert_eq!(
+        g.units.get(u).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(1)
+    );
     assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, gold + 5000);
     assert_eq!(g.rng, before);
     assert!(
@@ -295,7 +298,7 @@ fn class_promotions_are_explicit_and_conditional() {
     );
     assert_eq!(tactics::combat_bonus(&r, &g, a, Some(b), false, true), 10);
     assert_eq!(tactics::combat_bonus(&r, &g, a, Some(b), true, false), 0);
-    g.units.get_mut(a).unwrap().movement = 2;
+    g.units.get_mut(a).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
     g.units.get_mut(a).unwrap().experience = 50;
     assert!(
         tactics::validate(
@@ -364,11 +367,14 @@ fn roads_stop_discount_and_repair_restores_it() {
     let to = g.board.neighbors(PlotId(0))[0];
     for p in [PlotId(0), to] {
         let tile = g.board.get_mut(p).unwrap();
-        tile.road = 1;
+        tile.road = c6_sim::RouteTier::Ancient;
         tile.owner = Some(PlayerId(1));
         tile.hills = true;
     }
-    assert_eq!(c6_sim::query::movement_cost(&r, &g, id, to).unwrap(), 1);
+    assert_eq!(
+        c6_sim::query::movement_cost(&r, &g, id, to).unwrap(),
+        c6_sim::MovementPoints::from_whole(1)
+    );
     act(
         &r,
         &mut g,
@@ -377,7 +383,10 @@ fn roads_stop_discount_and_repair_restores_it() {
             target: PillageTarget::Route,
         },
     );
-    assert_eq!(c6_sim::query::movement_cost(&r, &g, id, to).unwrap(), 2);
+    assert_eq!(
+        c6_sim::query::movement_cost(&r, &g, id, to).unwrap(),
+        c6_sim::MovementPoints::from_whole(2)
+    );
     let builder = unit(&mut g, 0, "builder", 0);
     g.board.get_mut(PlotId(0)).unwrap().owner = Some(PlayerId(0));
     act(
@@ -388,7 +397,10 @@ fn roads_stop_discount_and_repair_restores_it() {
             target: PillageTarget::Route,
         },
     );
-    assert_eq!(c6_sim::query::movement_cost(&r, &g, id, to).unwrap(), 1);
+    assert_eq!(
+        c6_sim::query::movement_cost(&r, &g, id, to).unwrap(),
+        c6_sim::MovementPoints::from_whole(1)
+    );
 }
 #[test]
 fn snapshot_validation_rejects_invalid_escorts_and_formations() {
@@ -425,7 +437,7 @@ fn army_merges_three_and_uses_seventeen_strength() {
         .civics
         .extend(["nationalism".into(), "mobilization".into()]);
     act(&r, &mut g, Command::FormFormation { unit: a, other: b });
-    g.units.get_mut(a).unwrap().movement = 2;
+    g.units.get_mut(a).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
     act(&r, &mut g, Command::FormFormation { unit: a, other: c });
     assert_eq!(tactics::formation(&g, a), 3);
     assert_eq!(tactics::combat_bonus(&r, &g, a, None, true, false), 17);

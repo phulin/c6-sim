@@ -240,7 +240,7 @@ fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
         kind: "builder".into(),
         plot,
         hp: 100,
-        movement: 2,
+        movement: c6_sim::MovementPoints::from_whole(2),
         charges: 1,
         ..Unit::default()
     });

@@ -290,9 +290,10 @@ fn free_cavalry(r: &Ruleset, g: &mut Game, actor: PlayerId, plot: PlotId) {
     }
 }
 fn road_path(g: &mut Game, mut from: PlotId, to: PlotId, actor: PlayerId) {
+    let road = crate::RouteTier::for_era(g.players.get(actor).unwrap().era);
     for _ in 0..15 {
         if let Some(p) = g.board.get_mut(from) {
-            p.road = p.road.max(1);
+            p.road = p.road.max(road);
         }
         if from == to {
             break;

@@ -418,7 +418,7 @@ fn archaeology_creates_artifacts_with_external_origin_choice() {
         kind: "archaeologist".into(),
         plot,
         hp: 100,
-        movement: 400,
+        movement: c6_sim::MovementPoints::from_whole(400),
         charges: 3,
         ..Unit::default()
     });

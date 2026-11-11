@@ -305,7 +305,7 @@ fn activation(
     let Some(plot) = target_plot(o, facts, d, t) else {
         return false;
     };
-    if movement <= 0
+    if movement.is_empty()
         || p.charges == 0
         || distance(o, current, plot) > u32::from(matches!(t, Target::Unit(_)))
     {
@@ -441,7 +441,7 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
         let Some(d) = roster().iter().find(|d| d.id == p.definition) else {
             continue;
         };
-        if movement <= 0 {
+        if movement.is_empty() {
             continue;
         }
         for to in crate::action_space::neighbors(o, current)
@@ -451,6 +451,15 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             let Some(t) = o.known_tiles.get(&to).filter(|_| o.visible.contains(&to)) else {
                 continue;
             };
+            let edge = (current.min(to), current.max(to));
+            if let Some(from) = o.known_tiles.get(&current)
+                && !movement.can_step(
+                    super::people::person_step_cost(from, t, o.known_river_edges.contains(&edge)),
+                    crate::MovementPoints::from_whole(4),
+                )
+            {
+                continue;
+            }
             let water = crate::query::is_water(t);
             if t.terrain == Terrain::Mountain
                 || water
@@ -619,7 +628,7 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
         .iter()
         .filter_map(|(id, u)| u.owned.as_ref().map(|u| (*id, u)))
     {
-        if u.movement <= 0 || u.charges == 0 {
+        if u.movement.is_empty() || u.charges == 0 {
             continue;
         }
         if u.kind == "archaeologist"
@@ -749,7 +758,7 @@ fn rock_band_options(
                 },
             }),
         });
-        if u.movement <= 0 {
+        if u.movement.is_empty() {
             continue;
         }
         if b.promotions.len() < 3 {

@@ -45,7 +45,9 @@ fn builder<'a>(
 ) -> Result<&'a Unit, String> {
     let u = own_unit(game, actor, id)?;
     require(
-        rules.units.get(&u.kind).is_some_and(|d| d.can_improve) && u.charges > 0 && u.movement > 0,
+        rules.units.get(&u.kind).is_some_and(|d| d.can_improve)
+            && u.charges > 0
+            && !u.movement.is_empty(),
         "builder needs a charge and movement",
     )?;
     require(
@@ -145,34 +147,36 @@ pub(super) fn prepare<'r>(
                 rules.units[&u.kind].domain != Domain::Air,
                 "use Air commands for aircraft",
             )?;
-            require(u.movement > 0, "unit has no movement")?;
+            require(!u.movement.is_empty(), "unit has no movement")?;
             require(
                 game.board.neighbors(u.plot).contains(to),
                 "move must be adjacent",
             )?;
             if !p.visible.contains(to) {
-                if let Some(known) = p.known_plots.get(to) {
-                    let capabilities = query::movement_capabilities(rules, game, *unit)
-                        .ok_or("unknown movement capabilities")?;
+                for member in std::iter::once(*unit).chain(crate::tactics::escort(game, *unit)) {
+                    let member_unit = game.units.get(member).ok_or("missing escort")?;
                     require(
-                        query::terrain_entry_allowed(&capabilities, known),
-                        "known terrain is impassable",
+                        !member_unit.movement.is_empty(),
+                        "movement participant is exhausted",
                     )?;
+                    require(
+                        game.board.distance(member_unit.plot, *to) == Some(1),
+                        "move must be adjacent",
+                    )?;
+                    if let Some(known) = p.known_plots.get(to) {
+                        let capabilities = query::movement_capabilities(rules, game, member)
+                            .ok_or("unknown movement capabilities")?;
+                        require(
+                            query::terrain_entry_allowed(&capabilities, known),
+                            "known terrain is impassable",
+                        )?;
+                    }
                 }
                 // A hidden destination is an order, not an omniscient legality probe.
                 // Actual occupancy and cost resolve atomically during execution.
                 return Ok(None);
             }
-            let cost = query::movement_cost(rules, game, *unit, *to)?;
-            require(
-                query::movement::can_afford(
-                    cost,
-                    u.movement,
-                    query::unit_stats(rules, game, *unit).unwrap().movement,
-                ),
-                "insufficient movement for terrain",
-            )?;
-            crate::tactics::escort_destination(rules, game, *unit, *to).map(|_| ())
+            query::movement::step_plan(rules, game, *unit, *to, true).map(|_| ())
         }
         Command::Attack { attacker, target } => {
             let u = own_unit(game, actor, *attacker)?;
@@ -207,7 +211,7 @@ pub(super) fn prepare<'r>(
                 )?;
             }
             require(
-                u.movement > 0 && u.attacks_remaining > 0,
+                !u.movement.is_empty() && u.attacks_remaining > 0,
                 "unit cannot attack",
             )?;
             let ranged = d.ranged.max(d.bombard) > 0;
@@ -251,7 +255,7 @@ pub(super) fn prepare<'r>(
             )?;
             let u = own_unit(game, actor, *settler)?;
             require(
-                rules.units.get(&u.kind).is_some_and(|d| d.can_found) && u.movement > 0,
+                rules.units.get(&u.kind).is_some_and(|d| d.can_found) && !u.movement.is_empty(),
                 "unit cannot found a city",
             )?;
             require(
@@ -286,7 +290,7 @@ pub(super) fn prepare<'r>(
         }
         Command::SkipUnit { unit } | Command::FortifyUnit { unit } => {
             let u = own_unit(game, actor, *unit)?;
-            require(u.movement > 0, "unit has no movement")
+            require(!u.movement.is_empty(), "unit has no movement")
         }
         Command::PromoteUnit { .. } => {
             Err("use Tactics::Promote with an explicit promotion".into())
@@ -552,26 +556,14 @@ pub(super) fn apply(
     match cmd {
         Command::MoveUnit { unit, to } => {
             let from = game.units.get(unit).unwrap().plot;
-            let actual = query::movement_cost(rules, game, unit, to).and_then(|cost| {
-                let u = game.units.get(unit).unwrap();
-                if !query::movement::can_afford(
-                    cost,
-                    u.movement,
-                    query::unit_stats(rules, game, unit).unwrap().movement,
-                ) {
-                    return Err("insufficient movement".into());
-                }
-                let escort = crate::tactics::escort_destination(rules, game, unit, to)?;
-                Ok((cost, escort))
-            });
-            let Ok((cost, escort)) = actual else {
+            let Ok(plan) = query::movement::step_plan(rules, game, unit, to, false) else {
                 // Failed exploration spends the activation's remaining movement;
                 // it never returns a free unchanged-state hidden-occupancy oracle.
-                game.units.get_mut(unit).unwrap().movement = 0;
+                game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
                 if let Some(other) = crate::tactics::escort(game, unit)
                     && let Some(escort) = game.units.get_mut(other)
                 {
-                    escort.movement = 0;
+                    escort.movement = crate::MovementPoints::ZERO;
                 }
                 crate::visibility::reveal_attempted_plot(rules, game, actor, to);
                 events.push(format!("Unit {} movement stopped at {}", unit.0, to.0));
@@ -583,15 +575,15 @@ pub(super) fn apply(
             );
             let u = game.units.get_mut(unit).unwrap();
             u.plot = to;
-            u.movement = (u.movement - cost).max(0);
+            u.movement = plan.remaining;
             u.fortified = false;
             u.fortified_turns = 0;
             u.asleep = false;
             u.embarked = water
                 && rules.units[&u.kind].domain == Domain::Land
                 && rules.units[&u.kind].class != crate::rules::UnitClass::GiantDeathRobot;
-            if let Some(other) = escort {
-                crate::tactics::move_escort(rules, game, other, to, cost);
+            if let Some((other, remaining)) = plan.escort {
+                crate::tactics::move_escort(rules, game, other, to, remaining);
             }
             events.extend(crate::tactics::on_unit_enter(rules, game, unit));
             crate::geography::unit_moved(rules, game, unit);
@@ -689,19 +681,19 @@ pub(super) fn apply(
             events.push(format!("Founded {name}"));
         }
         Command::SkipUnit { unit } => {
-            game.units.get_mut(unit).unwrap().movement = 0;
+            game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
         }
         Command::FortifyUnit { unit } => {
             let u = game.units.get_mut(unit).unwrap();
             u.fortified = true;
-            u.movement = 0;
+            u.movement = crate::MovementPoints::ZERO;
         }
         Command::PromoteUnit { unit } => {
             let u = game.units.get_mut(unit).unwrap();
             u.promotions
                 .insert(format!("veteran_{}", u.promotions.len() + 1));
             u.hp = (u.hp + 50).min(100);
-            u.movement = 0;
+            u.movement = crate::MovementPoints::ZERO;
             events.push(format!("Unit {} promoted", unit.0));
         }
         Command::UpgradeUnit { unit } => {
@@ -713,7 +705,7 @@ pub(super) fn apply(
                 .expect("upgrade quote is still funded");
             let u = game.units.get_mut(unit).unwrap();
             u.kind = plan.target.into();
-            u.movement = 0;
+            u.movement = crate::MovementPoints::ZERO;
             u.attacks_remaining = 0;
             crate::tactics::on_unit_created(rules, game, unit);
             events.push(format!("Unit {} upgraded", unit.0));
@@ -773,7 +765,7 @@ pub(super) fn apply(
             if let Some(i) = &mut t.improvement {
                 i.pillaged = false;
             }
-            game.units.get_mut(builder).unwrap().movement = 0;
+            game.units.get_mut(builder).unwrap().movement = crate::MovementPoints::ZERO;
             events.push("Repaired plot".into());
         }
         Command::RemoveFeature { builder } => {
@@ -875,7 +867,7 @@ pub(super) fn apply(
 fn consume_charge(game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.charges -= 1;
-    u.movement = 0;
+    u.movement = crate::MovementPoints::ZERO;
     if u.charges == 0 {
         remove_unit(game, id);
     }
@@ -916,7 +908,7 @@ pub(super) fn spawn_unit_with_origin(
         kind: key.into(),
         plot,
         hp: 100,
-        movement: d.movement,
+        movement: crate::MovementPoints::from_whole(d.movement),
         attacks_remaining: 1,
         charges: d
             .charges
@@ -932,8 +924,9 @@ pub(super) fn spawn_unit_with_origin(
     let allowance = query::unit_stats(rules, game, id)
         .expect("spawned unit has rule definition")
         .movement;
-    let allowance = allowance + crate::ordinary_content::turn_start_movement_bonus(game, id);
-    game.units.get_mut(id).unwrap().movement = allowance;
+    let allowance =
+        allowance.with_whole_bonus(crate::ordinary_content::turn_start_movement_bonus(game, id));
+    game.units.get_mut(id).unwrap().reset_movement(allowance);
     if key == "spy" {
         crate::espionage::initialize(game, id, actor);
     }
@@ -1075,7 +1068,7 @@ fn combat(
     };
     let expert_extra = crate::tactics::has(game, id, "expert_marksman")
         && attacker.attacks_remaining > 1
-        && attacker.movement == def.movement;
+        && attacker.has_full_movement(crate::query::unit_stats(rules, game, id).unwrap().movement);
     let moves_after = crate::tactics::moves_after_attacking(game, id);
 
     let foreign = game
@@ -1143,9 +1136,9 @@ fn combat(
     u.movement = if expert_extra {
         attacker.movement
     } else if moves_after {
-        (attacker.movement - 1).max(0)
+        attacker.movement.spend(crate::MovementPoints::ONE)
     } else {
-        0
+        crate::MovementPoints::ZERO
     };
     u.attacks_remaining -= 1;
     u.fortified = false;

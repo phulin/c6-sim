@@ -144,7 +144,7 @@ pub fn find_path(
             let budget = if post { capacity } else { available - 1 };
             let state = (next, next_sea, budget);
             let foreign = game.cities.get(to).is_some_and(|c| c.owner != actor);
-            let step = if tile.road > 0 || foreign && (next_sea || tunnel) {
+            let step = if tile.road.exists() || foreign && (next_sea || tunnel) {
                 50
             } else {
                 100 + if tile.hills { 100 } else { 0 }

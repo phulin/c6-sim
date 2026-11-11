@@ -112,7 +112,7 @@ pub(super) fn park_valid(
                 .get(&u.kind)
                 .is_some_and(|d| d.can_create_national_park)
             && u.charges > 0
-            && u.movement > 0
+            && !u.movement.is_empty()
             && plots.contains(&u.plot)
     }) {
         return false;
@@ -345,10 +345,8 @@ pub fn validate_state(game: &Game) -> Vec<String> {
                     person.charges <= max
                         && (person.charge_grants.is_empty() || d.class == Class::Engineer)
                         && match person.location {
-                            PersonLocation::OnMap { plot, movement } => {
-                                person.charges > 0
-                                    && movement >= 0
-                                    && game.board.get(plot).is_some()
+                            PersonLocation::OnMap { plot, .. } => {
+                                person.charges > 0 && game.board.get(plot).is_some()
                             }
                             PersonLocation::Unit(unit) => {
                                 d.class == Class::Prophet

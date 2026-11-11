@@ -77,7 +77,10 @@ fn person(g: &mut Game, key: &str, plot: PlotId) -> u32 {
         definition: key.into(),
         owner: PlayerId(0),
         charges: culture::definition_charges(d),
-        location: culture::PersonLocation::OnMap { plot, movement: 4 },
+        location: culture::PersonLocation::OnMap {
+            plot,
+            movement: c6_sim::MovementPoints::from_whole(4),
+        },
         activations: 0,
         charge_grants: Default::default(),
     });
@@ -294,10 +297,13 @@ fn physical_travel_and_activation_reject_remote_city_and_replenish_on_turn() {
     let cmd = Command::MovePerson { person: id, to };
     culture::validate(&r, &g, PlayerId(0), &cmd).unwrap();
     culture::apply(&r, &mut g, PlayerId(0), cmd);
-    assert_eq!(culture::person_position(&g, id).unwrap().1, 3);
+    assert_eq!(
+        culture::person_position(&g, id).unwrap().1,
+        c6_sim::MovementPoints::from_whole(3)
+    );
     g.systems.culture.people[id as usize].location = culture::PersonLocation::OnMap {
         plot: PlotId(65),
-        movement: 4,
+        movement: c6_sim::MovementPoints::from_whole(4),
     };
     activate(&r, &mut g, id, Target::City(c));
     assert!(
@@ -405,7 +411,10 @@ fn commander_aura_era_range_retirement_and_external_promotion() {
     let (new, u) = g.units.iter().find(|(new, _)| *new != id).unwrap();
     assert_eq!(r.units[&u.kind].class, c6_sim::rules::UnitClass::NavalMelee);
     assert_eq!(culture::unit_retirement_bonuses(&r, &g, new).1, 2);
-    assert_eq!(u.movement, r.units[&u.kind].movement + 2);
+    assert_eq!(
+        u.movement,
+        c6_sim::MovementPoints::from_whole(r.units[&u.kind].movement + 2)
+    );
 }
 #[test]
 fn merchant_city_and_empire_bonuses_resources_and_governor_are_real() {
@@ -539,7 +548,7 @@ fn optional_corporation_consumes_unused_merchant_and_products_require_external_p
         kind: "builder".into(),
         plot: PlotId(65),
         charges: 1,
-        movement: 2,
+        movement: c6_sim::MovementPoints::from_whole(2),
         ..Unit::default()
     });
     g.players.get_mut(actor).unwrap().units.push(u);
@@ -934,7 +943,7 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
         kind: "great_prophet".into(),
         plot: PlotId(66),
         hp: 100,
-        movement: 400,
+        movement: c6_sim::MovementPoints::from_whole(400),
         charges: 1,
         ..Unit::default()
     });
@@ -952,7 +961,7 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
         kind: "warrior".into(),
         plot: PlotId(67),
         hp: 100,
-        movement: 200,
+        movement: c6_sim::MovementPoints::from_whole(200),
         ..Unit::default()
     });
     game.players
@@ -976,7 +985,7 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
     assert!(culture::on_hostile_person_entry(&mut game, PlayerId(1), PlotId(66)).is_empty());
     assert_eq!(
         culture::person_position(&game, abstract_person),
-        Some((PlotId(66), 4))
+        Some((PlotId(66), c6_sim::MovementPoints::from_whole(4)))
     );
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     let before = game.rng.clone();
@@ -985,11 +994,11 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
     let destination = game.cities.get(city).unwrap().plot;
     assert_eq!(
         culture::person_position(&game, abstract_person),
-        Some((destination, 0))
+        Some((destination, c6_sim::MovementPoints::ZERO))
     );
     assert_eq!(
         culture::person_position(&game, prophet_person),
-        Some((destination, 0))
+        Some((destination, c6_sim::MovementPoints::ZERO))
     );
     assert_eq!(
         game.systems.culture.people[prophet_person as usize].location,
@@ -1038,7 +1047,7 @@ fn prophet_without_a_city_is_removed_and_recruited_history_survives() {
             plot: PlotId(66),
             hp: 100,
             charges: 1,
-            movement: 400,
+            movement: c6_sim::MovementPoints::from_whole(400),
             ..Unit::default()
         });
         let settler = game.units.insert(Unit {

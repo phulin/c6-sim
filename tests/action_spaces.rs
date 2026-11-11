@@ -373,7 +373,7 @@ fn promotion_families_require_xp_or_saved_credit_and_a_ready_owned_unit() {
         .as_mut()
         .unwrap();
     owned.experience = 0;
-    owned.movement = 2;
+    owned.movement = c6_sim::MovementPoints::from_whole(2);
     o.domains
         .tactics
         .as_mut()
@@ -416,7 +416,7 @@ fn promotion_families_require_xp_or_saved_credit_and_a_ready_owned_unit() {
         .owned
         .as_mut()
         .unwrap()
-        .movement = 0;
+        .movement = c6_sim::MovementPoints::from_whole(0);
     assert!(!from_observation(&rules, &o).contains(&command));
 }
 
@@ -808,7 +808,7 @@ fn escort_orders_check_the_visible_stacking_layer_of_both_units() {
         owner: actor,
         kind: "slinger".into(),
         hp: 100,
-        movement: 1,
+        movement: c6_sim::MovementPoints::from_whole(1),
         plot: to,
         ..Unit::default()
     });

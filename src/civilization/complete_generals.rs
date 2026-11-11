@@ -98,7 +98,7 @@ pub fn validate_retirement(
     let u = g
         .units
         .get(id)
-        .filter(|u| u.owner == actor && u.movement > 0)
+        .filter(|u| u.owner == actor && !u.movement.is_empty())
         .ok_or("Comandante not ready")?;
     let general = g
         .systems
@@ -262,9 +262,10 @@ pub fn retire_general(
         }
         RafaelUrdaneta => {
             for unit in &nearby {
-                let movement = crate::query::unit_stats(r, g, *unit).map_or(0, |s| s.movement);
+                let movement = crate::query::unit_stats(r, g, *unit)
+                    .map_or(crate::MovementPoints::ZERO, |s| s.movement);
                 let u = g.units.get_mut(*unit).unwrap();
-                u.movement = movement;
+                u.reset_movement(movement);
                 u.attacks_remaining = 1 + u32::from(u.kind == "warakaq");
             }
         }

@@ -173,7 +173,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 }
             }
         }
-        if u.movement <= 0 {
+        if u.movement.is_empty() {
             continue;
         }
         if u.experience
@@ -257,7 +257,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                         target: PillageTarget::Improvement,
                     });
                 }
-                if tile.road > 0 && tile.pillaged {
+                if tile.road.exists() && tile.pillaged {
                     known.push(Command::Repair {
                         unit: *id,
                         target: PillageTarget::Route,
@@ -265,7 +265,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 }
             }
             if military(rules, u) && !u.embarked {
-                if tile.road > 0 && !tile.pillaged {
+                if tile.road.exists() && !tile.pillaged {
                     uncertain.push(Command::Pillage {
                         unit: *id,
                         target: PillageTarget::Route,
@@ -482,10 +482,10 @@ fn engineer_options(
 ) {
     let mut work = Vec::new();
     if !water(t) && t.terrain != Terrain::Mountain && t.owner.is_none_or(|p| p == o.player_id) {
-        if u.charges > 0 && t.road == 0 {
+        if u.charges > 0 && !t.road.exists() {
             work.push(EngineerWork::Road);
         }
-        if t.road < 4
+        if t.road != crate::RouteTier::Railroad
             && o.player.technologies.contains("steam_power")
             && o.player.resources.get("iron").copied().unwrap_or(0) > 0
             && o.player.resources.get("coal").copied().unwrap_or(0) > 0

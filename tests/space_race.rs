@@ -167,7 +167,7 @@ fn found_additional_city(sim: &mut Simulator, actor: PlayerId) -> CityId {
         kind: "settler".into(),
         plot,
         hp: 100,
-        movement: 2,
+        movement: c6_sim::MovementPoints::from_whole(2),
         ..Default::default()
     });
     game.players.get_mut(actor).unwrap().units.push(settler);

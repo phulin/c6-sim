@@ -466,7 +466,7 @@ pub fn validate(
             if !allowed
                 || u.religion.is_none()
                 || u.charges == 0
-                || u.movement <= 0
+                || u.movement.is_empty()
                 || !near(game, u.plot, c.plot, 1)
                 || !p.visible.contains(&c.plot)
             {
@@ -477,7 +477,7 @@ pub fn validate(
             let u = unit(game, actor, *guru, Some("guru"))?;
             if u.charges == 0
                 || u.religion.is_none()
-                || u.movement <= 0
+                || u.movement.is_empty()
                 || !game.units.iter().any(|(_, v)| {
                     friendly_religious(game, actor, v)
                         && v.religion == u.religion
@@ -494,7 +494,7 @@ pub fn validate(
             let inquisitor_ok = a.kind == "inquisitor";
             if !(a.kind == "apostle" || inquisitor_ok)
                 || a.attacks_remaining == 0
-                || a.movement <= 0
+                || a.movement.is_empty()
                 || a.religion.is_none()
                 || b.hp <= 0
                 || b.religion.is_none()
@@ -539,7 +539,7 @@ fn remove_unit(game: &mut Game, id: UnitId) {
 fn charge(game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.charges -= 1;
-    u.movement = 0;
+    u.movement = crate::MovementPoints::ZERO;
     if u.charges == 0 {
         remove_unit(game, id);
     }
@@ -874,7 +874,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 let u = game.units.get_mut(attacker).unwrap();
                 u.hp -= retaliation;
                 u.attacks_remaining -= 1;
-                u.movement = 0;
+                u.movement = crate::MovementPoints::ZERO;
             }
             game.units.get_mut(defender).unwrap().hp -= damage;
             if game.units.get(defender).unwrap().hp <= 0 && game.units.get(attacker).unwrap().hp > 0
@@ -942,7 +942,10 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             unit_created(rules, game, id, city);
 
             if let Some(stats) = crate::query::unit_stats(rules, game, id) {
-                game.units.get_mut(id).unwrap().movement = stats.movement;
+                game.units
+                    .get_mut(id)
+                    .unwrap()
+                    .reset_movement(stats.movement);
             }
         }
     }
@@ -1147,11 +1150,11 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
                 }
             }
         }
-        if u.kind == "guru" && u.charges > 0 && u.movement > 0 {
+        if u.kind == "guru" && u.charges > 0 && !u.movement.is_empty() {
             out.push(Command::Heal { guru: id });
         }
         if u.charges > 0
-            && u.movement > 0
+            && !u.movement.is_empty()
             && matches!(u.kind.as_str(), "missionary" | "apostle" | "inquisitor")
         {
             for (city, c) in game
@@ -1169,7 +1172,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
             }
         }
         if u.attacks_remaining > 0
-            && u.movement > 0
+            && !u.movement.is_empty()
             && matches!(u.kind.as_str(), "apostle" | "inquisitor")
         {
             for (defender, v) in game

@@ -90,7 +90,7 @@ pub fn action_options(r: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
         let Some(u) = unit_view
             .owned
             .as_ref()
-            .filter(|u| u.owner == o.player_id && u.hp > 0 && u.movement > 0)
+            .filter(|u| u.owner == o.player_id && u.hp > 0 && !u.movement.is_empty())
         else {
             continue;
         };

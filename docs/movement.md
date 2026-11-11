@@ -1,0 +1,58 @@
+# Movement budget
+
+Unit definitions and movement modifiers use whole movement points. Unit state,
+movement queries, owned views, and movement reports use `MovementPoints`, which
+stores integer quarters. JSON exposes points such as `2`, `1.25`, and `0.5`.
+Old whole-valued snapshots remain readable. A unit's activation records its
+granted budget for the expensive first-step exception and movement-sensitive
+healing and combat checks. Older snapshots without that field use the current
+allowance as an approximation.
+
+| Land route | Movement per connected edge | River bridge |
+| --- | ---: | --- |
+| Ancient | 1 | No |
+| Classical | 1 | Yes |
+| Industrial | 0.75 | Yes |
+| Modern | 0.5 | Yes |
+| Railroad | 0.25 | Yes |
+
+The cost and bridge traits are published in the Gathering Storm Civilopedia.
+Roads discount edges with usable routes at both ends. This simulator uses the
+slower tier for mixed edges and requires both endpoints to support a bridge.
+An Ancient route edge across an unbridged river costs three points and
+ignores the destination's other terrain surcharges. Off-route river crossings
+retain the simulator's additive hills and feature costs. Route discounts apply
+where the unit can legally enter, including enemy roads. The public entries
+describe like-tier roads and leave these mixed, pillaged, and hostile cases
+incompletely specified. [Ancient Road](https://www.civilopedia.net/en-US/gathering-storm/improvements/route_ancient_road/) · [Classical Road](https://www.civilopedia.net/en-US/gathering-storm/improvements/route_medieval_road/) · [Industrial Road](https://www.civilopedia.net/en-US/gathering-storm/improvements/route_industrial_road/) · [Modern Road](https://www.civilopedia.net/en-US/gathering-storm/improvements/route_modern_road/) · [Railroad](https://www.civilopedia.net/en-US/gathering-storm/improvements/route_railroad/)
+
+A player's personal research era upgrades already laid roads in their territory
+when research completes. Traders upgrade each traversed land segment using the
+trader owner's tier, including neutral land, and preserve a higher tier or rail.
+Engineers place the owner's tier or build rail through the existing Steam Power
+and resource rules. Road IDs in JSON retain `0` for no route, `1–3` for Ancient
+through Industrial, and `4` for railroad. Modern uses `5`. The Civilopedia identifies
+road era requirements and trader construction on passage. [Trade routes](https://www.civilopedia.net/en-US/gathering-storm/concepts/trade_1/)
+
+A legal land or water step normally requires its price. A unit at its full
+activation allowance can take an expensive step and finish at zero. An escort
+pair tests each member's budget against the larger step price and charges both.
+Zone of control can end a legal step after its cost check. Known facts govern
+admission. If hidden terrain or occupants obstruct an admitted attempt, the
+simulator spends the remaining budgets and reveals the attempted tile. Move
+reports expose remaining movement for the initiating unit when it survives.
+
+Water steps cost one point. Embarkation and disembarkation spend up to three
+points in this profile, or one with an eligible facility or modeled unit bonus.
+The remaining points carry across the transition. The Civilopedia documents
+embark eligibility, the Harbor discount, and civilization bonuses. The ordinary
+three-point transition and how much it may consume are simulator assumptions
+consistent with public descriptions. [Embarkation](https://www.civilopedia.net/en-US/gathering-storm/concepts/movement_5/) · [Harbor](https://www.civilopedia.net/en-US/gathering-storm/districts/district_harbor/)
+
+Improvement and district pillage spends up to the normal three-point price, or
+the existing discounted price, when any movement remains. Other tactical
+actions retain their modeled readiness and exhaustion behavior. Linking an
+escort and changing movement stats preserve the current remainder. Upgrade,
+formation, and ownership transfer retain their existing exhaustion effects.
+Entering a fresh activation resets the budget. Restoring a snapshot preserves
+the current remainder and its recorded allowance. [Pillaging](https://www.civilopedia.net/en-US/gathering-storm/concepts/combat_13/)

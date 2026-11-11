@@ -69,7 +69,7 @@ fn unit_retirement_movement_and_wound_immunity_are_local_and_live() {
         plot,
         kind: "warrior".into(),
         hp: 50,
-        movement: 2,
+        movement: c6_sim::MovementPoints::from_whole(2),
         ..Default::default()
     };
     let first = game.units.insert(make(a, PlotId(20)));
@@ -87,7 +87,7 @@ fn unit_retirement_movement_and_wound_immunity_are_local_and_live() {
         .insert("sanjo".into());
     let before = serde_json::to_string(&game).unwrap();
     let actual = query::unit_stats(&rules, &game, first).unwrap();
-    assert_eq!(actual.movement, baseline.movement + 2);
+    assert_eq!(actual.movement, baseline.movement.with_whole_bonus(2));
     assert_eq!(actual.melee, baseline.melee + 5);
     assert_eq!(
         query::unit_stats(&rules, &game, other).unwrap().movement,
@@ -371,7 +371,7 @@ fn pillaging_a_route_preserves_intact_improvement_yields_and_housing() {
     game.cities.get_mut(city_id).unwrap().territory.insert(plot);
     let tile = game.board.get_mut(plot).unwrap();
     tile.owner = Some(a);
-    tile.road = 1;
+    tile.road = c6_sim::RouteTier::Ancient;
     tile.improvement = Some(Improvement {
         kind: "farm".into(),
         pillaged: false,
@@ -560,7 +560,7 @@ fn escorts_use_both_derived_speeds_and_both_terrain_costs() {
         kind: "scout".into(),
         plot: PlotId(20),
         hp: 100,
-        movement: 3,
+        movement: c6_sim::MovementPoints::from_whole(3),
         promotions: ["ranger".into()].into(),
         ..Default::default()
     });
@@ -569,7 +569,7 @@ fn escorts_use_both_derived_speeds_and_both_terrain_costs() {
         kind: "builder".into(),
         plot: PlotId(20),
         hp: 100,
-        movement: 2,
+        movement: c6_sim::MovementPoints::from_whole(2),
         ..Default::default()
     });
     game.systems.tactics.units.entry(scout).or_default().escort = Some(builder);
@@ -579,21 +579,27 @@ fn escorts_use_both_derived_speeds_and_both_terrain_costs() {
         .entry(builder)
         .or_default()
         .escort = Some(scout);
-    assert_eq!(query::unit_stats(&rules, &game, scout).unwrap().movement, 2);
+    assert_eq!(
+        query::unit_stats(&rules, &game, scout).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(2)
+    );
     game.systems
         .culture
         .people_effects
         .unit_movement
         .insert(builder, 1);
-    assert_eq!(query::unit_stats(&rules, &game, scout).unwrap().movement, 3);
+    assert_eq!(
+        query::unit_stats(&rules, &game, scout).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(3)
+    );
     game.board.get_mut(PlotId(21)).unwrap().feature = Some(Feature::Woods);
     assert_eq!(
         query::movement_cost(&rules, &game, scout, PlotId(21)).unwrap(),
-        2
+        c6_sim::MovementPoints::from_whole(2)
     );
     assert_eq!(
         query::movement_cost(&rules, &game, builder, PlotId(21)).unwrap(),
-        2
+        c6_sim::MovementPoints::from_whole(2)
     );
 }
 
@@ -1028,7 +1034,7 @@ fn navigation_prunes_known_rough_terrain_at_low_movement() {
         kind: "warrior".into(),
         plot: from,
         hp: 100,
-        movement: 1,
+        movement: c6_sim::MovementPoints::from_whole(1),
         ..Default::default()
     });
     game.players.get_mut(actor).unwrap().units.push(unit);
@@ -1036,7 +1042,10 @@ fn navigation_prunes_known_rough_terrain_at_low_movement() {
 
     let move_to_rough = Command::MoveUnit { unit, to: rough };
     let move_to_flat = Command::MoveUnit { unit, to: flat };
-    assert_eq!(query::movement_cost(&rules, &game, unit, rough).unwrap(), 5);
+    assert_eq!(
+        query::movement_cost(&rules, &game, unit, rough).unwrap(),
+        c6_sim::MovementPoints::from_whole(5)
+    );
     let observation = visibility::observe_with_rules(&rules, &game, actor).unwrap();
     assert_eq!(
         query::movement::observed_affordability(&rules, &observation, unit, rough),
@@ -1051,7 +1060,7 @@ fn navigation_prunes_known_rough_terrain_at_low_movement() {
     let observation = visibility::observe_with_rules(&rules, &game, actor).unwrap();
     assert!(action_space::from_observation(&rules, &observation).contains(&move_to_rough));
 
-    game.units.get_mut(unit).unwrap().movement = 1;
+    game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(1);
     game.players.get_mut(actor).unwrap().visible.remove(&rough);
     let observation = visibility::observe_with_rules(&rules, &game, actor).unwrap();
     assert_eq!(

@@ -180,7 +180,10 @@ fn aztec_district_rush_spends_one_builder_charge_and_twenty_percent_of_original_
         g.units.get(unit).unwrap().charges,
         r.units["builder"].charges - 1
     );
-    assert_eq!(g.units.get(unit).unwrap().movement, 0);
+    assert_eq!(
+        g.units.get(unit).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(0)
+    );
 }
 #[test]
 fn unifier_conversion_updates_both_unit_lists_and_consumes_melee_unit() {
@@ -268,7 +271,7 @@ fn all_ten_comandante_retirements_apply_their_public_effect_and_remove_the_gener
             ..Default::default()
         });
         let enemy_unit = civ::spawn(&r, &mut g, enemy, "warrior", plot).unwrap();
-        g.units.get_mut(target).unwrap().movement = 0;
+        g.units.get_mut(target).unwrap().movement = c6_sim::MovementPoints::from_whole(0);
         g.units.get_mut(target).unwrap().attacks_remaining = 0;
         let chosen = identity.needs_target().then_some(target);
         let command = civ::Command::RetireGeneral {
@@ -318,7 +321,7 @@ fn all_ten_comandante_retirements_apply_their_public_effect_and_remove_the_gener
             ManuelPiar => assert_eq!(g.systems.civilization.units[&target].permanent_strength, 7),
             JoseFelixRibas => assert_eq!(g.units.get(enemy_unit).unwrap().hp, 70),
             RafaelUrdaneta => {
-                assert!(g.units.get(target).unwrap().movement > 0);
+                assert!(!g.units.get(target).unwrap().movement.is_empty());
                 assert_eq!(g.units.get(target).unwrap().attacks_remaining, 1);
             }
         }

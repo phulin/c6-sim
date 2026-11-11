@@ -441,7 +441,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 {
                     let u = g.units.get_mut(captured).unwrap();
                     u.hp = 50;
-                    u.movement = 0;
+                    u.movement = crate::MovementPoints::ZERO;
                 }
                 if owns(r, g, actor, Trait::VarangianGuard)
                     && crate::diplomacy::is_levied_unit(g, id)

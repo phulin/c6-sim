@@ -154,7 +154,7 @@ fn ready<'a>(
     let u = game
         .units
         .get(id)
-        .filter(|u| u.owner == actor && u.hp > 0 && u.movement > 0)
+        .filter(|u| u.owner == actor && u.hp > 0 && !u.movement.is_empty())
         .ok_or("aircraft not ready")?;
     if !rules
         .units
@@ -190,7 +190,7 @@ pub fn validate(
         Command::CleanFallout { unit } => {
             let u = game.units.get(*unit).ok_or("missing cleanup unit")?;
             if u.owner == actor
-                && u.movement > 0
+                && !u.movement.is_empty()
                 && u.charges > 0
                 && matches!(u.kind.as_str(), "builder" | "military_engineer")
                 && (game.systems.air.fallout.contains_key(&u.plot)
@@ -273,14 +273,14 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let plot = base_info(rules, game, base).unwrap().1;
             let u = game.units.get_mut(unit).unwrap();
             u.plot = plot;
-            u.movement = 0;
+            u.movement = crate::MovementPoints::ZERO;
             let a = game.systems.air.aircraft.get_mut(&unit).unwrap();
             a.base = base;
             a.patrol = None;
         }
         Command::Patrol { unit, plot } => {
             game.units.get_mut(unit).unwrap().plot = plot;
-            game.units.get_mut(unit).unwrap().movement = 0;
+            game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
             game.systems.air.aircraft.get_mut(&unit).unwrap().patrol = Some(plot);
         }
         Command::ReturnToBase { unit } => {
@@ -405,7 +405,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 let u = game.units.get_mut(unit).unwrap();
                 u.experience = u.experience.saturating_add(gain);
                 u.attacks_remaining -= 1;
-                u.movement = 0;
+                u.movement = crate::MovementPoints::ZERO;
             }
         }
         Command::Launch {
@@ -419,7 +419,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let u = game.units.get_mut(unit).unwrap();
             game.systems.air.fallout.remove(&u.plot);
             u.charges -= 1;
-            u.movement = 0;
+            u.movement = crate::MovementPoints::ZERO;
             if u.charges == 0 {
                 remove_unit(game, unit)
             }
@@ -889,7 +889,7 @@ pub fn action_options(
             if aircraft.patrol.is_some() {
                 known.push(Command::ReturnToBase { unit: *id });
             }
-            if u.movement > 0 {
+            if !u.movement.is_empty() {
                 conditional.extend(
                     bases
                         .iter()
@@ -961,10 +961,10 @@ pub fn action_options(
                 }
             }
         }
-        if u.movement > 0 && u.attacks_remaining > 0 && u.kind == "nuclear_submarine" {
+        if !u.movement.is_empty() && u.attacks_remaining > 0 && u.kind == "nuclear_submarine" {
             launchers.push((Launcher::NuclearSubmarine(*id), u.plot, 12));
         }
-        if u.movement > 0
+        if !u.movement.is_empty()
             && u.charges > 0
             && matches!(u.kind.as_str(), "builder" | "military_engineer")
             && o.air.fallout.contains_key(&u.plot)

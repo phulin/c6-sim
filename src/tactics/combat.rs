@@ -287,11 +287,23 @@ pub fn can_attack_after_moving(rules: &Ruleset, game: &Game, id: UnitId) -> bool
     let Some(d) = rules.units.get(&u.kind) else {
         return false;
     };
-    attack_after_movement(d, u, near_support(game, id, &["supply_convoy"], 1))
+    attack_after_movement(
+        d,
+        u,
+        crate::query::unit_stats(rules, game, id).map(|s| s.movement),
+        near_support(game, id, &["supply_convoy"], 1),
+    )
 }
-fn attack_after_movement(d: &crate::rules::UnitDef, u: &Unit, convoy: bool) -> bool {
+fn attack_after_movement(
+    d: &crate::rules::UnitDef,
+    u: &Unit,
+    allowance: Option<crate::MovementPoints>,
+    convoy: bool,
+) -> bool {
     d.class != UnitClass::Siege
-        || u.movement >= d.movement
+        || u.has_full_movement(
+            allowance.unwrap_or_else(|| crate::MovementPoints::from_whole(d.movement)),
+        )
         || u.promotions.contains("expert_crew")
         || convoy
 }
@@ -316,7 +328,12 @@ pub fn can_attack_after_moving_observed(
             && v.kind == "supply_convoy"
             && crate::action_space::distance(o, u.plot, v.plot).is_some_and(|n| n <= 1)
     });
-    attack_after_movement(d, u, convoy)
+    attack_after_movement(
+        d,
+        u,
+        o.owned_unit_stats.get(&id).map(|s| s.movement),
+        convoy,
+    )
 }
 
 pub fn flanking_multiplier(game: &Game, id: UnitId) -> i32 {

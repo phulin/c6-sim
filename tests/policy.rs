@@ -14,6 +14,7 @@ fn observation(kind: PlayerKind) -> Observation {
         known_players: Default::default(),
         known_river_edges: Default::default(),
         unit_movement: Default::default(),
+        embark_facilities: Default::default(),
         movement_cost_profiles: Default::default(),
         owned_unit_stats: Default::default(),
         upgrade_facts: Default::default(),

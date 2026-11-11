@@ -225,7 +225,7 @@ pub fn strength(
                 bonus += 5;
             }
         }
-        "carolean" => bonus += 3 * u.movement.max(0),
+        "carolean" => bonus += u.movement.scaled_whole(3),
         "hypaspist" => {
             if attacking && tile.is_some_and(|t| t.district.is_some()) {
                 bonus += 5;

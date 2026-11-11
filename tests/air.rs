@@ -51,7 +51,7 @@ fn unit(g: &mut Game, owner: u32, kind: &str, plot: u32) -> UnitId {
         kind: kind.into(),
         plot: PlotId(plot),
         hp: 100,
-        movement: 10,
+        movement: c6_sim::MovementPoints::from_whole(10),
         attacks_remaining: 1,
         charges: 3,
         ..Default::default()
@@ -96,7 +96,10 @@ fn capacity_rebase_carrier_transport_capture_and_snapshot() {
         },
     );
     assert_eq!(g.units.get(plane).unwrap().plot, PlotId(2));
-    assert_eq!(g.units.get(plane).unwrap().movement, 0);
+    assert_eq!(
+        g.units.get(plane).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(0)
+    );
     g.units.get_mut(carrier).unwrap().plot = PlotId(3);
     air::reconcile(&r, &mut g);
     assert_eq!(g.units.get(plane).unwrap().plot, PlotId(3));
@@ -197,7 +200,7 @@ fn antiair_is_automatic_without_policy_command() {
     assert_eq!(history(&g, 0, FighterKill), 0);
     assert_eq!(g.rng, expected);
     g.units.get_mut(target).unwrap().hp = 1;
-    g.units.get_mut(fighter).unwrap().movement = 10;
+    g.units.get_mut(fighter).unwrap().movement = c6_sim::MovementPoints::from_whole(10);
     g.units.get_mut(fighter).unwrap().attacks_remaining = 1;
     expected.gameplay.below(11);
     act(

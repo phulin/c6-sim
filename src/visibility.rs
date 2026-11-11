@@ -80,6 +80,8 @@ pub struct Observation {
     #[serde(default)]
     pub unit_movement: BTreeMap<UnitId, crate::query::MovementCapabilities>,
     #[serde(default)]
+    pub embark_facilities: BTreeSet<PlotId>,
+    #[serde(default)]
     pub movement_cost_profiles: BTreeMap<UnitId, crate::query::movement::MovementCostProfile>,
     #[serde(default)]
     pub owned_unit_stats: BTreeMap<UnitId, crate::query::UnitStats>,
@@ -413,6 +415,7 @@ fn observe_base(game: &Game, player_id: PlayerId) -> Result<Observation, String>
             .copied()
             .collect(),
         unit_movement: BTreeMap::new(),
+        embark_facilities: BTreeSet::new(),
         movement_cost_profiles: BTreeMap::new(),
         owned_unit_stats: BTreeMap::new(),
         upgrade_facts: BTreeMap::new(),
@@ -490,6 +493,16 @@ pub fn observe_with_rules(
         .iter()
         .filter(|(_, u)| u.owner == actor)
         .filter_map(|(id, _)| crate::query::movement_capabilities(rules, game, id).map(|c| (id, c)))
+        .collect();
+    view.embark_facilities = view
+        .visible
+        .iter()
+        .copied()
+        .filter(|&plot| {
+            game.board
+                .get(plot)
+                .is_some_and(|tile| crate::query::movement::embark_facility(game, tile))
+        })
         .collect();
     view.movement_cost_profiles = game
         .units

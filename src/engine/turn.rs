@@ -71,14 +71,15 @@ fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &
             recover_unit(rules, game, id, movement, attacks);
         }
         let unit = game.units.get_mut(id).unwrap();
-        unit.movement = movement;
+        unit.reset_movement(movement);
         unit.attacks_remaining = attacks;
     }
 }
 
-fn movement_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
-    query::unit_stats(rules, game, id).map_or(0, |s| s.movement)
-        + crate::ordinary_content::turn_start_movement_bonus(game, id)
+fn movement_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> crate::MovementPoints {
+    query::unit_stats(rules, game, id)
+        .map_or(crate::MovementPoints::ZERO, |s| s.movement)
+        .with_whole_bonus(crate::ordinary_content::turn_start_movement_bonus(game, id))
 }
 
 fn settle_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
@@ -189,7 +190,13 @@ fn settle_fortification(game: &mut Game, actor: PlayerId) {
     }
 }
 
-fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId, movement: i32, attacks: u32) {
+fn recover_unit(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    movement: crate::MovementPoints,
+    attacks: u32,
+) {
     crate::religion::on_unit_turn(rules, game, id);
     let actor = game.units.get(id).unwrap().owner;
     let can_heal = game
@@ -228,9 +235,7 @@ fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId, movement: i32, att
         + crate::culture::healing_bonus(rules, game, id)
         + crate::geography::healing_bonus(game, id);
     let unit = game.units.get_mut(id).unwrap();
-    // Compare the remaining budgets with the current allowances. This is an
-    // approximation when movement modifiers change between activations.
-    let rested = unit.movement == movement && unit.attacks_remaining == attacks;
+    let rested = unit.has_full_movement(movement) && unit.attacks_remaining == attacks;
     if can_heal && (rested || unit.fortified || active_heal) {
         unit.hp = (unit.hp + heal_base + heal_bonus).min(100);
     }

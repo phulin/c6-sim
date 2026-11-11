@@ -282,7 +282,10 @@ fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
     let report = blocked.execute(actor, command).unwrap();
     assert_eq!(report.movement.unwrap().result, MovementResult::Stopped);
     assert_eq!(blocked.game.units.get(unit).unwrap().plot, from);
-    assert_eq!(blocked.game.units.get(unit).unwrap().movement, 0);
+    assert_eq!(
+        blocked.game.units.get(unit).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(0)
+    );
     assert!(
         blocked
             .game

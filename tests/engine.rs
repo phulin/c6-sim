@@ -89,7 +89,7 @@ fn builder_charge_deletes_exhausted_unit() {
         kind: "builder".into(),
         plot,
         hp: 100,
-        movement: 2,
+        movement: c6_sim::MovementPoints::from_whole(2),
         charges: 1,
         ..Default::default()
     });
@@ -196,7 +196,7 @@ fn combat_draws_only_gameplay_rng_and_replays() {
         kind: "warrior".into(),
         plot: target_plot,
         hp: 100,
-        movement: 2,
+        movement: c6_sim::MovementPoints::from_whole(2),
         attacks_remaining: 1,
         ..Default::default()
     });
@@ -303,7 +303,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
         kind: "builder".into(),
         plot,
         hp: 100,
-        movement: 2,
+        movement: c6_sim::MovementPoints::from_whole(2),
         charges: 3,
         ..Default::default()
     });
@@ -388,7 +388,7 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         .find(|id| s.game.units.get(*id).unwrap().kind == "warrior")
         .unwrap();
     let base = s.rules.units["warrior"].movement;
-    s.game.units.get_mut(warrior).unwrap().movement = 0;
+    s.game.units.get_mut(warrior).unwrap().movement = c6_sim::MovementPoints::from_whole(0);
     s.game
         .players
         .get_mut(actor)
@@ -402,7 +402,10 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         },
     )
     .unwrap();
-    assert_eq!(s.game.units.get(warrior).unwrap().movement, 0);
+    assert_eq!(
+        s.game.units.get(warrior).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(0)
+    );
     s.game.players.get_mut(actor).unwrap().gold = 100_000;
     let old = s.game.units.ids().collect::<Vec<_>>();
     s.execute(
@@ -415,7 +418,10 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
     )
     .unwrap();
     let purchased = s.game.units.ids().find(|id| !old.contains(id)).unwrap();
-    assert_eq!(s.game.units.get(purchased).unwrap().movement, base + 1);
+    assert_eq!(
+        s.game.units.get(purchased).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(base + 1)
+    );
     s.game.units.get_mut(purchased).unwrap().hp = 80;
     s.execute(
         actor,
@@ -440,17 +446,35 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
     )
     .unwrap();
     s.execute(actor, Command::EndTurn).unwrap();
-    assert_eq!(s.game.units.get(warrior).unwrap().movement, 0);
+    assert_eq!(
+        s.game.units.get(warrior).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(0)
+    );
     assert_eq!(s.game.units.get(purchased).unwrap().hp, 80);
     s.execute(other, Command::EndTurn).unwrap();
-    assert_eq!(s.game.units.get(warrior).unwrap().movement, base + 1);
+    assert_eq!(
+        s.game.units.get(warrior).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(base + 1)
+    );
     assert_eq!(s.game.units.get(purchased).unwrap().hp, 100);
     s.execute(actor, Command::SetPolicies { policies: vec![] })
         .unwrap();
-    assert_eq!(s.game.units.get(warrior).unwrap().movement, base + 1);
+    assert_eq!(
+        s.game.units.get(warrior).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(base + 1)
+    );
     s.execute(actor, Command::EndTurn).unwrap();
-    assert_eq!(s.game.units.get(warrior).unwrap().movement, base + 1);
+    assert_eq!(
+        s.game.units.get(warrior).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(base + 1)
+    );
     s.execute(other, Command::EndTurn).unwrap();
-    assert_eq!(s.game.units.get(warrior).unwrap().movement, base);
-    assert_eq!(s.game.units.get(purchased).unwrap().movement, base);
+    assert_eq!(
+        s.game.units.get(warrior).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(base)
+    );
+    assert_eq!(
+        s.game.units.get(purchased).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(base)
+    );
 }

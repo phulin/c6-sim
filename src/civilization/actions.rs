@@ -36,7 +36,7 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
     let unit = |id| {
         g.units
             .get(id)
-            .filter(|u| u.owner == actor && u.hp > 0 && u.movement > 0)
+            .filter(|u| u.owner == actor && u.hp > 0 && !u.movement.is_empty())
     };
     match cmd {
         Command::RushDistrict { unit: id, city } | Command::RushWonder { unit: id, city } => {
@@ -200,7 +200,7 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
 fn charge(g: &mut Game, id: UnitId) {
     let u = g.units.get_mut(id).unwrap();
     u.charges -= 1;
-    u.movement = 0;
+    u.movement = crate::MovementPoints::ZERO;
     if u.charges == 0 && u.kind == "builder" {
         let owner = u.owner;
         g.units.remove(id);
@@ -274,7 +274,7 @@ pub fn legal_commands(r: &Ruleset, g: &Game, actor: PlayerId) -> Vec<Command> {
     };
     let mut out = Vec::new();
     for &id in &p.units {
-        let Some(u) = g.units.get(id).filter(|u| u.movement > 0) else {
+        let Some(u) = g.units.get(id).filter(|u| !u.movement.is_empty()) else {
             continue;
         };
         if u.kind == "builder" {

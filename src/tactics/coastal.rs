@@ -10,7 +10,7 @@ pub(super) fn validate(
     let u = game.units.get(id).ok_or("missing raider")?;
     let t = game.board.get(plot).ok_or("missing raid tile")?;
     if u.owner != actor
-        || u.movement <= 0
+        || u.movement.is_empty()
         || !crate::civilization::complete::can_coastal_raid(rules, game, id)
         || game.board.distance(u.plot, plot) != Some(1)
         || !game
@@ -113,7 +113,7 @@ pub(super) fn apply(
         PillageTarget::TribalVillage => {
             let reward = crate::npc::collect_village(rules, game, id, plot)
                 .expect("validated coastal village collection");
-            game.units.get_mut(id).unwrap().movement = 0;
+            game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
             return vec![format!("Tribal village reward: {reward:?}")];
         }
         PillageTarget::Outpost => {
@@ -121,7 +121,7 @@ pub(super) fn apply(
         }
         PillageTarget::Civilian(target) => {
             capture(rules, game, actor, target);
-            game.units.get_mut(id).unwrap().movement = 0;
+            game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
         }
         target => apply_pillage(rules, game, actor, id, plot, target, false),
     }

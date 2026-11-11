@@ -97,7 +97,7 @@ pub struct Plot {
     pub district: Option<DistrictId>,
     pub improvement: Option<Improvement>,
     pub wonder: Option<Key>,
-    pub road: u8,
+    pub road: crate::RouteTier,
     pub pillaged: bool,
     pub appeal: i16,
 }
@@ -226,7 +226,9 @@ pub struct Unit {
     pub kind: Key,
     pub plot: PlotId,
     pub hp: i32,
-    pub movement: i32,
+    pub movement: crate::MovementPoints,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movement_start: Option<crate::MovementPoints>,
     pub attacks_remaining: u32,
     pub experience: u32,
     #[serde(default)]
@@ -240,6 +242,17 @@ pub struct Unit {
     pub religion: Option<ReligionId>,
     pub religious_strength: i32,
     pub embarked: bool,
+}
+impl Unit {
+    /// Set an explicit new activation allowance. Costs change only the remainder.
+    pub(crate) fn reset_movement(&mut self, allowance: crate::MovementPoints) {
+        self.movement = allowance;
+        self.movement_start = Some(allowance);
+    }
+
+    pub(crate) fn has_full_movement(&self, fallback: crate::MovementPoints) -> bool {
+        !self.movement.is_empty() && self.movement == self.movement_start.unwrap_or(fallback)
+    }
 }
 pub use crate::trade::TradeRoute;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

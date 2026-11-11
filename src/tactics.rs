@@ -150,7 +150,7 @@ pub fn validate(
         return Err("resolve civilian liberation first".into());
     }
     let own = |id| game.units.get(id).filter(|u| u.owner == actor && u.hp > 0);
-    let ready = |id| own(id).filter(|u| u.movement > 0);
+    let ready = |id| own(id).filter(|u| !u.movement.is_empty());
     let valid = match cmd {
         Command::PlunderTradeRoute { unit, route } => {
             crate::trade::validate_plunder(rules, game, actor, *unit, *route).is_ok()
@@ -261,7 +261,7 @@ pub fn validate(
                         .improvement
                         .as_ref()
                         .is_some_and(|i| i.pillaged == repair),
-                    PillageTarget::Route => tile.road > 0 && tile.pillaged == repair,
+                    PillageTarget::Route => tile.road.exists() && tile.pillaged == repair,
                     PillageTarget::District => tile
                         .district
                         .and_then(|d| game.districts.get(d))
@@ -395,7 +395,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::Jump { unit, to } => {
             let u = game.units.get_mut(unit).unwrap();
             u.plot = to;
-            u.movement = 0;
+            u.movement = crate::MovementPoints::ZERO;
             u.fortified = false;
             u.fortified_turns = 0;
             events.extend(on_unit_enter(rules, game, unit));
@@ -421,7 +421,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             capture(rules, game, actor, target);
             let u = game.units.get_mut(unit).unwrap();
             u.plot = plot;
-            u.movement = 0;
+            u.movement = crate::MovementPoints::ZERO;
             events.extend(on_unit_enter(rules, game, unit));
         }
         Command::CityRangedAttack { city, target } => {
@@ -467,7 +467,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             dest.promotions.extend(source.promotions);
             dest.experience = dest.experience.max(source.experience);
             dest.hp = (dest.hp + source.hp + 1) / 2;
-            dest.movement = 0;
+            dest.movement = crate::MovementPoints::ZERO;
             let credits = free_promotion_count(game, unit).max(free_promotion_count(game, other));
             if credits > 0 {
                 game.systems.tactics.free_promotions.insert(unit, credits);
@@ -525,7 +525,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             u.promotions.insert(promotion);
             u.hp = (u.hp + 50).min(100);
             if ends_movement {
-                u.movement = 0;
+                u.movement = crate::MovementPoints::ZERO;
             }
             crate::research_boosts::record(
                 game,
@@ -620,9 +620,11 @@ fn apply_pillage(
         .unwrap_or(if has(game, unit, "depredation") { 1 } else { 3 });
     let u = game.units.get_mut(unit).unwrap();
     if repair {
-        u.movement = 0;
+        u.movement = crate::MovementPoints::ZERO;
     } else {
-        u.movement = (u.movement - pillage_cost).max(0);
+        u.movement = u
+            .movement
+            .spend(crate::MovementPoints::from_whole(pillage_cost));
     }
     if !repair {
         crate::civilization::complete::on_pillage(rules, game, unit, plot, &kind);
@@ -825,22 +827,13 @@ mod promotions;
 pub use promotions::{PROMOTIONS, PromotionDef, promotion_choices};
 mod combat;
 pub use combat::*;
-pub fn escort_destination(
+pub fn move_escort(
     rules: &Ruleset,
-    game: &Game,
-    id: UnitId,
+    game: &mut Game,
+    other: UnitId,
     to: PlotId,
-) -> Result<Option<UnitId>, String> {
-    let Some(other) = escort(game, id) else {
-        return Ok(None);
-    };
-    let v = game.units.get(other).ok_or("missing escort")?;
-    if v.movement <= 0 || !crate::query::can_enter(rules, game, other, to) {
-        return Err("escort cannot enter destination".into());
-    }
-    Ok(Some(other))
-}
-pub fn move_escort(rules: &Ruleset, game: &mut Game, other: UnitId, to: PlotId, cost: i32) {
+    remaining: crate::MovementPoints,
+) {
     let water = game
         .board
         .get(to)
@@ -851,10 +844,11 @@ pub fn move_escort(rules: &Ruleset, game: &mut Game, other: UnitId, to: PlotId, 
             && rules
                 .units
                 .get(&v.kind)
-                .is_some_and(|d| d.domain == Domain::Land);
-        v.movement = (v.movement - cost).max(0);
+                .is_some_and(|d| d.domain == Domain::Land && d.class != UnitClass::GiantDeathRobot);
+        v.movement = remaining;
         v.asleep = false;
         v.fortified = false;
+        v.fortified_turns = 0;
     }
 }
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
@@ -1389,7 +1383,7 @@ pub fn clear_outpost(rules: &Ruleset, game: &mut Game, id: UnitId, plot: PlotId)
     }
     let gold = 50 * crate::environment::speed_percent(game) as i32;
     game.players.get_mut(actor).unwrap().gold += gold;
-    game.units.get_mut(id).unwrap().movement = 0;
+    game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
     crate::religion::on_barbarian_camp_cleared(game, actor, id);
     crate::research_boosts::record(
         game,

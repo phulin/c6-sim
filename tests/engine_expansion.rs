@@ -212,7 +212,7 @@ fn spy_escape_is_a_mandatory_external_decision() {
         kind: "spy".into(),
         plot,
         hp: 100,
-        movement: 1,
+        movement: c6_sim::MovementPoints::from_whole(1),
         ..Default::default()
     });
     s.game.players.get_mut(actor).unwrap().units.push(spy);
@@ -335,7 +335,7 @@ fn only_majors_can_found_cities_or_obtain_settlers_from_city_production() {
         assert_eq!(s.game.units.get(target).unwrap().owner, actor);
         assert_eq!(s.game.units.get(target).unwrap().kind, "settler");
         // Captured civilians regain movement on a later activation.
-        s.game.units.get_mut(target).unwrap().movement = 2;
+        s.game.units.get_mut(target).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
         let before = s.snapshot_json().unwrap();
         assert!(
             s.execute(

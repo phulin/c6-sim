@@ -101,7 +101,7 @@ pub(super) fn validate_promotion(
     key: &str,
 ) -> Result<(), String> {
     let u = unit(game, actor, id, Some("apostle"))?;
-    if u.movement <= 0
+    if u.movement.is_empty()
         || u.promotions.contains(key)
         || !promotion_choices(game, id).iter().any(|k| k == key)
     {
@@ -115,7 +115,7 @@ pub(super) fn promote(game: &mut Game, id: UnitId, key: String) {
     if key == "orator" {
         u.charges += 2;
     }
-    u.movement = 0;
+    u.movement = crate::MovementPoints::ZERO;
     let actor = u.owner;
     game.systems
         .religion
@@ -143,7 +143,7 @@ pub(super) fn validate_conversion(
 ) -> Result<(), String> {
     let u = unit(game, actor, id, Some("apostle"))?;
     if u.charges == 0
-        || u.movement <= 0
+        || u.movement.is_empty()
         || !u.promotions.contains("heathen_conversion")
         || !game.units.iter().any(|(_, v)| {
             game.players
@@ -186,7 +186,7 @@ pub(super) fn validate_condemn(
 ) -> Result<(), String> {
     let a = unit(game, actor, m, None)?;
     let b = game.units.get(r).ok_or("unknown religious unit")?;
-    if a.movement <= 0
+    if a.movement.is_empty()
         || a.attacks_remaining == 0
         || rules.units.get(&a.kind).is_none_or(|d| {
             matches!(
@@ -238,7 +238,7 @@ pub(super) fn condemn(game: &mut Game, m: UnitId, r: UnitId) {
     remove_unit(game, r);
     let a = game.units.get_mut(m).unwrap();
     a.attacks_remaining -= 1;
-    a.movement = 0;
+    a.movement = crate::MovementPoints::ZERO;
 }
 /// Pilgrim is a one-time reward upon reaching a natural wonder; call after movement/upkeep.
 pub fn refresh_pilgrims(game: &mut Game) {

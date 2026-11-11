@@ -94,7 +94,6 @@ fn check(game: &Game) {
         assert!(game.players.get(unit.owner).unwrap().units.contains(&id));
         assert!(game.board.get(unit.plot).is_some());
         assert!(unit.hp > 0 && unit.hp <= 100);
-        assert!(unit.movement >= 0);
     }
     for p in game.board.ids() {
         let tile = game.board.get(p).unwrap();

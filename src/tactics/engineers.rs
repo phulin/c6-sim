@@ -13,13 +13,13 @@ pub(super) fn validate(
         _ => u.plot,
     };
     let t = game.board.get(plot).ok_or("missing tile")?;
-    if u.kind != "military_engineer" || u.owner != actor || u.movement <= 0 || u.embarked {
+    if u.kind != "military_engineer" || u.owner != actor || u.movement.is_empty() || u.embarked {
         return Err("engineer unavailable".into());
     }
     let valid = match work {
         EngineerWork::Road => {
             u.charges > 0
-                && t.road == 0
+                && !t.road.exists()
                 && !matches!(
                     t.terrain,
                     Terrain::Coast | Terrain::Ocean | Terrain::Mountain
@@ -88,7 +88,7 @@ pub(super) fn validate(
             p.technologies.contains("steam_power")
                 && p.resources.get("iron").copied().unwrap_or(0) > 0
                 && p.resources.get("coal").copied().unwrap_or(0) > 0
-                && t.road < 4
+                && t.road != crate::RouteTier::Railroad
                 && !matches!(
                     t.terrain,
                     Terrain::Coast | Terrain::Ocean | Terrain::Mountain
@@ -133,20 +133,14 @@ pub(super) fn apply(
         }
         EngineerWork::Road => {
             game.board.get_mut(plot).unwrap().road =
-                if game.players.get(actor).unwrap().era >= Era::Industrial {
-                    3
-                } else if game.players.get(actor).unwrap().era >= Era::Classical {
-                    2
-                } else {
-                    1
-                }
+                crate::RouteTier::for_era(game.players.get(actor).unwrap().era);
         }
         EngineerWork::Railroad => {
             crate::environment::record_resource_burn(game, actor, "coal", 1);
             let p = game.players.get_mut(actor).unwrap();
             *p.resources.get_mut("iron").unwrap() -= 1;
             *p.resources.get_mut("coal").unwrap() -= 1;
-            game.board.get_mut(plot).unwrap().road = 4;
+            game.board.get_mut(plot).unwrap().road = crate::RouteTier::Railroad;
         }
         _ => {
             let key = match work {
@@ -182,7 +176,7 @@ pub(super) fn apply(
     if work != EngineerWork::Railroad {
         game.units.get_mut(id).unwrap().charges -= 1;
     }
-    game.units.get_mut(id).unwrap().movement = 0;
+    game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
     if game.units.get(id).unwrap().charges == 0 {
         remove_unit(game, id);
     }

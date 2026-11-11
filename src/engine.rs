@@ -111,6 +111,7 @@ impl Simulator {
             unit,
             from,
             attempted,
+            remaining: self.game.units.get(unit).map(|u| u.movement),
             result: match self.game.units.get(unit) {
                 Some(u) if u.plot != from => MovementResult::Moved { to: u.plot },
                 Some(_) => MovementResult::Stopped,
@@ -284,10 +285,19 @@ pub fn grant_research(
             .ok_or("too many repeat research completions")?;
     }
     track.clear_completed(key);
+    let previous_road = crate::RouteTier::for_era(p.era);
     p.era = p.era.max(definition.era);
+    let road = crate::RouteTier::for_era(p.era);
     if repeatable && civic {
         p.governor_titles = p.governor_titles.saturating_add(1);
         crate::congress::add_favor(game, actor, 50);
+    }
+    if road > previous_road {
+        for tile in &mut game.board.plots {
+            if tile.owner == Some(actor) && tile.road.exists() {
+                tile.road = tile.road.max(road);
+            }
+        }
     }
     emit_game_event(
         game,
@@ -325,7 +335,7 @@ pub fn transfer_unit(game: &mut Game, unit: UnitId, new_owner: PlayerId) -> Resu
     game.players.get_mut(new_owner).unwrap().units.push(unit);
     let u = game.units.get_mut(unit).unwrap();
     u.owner = new_owner;
-    u.movement = 0;
+    u.movement = crate::MovementPoints::ZERO;
     u.attacks_remaining = 0;
     u.fortified = false;
     u.fortified_turns = 0;

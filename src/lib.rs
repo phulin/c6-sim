@@ -5,6 +5,8 @@ pub mod engine;
 pub mod hex;
 pub mod ids;
 pub mod model;
+pub mod movement;
+pub use movement::{MovementPoints, RouteTier};
 pub mod modifier;
 pub mod npc;
 pub mod policy;

@@ -49,7 +49,7 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         kind: "trader".into(),
         plot: PlotId(0),
         hp: 100,
-        movement: 2,
+        movement: c6_sim::MovementPoints::from_whole(2),
         ..Default::default()
     });
     g.players.get_mut(PlayerId(0)).unwrap().units.push(u);
@@ -114,7 +114,10 @@ fn live_trader_moves_builds_roads_and_returns_same_id() {
     );
     trade::on_player_turn(&r, &mut g, PlayerId(0));
     assert_eq!(g.units.get(u).unwrap().plot, PlotId(1));
-    assert_eq!(g.board.get(PlotId(1)).unwrap().road, 1);
+    assert_eq!(
+        g.board.get(PlotId(1)).unwrap().road,
+        c6_sim::RouteTier::Ancient
+    );
     assert!(!trade::has_post(&g, b, PlayerId(0)));
     assert!(trade::is_active_trader(&g, u));
     for _ in 1..24 {
@@ -125,7 +128,7 @@ fn live_trader_moves_builds_roads_and_returns_same_id() {
     assert!(trade::has_post(&g, b, PlayerId(0)));
     assert_eq!(g.units.get(u).unwrap().plot, PlotId(0));
     assert_eq!(g.players.get(PlayerId(0)).unwrap().units, vec![u]);
-    assert!(g.units.get(u).unwrap().movement > 0);
+    assert!(!g.units.get(u).unwrap().movement.is_empty());
 }
 #[test]
 fn incoming_activation_leaves_route_trader_under_automatic_control() {
@@ -159,7 +162,7 @@ fn incoming_activation_leaves_route_trader_under_automatic_control() {
     assert_eq!(sim.game.trade_routes.get(route).unwrap().elapsed_turns, 1);
     let unit = sim.game.units.get(trader).unwrap();
     assert_eq!(unit.plot, PlotId(1));
-    assert_eq!(unit.movement, 0);
+    assert_eq!(unit.movement, c6_sim::MovementPoints::from_whole(0));
 }
 
 #[test]
@@ -282,7 +285,7 @@ fn plunder_uses_current_trader_position_and_destroys_that_unit() {
         kind: "warrior".into(),
         plot: PlotId(0),
         hp: 100,
-        movement: 2,
+        movement: c6_sim::MovementPoints::from_whole(2),
         ..Default::default()
     });
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
@@ -294,7 +297,10 @@ fn plunder_uses_current_trader_position_and_destroys_that_unit() {
     assert_eq!(g.players.get(PlayerId(1)).unwrap().gold - gold, 10000);
     assert!(!g.units.contains(u));
     assert!(!g.trade_routes.contains(id));
-    assert_eq!(g.units.get(raider).unwrap().movement, 0);
+    assert_eq!(
+        g.units.get(raider).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(0)
+    );
 }
 #[test]
 fn world_era_extends_running_route() {
@@ -348,7 +354,7 @@ fn sea_plunder_bonus_and_reform_immunity_affect_route_action() {
         kind: "galley".into(),
         plot: PlotId(1),
         hp: 100,
-        movement: 3,
+        movement: c6_sim::MovementPoints::from_whole(3),
         ..Default::default()
     });
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
@@ -442,7 +448,7 @@ fn total_war_and_elizabeth_naval_plunder_modifiers_are_scoped() {
         owner: PlayerId(1),
         kind: "galley".into(),
         plot: PlotId(1),
-        movement: 3,
+        movement: c6_sim::MovementPoints::from_whole(3),
         hp: 100,
         ..Default::default()
     });
@@ -580,7 +586,7 @@ fn active_route_trader_cannot_be_captured_as_an_idle_civilian() {
         owner: PlayerId(1),
         kind: "warrior".into(),
         plot: PlotId(2),
-        movement: 2,
+        movement: c6_sim::MovementPoints::from_whole(2),
         hp: 100,
         ..Default::default()
     });
@@ -628,7 +634,10 @@ fn origin_transfer_preserves_idle_trader_and_spends_its_turn() {
     trade::validate(&r, &g, PlayerId(0), &command).unwrap();
     trade::apply(&r, &mut g, PlayerId(0), command);
     assert_eq!(g.units.get(u).unwrap().plot, g.cities.get(b).unwrap().plot);
-    assert_eq!(g.units.get(u).unwrap().movement, 0);
+    assert_eq!(
+        g.units.get(u).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(0)
+    );
     assert!(g.trade_routes.is_empty());
     assert!(
         trade::validate(

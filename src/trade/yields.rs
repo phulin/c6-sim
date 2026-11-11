@@ -136,7 +136,7 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
                 }) {
                     15
                 } else if matches!(t.terrain, Terrain::Coast | Terrain::Ocean)
-                    || t.road >= 4
+                    || t.road == crate::RouteTier::Railroad
                     || t.district
                         .and_then(|id| game.districts.get(id))
                         .is_some_and(|d| {

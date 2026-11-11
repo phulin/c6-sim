@@ -53,7 +53,7 @@ fn unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
         kind: kind.into(),
         plot,
         hp: 100,
-        movement: 3,
+        movement: c6_sim::MovementPoints::from_whole(3),
         attacks_remaining: 1,
         ..Unit::default()
     });
@@ -200,10 +200,13 @@ fn coastal_collection_is_an_observed_command_with_no_repeat_or_movement() {
     );
     sim.execute(actor, command.clone()).unwrap();
     assert_eq!(sim.game.units.get(ship).unwrap().plot, water);
-    assert_eq!(sim.game.units.get(ship).unwrap().movement, 0);
+    assert_eq!(
+        sim.game.units.get(ship).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(0)
+    );
     assert!(!sim.game.systems.npc.villages.contains(&village));
 
-    sim.game.units.get_mut(ship).unwrap().movement = 3;
+    sim.game.units.get_mut(ship).unwrap().movement = c6_sim::MovementPoints::from_whole(3);
     let before = sim.snapshot_json().unwrap();
     assert!(
         !sim.decision_frame()

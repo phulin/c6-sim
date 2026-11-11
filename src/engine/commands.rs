@@ -116,6 +116,9 @@ pub struct MovementOutcome {
     pub unit: UnitId,
     pub from: PlotId,
     pub attempted: PlotId,
+    /// Exact movement remaining for a surviving unit, in movement points.
+    #[serde(default)]
+    pub remaining: Option<crate::MovementPoints>,
     pub result: MovementResult,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

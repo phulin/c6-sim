@@ -1,0 +1,380 @@
+use c6_sim::{
+    Command, MovementPoints as Mp, RouteTier, Simulator, action_space,
+    content::stock_ruleset,
+    engine::{MovementResult, grant_research},
+    ids::{PlayerId, PlotId, UnitId},
+    model::{Era, Feature, Terrain, Unit},
+    query,
+    setup::{GameConfig, new_game},
+    tactics::{self, PillageTarget},
+    visibility,
+};
+
+const ACTOR: PlayerId = PlayerId(0);
+const RIVAL: PlayerId = PlayerId(1);
+const FROM: PlotId = PlotId(0);
+const TO: PlotId = PlotId(1);
+
+fn fixture() -> Simulator {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.units = Default::default();
+    game.systems.geography = Default::default();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+        player.visible.extend(game.board.ids());
+    }
+    for plot in &mut game.board.plots {
+        *plot = Default::default();
+    }
+    game.board.river_edges.clear();
+    Simulator::new(rules.into(), game).unwrap()
+}
+
+fn unit(sim: &mut Simulator, kind: &str, at: PlotId, owner: PlayerId, budget: Mp) -> UnitId {
+    let id = sim.game.units.insert(Unit {
+        owner,
+        kind: kind.into(),
+        plot: at,
+        hp: 100,
+        movement: budget,
+        movement_start: Some(budget),
+        charges: 2,
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+fn route(sim: &mut Simulator, from: RouteTier, to: RouteTier) {
+    sim.game.board.get_mut(FROM).unwrap().road = from;
+    sim.game.board.get_mut(TO).unwrap().road = to;
+}
+
+fn cost(sim: &Simulator, id: UnitId, to: PlotId) -> Mp {
+    query::movement_cost(&sim.rules, &sim.game, id, to).unwrap()
+}
+
+#[test]
+fn route_edges_use_exact_quarters_and_ancient_roads_do_not_bridge() {
+    let mut sim = fixture();
+    let id = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_whole(2));
+    let tile = sim.game.board.get_mut(TO).unwrap();
+    tile.hills = true;
+    tile.feature = Some(Feature::Woods);
+    for (tier, quarters) in [
+        (RouteTier::Ancient, 4),
+        (RouteTier::Classical, 4),
+        (RouteTier::Industrial, 3),
+        (RouteTier::Modern, 2),
+        (RouteTier::Railroad, 1),
+    ] {
+        route(&mut sim, tier, tier);
+        assert_eq!(cost(&sim, id, TO), Mp::from_quarters(quarters));
+        sim.game.board.set_river(FROM, TO, true);
+        assert_eq!(
+            cost(&sim, id, TO),
+            Mp::from_quarters(if tier == RouteTier::Ancient {
+                12
+            } else {
+                quarters
+            })
+        );
+        sim.game.board.set_river(FROM, TO, false);
+    }
+    route(&mut sim, RouteTier::Railroad, RouteTier::Industrial);
+    assert_eq!(cost(&sim, id, TO), Mp::from_quarters(3));
+    sim.game.board.get_mut(FROM).unwrap().pillaged = true;
+    assert_eq!(cost(&sim, id, TO), Mp::from_whole(3));
+    sim.game.board.get_mut(FROM).unwrap().pillaged = false;
+    route(&mut sim, RouteTier::None, RouteTier::Railroad);
+    assert_eq!(cost(&sim, id, TO), Mp::from_whole(3));
+}
+
+#[test]
+fn exact_spending_matches_observation_and_survives_snapshot() {
+    let mut sim = fixture();
+    let id = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_whole(2));
+    route(&mut sim, RouteTier::Industrial, RouteTier::Industrial);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let mut command = Command::MoveUnit { unit: id, to: TO };
+    for (to, quarters) in [(TO, 5), (FROM, 2)] {
+        let observed = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
+        assert!(action_space::from_observation(&sim.rules, &observed).contains(&command));
+        let outcome = sim.execute(ACTOR, command).unwrap().movement.unwrap();
+        assert_eq!(outcome.result, MovementResult::Moved { to });
+        assert_eq!(outcome.remaining, Some(Mp::from_quarters(quarters)));
+        command = Command::MoveUnit {
+            unit: id,
+            to: if to == TO { FROM } else { TO },
+        };
+    }
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(
+        sim.game.units.get(id).unwrap().movement,
+        Mp::from_quarters(2)
+    );
+    assert_eq!(
+        sim.game.units.get(id).unwrap().movement_start,
+        Some(Mp::from_whole(2))
+    );
+    assert!(sim.validate(ACTOR, &command).is_err());
+    assert!(
+        !action_space::from_observation(
+            &sim.rules,
+            &visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap()
+        )
+        .contains(&command)
+    );
+}
+
+#[test]
+fn full_allowance_and_escort_participants_share_one_admission_rule() {
+    let mut sim = fixture();
+    let full = Mp::from_whole(2);
+    let soldier = unit(&mut sim, "warrior", FROM, ACTOR, full);
+    let civilian = unit(&mut sim, "builder", FROM, ACTOR, full);
+    let plot = sim.game.board.get_mut(TO).unwrap();
+    plot.hills = true;
+    plot.feature = Some(Feature::Woods);
+    tactics::apply(
+        &sim.rules,
+        &mut sim.game,
+        ACTOR,
+        tactics::Command::LinkEscort {
+            military: soldier,
+            civilian,
+        },
+    );
+    sim.game.units.get_mut(civilian).unwrap().movement = Mp::from_quarters(7);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    for id in [soldier, civilian] {
+        let step = Command::MoveUnit { unit: id, to: TO };
+        assert!(sim.validate(ACTOR, &step).is_err());
+        assert!(
+            !action_space::from_observation(
+                &sim.rules,
+                &visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap()
+            )
+            .contains(&step)
+        );
+    }
+    sim.game.units.get_mut(civilian).unwrap().movement = full;
+    let outcome = sim
+        .execute(
+            ACTOR,
+            Command::MoveUnit {
+                unit: civilian,
+                to: TO,
+            },
+        )
+        .unwrap()
+        .movement
+        .unwrap();
+    assert_eq!(outcome.remaining, Some(Mp::ZERO));
+    assert_eq!(sim.game.units.get(soldier).unwrap().plot, TO);
+    assert_eq!(sim.game.units.get(soldier).unwrap().movement, Mp::ZERO);
+}
+
+#[test]
+fn sea_and_shore_costs_do_not_use_roads_or_refill_budget() {
+    let mut sim = fixture();
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .technologies
+        .insert("shipbuilding".into());
+    sim.game.board.get_mut(TO).unwrap().terrain = Terrain::Coast;
+    route(&mut sim, RouteTier::Railroad, RouteTier::Railroad);
+    let id = unit(&mut sim, "horseman", FROM, ACTOR, Mp::from_whole(4));
+    assert_eq!(cost(&sim, id, TO), Mp::from_whole(3));
+    sim.execute(ACTOR, Command::MoveUnit { unit: id, to: TO })
+        .unwrap();
+    assert!(sim.game.units.get(id).unwrap().embarked);
+    assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ONE);
+    sim.execute(ACTOR, Command::MoveUnit { unit: id, to: FROM })
+        .unwrap();
+    assert!(!sim.game.units.get(id).unwrap().embarked);
+    assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
+}
+
+#[test]
+fn visible_tactical_cost_and_hidden_obstruction_spend_fractional_budget() {
+    let mut sim = fixture();
+    let id = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_quarters(13));
+    let tile = sim.game.board.get_mut(FROM).unwrap();
+    tile.road = RouteTier::Classical;
+    tile.owner = Some(RIVAL);
+    sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    tactics::apply(
+        &sim.rules,
+        &mut sim.game,
+        ACTOR,
+        tactics::Command::Pillage {
+            unit: id,
+            target: PillageTarget::Route,
+        },
+    );
+    assert_eq!(
+        sim.game.units.get(id).unwrap().movement,
+        Mp::from_quarters(1)
+    );
+    sim.game.players.get_mut(ACTOR).unwrap().visible.remove(&TO);
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .known_plots
+        .remove(&TO);
+    sim.game.board.get_mut(TO).unwrap().terrain = Terrain::Mountain;
+    let result = sim
+        .execute(ACTOR, Command::MoveUnit { unit: id, to: TO })
+        .unwrap()
+        .movement
+        .unwrap();
+    assert_eq!(result.result, MovementResult::Stopped);
+    assert_eq!(result.remaining, Some(Mp::ZERO));
+    assert!(sim.game.players.get(ACTOR).unwrap().visible.contains(&TO));
+}
+
+#[test]
+fn era_upgrades_existing_owned_routes_and_preserves_railroad_ids() {
+    let mut sim = fixture();
+    for (plot, owner, road) in [
+        (FROM, Some(ACTOR), RouteTier::Ancient),
+        (TO, None, RouteTier::Ancient),
+        (PlotId(2), Some(ACTOR), RouteTier::Railroad),
+    ] {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.owner = owner;
+        tile.road = road;
+    }
+    let modern = sim
+        .rules
+        .technologies
+        .iter()
+        .find(|(_, definition)| definition.era == Era::Modern)
+        .unwrap()
+        .0
+        .clone();
+    grant_research(&sim.rules, &mut sim.game, ACTOR, &modern, false).unwrap();
+    assert_eq!(sim.game.board.get(FROM).unwrap().road, RouteTier::Modern);
+    assert_eq!(sim.game.board.get(TO).unwrap().road, RouteTier::Ancient);
+    assert_eq!(
+        sim.game.board.get(PlotId(2)).unwrap().road,
+        RouteTier::Railroad
+    );
+    assert_eq!(serde_json::to_string(&RouteTier::Railroad).unwrap(), "4");
+    assert_eq!(serde_json::from_str::<Mp>("2").unwrap(), Mp::from_whole(2));
+    assert!(serde_json::from_str::<Mp>("0.1").is_err());
+}
+
+#[test]
+fn spending_and_stat_changes_do_not_restore_an_activation_grant() {
+    let mut sim = fixture();
+    let id = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_whole(3));
+    let to = sim.game.board.get_mut(TO).unwrap();
+    to.hills = true;
+    to.feature = Some(Feature::Woods);
+    sim.game.units.get_mut(id).unwrap().movement = Mp::from_whole(2);
+    assert_eq!(
+        query::unit_stats(&sim.rules, &sim.game, id)
+            .unwrap()
+            .movement,
+        Mp::from_whole(2)
+    );
+    let step = Command::MoveUnit { unit: id, to: TO };
+    assert!(sim.validate(ACTOR, &step).is_err());
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(ACTOR, step).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+}
+
+#[test]
+fn zone_of_control_exhausts_a_discounted_step_but_rivers_block_projection() {
+    let mut sim = fixture();
+    let id = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_whole(2));
+    let enemy = sim
+        .game
+        .board
+        .neighbors(TO)
+        .into_iter()
+        .find(|&plot| plot != FROM)
+        .unwrap();
+    unit(&mut sim, "warrior", enemy, RIVAL, Mp::from_whole(2));
+    sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    route(&mut sim, RouteTier::Railroad, RouteTier::Railroad);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let step = Command::MoveUnit { unit: id, to: TO };
+    let mut blocked = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+    assert_eq!(
+        blocked
+            .execute(ACTOR, step.clone())
+            .unwrap()
+            .movement
+            .unwrap()
+            .remaining,
+        Some(Mp::ZERO)
+    );
+    sim.game.board.set_river(enemy, TO, true);
+    assert_eq!(
+        sim.execute(ACTOR, step)
+            .unwrap()
+            .movement
+            .unwrap()
+            .remaining,
+        Some(Mp::from_quarters(7))
+    );
+}
+
+#[test]
+fn whole_point_v10_snapshot_continues_without_a_recorded_grant() {
+    let mut sim = fixture();
+    let id = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_whole(2));
+    let to = sim.game.board.get_mut(TO).unwrap();
+    to.hills = true;
+    to.feature = Some(Feature::Woods);
+    route(&mut sim, RouteTier::Railroad, RouteTier::None);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    let mut snapshot: serde_json::Value =
+        serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    assert_eq!(snapshot["version"], 10);
+    assert_eq!(snapshot["game"]["board"]["plots"][0]["road"], 4);
+    let saved_unit = &mut snapshot["game"]["units"]["slots"][id.0 as usize];
+    assert_eq!(saved_unit["movement"], 2);
+    saved_unit.as_object_mut().unwrap().remove("movement_start");
+
+    let step = Command::MoveUnit { unit: id, to: TO };
+    let mut ready =
+        Simulator::from_snapshot_json(sim.rules.clone(), &snapshot.to_string()).unwrap();
+    assert_eq!(ready.game.units.get(id).unwrap().movement_start, None);
+    assert_eq!(
+        ready
+            .execute(ACTOR, step.clone())
+            .unwrap()
+            .movement
+            .unwrap()
+            .remaining,
+        Some(Mp::ZERO)
+    );
+
+    snapshot["game"]["units"]["slots"][id.0 as usize]["movement"] = 1.into();
+    let mut partial =
+        Simulator::from_snapshot_json(sim.rules.clone(), &snapshot.to_string()).unwrap();
+    assert_eq!(partial.game.units.get(id).unwrap().movement, Mp::ONE);
+    assert!(partial.execute(ACTOR, step).is_err());
+    assert_eq!(partial.game.units.get(id).unwrap().movement, Mp::ONE);
+}

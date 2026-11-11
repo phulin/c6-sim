@@ -1130,7 +1130,7 @@ pub(super) fn claim_unit_reward(
         kind: kind.into(),
         plot,
         hp: 100,
-        movement: d.movement,
+        movement: crate::MovementPoints::from_whole(d.movement),
         attacks_remaining: 1,
         ..Default::default()
     });

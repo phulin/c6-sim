@@ -231,7 +231,7 @@ fn park_is_vertical_and_amenities_follow_city() {
         kind: "naturalist".into(),
         plot: middle,
         charges: 1,
-        movement: 400,
+        movement: c6_sim::MovementPoints::from_whole(400),
         ..Unit::default()
     });
     g.players.get_mut(actor).unwrap().units.push(unit);
@@ -265,7 +265,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     assert_eq!(rock_bands::purchase_cost(&g, actor), 70000);
     let unit = *g.systems.culture.rock_bands.bands.keys().next().unwrap();
     assert_eq!(g.systems.culture.rock_bands.bands[&unit].offered.len(), 12);
-    g.units.get_mut(unit).unwrap().movement = 400;
+    g.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(400);
     let promote = Command::Promote {
         unit,
         promotion: Promotion::GlamRock,
@@ -282,7 +282,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     );
     let u = g.units.get_mut(unit).unwrap();
     u.plot = plot;
-    u.movement = 400;
+    u.movement = c6_sim::MovementPoints::from_whole(400);
     assert_eq!(rock_bands::venue(&g, unit).unwrap().base_tourism, 1000);
     assert_eq!(rock_bands::venue(&g, unit).unwrap().level_bonus, 2);
     let before = g.rng.clone();

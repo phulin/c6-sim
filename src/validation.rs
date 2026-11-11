@@ -416,7 +416,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             "invalid unit owner, plot or kind",
         )?;
         require(
-            (1..=100).contains(&u.hp) && u.movement >= 0 && u.religious_strength >= 0,
+            (1..=100).contains(&u.hp) && u.religious_strength >= 0,
             "invalid unit health, movement or religious strength",
         )?;
         if let Some(r) = u.religion {

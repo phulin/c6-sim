@@ -57,7 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     kind: "warrior".into(),
                     plot,
                     hp: 100,
-                    movement: 2,
+                    movement: c6_sim::MovementPoints::from_whole(2),
                     ..Unit::default()
                 });
                 game.players.get_mut(owner).unwrap().units.push(id);

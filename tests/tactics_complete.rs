@@ -43,7 +43,7 @@ fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId) -> UnitId {
         kind: kind.into(),
         plot,
         hp: 100,
-        movement: 4,
+        movement: c6_sim::MovementPoints::from_whole(4),
         attacks_remaining: 1,
         experience: 999,
         charges: 2,
@@ -128,7 +128,7 @@ fn engine_promotion_prerequisites_and_explicit_selection() {
         .is_err()
     );
     for key in ["battlecry", "commando", "zweihander", "elite_guard"] {
-        s.game.units.get_mut(id).unwrap().movement = 4;
+        s.game.units.get_mut(id).unwrap().movement = c6_sim::MovementPoints::from_whole(4);
         execute(
             &mut s,
             Command::Promote {
@@ -225,7 +225,7 @@ fn engineer_commands_charge_resources_and_preserve_rng() {
             .kind,
         "fort"
     );
-    s.game.units.get_mut(id).unwrap().movement = 4;
+    s.game.units.get_mut(id).unwrap().movement = c6_sim::MovementPoints::from_whole(4);
     execute(
         &mut s,
         Command::Engineer {
@@ -238,7 +238,10 @@ fn engineer_commands_charge_resources_and_preserve_rng() {
         s.game.players.get(PlayerId(0)).unwrap().resources["coal"],
         0
     );
-    assert_eq!(s.game.board.get(plot).unwrap().road, 4);
+    assert_eq!(
+        s.game.board.get(plot).unwrap().road,
+        c6_sim::RouteTier::Railroad
+    );
     assert_eq!(s.game.rng, before);
     s.snapshot_json().unwrap();
 }
@@ -279,7 +282,7 @@ fn coastal_raids_preserve_ship_position_and_reject_guarded_targets() {
             .pillaged
     );
     assert_eq!(s.game.rng, before);
-    s.game.units.get_mut(id).unwrap().movement = 4;
+    s.game.units.get_mut(id).unwrap().movement = c6_sim::MovementPoints::from_whole(4);
     s.game
         .board
         .get_mut(to)
@@ -595,10 +598,10 @@ fn captured_city_raze_removes_entities_and_roundtrips_snapshot() {
 fn siege_without_expert_crew_can_fire_before_moving() {
     let (r, mut g) = fixture();
     let id = unit(&mut g, 0, "catapult", PlotId(0));
-    let movement = r.units["catapult"].movement;
+    let movement = c6_sim::MovementPoints::from_whole(r.units["catapult"].movement);
     g.units.get_mut(id).unwrap().movement = movement;
     assert!(tactics::can_attack_after_moving(&r, &g, id));
-    g.units.get_mut(id).unwrap().movement = movement - 1;
+    g.units.get_mut(id).unwrap().movement = movement.spend(c6_sim::MovementPoints::ONE);
     assert!(!tactics::can_attack_after_moving(&r, &g, id));
     g.units
         .get_mut(id)
@@ -755,7 +758,7 @@ fn formation_preserves_consumed_levels_and_one_complete_experience_source() {
         7
     );
     assert!(!s.game.systems.civilization.units.contains_key(&consumed));
-    s.game.units.get_mut(survivor).unwrap().movement = 2;
+    s.game.units.get_mut(survivor).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
     execute(
         &mut s,
         Command::Promote {

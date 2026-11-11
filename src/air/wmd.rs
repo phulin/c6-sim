@@ -91,7 +91,7 @@ fn origin(
                 .filter(|u| {
                     u.owner == actor
                         && u.hp > 0
-                        && u.movement > 0
+                        && !u.movement.is_empty()
                         && u.attacks_remaining > 0
                         && u.kind == "nuclear_submarine"
                 })
@@ -207,13 +207,13 @@ pub(super) fn launch(
             let damage = intercept(rules, game, actor, id, plot);
             intercepted = damage >= 50 || !game.units.contains(id);
             if let Some(u) = game.units.get_mut(id) {
-                u.movement = 0;
+                u.movement = crate::MovementPoints::ZERO;
                 u.attacks_remaining -= 1;
             }
         }
         Launcher::NuclearSubmarine(id) => {
             let u = game.units.get_mut(id).unwrap();
-            u.movement = 0;
+            u.movement = crate::MovementPoints::ZERO;
             u.attacks_remaining -= 1;
         }
         Launcher::MissileSilo(_) => {}

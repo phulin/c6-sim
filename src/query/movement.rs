@@ -1,5 +1,6 @@
 //! Movement costs from owned unit abilities and the facts of a single step.
 use crate::{
+    MovementPoints,
     geography::NaturalWonder,
     ids::{PlotId, UnitId},
     model::{Feature, Game, Plot, Unit},
@@ -11,7 +12,9 @@ use serde::{Deserialize, Serialize};
 /// Cost rules known to the unit's owner, independent of destination state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MovementCostProfile {
-    transition_cost: Option<i32>,
+    transition_cost: Option<MovementPoints>,
+    #[serde(default)]
+    land_transition: bool,
     affected_by_zone_of_control: bool,
     ignores_terrain: bool,
     ignores_hills: bool,
@@ -19,9 +22,17 @@ pub struct MovementCostProfile {
 
 pub fn cost_profile(rules: &Ruleset, game: &Game, id: UnitId) -> Option<MovementCostProfile> {
     let unit = game.units.get(id)?;
-    let class = rules.units.get(&unit.kind)?.class;
+    let definition = rules.units.get(&unit.kind)?;
+    let class = definition.class;
     Some(MovementCostProfile {
-        transition_cost: crate::civilization::complete::embark_movement_cost(rules, game, id),
+        transition_cost: crate::civilization::complete::embark_movement_cost(rules, game, id)
+            .map(MovementPoints::from_whole)
+            .or_else(|| {
+                unit.promotions
+                    .contains("amphibious")
+                    .then_some(MovementPoints::ONE)
+            }),
+        land_transition: definition.domain == Domain::Land && class != UnitClass::GiantDeathRobot,
         affected_by_zone_of_control: !crate::tactics::ignores_zoc(game, id)
             && !matches!(
                 class,
@@ -30,6 +41,7 @@ pub fn cost_profile(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Movement
                     | UnitClass::Civilian
                     | UnitClass::Support
                     | UnitClass::Religious
+                    | UnitClass::NavalRaider
             ),
         ignores_terrain: crate::religion::movement_ignores_terrain(game, unit),
         ignores_hills: crate::geography::ignores_hills(game, id),
@@ -41,6 +53,7 @@ struct StepTerrain<'a> {
     to: &'a Plot,
     river_crossing: bool,
     natural_wonder: Option<NaturalWonder>,
+    embark_facility: bool,
 }
 
 pub(crate) fn unique_terrain_discount(unit: &Unit, plot: &Plot) -> bool {
@@ -70,7 +83,44 @@ pub(crate) fn wonder_surcharge(wonder: Option<NaturalWonder>) -> i32 {
 }
 
 pub(super) fn projects_zone_of_control(definition: &UnitDef) -> bool {
-    definition.melee > 0 && definition.domain != Domain::Air
+    definition.melee > 0
+        && definition.domain != Domain::Air
+        && !matches!(
+            definition.class,
+            UnitClass::Ranged | UnitClass::Siege | UnitClass::NavalRanged
+        )
+}
+
+pub(crate) fn route_edge_cost(from: &Plot, to: &Plot, river: bool) -> Option<MovementPoints> {
+    if from.pillaged || to.pillaged || super::is_water(from) || super::is_water(to) {
+        return None;
+    }
+    from.road.edge_cost(to.road, river)
+}
+
+#[derive(Clone, Copy)]
+struct StepCost {
+    price: MovementPoints,
+    spend_up_to_price: bool,
+    stop: bool,
+}
+
+impl StepCost {
+    fn with_peer(self, peer: Self) -> Self {
+        Self {
+            price: self.price.max(peer.price),
+            spend_up_to_price: self.spend_up_to_price && peer.spend_up_to_price,
+            stop: self.stop || peer.stop,
+        }
+    }
+
+    fn remaining(self, unit: &Unit) -> MovementPoints {
+        if self.stop {
+            MovementPoints::ZERO
+        } else {
+            unit.movement.spend(self.price)
+        }
+    }
 }
 
 fn step_cost(
@@ -78,33 +128,49 @@ fn step_cost(
     profile: MovementCostProfile,
     step: &StepTerrain<'_>,
     zone_of_control: bool,
-) -> i32 {
-    if super::is_water(step.from) != super::is_water(step.to)
-        && let Some(cost) = profile.transition_cost
-    {
-        return cost;
-    }
-    if step.from.road > 0 && step.to.road > 0 && !step.from.pillaged && !step.to.pillaged {
-        return 1;
-    }
-    if profile.affected_by_zone_of_control && zone_of_control {
-        return unit.movement.max(1);
-    }
-    if profile.ignores_terrain
+) -> StepCost {
+    let from_water = super::is_water(step.from);
+    let to_water = super::is_water(step.to);
+    let transition = profile.land_transition && from_water != to_water;
+    let price = if transition {
+        profile
+            .transition_cost
+            .unwrap_or_else(|| MovementPoints::from_whole(if step.embark_facility { 1 } else { 3 }))
+    } else if from_water || to_water {
+        MovementPoints::ONE
+    } else if let Some(cost) = route_edge_cost(step.from, step.to, step.river_crossing) {
+        cost
+    } else if profile.ignores_terrain
         || unique_terrain_discount(unit, step.to)
         || promotion_terrain_discount(unit, step.to)
     {
-        return 1;
+        MovementPoints::ONE
+    } else {
+        let base = if step.river_crossing { 3 } else { 1 };
+        MovementPoints::from_whole(
+            base + i32::from(step.to.hills && !profile.ignores_hills)
+                + wonder_surcharge(step.natural_wonder)
+                + i32::from(wooded(step.to) || step.to.feature == Some(Feature::Marsh)),
+        )
+    };
+    StepCost {
+        price,
+        spend_up_to_price: transition,
+        stop: profile.affected_by_zone_of_control && zone_of_control,
     }
-    let base = if step.river_crossing { 3 } else { 1 };
-    base + i32::from(step.to.hills && !profile.ignores_hills)
-        + wonder_surcharge(step.natural_wonder)
-        + i32::from(wooded(step.to) || step.to.feature == Some(Feature::Marsh))
 }
 
-/// A unit at full movement can take an expensive step and finish with zero movement.
-pub fn can_afford(cost: i32, remaining: i32, full: i32) -> bool {
-    remaining > 0 && (cost <= remaining || remaining == full)
+pub(crate) fn embark_facility(game: &Game, plot: &Plot) -> bool {
+    plot.city.is_some()
+        || plot
+            .district
+            .and_then(|id| game.districts.get(id))
+            .is_some_and(|district| {
+                matches!(
+                    district.kind.as_str(),
+                    "harbor" | "cothon" | "royal_navy_dockyard"
+                ) && crate::production::district_operational(district)
+            })
 }
 
 pub(super) fn truth_cost(
@@ -112,35 +178,79 @@ pub(super) fn truth_cost(
     game: &Game,
     id: UnitId,
     to: PlotId,
-) -> Result<i32, String> {
-    let own = truth_member_cost(rules, game, id, to)?;
-    if let Some(peer) = crate::tactics::escort(game, id) {
-        return Ok(own.max(truth_member_cost(rules, game, peer, to)?));
-    }
-    Ok(own)
+) -> Result<MovementPoints, String> {
+    let own = member_cost(rules, game, id, to, false)?;
+    Ok(if let Some(peer) = crate::tactics::escort(game, id) {
+        own.with_peer(member_cost(rules, game, peer, to, false)?)
+            .price
+    } else {
+        own.price
+    })
 }
 
-fn truth_member_cost(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Result<i32, String> {
+pub(crate) struct StepPlan {
+    pub remaining: MovementPoints,
+    pub escort: Option<(UnitId, MovementPoints)>,
+}
+
+pub(crate) fn step_plan(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+    observed: bool,
+) -> Result<StepPlan, String> {
+    let own = member_cost(rules, game, id, to, observed)?;
+    let peer = crate::tactics::escort(game, id);
+    let cost = match peer {
+        Some(peer) => own.with_peer(member_cost(rules, game, peer, to, observed)?),
+        None => own,
+    };
+    let remaining = |id| {
+        let unit = game.units.get(id).ok_or("missing movement participant")?;
+        let full = unit
+            .movement_start
+            .or_else(|| super::unit_stats(rules, game, id).map(|s| s.movement));
+        if member_affordability(Some(cost), unit.movement, full) != Affordability::Affordable {
+            return Err("insufficient movement for terrain");
+        }
+        Ok(cost.remaining(unit))
+    };
+    Ok(StepPlan {
+        remaining: remaining(id)?,
+        escort: peer
+            .map(|peer| remaining(peer).map(|budget| (peer, budget)))
+            .transpose()?,
+    })
+}
+
+fn member_cost(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+    observed: bool,
+) -> Result<StepCost, String> {
     let unit = game.units.get(id).ok_or("unknown unit")?;
-    if !game.board.neighbors(unit.plot).contains(&to) {
+    if game.board.distance(unit.plot, to) != Some(1) {
         return Err("destination is not adjacent".into());
     }
-    if !super::can_enter(rules, game, id, to) {
+    if !super::can_enter_with_knowledge(rules, game, id, to, observed) {
         return Err("destination is impassable, closed, or occupied".into());
     }
     let profile = cost_profile(rules, game, id).ok_or("unknown movement capabilities")?;
+    let from = game.board.get(unit.plot).ok_or("unknown origin")?;
+    let destination = game.board.get(to).ok_or("unknown destination")?;
     let step = StepTerrain {
-        from: game.board.get(unit.plot).ok_or("unknown origin")?,
-        to: game.board.get(to).ok_or("unknown destination")?,
+        from,
+        to: destination,
         river_crossing: game.board.is_river_crossing(unit.plot, to),
         natural_wonder: crate::geography::natural_wonder_at(game, to).map(|(_, kind)| kind),
+        embark_facility: embark_facility(game, from) || embark_facility(game, destination),
     };
-    Ok(step_cost(
-        unit,
-        profile,
-        &step,
-        profile.affected_by_zone_of_control && super::zone_of_control(rules, game, unit.owner, to),
-    ))
+    let zone_of_control = profile.affected_by_zone_of_control
+        && super::zone_of_control_with_knowledge(rules, game, unit.owner, to, observed);
+    Ok(step_cost(unit, profile, &step, zone_of_control))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,14 +260,21 @@ pub enum Affordability {
     Unresolved,
 }
 
-fn member_affordability(cost: Option<i32>, remaining: i32, full: Option<i32>) -> Affordability {
-    if remaining <= 0 {
+fn member_affordability(
+    cost: Option<StepCost>,
+    remaining: MovementPoints,
+    full: Option<MovementPoints>,
+) -> Affordability {
+    if remaining.is_empty() {
         return Affordability::Unaffordable;
     }
     let Some(cost) = cost else {
         return Affordability::Unresolved;
     };
-    if cost <= remaining || full.is_some_and(|full| can_afford(cost, remaining, full)) {
+    if cost.spend_up_to_price
+        || cost.price <= remaining
+        || full.is_some_and(|full| remaining.can_step(cost.price, full))
+    {
         Affordability::Affordable
     } else if full.is_some() {
         Affordability::Unaffordable
@@ -208,6 +325,9 @@ pub fn observed_affordability(
                 .is_some_and(|player| player.at_war)
             && observation.visible.contains(&view.plot)
             && geometry.distance(view.plot, to) == Some(1)
+            && !observation
+                .known_river_edges
+                .contains(&(view.plot.min(to), view.plot.max(to)))
             && rules
                 .units
                 .get(&view.kind)
@@ -234,31 +354,41 @@ pub fn observed_affordability(
             to: current_tile(to)?,
             river_crossing: observation.known_river_edges.contains(&edge),
             natural_wonder: wonder,
+            embark_facility: observation.embark_facilities.contains(&unit.plot)
+                || observation.embark_facilities.contains(&to),
         };
         Some(step_cost(unit, profile, &step, zone_of_control))
     };
-    let full = observation
-        .owned_unit_stats
-        .get(&id)
-        .map(|stats| stats.movement);
-    let own = member_affordability(cost(id, unit), unit.movement, full);
+    let full = |id, unit: &Unit| {
+        unit.movement_start.or_else(|| {
+            observation
+                .owned_unit_stats
+                .get(&id)
+                .map(|stats| stats.movement)
+        })
+    };
+    let own = cost(id, unit);
+    let own_affordability = member_affordability(own, unit.movement, full(id, unit));
     let Some(tactics) = &observation.domains.tactics else {
-        return own.and(Affordability::Unresolved);
+        return own_affordability.and(Affordability::Unresolved);
     };
     let Some(escort) = tactics.units.get(&id).and_then(|facts| facts.escort) else {
-        return own;
+        return own_affordability;
     };
     let Some(peer) = own_unit(escort) else {
-        return own.and(Affordability::Unresolved);
+        return own_affordability.and(Affordability::Unresolved);
     };
-    if peer.movement <= 0 || geometry.distance(peer.plot, to) != Some(1) {
+    if peer.movement.is_empty() || geometry.distance(peer.plot, to) != Some(1) {
         return Affordability::Unaffordable;
     }
-    // Both members pay the larger cost. As in execution, the initiating unit's
-    // remaining movement and full-movement exception govern the order.
-    own.and(member_affordability(
-        cost(escort, peer),
-        unit.movement,
-        full,
-    ))
+    let combined = own
+        .zip(cost(escort, peer))
+        .map(|(own, peer)| own.with_peer(peer));
+    own_affordability.and(
+        member_affordability(combined, unit.movement, full(id, unit)).and(member_affordability(
+            combined,
+            peer.movement,
+            full(escort, peer),
+        )),
+    )
 }
