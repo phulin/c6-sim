@@ -125,13 +125,12 @@ fn public_catalog_has_closed_unlocks_and_nonempty_semantic_rules() {
             );
         }
     }
-    for w in ordinary::wonder_rules() {
-        assert!(r.wonders.contains_key(w.key), "{}", w.key);
-        if let Some(t) = w.technology {
-            assert!(r.technologies.contains_key(t), "{} technology {t}", w.key)
+    for (key, w) in &r.wonders {
+        if let Some(t) = &w.requirements.technology {
+            assert!(r.technologies.contains_key(t), "{key} technology {t}")
         }
-        if let Some(c) = w.civic {
-            assert!(r.civics.contains_key(c), "{} civic {c}", w.key)
+        if let Some(c) = &w.requirements.civic {
+            assert!(r.civics.contains_key(c), "{key} civic {c}")
         }
         assert!(!w.placement.is_empty());
     }
@@ -310,7 +309,7 @@ fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
     completion(&mut g, &r, c, "big_ben", PlotId(1));
     assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, 15000);
     assert_eq!(
-        ordinary::policy_slot_bonus(&g, PlayerId(0), PolicySlot::Economic),
+        ordinary::policy_slot_bonus(&r, &g, PlayerId(0), PolicySlot::Economic),
         1
     );
     // Block every land deployment tile: the free army is retained as typed pending rewards.
@@ -374,7 +373,7 @@ fn capture_uses_current_ownership_for_persistent_wonder_effects() {
     completion(&mut g, &r, c, "hanging_gardens", PlotId(2));
     assert_eq!(ordinary::growth_percent(&r, &g, c), 15);
     engine::transfer_city(&mut g, c, PlayerId(1)).unwrap();
-    assert_eq!(ordinary::wonder_effects(&g, PlayerId(0)).count(), 0);
+    assert_eq!(ordinary::wonder_effects(&r, &g, PlayerId(0)).count(), 0);
     assert_eq!(ordinary::growth_percent(&r, &g, c), 15);
 }
 #[test]
@@ -651,4 +650,153 @@ fn custom_wonder_history_survives_raze_and_still_triggers_apadana() {
         },
     );
     assert_eq!(g.players.get(PlayerId(0)).unwrap().unassigned_envoys, 2);
+}
+
+#[test]
+fn installed_wonder_replacement_drives_placement_effects_grants_and_production() {
+    use c6_sim::ordinary_content::{CityCondition, WonderEffect, WonderGrant, WonderPlacement};
+    use c6_sim::rules::{Requirements, UnitClass, WonderDef};
+    use c6_sim::yields::Yields;
+
+    let (mut rules, mut game, city) = fixture();
+    let key = "statue_of_zeus";
+    let plot = PlotId(64);
+    let item = Production::Wonder {
+        kind: key.into(),
+        plot,
+    };
+    assert!(query::can_produce(&rules, &game, city, &item).is_err());
+
+    rules.wonders.insert(
+        key.into(),
+        WonderDef {
+            name: "Custom statue".into(),
+            cost: 100,
+            requirements: Requirements {
+                technology: Some("mining".into()),
+                ..Default::default()
+            },
+            placement: vec![WonderPlacement::Hills],
+            effects: vec![
+                WonderEffect::CityYields(
+                    CityCondition::All,
+                    Yields {
+                        science: 775,
+                        ..Yields::ZERO
+                    },
+                ),
+                WonderEffect::UnitProduction {
+                    class: UnitClass::Melee,
+                    percent: 35,
+                },
+            ],
+            grants: vec![WonderGrant::Envoys(7)],
+            ..Default::default()
+        },
+    );
+    let rules: Ruleset = serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
+
+    game.board.get_mut(plot).unwrap().hills = true;
+    assert!(query::can_produce(&rules, &game, city, &item).is_err());
+    let actor = PlayerId(0);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("mining".into());
+    game.board.get_mut(plot).unwrap().hills = false;
+    assert!(query::can_produce(&rules, &game, city, &item).is_err());
+    game.board.get_mut(plot).unwrap().hills = true;
+    let envoys = game.players.get(actor).unwrap().unassigned_envoys;
+    let previous_science = ordinary::city_yields(&rules, &game, city).science;
+    let cost = query::production_cost_in_city(&rules, &game, city, &item).unwrap();
+    c6_sim::production::select(&rules, &mut game, city, item).unwrap();
+    c6_sim::production::add(&rules, &mut game, city, cost).unwrap();
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        city,
+        &mut Vec::new()
+    ));
+    let event = game.flow.pending_events.pop_back().unwrap();
+    assert!(matches!(event, GameEvent::ProductionCompleted {
+        item: Production::Wonder { ref kind, .. },
+        ..
+    } if kind == key));
+    ordinary::on_event(&rules, &mut game, &event);
+    assert_eq!(
+        game.players.get(actor).unwrap().unassigned_envoys,
+        envoys + 7
+    );
+    assert!(game.units.is_empty());
+    assert!(ordinary::pending_unit_grants(&game, actor).is_empty());
+    assert_eq!(
+        ordinary::city_yields(&rules, &game, city).science,
+        previous_science + 775
+    );
+
+    let breakdown = |unit| {
+        c6_sim::production_rules::adapter::unit_production_breakdown(&rules, &game, city, unit, 100)
+            .unwrap()
+    };
+    let wonder_percent = |unit| {
+        breakdown(unit)
+            .contributions
+            .into_iter()
+            .filter_map(|contribution| match contribution.source {
+                c6_sim::production_rules::ProductionRuleSource::Wonder(ref source)
+                    if source == key =>
+                {
+                    Some(contribution.percent)
+                }
+                _ => None,
+            })
+            .sum::<i32>()
+    };
+    assert_eq!(wonder_percent("warrior"), 35);
+    assert_eq!(wonder_percent("spearman"), 0);
+}
+
+#[test]
+fn snapshot_identity_includes_wonder_placement_effects_and_grants() {
+    use c6_sim::engine::Simulator;
+    use c6_sim::ordinary_content::{WonderEffect, WonderGrant, WonderPlacement};
+    use std::sync::Arc;
+
+    let rules = Arc::new(stock_ruleset());
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let snapshot = Simulator::new(rules.clone(), game)
+        .unwrap()
+        .snapshot_json()
+        .unwrap();
+    let identical = serde_json::from_str(&serde_json::to_string(rules.as_ref()).unwrap()).unwrap();
+    assert!(Simulator::from_snapshot_json(Arc::new(identical), &snapshot).is_ok());
+
+    let mut changed = rules.as_ref().clone();
+    changed
+        .wonders
+        .get_mut("pyramids")
+        .unwrap()
+        .placement
+        .push(WonderPlacement::Hills);
+    assert!(Simulator::from_snapshot_json(Arc::new(changed), &snapshot).is_err());
+    let mut changed = rules.as_ref().clone();
+    changed.wonders.get_mut("pyramids").unwrap().effects = vec![WonderEffect::BuilderCharges(3)];
+    assert!(Simulator::from_snapshot_json(Arc::new(changed), &snapshot).is_err());
+    let mut changed = rules.as_ref().clone();
+    changed
+        .wonders
+        .get_mut("pyramids")
+        .unwrap()
+        .grants
+        .push(WonderGrant::Envoys(1));
+    assert!(Simulator::from_snapshot_json(Arc::new(changed), &snapshot).is_err());
+}
+
+#[test]
+fn legacy_wonder_placement_field_cannot_silently_disappear() {
+    let rules = stock_ruleset();
+    let mut definition = serde_json::to_value(&rules.wonders["pyramids"]).unwrap();
+    definition["required_terrain"] = serde_json::json!("Desert");
+    assert!(serde_json::from_value::<c6_sim::rules::WonderDef>(definition).is_err());
 }

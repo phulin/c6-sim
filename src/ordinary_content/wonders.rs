@@ -20,6 +20,19 @@ const fn y(
         faith,
     }
 }
+struct WonderRule {
+    key: &'static str,
+    name: &'static str,
+    cost: i32,
+    technology: Option<&'static str>,
+    civic: Option<&'static str>,
+    placement: Vec<WonderPlacement>,
+    yields: Yields,
+    housing: i32,
+    amenities: i32,
+    effects: Vec<WonderEffect>,
+    grants: Vec<WonderGrant>,
+}
 fn build_wonder_rules() -> Vec<WonderRule> {
     vec![
         WonderRule {
@@ -28,7 +41,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 71000,
             technology: Some("castles"),
             civic: None,
-            placement: vec![Land, Hills, AdjacentDistrict("encampment")],
+            placement: vec![Land, Hills, AdjacentDistrict("encampment".into())],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 2,
@@ -51,7 +64,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![
                 Land,
                 Terrain(crate::model::Terrain::Snow),
-                AdjacentBuilding("research_lab"),
+                AdjacentBuilding("research_lab".into()),
             ],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
@@ -71,7 +84,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 71000,
             technology: None,
             civic: Some("medieval_faires"),
-            placement: vec![Land, AdjacentDistrict("aqueduct")],
+            placement: vec![Land, AdjacentDistrict("aqueduct".into())],
             yields: y(0, 0, 0, 0, 0, 200),
             housing: 0,
             amenities: 0,
@@ -105,7 +118,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 145000,
             technology: Some("economics"),
             civic: None,
-            placement: vec![Land, River, AdjacentBuilding("bank")],
+            placement: vec![Land, River, AdjacentBuilding("bank".into())],
             yields: y(0, 0, 600, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -124,7 +137,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 174000,
             technology: Some("synthetic_materials"),
             civic: None,
-            placement: vec![Land, River, AdjacentDistrict("neighborhood")],
+            placement: vec![Land, River, AdjacentDistrict("neighborhood".into())],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -141,7 +154,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 124000,
             technology: None,
             civic: Some("opera_and_ballet"),
-            placement: vec![Land, Flat, AdjacentDistrict("theater_square")],
+            placement: vec![Land, Flat, AdjacentDistrict("theater_square".into())],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -169,7 +182,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 162000,
             technology: None,
             civic: Some("mass_media"),
-            placement: vec![Land, Flat, AdjacentDistrict("theater_square")],
+            placement: vec![Land, Flat, AdjacentDistrict("theater_square".into())],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -198,7 +211,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 92000,
             technology: Some("cartography"),
             civic: None,
-            placement: vec![Land, AdjacentDistrict("government_plaza")],
+            placement: vec![Land, AdjacentDistrict("government_plaza".into())],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -238,7 +251,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 40000,
             technology: None,
             civic: Some("games_and_recreation"),
-            placement: vec![Land, Flat, AdjacentBuilding("arena")],
+            placement: vec![Land, Flat, AdjacentBuilding("arena".into())],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -256,7 +269,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 40000,
             technology: Some("shipbuilding"),
             civic: None,
-            placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor")],
+            placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor".into())],
             yields: y(0, 0, 300, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -267,7 +280,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     points: 100,
                 },
             ],
-            grants: vec![WonderGrant::Unit("trader", 1)],
+            grants: vec![WonderGrant::Unit("trader".into(), 1)],
         },
         WonderRule {
             key: "cristo_redentor",
@@ -288,7 +301,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 162000,
             technology: Some("steel"),
             civic: None,
-            placement: vec![Land, Flat, AdjacentDistrict("city_center")],
+            placement: vec![Land, Flat, AdjacentDistrict("city_center".into())],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -301,7 +314,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 174000,
             technology: None,
             civic: Some("professional_sports"),
-            placement: vec![Land, Flat, AdjacentBuilding("stadium")],
+            placement: vec![Land, Flat, AdjacentBuilding("stadium".into())],
             yields: y(0, 0, 0, 0, 600, 0),
             housing: 0,
             amenities: 0,
@@ -352,7 +365,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 92000,
             technology: Some("printing"),
             civic: None,
-            placement: vec![Land, Flat, AdjacentDistrict("city_center")],
+            placement: vec![Land, Flat, AdjacentDistrict("city_center".into())],
             yields: y(0, 0, 0, 0, 500, 0),
             housing: 0,
             amenities: 0,
@@ -391,7 +404,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 40000,
             technology: None,
             civic: Some("recorded_history"),
-            placement: vec![Land, Flat, AdjacentBuilding("library")],
+            placement: vec![Land, Flat, AdjacentBuilding("library".into())],
             yields: y(0, 0, 0, 200, 0, 0),
             housing: 0,
             amenities: 0,
@@ -420,7 +433,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 29000,
             technology: Some("celestial_navigation"),
             civic: None,
-            placement: vec![Coast, AdjacentLand, AdjacentBuilding("lighthouse")],
+            placement: vec![Coast, AdjacentLand, AdjacentBuilding("lighthouse".into())],
             yields: y(0, 0, 300, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -439,7 +452,11 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 92000,
             technology: Some("banking"),
             civic: None,
-            placement: vec![Land, AdjacentBuilding("market"), AdjacentResource("cattle")],
+            placement: vec![
+                Land,
+                AdjacentBuilding("market".into()),
+                AdjacentResource("cattle".into()),
+            ],
             yields: y(0, 0, 500, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -457,13 +474,18 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             key: "hagia_sophia",
             name: "Hagia Sophia",
             cost: 71000,
-            technology: Some("buttress"),
+            technology: Some("education"),
             civic: None,
-            placement: vec![Land, Flat, AdjacentDistrict("holy_site")],
+            placement: vec![
+                FoundedReligion,
+                Land,
+                Flat,
+                AdjacentDistrict("holy_site".into()),
+            ],
             yields: y(0, 0, 0, 0, 0, 400),
             housing: 0,
             amenities: 0,
-            effects: vec![],
+            effects: vec![SpreadCharges(1)],
             grants: vec![],
         },
         WonderRule {
@@ -472,11 +494,22 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 40000,
             technology: None,
             civic: Some("defensive_tactics"),
-            placement: vec![Land, Land, AdjacentDistrict("harbor")],
+            placement: vec![Land, AdjacentDistrict("harbor".into())],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
-            effects: vec![],
+            effects: vec![
+                EngineerChargeGrant,
+                PlotYields {
+                    empire: false,
+                    terrain: Some(crate::model::Terrain::Coast),
+                    feature: None,
+                    improvement: None,
+                    hills: None,
+                    exclude_floodplains: false,
+                    yields: y(0, 0, 0, 100, 100, 100),
+                },
+            ],
             grants: vec![],
         },
         WonderRule {
@@ -544,7 +577,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     radius: 6,
                     faith: 400,
                 },
-                Resource("iron", 4),
+                Resource("iron".into(), 4),
             ],
             grants: vec![],
         },
@@ -567,12 +600,12 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 71000,
             technology: None,
             civic: Some("divine_right"),
-            placement: vec![Land, AdjacentBuilding("temple")],
+            placement: vec![Land, AdjacentBuilding("temple".into())],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![CityYieldPercent(CityCondition::All, y(0, 0, 0, 0, 0, 20))],
-            grants: vec![WonderGrant::ReligiousUnit("warrior_monk", 4)],
+            grants: vec![WonderGrant::ReligiousUnit("warrior_monk".into(), 4)],
         },
         WonderRule {
             key: "machu_picchu",
@@ -594,15 +627,16 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("theology"),
             placement: vec![
+                FoundedReligion,
                 Land,
                 Feature(crate::model::Feature::Woods),
-                AdjacentBuilding("temple"),
+                AdjacentDistrictWithBuilding("holy_site".into(), "temple".into()),
             ],
             yields: y(0, 0, 0, 0, 0, 400),
             housing: 0,
             amenities: 0,
             effects: vec![],
-            grants: vec![],
+            grants: vec![QueuedReligiousUnit("apostle".into(), 2)],
         },
         WonderRule {
             key: "meenakshi_temple",
@@ -610,12 +644,15 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 71000,
             technology: None,
             civic: Some("civil_service"),
-            placement: vec![Land, AdjacentDistrict("holy_site")],
+            placement: vec![FoundedReligion, Land, AdjacentDistrict("holy_site".into())],
             yields: y(0, 0, 0, 0, 0, 300),
             housing: 0,
             amenities: 0,
-            effects: vec![],
-            grants: vec![],
+            effects: vec![
+                GuruProximityMovement(1),
+                ReligiousUnitPurchaseDiscount("guru".into(), 30),
+            ],
+            grants: vec![QueuedReligiousUnit("guru".into(), 2)],
         },
         WonderRule {
             key: "mont_st_michel",
@@ -633,7 +670,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             yields: y(0, 0, 0, 0, 0, 200),
             housing: 0,
             amenities: 0,
-            effects: vec![GreatWorkSlotsRelics(2)],
+            effects: vec![GreatWorkSlotsRelics(2), ApostleMartyrPromotion],
             grants: vec![],
         },
         WonderRule {
@@ -672,7 +709,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 Land,
                 GrasslandOrPlains,
                 Flat,
-                AdjacentBuilding("university"),
+                AdjacentBuilding("university".into()),
             ],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
@@ -750,7 +787,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             housing: 0,
             amenities: 0,
             effects: vec![WonderEffect::BuilderCharges(1)],
-            grants: vec![WonderGrant::Unit("builder", 1)],
+            grants: vec![WonderGrant::Unit("builder".into(), 1)],
         },
         WonderRule {
             key: "ruhr_valley",
@@ -758,7 +795,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 124000,
             technology: Some("industrialization"),
             civic: None,
-            placement: vec![Land, River, AdjacentBuilding("factory")],
+            placement: vec![Land, River, AdjacentBuilding("factory".into())],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -774,7 +811,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 92000,
             technology: None,
             civic: Some("reformed_church"),
-            placement: vec![Land, AdjacentDistrict("city_center")],
+            placement: vec![Land, AdjacentDistrict("city_center".into())],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -791,7 +828,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 124000,
             technology: None,
             civic: Some("civil_engineering"),
-            placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor")],
+            placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor".into())],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -804,7 +841,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 40000,
             technology: None,
             civic: Some("military_training"),
-            placement: vec![Land, Flat, AdjacentBuilding("barracks")],
+            placement: vec![Land, Flat, AdjacentBuilding("barracks".into())],
             yields: y(0, 0, 300, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -813,9 +850,9 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 percent: 50,
             }],
             grants: vec![
-                WonderGrant::Unit("archer", 3),
-                WonderGrant::Unit("spearman", 3),
-                WonderGrant::Unit("battering_ram", 1),
+                WonderGrant::Unit("archer".into(), 3),
+                WonderGrant::Unit("spearman".into(), 3),
+                WonderGrant::Unit("battering_ram".into(), 1),
             ],
         },
         WonderRule {
@@ -824,11 +861,11 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 18000,
             technology: Some("astrology"),
             civic: None,
-            placement: vec![Land, Flat, AdjacentResource("stone")],
+            placement: vec![Land, Flat, AdjacentResource("stone".into())],
             yields: y(0, 0, 0, 0, 0, 200),
             housing: 0,
             amenities: 0,
-            effects: vec![],
+            effects: vec![ProphetFoundingSite],
             grants: vec![],
         },
         WonderRule {
@@ -837,7 +874,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 185000,
             technology: None,
             civic: Some("cultural_heritage"),
-            placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor")],
+            placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor".into())],
             yields: y(0, 0, 0, 0, 800, 0),
             housing: 0,
             amenities: 0,
@@ -877,13 +914,13 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 18000,
             technology: Some("archery"),
             civic: None,
-            placement: vec![Land, AdjacentImprovement("camp")],
+            placement: vec![Land, AdjacentImprovement("camp".into())],
             yields: y(400, 0, 0, 0, 0, 0),
             housing: 3,
             amenities: 0,
             effects: vec![ImprovementAmenities {
                 radius: 4,
-                kinds: &["camp", "pasture", "plantation"],
+                kinds: vec!["camp".into(), "pasture".into(), "plantation".into()],
                 amount: 1,
             }],
             grants: vec![],
@@ -898,7 +935,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 Land,
                 Flat,
                 GrasslandOrPlains,
-                AdjacentBuildingEither("barracks", "stable"),
+                AdjacentBuildingEither("barracks".into(), "stable".into()),
             ],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
@@ -918,7 +955,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 92000,
             technology: None,
             civic: Some("mercantilism"),
-            placement: vec![Coast, AdjacentDistrict("harbor")],
+            placement: vec![Coast, AdjacentDistrict("harbor".into())],
             yields: y(0, 0, 500, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -940,7 +977,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![
                 Land,
                 Terrain(crate::model::Terrain::Desert),
-                AdjacentBuilding("university"),
+                AdjacentBuilding("university".into()),
             ],
             yields: y(0, 0, 0, 300, 0, 100),
             housing: 0,
@@ -962,7 +999,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 92000,
             technology: Some("mass_production"),
             civic: None,
-            placement: vec![Coast, AdjacentDistrict("industrial_zone")],
+            placement: vec![Coast, AdjacentDistrict("industrial_zone".into())],
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
@@ -977,43 +1014,30 @@ fn build_wonder_rules() -> Vec<WonderRule> {
         },
     ]
 }
-pub fn wonder_rules() -> &'static [WonderRule] {
-    static RULES: std::sync::OnceLock<Vec<WonderRule>> = std::sync::OnceLock::new();
-    RULES.get_or_init(build_wonder_rules)
-}
-pub fn wonder_rule(key: &str) -> Option<WonderRule> {
-    wonder_rules().iter().find(|r| r.key == key).cloned()
-}
 pub(super) fn install(rules: &mut Ruleset) {
-    for w in wonder_rules() {
-        // Religion and Great People own these complete definitions and specialized effects.
-        if matches!(
-            w.key,
-            "stonehenge"
-                | "mahabodhi_temple"
-                | "hagia_sophia"
-                | "meenakshi_temple"
-                | "mausoleum_at_halicarnassus"
-        ) {
-            continue;
-        }
-        rules.wonders.insert(
-            w.key.into(),
-            WonderDef {
-                name: w.name.into(),
-                cost: w.cost,
-                requirements: Requirements {
-                    technology: w.technology.map(Into::into),
-                    civic: w.civic.map(Into::into),
-                    resource: None,
+    rules
+        .wonders
+        .extend(build_wonder_rules().into_iter().map(|w| {
+            (
+                w.key.into(),
+                WonderDef {
+                    name: w.name.into(),
+                    cost: w.cost,
+                    requirements: Requirements {
+                        technology: w.technology.map(Into::into),
+                        civic: w.civic.map(Into::into),
+                        resource: None,
+                    },
+                    placement: w.placement,
+                    effects: w.effects,
+                    grants: w.grants,
+                    yields: w.yields,
+                    housing: w.housing,
+                    amenities: w.amenities,
+                    modifiers: Vec::new(),
                 },
-                yields: w.yields,
-                housing: w.housing,
-                amenities: w.amenities,
-                ..WonderDef::default()
-            },
-        );
-    }
+            )
+        }));
 }
 
 /// Lakes are connected inland Coast components of at most nine tiles. Ocean edges are seas.
@@ -1050,176 +1074,5 @@ pub fn wonder_allowed(
     key: &str,
     plot: PlotId,
 ) -> Result<(), String> {
-    let Some(w) = wonder_rule(key) else {
-        return Ok(());
-    };
-    let c = game.cities.get(city).ok_or("unknown wonder city")?;
-    let p = game.board.get(plot).ok_or("unknown wonder tile")?;
-    let adjacent = game.board.neighbors(plot);
-    let district = |kind: &str| {
-        adjacent.iter().any(|n| {
-            if kind == "city_center" {
-                *n == c.plot
-            } else {
-                game.board
-                    .get(*n)
-                    .and_then(|p| p.district)
-                    .and_then(|id| game.districts.get(id))
-                    .is_some_and(|d| {
-                        d.city == city
-                            && !d.pillaged
-                            && crate::civilization::is_kind(
-                                rules,
-                                crate::civilization::ContentKind::District,
-                                &d.kind,
-                                kind,
-                            )
-                    })
-            }
-        })
-    };
-    let building = |kind: &str| {
-        adjacent.iter().any(|n| {
-            game.board
-                .get(*n)
-                .and_then(|p| p.district)
-                .and_then(|id| game.districts.get(id))
-                .is_some_and(|d| {
-                    d.city == city
-                        && !d.pillaged
-                        && d.operating_buildings().any(|k| {
-                            crate::civilization::is_kind(
-                                rules,
-                                crate::civilization::ContentKind::Building,
-                                k,
-                                kind,
-                            )
-                        })
-                })
-        })
-    };
-    for r in w.placement {
-        let valid = match r {
-            Land => !crate::query::is_water(p) && p.terrain != crate::model::Terrain::Mountain,
-            Flat => !p.hills,
-            Hills => p.hills,
-            Water => crate::query::is_water(p),
-            Coast => p.terrain == crate::model::Terrain::Coast && !is_lake(game, plot),
-            Lake => is_lake(game, plot),
-            Mountain => p.terrain == crate::model::Terrain::Mountain,
-            AdjacentLand => adjacent.iter().any(|n| {
-                game.board
-                    .get(*n)
-                    .is_some_and(|p| !crate::query::is_water(p))
-            }),
-            AdjacentCoast => adjacent.iter().any(|n| {
-                game.board
-                    .get(*n)
-                    .is_some_and(|p| crate::query::is_water(p) && !is_lake(game, *n))
-            }),
-            River | AdjacentRiver => p.river,
-            AdjacentMountain => adjacent.iter().any(|n| {
-                game.board
-                    .get(*n)
-                    .is_some_and(|p| p.terrain == crate::model::Terrain::Mountain)
-            }),
-            AdjacentDistrict(k) => district(k),
-            AdjacentBuilding(k) => building(k),
-            AdjacentBuildingEither(a, b) => building(a) || building(b),
-            AdjacentCapital => {
-                game.players
-                    .get(c.owner)
-                    .is_some_and(|p| p.capital == Some(city))
-                    && adjacent.contains(&c.plot)
-            }
-            AdjacentResource(k) => adjacent.iter().any(|n| {
-                game.board
-                    .get(*n)
-                    .is_some_and(|p| p.resource.as_deref() == Some(k))
-            }),
-            AdjacentImprovement(k) => adjacent.iter().any(|n| {
-                game.board
-                    .get(*n)
-                    .and_then(|p| p.improvement.as_ref())
-                    .is_some_and(|i| i.kind == k && !i.pillaged)
-            }),
-            Feature(f) => p.feature == Some(f),
-            FeatureEither(a, b) => p.feature == Some(a) || p.feature == Some(b),
-            Terrain(t) => p.terrain == t,
-            GrasslandOrPlains => matches!(
-                p.terrain,
-                crate::model::Terrain::Grassland | crate::model::Terrain::Plains
-            ),
-            TundraOrSnow => matches!(
-                p.terrain,
-                crate::model::Terrain::Tundra | crate::model::Terrain::Snow
-            ),
-            NotTundraSnow => !matches!(
-                p.terrain,
-                crate::model::Terrain::Tundra | crate::model::Terrain::Snow
-            ),
-            ContinentDifferent => {
-                crate::geography::continent(game, plot)
-                    != crate::geography::original_capital_continent(game, c.owner)
-            }
-            AdjacentTwoHarbors => {
-                adjacent
-                    .iter()
-                    .filter(|n| {
-                        game.board
-                            .get(**n)
-                            .and_then(|p| p.district)
-                            .and_then(|id| game.districts.get(id))
-                            .is_some_and(|d| d.kind == "harbor")
-                    })
-                    .count()
-                    >= 2
-            }
-            Bridge => {
-                let h = game.board.hex(plot).unwrap();
-                (0..3).any(|i| {
-                    let a = game.board.id_at(h.neighbor(i));
-                    let b = game.board.id_at(h.neighbor(i + 3));
-                    a.zip(b).is_some_and(|(a, b)| {
-                        !crate::query::is_water(game.board.get(a).unwrap())
-                            && !crate::query::is_water(game.board.get(b).unwrap())
-                            && (1..3).any(|j| {
-                                game.board.id_at(h.neighbor((i + j) % 6)).is_some_and(|n| {
-                                    crate::query::is_water(game.board.get(n).unwrap())
-                                })
-                            })
-                            && (4..6).any(|j| {
-                                game.board.id_at(h.neighbor((i + j) % 6)).is_some_and(|n| {
-                                    crate::query::is_water(game.board.get(n).unwrap())
-                                })
-                            })
-                    })
-                })
-            }
-            Canal => {
-                let h = game.board.hex(plot).unwrap();
-                (0..3).any(|i| {
-                    game.board
-                        .id_at(h.neighbor(i))
-                        .zip(game.board.id_at(h.neighbor(i + 3)))
-                        .is_some_and(|(a, b)| {
-                            let end = |n| {
-                                game.board.get(n).is_some_and(|p| {
-                                    crate::query::is_water(p)
-                                        || p.city.is_some()
-                                        || p.district
-                                            .and_then(|d| game.districts.get(d))
-                                            .is_some_and(|d| d.kind == "canal")
-                                })
-                            };
-                            end(a) && end(b)
-                        })
-                })
-            }
-        };
-        if !valid {
-            return Err(format!("wonder {key} placement requirement {r:?} unmet"));
-        }
-    }
-    Ok(())
+    crate::query::construction::truth_wonder_placement(rules, game, city, key, plot)
 }

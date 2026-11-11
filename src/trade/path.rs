@@ -81,8 +81,8 @@ pub fn find_path(
     let goal = game.cities.get(to)?.plot;
     let portuguese = player.civilization == "portugal";
     type Node = (PlotId, bool, u8);
-    let extra: u8 = crate::ordinary_content::wonder_effects(game, actor)
-        .filter_map(|(_, e)| {
+    let extra: u8 = crate::ordinary_content::wonder_effects(rules, game, actor)
+        .filter_map(|(_, _, e)| {
             if let crate::ordinary_content::WonderEffect::TradeRange(n) = e {
                 Some(n)
             } else {

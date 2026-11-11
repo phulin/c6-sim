@@ -260,11 +260,11 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
             _ => {}
         }
     }
-    for (city, effect) in crate::ordinary_content::wonder_effects(game, route.owner) {
+    for (_, city, effect) in crate::ordinary_content::wonder_effects(rules, game, route.owner) {
         if city != route.origin {
             continue;
         }
-        match effect {
+        match *effect {
             WonderEffect::CityTradeGoldPerBonus(amount) => {
                 out.gold += amount
                     * a.territory
@@ -296,9 +296,9 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
         }
     }
     if foreign {
-        for (city, effect) in crate::ordinary_content::wonder_effects(game, b.owner) {
+        for (_, city, effect) in crate::ordinary_content::wonder_effects(rules, game, b.owner) {
             if city == route.destination
-                && let WonderEffect::CityTradeIncomingForeign(yields) = effect
+                && let WonderEffect::CityTradeIncomingForeign(yields) = *effect
             {
                 out += yields;
             }
@@ -344,11 +344,13 @@ pub fn incoming_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let mut out = Yields::ZERO;
     for (_, r) in game.trade_routes.iter() {
         if r.destination == city {
-            for (wonder_city, effect) in crate::ordinary_content::wonder_effects(game, c.owner) {
+            for (_, wonder_city, effect) in
+                crate::ordinary_content::wonder_effects(rules, game, c.owner)
+            {
                 if wonder_city != city {
                     continue;
                 }
-                match effect {
+                match *effect {
                     WonderEffect::CityTradeIncoming(yields) => out += yields,
                     WonderEffect::CityTradeIncomingDomestic(yields) if r.owner == c.owner => {
                         out += yields

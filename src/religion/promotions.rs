@@ -27,14 +27,13 @@ pub fn promotion_choices(game: &Game, id: UnitId) -> Vec<String> {
         })
         .collect()
 }
-pub(super) fn offer(game: &mut Game, actor: PlayerId, id: UnitId) {
-    let mont = game
-        .world
-        .wonders
-        .get("mont_st_michel")
-        .and_then(|c| game.cities.get(*c))
-        .is_some_and(|c| c.owner == actor);
-    if mont {
+fn grants_martyr(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    crate::ordinary_content::wonder_effects(rules, game, actor).any(|(_, _, effect)| {
+        *effect == crate::ordinary_content::WonderEffect::ApostleMartyrPromotion
+    })
+}
+pub(super) fn offer(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
+    if grants_martyr(rules, game, actor) {
         game.units
             .get_mut(id)
             .unwrap()
@@ -109,7 +108,7 @@ pub(super) fn validate_promotion(
     }
     Ok(())
 }
-pub(super) fn promote(game: &mut Game, id: UnitId, key: String) {
+pub(super) fn promote(rules: &Ruleset, game: &mut Game, id: UnitId, key: String) {
     let u = game.units.get_mut(id).unwrap();
     u.promotions.insert(key.clone());
     if key == "orator" {
@@ -132,7 +131,7 @@ pub(super) fn promote(game: &mut Game, id: UnitId, key: String) {
         .or_default();
     if *remaining > 0 {
         *remaining -= 1;
-        offer(game, actor, id);
+        offer(rules, game, actor, id);
     }
 }
 pub(super) fn validate_conversion(
@@ -241,14 +240,11 @@ pub(super) fn condemn(game: &mut Game, m: UnitId, r: UnitId) {
     a.movement = crate::MovementPoints::ZERO;
 }
 /// Pilgrim is a one-time reward upon reaching a natural wonder; call after movement/upkeep.
-pub fn refresh_pilgrims(game: &mut Game) {
+pub fn refresh_pilgrims(rules: &Ruleset, game: &mut Game) {
     let owners: BTreeSet<_> = game
-        .world
-        .wonders
-        .get("mont_st_michel")
-        .and_then(|c| game.cities.get(*c))
-        .map(|c| c.owner)
-        .into_iter()
+        .players
+        .ids()
+        .filter(|actor| grants_martyr(rules, game, *actor))
         .collect();
     for (_, u) in game
         .units
@@ -268,7 +264,7 @@ pub fn refresh_pilgrims(game: &mut Game) {
         .collect();
     for id in empty {
         if let Some(owner) = game.units.get(id).map(|u| u.owner) {
-            offer(game, owner, id);
+            offer(rules, game, owner, id);
         }
     }
     let ids: Vec<_> = game

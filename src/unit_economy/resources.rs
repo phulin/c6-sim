@@ -102,9 +102,9 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
     for (key, amount) in crate::diplomacy::citystate_resource_income(rules, game, actor, &income) {
         add(&mut income, &key, amount);
     }
-    for (_, effect) in ordinary_content::wonder_effects(game, actor) {
+    for (_, _, effect) in ordinary_content::wonder_effects(rules, game, actor) {
         if let WonderEffect::Resource(key, amount) = effect {
-            add(&mut income, key, amount);
+            add(&mut income, key, *amount);
         }
     }
     for &city in &player.cities {

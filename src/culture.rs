@@ -397,7 +397,7 @@ pub fn patronage_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
         * crate::civilization::complete::gp_patronage_percent(game, actor, d.class)
         / 100
 }
-pub fn faith_patronage_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
+pub fn faith_patronage_cost(rules: &Ruleset, game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
     let n = game
         .players
         .get(actor)
@@ -405,17 +405,15 @@ pub fn faith_patronage_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 
         .copied()
         .unwrap_or(0);
     let price = 15000 + (recruitment_cost(game, actor, d) - n).max(0) * 10;
-    if game
-        .world
-        .wonders
-        .get("oracle")
-        .and_then(|c| game.cities.get(*c))
-        .is_some_and(|c| c.owner == actor)
-    {
-        price * 75 / 100
-    } else {
-        price
-    }
+    let discount: i32 = crate::ordinary_content::wonder_effects(rules, game, actor)
+        .filter_map(|(_, _, effect)| match effect {
+            crate::ordinary_content::WonderEffect::GreatPersonPatronageDiscount(percent) => {
+                Some(*percent)
+            }
+            _ => None,
+        })
+        .sum();
+    price * (100 - discount).max(0) / 100
 }
 
 pub fn validate(
@@ -489,7 +487,7 @@ pub fn validate(
                     }
                     Payment::Faith => {
                         patronage_available(game, actor, d)
-                            && p.faith >= faith_patronage_cost(game, actor, d)
+                            && p.faith >= faith_patronage_cost(rules, game, actor, d)
                     }
                 }
         }),
@@ -587,15 +585,18 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::PurchaseNaturalist { city } => {
             let cost = naturalist_cost(rules, game, actor);
             let plot = crate::query::deployment_plot(rules, game, city, "naturalist").unwrap();
-            crate::lifecycle::insert_unit(game, Unit {
-                owner: actor,
-                kind: "naturalist".into(),
-                plot,
-                hp: 100,
-                movement: crate::MovementPoints::from_whole(rules.units["naturalist"].movement),
-                charges: 1,
-                ..Unit::default()
-            });
+            crate::lifecycle::insert_unit(
+                game,
+                Unit {
+                    owner: actor,
+                    kind: "naturalist".into(),
+                    plot,
+                    hp: 100,
+                    movement: crate::MovementPoints::from_whole(rules.units["naturalist"].movement),
+                    charges: 1,
+                    ..Unit::default()
+                },
+            );
             let p = game.players.get_mut(actor).unwrap();
             p.faith -= cost;
             *game
@@ -610,7 +611,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let cost = patronage_cost(game, actor, d);
             let recruitment_points = recruitment_cost(game, actor, d);
             people::advance_race(game, class);
-            let faith_cost = faith_patronage_cost(game, actor, d);
+            let faith_cost = faith_patronage_cost(rules, game, actor, d);
             let p = game.players.get_mut(actor).unwrap();
             match payment {
                 Payment::Points => {
@@ -637,15 +638,18 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 let plot =
                     crate::query::deployment_plot(rules, game, city, "great_prophet").unwrap();
                 let def = &rules.units["great_prophet"];
-                let unit = crate::lifecycle::insert_unit(game, Unit {
-                    owner: actor,
-                    kind: "great_prophet".into(),
-                    plot,
-                    hp: 100,
-                    movement: crate::MovementPoints::from_whole(def.movement),
-                    charges: 1,
-                    ..Unit::default()
-                });
+                let unit = crate::lifecycle::insert_unit(
+                    game,
+                    Unit {
+                        owner: actor,
+                        kind: "great_prophet".into(),
+                        plot,
+                        hp: 100,
+                        movement: crate::MovementPoints::from_whole(def.movement),
+                        charges: 1,
+                        ..Unit::default()
+                    },
+                );
                 linked_unit = Some(unit);
             }
             game.systems.culture.claimed.insert(d.id.clone());
@@ -668,7 +672,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 activations: 0,
                 charge_grants: BTreeMap::new(),
             });
-            refresh_people_charge_grants(game, actor);
+            refresh_people_charge_grants(rules, game, actor);
             people::on_recruit(game, actor, d, recruitment_points);
             if class == Class::Prophet && remaining_prophets(game) == 1 {
                 let arabia = game

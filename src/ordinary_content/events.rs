@@ -137,6 +137,9 @@ fn complete_wonder(
     key: &str,
     trace: &mut Vec<String>,
 ) {
+    let Some(wonder) = rules.wonders.get(key) else {
+        return;
+    };
     if !game
         .systems
         .ordinary_content
@@ -145,20 +148,24 @@ fn complete_wonder(
     {
         return;
     }
-    let apadana = game.world.wonders.get("apadana") == Some(&city);
-    if apadana {
-        game.players.get_mut(actor).unwrap().unassigned_envoys += 2;
-    }
-    let Some(w) = wonder_rule(key) else { return };
-    if w.effects
+    let envoys: u32 = wonder_effects(rules, game, actor)
+        .filter_map(|(_, source, effect)| match effect {
+            WonderEffect::EnvoysPerWonder(amount) if source == city => Some(*amount),
+            _ => None,
+        })
+        .sum();
+    game.players.get_mut(actor).unwrap().unassigned_envoys += envoys;
+    if wonder
+        .effects
         .iter()
         .any(|e| matches!(e, WonderEffect::BuilderCharges(_)))
     {
-        grant_existing_builder_charges(rules, game, actor);
+        grant_existing_builder_charges(rules, game, actor, city);
     }
-    for grant in w.grants {
-        match grant {
-            WonderGrant::ReligiousUnit(key, count) => {
+    for grant in &wonder.grants {
+        match *grant {
+            WonderGrant::QueuedReligiousUnit(..) => {}
+            WonderGrant::ReligiousUnit(ref key, count) => {
                 let religion = game
                     .cities
                     .get(city)
@@ -168,7 +175,7 @@ fn complete_wonder(
                     grant_units(rules, game, actor, city, key, count)
                 }
             }
-            WonderGrant::Unit(k, count) => grant_units(rules, game, actor, city, k, count),
+            WonderGrant::Unit(ref k, count) => grant_units(rules, game, actor, city, k, count),
             WonderGrant::Envoys(n) => game.players.get_mut(actor).unwrap().unassigned_envoys += n,
             WonderGrant::GovernorTitles(n) => {
                 game.players.get_mut(actor).unwrap().governor_titles += n
@@ -281,8 +288,8 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
                 .ids()
                 .filter(|id| {
                     *id != *actor
-                        && wonder_effects(game, *id)
-                            .any(|(_, e)| e == WonderEffect::ForeignScientistBoost)
+                        && wonder_effects(rules, game, *id)
+                            .any(|(_, _, e)| *e == WonderEffect::ForeignScientistBoost)
                 })
                 .collect();
             for owner in owners {
@@ -356,8 +363,8 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
                 .units
                 .get(kind)
                 .is_some_and(|d| d.domain == Domain::Sea)
-                && wonder_effects(game, *actor)
-                    .any(|(_, e)| e == WonderEffect::DuplicateTrainedNaval)
+                && wonder_effects(rules, game, *actor)
+                    .any(|(_, _, e)| *e == WonderEffect::DuplicateTrainedNaval)
             {
                 grant_units(rules, game, *actor, *city, kind, 1)
             }
@@ -370,9 +377,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
             }
         }
         GameEvent::CityCaptured { actor, city, .. } => {
-            if game.world.wonders.get("pyramids") == Some(city) {
-                grant_existing_builder_charges(rules, game, *actor);
-            }
+            grant_existing_builder_charges(rules, game, *actor, *city);
 
             if infrastructure_effects(rules, game, *actor)
                 .any(|(_, e)| matches!(e, InfrastructureEffect::CaptureProduction { .. }))
@@ -428,35 +433,58 @@ pub fn pending_unit_grants(game: &Game, actor: PlayerId) -> Vec<PendingUnitGrant
         .collect()
 }
 
-/// Called by the origin-aware factory after it has included the continuous Pyramids bonus.
-pub fn record_builder_wonder_charge(game: &mut Game, unit: UnitId) {
-    if let Some(u) = game.units.get(unit)
-        && u.kind == "builder"
-        && builder_charges(game, u.owner) > 0
-    {
-        game.systems
-            .ordinary_content
-            .pyramids_charged_units
-            .insert(unit);
+/// Record each installed source already included by the unit factory.
+pub fn record_builder_wonder_charge(rules: &Ruleset, game: &mut Game, unit: UnitId) {
+    if let Some(u) = game.units.get(unit) {
+        for (key, city) in &game.world.wonders {
+            if game.cities.get(*city).is_some_and(|c| c.owner == u.owner)
+                && rules.wonders.get(key).is_some_and(|w| {
+                    w.effects
+                        .iter()
+                        .any(|e| matches!(e, WonderEffect::BuilderCharges(_)))
+                })
+            {
+                game.systems
+                    .ordinary_content
+                    .builder_charged_units
+                    .entry(key.clone())
+                    .or_default()
+                    .insert(unit);
+            }
+        }
     }
 }
-fn grant_existing_builder_charges(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let ids: Vec<_> = game
-        .units
-        .iter()
-        .filter(|(_, u)| {
-            u.owner == actor && rules.units.get(&u.kind).is_some_and(|d| d.can_improve)
-        })
-        .map(|(id, _)| id)
-        .collect();
-    for id in ids {
-        if game
+fn grant_existing_builder_charges(rules: &Ruleset, game: &mut Game, actor: PlayerId, city: CityId) {
+    for (key, &source) in &game.world.wonders {
+        if source != city {
+            continue;
+        }
+        let Some(def) = rules.wonders.get(key) else {
+            continue;
+        };
+        let amount = def
+            .effects
+            .iter()
+            .filter_map(|effect| match effect {
+                WonderEffect::BuilderCharges(amount) => Some(*amount),
+                _ => None,
+            })
+            .sum::<u32>();
+        if amount == 0 {
+            continue;
+        }
+        let charged = game
             .systems
             .ordinary_content
-            .pyramids_charged_units
-            .insert(id)
-        {
-            game.units.get_mut(id).unwrap().charges += 1;
+            .builder_charged_units
+            .entry(key.clone())
+            .or_default();
+        for (id, unit) in game.units.iter_mut().filter(|(_, unit)| {
+            unit.owner == actor && rules.units.get(&unit.kind).is_some_and(|d| d.can_improve)
+        }) {
+            if charged.insert(id) {
+                unit.charges = unit.charges.saturating_add(amount);
+            }
         }
     }
 }

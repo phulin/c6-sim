@@ -3,8 +3,8 @@ mod beliefs;
 mod effects;
 mod promotions;
 mod view;
-use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use crate::lifecycle::remove_unit;
+use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 pub(crate) use beliefs::housing_sources;
 pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
 pub use effects::*;
@@ -242,9 +242,17 @@ pub fn purchase_cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> 
     {
         cost = cost * 85 / 100;
     }
-    if kind == "guru" && owns_wonder(game, actor, "meenakshi_temple") {
-        cost = cost * 70 / 100;
-    }
+    let wonder_discount: i32 = crate::ordinary_content::wonder_effects(rules, game, actor)
+        .filter_map(|(_, _, effect)| match effect {
+            crate::ordinary_content::WonderEffect::ReligiousUnitPurchaseDiscount(key, percent)
+                if key == kind =>
+            {
+                Some(*percent)
+            }
+            _ => None,
+        })
+        .sum();
+    cost = cost * i64::from((100 - wonder_discount).max(0)) / 100;
     if kind == "warrior_monk" {
         cost =
             cost * i64::from(
@@ -371,11 +379,7 @@ pub fn validate(
                 .get(*city)
                 .filter(|c| c.owner == actor)
                 .ok_or("owned city required")?;
-            let on_site = (game.world.wonders.get("stonehenge") == Some(city)
-                && game
-                    .board
-                    .get(u.plot)
-                    .is_some_and(|p| p.wonder.as_deref() == Some("stonehenge")))
+            let on_site = wonder_founding_site(rules, game, *city, u.plot)
                 || c.districts.iter().any(|id| {
                     game.districts.get(*id).is_some_and(|d| {
                         district_is(rules, &d.kind, "holy_site")
@@ -634,13 +638,28 @@ fn notify_majority_changed(game: &mut Game, city: CityId, before: Option<Religio
         }
     }
 }
+fn wonder_founding_site(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> bool {
+    game.board
+        .get(plot)
+        .and_then(|p| p.wonder.as_ref())
+        .is_some_and(|key| {
+            game.world.wonders.get(key) == Some(&city)
+                && rules.wonders.get(key).is_some_and(|w| {
+                    w.effects
+                        .contains(&crate::ordinary_content::WonderEffect::ProphetFoundingSite)
+                })
+        })
+}
+
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     // Defense in depth for direct library callers: failed commands are atomic.
     if let Err(error) = validate(rules, game, actor, &cmd) {
         return vec![format!("rejected religion command: {error}")];
     }
     match cmd {
-        Command::Promote { apostle, promotion } => promotions::promote(game, apostle, promotion),
+        Command::Promote { apostle, promotion } => {
+            promotions::promote(rules, game, apostle, promotion)
+        }
         Command::ConvertBarbarians { apostle } => {
             promotions::convert_barbarians(game, actor, apostle)
         }
@@ -948,7 +967,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
 }
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     reconcile(game);
-    promotions::refresh_pilgrims(game);
+    promotions::refresh_pilgrims(rules, game);
     grant_pending_wonder_units(rules, game);
     let sources: Vec<_> = game
         .cities
@@ -1234,7 +1253,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         p.diplomatic_favor = p.diplomatic_favor.saturating_add(favor);
         p.faith = p.faith.saturating_add(alliance_faith);
     }
-    promotions::refresh_pilgrims(game);
+    promotions::refresh_pilgrims(rules, game);
     let Some(religion) = effective_religion(game, actor) else {
         return vec![];
     };

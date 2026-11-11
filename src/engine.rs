@@ -8,7 +8,7 @@ pub(crate) use knowledge::observed_primitive_choices;
 mod events;
 pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event};
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
-pub const SNAPSHOT_VERSION: u32 = 11;
+pub const SNAPSHOT_VERSION: u32 = 12;
 mod commands;
 mod turn;
 use crate::{

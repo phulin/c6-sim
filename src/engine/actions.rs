@@ -667,7 +667,7 @@ fn apply_move(
             }
             events.extend(crate::tactics::on_unit_enter(rules, game, unit));
             crate::geography::unit_moved(rules, game, unit);
-            crate::religion::on_unit_moved(game);
+            crate::religion::on_unit_moved(rules, game);
             let actual_to = game.units.get(unit).map_or(to, |u| u.plot);
             emit_game_event(
                 game,
@@ -974,12 +974,12 @@ pub(super) fn spawn_unit_with_origin(
     crate::tactics::on_unit_created(rules, game, id);
     crate::civilization::complete::unit_created(rules, game, id, home, source);
     if rules.units[key].can_improve {
-        let mut bonus = crate::ordinary_content::builder_charges(game, actor);
+        let mut bonus = crate::ordinary_content::builder_charges(rules, game, actor);
         if source != ProductionSource::Grant {
             bonus += crate::ordinary_content::trained_builder_charges(rules, game, actor);
         }
         game.units.get_mut(id).unwrap().charges += bonus;
-        crate::ordinary_content::record_builder_wonder_charge(game, id);
+        crate::ordinary_content::record_builder_wonder_charge(rules, game, id);
     }
     if let Some(city) = home {
         if rules.units[key].can_improve {

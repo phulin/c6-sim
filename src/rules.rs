@@ -1,5 +1,5 @@
 use crate::{
-    model::{Era, Feature, Key, Terrain},
+    model::{Era, Key, Terrain},
     modifier::Modifier,
     yields::Yields,
 };
@@ -251,13 +251,17 @@ impl Default for PolicyEligibility {
     }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WonderDef {
     pub name: String,
     pub cost: i32,
     pub requirements: Requirements,
-    pub required_terrain: Option<Terrain>,
-    pub required_feature: Option<Feature>,
-    pub coastal: bool,
+    #[serde(default)]
+    pub placement: Vec<crate::ordinary_content::WonderPlacement>,
+    #[serde(default)]
+    pub effects: Vec<crate::ordinary_content::WonderEffect>,
+    #[serde(default)]
+    pub grants: Vec<crate::ordinary_content::WonderGrant>,
     pub yields: Yields,
     pub housing: i32,
     pub amenities: i32,

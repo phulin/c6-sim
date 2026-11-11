@@ -1,5 +1,18 @@
 //! One policy eligibility and slot formula for validation and redacted projections.
 use super::*;
+pub(crate) fn city_condition_references_valid(rules: &Ruleset, condition: &CityCondition) -> bool {
+    match condition {
+        CityCondition::District(key) | CityCondition::NoDistrict(key) => {
+            rules.districts.contains_key(key)
+        }
+        CityCondition::Building(key) => rules.buildings.contains_key(key),
+        CityCondition::BuildingEither(a, b) => {
+            rules.buildings.contains_key(a) && rules.buildings.contains_key(b)
+        }
+        _ => true,
+    }
+}
+
 pub(crate) fn validate_policy_definition(
     rules: &Ruleset,
     key: &str,
@@ -21,12 +34,6 @@ pub(crate) fn validate_policy_definition(
     }
     let district = |key: &Key| rules.districts.contains_key(key);
     let building = |key: &Key| rules.buildings.contains_key(key);
-    let condition_valid = |condition: &CityCondition| match condition {
-        CityCondition::District(key) | CityCondition::NoDistrict(key) => district(key),
-        CityCondition::Building(key) => building(key),
-        CityCondition::BuildingEither(a, b) => building(a) && building(b),
-        _ => true,
-    };
     let selector_valid = |selector: &ProductionSelector| match selector {
         ProductionSelector::Unit(key) => rules.units.contains_key(key),
         ProductionSelector::Classes(classes, _) => !classes.is_empty(),
@@ -48,7 +55,7 @@ pub(crate) fn validate_policy_definition(
         | PolicyEffect::Housing(condition, _)
         | PolicyEffect::Amenities(condition, _)
         | PolicyEffect::Loyalty(condition, _)
-        | PolicyEffect::Growth(condition, _) => condition_valid(condition),
+        | PolicyEffect::Growth(condition, _) => city_condition_references_valid(rules, condition),
         PolicyEffect::Adjacency(key, _) | PolicyEffect::BuildingYieldPercent(key, _) => {
             district(key)
         }
@@ -173,7 +180,7 @@ pub fn policy_slots(rules: &Ruleset, game: &Game, actor: PlayerId) -> Result<[u3
     for i in 0..4 {
         slots[i] = slots[i]
             .saturating_add(extra[i])
-            .saturating_add(policy_slot_bonus(game, actor, kinds[i]));
+            .saturating_add(policy_slot_bonus(rules, game, actor, kinds[i]));
     }
     if crate::civilization::traits::convert_military_slot(rules, p) && slots[0] > 0 {
         slots[0] -= 1;

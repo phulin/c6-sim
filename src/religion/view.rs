@@ -170,16 +170,11 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<Observat
                     })
                     .map(|d| d.plot)
                     .collect();
-                if game.world.wonders.get("stonehenge") == Some(&id) {
-                    for &u in &p.units {
-                        if let Some(u) = game.units.get(u)
-                            && game
-                                .board
-                                .get(u.plot)
-                                .is_some_and(|t| t.wonder.as_deref() == Some("stonehenge"))
-                        {
-                            founding_sites.insert(u.plot);
-                        }
+                for &u in &p.units {
+                    if let Some(unit) = game.units.get(u)
+                        && wonder_founding_site(rules, game, id, unit.plot)
+                    {
+                        founding_sites.insert(unit.plot);
                     }
                 }
                 let active_buildings = ["shrine", "temple"]

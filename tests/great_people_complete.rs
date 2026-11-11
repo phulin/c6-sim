@@ -463,7 +463,10 @@ fn race_rng_cost_snapshot_pass_discount_and_patronage_consumption() {
     let price = culture::recruitment_cost(&g, PlayerId(0), &d);
     assert_eq!(price, 6000);
     assert_eq!(culture::patronage_cost(&g, PlayerId(0), &d), 110000);
-    assert_eq!(culture::faith_patronage_cost(&g, PlayerId(0), &d), 75000);
+    assert_eq!(
+        culture::faith_patronage_cost(&r, &g, PlayerId(0), &d),
+        75000
+    );
     let before = serde_json::to_string(&g).unwrap();
     assert_eq!(culture::candidate(&g, Class::Scientist).unwrap().id, d.id);
     assert_eq!(before, serde_json::to_string(&g).unwrap());
@@ -761,16 +764,16 @@ fn mausoleum_charge_grant_and_revocation_are_explicit_and_idempotent() {
     g.world
         .wonders
         .insert("mausoleum_at_halicarnassus".into(), c);
-    culture::refresh_people_charge_grants(&mut g, PlayerId(0));
+    culture::refresh_people_charge_grants(&r, &mut g, PlayerId(0));
     assert_eq!(g.systems.culture.people[p as usize].charges, 3);
     assert_eq!(
         g.systems.culture.people[p as usize].charge_grants[&culture::ChargeGrantSource::Mausoleum],
         culture::ChargeGrantState::Active
     );
-    culture::refresh_people_charge_grants(&mut g, PlayerId(0));
+    culture::refresh_people_charge_grants(&r, &mut g, PlayerId(0));
     assert_eq!(g.systems.culture.people[p as usize].charges, 3);
     g.world.wonders.remove("mausoleum_at_halicarnassus");
-    culture::reconcile_people(&mut g);
+    culture::reconcile_people(&r, &mut g);
     assert_eq!(g.systems.culture.people[p as usize].charges, 2);
     assert_eq!(
         g.systems.culture.people[p as usize].charge_grants[&culture::ChargeGrantSource::Mausoleum],
@@ -1013,7 +1016,7 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
     );
     assert!(culture::on_hostile_person_entry(&mut game, PlayerId(1), PlotId(66)).is_empty());
     game.players.get_mut(PlayerId(0)).unwrap().alive = false;
-    culture::reconcile_people(&mut game);
+    culture::reconcile_people(&rules, &mut game);
     assert_eq!(
         game.systems.culture.people[abstract_person as usize].location,
         culture::PersonLocation::Retired
@@ -1188,7 +1191,7 @@ fn giant_death_robots_reject_commanders_and_unit_effect_merge_selects_whole_xp_s
         .unwrap()
         .units
         .retain(|&id| id != source);
-    culture::reconcile_people(&mut game);
+    culture::reconcile_people(&rules, &mut game);
     assert!(
         !game
             .systems

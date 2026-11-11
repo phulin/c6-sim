@@ -1180,7 +1180,7 @@ pub fn production_percent(
     }
 }
 pub fn turn_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    refresh_people_charge_grants(game, actor);
+    refresh_people_charge_grants(rules, game, actor);
     let gold = monopoly_gold(rules, game, actor);
     game.players.get_mut(actor).unwrap().gold += gold;
     for p in &mut game.systems.culture.people {
@@ -2128,18 +2128,6 @@ fn person_terrain_access(game: &Game, p: &Person, t: &Plot) -> bool {
             || admiral && empire_bonus(game, p.owner, EmpireBonusKind::NavalOcean) > 0)
 }
 pub fn install_people_rules(rules: &mut Ruleset) {
-    rules
-        .wonders
-        .entry("mausoleum_at_halicarnassus".into())
-        .or_insert_with(|| WonderDef {
-            name: "Mausoleum at Halicarnassus".into(),
-            cost: 40000,
-            requirements: Requirements {
-                civic: Some("defensive_tactics".into()),
-                ..Requirements::default()
-            },
-            ..WonderDef::default()
-        });
     for (key, name, capacity) in [
         ("toys", "Toys", 4),
         ("cosmetics", "Cosmetics", 4),
@@ -2168,13 +2156,11 @@ pub enum ChargeGrantState {
     Revoked,
 }
 /// Store the source and explicit revocation rather than deriving remaining charges in queries.
-pub fn refresh_people_charge_grants(game: &mut Game, actor: PlayerId) {
-    let owned = game
-        .world
-        .wonders
-        .get("mausoleum_at_halicarnassus")
-        .and_then(|c| game.cities.get(*c))
-        .is_some_and(|c| c.owner == actor);
+pub fn refresh_people_charge_grants(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let owned =
+        crate::ordinary_content::wonder_effects(rules, game, actor).any(|(_, _, effect)| {
+            *effect == crate::ordinary_content::WonderEffect::EngineerChargeGrant
+        });
     for p in &mut game.systems.culture.people {
         if p.owner != actor
             || !roster()
@@ -2201,47 +2187,6 @@ pub fn refresh_people_charge_grants(game: &mut Game, actor: PlayerId) {
     }
 }
 
-pub fn great_people_wonder_allowed(
-    game: &Game,
-    city: CityId,
-    key: &str,
-    plot: PlotId,
-) -> Result<(), String> {
-    if key == "mausoleum_at_halicarnassus"
-        && (!game
-            .board
-            .get(plot)
-            .is_some_and(|t| !crate::query::is_water(t))
-            || !game.board.neighbors(plot).iter().any(|p| {
-                game.districts.iter().any(|(_, d)| {
-                    d.city == city
-                        && d.plot == *p
-                        && district_family(&d.kind) == "harbor"
-                        && crate::production::district_operational(d)
-                })
-            }))
-    {
-        return Err("Mausoleum requires land adjacent to an owned Harbor".into());
-    }
-    Ok(())
-}
-pub fn mausoleum_coast_yields(game: &Game, city: CityId, plot: PlotId) -> Yields {
-    if game.world.wonders.get("mausoleum_at_halicarnassus") == Some(&city)
-        && game
-            .board
-            .get(plot)
-            .is_some_and(|t| t.terrain == Terrain::Coast)
-    {
-        Yields {
-            science: 100,
-            culture: 100,
-            faith: 100,
-            ..Yields::ZERO
-        }
-    } else {
-        Yields::ZERO
-    }
-}
 /// Reactions to one committed semantic fact; claim code never invokes these twice.
 pub fn on_great_people_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
     use crate::engine::GameEvent;
@@ -2287,19 +2232,25 @@ pub fn on_great_people_event(rules: &Ruleset, game: &mut Game, event: &crate::en
             actor,
             item: Production::Wonder { kind, .. },
             ..
-        } if kind == "mausoleum_at_halicarnassus" => refresh_people_charge_grants(game, *actor),
+        } if rules.wonders.get(kind).is_some_and(|w| {
+            w.effects
+                .contains(&crate::ordinary_content::WonderEffect::EngineerChargeGrant)
+        }) =>
+        {
+            refresh_people_charge_grants(rules, game, *actor)
+        }
         GameEvent::CityCaptured {
             actor,
             previous_owner,
             ..
         } => {
-            refresh_people_charge_grants(game, *actor);
-            refresh_people_charge_grants(game, *previous_owner);
+            refresh_people_charge_grants(rules, game, *actor);
+            refresh_people_charge_grants(rules, game, *previous_owner);
         }
         GameEvent::CityLiberated { .. } => {
             let actors: Vec<_> = game.players.ids().collect();
             for actor in actors {
-                refresh_people_charge_grants(game, actor);
+                refresh_people_charge_grants(rules, game, actor);
             }
         }
         _ => {}
@@ -2357,10 +2308,10 @@ pub fn move_person_to(game: &mut Game, index: u32, plot: PlotId, movement: crate
         PersonLocation::Retired => unreachable!("validated mobile person"),
     }
 }
-pub fn reconcile_people(game: &mut Game) {
+pub fn reconcile_people(rules: &Ruleset, game: &mut Game) {
     let actors: Vec<_> = game.players.ids().collect();
     for actor in actors {
-        refresh_people_charge_grants(game, actor);
+        refresh_people_charge_grants(rules, game, actor);
     }
     let eliminated: Vec<_> = game
         .systems
@@ -2464,14 +2415,14 @@ pub fn city_great_people_points(
     };
     let mut points = BTreeMap::<Class, i32>::new();
     let mut oracle = 0;
-    for (id, effect) in crate::ordinary_content::wonder_effects(game, c.owner) {
+    for (_, id, effect) in crate::ordinary_content::wonder_effects(rules, game, c.owner) {
         if id != city {
             continue;
         }
         match effect {
-            crate::ordinary_content::WonderEffect::DistrictGreatPeople(n) => oracle += n,
+            crate::ordinary_content::WonderEffect::DistrictGreatPeople(n) => oracle += *n,
             crate::ordinary_content::WonderEffect::GreatPeople { class, points: n } => {
-                *points.entry(class).or_default() += n
+                *points.entry(*class).or_default() += *n
             }
             _ => {}
         }
@@ -2560,11 +2511,11 @@ pub fn great_people_points_per_turn(
                     .flat_map(|(_, d)| d.operating_buildings())
                     .filter(|building| {
                         crate::civilization::is_kind(
-                                rules,
-                                crate::civilization::ContentKind::Building,
-                                building,
-                                key,
-                            )
+                            rules,
+                            crate::civilization::ContentKind::Building,
+                            building,
+                            key,
+                        )
                     })
                     .count();
                 *points.entry(*class).or_default() += flat * count as i32;

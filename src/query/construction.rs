@@ -885,10 +885,7 @@ fn wonder_placement(
     if !c.territory.contains(&plot) || facts.protected_plots.contains(&plot) {
         return Err("invalid wonder placement".into());
     }
-    let metadata = crate::ordinary_content::wonder_rule(kind);
-    let mountain = metadata
-        .as_ref()
-        .is_some_and(|w| w.placement.contains(&WonderPlacement::Mountain));
+    let mountain = def.placement.contains(&WonderPlacement::Mountain);
     require(
         map.check(plot, |p| {
             p.owner == Some(c.owner)
@@ -897,235 +894,169 @@ fn wonder_placement(
                 && p.wonder.is_none()
                 && (p.terrain != TileTerrain::Mountain || mountain)
                 && !map.natural_wonders.contains(&plot)
-                && def.required_terrain.is_none_or(|t| t == p.terrain)
-                && def.required_feature.is_none_or(|f| p.feature == Some(f))
         }),
         "invalid wonder placement",
         uncertain,
     )?;
     let adjacent = map.geometry.neighbors(plot);
-    if def.coastal {
-        require(
-            map.any(adjacent.iter().copied(), |id| {
-                map.check(id, super::is_water)
+    for placement in &def.placement {
+        use WonderPlacement::*;
+        let check = match placement {
+            FoundedReligion => Check::from(player.religion.is_some()),
+            Land => map.check(plot, |p| {
+                !super::is_water(p) && p.terrain != TileTerrain::Mountain
             }),
-            "wonder requires adjacent water",
-            uncertain,
-        )?;
-    }
-    if matches!(
-        kind,
-        "hagia_sophia" | "meenakshi_temple" | "mahabodhi_temple"
-    ) {
-        if player.religion.is_none() {
-            return Err("religious wonder requires a founded religion".into());
-        }
-        require(
-            map.any(adjacent.iter().copied(), |id| {
-                map.district(rules, city, id, "holy_site", false).and(
-                    if kind == "mahabodhi_temple" {
-                        map.district(rules, city, id, "temple", true)
-                    } else {
-                        Check::Yes
-                    },
-                )
+            Flat => map.check(plot, |p| !p.hills),
+            Hills => map.check(plot, |p| p.hills),
+            Water => map.check(plot, super::is_water),
+            Coast => map
+                .check(plot, |p| p.terrain == TileTerrain::Coast)
+                .and(map.lake(plot).not()),
+            Lake => map.lake(plot),
+            Mountain => map.check(plot, |p| p.terrain == TileTerrain::Mountain),
+            AdjacentLand => map.any(adjacent.iter().copied(), |id| {
+                map.check(id, |p| !super::is_water(p))
             }),
-            "adjacent Holy Site (with temple for Mahabodhi) required",
-            uncertain,
-        )?;
-        if kind == "mahabodhi_temple" {
-            require(
-                map.check(plot, |p| p.feature == Some(Feature::Woods)),
-                "Mahabodhi Temple requires woods",
-                uncertain,
-            )?;
-        }
-        if kind == "hagia_sophia" {
-            require(
-                map.check(plot, |p| !p.hills),
-                "Hagia Sophia requires flat land",
-                uncertain,
-            )?;
-        }
-    }
-    if kind == "mont_st_michel" {
-        require(
-            map.check(plot, |p| {
-                matches!(p.feature, Some(Feature::Marsh | Feature::Floodplains))
+            AdjacentCoast => map.any(adjacent.iter().copied(), |id| {
+                map.check(id, super::is_water).and(map.lake(id).not())
             }),
-            "Mont St. Michel requires marsh or floodplains",
-            uncertain,
-        )?;
-    }
-    if kind == "mausoleum_at_halicarnassus" {
-        require(
-            map.check(plot, |p| !super::is_water(p))
-                .and(map.any(adjacent.iter().copied(), |id| {
-                    map.district(rules, city, id, "harbor", false)
-                })),
-            "Mausoleum requires land adjacent to an owned Harbor",
-            uncertain,
-        )?;
-    }
-    if let Some(w) = metadata {
-        for placement in w.placement {
-            use WonderPlacement::*;
-            let check = match placement {
-                Land => map.check(plot, |p| {
-                    !super::is_water(p) && p.terrain != TileTerrain::Mountain
-                }),
-                Flat => map.check(plot, |p| !p.hills),
-                Hills => map.check(plot, |p| p.hills),
-                Water => map.check(plot, super::is_water),
-                Coast => map
-                    .check(plot, |p| p.terrain == TileTerrain::Coast)
-                    .and(map.lake(plot).not()),
-                Lake => map.lake(plot),
-                Mountain => map.check(plot, |p| p.terrain == TileTerrain::Mountain),
-                AdjacentLand => map.any(adjacent.iter().copied(), |id| {
-                    map.check(id, |p| !super::is_water(p))
-                }),
-                AdjacentCoast => map.any(adjacent.iter().copied(), |id| {
-                    map.check(id, super::is_water).and(map.lake(id).not())
-                }),
-                River | AdjacentRiver => map.check(plot, |p| p.river),
-                AdjacentMountain => map.any(adjacent.iter().copied(), |id| {
-                    map.check(id, |p| p.terrain == TileTerrain::Mountain)
-                }),
-                AdjacentDistrict(k) => map.any(adjacent.iter().copied(), |id| {
-                    if k == "city_center" {
-                        Check::from(id == c.plot)
-                    } else {
-                        map.district(rules, city, id, k, false)
+            River | AdjacentRiver => map.check(plot, |p| p.river),
+            AdjacentMountain => map.any(adjacent.iter().copied(), |id| {
+                map.check(id, |p| p.terrain == TileTerrain::Mountain)
+            }),
+            AdjacentDistrict(k) => map.any(adjacent.iter().copied(), |id| {
+                if k == "city_center" {
+                    Check::from(id == c.plot)
+                } else {
+                    map.district(rules, city, id, k, false)
+                }
+            }),
+            AdjacentBuilding(k) => map.any(adjacent.iter().copied(), |id| {
+                map.district(rules, city, id, k, true)
+            }),
+            AdjacentDistrictWithBuilding(district, building) => {
+                map.any(adjacent.iter().copied(), |id| {
+                    map.district(rules, city, id, district, false)
+                        .and(map.district(rules, city, id, building, true))
+                })
+            }
+            AdjacentBuildingEither(a, b) => map.any(adjacent.iter().copied(), |id| {
+                map.district(rules, city, id, a, true)
+                    .or(map.district(rules, city, id, b, true))
+            }),
+            AdjacentCapital => {
+                Check::from(player.capital == Some(city) && adjacent.contains(&c.plot))
+            }
+            AdjacentResource(k) => {
+                let may_be_masked = matches!(map.tiles, Tiles::Known { .. })
+                    && rules
+                        .resources
+                        .get(k)
+                        .and_then(|r| r.reveal_technology.as_ref())
+                        .is_some_and(|t| !player.technologies.contains(t));
+                map.any(adjacent.iter().copied(), |id| match map.tile(id) {
+                    Some(p) if !may_be_masked || p.resource.is_some() => {
+                        Check::from(p.resource.as_deref() == Some(k))
                     }
-                }),
-                AdjacentBuilding(k) => map.any(adjacent.iter().copied(), |id| {
-                    map.district(rules, city, id, k, true)
-                }),
-                AdjacentBuildingEither(a, b) => map.any(adjacent.iter().copied(), |id| {
-                    map.district(rules, city, id, a, true)
-                        .or(map.district(rules, city, id, b, true))
-                }),
-                AdjacentCapital => {
-                    Check::from(player.capital == Some(city) && adjacent.contains(&c.plot))
-                }
-                AdjacentResource(k) => {
-                    let may_be_masked = matches!(map.tiles, Tiles::Known { .. })
-                        && rules
-                            .resources
-                            .get(k)
-                            .and_then(|r| r.reveal_technology.as_ref())
-                            .is_some_and(|t| !player.technologies.contains(t));
-                    map.any(adjacent.iter().copied(), |id| match map.tile(id) {
-                        Some(p) if !may_be_masked || p.resource.is_some() => {
-                            Check::from(p.resource.as_deref() == Some(k))
-                        }
-                        _ => Check::Unknown,
-                    })
-                }
-                AdjacentImprovement(k) => map.any(adjacent.iter().copied(), |id| {
-                    map.check(id, |p| {
-                        p.improvement
-                            .as_ref()
-                            .is_some_and(|i| i.kind == k && !i.pillaged)
-                    })
-                }),
-                Feature(f) => map.check(plot, |p| p.feature == Some(f)),
-                FeatureEither(a, b) => {
-                    map.check(plot, |p| p.feature == Some(a) || p.feature == Some(b))
-                }
-                Terrain(t) => map.check(plot, |p| p.terrain == t),
-                GrasslandOrPlains => map.check(plot, |p| {
-                    matches!(p.terrain, TileTerrain::Grassland | TileTerrain::Plains)
-                }),
-                TundraOrSnow => map.check(plot, |p| {
-                    matches!(p.terrain, TileTerrain::Tundra | TileTerrain::Snow)
-                }),
-                NotTundraSnow => map.check(plot, |p| {
-                    !matches!(p.terrain, TileTerrain::Tundra | TileTerrain::Snow)
-                }),
-                ContinentDifferent => {
-                    match (map.continent(plot), facts.original_capital_continent) {
-                        (Some(a), Some(b)) => Check::from(*a != b),
-                        _ => Check::Unknown,
-                    }
-                }
-                AdjacentTwoHarbors => {
-                    let (mut count, mut unknown) = (0, 0);
-                    for id in &adjacent {
-                        match map.tile(*id) {
-                            Some(p) => {
-                                if let Some(d) = p.district {
-                                    match map.districts.get(&d) {
-                                        Some(d) if d.kind == "harbor" => count += 1,
-                                        None => unknown += 1,
-                                        _ => {}
-                                    }
+                    _ => Check::Unknown,
+                })
+            }
+            AdjacentImprovement(k) => map.any(adjacent.iter().copied(), |id| {
+                map.check(id, |p| {
+                    p.improvement
+                        .as_ref()
+                        .is_some_and(|i| i.kind == *k && !i.pillaged)
+                })
+            }),
+            Feature(f) => map.check(plot, |p| p.feature == Some(*f)),
+            FeatureEither(a, b) => {
+                map.check(plot, |p| p.feature == Some(*a) || p.feature == Some(*b))
+            }
+            Terrain(t) => map.check(plot, |p| p.terrain == *t),
+            GrasslandOrPlains => map.check(plot, |p| {
+                matches!(p.terrain, TileTerrain::Grassland | TileTerrain::Plains)
+            }),
+            TundraOrSnow => map.check(plot, |p| {
+                matches!(p.terrain, TileTerrain::Tundra | TileTerrain::Snow)
+            }),
+            NotTundraSnow => map.check(plot, |p| {
+                !matches!(p.terrain, TileTerrain::Tundra | TileTerrain::Snow)
+            }),
+            ContinentDifferent => match (map.continent(plot), facts.original_capital_continent) {
+                (Some(a), Some(b)) => Check::from(*a != b),
+                _ => Check::Unknown,
+            },
+            AdjacentTwoHarbors => {
+                let (mut count, mut unknown) = (0, 0);
+                for id in &adjacent {
+                    match map.tile(*id) {
+                        Some(p) => {
+                            if let Some(d) = p.district {
+                                match map.districts.get(&d) {
+                                    Some(d) if d.kind == "harbor" => count += 1,
+                                    None => unknown += 1,
+                                    _ => {}
                                 }
                             }
-                            None => unknown += 1,
                         }
-                    }
-                    if count >= 2 {
-                        Check::Yes
-                    } else if count + unknown >= 2 {
-                        Check::Unknown
-                    } else {
-                        Check::No
+                        None => unknown += 1,
                     }
                 }
-                Bridge | Canal => {
-                    let h = map.geometry.hex(plot).ok_or("invalid wonder plot")?;
-                    map.any((0..3).map(PlotId), |direction| {
-                        let a = map.geometry.id_at(h.neighbor(direction.0 as usize));
-                        let b = map.geometry.id_at(h.neighbor(direction.0 as usize + 3));
-                        match (a, b) {
-                            (Some(a), Some(b)) => {
-                                if matches!(placement, Canal) {
-                                    let end = |id| match map.tile(id) {
-                                        None => Check::Unknown,
-                                        Some(p) if super::is_water(p) || p.city.is_some() => {
-                                            Check::Yes
-                                        }
-                                        Some(p) => p.district.map_or(Check::No, |id| {
-                                            map.districts.get(&id).map_or(Check::Unknown, |d| {
-                                                Check::from(d.kind == "canal")
-                                            })
+                if count >= 2 {
+                    Check::Yes
+                } else if count + unknown >= 2 {
+                    Check::Unknown
+                } else {
+                    Check::No
+                }
+            }
+            Bridge | Canal => {
+                let h = map.geometry.hex(plot).ok_or("invalid wonder plot")?;
+                map.any((0..3).map(PlotId), |direction| {
+                    let a = map.geometry.id_at(h.neighbor(direction.0 as usize));
+                    let b = map.geometry.id_at(h.neighbor(direction.0 as usize + 3));
+                    match (a, b) {
+                        (Some(a), Some(b)) => {
+                            if matches!(placement, Canal) {
+                                let end = |id| match map.tile(id) {
+                                    None => Check::Unknown,
+                                    Some(p) if super::is_water(p) || p.city.is_some() => Check::Yes,
+                                    Some(p) => p.district.map_or(Check::No, |id| {
+                                        map.districts.get(&id).map_or(Check::Unknown, |d| {
+                                            Check::from(d.kind == "canal")
+                                        })
+                                    }),
+                                };
+                                end(a).and(end(b))
+                            } else {
+                                map.check(a, |p| !super::is_water(p))
+                                    .and(map.check(b, |p| !super::is_water(p)))
+                                    .and(map.any(
+                                        (1..3).filter_map(|j| {
+                                            map.geometry
+                                                .id_at(h.neighbor((direction.0 as usize + j) % 6))
                                         }),
-                                    };
-                                    end(a).and(end(b))
-                                } else {
-                                    map.check(a, |p| !super::is_water(p))
-                                        .and(map.check(b, |p| !super::is_water(p)))
-                                        .and(map.any(
-                                            (1..3).filter_map(|j| {
-                                                map.geometry.id_at(
-                                                    h.neighbor((direction.0 as usize + j) % 6),
-                                                )
-                                            }),
-                                            |id| map.check(id, super::is_water),
-                                        ))
-                                        .and(map.any(
-                                            (4..6).filter_map(|j| {
-                                                map.geometry.id_at(
-                                                    h.neighbor((direction.0 as usize + j) % 6),
-                                                )
-                                            }),
-                                            |id| map.check(id, super::is_water),
-                                        ))
-                                }
+                                        |id| map.check(id, super::is_water),
+                                    ))
+                                    .and(map.any(
+                                        (4..6).filter_map(|j| {
+                                            map.geometry
+                                                .id_at(h.neighbor((direction.0 as usize + j) % 6))
+                                        }),
+                                        |id| map.check(id, super::is_water),
+                                    ))
                             }
-                            _ => Check::No,
                         }
-                    })
-                }
-            };
-            require(
-                check,
-                &format!("wonder {kind} placement requirement {placement:?} unmet"),
-                uncertain,
-            )?;
-        }
+                        _ => Check::No,
+                    }
+                })
+            }
+        };
+        require(
+            check,
+            &format!("wonder {kind} placement requirement {placement:?} unmet"),
+            uncertain,
+        )?;
     }
     Ok(())
 }
@@ -1501,6 +1432,38 @@ fn truth_acquisition_assessment(
     }
     Ok(assessment)
 }
+pub(crate) fn truth_wonder_placement(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: &str,
+    plot: PlotId,
+) -> Result<(), String> {
+    let c = game.cities.get(city).ok_or("unknown city")?;
+    let player = game.players.get(c.owner).ok_or("unknown owner")?;
+    let cf = city_facts(rules, game, city, &[]).ok_or("unknown city")?;
+    let mut facts = placement_facts(game, c.owner);
+    if crate::culture::protected_plot(game, plot) {
+        facts.protected_plots.insert(plot);
+    }
+    let map = truth_map(game);
+    let context = ConstructionContext {
+        rules,
+        player,
+        city_id: city,
+        city: c,
+        city_facts: &cf,
+        facts: &facts,
+        map: &map,
+    };
+    let mut uncertain = None;
+    wonder_placement(&context, plot, kind, &mut uncertain)?;
+    if let Some(reason) = uncertain {
+        return Err(format!("incomplete placement context: {reason}"));
+    }
+    Ok(())
+}
+
 pub(super) fn truth_can_acquire(
     rules: &Ruleset,
     game: &Game,

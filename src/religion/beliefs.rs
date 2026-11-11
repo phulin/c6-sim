@@ -95,25 +95,6 @@ pub fn beliefs() -> Vec<Belief> {
     .collect()
 }
 pub fn install_rules(rules: &mut Ruleset) {
-    use crate::rules::{Requirements, WonderDef};
-    for (key, name, civic, faith) in [
-        ("meenakshi_temple", "Meenakshi Temple", "civil_service", 300),
-        ("mont_st_michel", "Mont St. Michel", "divine_right", 200),
-    ] {
-        rules.wonders.entry(key.into()).or_insert(WonderDef {
-            name: name.into(),
-            cost: 71000,
-            yields: Yields {
-                faith,
-                ..Yields::ZERO
-            },
-            requirements: Requirements {
-                civic: Some(civic.into()),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-    }
     // Remove legacy placeholder effects for choices this implementation rejects.
     for belief in unsupported_beliefs() {
         rules.beliefs.remove(belief.key);

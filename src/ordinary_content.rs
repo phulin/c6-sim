@@ -14,7 +14,7 @@ mod wonders;
 pub use effects::*;
 pub use events::*;
 pub use infrastructure::*;
-pub use wonders::{wonder_allowed, wonder_rule, wonder_rules};
+pub use wonders::wonder_allowed;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TradeScope {
@@ -201,15 +201,17 @@ pub enum PolicyEffect {
     SpaceportResourcesAndPower,
     CombatRange(i32),
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderPlacement {
+    FoundedReligion,
     FeatureEither(Feature, Feature),
     GrasslandOrPlains,
     Mountain,
     Lake,
     AdjacentLand,
     AdjacentCapital,
-    AdjacentBuildingEither(&'static str, &'static str),
+    AdjacentBuildingEither(Key, Key),
+    AdjacentDistrictWithBuilding(Key, Key),
     Bridge,
     Land,
     Flat,
@@ -220,10 +222,10 @@ pub enum WonderPlacement {
     River,
     AdjacentRiver,
     AdjacentMountain,
-    AdjacentDistrict(&'static str),
-    AdjacentBuilding(&'static str),
-    AdjacentResource(&'static str),
-    AdjacentImprovement(&'static str),
+    AdjacentDistrict(Key),
+    AdjacentBuilding(Key),
+    AdjacentResource(Key),
+    AdjacentImprovement(Key),
     Feature(Feature),
     Terrain(Terrain),
     TundraOrSnow,
@@ -232,9 +234,15 @@ pub enum WonderPlacement {
     AdjacentTwoHarbors,
     Canal,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderEffect {
     ForeignScientistBoost,
+    SpreadCharges(u32),
+    GuruProximityMovement(i32),
+    ReligiousUnitPurchaseDiscount(Key, i32),
+    ApostleMartyrPromotion,
+    ProphetFoundingSite,
+    EngineerChargeGrant,
     LakeYields(Yields),
     LakeAmenities,
     CityAppeal(i32),
@@ -265,8 +273,8 @@ pub enum WonderEffect {
     },
     FortDefense(i32),
     MarshAdjacentAppeal(i32),
-    CityYields(CityCondition<&'static str>, Yields),
-    CityYieldPercent(CityCondition<&'static str>, Yields),
+    CityYields(CityCondition, Yields),
+    CityYieldPercent(CityCondition, Yields),
     RegionalYields {
         radius: u32,
         yields: Yields,
@@ -277,7 +285,7 @@ pub enum WonderEffect {
         empire: bool,
         terrain: Option<Terrain>,
         feature: Option<Feature>,
-        improvement: Option<&'static str>,
+        improvement: Option<Key>,
         hills: Option<bool>,
         exclude_floodplains: bool,
         yields: Yields,
@@ -300,10 +308,10 @@ pub enum WonderEffect {
     Tourism(TourismSource, i32),
     GovernorYieldPercent(Yields),
     SuzerainYieldPercent(i32),
-    Resource(&'static str, i32),
+    Resource(Key, i32),
     ImprovementAmenities {
         radius: u32,
-        kinds: &'static [&'static str],
+        kinds: Vec<Key>,
         amount: i32,
     },
     MineQuarryProduction(i32),
@@ -334,10 +342,11 @@ pub enum WonderEffect {
     },
     ForeignContinentYields(Yields),
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderGrant {
-    ReligiousUnit(&'static str, u32),
-    Unit(&'static str, u32),
+    ReligiousUnit(Key, u32),
+    QueuedReligiousUnit(Key, u32),
+    Unit(Key, u32),
     Envoys(u32),
     GovernorTitles(u32),
     DiplomaticVictory(u32),
@@ -351,26 +360,13 @@ pub enum WonderGrant {
     AllUnitsPromotion,
     ForeignContinentLowerTierBuildings,
 }
-#[derive(Clone, Debug)]
-pub struct WonderRule {
-    pub key: &'static str,
-    pub name: &'static str,
-    pub cost: i32,
-    pub technology: Option<&'static str>,
-    pub civic: Option<&'static str>,
-    pub placement: Vec<WonderPlacement>,
-    pub yields: Yields,
-    pub housing: i32,
-    pub amenities: i32,
-    pub effects: Vec<WonderEffect>,
-    pub grants: Vec<WonderGrant>,
-}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub completed_wonder_grants: BTreeSet<Key>,
     pub government_building_titles: BTreeSet<(CityId, Key)>,
     pub pending_units: Vec<PendingUnitGrant>,
-    pub pyramids_charged_units: BTreeSet<UnitId>,
+    #[serde(default)]
+    pub builder_charged_units: std::collections::BTreeMap<Key, BTreeSet<UnitId>>,
     pub capture_production_until: std::collections::BTreeMap<PlayerId, u32>,
     pub legacy_cards: std::collections::BTreeMap<PlayerId, BTreeSet<String>>,
 }

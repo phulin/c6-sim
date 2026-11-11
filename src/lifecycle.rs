@@ -51,8 +51,11 @@ pub(crate) fn remove_unit(game: &mut Game, unit: UnitId) {
     game.systems.npc.units.remove(&unit);
     game.systems
         .ordinary_content
-        .pyramids_charged_units
-        .remove(&unit);
+        .builder_charged_units
+        .retain(|_, units| {
+            units.remove(&unit);
+            !units.is_empty()
+        });
     // Carrier cargo follows the rules-aware air checkpoint, which reports its loss.
     game.systems.air.aircraft.remove(&unit);
     crate::espionage::unit_removed(game, unit);

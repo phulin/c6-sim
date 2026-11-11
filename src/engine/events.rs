@@ -162,7 +162,7 @@ fn reconcile_entities(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>)
     crate::npc::reconcile(game);
     crate::religion::reconcile(game);
     crate::civilization::complete::reconcile(game);
-    crate::culture::reconcile_people(game);
+    crate::culture::reconcile_people(rules, game);
     crate::trade::reconcile(game);
 }
 

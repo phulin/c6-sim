@@ -639,14 +639,62 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             !matches!(
                 rule.source,
                 crate::production_rules::ProductionRuleSource::Policy(_)
+                    | crate::production_rules::ProductionRuleSource::Wonder(_)
             )
         }),
-        "policy production rules belong in their policy definitions",
+        "policy and wonder production rules belong in their definitions",
     )?;
     for d in rules.wonders.values() {
         require(d.cost > 0, "invalid wonder cost")?;
         validate_requirements(rules, &d.requirements)?;
         validate_modifiers(rules, &d.modifiers)?;
+        use crate::ordinary_content::{
+            WonderEffect, WonderGrant, WonderPlacement, city_condition_references_valid,
+        };
+        for placement in &d.placement {
+            let valid = match placement {
+                WonderPlacement::AdjacentDistrict(key) => rules.districts.contains_key(key),
+                WonderPlacement::AdjacentBuilding(key) => rules.buildings.contains_key(key),
+                WonderPlacement::AdjacentBuildingEither(a, b) => {
+                    rules.buildings.contains_key(a) && rules.buildings.contains_key(b)
+                }
+                WonderPlacement::AdjacentDistrictWithBuilding(district, building) => {
+                    rules.districts.contains_key(district) && rules.buildings.contains_key(building)
+                }
+                WonderPlacement::AdjacentResource(key) => rules.resources.contains_key(key),
+                WonderPlacement::AdjacentImprovement(key) => rules.improvements.contains_key(key),
+                _ => true,
+            };
+            require(valid, "invalid wonder placement reference")?;
+        }
+        for effect in &d.effects {
+            let valid = match effect {
+                WonderEffect::ReligiousUnitPurchaseDiscount(key, _) => {
+                    rules.units.contains_key(key)
+                }
+                WonderEffect::Resource(key, _) => rules.resources.contains_key(key),
+                WonderEffect::PlotYields { improvement, .. } => improvement
+                    .as_ref()
+                    .is_none_or(|key| rules.improvements.contains_key(key)),
+                WonderEffect::ImprovementAmenities { kinds, .. } => {
+                    kinds.iter().all(|key| rules.improvements.contains_key(key))
+                }
+                WonderEffect::CityYields(condition, _)
+                | WonderEffect::CityYieldPercent(condition, _) => {
+                    city_condition_references_valid(rules, condition)
+                }
+                _ => true,
+            };
+            require(valid, "invalid wonder effect reference")?;
+        }
+        for grant in &d.grants {
+            if let WonderGrant::Unit(key, _)
+            | WonderGrant::ReligiousUnit(key, _)
+            | WonderGrant::QueuedReligiousUnit(key, _) = grant
+            {
+                require(rules.units.contains_key(key), "invalid wonder unit grant")?;
+            }
+        }
     }
     for (key, d) in &rules.projects {
         require(

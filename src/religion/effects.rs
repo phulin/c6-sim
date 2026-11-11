@@ -1,4 +1,5 @@
 use super::*;
+use crate::ordinary_content::{WonderEffect, WonderGrant};
 
 pub fn has_belief(game: &Game, religion: ReligionId, key: &str) -> bool {
     has(game, religion, key)
@@ -362,7 +363,7 @@ pub(super) fn tactical_strength(
     n += adjacent
         * 2
         * crate::civilization::complete::player_flanking_multiplier(rules, game, u.owner);
-    n += movement_bonus(game, u) * 5;
+    n += movement_bonus(rules, game, u) * 5;
     if u.kind == "inquisitor"
         && game
             .board
@@ -395,8 +396,8 @@ pub(super) fn tactical_strength(
     }
     n
 }
-pub fn on_unit_moved(game: &mut Game) {
-    super::promotions::refresh_pilgrims(game);
+pub fn on_unit_moved(rules: &Ruleset, game: &mut Game) {
+    super::promotions::refresh_pilgrims(rules, game);
 }
 pub fn religion_limit(game: &Game) -> usize {
     game.max_religions
@@ -462,7 +463,12 @@ pub fn unit_created(rules: &Ruleset, game: &mut Game, unit: UnitId, city: CityId
     let bonus = policy_charges
         + if matches!(kind.as_str(), "apostle" | "missionary") {
             u32::from(building(rules, game, city, "mosque"))
-                + u32::from(owns_wonder(game, actor, "hagia_sophia"))
+                + crate::ordinary_content::wonder_effects(rules, game, actor)
+                    .filter_map(|(_, _, effect)| match effect {
+                        WonderEffect::SpreadCharges(amount) => Some(*amount),
+                        _ => None,
+                    })
+                    .sum::<u32>()
         } else {
             0
         };
@@ -483,7 +489,7 @@ pub fn unit_created(rules: &Ruleset, game: &mut Game, unit: UnitId, city: CityId
     if kind == "apostle" {
         let extra = crate::diplomacy::religious_extra_promotions(game, city, "apostle");
         game.systems.religion.extra_promotions.insert(unit, extra);
-        super::promotions::offer(game, actor, unit);
+        super::promotions::offer(rules, game, actor, unit);
     }
 }
 
@@ -552,26 +558,24 @@ pub fn on_military_district_pillaged(game: &mut Game, district: DistrictId) {
         game.systems.religion.surviving_dar_e_mehr.remove(&d.city);
     }
 }
-pub(super) fn owns_wonder(game: &Game, owner: PlayerId, key: &str) -> bool {
-    game.world
-        .wonders
-        .get(key)
-        .and_then(|c| game.cities.get(*c))
-        .is_some_and(|c| c.owner == owner)
-}
-pub fn movement_bonus(game: &Game, unit: &Unit) -> i32 {
-    i32::from(
-        matches!(
-            unit.kind.as_str(),
-            "apostle" | "missionary" | "guru" | "inquisitor"
-        ) && owns_wonder(game, unit.owner, "meenakshi_temple")
-            && game.units.iter().any(|(_, u)| {
-                u.owner == unit.owner
-                    && u.kind == "guru"
-                    && u.plot != unit.plot
-                    && near(game, u.plot, unit.plot, 1)
-            }),
-    )
+pub fn movement_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
+    if !matches!(
+        unit.kind.as_str(),
+        "apostle" | "missionary" | "guru" | "inquisitor"
+    ) || !game.units.iter().any(|(_, other)| {
+        other.owner == unit.owner
+            && other.kind == "guru"
+            && other.plot != unit.plot
+            && near(game, other.plot, unit.plot, 1)
+    }) {
+        return 0;
+    }
+    crate::ordinary_content::wonder_effects(rules, game, unit.owner)
+        .filter_map(|(_, _, effect)| match effect {
+            WonderEffect::GuruProximityMovement(amount) => Some(*amount),
+            _ => None,
+        })
+        .sum()
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PendingReligiousUnit {
@@ -585,39 +589,53 @@ pub fn wonder_completed(rules: &Ruleset, game: &mut Game, city: CityId, key: &st
         return;
     };
     let actor = c.owner;
-    if !matches!(
-        key,
-        "hagia_sophia" | "meenakshi_temple" | "mahabodhi_temple" | "mont_st_michel"
-    ) || !game.systems.religion.wonder_rewards.insert(key.into())
-    {
+    let Some(wonder) = rules.wonders.get(key) else {
+        return;
+    };
+    let mut spread_charges = 0u32;
+    let mut refresh_martyr = false;
+    for effect in &wonder.effects {
+        match *effect {
+            WonderEffect::SpreadCharges(amount) => {
+                spread_charges = spread_charges.saturating_add(amount);
+            }
+            WonderEffect::ApostleMartyrPromotion => refresh_martyr = true,
+            _ => {}
+        }
+    }
+    let queued = wonder.grants.iter().filter_map(|grant| {
+        if let WonderGrant::QueuedReligiousUnit(kind, count) = grant {
+            Some(PendingReligiousUnit {
+                owner: actor,
+                city,
+                kind: kind.clone(),
+                count: *count,
+            })
+        } else {
+            None
+        }
+    });
+    if spread_charges == 0 && !refresh_martyr && queued.clone().next().is_none() {
         return;
     }
-    if key == "hagia_sophia" {
+    if !game.systems.religion.wonder_rewards.insert(key.into()) {
+        return;
+    }
+    if spread_charges > 0 {
         for (_, u) in game.units.iter_mut().filter(|(_, u)| {
             u.owner == actor && matches!(u.kind.as_str(), "apostle" | "missionary")
         }) {
-            u.charges = u.charges.saturating_add(1);
+            u.charges = u.charges.saturating_add(spread_charges);
         }
     }
-    if key == "mahabodhi_temple" || key == "meenakshi_temple" {
-        game.systems
-            .religion
-            .pending_wonder_units
-            .push(PendingReligiousUnit {
-                owner: actor,
-                city,
-                kind: if key == "mahabodhi_temple" {
-                    "apostle"
-                } else {
-                    "guru"
-                }
-                .into(),
-                count: 2,
-            });
+    let pending = &mut game.systems.religion.pending_wonder_units;
+    let previous = pending.len();
+    pending.extend(queued);
+    if pending.len() != previous {
         grant_pending_wonder_units(rules, game);
     }
-    if key == "mont_st_michel" {
-        super::promotions::refresh_pilgrims(game);
+    if refresh_martyr {
+        super::promotions::refresh_pilgrims(rules, game);
     }
 }
 pub(super) fn grant_pending_wonder_units(rules: &Ruleset, game: &mut Game) {
@@ -666,61 +684,6 @@ pub(super) fn grant_pending_wonder_units(rules: &Ruleset, game: &mut Game) {
             game.systems.religion.pending_wonder_units.push(reward);
         }
     }
-}
-pub fn wonder_allowed(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    key: &str,
-    plot: PlotId,
-) -> Result<(), String> {
-    if !matches!(
-        key,
-        "hagia_sophia" | "meenakshi_temple" | "mahabodhi_temple" | "mont_st_michel"
-    ) {
-        return Ok(());
-    }
-    let c = game.cities.get(city).ok_or("unknown city")?;
-    let p = game.board.get(plot).ok_or("unknown plot")?;
-    if key == "mont_st_michel" {
-        return if matches!(p.feature, Some(Feature::Marsh | Feature::Floodplains)) {
-            Ok(())
-        } else {
-            Err("Mont St. Michel requires marsh or floodplains".into())
-        };
-    }
-    if game
-        .players
-        .get(c.owner)
-        .is_none_or(|p| p.religion.is_none())
-    {
-        return Err("religious wonder requires a founded religion".into());
-    }
-    if !c.districts.iter().any(|id| {
-        game.districts.get(*id).is_some_and(|d| {
-            district_is(rules, &d.kind, "holy_site")
-                && crate::production::district_operational(d)
-                && near(game, d.plot, plot, 1)
-                && (key != "mahabodhi_temple"
-                    || d.operating_buildings().any(|actual| {
-                        crate::civilization::is_kind(
-                            rules,
-                            crate::civilization::ContentKind::Building,
-                            actual,
-                            "temple",
-                        )
-                    }))
-        })
-    }) {
-        return Err("adjacent Holy Site (with temple for Mahabodhi) required".into());
-    }
-    if key == "mahabodhi_temple" && p.feature != Some(Feature::Woods) {
-        return Err("Mahabodhi Temple requires woods".into());
-    }
-    if key == "hagia_sophia" && p.hills {
-        return Err("Hagia Sophia requires flat land".into());
-    }
-    Ok(())
 }
 /// Religious healing runs before the owner's movement and attack counters reset.
 pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {

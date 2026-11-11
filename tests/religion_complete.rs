@@ -461,9 +461,9 @@ fn pilgrim_chaplain_and_heathen_conversion_have_live_effects() {
         "heathen_conversion".into(),
     ]);
     g.board.get_mut(PlotId(11)).unwrap().wonder = Some("crater_lake".into());
-    religion::on_unit_moved(&mut g);
+    religion::on_unit_moved(&r, &mut g);
     assert_eq!(g.units.get(apostle).unwrap().charges, 6);
-    religion::on_unit_moved(&mut g);
+    religion::on_unit_moved(&r, &mut g);
     assert_eq!(g.units.get(apostle).unwrap().charges, 6);
     let warrior = add_unit(&mut g, PlayerId(0), PlotId(11), "warrior", None, 0);
     assert_eq!(
@@ -598,7 +598,7 @@ fn religious_wonders_grant_units_charges_promotions_and_guru_auras_once() {
     );
     assert_eq!(religion::purchase_cost(&r, &g, a, "guru"), Some(7000));
     assert_eq!(
-        religion::movement_bonus(&g, g.units.get(apostle).unwrap()),
+        religion::movement_bonus(&r, &g, g.units.get(apostle).unwrap()),
         1
     );
     g.world.wonders.insert("mont_st_michel".into(), a);

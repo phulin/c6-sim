@@ -2,7 +2,7 @@
 //! evaluation. Serialized declarations are the canonical unit-rate definitions.
 use super::*;
 use crate::civilization::{Ability, traits::Trait};
-use crate::ordinary_content::{self, WonderEffect};
+use crate::ordinary_content;
 
 fn rule(
     source: ProductionRuleSource,
@@ -39,42 +39,6 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
     use ProductionRuleSource as Source;
     use ProductionScope::{City, Empire};
     let mut out = Vec::new();
-    for wonder in ordinary_content::wonder_rules() {
-        if !rules.wonders.contains_key(wonder.key) {
-            continue;
-        }
-        for effect in &wonder.effects {
-            match effect {
-                WonderEffect::UnitProduction { class, percent } => out.push(rule(
-                    Source::Wonder(wonder.key.into()),
-                    classes(vec![*class]),
-                    *percent,
-                    Empire,
-                )),
-                // Existing bounded Kilwa semantics: 15 local with at least one,
-                // another 15 empire-wide with two militaristic suzerain states.
-                WonderEffect::SuzerainYieldPercent(_) => {
-                    let mut local = rule(
-                        Source::Wonder(wonder.key.into()),
-                        UnitSelector::CombatStrength,
-                        15,
-                        City,
-                    );
-                    local.requires = Some(Fact::MilitaristicSuzerains);
-                    out.push(local);
-                    let mut empire = rule(
-                        Source::Wonder(wonder.key.into()),
-                        UnitSelector::CombatStrength,
-                        15,
-                        Empire,
-                    );
-                    empire.requires = Some(Fact::MultipleMilitaristicSuzerains);
-                    out.push(empire);
-                }
-                _ => {}
-            }
-        }
-    }
     for building in ordinary_content::INFRASTRUCTURE {
         for effect in building.effects {
             if let ordinary_content::InfrastructureEffect::SettlerProduction(percent) = effect {

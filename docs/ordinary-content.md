@@ -5,11 +5,14 @@ It uses public Civilopedia and Civilization Wiki descriptions. It does not use
 original game code, reproduce its ordering or RNG, or establish native parity.
 
 `ordinary_content::install_rules` runs after the ordinary base catalog and before
-civilization replacements are derived. Religion and Great People retain ownership
-of their specialized wonder definitions and grants. Immutable `PolicyRule`,
-`WonderRule`, `InfrastructureRule`, and `BuildingAbility` tables describe bounded
-selectors and typed effects. They are not an entity/component system or an
-interpreter for arbitrary statistics. Player choices remain external commands.
+civilization replacements are derived. World wonder placement, ongoing effects
+and completion grants are authored once and installed in the serializable
+`Ruleset.wonders` definitions. Production, legality, and ordinary effect consumers
+borrow the installed definition, including for stock identities. Religion and
+Great People keep their existing state machines for queued religious units,
+promotions, and engineer charges. Player choices remain external commands.
+Authored wonder JSON uses `placement` for terrain, feature and coastal
+requirements. The loader rejects the former standalone placement fields.
 
 ## Sources and profile
 
@@ -145,6 +148,13 @@ including individual building pillage state. Preserve buildings use effective
 appeal and require unimproved adjacent tiles. Base building yields, powered
 bonuses, training experience, great-person points, and Great Work slots remain
 with their respective existing consumers.
+
+Great Work slot and tourism rules still include identity-specific wonder hooks
+in the culture subsystem. Appeal and environmental hooks for Eiffel Tower,
+Golden Gate Bridge, Great Bath, Biosphère, and Taj Mahal retain their existing
+identity-specific behavior. These hooks are migration gaps for same-key
+customization. The typed effect catalog also contains metadata whose mechanics
+remain bounded by the existing simulator coverage.
 
 ## Simulator parameters and limits
 

@@ -39,7 +39,7 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
                     class,
                     points: recruitment_cost(game, actor, d),
                     gold: patronage_cost(game, actor, d),
-                    faith: faith_patronage_cost(game, actor, d),
+                    faith: faith_patronage_cost(rules, game, actor, d),
                     passed: game
                         .systems
                         .culture

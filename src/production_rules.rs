@@ -173,7 +173,7 @@ impl ProductionContext<'_> {
     }
     fn quantity(&self, rule: &UnitProductionRule) -> i32 {
         match &rule.source {
-            ProductionRuleSource::Policy(_) => 0,
+            ProductionRuleSource::Policy(_) | ProductionRuleSource::Wonder(_) => 0,
             ProductionRuleSource::Government(k) => i32::from(self.player.government == *k),
             ProductionRuleSource::Civilization(k) => i32::from(self.player.civilization == *k),
             ProductionRuleSource::Leader(k) => i32::from(self.player.leader == *k),
@@ -225,6 +225,40 @@ pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
                         percent: *percent,
                     });
                 }
+            }
+        }
+    }
+    for activated in context.activated {
+        let ProductionRuleSource::Wonder(key) = &activated.source else {
+            continue;
+        };
+        let Some(wonder) = context.rules.wonders.get(key) else {
+            continue;
+        };
+        for (index, effect) in wonder.effects.iter().enumerate() {
+            use crate::ordinary_content::WonderEffect;
+            let percent = match *effect {
+                WonderEffect::UnitProduction { class, percent } if context.unit.class == class => {
+                    percent
+                }
+                WonderEffect::SuzerainYieldPercent(percent)
+                    if UnitSelector::CombatStrength.matches(context.unit_key, context.unit) =>
+                {
+                    let local = activated.city_plot == context.city.plot
+                        && context.fact(ProductionFactKind::MilitaristicSuzerains) > 0;
+                    let empire =
+                        context.fact(ProductionFactKind::MultipleMilitaristicSuzerains) > 0;
+                    percent.saturating_mul(i32::from(local) + i32::from(empire))
+                }
+                _ => continue,
+            }
+            .saturating_mul(activated.quantity);
+            if percent != 0 {
+                contributions.push(ProductionContribution {
+                    rule: format!("wonder:{key}:{index}"),
+                    source: activated.source.clone(),
+                    percent,
+                });
             }
         }
     }

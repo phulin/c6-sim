@@ -437,7 +437,7 @@ fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Uni
         + crate::tactics::movement_bonus(rules, game, id)
         + crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind)
         + crate::rock_bands::movement_bonus(game, id)
-        + crate::religion::movement_bonus(game, unit)
+        + crate::religion::movement_bonus(rules, game, unit)
         + crate::ordinary_content::unit_movement_bonus(rules, game, id);
     let policy_range = if d.ranged > 0 || d.bombard > 0 {
         crate::ordinary_content::active_policy_effects(rules, game, unit.owner)
@@ -769,7 +769,7 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
             crate::diplomacy::adjacency_bonus(game, d.city, family, base)
         });
     let mut adjacency =
-        base + bonus + crate::ordinary_content::extra_district_adjacency(game, plot, family);
+        base + bonus + crate::ordinary_content::extra_district_adjacency(rules, game, plot, family);
     if let Some(player) = game
         .board
         .get(plot)
@@ -1067,7 +1067,7 @@ pub fn trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
         + crate::culture::trade_capacity_bonus(game, actor) as i64
         + crate::congress::trade_capacity_bonus(game, actor) as i64
         + crate::civilization::complete::trade_capacity_bonus(rules, game, actor) as i64
-        + crate::ordinary_content::trade_capacity_bonus(game, actor) as i64
+        + crate::ordinary_content::trade_capacity_bonus(rules, game, actor) as i64
         + cities as i64)
         .max(0) as usize
 }
@@ -1224,7 +1224,6 @@ pub fn worked_plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: Plot
     tile_yields(rules, game, plot)
         + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
         + crate::diplomacy::special_improvement_yields(rules, game, city, plot)
-        + crate::culture::mausoleum_coast_yields(game, city, plot)
         + crate::ordinary_content::plot_yields(rules, game, city, plot)
 }
 
