@@ -62,8 +62,10 @@ not fully establish the behavior:
   territory and war state determine the new budget. Existing preserve/levy
   transfers keep their orders, and snapshots preserve their historical budgets.
 
-This feature does not claim exact/native parity, change ordinary Heavy Chariot
-readiness, or complete general movement/turn rules. Tests cover actual EndTurn
+[Ordinary chariots](chariot-readiness.md) now install their own open-terrain
+bonuses; [Longships](longship-mobility.md) extend readiness to sea-only Coast
+conditions. This remains an approximate profile, not native parity or complete
+general movement/turn rules. Tests cover actual EndTurn
 and successive Move commands, exclusions, entry/exit behavior, policy stacking,
 custom capabilities/removal, escort limits/sharing, production/purchase,
 upgrade/capture exhaustion, observation agreement, RNG purity and snapshots.

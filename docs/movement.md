@@ -103,3 +103,10 @@ allowance. These installed definition capabilities do not modify continuous
 `unit_stats` or grant extra movement after entering a qualifying tile mid-turn.
 The recorded budget survives leaving it. Ordinary movement, escorts and policy
 grants consume the same assigned allowance.
+
+
+Heavy Chariot and War-Cart each install an open-terrain +1 starting grant through
+the same [chariot readiness](chariot-readiness.md) capability. Viking Longship
+installs sea-only [Coast readiness](longship-mobility.md) +1. Their base movement
+remains distinct from the assigned budget, and subsequent entry/exit grants
+nothing. The sea timing is an explicit public-rule inference.

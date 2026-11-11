@@ -442,12 +442,13 @@ unrelated custom requirements without changing the immutable Canal definition
 for other players.
 
 
-A remaining authoring problem is duplicate stock-definition ownership.
-`content.rs` constructs ordinary units before `standard_rules/units.rs` replaces
-overlapping keys; declaring a capability in the first constructor can silently
-lose it. Unique templates also mix inherited fields with implicit resets.
-The next bounded correction is one construction owner per ordinary unit and
-explicit inherit/set/clear semantics for contested unique capabilities. Preserve
-the final installed catalog and immutable runtime/custom-definition boundary;
-this needs no generic scripting system or runtime normalization. Consolidating
-trait ability and coverage declarations is a separate follow-on.
+Stock ordinary units now have one construction owner: `standard_rules/units.rs`.
+The superseded `content.rs` table/constructor is removed; religious units keep
+existing ownership in their religion domain. A required unique template must
+exist, and starting movement explicitly uses Set/Clear declarations instead of
+implicit suppression during cloning. Other existing template fields retain their
+current inheritance rules. The resolved stock catalog was byte-identical across
+this ownership refactor. Runtime and caller-customized definitions remain
+immutable inputs; no normalization runs during queries or snapshot loading.
+See [unit definition ownership](unit-definitions.md). Trait ability and coverage
+declarations remain a separate authoring cleanup.
