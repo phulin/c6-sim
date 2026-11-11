@@ -40,11 +40,7 @@ pub(super) fn step_allowed(
     let Some(player) = game.players.get(actor) else {
         return false;
     };
-    if tile.terrain == Terrain::Mountain
-        && !tile.improvement.as_ref().is_some_and(|i| {
-            !i.pillaged && matches!(i.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
-        })
-    {
+    if tile.terrain == Terrain::Mountain && !crate::movement::tunnel_portal(tile) {
         return false;
     }
     let sea = water(game, next);
@@ -117,9 +113,7 @@ pub fn find_path(
             if !player.discovered.contains(&next) && next != goal {
                 continue;
             }
-            let tunnel = tile.improvement.as_ref().is_some_and(|i| {
-                !i.pillaged && matches!(i.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
-            });
+            let tunnel = crate::movement::tunnel_portal(tile);
             if !step_allowed(rules, game, actor, from, to, plot, next) {
                 continue;
             }

@@ -103,6 +103,7 @@ struct StepCost {
     price: MovementPoints,
     spend_up_to_price: bool,
     stop: bool,
+    strict: bool,
 }
 
 impl StepCost {
@@ -111,6 +112,7 @@ impl StepCost {
             price: self.price.max(peer.price),
             spend_up_to_price: self.spend_up_to_price && peer.spend_up_to_price,
             stop: self.stop || peer.stop,
+            strict: self.strict || peer.strict,
         }
     }
 
@@ -157,6 +159,7 @@ fn step_cost(
         price,
         spend_up_to_price: transition,
         stop: profile.affected_by_zone_of_control && zone_of_control,
+        strict: false,
     }
 }
 
@@ -209,10 +212,33 @@ pub(crate) fn prepare_step(
     let player = game.players.get(unit.owner).ok_or("unknown unit owner")?;
     let visible = player.visible.contains(&to);
     let escort = crate::tactics::escort(game, id);
+    let observed_tunnel = known_tunnel(game, unit.owner, unit.plot, to);
+    if game.board.distance(unit.plot, to) != Some(1) && !observed_tunnel {
+        return Err("destination is neither adjacent nor a known tunnel exit".into());
+    }
+    if game.board.distance(unit.plot, to) != Some(1) {
+        for member in std::iter::once(id).chain(escort) {
+            let participant = game.units.get(member).ok_or("missing escort")?;
+            if !rules
+                .units
+                .get(&participant.kind)
+                .is_some_and(|def| def.domain == Domain::Land)
+                || participant.movement < MovementPoints::from_whole(2)
+                || !known_tunnel(game, unit.owner, participant.plot, to)
+            {
+                return Err("tunnel traversal requires a land unit and two movement points".into());
+            }
+        }
+    }
     if !visible {
         for member in std::iter::once(id).chain(escort) {
             let member_unit = game.units.get(member).ok_or("missing escort")?;
-            member_ready(member_unit, game.board.distance(member_unit.plot, to))?;
+            if member_unit.movement.is_empty()
+                || game.board.distance(member_unit.plot, to) != Some(1)
+                    && !known_tunnel(game, unit.owner, member_unit.plot, to)
+            {
+                return Err("movement participant cannot reach destination".into());
+            }
             if let Some(tile) = player.known_plots.get(&to) {
                 let capabilities = super::movement_capabilities(rules, game, member)
                     .ok_or("unknown movement capabilities")?;
@@ -224,7 +250,9 @@ pub(crate) fn prepare_step(
     }
     match resolve_step(rules, game, id, to, visible, escort) {
         Ok(plan) => Ok(plan),
-        Err(_) if !visible => Ok(StepPlan::Stop { escort }),
+        Err(_) if !visible || observed_tunnel && !truth_tunnel(game, unit.plot, to) => {
+            Ok(StepPlan::Stop { escort })
+        }
         Err(error) => Err(error),
     }
 }
@@ -272,16 +300,6 @@ fn resolve_step(
     })
 }
 
-fn member_ready(unit: &Unit, distance: Option<u32>) -> Result<(), &'static str> {
-    if unit.movement.is_empty() {
-        return Err("movement participant is exhausted");
-    }
-    if distance != Some(1) {
-        return Err("move must be adjacent");
-    }
-    Ok(())
-}
-
 pub(crate) fn ignores_closed_borders(kind: &str, class: UnitClass) -> bool {
     kind == "rock_band" || class == UnitClass::Religious && kind != "inquisitor"
 }
@@ -294,7 +312,11 @@ fn member_cost(
     classify_hidden: bool,
 ) -> Result<(StepCost, bool), String> {
     let unit = game.units.get(id).ok_or("unknown unit")?;
-    if game.board.distance(unit.plot, to) != Some(1) {
+    let definition = rules.units.get(&unit.kind).ok_or("unknown unit kind")?;
+    let adjacent = game.board.distance(unit.plot, to) == Some(1);
+    if !adjacent
+        && (definition.domain != Domain::Land || !known_tunnel(game, unit.owner, unit.plot, to))
+    {
         return Err("destination is not adjacent".into());
     }
     let entry = super::assess_entry(rules, game, id, to, classify_hidden);
@@ -315,7 +337,25 @@ fn member_cost(
     let zone_of_control =
         profile.affected_by_zone_of_control && super::zone_of_control(rules, game, unit.owner, to);
     Ok((
-        step_cost(unit, profile, &step, zone_of_control),
+        {
+            let ordinary = step_cost(unit, profile, &step, zone_of_control);
+            if (!adjacent || ordinary.price > MovementPoints::from_whole(2))
+                && definition.domain == Domain::Land
+                && known_tunnel(game, unit.owner, unit.plot, to)
+            {
+                if !truth_tunnel(game, unit.plot, to) {
+                    return Err("known tunnel route is obstructed".into());
+                }
+                StepCost {
+                    price: MovementPoints::from_whole(2),
+                    strict: true,
+                    spend_up_to_price: false,
+                    stop: ordinary.stop,
+                }
+            } else {
+                ordinary
+            }
+        },
         entry == super::Entry::HiddenBlock,
     ))
 }
@@ -338,6 +378,13 @@ fn member_affordability(
     let Some(cost) = cost else {
         return Affordability::Unresolved;
     };
+    if cost.strict {
+        return if cost.price <= remaining {
+            Affordability::Affordable
+        } else {
+            Affordability::Unaffordable
+        };
+    }
     if cost.spend_up_to_price
         || cost.price <= remaining
         || full.is_some_and(|full| remaining.can_step(cost.price, full))
@@ -414,6 +461,26 @@ pub fn observed_affordability(
             .flatten()
     };
     let cost = |id, unit: &Unit| {
+        let tunnel = || {
+            observation
+                .unit_movement
+                .get(&id)
+                .is_some_and(|caps| caps.domain == Domain::Land)
+                && observed_tunnel(observation, unit.plot, to)
+        };
+        let adjacent = geometry.distance(unit.plot, to) == Some(1);
+        if !adjacent && tunnel() {
+            return Some(StepCost {
+                price: MovementPoints::from_whole(2),
+                strict: true,
+                spend_up_to_price: false,
+                stop: observation
+                    .movement_cost_profiles
+                    .get(&id)
+                    .is_some_and(|p| p.affected_by_zone_of_control)
+                    && zone_of_control,
+            });
+        }
         let profile = *observation.movement_cost_profiles.get(&id)?;
         let edge = (unit.plot.min(to), unit.plot.max(to));
         let step = StepTerrain {
@@ -424,7 +491,19 @@ pub fn observed_affordability(
             embark_facility: observation.embark_facilities.contains(&unit.plot)
                 || observation.embark_facilities.contains(&to),
         };
-        Some(step_cost(unit, profile, &step, zone_of_control))
+        let ordinary = step_cost(unit, profile, &step, zone_of_control);
+        Some(
+            if ordinary.price > MovementPoints::from_whole(2) && tunnel() {
+                StepCost {
+                    price: MovementPoints::from_whole(2),
+                    strict: true,
+                    spend_up_to_price: false,
+                    stop: ordinary.stop,
+                }
+            } else {
+                ordinary
+            },
+        )
     };
     let full = |id, unit: &Unit| {
         unit.movement_start.or_else(|| {
@@ -445,7 +524,10 @@ pub fn observed_affordability(
     let Some(peer) = own_unit(escort) else {
         return own_affordability.and(Affordability::Unresolved);
     };
-    if member_ready(peer, geometry.distance(peer.plot, to)).is_err() {
+    if peer.movement.is_empty()
+        || geometry.distance(peer.plot, to) != Some(1)
+            && !observed_tunnel(observation, peer.plot, to)
+    {
         return Affordability::Unaffordable;
     }
     let combined = own
@@ -458,4 +540,74 @@ pub fn observed_affordability(
             full(escort, peer),
         )),
     )
+}
+
+fn truth_tunnel(game: &Game, from: PlotId, to: PlotId) -> bool {
+    game.board
+        .get(from)
+        .is_some_and(|p| !super::is_water(p) && p.terrain != crate::model::Terrain::Mountain)
+        && crate::movement::tunnel_exits(game.board.geometry(), from, |id| game.board.get(id))
+            .contains(&to)
+}
+fn known_tunnel(game: &Game, owner: crate::ids::PlayerId, from: PlotId, to: PlotId) -> bool {
+    game.players.get(owner).is_some_and(|player| {
+        let from_tile = if player.visible.contains(&from) {
+            game.board.get(from)
+        } else {
+            player.known_plots.get(&from)
+        };
+        from_tile
+            .is_some_and(|p| !super::is_water(p) && p.terrain != crate::model::Terrain::Mountain)
+            && crate::movement::tunnel_exits(game.board.geometry(), from, |id| {
+                if player.visible.contains(&id) {
+                    game.board.get(id)
+                } else {
+                    player.known_plots.get(&id)
+                }
+            })
+            .contains(&to)
+    })
+}
+fn observed_tunnel(observation: &Observation, from: PlotId, to: PlotId) -> bool {
+    crate::hex::HexGeometry::new(observation.width, observation.height, observation.wrap_x)
+        .is_some_and(|geometry| {
+            crate::movement::tunnel_exits(geometry, from, |id| observation.known_tiles.get(&id))
+                .contains(&to)
+        })
+}
+/// Adjacent orders plus tunnel exits derived only from actor knowledge. Unknown
+/// components never disclose hidden portals or unexplored destinations.
+pub fn observed_destinations(observation: &Observation, id: UnitId) -> Vec<PlotId> {
+    let Some(unit) = observation
+        .units
+        .iter()
+        .find(|(candidate, _)| *candidate == id)
+        .and_then(|(_, view)| view.owned.as_ref())
+    else {
+        return vec![];
+    };
+    let Some(geometry) =
+        crate::hex::HexGeometry::new(observation.width, observation.height, observation.wrap_x)
+    else {
+        return vec![];
+    };
+    let mut destinations = geometry.neighbors(unit.plot);
+    if observation
+        .unit_movement
+        .get(&id)
+        .is_some_and(|caps| caps.domain == Domain::Land)
+        && observation
+            .known_tiles
+            .get(&unit.plot)
+            .is_some_and(|p| !super::is_water(p) && p.terrain != crate::model::Terrain::Mountain)
+    {
+        for exit in crate::movement::tunnel_exits(geometry, unit.plot, |id| {
+            observation.known_tiles.get(&id)
+        }) {
+            if !destinations.contains(&exit) {
+                destinations.push(exit);
+            }
+        }
+    }
+    destinations
 }

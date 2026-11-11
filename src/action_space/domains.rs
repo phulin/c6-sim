@@ -60,7 +60,7 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
                     .filter(|unit| unit.owner == o.player_id)
                     .map(|unit| (peer, unit))
             });
-        let destinations = neighbors(o, u.plot)
+        let destinations = crate::query::movement::observed_destinations(o, *id)
             .into_iter()
             .filter(|plot| {
                 observed_member_can_enter(rules, o, *id, u, *plot, &active_traders)
@@ -72,7 +72,7 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
             })
             .collect::<Vec<_>>();
         if !destinations.is_empty() {
-            out.push(ActionFamily::Navigation(NavigationOptions{unit:*id,destinations}),Availability::Conditional{reason:"Adjacent order resolution may reveal an obstruction or stop at inaccessible terrain".into()},vec![]);
+            out.push(ActionFamily::Navigation(NavigationOptions{unit:*id,destinations}),Availability::Conditional{reason:"Movement order resolution may reveal an obstruction or stop at inaccessible terrain".into()},vec![]);
         }
         if def.can_found
             && !crate::ordinary_content::no_settlers_for_player(rules, &o.player)
@@ -168,7 +168,11 @@ fn can_found_from_view(o: &Observation, plot: PlotId) -> bool {
             && t.owner.is_none_or(|p| p == o.player_id)
             && t.feature.is_none_or(|feature| {
                 o.domains.congress.as_ref().is_none_or(|congress| {
-                    crate::congress::feature_clear_allowed_from_laws(&congress.active, o.turn, feature)
+                    crate::congress::feature_clear_allowed_from_laws(
+                        &congress.active,
+                        o.turn,
+                        feature,
+                    )
                 })
             })
     }) && !o.air.fallout.contains_key(&plot)

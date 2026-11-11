@@ -1,0 +1,545 @@
+use c6_sim::{
+    Command, MovementPoints as Mp, RouteTier, Simulator, action_space,
+    content::stock_ruleset,
+    engine::MovementResult,
+    ids::{PlayerId, PlotId, UnitId},
+    model::{Improvement, Terrain, Unit},
+    query,
+    setup::{GameConfig, new_game},
+    tactics, visibility,
+};
+const ACTOR: PlayerId = PlayerId(0);
+const RIVAL: PlayerId = PlayerId(1);
+fn fixture() -> (Simulator, UnitId, PlotId, PlotId, Vec<PlotId>) {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.units = Default::default();
+    game.systems.geography = Default::default();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+    }
+    for plot in &mut game.board.plots {
+        *plot = Default::default();
+    }
+    game.board.river_edges.clear();
+    game.players.get_mut(ACTOR).unwrap().met.insert(RIVAL);
+    game.players.get_mut(RIVAL).unwrap().met.insert(ACTOR);
+    let width = game.board.width;
+    let from = PlotId(width * 2 + 2);
+    let to = PlotId(width * 2 + 7);
+    let mountains = (3..7)
+        .map(|col| PlotId(width * 2 + col))
+        .collect::<Vec<_>>();
+    for &id in &mountains {
+        game.board.get_mut(id).unwrap().terrain = Terrain::Mountain;
+    }
+    for (id, kind) in [
+        (mountains[0], "mountain_tunnel"),
+        (mountains[3], "qhapaq_nan"),
+    ] {
+        let plot = game.board.get_mut(id).unwrap();
+        plot.owner = Some(RIVAL);
+        plot.improvement = Some(Improvement {
+            kind: kind.into(),
+            pillaged: false,
+        });
+    }
+    let id = game.units.insert(Unit {
+        owner: ACTOR,
+        kind: "warrior".into(),
+        plot: from,
+        hp: 100,
+        movement: Mp::from_whole(4),
+        movement_start: Some(Mp::from_whole(4)),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    game.players.get_mut(ACTOR).unwrap().units.push(id);
+    let mut sim = Simulator::new(rules.into(), game).unwrap();
+    know(&mut sim);
+    (sim, id, from, to, mountains)
+}
+fn know(sim: &mut Simulator) {
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let plots: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .map(|id| (id, sim.game.board.get(id).unwrap().clone()))
+        .collect();
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.visible.extend(plots.iter().map(|(id, _)| *id));
+    player.discovered.extend(plots.iter().map(|(id, _)| *id));
+    player.known_plots.extend(plots);
+}
+fn command(unit: UnitId, to: PlotId) -> Command {
+    Command::MoveUnit { unit, to }
+}
+fn offered(sim: &Simulator, unit: UnitId, to: PlotId) -> bool {
+    let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
+    action_space::from_observation(&sim.rules, &view).contains(&command(unit, to))
+}
+fn reject_unchanged(sim: &mut Simulator, id: UnitId, to: PlotId) {
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.validate(ACTOR, &command(id, to)).is_err());
+    assert!(sim.execute(ACTOR, command(id, to)).is_err());
+    assert_eq!(before, sim.snapshot_json().unwrap());
+}
+#[test]
+fn shared_mixed_portals_cross_bare_mountain_chain_for_flat_two_points() {
+    let (mut sim, id, from, to, _) = fixture();
+    let exit = sim.game.board.get_mut(to).unwrap();
+    exit.hills = true;
+    exit.feature = Some(c6_sim::model::Feature::Woods);
+    exit.road = RouteTier::Railroad;
+    sim.game.board.get_mut(from).unwrap().road = RouteTier::Railroad;
+    know(&mut sim);
+    assert!(offered(&sim, id, to));
+    assert_eq!(
+        query::movement_cost(&sim.rules, &sim.game, id, to).unwrap(),
+        Mp::from_whole(2)
+    );
+    let rng = sim.game.rng.clone();
+    let outcome = sim
+        .execute(ACTOR, command(id, to))
+        .unwrap()
+        .movement
+        .unwrap();
+    assert_eq!(outcome.result, MovementResult::Moved { to });
+    assert_eq!(outcome.remaining, Some(Mp::from_whole(2)));
+    assert_eq!(sim.game.rng, rng);
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert!(offered(&restored, id, from));
+    restored.execute(ACTOR, command(id, from)).unwrap();
+    assert_eq!(restored.game.units.get(id).unwrap().movement, Mp::ZERO);
+}
+#[test]
+fn no_mountain_stops_water_exits_disconnected_or_pillaged_portals() {
+    for variant in 0..6 {
+        let (mut sim, id, _, to, mountains) = fixture();
+        let target = match variant {
+            0 => mountains[3],
+            1 => {
+                sim.game.board.get_mut(to).unwrap().terrain = Terrain::Coast;
+                to
+            }
+            2 => {
+                sim.game.board.get_mut(mountains[1]).unwrap().terrain = Terrain::Grassland;
+                to
+            }
+            3 => {
+                sim.game
+                    .board
+                    .get_mut(mountains[3])
+                    .unwrap()
+                    .improvement
+                    .as_mut()
+                    .unwrap()
+                    .pillaged = true;
+                to
+            }
+            4 => {
+                sim.game.board.get_mut(mountains[0]).unwrap().pillaged = true;
+                to
+            }
+            _ => {
+                sim.game.board.get_mut(mountains[3]).unwrap().improvement = None;
+                to
+            }
+        };
+        know(&mut sim);
+        assert!(!offered(&sim, id, target));
+        reject_unchanged(&mut sim, id, target);
+    }
+}
+#[test]
+fn exit_borders_and_occupancy_apply_but_portal_ownership_does_not() {
+    let (mut sim, id, _, to, _) = fixture();
+    sim.game
+        .players
+        .get_mut(RIVAL)
+        .unwrap()
+        .civics
+        .insert("early_empire".into());
+    sim.game.board.get_mut(to).unwrap().owner = Some(RIVAL);
+    know(&mut sim);
+    assert!(!offered(&sim, id, to));
+    reject_unchanged(&mut sim, id, to);
+    sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    know(&mut sim);
+    assert!(offered(&sim, id, to));
+    let blocker = sim.game.units.insert(Unit {
+        owner: ACTOR,
+        kind: "warrior".into(),
+        plot: to,
+        hp: 100,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(ACTOR).unwrap().units.push(blocker);
+    know(&mut sim);
+    assert!(!offered(&sim, id, to));
+    reject_unchanged(&mut sim, id, to);
+}
+#[test]
+fn two_points_are_required_even_at_full_allowance_and_for_every_escort() {
+    let (mut sim, soldier, from, to, _) = fixture();
+    let civilian = sim.game.units.insert(Unit {
+        owner: ACTOR,
+        kind: "builder".into(),
+        plot: from,
+        hp: 100,
+        movement: Mp::from_whole(4),
+        movement_start: Some(Mp::from_whole(4)),
+        ..Default::default()
+    });
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .units
+        .push(civilian);
+    tactics::apply(
+        &sim.rules,
+        &mut sim.game,
+        ACTOR,
+        tactics::Command::LinkEscort {
+            military: soldier,
+            civilian,
+        },
+    );
+    sim.game.units.get_mut(civilian).unwrap().movement = Mp::ONE;
+    sim.game.units.get_mut(civilian).unwrap().movement_start = Some(Mp::ONE);
+    know(&mut sim);
+    assert!(!offered(&sim, soldier, to));
+    reject_unchanged(&mut sim, soldier, to);
+    sim.game.units.get_mut(civilian).unwrap().movement = Mp::from_whole(2);
+    know(&mut sim);
+    assert!(offered(&sim, civilian, to));
+    sim.execute(ACTOR, command(civilian, to)).unwrap();
+    assert_eq!(sim.game.units.get(soldier).unwrap().plot, to);
+    assert_eq!(
+        sim.game.units.get(soldier).unwrap().movement,
+        Mp::from_whole(2)
+    );
+    assert_eq!(sim.game.units.get(civilian).unwrap().movement, Mp::ZERO);
+}
+#[test]
+fn stale_hidden_portal_does_not_change_observed_choices_or_validation() {
+    let (mut clear, id, from, to, mountains) = fixture();
+    for plot in mountains.iter().copied().chain([to]) {
+        clear
+            .game
+            .players
+            .get_mut(ACTOR)
+            .unwrap()
+            .visible
+            .remove(&plot);
+    }
+    let mut broken = Simulator::new(clear.rules.clone(), clear.game.clone()).unwrap();
+    broken.game.board.get_mut(mountains[3]).unwrap().improvement = None;
+    assert_eq!(
+        serde_json::to_value(clear.decision_frame().unwrap().observation()).unwrap(),
+        serde_json::to_value(broken.decision_frame().unwrap().observation()).unwrap()
+    );
+    for sim in [&mut clear, &mut broken] {
+        assert!(offered(sim, id, to));
+        let before = sim.snapshot_json().unwrap();
+        sim.validate(ACTOR, &command(id, to)).unwrap();
+        assert_eq!(before, sim.snapshot_json().unwrap());
+    }
+    let rng = clear.game.rng.clone();
+    assert_eq!(
+        clear
+            .execute(ACTOR, command(id, to))
+            .unwrap()
+            .movement
+            .unwrap()
+            .result,
+        MovementResult::Moved { to }
+    );
+    assert_eq!(
+        broken
+            .execute(ACTOR, command(id, to))
+            .unwrap()
+            .movement
+            .unwrap()
+            .result,
+        MovementResult::Stopped
+    );
+    assert_eq!(broken.game.units.get(id).unwrap().plot, from);
+    assert_eq!(broken.game.units.get(id).unwrap().movement, Mp::ZERO);
+    assert_eq!(clear.game.rng, rng);
+    assert_eq!(broken.game.rng, rng);
+}
+#[test]
+fn unknown_portals_are_not_exposed_and_sea_units_cannot_jump() {
+    let (mut sim, id, _, to, mountains) = fixture();
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .visible
+        .remove(&mountains[3]);
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .known_plots
+        .remove(&mountains[3]);
+    assert!(!offered(&sim, id, to));
+    reject_unchanged(&mut sim, id, to);
+    sim.game.units.get_mut(id).unwrap().kind = "galley".into();
+    know(&mut sim);
+    assert!(!offered(&sim, id, to));
+    reject_unchanged(&mut sim, id, to);
+}
+
+#[test]
+fn either_portal_type_crosses_a_single_mountain_and_preserves_cheap_roads() {
+    for kind in ["mountain_tunnel", "qhapaq_nan"] {
+        let (mut sim, id, from, _, mountains) = fixture();
+        for &mountain in &mountains[1..] {
+            *sim.game.board.get_mut(mountain).unwrap() = Default::default();
+        }
+        sim.game
+            .board
+            .get_mut(mountains[0])
+            .unwrap()
+            .improvement
+            .as_mut()
+            .unwrap()
+            .kind = kind.into();
+        let to = mountains[1];
+        know(&mut sim);
+        assert!(offered(&sim, id, to));
+        sim.execute(ACTOR, command(id, to)).unwrap();
+        assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::from_whole(2));
+        // An ordinary adjacent edge remains a railroad edge, not a two-point jump.
+        let adjacent = sim
+            .game
+            .board
+            .neighbors(to)
+            .into_iter()
+            .find(|&p| p != mountains[0] && p != from)
+            .unwrap();
+        sim.game.board.get_mut(to).unwrap().road = RouteTier::Railroad;
+        sim.game.board.get_mut(adjacent).unwrap().road = RouteTier::Railroad;
+        know(&mut sim);
+        sim.execute(ACTOR, command(id, adjacent)).unwrap();
+        assert_eq!(
+            sim.game.units.get(id).unwrap().movement,
+            Mp::from_quarters(7)
+        );
+    }
+}
+
+#[test]
+fn hidden_exit_occupants_stop_both_escort_members_without_rng() {
+    let (mut clear, soldier, from, to, _) = fixture();
+    let civilian = clear.game.units.insert(Unit {
+        owner: ACTOR,
+        kind: "builder".into(),
+        plot: from,
+        hp: 100,
+        movement: Mp::from_whole(4),
+        movement_start: Some(Mp::from_whole(4)),
+        ..Default::default()
+    });
+    clear
+        .game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .units
+        .push(civilian);
+    tactics::apply(
+        &clear.rules,
+        &mut clear.game,
+        ACTOR,
+        tactics::Command::LinkEscort {
+            military: soldier,
+            civilian,
+        },
+    );
+    clear.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    know(&mut clear);
+    clear
+        .game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .visible
+        .remove(&to);
+    let mut blocked = Simulator::new(clear.rules.clone(), clear.game.clone()).unwrap();
+    let enemy = blocked.game.units.insert(Unit {
+        owner: RIVAL,
+        kind: "warrior".into(),
+        plot: to,
+        hp: 100,
+        ..Default::default()
+    });
+    blocked
+        .game
+        .players
+        .get_mut(RIVAL)
+        .unwrap()
+        .units
+        .push(enemy);
+    assert_eq!(
+        serde_json::to_value(clear.decision_frame().unwrap().observation()).unwrap(),
+        serde_json::to_value(blocked.decision_frame().unwrap().observation()).unwrap()
+    );
+    assert!(offered(&blocked, soldier, to));
+    let rng = blocked.game.rng.clone();
+    let result = blocked
+        .execute(ACTOR, command(soldier, to))
+        .unwrap()
+        .movement
+        .unwrap();
+    assert_eq!(result.result, MovementResult::Stopped);
+    for id in [soldier, civilian] {
+        assert_eq!(blocked.game.units.get(id).unwrap().plot, from);
+        assert_eq!(blocked.game.units.get(id).unwrap().movement, Mp::ZERO);
+    }
+    assert_eq!(blocked.game.rng, rng);
+}
+
+#[test]
+fn exit_zone_of_control_preserves_unit_class_exemptions() {
+    for (kind, remaining) in [("warrior", Mp::ZERO), ("horseman", Mp::from_whole(2))] {
+        let (mut sim, id, _, to, mountains) = fixture();
+        sim.game.units.get_mut(id).unwrap().kind = kind.into();
+        sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+        let enemy_plot = sim
+            .game
+            .board
+            .neighbors(to)
+            .into_iter()
+            .find(|p| !mountains.contains(p))
+            .unwrap();
+        let enemy = sim.game.units.insert(Unit {
+            owner: RIVAL,
+            kind: "warrior".into(),
+            plot: enemy_plot,
+            hp: 100,
+            ..Default::default()
+        });
+        sim.game.players.get_mut(RIVAL).unwrap().units.push(enemy);
+        know(&mut sim);
+        assert!(offered(&sim, id, to));
+        sim.execute(ACTOR, command(id, to)).unwrap();
+        assert_eq!(sim.game.units.get(id).unwrap().movement, remaining);
+    }
+}
+
+#[test]
+fn undiscovered_portals_do_not_discount_an_ordinary_adjacent_step() {
+    let (mut clear, id, from, _, mountains) = fixture();
+    // Both origin and destination neighbor the entry mountain, but the actor
+    // has never learned that mountain's improvement identity.
+    let to = clear
+        .game
+        .board
+        .neighbors(from)
+        .into_iter()
+        .find(|&plot| {
+            clear.game.board.distance(plot, mountains[0]) == Some(1)
+                && clear.game.board.get(plot).unwrap().terrain != Terrain::Mountain
+        })
+        .unwrap();
+    clear.game.board.get_mut(to).unwrap().hills = true;
+    clear.game.board.get_mut(to).unwrap().feature = Some(c6_sim::model::Feature::Woods);
+    clear.game.board.get_mut(mountains[0]).unwrap().improvement = None;
+    know(&mut clear);
+    clear
+        .game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .visible
+        .remove(&mountains[0]);
+    let mut hidden = Simulator::new(clear.rules.clone(), clear.game.clone()).unwrap();
+    hidden.game.board.get_mut(mountains[0]).unwrap().improvement = Some(Improvement {
+        kind: "mountain_tunnel".into(),
+        pillaged: false,
+    });
+    assert_eq!(
+        serde_json::to_value(clear.decision_frame().unwrap().observation()).unwrap(),
+        serde_json::to_value(hidden.decision_frame().unwrap().observation()).unwrap()
+    );
+    for sim in [&mut clear, &mut hidden] {
+        assert!(offered(sim, id, to));
+        assert_eq!(
+            query::movement_cost(&sim.rules, &sim.game, id, to).unwrap(),
+            Mp::from_whole(3)
+        );
+        sim.execute(ACTOR, command(id, to)).unwrap();
+        assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ONE);
+    }
+    assert_eq!(clear.game.rng, hidden.game.rng);
+}
+
+#[test]
+fn ordinary_neighbor_order_is_unchanged_and_tunnel_exits_append_in_order() {
+    let (mut sim, id, from, _, mountains) = fixture();
+    let neighbors = sim.game.board.neighbors(from);
+    let initial = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
+    let destinations = query::movement::observed_destinations(&initial, id);
+    assert_eq!(&destinations[..neighbors.len()], neighbors.as_slice());
+    assert!(
+        destinations[neighbors.len()..]
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+    );
+    for mountain in mountains {
+        sim.game.board.get_mut(mountain).unwrap().improvement = None;
+    }
+    know(&mut sim);
+    let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
+    assert_eq!(
+        query::movement::observed_destinations(&view, id),
+        sim.game.board.neighbors(from)
+    );
+}
+
+#[test]
+fn neither_portal_can_be_pillaged_by_a_normal_coastal_raid() {
+    for kind in ["mountain_tunnel", "qhapaq_nan"] {
+        let (mut sim, id, from, _, mountains) = fixture();
+        sim.game.units.get_mut(id).unwrap().kind = "privateer".into();
+        sim.game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
+        sim.game
+            .board
+            .get_mut(mountains[0])
+            .unwrap()
+            .improvement
+            .as_mut()
+            .unwrap()
+            .kind = kind.into();
+        sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+        know(&mut sim);
+        let command = Command::System(c6_sim::systems::SystemCommand::Tactics(
+            tactics::Command::CoastalRaid {
+                unit: id,
+                plot: mountains[0],
+                target: tactics::PillageTarget::Improvement,
+            },
+        ));
+        let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
+        assert!(!action_space::from_observation(&sim.rules, &view).contains(&command));
+        let before = sim.snapshot_json().unwrap();
+        assert!(sim.validate(ACTOR, &command).is_err());
+        assert!(sim.execute(ACTOR, command).is_err());
+        assert_eq!(before, sim.snapshot_json().unwrap());
+    }
+}

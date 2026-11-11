@@ -176,10 +176,6 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 "use Air commands for aircraft",
             )?;
             require(!u.movement.is_empty(), "unit has no movement")?;
-            require(
-                game.board.neighbors(u.plot).contains(to),
-                "move must be adjacent",
-            )?;
             let plan = query::movement::prepare_step(rules, game, *unit, *to)?;
             return Ok(PreparedAction::Move {
                 attempt: MovementAttempt {

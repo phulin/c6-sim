@@ -37,10 +37,11 @@ pub fn plunder(kind: &str, district: bool) -> Option<Plunder> {
             "great_wall" => Gold(100),
             "mine" | "lumber_mill" | "pasture" | "camp" | "oil_well" | "offshore_oil_rig"
             | "solar_farm" | "wind_farm" | "offshore_wind_farm" | "geothermal_plant"
-            | "seaside_resort" | "ski_resort" | "airstrip" | "missile_silo" | "mountain_tunnel"
-            | "qhapaq_nan" | "chateau" | "golf_course" | "ice_hockey_rink" | "open_air_museum"
-            | "pairidaeza" | "batey" | "chemamull" | "seastead" | "feitoria" | "industry"
-            | "corporation" | "city_park" => Gold(50),
+            | "seaside_resort" | "ski_resort" | "airstrip" | "missile_silo" | "chateau"
+            | "golf_course" | "ice_hockey_rink" | "open_air_museum" | "pairidaeza" | "batey"
+            | "chemamull" | "seastead" | "feitoria" | "industry" | "corporation" | "city_park" => {
+                Gold(50)
+            }
             _ => return Option::None,
         }
     })
