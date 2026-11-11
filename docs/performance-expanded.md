@@ -288,6 +288,25 @@ diagnostic replay identified the choice after 7,181 accepted actions on turn
 46. Russia attempted to build Stonehenge on plot 227 in city 3. Three adjacent
 plots were undiscovered, and none of the adjacent plots contained Stone.
 
+With placement confirmation at `8b52eb7eb4cb18be07becaa1145aefeb04c458cf`, the
+same isolated release workload exited with status 2 after 23.06 seconds. A
+diagnostic linked against the same release library found a tactical rejection
+after 6,148 accepted actions on turn 39. Barbarian Slinger 31 attempted to
+pillage a Stave Church on plot 276. The visible hostile Lavra was complete and
+intact and had no buildings. Tactical choice discovery had generated possible
+building names from the catalog. The changed action space also changes the
+random policy's trajectory, so the replay reaches a different state.
+
+After the policy effects and tactical target assessment at
+`b0058fd0bb5015d42d2f319b3ec4c05d93400e31`, the pinned release workload
+completed with status 0. It accepted 7,845 actions in 50 rounds in 31.23 seconds
+(251.19 actions/s). Player 1 won by Score with six cities and 58 units on the
+final board. A second run with the same binary and arguments except for omitting
+`--civilizations` also completed. It accepted 7,960 actions in 50 rounds in
+37.73 seconds (210.99 actions/s), with Player 1 winning by Score and seven cities
+and 60 units on the final board. These are end-to-end timings of different match
+trajectories.
+
 ## Late-game power queries
 
 The `late_power_bench` example builds twelve cities in four power-plant regions
