@@ -930,5 +930,159 @@ Frame projection reuses its observation and separates work sites from ordinary
 construction sites, without projecting construction for religious or military-only
 workers. Empty adjacency declarations return before neighborhood traversal.
 These samples demonstrate the implemented workload and its limits, not a
-before/after optimization claim. Activity/rest, neutral infrastructure and
-friendly foreign territory remain open coverage tasks.
+before/after optimization claim. At that checkpoint, activity/rest, neutral
+infrastructure and friendly foreign territory remained open coverage tasks.
+
+
+## Activation activity, diplomatic territory and neutral infrastructure
+
+Source `dff84825c74e912481d34ae3afc5608278409009` combines authoritative
+activation activity, explicit ordinary-fortification permission, shared diplomatic
+territory, usable neutral airfields and current local tile-purchase permissions.
+Schema 16 requires mechanics revision 13. Full validation passed **982 tests
+across 109 targets**, zero failures and ignored tests; zero doctests; strict
+all-target Clippy. Commands remain `cargo test --locked --all-targets`,
+`cargo test --locked --doc` and
+`cargo clippy --locked --all-targets -- -D warnings`.
+
+A subsequent architecture review found one avoidable traversal in neutral base
+discovery: the observed-unit blocker check ran before the intact-Airstrip test.
+Final production source `b745cc0293c3078cfb5ed3ad942b44218489bc91` changes only
+`src/air.rs` and one regression fixture relative to that validated production
+input. It reorders those pure predicates and discovers remembered bases lazily
+inside ready Fighter Patrol queries. Candidate order and command contents are
+preserved. No intact strip means no per-tile blocker scan; no ready Fighter means
+no base discovery in `action_options`. Rebase permissions still batch occupancy
+and candidate access. No persistent index, cache or additional authoritative
+access state was introduced. Global reconciliation's repeated access checks need
+a representative occupied-neutral-airfield workload before further optimization.
+
+That final source passed **61 focused tests across six targets**, zero failures
+and ignored tests; zero doctests; strict all-target Clippy. Focused command:
+
+```sh
+cargo test --locked --test neutral_airstrips --test air --test air_pillage --test tile_purchase_contract --test action_spaces --test city_economy
+```
+
+The large-memory regression retains 10,000 neutral remembered tiles and 100
+observed peaceful units with an exhausted patrolling Fighter. ReturnToBase,
+action families, observation and RNG remain unchanged with the rebase permission
+domain omitted. This is a semantic regression and static traversal bound, not a
+timed speedup claim.
+
+Checks used committed-input temporary exports, shared Cargo output,
+`CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`, and per-pin metadata:
+`-C metadata=c6sim-final-dff84825c74e` and
+`-C metadata=c6sim-final-b745cc0293c3`. Exports were removed after completion.
+The measured host remains rustc 1.98.1 / LLVM 22.1.8,
+Linux 6.8.0-31-generic x86_64, 12-vCPU AMD EPYC 7642 KVM guest.
+
+The initial integration required fixture migrations: a rules-aware Fort query,
+actual Move before Skip in the rest test, ordinary home healing of 15 HP rather
+than 20, and Airstrip removal evacuation when a capital slot is available.
+Source `7ffcfae436e107555d2774f671ed3e045c17a641` passed 979 tests across 108
+targets, doctests and strict Clippy before the purchase-menu fix.
+
+Release source `0fb7584e29ac2a0ee11bf2541bbf845e013ac598`, with identical
+production inputs to `7ffcfae`, passed the first six replay cases but failed the
+Persia/Byzantium/England/Rome case on turn 95 after 16,102 accepted commands.
+Player 3 tried to buy plot 179 for city 6: the known tile was unowned, but unseen
+current ownership had changed to Player 0. Admission rejected the advertised
+conditional command. The complete requested configuration below reproduces that
+failure; the binary SHA-256 was
+`f27217ac3cb426faf0e6b21c7408936cfdae8439acb8009e48df5a31b2e65b59`.
+Both query probes were not reached in that failed batch.
+
+The fix shares one prepared purchase assessment across current bounded
+permissions, admission and execution. The actual captured command is absent from
+the candidate menu; all 17 purchases offered in the captured state validate.
+Historical map knowledge remains unchanged and permission reveals no hidden
+owner or blocking reason. Policies do not filter, retry or silently ignore
+rejected commands. Purchase prices retain their documented approximation.
+
+
+All seven replay cases at `dff8482` completed at their requested limits. CLI
+SHA-256: `36201c6a9e0a0dfecf9be0ff29811683ece477fd73e9f83cd5e86be39f90dbd8`.
+Build used `RUSTFLAGS='-C metadata=c6sim-release-dff84825c74e'`,
+`CARGO_INCREMENTAL=0` and:
+
+```sh
+cargo build --locked --release --bin c6-sim --example expansion_bench --example worker_query_bench
+```
+
+Each run used seed 1, 24×16, four majors, two city-states, barbarians enabled,
+one game, `--benchmark --json`. Change only the roster and round limit in this
+reproduction command to select each table row:
+
+```sh
+target/release/c6-sim --seed 1 --turns 100 --width 24 --height 16 --players 4 --civilizations persia,byzantium,england,rome --city-states 2 --barbarians true --games 1 --benchmark --json
+```
+
+| Roster | Rounds | Actions | Seconds | Actions/s | Score winner | Cities | Units |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rome, Russia, Korea, Japan | 50 | 7,524 | 32.63 | 230.57 | 0 | 6 | 61 |
+| Māori, Russia, Korea, Japan | 50 | 7,721 | 32.99 | 234.01 | 1 | 6 | 69 |
+| Rome, Russia, Korea, Japan | 150 | 25,178 | 153.69 | 163.82 | 0 | 6 | 100 |
+| Mongolia, Portugal, Ottomans, Poland | 100 | 17,182 | 89.27 | 192.46 | 3 | 8 | 84 |
+| Khmer, Phoenicia, Vietnam, Kongo | 100 | 17,186 | 90.77 | 189.33 | 0 | 7 | 84 |
+| England, Zulu, Poland, Mongolia | 100 | 17,459 | 93.39 | 186.94 | 3 | 8 | 82 |
+| Persia, Byzantium, England, Rome | 100 | 16,729 | 83.09 | 201.35 | 0 | 6 | 93 |
+
+The long Rome case included eight player records after dynamic NPC creation;
+other cases had seven. These single shared-host timings include setup, policies,
+observations, menus and simulation, and overlapped debug validation for earlier
+cases. Changed choice sets also change trajectories, so the table establishes no
+controlled speedup or complete official gameplay coverage. Focused fixtures
+exercise allied/suzerain upgrades and recovery, activity and repair ordering,
+neutral-base capacity/access/evacuation and hidden-state permission boundaries
+beyond the states reached by random self-play.
+
+
+After the traversal-only correction, optimized source `b745cc0` repeated the
+complete Persia/Byzantium/England/Rome 100-round case and both query probes.
+Build metadata was `-C metadata=c6sim-release-b745cc0293c3`; the build command
+and configuration above were unchanged. Final CLI SHA-256:
+`bec7af6b32dc3e354aa4c29abb01ef189c8e675e870ef5d6f809b3f178348f4e`.
+The replay passed in 82.39 seconds (203.05 actions/s), with the same 16,729 actions and full CLI game-result summary as `dff8482`: player 0 Score victory,
+six cities, 93 units and seven players. This comparison covers the reported
+summary; a command-by-command trace or full endpoint-state differential was not
+recorded. The pure predicate reordering and lazy initialization preserve command
+candidate order by construction, with focused semantic regressions above.
+
+Both versions completed the army (`200` iterations) and worker (`100`
+iterations) probes after their replay checks:
+
+```sh
+target/release/examples/expansion_bench 200
+target/release/examples/worker_query_bench 100
+```
+
+The final army probe preserved serialized state and RNG; visibility refresh also
+preserved RNG. Microseconds per operation, 200 iterations per query and fewer
+snapshot/reload calls; legal counts remain 37/132/37/149:
+
+| Board | Added / total units | Frame | Compatibility decision plus rules-aware observation | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3,115.5 | 4,481.4 | 42.0 | 143.0 | 3,259.0 | 2,922.2 |
+| 24×16 | 128 / 145 | 3,805.0 | 5,655.6 | 50.8 | 1,079.2 | 3,325.9 | 2,600.6 |
+| 36×24 | 0 / 17 | 3,471.2 | 5,065.3 | 97.6 | 164.6 | 5,438.8 | 3,514.1 |
+| 36×24 | 128 / 145 | 4,044.6 | 6,186.6 | 109.6 | 1,527.4 | 5,498.3 | 3,466.3 |
+
+The final worker probe retains the previously described synthetic land-work
+fixture and its limits: all research granted, charged Builders on prepared local
+sites, not a reachable economy, marine/mountain construction, full-turn work or
+dense late-game airfield network. Every offered construction choice validates;
+query determinism, Game/snapshot/RNG purity and validation are checked outside
+the timed loops. Microseconds per operation, 100 iterations plus three warmups:
+
+| Builders | Total units | Builders with choices | Construction choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 10,756.8 | 2,329.3 | — |
+| 8 | 11 | 8 | 149 | 11,025.6 | 3,352.0 | 0.955 |
+| 24 | 27 | 24 | 448 | 12,551.3 | 4,751.0 | 0.921 |
+
+Order validation continues to borrow local inputs without rebuilding an
+observation. All timings are single shared-host observations, not controlled
+before/after measurements. Standard-game gaps and optional-mode limitations
+remain explicit in [coverage](coverage.md) and the
+[next ordinary features](civilization-gaps.md#next-confirmed-ordinary-features).

@@ -253,3 +253,12 @@ adjacent to owned city territory; discovery consumes it instead of reconstructin
 admission from stale ownership. A denied permission exposes no hidden identity or
 reason. The projection neither refreshes map memory nor scans arbitrary unknown
 sites, and order validation borrows authoritative inputs directly.
+
+Air-command discovery checks for an intact strip before inspecting observed
+occupants. Remembered base discovery is lazy within ready fighter patrol queries;
+rebase choices consume the already projected permissions. Exhausted aircraft can
+still return from patrol, and nuclear or cleanup orders do not require aircraft.
+Rebase projection batches occupancy and destination access within its query.
+Repeated access checks during global reconciliation remain a candidate for a
+representative neutral-airfield benchmark, rather than a reason to introduce
+persistent indexes or another state-management framework.
