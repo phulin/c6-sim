@@ -223,6 +223,18 @@ pub fn ordinary_building_yields(rules: &Ruleset, game: &Game, city: CityId) -> Y
     for e in building_effects(rules, game, city) {
         match e {
             MaximumLoyaltyCulture(n) if c.loyalty >= 100 => out.culture += n,
+            SciencePerCoastLakePair(n) => {
+                // Coast also represents inland lakes (including InlandLake
+                // natural wonders). Ocean is deliberately excluded. Count owned
+                // territory, not worked tiles or nearby foreign/unclaimed water.
+                let tiles = c
+                    .territory
+                    .iter()
+                    .filter_map(|p| game.board.get(*p))
+                    .filter(|p| p.owner == Some(c.owner) && p.terrain == Terrain::Coast)
+                    .count();
+                out.science += (tiles / 2) as i32 * n;
+            }
             HarborAdjacencyProduction => {
                 out.production += c
                     .districts

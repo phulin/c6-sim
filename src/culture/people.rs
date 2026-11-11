@@ -2380,6 +2380,7 @@ pub fn finalize_people_metadata(rules: &mut Ruleset) {
         def.great_people_points = match key.as_str() {
             "marae" => vec![],
             "tlachtli" => vec![(General, 100)],
+            "navigation_school" => vec![(Scientist, 100), (Admiral, 100)],
             "queens_bibliotheque" => vec![(Writer, 200), (Artist, 200), (Musician, 200)],
             _ => match base {
                 "library" | "university" | "research_lab" => vec![(Scientist, 100)],

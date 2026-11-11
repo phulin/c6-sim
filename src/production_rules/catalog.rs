@@ -92,6 +92,12 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
         }
     }
     out.push(rule(
+        Source::Building("navigation_school".into()),
+        UnitSelector::Domain(Domain::Sea),
+        25,
+        City,
+    ));
+    out.push(rule(
         Source::District("cothon".into()),
         UnitSelector::Any(vec![
             UnitSelector::Key("settler".into()),
