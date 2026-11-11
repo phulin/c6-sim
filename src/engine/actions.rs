@@ -932,7 +932,13 @@ pub(super) fn spawn_unit_with_origin(
         movement: crate::MovementPoints::from_whole(d.movement),
         attacks_remaining: 1,
         training_movement_bonus: home
-            .filter(|_| source != ProductionSource::Grant)
+            .filter(|_| {
+                matches!(
+                    source,
+                    ProductionSource::Production | ProductionSource::Purchase
+                ) || (source == ProductionSource::DistrictGrant
+                    && d.domain == crate::rules::Domain::Sea)
+            })
             .map_or(0, |city| {
                 crate::tactics::training_movement_bonus(rules, game, city, key)
             }),
@@ -961,7 +967,10 @@ pub(super) fn spawn_unit_with_origin(
     crate::civilization::complete::unit_created(rules, game, id, home, source);
     if rules.units[key].can_improve {
         let mut bonus = crate::ordinary_content::builder_charges(rules, game, actor);
-        if source != ProductionSource::Grant {
+        if matches!(
+            source,
+            ProductionSource::Production | ProductionSource::Purchase
+        ) {
             bonus += crate::ordinary_content::trained_builder_charges(rules, game, actor);
         }
         game.units.get_mut(id).unwrap().charges += bonus;
@@ -972,7 +981,10 @@ pub(super) fn spawn_unit_with_origin(
             game.units.get_mut(id).unwrap().charges +=
                 crate::diplomacy::builder_charges(game, city);
         }
-        if source != ProductionSource::Grant {
+        if matches!(
+            source,
+            ProductionSource::Production | ProductionSource::Purchase
+        ) {
             let training = crate::tactics::training_experience_percent(rules, game, city, key);
             game.units.get_mut(id).unwrap().training_experience_percent += training;
             let credits = u32::from(crate::diplomacy::trained_unit_experience(game, city) > 0)

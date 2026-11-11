@@ -125,6 +125,12 @@ pub struct ResearchDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DistrictDef {
+    /// Permanent movement instruction for naval units produced or purchased here.
+    #[serde(default)]
+    pub naval_training_movement: i32,
+    /// Loyalty in this city on a different continent from its current capital.
+    #[serde(default)]
+    pub foreign_continent_loyalty: i32,
     /// Tiles granted for each Great Person activation in this city.
     #[serde(default)]
     pub great_person_expenditure_tiles: u32,

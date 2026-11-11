@@ -1570,6 +1570,8 @@ fn add_districts(r: &mut Ruleset) {
         r.districts.insert(
             id.into(),
             DistrictDef {
+                naval_training_movement: 0,
+                foreign_continent_loyalty: 0,
                 great_person_expenditure_tiles: 0,
                 naval_full_heal: false,
                 flight_culture_adjacency_tourism: false,

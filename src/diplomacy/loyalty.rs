@@ -3,6 +3,8 @@ use super::*;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoyaltyBreakdown {
     pub population: i32,
+    #[serde(default)]
+    pub districts: i32,
     pub governor: i32,
     pub happiness: i32,
     pub occupation: i32,
@@ -17,6 +19,7 @@ pub struct LoyaltyBreakdown {
 impl LoyaltyBreakdown {
     pub fn total(&self) -> i32 {
         self.population
+            + self.districts
             + self.governor
             + self.happiness
             + self.occupation
@@ -56,6 +59,18 @@ pub fn loyalty_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> LoyaltyB
     );
     let mut out = LoyaltyBreakdown {
         population,
+        districts: crate::geography::current_capital_continent(game, c.owner)
+            .zip(crate::geography::continent(game, c.plot))
+            .filter(|(capital, city)| capital != city)
+            .map_or(0, |_| {
+                c.districts
+                    .iter()
+                    .filter_map(|id| game.districts.get(*id))
+                    .filter(|d| d.city == city && crate::production::district_operational(d))
+                    .filter_map(|d| rules.districts.get(&d.kind))
+                    .map(|d| d.foreign_continent_loyalty)
+                    .sum()
+            }),
         governor: if governor.is_some() { 8 } else { 0 },
         happiness: match c.amenities_bonus {
             i32::MIN..=-3 => -6,

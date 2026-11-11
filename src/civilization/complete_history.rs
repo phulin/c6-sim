@@ -228,7 +228,9 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         && owns(r, g, actor, Trait::PaxBritannica)
                         && let Some(key) = best_unit(r, g, actor, UnitClass::NavalMelee)
                     {
-                        spawn(r, g, actor, &key, c.plot);
+                        crate::engine::create_district_granted_unit_in_city(
+                            r, g, actor, &key, *plot, city,
+                        );
                     }
                     if kind == "hippodrome" {
                         free_cavalry(r, g, actor, c.plot);

@@ -18,6 +18,8 @@ pub enum ProductionSource {
     Production,
     Purchase,
     Grant,
+    /// A free unit supplied by completing a district; movement instruction only.
+    DistrictGrant,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

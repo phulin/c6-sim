@@ -184,24 +184,38 @@ pub fn training_movement_bonus(rules: &Ruleset, game: &Game, city: CityId, kind:
     let Some(unit) = rules.units.get(kind) else {
         return 0;
     };
-    if unit.domain != Domain::Land
-        || !(unit.cavalry_training
+    let cavalry = unit.domain == Domain::Land
+        && (unit.cavalry_training
             || matches!(
                 unit.class,
                 UnitClass::LightCavalry | UnitClass::HeavyCavalry
-            ))
-    {
-        return 0;
-    }
+            ));
     game.cities
         .get(city)
         .into_iter()
         .flat_map(|c| &c.districts)
         .filter_map(|id| game.districts.get(*id))
-        .filter(|d| !d.pillaged)
-        .flat_map(|d| d.operating_buildings())
-        .filter_map(|key| rules.buildings.get(key))
-        .map(|d| d.cavalry_training_movement)
+        .filter(|d| d.city == city && crate::production::district_operational(d))
+        .map(|d| {
+            let naval = if unit.domain == Domain::Sea {
+                rules
+                    .districts
+                    .get(&d.kind)
+                    .map_or(0, |def| def.naval_training_movement)
+            } else {
+                0
+            };
+            let mounted = if cavalry {
+                d.operating_buildings()
+                    .filter_map(|key| rules.buildings.get(key))
+                    .map(|def| def.cavalry_training_movement)
+                    .max()
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            naval.max(mounted)
+        })
         .max()
         .unwrap_or(0)
 }

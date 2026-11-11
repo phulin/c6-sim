@@ -2439,6 +2439,8 @@ fn install_infrastructure(r: &mut Ruleset) {
         d.housing = housing;
         d.amenities = amenities;
         d.naval_full_heal = id == "cothon";
+        d.naval_training_movement = i32::from(id == "royal_navy_dockyard");
+        d.foreign_continent_loyalty = if id == "royal_navy_dockyard" { 4 } else { 0 };
         d.great_person_expenditure_tiles = u32::from(id == "lavra");
         if id == "mbanza" {
             d.base_yields = y(2, 0, 4, 0, 0, 0);

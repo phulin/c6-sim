@@ -371,3 +371,24 @@ pub(crate) fn create_unit_in_city(
         ProductionSource::Grant,
     )
 }
+
+/// A district completion grant acquires permanent movement instruction, without
+/// production/purchase experience training or spending unit production resources.
+pub(crate) fn create_district_granted_unit_in_city(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    plot: PlotId,
+    city: CityId,
+) -> UnitId {
+    actions::spawn_unit_with_origin(
+        rules,
+        game,
+        actor,
+        key,
+        plot,
+        Some(city),
+        ProductionSource::DistrictGrant,
+    )
+}
