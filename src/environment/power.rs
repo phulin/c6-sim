@@ -793,50 +793,131 @@ pub fn flood_barrier_maintenance_adjustment(game: &Game, city: CityId) -> i32 {
     100 * (coastal_lowland_count(game, city) as i32) * (2 + half_meters) / 2 - 100
 }
 
-pub fn renewable_power(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
+/// Operational named installations and whether their tile can produce Tourism.
+/// Power is independent of citizens and working radius; tile Tourism is radius-limited.
+pub(crate) fn renewable_installations(
+    game: &Game,
+    city: CityId,
+) -> impl Iterator<Item = (u32, bool)> + '_ {
+    let c = game.cities.get(city);
+    let improvements = c.into_iter().flat_map(move |c| {
+        c.territory.iter().filter_map(move |id| {
+            let p = game.board.get(*id)?;
+            if p.owner != Some(c.owner) || p.pillaged {
+                return None;
+            }
+            let i = p.improvement.as_ref().filter(|i| !i.pillaged)?;
+            let power = match i.kind.as_str() {
+                "solar_farm" | "wind_farm" | "offshore_wind_farm" => 2,
+                "geothermal_plant" => 4,
+                _ => return None,
+            };
+            Some((
+                power,
+                game.board.distance(c.plot, *id).is_some_and(|d| d <= 3),
+            ))
+        })
+    });
+    let hydro = c.into_iter().flat_map(move |c| {
+        c.districts.iter().filter_map(move |id| {
+            let d = game.districts.get(*id)?;
+            (d.city == city && d.building_operational("hydroelectric_dam")).then_some((6, true))
+        })
+    });
+    improvements.chain(hydro)
+}
+
+/// Current generation, before demand/delivery clipping. All fields include the
+/// installed wonder PowerYieldPercent effects. No fuel or project supply enters here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RenewableGeneration {
+    pub installations: u32,
+    /// Subset of installations whose location can generate Tourism.
+    pub tourism_installations: u32,
+    pub cardiff: u32,
+    pub synthetic_technocracy: u32,
+    pub aerospace_contractors: u32,
+}
+impl RenewableGeneration {
+    pub fn total(self) -> u32 {
+        self.installations
+            .saturating_add(self.cardiff)
+            .saturating_add(self.synthetic_technocracy)
+            .saturating_add(self.aerospace_contractors)
+    }
+    pub fn tourism(self) -> u32 {
+        self.tourism_installations
+            .saturating_add(self.cardiff)
+            .saturating_add(self.synthetic_technocracy)
+            .saturating_add(self.aerospace_contractors)
+    }
+}
+pub fn renewable_generation(rules: &Ruleset, game: &Game, city: CityId) -> RenewableGeneration {
+    let Some(c) = game.cities.get(city) else {
+        return RenewableGeneration::default();
+    };
+    let extra = if crate::diplomacy::governor_has(
+        game,
+        city,
+        crate::diplomacy::GovernorKind::Reyna,
+        Some(crate::diplomacy::Promotion::RenewableSubsidizer),
+    ) {
+        2
+    } else {
+        0
+    };
+    let mut out = RenewableGeneration::default();
+    for (base, tourism) in renewable_installations(game, city) {
+        out.installations = out.installations.saturating_add(base + extra);
+        if tourism {
+            out.tourism_installations = out.tourism_installations.saturating_add(base + extra);
+        }
+    }
+    out.cardiff = crate::diplomacy::citystate_power(game, city);
+    out.aerospace_contractors =
+        crate::ordinary_content::spaceport_resource_and_power(rules, game, city);
+    out.synthetic_technocracy = if game
+        .players
+        .get(c.owner)
+        .is_some_and(|p| p.government == "synthetic_technocracy")
+    {
+        3
+    } else {
+        0
+    };
+    let percent = crate::ordinary_content::wonder_effects(rules, game, c.owner)
+        .fold(100i64, |sum, (_, _, effect)| match effect {
+            crate::ordinary_content::WonderEffect::PowerYieldPercent(n) => {
+                sum.saturating_add(i64::from(*n))
+            }
+            _ => sum,
+        })
+        .max(0) as u64;
+    let scale =
+        |n: u32| (u64::from(n).saturating_mul(percent) / 100).min(u64::from(u32::MAX)) as u32;
+    out.installations = scale(out.installations);
+    out.tourism_installations = scale(out.tourism_installations);
+    out.cardiff = scale(out.cardiff);
+    out.synthetic_technocracy = scale(out.synthetic_technocracy);
+    out.aerospace_contractors = scale(out.aerospace_contractors);
+    out
+}
+/// City-local Tourism points, before global and rival modifiers.
+pub fn renewable_power_tourism(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let improvements = c
-        .territory
-        .iter()
-        .filter_map(|id| game.board.get(*id))
-        .filter(|p| p.owner == Some(c.owner))
-        .filter_map(|p| p.improvement.as_ref())
-        .filter(|i| !i.pillaged)
-        .map(|i| match i.kind.as_str() {
-            "solar_farm" | "wind_farm" | "offshore_wind_farm" => 2,
-            "geothermal_plant" => 4,
-            _ => 0,
-        })
-        .sum::<u32>();
-    let hydro = game
-        .districts
-        .iter()
-        .filter(|(_, d)| {
-            d.city == city
-                && crate::production::district_operational(d)
-                && d.building_operational("hydroelectric_dam")
-        })
-        .count() as u32
-        * 6;
-    let biosphere = game
-        .world
-        .wonders
-        .get("biosphere")
-        .and_then(|id| game.cities.get(*id))
-        .is_some_and(|city| city.owner == c.owner);
-    (improvements + hydro + crate::diplomacy::renewable_extra_power(game, city))
-        * if biosphere { 3 } else { 1 }
-        + crate::diplomacy::citystate_power(game, city)
-        + crate::ordinary_content::spaceport_resource_and_power(rules, game, city)
-        + if game
-            .players
-            .get(c.owner)
-            .is_some_and(|p| p.government == "synthetic_technocracy")
-        {
-            3
-        } else {
-            0
-        }
+    if crate::ordinary_content::wonder_effects(rules, game, c.owner).any(|(_, _, e)| {
+        matches!(
+            e,
+            crate::ordinary_content::WonderEffect::RenewablePowerTourism
+        )
+    }) {
+        renewable_generation(rules, game, city).tourism()
+    } else {
+        0
+    }
+}
+pub fn renewable_power(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
+    renewable_generation(rules, game, city).total()
 }

@@ -1,0 +1,489 @@
+//! Public-reference approximate rules; these tests make no native-parity claim.
+use c6_sim::{
+    culture, diplomacy,
+    engine::{self, Command, Simulator},
+    environment,
+    ids::*,
+    model::*,
+    ordinary_content::WonderEffect,
+    production, query,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+};
+use std::sync::Arc;
+
+fn fixture() -> (Simulator, CityId, Vec<PlotId>) {
+    let r = Arc::new(Ruleset::stock());
+    let g = new_game(
+        &r,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut s = Simulator::new(r, g).unwrap();
+    let a = s.game.active_player;
+    let found = s
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    s.execute(a, found).unwrap();
+    let city = s.game.players.get(a).unwrap().cities[0];
+    let plots = s
+        .game
+        .board
+        .neighbors(s.game.cities.get(city).unwrap().plot);
+    for &id in &plots {
+        s.game.cities.get_mut(city).unwrap().territory.insert(id);
+        let t = s.game.board.get_mut(id).unwrap();
+        t.owner = Some(a);
+        t.terrain = Terrain::Grassland;
+        t.hills = false;
+        t.feature = None;
+        t.resource = None;
+    }
+    for (_, p) in s.game.players.iter_mut() {
+        p.met.extend([PlayerId(0), PlayerId(1)]);
+        p.civics.insert("early_empire".into());
+    }
+    (s, city, plots)
+}
+fn installation(s: &mut Simulator, id: PlotId, kind: &str) {
+    s.game.board.get_mut(id).unwrap().improvement = Some(Improvement {
+        kind: kind.into(),
+        pillaged: false,
+    });
+}
+fn district(
+    s: &mut Simulator,
+    city: CityId,
+    plot: PlotId,
+    kind: &str,
+    buildings: &[&str],
+) -> DistrictId {
+    let d = s.game.districts.insert(District {
+        city,
+        plot,
+        kind: kind.into(),
+        buildings: buildings.iter().map(|x| (*x).into()).collect(),
+        ..Default::default()
+    });
+    s.game.cities.get_mut(city).unwrap().districts.push(d);
+    s.game.board.get_mut(plot).unwrap().district = Some(d);
+    d
+}
+fn wonder(s: &mut Simulator, city: CityId, plot: PlotId) {
+    s.game.world.wonders.insert("biosphere".into(), city);
+    s.game.board.get_mut(plot).unwrap().wonder = Some("biosphere".into());
+}
+fn tourism(s: &Simulator, city: CityId) -> u32 {
+    environment::renewable_power_tourism(&s.rules, &s.game, city)
+}
+
+#[test]
+fn completion_unlocks_all_five_unworked_sources_without_demand() {
+    let (mut s, c, p) = fixture();
+    for (id, kind) in p.iter().zip([
+        "solar_farm",
+        "wind_farm",
+        "offshore_wind_farm",
+        "geothermal_plant",
+    ]) {
+        installation(&mut s, *id, kind);
+    }
+    district(&mut s, c, p[4], "dam", &["hydroelectric_dam"]);
+    assert_eq!(environment::effective_power(&s.rules, &s.game, c).demand, 0);
+    assert_eq!(environment::renewable_power(&s.rules, &s.game, c), 16);
+    assert_eq!(tourism(&s, c), 0);
+    let plot = p[5];
+    let neighbor = s
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|id| !p.contains(id) && Some(*id) != s.game.cities.get(c).map(|c| c.plot))
+        .unwrap();
+    s.game.cities.get_mut(c).unwrap().territory.insert(neighbor);
+    s.game.board.get_mut(neighbor).unwrap().owner = Some(PlayerId(0));
+    district(&mut s, c, neighbor, "neighborhood", &[]);
+    s.game.board.get_mut(plot).unwrap().river = true;
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .insert("synthetic_materials".into());
+    let item = Production::Wonder {
+        kind: "biosphere".into(),
+        plot,
+        layout: Default::default(),
+    };
+    let cost = query::production_cost_in_city(&s.rules, &s.game, c, &item).unwrap();
+    production::select(&s.rules, &mut s.game, c, item).unwrap();
+    production::add(&s.rules, &mut s.game, c, cost).unwrap();
+    assert!(engine::complete_city_production(
+        &s.rules,
+        &mut s.game,
+        c,
+        &mut vec![]
+    ));
+    assert_eq!(tourism(&s, c), 48);
+    assert_eq!(environment::renewable_power(&s.rules, &s.game, c), 48);
+}
+
+#[test]
+fn live_operation_reyna_radius_and_ownership_share_generation() {
+    let (mut s, c, p) = fixture();
+    installation(&mut s, p[0], "solar_farm");
+    let hydro = district(&mut s, c, p[1], "dam", &["hydroelectric_dam"]);
+    wonder(&mut s, c, p[5]);
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "reyna".into(),
+            city: Some(c),
+            promotions: ["renewable_subsidizer".into()].into(),
+            established_turn: s.game.turn,
+        });
+    assert_eq!(tourism(&s, c), 36);
+    assert_eq!(diplomacy::renewable_extra_power(&s.game, c), 4);
+    s.game.board.get_mut(p[0]).unwrap().owner = Some(PlayerId(1));
+    assert_eq!(tourism(&s, c), 24);
+    assert_eq!(diplomacy::renewable_extra_power(&s.game, c), 2);
+    s.game.board.get_mut(p[0]).unwrap().owner = Some(PlayerId(0));
+    s.game
+        .board
+        .get_mut(p[0])
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert_eq!(tourism(&s, c), 24);
+    s.game
+        .board
+        .get_mut(p[0])
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = false;
+    s.game.board.get_mut(p[0]).unwrap().pillaged = true;
+    assert_eq!(tourism(&s, c), 24);
+    s.game.board.get_mut(p[0]).unwrap().pillaged = false;
+    s.game
+        .districts
+        .get_mut(hydro)
+        .unwrap()
+        .buildings
+        .set_pillaged("hydroelectric_dam", true);
+    assert_eq!(tourism(&s, c), 12);
+    s.game
+        .districts
+        .get_mut(hydro)
+        .unwrap()
+        .buildings
+        .set_pillaged("hydroelectric_dam", false);
+    s.game.districts.get_mut(hydro).unwrap().pillaged = true;
+    assert_eq!(tourism(&s, c), 12);
+    s.game.districts.get_mut(hydro).unwrap().pillaged = false;
+    s.game.districts.get_mut(hydro).unwrap().construction = production::ConstructionStatus::Placed;
+    assert_eq!(tourism(&s, c), 12);
+    s.game.districts.get_mut(hydro).unwrap().construction =
+        production::ConstructionStatus::Complete;
+    let center = s.game.cities.get(c).unwrap().plot;
+    let far = s
+        .game
+        .board
+        .ids()
+        .find(|id| s.game.board.distance(center, *id).is_some_and(|d| d > 3))
+        .unwrap();
+    s.game.cities.get_mut(c).unwrap().territory.insert(far);
+    s.game.board.get_mut(far).unwrap().owner = Some(PlayerId(0));
+    installation(&mut s, far, "wind_farm");
+    assert_eq!(tourism(&s, c), 36);
+    assert_eq!(environment::renewable_power(&s.rules, &s.game, c), 48);
+    engine::transfer_city(&s.rules, &mut s.game, c, PlayerId(1)).unwrap();
+    assert_eq!(tourism(&s, c), 24); // New owner has no Reyna; distant source still supplies Power.
+    assert_eq!(environment::renewable_power(&s.rules, &s.game, c), 30);
+    s.game.cities.get_mut(c).unwrap().founder = PlayerId(1);
+    // Razing a non-original capital removes both sources and wonder capability.
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .capital_identity = None;
+    s.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .capital_identity = None;
+    s.game.systems.pending_captures.insert(
+        c,
+        c6_sim::systems::PendingCapture {
+            captor: PlayerId(1),
+            previous_owner: PlayerId(0),
+        },
+    );
+    let cmd = c6_sim::systems::SystemCommand::ResolveCapturedCity {
+        city: c,
+        disposition: c6_sim::systems::CaptureDisposition::Raze,
+    };
+    c6_sim::systems::validate(&s.rules, &s.game, PlayerId(1), &cmd).unwrap();
+    c6_sim::systems::apply(&s.rules, &mut s.game, PlayerId(1), cmd);
+    assert_eq!(tourism(&s, c), 0);
+}
+
+#[test]
+fn installed_custom_effects_and_extra_renewables_are_authoritative() {
+    let (mut s, c, p) = fixture();
+    installation(&mut s, p[0], "solar_farm");
+    wonder(&mut s, c, p[5]);
+    let r = Arc::make_mut(&mut s.rules);
+    let mut custom = r.wonders.remove("biosphere").unwrap();
+    assert_eq!(
+        custom
+            .effects
+            .iter()
+            .filter(|e| matches!(e, WonderEffect::RenewablePowerTourism))
+            .count(),
+        1
+    );
+    custom.effects = vec![
+        WonderEffect::PowerYieldPercent(50),
+        WonderEffect::RenewablePowerTourism,
+    ];
+    r.wonders.insert("custom_green".into(), custom);
+    assert_eq!(tourism(&s, c), 0);
+    assert_eq!(environment::renewable_power(&s.rules, &s.game, c), 2);
+    s.game.world.wonders.clear();
+    s.game.world.wonders.insert("custom_green".into(), c);
+    assert_eq!(tourism(&s, c), 3);
+    Arc::make_mut(&mut s.rules)
+        .wonders
+        .get_mut("custom_green")
+        .unwrap()
+        .effects
+        .retain(|e| !matches!(e, WonderEffect::RenewablePowerTourism));
+    assert_eq!(tourism(&s, c), 0);
+    assert_eq!(environment::renewable_power(&s.rules, &s.game, c), 3);
+    Arc::make_mut(&mut s.rules)
+        .wonders
+        .get_mut("custom_green")
+        .unwrap()
+        .effects = vec![
+        WonderEffect::PowerYieldPercent(200),
+        WonderEffect::RenewablePowerTourism,
+    ];
+    let a = s.game.players.get_mut(PlayerId(0)).unwrap();
+    a.government = "synthetic_technocracy".into();
+    a.policies.insert("future_victory_science".into());
+    district(&mut s, c, p[1], "spaceport", &[]);
+    let cs = s.game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Default::default()
+    });
+    s.game.systems.diplomacy.city_states.insert(
+        cs,
+        diplomacy::CityState {
+            identity: diplomacy::CityStateIdentity::Other("cardiff".into()),
+            category: diplomacy::CityStateCategory::Industrial,
+            quests: Default::default(),
+        },
+    );
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .envoys
+        .insert(cs, 3);
+    let harbor = district(
+        &mut s,
+        c,
+        p[2],
+        "harbor",
+        &["lighthouse", "shipyard", "seaport"],
+    );
+    let sources = environment::renewable_generation(&s.rules, &s.game, c);
+    assert_eq!(
+        (
+            sources.installations,
+            sources.cardiff,
+            sources.synthetic_technocracy,
+            sources.aerospace_contractors
+        ),
+        (6, 18, 9, 9)
+    );
+    assert_eq!(tourism(&s, c), 42);
+    s.game
+        .districts
+        .get_mut(harbor)
+        .unwrap()
+        .buildings
+        .set_pillaged("seaport", true);
+    assert_eq!(tourism(&s, c), 36);
+}
+
+#[test]
+fn city_local_global_rival_film_studio_and_end_turn_snapshot_pressure() {
+    let (mut s, c, p) = fixture();
+    installation(&mut s, p[0], "solar_farm");
+    wonder(&mut s, c, p[5]);
+    district(&mut s, c, p[1], "theater_square", &["film_studio"]);
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    s.game
+        .players
+        .get_mut(a)
+        .unwrap()
+        .technologies
+        .insert("computers".into());
+    s.game
+        .players
+        .get_mut(a)
+        .unwrap()
+        .civics
+        .insert("environmentalism".into());
+    s.game.players.get_mut(b).unwrap().era = Era::Modern;
+    let before = culture::tourism_sources_in_city(&s.rules, &s.game, a, c).secular;
+    assert_eq!(
+        culture::tourism_sources(&s.rules, &s.game, a).secular,
+        before
+    );
+    // Remove capability to isolate the conversion from wonder's own Tourism.
+    Arc::make_mut(&mut s.rules)
+        .wonders
+        .get_mut("biosphere")
+        .unwrap()
+        .effects
+        .retain(|e| !matches!(e, WonderEffect::RenewablePowerTourism));
+    let without = culture::tourism_to(&s.rules, &s.game, a, b);
+    assert_eq!(
+        before - culture::tourism_sources(&s.rules, &s.game, a).secular,
+        900
+    );
+    Arc::make_mut(&mut s.rules)
+        .wonders
+        .get_mut("biosphere")
+        .unwrap()
+        .effects
+        .push(WonderEffect::RenewablePowerTourism);
+    assert_eq!(culture::tourism_to(&s.rules, &s.game, a, b) - without, 1800);
+    s.game
+        .players
+        .get_mut(b)
+        .unwrap()
+        .civics
+        .remove("early_empire");
+    let open_with = culture::tourism_to(&s.rules, &s.game, a, b);
+    Arc::make_mut(&mut s.rules)
+        .wonders
+        .get_mut("biosphere")
+        .unwrap()
+        .effects
+        .retain(|e| !matches!(e, WonderEffect::RenewablePowerTourism));
+    assert_eq!(
+        open_with - culture::tourism_to(&s.rules, &s.game, a, b),
+        2250
+    );
+    Arc::make_mut(&mut s.rules)
+        .wonders
+        .get_mut("biosphere")
+        .unwrap()
+        .effects
+        .push(WonderEffect::RenewablePowerTourism);
+    s.game
+        .players
+        .get_mut(b)
+        .unwrap()
+        .civics
+        .insert("early_empire".into());
+    s.execute(
+        a,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        a,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        a,
+        Command::SetProduction {
+            city: c,
+            production: Production::Building("monument".into()),
+        },
+    )
+    .unwrap();
+    let expected = culture::tourism_to(&s.rules, &s.game, a, b);
+    let json = s.snapshot_json().unwrap();
+    environment::renewable_generation(&s.rules, &s.game, c);
+    culture::tourism_to(&s.rules, &s.game, a, b);
+    let mut replay = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
+    assert_eq!(s.snapshot_json().unwrap(), json); // Pure generation and tourism queries.
+    s.execute(a, Command::EndTurn).unwrap();
+    replay.execute(a, Command::EndTurn).unwrap();
+    assert_eq!(s.snapshot_json().unwrap(), replay.snapshot_json().unwrap());
+    assert_eq!(s.game.systems.culture.tourism_by_target[&a][&b], expected);
+}
+
+#[test]
+fn tourism_belongs_to_generating_city_and_excludes_plants_and_projects() {
+    let (mut s, c, p) = fixture();
+    wonder(&mut s, c, p[5]);
+    installation(&mut s, p[0], "solar_farm");
+    let c2 = s.game.cities.insert(City {
+        owner: PlayerId(0),
+        founder: PlayerId(0),
+        plot: p[2],
+        population: 1,
+        territory: [p[2], p[3]].into(),
+        ..Default::default()
+    });
+    for id in [p[2], p[3]] {
+        s.game.cities.get_mut(c).unwrap().territory.remove(&id);
+    }
+    s.game.players.get_mut(PlayerId(0)).unwrap().cities.push(c2);
+    installation(&mut s, p[3], "geothermal_plant");
+    district(
+        &mut s,
+        c,
+        p[1],
+        "industrial_zone",
+        &["coal_power_plant", "oil_power_plant", "nuclear_power_plant"],
+    );
+    s.game
+        .cities
+        .get_mut(c)
+        .unwrap()
+        .completed_projects
+        .insert("industrial_zone_logistics".into(), 5);
+    assert_eq!((tourism(&s, c), tourism(&s, c2)), (6, 12));
+    let before = [c, c2]
+        .map(|city| culture::tourism_sources_in_city(&s.rules, &s.game, PlayerId(0), city).secular);
+    Arc::make_mut(&mut s.rules)
+        .wonders
+        .get_mut("biosphere")
+        .unwrap()
+        .effects
+        .retain(|e| !matches!(e, WonderEffect::RenewablePowerTourism));
+    let after = [c, c2]
+        .map(|city| culture::tourism_sources_in_city(&s.rules, &s.game, PlayerId(0), city).secular);
+    assert_eq!((before[0] - after[0], before[1] - after[1]), (600, 1200));
+}

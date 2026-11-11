@@ -1015,34 +1015,7 @@ pub fn renewable_extra_power(game: &Game, city: CityId) -> u32 {
     ) {
         return 0;
     }
-    let Some(c) = game.cities.get(city) else {
-        return 0;
-    };
-    2 * (c
-        .territory
-        .iter()
-        .filter(|&&id| {
-            game.board
-                .get(id)
-                .and_then(|p| p.improvement.as_ref())
-                .is_some_and(|i| {
-                    !i.pillaged
-                        && matches!(
-                            i.kind.as_str(),
-                            "wind_farm" | "offshore_wind_farm" | "solar_farm" | "geothermal_plant"
-                        )
-                })
-        })
-        .count() as u32
-        + c.districts
-            .iter()
-            .filter(|&&id| {
-                game.districts.get(id).is_some_and(|d| {
-                    crate::production::district_operational(d)
-                        && d.building_operational("hydroelectric_dam")
-                })
-            })
-            .count() as u32)
+    2 * crate::environment::renewable_installations(game, city).count() as u32
 }
 pub fn industrialist_power_per_resource(game: &Game, city: CityId) -> u32 {
     u32::from(governor_has(

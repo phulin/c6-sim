@@ -454,6 +454,9 @@ fn tourism_sources_in(
     for &city in p.cities.iter().filter(|&&city| included(city)) {
         if owned(game, actor, city) {
             out.secular += i64::from(crate::ordinary_content::building_tourism(rules, game, city));
+            out.secular += i64::from(crate::environment::renewable_power_tourism(
+                rules, game, city,
+            )) * 100;
         }
         out.secular += i64::from(crate::congress::competition_tourism(rules, game, city));
     }
