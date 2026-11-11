@@ -257,6 +257,7 @@ fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
             actor,
             Command::ImproveTile {
                 builder,
+                plot,
                 improvement: "farm".into(),
             },
         )

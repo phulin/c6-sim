@@ -37,39 +37,6 @@ fn own_city(game: &Game, actor: PlayerId, id: CityId) -> Result<&City, String> {
 fn require(ok: bool, message: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err(message.into()) }
 }
-fn builder<'a>(
-    rules: &Ruleset,
-    game: &'a Game,
-    actor: PlayerId,
-    id: UnitId,
-) -> Result<&'a Unit, String> {
-    let u = own_unit(game, actor, id)?;
-    require(
-        rules.units.get(&u.kind).is_some_and(|d| d.can_improve)
-            && u.charges > 0
-            && !u.movement.is_empty(),
-        "builder needs a charge and movement",
-    )?;
-    require(
-        crate::geography::natural_wonder_at(game, u.plot).is_none(),
-        "natural wonder cannot be improved",
-    )?;
-    require(
-        !crate::air::fallout_at(game, u.plot),
-        "clean fallout before builder work",
-    )?;
-    require(
-        !crate::culture::protected_plot(game, u.plot),
-        "national park plot protected",
-    )?;
-    require(
-        game.board.get(u.plot).is_some_and(|p| {
-            p.owner == Some(actor) && p.city.is_none() && p.district.is_none() && p.wonder.is_none()
-        }),
-        "builder must stand on an owned undeveloped plot",
-    )?;
-    Ok(u)
-}
 fn target_data(game: &Game, target: &AttackTarget) -> Result<(PlayerId, PlotId, i32), String> {
     match target {
         AttackTarget::Unit(id) => game.units.get(*id).map(|u| (u.owner, u.plot, u.hp)),
@@ -114,6 +81,7 @@ pub(super) enum PreparedAction<'r, C> {
         unit: UnitId,
         plan: crate::unit_economy::UpgradePlan<'r>,
     },
+    Work(workers::Plan),
     Harvest(harvest::Plan<'r>),
     RemoveImprovement(harvest::RemovalPlan),
     Legacy(C),
@@ -342,82 +310,10 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             return crate::unit_economy::plan_upgrade(rules, u, p, friendly, facts)
                 .map(|plan| PreparedAction::Upgrade { unit: *unit, plan });
         }
-        Command::ImproveTile {
-            builder: id,
-            improvement,
-        } => {
-            let u = builder(rules, game, actor, *id)?;
-            require(
-                civilization::content_available(rules, p, ContentKind::Improvement, improvement),
-                "improvement unavailable to this civilization",
-            )?;
-            let tile = game.board.get(u.plot).unwrap();
-            let d = rules
-                .improvements
-                .get(improvement)
-                .ok_or("unknown improvement")?;
-            require(
-                requirements(game, actor, &d.requirements),
-                "improvement prerequisites missing",
-            )?;
-            crate::civilization::traits::validate_improvement(
-                rules,
-                game,
-                actor,
-                u.plot,
-                improvement,
-            )?;
-            require(tile.improvement.is_none(), "plot already improved")?;
-            require(
-                crate::environment::improvement_allowed(game, u.plot, improvement),
-                "improvement placement requirements unmet",
-            )?;
-            require(
-                improvement != "lumber_mill" || tile.feature == Some(Feature::Woods),
-                "lumber mill requires woods",
-            )?;
-            require(
-                !d.requires_hills
-                    || tile.hills
-                    || tile
-                        .resource
-                        .as_ref()
-                        .is_some_and(|r| d.valid_resources.contains(r)),
-                "improvement requires hills",
-            )?;
-            require(
-                d.valid_terrains.is_empty() || d.valid_terrains.contains(&tile.terrain),
-                "invalid improvement terrain",
-            )?;
-            require(
-                d.valid_resources.is_empty()
-                    || matches!(improvement.as_str(), "farm" | "mine")
-                    || tile
-                        .resource
-                        .as_ref()
-                        .is_some_and(|r| d.valid_resources.contains(r)),
-                "improvement requires matching resource",
-            )
-        }
-        Command::RepairTile { builder: id } => {
-            let u = builder(rules, game, actor, *id)?;
-            let tile = game.board.get(u.plot).unwrap();
-            require(
-                tile.pillaged || tile.improvement.as_ref().is_some_and(|i| i.pillaged),
-                "nothing to repair",
-            )
-        }
-        Command::RemoveFeature { builder: id } => {
-            let u = builder(rules, game, actor, *id)?;
-            let Some(feature @ (Feature::Woods | Feature::Rainforest | Feature::Marsh)) =
-                game.board.get(u.plot).unwrap().feature
-            else {
-                return Err("feature cannot be removed".into());
-            };
-            require(
-                crate::congress::feature_clear_allowed(game, feature),
-                "feature clearing banned by World Congress",
-            )
+        Command::ImproveTile { .. }
+        | Command::RepairTile { .. }
+        | Command::RemoveFeature { .. } => {
+            return workers::prepare(rules, game, actor, cmd).map(PreparedAction::Work);
         }
         Command::RemoveImprovement { builder } => {
             return harvest::prepare_removal(rules, game, actor, *builder)
@@ -705,6 +601,7 @@ pub(super) fn apply(
             crate::unit_economy::pay_upgrade(&mut player.gold, &mut player.resources, &plan.quote)
                 .expect("upgrade quote is still funded");
             let u = game.units.get_mut(unit).unwrap();
+            u.inherited_worker = workers::capabilities(rules, u);
             u.kind = plan.target.into();
             u.movement = crate::MovementPoints::ZERO;
             u.attacks_remaining = 0;
@@ -712,6 +609,7 @@ pub(super) fn apply(
             crate::query::reconcile_escort_allowances(rules, game, previous);
             events.push(format!("Unit {} upgraded", unit.0));
         }
+        PreparedAction::Work(plan) => plan.apply(rules, game, actor, &mut events),
         PreparedAction::Harvest(plan) => plan.apply(rules, game, actor, &mut events),
         PreparedAction::RemoveImprovement(plan) => plan.apply(game, &mut events),
         PreparedAction::Legacy(command) => apply_legacy(rules, game, actor, command, &mut events),
@@ -802,88 +700,10 @@ fn apply_legacy(
             u.movement = crate::MovementPoints::ZERO;
             events.push(format!("Unit {} promoted", unit.0));
         }
-        Command::ImproveTile {
-            builder,
-            improvement,
-        } => {
-            let plot = game.units.get(builder).unwrap().plot;
-            game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                kind: improvement.clone(),
-                pillaged: false,
-            });
-            let tile = game.board.get(plot).unwrap();
-            if improvement == "mine" && tile.resource.is_some() {
-                research_boosts::record(
-                    game,
-                    actor,
-                    BoostEvent::Occurred(Historical::ResourceMineBuilt),
-                );
-            }
-            let tile = game.board.get(plot).unwrap();
-            let history = match improvement.as_str() {
-                "farm" if tile.resource.is_some() => Some(Historical::ResourceFarmBuilt),
-                "quarry" => Some(Historical::QuarryBuilt),
-                "pasture" => Some(Historical::PastureBuilt),
-                "fishing_boats" if tile.resource.is_some() => Some(Historical::SeaResourceImproved),
-                "fort" => Some(Historical::FortBuilt),
-                "oil_well" | "offshore_oil_rig" => Some(Historical::OilWellBuilt),
-                "mine" if tile.resource.is_some() => match tile.resource.as_deref().unwrap() {
-                    "iron" => Some(Historical::IronMineBuilt),
-                    "niter" => Some(Historical::NiterMineBuilt),
-                    "coal" => Some(Historical::CoalMineBuilt),
-                    "aluminum" => Some(Historical::AluminumMineBuilt),
-                    _ => None,
-                },
-                _ => None,
-            };
-            if let Some(h) = history {
-                research_boosts::record(game, actor, BoostEvent::Occurred(h));
-            }
-            consume_charge(rules, game, builder);
-            emit_game_event(
-                game,
-                GameEvent::ImprovementBuilt {
-                    actor,
-                    plot,
-                    kind: improvement.clone(),
-                },
-            );
-            events.push(format!("Built {improvement}"));
-        }
-        Command::RepairTile { builder } => {
-            let plot = game.units.get(builder).unwrap().plot;
-            let t = game.board.get_mut(plot).unwrap();
-            t.pillaged = false;
-            if let Some(i) = &mut t.improvement {
-                i.pillaged = false;
-            }
-            game.units.get_mut(builder).unwrap().movement = crate::MovementPoints::ZERO;
-            events.push("Repaired plot".into());
-        }
-        Command::RemoveFeature { builder } => {
-            let plot = game.units.get(builder).unwrap().plot;
-            let feature = game
-                .board
-                .get_mut(plot)
-                .unwrap()
-                .feature
-                .take()
-                .expect("validated feature");
-            crate::environment::record_feature_cleared(game);
-            let city = game
-                .cities
-                .iter()
-                .find(|(_, c)| c.owner == actor && c.territory.contains(&plot))
-                .map(|(id, _)| id);
-            if let Some(id) = city {
-                let amount = 2000 * (100 + crate::diplomacy::harvest_percent(game, id)) / 100;
-                let gold = crate::congress::feature_clear_gold(game, feature, 0, amount);
-                let p = game.players.get_mut(actor).unwrap();
-                p.gold = p.gold.saturating_add(gold);
-                crate::production::add(rules, game, id, amount).expect("valid production bank");
-            }
-            consume_charge(rules, game, builder);
-            events.push("Removed feature".into());
+        Command::ImproveTile { .. }
+        | Command::RepairTile { .. }
+        | Command::RemoveFeature { .. } => {
+            unreachable!("worker operation has its own prepared action")
         }
         Command::ChooseResearch { technology } => {
             research::select(rules, game, actor, ResearchKind::Technology, technology)
@@ -937,11 +757,59 @@ fn apply_legacy(
         }
     }
 }
+pub(super) fn construction_effects(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    builder: UnitId,
+    plot: PlotId,
+    improvement: &str,
+    events: &mut Vec<String>,
+) {
+    let tile = game.board.get(plot).unwrap();
+    if improvement == "mine" && tile.resource.is_some() {
+        research_boosts::record(
+            game,
+            actor,
+            BoostEvent::Occurred(Historical::ResourceMineBuilt),
+        );
+    }
+    let tile = game.board.get(plot).unwrap();
+    let history = match improvement {
+        "farm" if tile.resource.is_some() => Some(Historical::ResourceFarmBuilt),
+        "quarry" => Some(Historical::QuarryBuilt),
+        "pasture" => Some(Historical::PastureBuilt),
+        "fishing_boats" if tile.resource.is_some() => Some(Historical::SeaResourceImproved),
+        "fort" => Some(Historical::FortBuilt),
+        "oil_well" | "offshore_oil_rig" => Some(Historical::OilWellBuilt),
+        "mine" if tile.resource.is_some() => match tile.resource.as_deref().unwrap() {
+            "iron" => Some(Historical::IronMineBuilt),
+            "niter" => Some(Historical::NiterMineBuilt),
+            "coal" => Some(Historical::CoalMineBuilt),
+            "aluminum" => Some(Historical::AluminumMineBuilt),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(h) = history {
+        research_boosts::record(game, actor, BoostEvent::Occurred(h));
+    }
+    consume_charge(rules, game, builder);
+    emit_game_event(
+        game,
+        GameEvent::ImprovementBuilt {
+            actor,
+            plot,
+            kind: improvement.to_owned(),
+        },
+    );
+    events.push(format!("Built {improvement}"));
+}
 pub(super) fn consume_charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.charges -= 1;
     u.movement = crate::MovementPoints::ZERO;
-    if u.charges == 0 {
+    if u.charges == 0 && !workers::capabilities(rules, u).survives_last_charge {
         remove_unit(rules, game, id);
     }
 }

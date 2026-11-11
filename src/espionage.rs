@@ -260,6 +260,7 @@ pub fn install_rules(rules: &mut Ruleset) {
     rules.units.insert(
         "spy".into(),
         UnitDef {
+            worker: Default::default(),
             name: "Spy".into(),
             era: Era::Renaissance,
             class: UnitClass::Civilian,

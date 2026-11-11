@@ -102,6 +102,7 @@ fn builder_charge_deletes_exhausted_unit() {
         actor,
         Command::ImproveTile {
             builder: unit,
+            plot,
             improvement: "farm".into(),
         },
     )
@@ -317,6 +318,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
             actor,
             Command::ImproveTile {
                 builder,
+                plot,
                 improvement: "farm".into()
             }
         )

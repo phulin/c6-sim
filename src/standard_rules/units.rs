@@ -120,6 +120,21 @@ pub(super) fn install(rules: &mut Ruleset) {
         rules.units.insert(
             id.into(),
             UnitDef {
+                worker: crate::rules::WorkerCapabilities {
+                    remove_improvements: false,
+                    repair: matches!(id, "builder" | "military_engineer"),
+                    clear_features: if matches!(id, "builder" | "military_engineer") {
+                        vec![
+                            crate::model::Feature::Woods,
+                            crate::model::Feature::Rainforest,
+                            crate::model::Feature::Marsh,
+                        ]
+                    } else {
+                        Vec::new()
+                    },
+                    clean_fallout: matches!(id, "builder" | "military_engineer"),
+                    survives_last_charge: false,
+                },
                 attack_modes: {
                     let mut modes =
                         crate::rules::ordinary_attack_modes(class, melee, ranged, bombard);

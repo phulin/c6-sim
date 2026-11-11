@@ -198,13 +198,9 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
     Ok(())
 }
 fn charge(r: &Ruleset, g: &mut Game, id: UnitId) {
-    let u = g.units.get_mut(id).unwrap();
-    u.charges -= 1;
-    u.movement = crate::MovementPoints::ZERO;
-    if u.charges == 0 && u.kind == "builder" {
-        crate::lifecycle::remove_unit(r, g, id);
-    }
+    crate::engine::workers::consume_charge(r, g, id);
 }
+
 pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     let mut events = Vec::new();
     match cmd {

@@ -223,7 +223,9 @@ pub fn validate(
             if u.owner == actor
                 && !u.movement.is_empty()
                 && u.charges > 0
-                && matches!(u.kind.as_str(), "builder" | "military_engineer")
+                && !crate::tactics::unit_pending(game, *unit)
+                && !crate::trade::is_active_trader(game, *unit)
+                && crate::engine::workers::capabilities(rules, u).clean_fallout
                 && (game.systems.air.fallout.contains_key(&u.plot)
                     || crate::environment::has_fallout(game, u.plot))
                 && game
@@ -233,7 +235,7 @@ pub fn validate(
             {
                 return Ok(());
             }
-            return Err("cleanup requires charged builder or engineer on owned fallout".into());
+            return Err("cleanup requires charged capable worker on owned fallout".into());
         }
         Command::Rebase { unit, base } => {
             let u = ready(rules, game, actor, *unit)?;
@@ -515,13 +517,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::CleanFallout { unit } => {
             let plot = game.units.get(unit).unwrap().plot;
             crate::environment::clear_fallout(game, plot);
-            let u = game.units.get_mut(unit).unwrap();
-            game.systems.air.fallout.remove(&u.plot);
-            u.charges -= 1;
-            u.movement = crate::MovementPoints::ZERO;
-            if u.charges == 0 {
-                remove_unit(rules, game, unit)
-            }
+            game.systems.air.fallout.remove(&plot);
+            crate::engine::workers::consume_charge(rules, game, unit);
         }
     }
     let mut e = combat_events;
@@ -905,7 +902,10 @@ pub fn action_options(
         }
         if !u.movement.is_empty()
             && u.charges > 0
-            && matches!(u.kind.as_str(), "builder" | "military_engineer")
+            && crate::engine::workers::capabilities(rules, u).clean_fallout
+            && o.worker
+                .as_ref()
+                .is_some_and(|facts| facts.ready_units.contains(id))
             && o.air.fallout.contains_key(&u.plot)
             && o.known_tiles
                 .get(&u.plot)

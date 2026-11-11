@@ -1312,6 +1312,21 @@ pub fn stock_ruleset() -> Ruleset {
         rules.units.insert(
             id.into(),
             UnitDef {
+                worker: crate::rules::WorkerCapabilities {
+                    remove_improvements: false,
+                    repair: matches!(id, "builder" | "military_engineer"),
+                    clear_features: if matches!(id, "builder" | "military_engineer") {
+                        vec![
+                            crate::model::Feature::Woods,
+                            crate::model::Feature::Rainforest,
+                            crate::model::Feature::Marsh,
+                        ]
+                    } else {
+                        Vec::new()
+                    },
+                    clean_fallout: matches!(id, "builder" | "military_engineer"),
+                    survives_last_charge: false,
+                },
                 attack_modes: crate::rules::ordinary_attack_modes(
                     class,
                     melee,
@@ -2287,6 +2302,12 @@ fn add_improvements_resources(r: &mut Ruleset) {
         r.improvements.insert(
             id.into(),
             ImprovementDef {
+                forbidden_features: Vec::new(),
+                work_target: Default::default(),
+                disallow_adjacent_same_kind: false,
+                can_pillage: true,
+                can_remove: true,
+                workable: true,
                 name: name.into(),
                 yields: output,
                 housing_hundredths,

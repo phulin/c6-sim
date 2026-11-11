@@ -85,6 +85,8 @@ pub struct UnitSupportAura {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
+    #[serde(default)]
+    pub worker: WorkerCapabilities,
     /// Installed ordinary attack capabilities, independent of defensive strengths.
     pub attack_modes: Vec<AttackMode>,
     /// Contextual support for other units, including a different unit on this hex.
@@ -143,6 +145,24 @@ pub struct UnitDef {
     pub can_spread_religion: bool,
     pub upgrades_to: Option<Key>,
     pub requirements: Requirements,
+}
+/// Charged work is separate from ordinary improvement construction.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerCapabilities {
+    pub remove_improvements: bool,
+    pub repair: bool,
+    pub clear_features: Vec<Feature>,
+    pub clean_fallout: bool,
+    pub survives_last_charge: bool,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkTarget {
+    #[default]
+    UnderUnit,
+    AdjacentOrUnderUnit,
+}
+fn default_true() -> bool {
+    true
 }
 /// Install the conventional single attack of a stock unit. Hybrid declarations
 /// append their additional mode explicitly; combat never infers capabilities.
@@ -241,8 +261,20 @@ pub struct BuildingDef {
     pub requirements: Requirements,
     pub modifiers: Vec<Modifier>,
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ImprovementDef {
+    #[serde(default)]
+    pub forbidden_features: Vec<Feature>,
+    #[serde(default)]
+    pub work_target: WorkTarget,
+    #[serde(default)]
+    pub disallow_adjacent_same_kind: bool,
+    #[serde(default = "default_true")]
+    pub can_pillage: bool,
+    #[serde(default = "default_true")]
+    pub can_remove: bool,
+    #[serde(default = "default_true")]
+    pub workable: bool,
     pub name: String,
     pub yields: Yields,
     pub housing_hundredths: i32,
@@ -251,6 +283,26 @@ pub struct ImprovementDef {
     pub valid_resources: Vec<Key>,
     pub requires_hills: bool,
     pub requirements: Requirements,
+}
+impl Default for ImprovementDef {
+    fn default() -> Self {
+        Self {
+            forbidden_features: Vec::new(),
+            work_target: WorkTarget::UnderUnit,
+            disallow_adjacent_same_kind: false,
+            can_pillage: true,
+            can_remove: true,
+            workable: true,
+            name: String::new(),
+            yields: Yields::ZERO,
+            housing_hundredths: 0,
+            amenities: 0,
+            valid_terrains: Vec::new(),
+            valid_resources: Vec::new(),
+            requires_hills: false,
+            requirements: Requirements::default(),
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResourceClass {

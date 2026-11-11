@@ -1,4 +1,5 @@
 //! Player knowledge snapshots. Observing a game never reads RNG or reveals hidden truth.
+pub use crate::engine::workers::Facts as WorkerFacts;
 use crate::{ids::*, model::*};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,6 +73,8 @@ pub struct KnownPlayerView {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Observation {
+    #[serde(default)]
+    pub worker: Option<WorkerFacts>,
     /// Found City permission only for owned founding units at their current plots.
     /// This bounded UI fact may depend on hidden spacing obstructions; it does
     /// not reveal another city's identity, location, owner or other state.
@@ -475,6 +478,7 @@ fn observe_base(
         movement_cost_profiles: BTreeMap::new(),
         owned_unit_stats: BTreeMap::new(),
         upgrade_facts: BTreeMap::new(),
+        worker: None,
         harvest_work: None,
         pending_obligations: Vec::new(),
         congress_ballots: Vec::new(),
@@ -606,6 +610,7 @@ pub fn observe_with_rules(
             .is_some_and(|power| power.supplied >= power.demand)
     });
     view.harvest_work = Some(crate::engine::observed_harvest_work(game, actor));
+    view.worker = Some(crate::engine::workers::observe(rules, game, &view));
     view.action_choices = Some(crate::engine::observed_primitive_choices(
         rules, game, &view,
     ));

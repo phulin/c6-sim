@@ -99,12 +99,17 @@ fn assess_removal(
     restricted: bool,
 ) -> Result<(), &'static str> {
     assess_work(actor, unit, tile, restricted)?;
-    if !rules
-        .units
-        .get(&unit.kind)
-        .is_some_and(|d| d.can_remove_improvements)
+    let capabilities = super::workers::capabilities(rules, unit);
+    if !capabilities.remove_improvements || capabilities.survives_last_charge && unit.charges == 0 {
+        return Err("unit definition or remaining charge does not allow improvement removal");
+    }
+    if tile
+        .improvement
+        .as_ref()
+        .and_then(|i| rules.improvements.get(&i.kind))
+        .is_some_and(|d| !d.can_remove)
     {
-        return Err("unit definition does not allow improvement removal");
+        return Err("improvement cannot be removed");
     }
     if tile.improvement.is_none() {
         return Err("plot has no improvement to remove");

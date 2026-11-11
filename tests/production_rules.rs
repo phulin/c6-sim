@@ -86,6 +86,7 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
     };
     let city = City::default();
     let unit = UnitDef {
+        worker: Default::default(),
         melee: 10,
         ..Default::default()
     };
@@ -148,12 +149,14 @@ fn selectors_respect_class_era_and_city_source_scope() {
     context.activated = &local;
     assert_eq!(production_rules::evaluate(&context, 100).amount, 150);
     let medieval = UnitDef {
+        worker: Default::default(),
         era: Era::Medieval,
         ..unit.clone()
     };
     context.unit = &medieval;
     assert_eq!(production_rules::evaluate(&context, 100).amount, 100);
     let ranged = UnitDef {
+        worker: Default::default(),
         class: UnitClass::Ranged,
         ..Default::default()
     };

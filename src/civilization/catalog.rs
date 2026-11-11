@@ -1889,6 +1889,21 @@ fn install_units(r: &mut Ruleset) {
         };
         if matches!(id, "legion" | "toa" | "nau") {
             d.can_remove_improvements = true;
+            d.worker = crate::rules::WorkerCapabilities {
+                remove_improvements: true,
+                repair: true,
+                clear_features: if id == "nau" {
+                    Vec::new()
+                } else {
+                    vec![
+                        crate::model::Feature::Woods,
+                        crate::model::Feature::Rainforest,
+                        crate::model::Feature::Marsh,
+                    ]
+                },
+                clean_fallout: true,
+                survives_last_charge: true,
+            };
         }
         if id == "sabum_kibittum" {
             d.sight = 3;
@@ -2786,6 +2801,12 @@ fn install_infrastructure(r: &mut Ruleset) {
         r.improvements.insert(
             id.into(),
             ImprovementDef {
+                forbidden_features: Vec::new(),
+                work_target: Default::default(),
+                disallow_adjacent_same_kind: false,
+                can_pillage: true,
+                can_remove: true,
+                workable: true,
                 name: name.into(),
                 yields: y(food, prod, gold, science, culture, faith),
                 housing_hundredths: if matches!(id, "hacienda" | "outback_station" | "polder") {
@@ -2814,6 +2835,7 @@ fn install_generated_content(r: &mut Ruleset) {
     r.units.insert(
         "comandante_general".into(),
         UnitDef {
+            worker: Default::default(),
             name: "Comandante General".into(),
             class: UnitClass::Support,
             movement: 4,
@@ -2844,6 +2866,12 @@ fn install_generated_content(r: &mut Ruleset) {
         r.improvements.insert(
             id.into(),
             ImprovementDef {
+                forbidden_features: Vec::new(),
+                work_target: Default::default(),
+                disallow_adjacent_same_kind: false,
+                can_pillage: true,
+                can_remove: true,
+                workable: true,
                 name: name.into(),
                 valid_terrains: vec![
                     Terrain::Grassland,

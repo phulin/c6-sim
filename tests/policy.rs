@@ -19,6 +19,7 @@ fn observation(kind: PlayerKind) -> Observation {
         movement_cost_profiles: Default::default(),
         owned_unit_stats: Default::default(),
         upgrade_facts: Default::default(),
+        worker: None,
         harvest_work: None,
         pending_obligations: Default::default(),
         congress_ballots: Default::default(),

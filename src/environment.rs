@@ -1266,6 +1266,12 @@ pub fn install_rules(rules: &mut Ruleset) {
             .improvements
             .entry(key.into())
             .or_insert(ImprovementDef {
+                forbidden_features: Vec::new(),
+                work_target: Default::default(),
+                disallow_adjacent_same_kind: false,
+                can_pillage: true,
+                can_remove: true,
+                workable: true,
                 name: name.into(),
                 yields: Yields {
                     production: 100,
@@ -1347,16 +1353,9 @@ pub fn religion_converted(game: &mut Game, actor: PlayerId, city: CityId) {
 }
 
 pub fn improvement_allowed(game: &Game, plot: PlotId, kind: &str) -> bool {
-    let Some(p) = game.board.get(plot) else {
-        return false;
-    };
-    match kind {
-        "geothermal_plant" => p.feature == Some(Feature::Geothermal),
-        "solar_farm" => !p.hills && !crate::query::is_water(p),
-        "wind_farm" => p.hills && !crate::query::is_water(p),
-        "offshore_wind_farm" => p.terrain == Terrain::Coast,
-        _ => true,
-    }
+    game.board
+        .get(plot)
+        .is_some_and(|tile| crate::engine::workers::environment_placement(tile, kind))
 }
 pub fn research_boost_bonus(game: &Game, actor: PlayerId, civic: bool) -> i32 {
     if golden_dedication(

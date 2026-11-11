@@ -54,6 +54,12 @@ pub(super) fn install(rules: &mut Ruleset) {
             .improvements
             .entry(id.into())
             .or_insert_with(|| crate::rules::ImprovementDef {
+                forbidden_features: Vec::new(),
+                work_target: Default::default(),
+                disallow_adjacent_same_kind: false,
+                can_pillage: true,
+                can_remove: true,
+                workable: true,
                 name: id.replace('_', " "),
                 requirements: crate::rules::Requirements {
                     technology: Some(tech.into()),

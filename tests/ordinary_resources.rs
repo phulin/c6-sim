@@ -89,6 +89,7 @@ fn maize_improvement_water_mill_and_explicit_gold_harvest_use_installed_rules() 
         actor,
         Command::ImproveTile {
             builder,
+            plot,
             improvement: "farm".into(),
         },
     )
@@ -241,6 +242,7 @@ fn honey_camp_is_advertised_and_builds_without_harvest_support() {
         .insert("animal_husbandry".into());
     let improve = Command::ImproveTile {
         builder,
+        plot,
         improvement: "camp".into(),
     };
     assert!(sim.decision().legal_commands.contains(&improve));

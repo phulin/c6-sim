@@ -3,6 +3,7 @@ pub(crate) mod capture;
 mod combat_context;
 pub(crate) mod defeat;
 mod harvest;
+pub(crate) mod workers;
 pub(crate) use harvest::{
     observe_work as observed_harvest_work, observed_choices as observed_harvest_choices,
 };

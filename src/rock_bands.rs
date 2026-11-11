@@ -587,6 +587,7 @@ pub fn install_rules(rules: &mut Ruleset) {
     rules.units.insert(
         "rock_band".into(),
         UnitDef {
+            worker: Default::default(),
             name: "Rock Band".into(),
             class: UnitClass::Civilian,
             movement: 4,

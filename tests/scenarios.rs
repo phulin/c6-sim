@@ -144,6 +144,7 @@ fn founding_production_research_and_builder_lifecycle() {
         &mut sim,
         Command::ImproveTile {
             builder,
+            plot,
             improvement: "farm".into(),
         },
     );

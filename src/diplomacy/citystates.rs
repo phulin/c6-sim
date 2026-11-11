@@ -1170,6 +1170,12 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             .improvements
             .entry(key.into())
             .or_insert(ImprovementDef {
+                forbidden_features: Vec::new(),
+                work_target: Default::default(),
+                disallow_adjacent_same_kind: false,
+                can_pillage: true,
+                can_remove: true,
+                workable: true,
                 name: name.into(),
                 yields,
                 housing_hundredths: if key == "fishery" { 50 } else { housing * 100 },
@@ -1201,6 +1207,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             });
     }
     rules.units.entry("nihang".into()).or_insert(UnitDef {
+        worker: Default::default(),
         attack_modes: vec![crate::rules::AttackMode::Melee],
         name: "Nihang".into(),
         class: UnitClass::Melee,

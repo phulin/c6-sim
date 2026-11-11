@@ -424,6 +424,7 @@ pub fn install_rules(rules: &mut Ruleset) {
         ("naturalist", "conservation", 0, 60000, 1),
     ] {
         rules.units.entry(key.into()).or_insert_with(|| UnitDef {
+            worker: Default::default(),
             name: key.into(),
             can_create_national_park: key == "naturalist",
             acquisition: if key == "naturalist" {

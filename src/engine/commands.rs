@@ -45,6 +45,7 @@ pub enum Command {
     },
     ImproveTile {
         builder: UnitId,
+        plot: PlotId,
         improvement: String,
     },
     RepairTile {

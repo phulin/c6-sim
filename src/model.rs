@@ -408,6 +408,9 @@ impl<const N: usize> From<[Key; N]> for BuildingInventory {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Unit {
+    /// Earned charged maintenance retained through upgrades.
+    #[serde(default)]
+    pub inherited_worker: crate::rules::WorkerCapabilities,
     pub owner: PlayerId,
     pub kind: Key,
     pub plot: PlotId,

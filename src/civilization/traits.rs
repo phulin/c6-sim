@@ -973,23 +973,7 @@ pub fn validate_improvement(
     plot: PlotId,
     kind: &str,
 ) -> Result<(), String> {
-    g.board.get(plot).ok_or("invalid improvement plot")?;
-    if kind == "chemamull" && crate::geography::appeal_value(g, plot) < 4 {
-        return Err("Chemamull requires Breathtaking appeal".into());
-    }
-    if kind == "open_air_museum" {
-        let (_, c) = plot_city(g, plot)
-            .filter(|(_, c)| c.owner == actor)
-            .ok_or("Open-Air Museum requires city territory")?;
-        if c.territory.iter().any(|id| {
-            g.board
-                .get(*id)
-                .is_some_and(|p| p.improvement.as_ref().is_some_and(|i| i.kind == kind))
-        }) {
-            return Err("only one Open-Air Museum per city".into());
-        }
-    }
-    super::complete::validate_improvement(r, g, actor, plot, kind)
+    crate::engine::workers::placement_truth(r, g, actor, plot, kind).map_err(str::to_owned)
 }
 
 pub use super::complete::{Event, State, on_event};

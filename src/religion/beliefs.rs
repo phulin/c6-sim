@@ -127,6 +127,7 @@ pub fn install_rules(rules: &mut Ruleset) {
         rules.units.insert(
             kind.into(),
             UnitDef {
+                worker: Default::default(),
                 name: name.into(),
                 class: if kind == "great_prophet" {
                     UnitClass::Civilian
@@ -146,6 +147,7 @@ pub fn install_rules(rules: &mut Ruleset) {
     rules.units.insert(
         "warrior_monk".into(),
         UnitDef {
+            worker: Default::default(),
             attack_modes: vec![crate::rules::AttackMode::Melee],
             name: "Warrior Monk".into(),
             class: UnitClass::Melee,

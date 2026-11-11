@@ -37,26 +37,6 @@ pub(crate) fn observed_primitive_choices(
             Command::FortifyUnit { unit: *id },
             Command::PromoteUnit { unit: *id },
         ]);
-        // This local footprint check is conservative but not a complete
-        // knowledge boundary: resource-sensitive builder eligibility still needs
-        // extraction from truth validation, just like spatial construction.
-        if game
-            .board
-            .neighbors(unit.plot)
-            .iter()
-            .all(|p| view.visible.contains(p))
-        {
-            choices.extend([
-                Command::RepairTile { builder: *id },
-                Command::RemoveFeature { builder: *id },
-            ]);
-            for improvement in rules.improvements.keys() {
-                choices.push(Command::ImproveTile {
-                    builder: *id,
-                    improvement: improvement.clone(),
-                });
-            }
-        }
     }
     for (id, city) in &view.cities {
         let Some(own) = &city.owned else { continue };
@@ -101,8 +81,10 @@ pub(crate) fn observed_primitive_choices(
     // Validation here is confined to the own-state primitive predicates above.
     // No Move, Attack, diplomacy, ballot, policy-product or spatial-production
     // target is ever passed through a truth legality oracle for advertisement.
-    choices
+    let mut choices: Vec<_> = choices
         .into_iter()
         .filter(|c| actions::validate(rules, game, actor, c).is_ok())
-        .collect()
+        .collect();
+    choices.extend(super::workers::observed_choices(rules, view));
+    choices
 }

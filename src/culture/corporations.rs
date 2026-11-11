@@ -465,6 +465,12 @@ pub fn install_corporation_rules(rules: &mut Ruleset) {
         rules.improvements.insert(
             kind.into(),
             ImprovementDef {
+                forbidden_features: Vec::new(),
+                work_target: Default::default(),
+                disallow_adjacent_same_kind: false,
+                can_pillage: true,
+                can_remove: true,
+                workable: true,
                 name: name.into(),
                 requirements: Requirements {
                     technology: Some(tech.into()),

@@ -128,6 +128,7 @@ fn improve(sim: &mut Simulator, builder: UnitId) {
         PlayerId(0),
         EngineCommand::ImproveTile {
             builder,
+            plot: sim.game.units.get(builder).unwrap().plot,
             improvement: "camp".into(),
         },
     )

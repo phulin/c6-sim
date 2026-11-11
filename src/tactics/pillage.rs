@@ -197,9 +197,14 @@ pub(super) fn world_district_target_allowed(
 }
 
 pub(crate) fn improvement_target_allowed(rules: &Ruleset, tile: &Plot) -> bool {
-    tile.improvement
-        .as_ref()
-        .is_some_and(|i| !i.pillaged && plunder(base_kind(rules, &i.kind), false).is_some())
+    tile.improvement.as_ref().is_some_and(|i| {
+        !i.pillaged
+            && rules
+                .improvements
+                .get(&i.kind)
+                .is_none_or(|d| d.can_pillage)
+            && plunder(base_kind(rules, &i.kind), false).is_some()
+    })
 }
 
 pub(super) fn direct_pillager(rules: &Ruleset, unit: &Unit) -> bool {

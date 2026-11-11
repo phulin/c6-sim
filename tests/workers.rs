@@ -1,0 +1,315 @@
+//! Public-documentation-based approximate charged worker operations.
+use c6_sim::{
+    MovementPoints, Simulator,
+    engine::Command,
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{Feature, Improvement, Terrain, Unit},
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    visibility,
+};
+use std::sync::Arc;
+fn fixture(kind: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let plot = sim
+        .game
+        .board
+        .neighbors(center)
+        .into_iter()
+        .find(|p| {
+            sim.game
+                .board
+                .get(*p)
+                .is_some_and(|t| t.city.is_none() && t.district.is_none())
+        })
+        .unwrap();
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .insert(plot);
+    let river = sim.game.board.get(plot).unwrap().river;
+    *sim.game.board.get_mut(plot).unwrap() = c6_sim::model::Plot {
+        owner: Some(actor),
+        terrain: Terrain::Grassland,
+        river,
+        resource: None,
+        ..Default::default()
+    };
+    let builder = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: kind.into(),
+        plot,
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        charges: sim.rules.units[kind].charges,
+        ..Default::default()
+    });
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.units.push(builder);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    (sim, actor, city, builder, plot)
+}
+
+fn reset(sim: &mut Simulator, unit: UnitId) {
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(2);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+}
+fn reject(sim: &mut Simulator, actor: PlayerId, command: Command) {
+    let before = serde_json::to_string(&sim.game).unwrap();
+    assert!(sim.validate(actor, &command).is_err());
+    assert!(sim.execute(actor, command).is_err());
+    assert_eq!(serde_json::to_string(&sim.game).unwrap(), before);
+}
+#[test]
+fn legion_and_toa_forestry_spends_last_charge_but_preserves_military_unit() {
+    for kind in ["legion", "toa"] {
+        for feature in [Feature::Woods, Feature::Rainforest, Feature::Marsh] {
+            let (mut sim, actor, city, unit, plot) = fixture(kind);
+            sim.game.board.get_mut(plot).unwrap().feature = Some(feature);
+            reset(&mut sim, unit);
+            let before = c6_sim::production::progress(&sim.game, city);
+            let command = Command::RemoveFeature { builder: unit };
+            assert!(sim.decision().legal_commands.contains(&command));
+            sim.execute(actor, command).unwrap();
+            assert_eq!(sim.game.board.get(plot).unwrap().feature, None);
+            assert_eq!(sim.game.units.get(unit).unwrap().charges, 0);
+            assert!(sim.game.units.get(unit).unwrap().movement.is_empty());
+            assert!(c6_sim::production::progress(&sim.game, city) >= before);
+            reset(&mut sim, unit);
+            sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
+            reject(&mut sim, actor, Command::RemoveFeature { builder: unit });
+            Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
+                .unwrap();
+        }
+    }
+}
+#[test]
+fn builder_disappears_after_final_clearing_charge() {
+    let (mut sim, actor, _, unit, plot) = fixture("builder");
+    sim.game.units.get_mut(unit).unwrap().charges = 1;
+    sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
+    sim.execute(actor, Command::RemoveFeature { builder: unit })
+        .unwrap();
+    assert!(!sim.game.units.contains(unit));
+    assert!(!sim.game.players.get(actor).unwrap().units.contains(&unit));
+}
+#[test]
+fn repairs_are_free_repeated_and_require_a_remaining_charge() {
+    for kind in ["legion", "toa", "nau", "builder", "military_engineer"] {
+        let (mut sim, actor, _, unit, plot) = fixture(kind);
+        let initial = sim.game.units.get(unit).unwrap().charges;
+        for _ in 0..2 {
+            sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+                kind: "farm".into(),
+                pillaged: true,
+            });
+            sim.game.board.get_mut(plot).unwrap().pillaged = true;
+            reset(&mut sim, unit);
+            let command = Command::RepairTile { builder: unit };
+            assert!(sim.decision().legal_commands.contains(&command), "{kind}");
+            sim.execute(actor, command).unwrap();
+            assert_eq!(sim.game.units.get(unit).unwrap().charges, initial);
+            assert!(sim.game.units.get(unit).unwrap().movement.is_empty());
+            assert!(!sim.game.board.get(plot).unwrap().pillaged);
+            assert!(
+                !sim.game
+                    .board
+                    .get(plot)
+                    .unwrap()
+                    .improvement
+                    .as_ref()
+                    .unwrap()
+                    .pillaged
+            );
+        }
+        sim.game.units.get_mut(unit).unwrap().charges = 0;
+        reset(&mut sim, unit);
+        sim.game.board.get_mut(plot).unwrap().pillaged = true;
+        reject(&mut sim, actor, Command::RepairTile { builder: unit });
+    }
+}
+#[test]
+fn military_maintenance_never_grants_ordinary_construction_or_resource_harvest() {
+    for kind in ["legion", "toa", "nau"] {
+        let (mut sim, actor, city, unit, plot) = fixture(kind);
+        reject(
+            &mut sim,
+            actor,
+            Command::ImproveTile {
+                builder: unit,
+                plot,
+                improvement: "farm".into(),
+            },
+        );
+        sim.game.board.get_mut(plot).unwrap().resource = Some("wheat".into());
+        reject(
+            &mut sim,
+            actor,
+            Command::HarvestResource {
+                builder: unit,
+                city,
+            },
+        );
+        if kind == "nau" {
+            sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
+            reject(&mut sim, actor, Command::RemoveFeature { builder: unit });
+        }
+    }
+}
+#[test]
+fn fallout_cleanup_is_offered_and_survival_follows_installed_capability() {
+    for kind in ["legion", "toa", "nau", "builder", "military_engineer"] {
+        let (mut sim, actor, _, unit, plot) = fixture(kind);
+        sim.game.units.get_mut(unit).unwrap().charges = 1;
+        sim.game
+            .systems
+            .air
+            .fallout
+            .insert(plot, sim.game.turn + 10);
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let command = Command::System(c6_sim::systems::SystemCommand::Air(
+            c6_sim::air::Command::CleanFallout { unit },
+        ));
+        assert!(sim.decision().legal_commands.contains(&command), "{kind}");
+        let mut restored =
+            Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
+                .unwrap();
+        sim.execute(actor, command.clone()).unwrap();
+        restored.execute(actor, command).unwrap();
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            restored.snapshot_json().unwrap()
+        );
+        assert!(!c6_sim::air::fallout_at(&sim.game, plot));
+        assert_eq!(
+            sim.game.units.contains(unit),
+            matches!(kind, "legion" | "toa" | "nau")
+        );
+    }
+}
+#[test]
+fn upgrade_keeps_earned_maintenance_and_remaining_charge_without_construction() {
+    let (mut sim, actor, _, unit, plot) = fixture("legion");
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.gold = 1000000;
+    p.resources.insert("iron".into(), 1000);
+    p.technologies.insert("apprenticeship".into());
+    sim.execute(actor, Command::UpgradeUnit { unit }).unwrap();
+    assert_ne!(sim.game.units.get(unit).unwrap().kind, "legion");
+    assert_eq!(sim.game.units.get(unit).unwrap().charges, 1);
+    reset(&mut sim, unit);
+    sim.game.board.get_mut(plot).unwrap().pillaged = true;
+    sim.execute(actor, Command::RepairTile { builder: unit })
+        .unwrap();
+    reset(&mut sim, unit);
+    sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
+    sim.execute(actor, Command::RemoveFeature { builder: unit })
+        .unwrap();
+    assert_eq!(sim.game.units.get(unit).unwrap().charges, 0);
+    assert!(sim.game.units.contains(unit));
+    reset(&mut sim, unit);
+    reject(
+        &mut sim,
+        actor,
+        Command::ImproveTile {
+            builder: unit,
+            plot,
+            improvement: "farm".into(),
+        },
+    );
+}
+#[test]
+fn hidden_resource_does_not_grant_hill_exception_and_observed_orders_validate() {
+    let (mut sim, actor, _, unit, plot) = fixture("builder");
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("mining".into());
+    sim.game.board.get_mut(plot).unwrap().hills = false;
+    let mut other = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+    other.game.board.get_mut(plot).unwrap().resource = Some("iron".into());
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    visibility::refresh_visibility(&other.rules, &mut other.game);
+    let one = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    let two = visibility::observe_with_rules(&other.rules, &other.game, actor).unwrap();
+    assert_eq!(one.action_choices, two.action_choices);
+    let mine = Command::ImproveTile {
+        builder: unit,
+        plot,
+        improvement: "mine".into(),
+    };
+    reject(&mut other, actor, mine);
+    for command in sim.decision().legal_commands.iter().filter(|c| {
+        matches!(
+            c,
+            Command::ImproveTile { .. }
+                | Command::RepairTile { .. }
+                | Command::RemoveFeature { .. }
+        )
+    }) {
+        assert!(sim.validate(actor, command).is_ok());
+    }
+}
+
+#[test]
+fn charged_military_removal_is_free_and_zero_charge_rejects_without_rng() {
+    let (mut sim, actor, _, unit, plot) = fixture("legion");
+    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    sim.execute(actor, Command::RemoveImprovement { builder: unit })
+        .unwrap();
+    assert_eq!(sim.game.units.get(unit).unwrap().charges, 1);
+    sim.game.units.get_mut(unit).unwrap().charges = 0;
+    reset(&mut sim, unit);
+    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    reject(
+        &mut sim,
+        actor,
+        Command::RemoveImprovement { builder: unit },
+    );
+    sim.game
+        .systems
+        .air
+        .fallout
+        .insert(plot, sim.game.turn + 10);
+    reject(
+        &mut sim,
+        actor,
+        Command::System(c6_sim::systems::SystemCommand::Air(
+            c6_sim::air::Command::CleanFallout { unit },
+        )),
+    );
+}
