@@ -174,8 +174,9 @@ espionage, diplomacy, religion, power/disasters, tourism and Great People.
 An immutable effect declaration is not proof that a downstream branch is complete.
 [Canal/Panama construction and naval passage](canals.md) now have physical
 footprints, shared movement consumers and retained multimodal trade itineraries. [Wonder construction sites](wonder-sites.md)
-connect reservation, clearance and destruction. Golden Gate transport orientation
-still requires its own shared movement/construction consumer. Completion reports must identify remaining
+connect reservation, clearance and destruction. [Golden Gate transport](golden-gate.md)
+now uses a retained axis, completion roads and shared surface-aware consumers.
+Completion reports must identify remaining
 consumer gaps rather than infer completeness from roster size or empty modifiers.
 
 The ordinary-content tests exercise closed references, policy eligibility without

@@ -17,7 +17,7 @@ whole-state validation to every command.
 * `Yields { food,production,gold,science,culture,faith: i32 }`: **hundredths**, ZERO, saturating `+`, `+=`, `-`, `scale_percent(i32)`.
 * `Hex {q,r:i32}` axial: `neighbor(usize)`, `distance(Hex)->u32`. `Board {width,height:u32,wrap_x:bool,plots:Vec<Plot>,river_edges:BTreeSet<(PlotId,PlotId)>}`: `new`, `id_at(Hex)->Option<PlotId>`, `hex(PlotId)->Option<Hex>`, `get/get_mut`, `neighbors(PlotId)->Vec<PlotId>`, `distance(PlotId,PlotId)->Option<u32>`, `ids`, `set_river(a,b,present)->bool`, `has_river(id)`, `is_river_crossing(a,b)`. Shared river edges are canonical; set_river synchronizes Plot.river freshwater flags. Storage is odd-row offset, horizontal wrap only.
 * `Rng {state:u64}`: `new(seed)`, `next_u64()`, unbiased `below(u32)->Option<u32>`; zero returns None without consuming a draw. `RngStreams {gameplay,map,policy:Rng}` initialized with `new(seed)`.
-* `Game {map_size:MapSize,max_religions:Option<u32>,flow:engine::Flow,schema_version:u32,ruleset_id:String,seed:u64,turn:u32,active_player:PlayerId,phase:Phase,players:Store<PlayerId,Player>,cities:Store<CityId,City>,districts:Store<DistrictId,District>,units:Store<UnitId,Unit>,board:Board,diplomacy:Diplomacy,trade_routes:Store<TradeRouteId,TradeRoute>,world:World,rng:RngStreams,systems:systems::SystemsState}`. `Phase::Decisions/Finished`.
+* `Game {research_layout:research::layout::Layout,map_size:MapSize,max_religions:Option<u32>,flow:engine::Flow,schema_version:u32,ruleset_id:String,seed:u64,turn:u32,active_player:PlayerId,phase:Phase,players:Store<PlayerId,Player>,cities:Store<CityId,City>,districts:Store<DistrictId,District>,units:Store<UnitId,Unit>,board:Board,diplomacy:Diplomacy,trade_routes:Store<TradeRouteId,TradeRoute>,world:World,rng:RngStreams,systems:systems::SystemsState}`. `Phase::Decisions/Finished`.
 * `Production::Unit(UnitOrder)/Building(Key)/District{kind:Key,plot:PlotId,layout:DistrictLayout}/Wonder{kind:Key,plot:PlotId,layout:WonderLayout}/Project(Key)/Repair(tactics::RepairTarget)` is canonical in model. `CitizenFocus::Balanced/Food/Production/Gold/Science/Culture/Faith` is canonical in model. Engine may reexport. `UnitOrder {kind:Key,formation:UnitFormation}` preserves complete commitment identity; formation is `Single`, `CorpsOrFleet` or `ArmyOrArmada`.
 * All content keys are `type Key = String`. Ruleset owns ordered maps `units,technologies,civics,districts,buildings,improvements,resources,governments,policies,wonders,projects,beliefs` and `id,name`. Read `rules.rs` for exact definition fields. Requirements have `technology,civic,resource:Option<Key>`.
 * `Plot.wonder: Option<Key>` records physical wonder placement independently from improvements; `World.wonders: BTreeMap<Key,CityId>` indexes unique wonder ownership. Both must remain consistent through completion and capture.
@@ -38,8 +38,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 20, matching installed definitions
-and mechanics revision 19. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 21, matching installed definitions
+and mechanics revision 20. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 
@@ -97,7 +97,7 @@ blocked deployment preserves the commitment and later promotion decisions.
 
 
 `DistrictLayout::{SinglePlot, NavalPassage{ports:[PlotId;2]}}` and
-`WonderLayout::{SinglePlot, Canal(CanalPlan)}` carry physical placement identity.
+`WonderLayout::{SinglePlot, Canal(CanalPlan), Bridge{axis:u8}}` carry physical placement identity.
 `World.wonder_sites` maps stable plots to `WonderSite {city,kind,layout,status,
 admitted_feature}`; invested work remains in the city bank. Installed
 `DistrictDef.naval_passage` and `WonderEffect::{Canals,PreserveFeature}` supply
@@ -109,6 +109,17 @@ the corresponding capabilities. [Site lifecycle](wonder-sites.md) and
 domain for each path tile; owned route views and previews carry the same domains.
 Channel routes require complete itinerary domains. Legacy handcrafted nonchannel
 fixtures can omit the vector and infer ordinary terrain domains. The runtime
-records domains for every new route; schema 20 rejects older snapshot envelopes.
+records domains for every new route; schema 20 introduced these itinerary facts.
+The current snapshot contract is stated above.
 `trade::Preview.yields_complete` explicitly marks omitted foreign infrastructure
 trait facts; established owners receive their actual income aggregate.
+
+
+Schema 21 adds `WonderLayout::Bridge {axis}` and required
+`Game.research_layout`. `Ruleset.future_layout` declares membership, entry
+anchors, terminal sequence and layer cost increment; Game stores generated node
+layers, base costs and prerequisites. Loading validates those facts without
+regeneration. `query::{can_research,research_cost}` require rules, Game, owner,
+key and civic/technology context. Hidden Future prices return `None`; there is
+no partial player-only fallback. `domains.research_layout` projects only revealed
+research facts for external policies. See [generated research](future-layout.md).

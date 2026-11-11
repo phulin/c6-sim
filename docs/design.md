@@ -116,7 +116,7 @@ owner and category. Patrol status is public for visible aircraft, while home-bas
 state remains private. Automatic interception readiness follows patrol status
 and surviving combat strength.
 
-Schema 20 snapshots also require the current mechanics fingerprint, revision 19.
+Schema 21 snapshots also require the current mechanics fingerprint, revision 20.
 An older revision is rejected even when its schema number matches, because its
 installed definitions or transition semantics differ.
 
@@ -372,3 +372,23 @@ ports without resetting its range at interior channel tiles. Land traversal can
 still cross the banks. Progression, embarked state and transport rewards consume
 the same itinerary. The underlying terrain remains unchanged; the retained
 itinerary supplies each route consumer with its chosen travel domain.
+
+
+Schema 21 retains a bridge axis in the existing wonder layout/site lifecycle.
+Land deck and water underpass remain separate surfaces over unchanged Coast.
+Movement, relevant combat callbacks and route itineraries consume the same
+directional connection. [Golden Gate](golden-gate.md) documents surface and
+destruction policies.
+
+The Future Era adds genuine generated state rather than mutable per-game content
+definitions. Immutable rules declare generation parameters; Game owns the actual
+layout. A borrowed resolver supplies static or generated prerequisites and prices
+to selection, investment, boosts, completion and NPC rewards. Public queries take
+the necessary Game context, and observer projection redacts hidden nodes. Loading
+validates the persisted graph and never resamples RNG. The [layout profile](future-layout.md)
+states its uncertain native constraints and sampling choices.
+
+[Ordinary boost consumers](ordinary-boosts.md) reuse existing alliance and
+declaration history plus live Rock Band ownership. Correct raw declaration facts
+are distinct from defensive participation and effective grievance penalties. No
+new boost ledger or generic event framework is introduced.

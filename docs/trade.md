@@ -32,3 +32,8 @@ ports without a free range reset inside the channel; a land leg crosses the
 banks normally. Progression, boat state, plunder and transport income use the
 retained itinerary. Losing maritime access interrupts that route through the
 existing recall lifecycle; land crossings do not depend on a working channel.
+
+
+[Golden Gate](golden-gate.md) also offers both itinerary domains: a Land leg
+follows the retained deck axis and a Sea leg passes below it. The deck is not an
+extra embarkation port or free maritime range reset.

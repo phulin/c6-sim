@@ -78,3 +78,13 @@ content reference, negative thresholds, history serialization, repeat suppressio
 RNG preservation, captured replacements, pillage, cross-domain inputs, wonder eras,
 and a public-engine resource-farm action which completes selected Irrigation and
 removes an exhausted builder while retaining the historical trigger.
+
+
+[Ordinary boost consumers](ordinary-boosts.md) now connect Chemistry to any
+level-two alliance history, Nationalism to actual new qualifying aggressive
+declarations, and the Distributed Sovereignty alias `digital_democracy` to current
+Rock Band ownership. Proposals, refusals, defensive participation and repeated
+commitments do not fabricate declaration history. [Future layout](future-layout.md)
+uses its generated prices for credits and reveals boosted nodes; ordinary Future
+civics have no ordinary Inspiration trigger. Exceptional external credits retain
+the separately documented simulator semantics.

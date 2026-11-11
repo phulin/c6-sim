@@ -19,3 +19,9 @@ Public references checked 2026-11-11:
 - [Civilization VI manual](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf) — ordinary embarking by entering water.
 
 No original-game inputs or reverse-engineering sources were used.
+
+
+At this checkpoint, standalone `PersonLocation::OnMap` Great People lack retained
+embark/deck state, unlike linked Unit people. Their complete two-surface movement
+identity remains a known actor-state gap; the cliff-edge follow-up is adding it.
+The Unit and retained trade-itinerary tests do not establish that missing state.

@@ -288,3 +288,22 @@ consumers in [Canal/Panama transport](canals.md). These are feature outcomes, no
 a full-roster completion audit. Golden Gate transport, randomized Future Era
 graphs, loaded-carrier voluntary deletion and other standard/mode rules remain
 known work. The approximate formulas and source ambiguities stay documented.
+
+
+## Bridge, generated research and remaining next outcomes
+
+`3cf2299` implements [Golden Gate directional Unit/trade crossing](golden-gate.md);
+`3a92249` implements [per-game Future research facts](future-layout.md), and
+`0fbfb24` connects [three ordinary boost consumers](ordinary-boosts.md). The
+preceding known-work list describes the older checkpoint. Sampling/reveal rules,
+the reported Smart Materials prerequisite and special-source Future Inspiration
+eligibility remain explicit uncertainties. Standalone on-map Great Person surface
+state is being extended with the next cliff feature.
+
+A fresh actual-consumer review at `4ba8401` confirmed the next trait outcomes:
+Netherlands Harbor culture bombs/Flood Barrier production; Dido Plaza-building
+trade capacity with correct completion timing; and Gitarja religious zero-price
+shore transitions. Great Nusantara amenities, Mali faith purchases and Kublai
+foreign-post boosts already run and were excluded as stale-label candidates.
+These findings do not certify the rest of the roster or complete standard/mode
+coverage.

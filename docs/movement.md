@@ -82,5 +82,6 @@ two-port layouts over unchanged land terrain. Admission, observed movement,
 maritime routes, naval movement cost, ZOC and relevant support/flanking checks
 consume those connections. Pillaged ordinary Canals block new naval entry; a
 ship already inside can leave through a retained usable connection. Normal land
-traversal remains available. Golden Gate land crossing still needs its separate
-transport implementation.
+traversal remains available. [Golden Gate crossing](golden-gate.md) adds a
+directional land deck over unchanged water; its endpoints and road costs, unit
+surfaces and itinerary modes use the retained bridge layout.
