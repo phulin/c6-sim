@@ -418,9 +418,13 @@ pub fn has_open_borders(game: &Game, owner: PlayerId, visitor: PlayerId) -> bool
         .players
         .get(owner)
         .is_some_and(|p| p.kind == PlayerKind::CityState)
-        && (game.players.get(visitor).is_some_and(|p| {
-            !p.civics.contains("early_empire") || p.policies.contains("gunboat_diplomacy")
-        }) || suzerain(game, owner) == Some(visitor)
+        && (game
+            .players
+            .get(visitor)
+            .is_some_and(|p| !p.civics.contains("early_empire"))
+            || crate::ordinary_content::active_policy_effects(game, visitor)
+                .any(|effect| effect == crate::ordinary_content::PolicyEffect::OpenCityStates)
+            || suzerain(game, owner) == Some(visitor)
             || crate::civilization::complete::city_state_open_borders(game, visitor))
     {
         return true;

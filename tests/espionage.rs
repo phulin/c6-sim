@@ -983,3 +983,124 @@ fn foment_unrest_triggers_ordinary_rebellion_at_zero_loyalty() {
     assert_eq!(g.systems.espionage.spies[&spy].status, MissionState::Home);
     assert!(events.iter().any(|s| s.contains("rebelled")));
 }
+
+#[test]
+fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptography() {
+    use c6_sim::{Command as EngineCommand, Simulator};
+    let (rules, mut game, spy, home, away, district) = fixture();
+    let actor = PlayerId(0);
+    let defender = PlayerId(1);
+    let p = game.players.get_mut(actor).unwrap();
+    p.government = "democracy".into();
+    p.civics
+        .extend(["cold_war", "nuclear_program", "cultural_hegemony"].map(String::from));
+    let p = game.players.get_mut(defender).unwrap();
+    p.government = "democracy".into();
+    p.civics.insert("cold_war".into());
+    p.technologies
+        .extend(["pottery", "animal_husbandry"].map(String::from));
+    game.districts.get_mut(district).unwrap().kind = "campus".into();
+    establish(&rules, &mut game, spy, away);
+    let mut sim = Simulator {
+        rules: std::sync::Arc::new(rules),
+        game,
+    };
+    let mission = Mission::StealTechBoost;
+    let estimate = |game: &Game| espionage::success_probability(game, spy, mission, Some(district));
+    let base_probability = estimate(&sim.game);
+    sim.execute(
+        actor,
+        EngineCommand::SetPolicies {
+            policies: [
+                "cryptography",
+                "machiavellianism",
+                "nuclear_espionage",
+                "future_counter_science",
+            ]
+            .map(String::from)
+            .to_vec(),
+        },
+    )
+    .unwrap();
+    assert_eq!(estimate(&sim.game), base_probability + 12);
+    assert!(espionage::observe(&sim.game, actor).unrestricted_promotions);
+    sim.game.cities.get_mut(home).unwrap().production = Some(Production::Unit("spy".into()));
+    assert_eq!(
+        c6_sim::query::production_yield(&sim.rules, &sim.game, home, 100),
+        150
+    );
+    let mut protected = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    protected.game.active_player = defender;
+    protected
+        .execute(
+            defender,
+            EngineCommand::SetPolicies {
+                policies: vec!["cryptography".into()],
+            },
+        )
+        .unwrap();
+    assert_eq!(estimate(&protected.game), estimate(&sim.game));
+    assert_eq!(
+        serde_json::to_value(espionage::observe(&protected.game, actor)).unwrap(),
+        serde_json::to_value(espionage::observe(&sim.game, actor)).unwrap()
+    );
+    let chance = estimate(&sim.game);
+    let seed = (0..1000)
+        .find(|&seed| {
+            let mut rng = c6_sim::rng::Rng::new(seed);
+            let roll = rng.below(100).unwrap();
+            if !(u32::from(chance - 24)..u32::from(chance)).contains(&roll) {
+                return false;
+            }
+            rng.below(2).unwrap();
+            rng.below(100).unwrap() >= 20
+        })
+        .unwrap();
+    for game in [&mut sim.game, &mut protected.game] {
+        act(
+            &sim.rules,
+            game,
+            actor,
+            Command::Start {
+                spy,
+                mission,
+                district: Some(district),
+            },
+        );
+        assert!(
+            matches!(game.systems.espionage.spies[&spy].status, MissionState::Active { due, .. } if due == game.turn + 6)
+        );
+        game.rng.gameplay = c6_sim::rng::Rng::new(seed);
+        game.turn += 6;
+        espionage::on_player_turn(&sim.rules, game, actor);
+    }
+    let boosted = |game: &Game| {
+        let p = game.players.get(actor).unwrap();
+        ["pottery", "animal_husbandry"]
+            .into_iter()
+            .filter(|key| p.boosted_techs.contains(*key))
+            .count()
+    };
+    assert_eq!(boosted(&sim.game), 2);
+    assert_eq!(boosted(&protected.game), 0);
+    let agent = &sim.game.systems.espionage.spies[&spy];
+    let outside_sample = espionage::PROMOTIONS
+        .into_iter()
+        .find(|promotion| !agent.promotion_offers.contains(promotion))
+        .unwrap();
+    assert!(
+        espionage::validate(
+            &sim.rules,
+            &sim.game,
+            actor,
+            &Command::Promote {
+                spy,
+                promotion: outside_sample
+            }
+        )
+        .is_ok()
+    );
+}

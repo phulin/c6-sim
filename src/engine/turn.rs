@@ -224,6 +224,10 @@ fn recover_unit(
         .is_none_or(|d| d.class != crate::rules::UnitClass::Religious)
         && can_heal
         && crate::unit_economy::can_heal(rules, game, id)
+        && (territory == Some(actor)
+            || !crate::ordinary_content::active_policy_effects(game, actor).any(|effect| {
+                effect == crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
+            }))
         && (!sea
             || territory == Some(actor)
             || crate::geography::healing_bonus(game, id) >= 100

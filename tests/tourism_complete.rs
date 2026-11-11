@@ -254,7 +254,8 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         let p = g.players.get_mut(actor).unwrap();
         p.faith = 500000;
         p.civics.insert("cold_war".into());
-        p.policies.insert("hallyu".into());
+        p.civics.insert("cultural_hegemony".into());
+        p.government = "democracy".into();
     }
     let purchase = Command::Purchase {
         city: c,
@@ -264,7 +265,42 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     rock_bands::apply(&r, &mut g, actor, purchase);
     assert_eq!(rock_bands::purchase_cost(&g, actor), 70000);
     let unit = *g.systems.culture.rock_bands.bands.keys().next().unwrap();
-    assert_eq!(g.systems.culture.rock_bands.bands[&unit].offered.len(), 12);
+    let sampled = g.systems.culture.rock_bands.bands[&unit].offered.clone();
+    assert_eq!(sampled.len(), 3);
+    let mut sim = c6_sim::Simulator {
+        rules: std::sync::Arc::new(r.clone()),
+        game: g,
+    };
+    let rng = sim.game.rng.clone();
+    sim.execute(
+        actor,
+        c6_sim::Command::SetPolicies {
+            policies: vec!["future_victory_culture".into()],
+        },
+    )
+    .unwrap();
+    let observer = rock_bands::observation(&sim.game, actor);
+    assert_eq!(observer.bands[&unit].offered.len(), 12);
+    assert!(
+        rock_bands::observation(&sim.game, PlayerId(1))
+            .bands
+            .is_empty()
+    );
+    sim.execute(actor, c6_sim::Command::SetPolicies { policies: vec![] })
+        .unwrap();
+    assert_eq!(
+        sim.game.systems.culture.rock_bands.bands[&unit].offered,
+        sampled
+    );
+    assert_eq!(sim.game.rng, rng);
+    sim.execute(
+        actor,
+        c6_sim::Command::SetPolicies {
+            policies: vec!["future_victory_culture".into()],
+        },
+    )
+    .unwrap();
+    let mut g = sim.game;
     g.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(400);
     let promote = Command::Promote {
         unit,
@@ -289,6 +325,57 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     let serialized = serde_json::to_string(&g).unwrap();
     let mut replay: Game = serde_json::from_str(&serialized).unwrap();
     let concert = Command::Concert { unit };
+    let host = PlayerId(1);
+    let other = PlayerId(2);
+    let mut flower = c6_sim::Simulator {
+        rules: std::sync::Arc::new(r.clone()),
+        game: g.clone(),
+    };
+    flower.game.world.era = Era::Atomic;
+    flower
+        .game
+        .systems
+        .environment
+        .eras
+        .entry(actor)
+        .or_default()
+        .age = c6_sim::environment::Age::Dark;
+    flower
+        .execute(
+            actor,
+            c6_sim::Command::SetPolicies {
+                policies: vec!["flower_power".into()],
+            },
+        )
+        .unwrap();
+    let warrior = Production::Unit("warrior".into());
+    let galley = Production::Unit("galley".into());
+    assert_eq!(
+        c6_sim::query::production_cost_in_city(&r, &flower.game, c, &warrior).unwrap(),
+        2 * c6_sim::query::production_cost_in_city(&r, &g, c, &warrior).unwrap(),
+    );
+    assert_eq!(
+        c6_sim::query::purchase_cost(&r, &flower.game, actor, c, &warrior, false).unwrap(),
+        2 * c6_sim::query::purchase_cost(&r, &g, actor, c, &warrior, false).unwrap(),
+    );
+    assert_eq!(
+        c6_sim::query::production_cost_in_city(&r, &flower.game, c, &galley),
+        c6_sim::query::production_cost_in_city(&r, &g, c, &galley),
+    );
+    assert_eq!(
+        culture::naturalist_cost(&flower.game, actor),
+        2 * culture::naturalist_cost(&g, actor)
+    );
+    assert_eq!(
+        rock_bands::purchase_cost(&flower.game, actor),
+        rock_bands::purchase_cost(&g, actor)
+    );
+    let mut wartime = flower.game.clone();
+    wartime.diplomacy.relation_mut(actor, other).at_war = true;
+    for variant in [&mut flower.game, &mut wartime] {
+        rock_bands::validate(&r, variant, actor, &concert).unwrap();
+        rock_bands::apply(&r, variant, actor, concert.clone());
+    }
     rock_bands::validate(&r, &g, actor, &concert).unwrap();
     rock_bands::apply(&r, &mut g, actor, concert.clone());
     rock_bands::apply(&r, &mut replay, actor, concert);
@@ -301,6 +388,16 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     let result = &g.systems.culture.rock_bands.concerts[0];
     assert_eq!(g.units.contains(unit), !result.retired);
     assert!(result.tourism > 0);
+    assert_eq!(
+        flower.game.systems.culture.tourism_by_target[&actor][&host],
+        result.tourism * 2
+    );
+    assert_eq!(
+        flower.game.systems.culture.tourism_by_target[&actor][&other],
+        result.tourism
+    );
+    assert!(!wartime.systems.culture.tourism_by_target[&actor].contains_key(&other));
+    assert_eq!(flower.game.rng, g.rng);
     assert_eq!(
         g.systems.culture.tourism_by_target[&actor][&PlayerId(1)],
         result.tourism

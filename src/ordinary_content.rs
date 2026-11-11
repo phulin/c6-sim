@@ -48,6 +48,7 @@ pub enum CityCondition {
 pub enum ProductionSelector {
     Unit(&'static str),
     Classes(&'static [UnitClass], Era),
+    ClassesBetween(&'static [UnitClass], Era, Era),
     Military,
     Naval(Era),
     AircraftAndCarriers,

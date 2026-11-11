@@ -344,10 +344,20 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 };
                 let roll = 24 + game.rng.gameplay.below(13).unwrap();
                 let damage = crate::tactics::combat_damage(attack - defense, roll);
+                let defender_lost = matches!(target, Target::Unit(id) if game.units.get(id).is_some_and(|u| u.hp <= damage));
+                crate::diplomacy::record_battle(
+                    game,
+                    actor,
+                    defender_owner,
+                    plot,
+                    false,
+                    defender_lost,
+                );
                 match target {
                     Target::Unit(id) => {
                         game.units.get_mut(id).unwrap().hp -= damage;
                         if game.units.get(id).unwrap().hp <= 0 {
+                            crate::ordinary_content::award_earlier_era_kill(rules, game, unit, id);
                             remove_unit(game, id);
                             if fighter {
                                 research_boosts::record(
@@ -554,6 +564,8 @@ fn intercept(
     }
     game.units.get_mut(attacker).unwrap().hp -= damage;
     let killed = game.units.get(attacker).unwrap().hp <= 0;
+    let interceptor = game.units.get(id).unwrap().owner;
+    crate::diplomacy::record_battle(game, actor, interceptor, plot, killed, false);
     let attacker_minor = game
         .players
         .get(actor)
@@ -602,6 +614,7 @@ fn intercept(
         u.experience = u.experience.saturating_add(gain);
     }
     if killed {
+        crate::ordinary_content::award_earlier_era_kill(rules, game, id, attacker);
         remove_unit(game, attacker);
         if let Some(owner) = defending_fighter {
             research_boosts::record(
@@ -692,7 +705,17 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     let e = reconcile(rules, game);
     if let Some(a) = game.systems.air.arsenals.get(&actor) {
-        let maintenance = i64::from(a.nuclear) * 1400 + i64::from(a.thermonuclear) * 1600;
+        let discount: i32 = crate::ordinary_content::active_policy_effects(game, actor)
+            .filter_map(|effect| match effect {
+                crate::ordinary_content::PolicyEffect::NuclearMaintenanceDiscount(percent) => {
+                    Some(percent)
+                }
+                _ => None,
+            })
+            .sum();
+        let maintenance = (i64::from(a.nuclear) * 1400 + i64::from(a.thermonuclear) * 1600)
+            * i64::from(100 - discount.clamp(0, 100))
+            / 100;
         if let Some(p) = game.players.get_mut(actor) {
             p.gold = (i64::from(p.gold) - maintenance)
                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;

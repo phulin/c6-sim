@@ -827,7 +827,7 @@ fn consume_unit(game: &mut Game, actor: PlayerId, id: UnitId) {
 }
 
 pub fn naturalist_cost(game: &Game, actor: PlayerId) -> i32 {
-    60000i32.saturating_add(
+    let base = 60000i32.saturating_add(
         game.systems
             .culture
             .naturalists_purchased
@@ -836,7 +836,9 @@ pub fn naturalist_cost(game: &Game, actor: PlayerId) -> i32 {
             .unwrap_or(0)
             .min(100000) as i32
             * 10000,
-    )
+    );
+    let percent = 100 + crate::ordinary_content::land_unit_cost_increase(game, actor);
+    (i64::from(base) * i64::from(percent) / 100).clamp(0, i64::from(i32::MAX)) as i32
 }
 pub fn unit_available(game: &Game, city: CityId, kind: &str) -> bool {
     match kind {

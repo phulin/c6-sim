@@ -583,7 +583,11 @@ pub fn policy_combat_modifier(
             PolicyEffect::Combat(condition, n) => {
                 let applies = match condition {
                     CombatCondition::All => true,
-                    CombatCondition::MeleeAttack => ctx.attacking && !ctx.ranged,
+                    CombatCondition::MeleeAttack => {
+                        ctx.attacking
+                            && (!ctx.ranged || def.class == UnitClass::Recon)
+                            && u.kind != "warrior_monk"
+                    }
                     CombatCondition::Barbarians => owner
                         .and_then(|id| game.players.get(id))
                         .is_some_and(|p| p.kind == PlayerKind::Barbarian),

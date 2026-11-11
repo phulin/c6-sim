@@ -1079,26 +1079,16 @@ fn combat(
         && attacker.has_full_movement(crate::query::unit_stats(rules, game, id).unwrap().movement);
     let moves_after = crate::tactics::moves_after_attacking(game, id);
 
-    let foreign = game
-        .board
-        .get(plot)
-        .is_some_and(|p| p.owner != Some(attacker.owner));
     let victim_lost = match target {
         AttackTarget::Unit(t) => game.units.get(t).is_some_and(|u| u.hp <= damage),
         _ => false,
     };
-    crate::diplomacy::record_combat(
+    crate::diplomacy::record_battle(
         game,
         attacker.owner,
         owner,
-        foreign,
+        plot,
         attacker.hp <= retaliation,
-    );
-    crate::diplomacy::record_combat(
-        game,
-        owner,
-        attacker.owner,
-        game.board.get(plot).is_some_and(|p| p.owner != Some(owner)),
         victim_lost,
     );
     let npc = |owner| {
@@ -1205,6 +1195,7 @@ fn combat(
                         plot: victim.plot,
                     },
                 );
+                crate::ordinary_content::award_earlier_era_kill(rules, game, id, t);
                 remove_unit(game, t);
                 advance = true;
             }
@@ -1287,6 +1278,9 @@ fn combat(
         }
     }
     if game.units.get(id).unwrap().hp <= 0 {
+        if let AttackTarget::Unit(winner) = target {
+            crate::ordinary_content::award_earlier_era_kill(rules, game, winner, id);
+        }
         remove_unit(game, id);
     } else if advance && !ranged {
         game.units.get_mut(id).unwrap().plot = plot;

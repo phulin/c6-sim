@@ -44,6 +44,11 @@ pub enum UnitSelector {
         classes: Vec<UnitClass>,
         through: Era,
     },
+    ClassesBetween {
+        classes: Vec<UnitClass>,
+        from: Era,
+        through: Era,
+    },
     Military {
         through: Era,
     },
@@ -65,6 +70,11 @@ impl UnitSelector {
             Self::Classes { classes, through } => {
                 classes.contains(&unit.class) && unit.era <= *through
             }
+            Self::ClassesBetween {
+                classes,
+                from,
+                through,
+            } => classes.contains(&unit.class) && (*from..=*through).contains(&unit.era),
             Self::Military { through } => {
                 unit.era <= *through
                     && !matches!(

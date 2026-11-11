@@ -1300,7 +1300,14 @@ pub fn purchase_percent(
     let ordinary = owner.map_or(0, |actor| {
         crate::ordinary_content::purchase_percent(rules, game, actor, item)
     });
-    (base - discount + ordinary).max(0)
+    let percent = (base - discount + ordinary).max(0);
+    let policy_cost = match (owner, item) {
+        (Some(actor), Production::Unit(key)) => {
+            crate::ordinary_content::unit_production_cost_percent(rules, game, actor, key)
+        }
+        _ => 0,
+    };
+    apply_percent(percent, policy_cost)
 }
 
 pub fn faith_purchase_allowed(

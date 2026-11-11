@@ -111,7 +111,7 @@ pub(super) fn observe_eligibility(game: &Game, actor: PlayerId) -> DiplomacyElig
 }
 /// Rules-aware projection publishes the observer's economy and payable levy quotes.
 pub fn observe_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
-    let mut view = observe(game, actor);
+    let mut view = super::negotiation::observe_inner(Some(rules), game, actor);
     let Some(p) = game.players.get(actor) else {
         return view;
     };

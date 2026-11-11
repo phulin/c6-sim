@@ -471,6 +471,7 @@ fn non_unit_production_matches(
     match s {
         Unit(_)
         | Classes(..)
+        | ClassesBetween(..)
         | Military
         | Naval(_)
         | AircraftAndCarriers
@@ -838,24 +839,16 @@ pub fn faith_purchase_allowed(
             .any(|(_, e)| e == InfrastructureEffect::FaithLandPurchase)
             && matches!(item,Production::Unit(k)if rules.units.get(k).is_some_and(|d|d.domain==Domain::Land&&d.class!=UnitClass::Religious&&d.melee.max(d.ranged).max(d.bombard)>0))
 }
-pub fn purchase_percent(rules: &Ruleset, game: &Game, actor: PlayerId, item: &Production) -> i32 {
-    let Production::Unit(key) = item else {
+pub fn purchase_percent(_rules: &Ruleset, game: &Game, actor: PlayerId, item: &Production) -> i32 {
+    if !matches!(item, Production::Unit(key) if key == "builder") {
         return 0;
-    };
-    let discount = if key == "builder" {
-        active_policy_effects(game, actor)
-            .filter_map(|e| {
-                if let PolicyEffect::BuilderPurchaseDiscount(n) = e {
-                    Some(-n)
-                } else {
-                    None
-                }
-            })
-            .sum()
-    } else {
-        0
-    };
-    discount + unit_production_cost_percent(rules, game, actor, key)
+    }
+    active_policy_effects(game, actor)
+        .filter_map(|effect| match effect {
+            PolicyEffect::BuilderPurchaseDiscount(percent) => Some(-percent),
+            _ => None,
+        })
+        .sum()
 }
 
 /// Additional channels produced by a district's already computed adjacency.
@@ -1105,20 +1098,63 @@ fn kilwa_production_percent(game: &Game, city: CityId, item: &Production) -> i32
         i32::from(wcity == city) * 15 + i32::from(count >= 2) * 15
     }
 }
+pub(crate) fn award_earlier_era_kill(
+    rules: &Ruleset,
+    game: &mut Game,
+    winner: UnitId,
+    loser: UnitId,
+) {
+    let Some((winner, loser)) = game.units.get(winner).zip(game.units.get(loser)) else {
+        return;
+    };
+    let Some((winning_unit, losing_unit)) = rules
+        .units
+        .get(&winner.kind)
+        .zip(rules.units.get(&loser.kind))
+    else {
+        return;
+    };
+    if winner.hp <= 0 || winning_unit.era <= losing_unit.era {
+        return;
+    }
+    let actor = winner.owner;
+    let percent: i64 = active_policy_effects(game, actor)
+        .filter_map(|effect| match effect {
+            PolicyEffect::KillEarlierEraGoldPercent(percent) => Some(i64::from(percent)),
+            _ => None,
+        })
+        .sum();
+    let strength = losing_unit
+        .melee
+        .max(losing_unit.ranged)
+        .max(losing_unit.bombard);
+    let gold =
+        i64::from(strength) * percent * i64::from(crate::environment::speed_percent(game)) / 100;
+    if let Some(player) = game.players.get_mut(actor) {
+        player.gold =
+            (i64::from(player.gold) + gold).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    }
+}
+
 pub fn unit_production_cost_percent(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     key: &str,
 ) -> i32 {
-    if key == "rock_band"
-        || !rules
+    if key != "rock_band"
+        && rules
             .units
             .get(key)
             .is_some_and(|u| u.domain == Domain::Land)
     {
-        return 0;
+        land_unit_cost_increase(game, actor)
+    } else {
+        0
     }
+}
+
+pub(crate) fn land_unit_cost_increase(game: &Game, actor: PlayerId) -> i32 {
     active_policy_effects(game, actor)
         .filter_map(|e| {
             if let PolicyEffect::UnitProductionCostPercent(n) = e {

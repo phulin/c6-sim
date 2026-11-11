@@ -503,18 +503,17 @@ fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reaso
     p.civics.extend(["code_of_laws".into(), "cold_war".into()]);
     let rng = g.rng.clone();
     let view = ordinary::policy_loadout(&r, &g, PlayerId(0)).unwrap();
-    assert!(
+    assert_eq!(
         view.cards
             .iter()
             .find(|p| p.key == "cryptography")
             .unwrap()
-            .unavailable_reason
-            .as_deref()
-            .unwrap()
-            .contains("unsupported policy")
+            .unavailable_reason,
+        None
     );
-    assert!(
-        ordinary::policy_loadout_allowed(&r, &g, PlayerId(0), &["cryptography".into()]).is_err()
+    assert_eq!(
+        ordinary::policy_loadout_allowed(&r, &g, PlayerId(0), &["cryptography".into()]),
+        Err("government has no matching policy slot".into())
     );
     assert!(
         ordinary::policy_loadout_allowed(

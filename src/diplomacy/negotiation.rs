@@ -395,6 +395,31 @@ pub fn visibility_combat_bonus(game: &Game, actor: PlayerId, target: PlayerId) -
         * (diplomatic_visibility(game, actor, target) - diplomatic_visibility(game, target, actor))
             .max(0)
 }
+pub(crate) fn record_battle(
+    game: &mut Game,
+    attacker: PlayerId,
+    defender: PlayerId,
+    plot: PlotId,
+    attacker_lost: bool,
+    defender_lost: bool,
+) {
+    let territory = game.board.get(plot).and_then(|p| p.owner);
+    record_combat(
+        game,
+        attacker,
+        defender,
+        territory != Some(attacker),
+        attacker_lost,
+    );
+    record_combat(
+        game,
+        defender,
+        attacker,
+        territory != Some(defender),
+        defender_lost,
+    );
+}
+
 pub fn record_combat(
     game: &mut Game,
     actor: PlayerId,
@@ -412,6 +437,27 @@ pub fn record_combat(
     {
         return;
     }
+    let mut policy_modifier = 0;
+    let mut home_immune = false;
+    for effect in crate::ordinary_content::active_policy_effects(game, actor) {
+        match effect {
+            crate::ordinary_content::PolicyEffect::HomeWarWearinessImmune => home_immune = true,
+            crate::ordinary_content::PolicyEffect::WarWeariness(percent) => {
+                policy_modifier += percent;
+            }
+            _ => {}
+        }
+    }
+    game.systems.diplomacy.battle_turn.insert(actor, game.turn);
+    if !foreign && home_immune {
+        return;
+    }
+    let government_modifier = -15
+        * i32::from(
+            game.players
+                .get(actor)
+                .is_some_and(|p| p.government == "fascism"),
+        );
     let era = (game.world.era as usize).min(4);
     let surprise = game
         .systems
@@ -427,7 +473,7 @@ pub fn record_combat(
     let points = (base * (if foreign { 2 } else { 1 }) + if lost { base * 3 } else { 0 })
         * crate::civilization::complete::weariness_percent(game, actor, opponent)
         / 100
-        * (100
+        * (100 + government_modifier + policy_modifier
             - crate::culture::empire_bonus(
                 game,
                 actor,
@@ -460,7 +506,6 @@ pub fn record_combat(
         .max()
         .unwrap_or(0);
     *game.systems.diplomacy.weariness.entry(actor).or_default() += new - old;
-    game.systems.diplomacy.battle_turn.insert(actor, game.turn);
 }
 pub fn war_weariness_amenities(game: &Game, actor: PlayerId) -> i32 {
     -(game
@@ -613,10 +658,14 @@ pub struct Observation {
     pub gossip: Vec<Gossip>,
 }
 pub fn observe(game: &Game, actor: PlayerId) -> Observation {
+    observe_inner(None, game, actor)
+}
+
+pub(super) fn observe_inner(rules: Option<&Ruleset>, game: &Game, actor: PlayerId) -> Observation {
     let s = &game.systems.diplomacy;
     Observation {
         eligibility:observe_eligibility(game,actor),
-        governors_citystates: observe_governors_citystates(game, actor),
+        governors_citystates: observe_governors_citystates_inner(rules, game, actor),
         conquests: s
             .conquests
             .iter()

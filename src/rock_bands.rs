@@ -283,10 +283,7 @@ pub fn validate(
         }
         Command::Promote { unit, promotion } => {
             state(game).bands.get(unit).is_some_and(|b| {
-                b.owner == actor
-                    && !b.promotions.contains(promotion)
-                    && b.offered.contains(promotion)
-                    && b.promotions.len() < 3
+                b.owner == actor && promotion_choices(game, b).any(|choice| choice == *promotion)
             }) && game
                 .units
                 .get(*unit)
@@ -317,6 +314,16 @@ pub fn validate(
         Err("Rock Band prerequisites unmet".into())
     }
 }
+fn promotion_choices<'a>(game: &Game, band: &'a Band) -> impl Iterator<Item = Promotion> + 'a {
+    let unrestricted = crate::ordinary_content::all_rock_band_promotions(game, band.owner);
+    PROMOTIONS.into_iter().filter(move |promotion| {
+        !band.offered.is_empty()
+            && band.promotions.len() < 3
+            && !band.promotions.contains(promotion)
+            && (unrestricted || band.offered.contains(promotion))
+    })
+}
+
 fn offer(game: &mut Game, unit: UnitId) {
     let Some(b) = state(game).bands.get(&unit) else {
         return;
@@ -324,26 +331,19 @@ fn offer(game: &mut Game, unit: UnitId) {
     if b.promotions.len() >= 3 {
         return;
     }
-    let owner = b.owner;
     let mut available: Vec<_> = PROMOTIONS
         .into_iter()
         .filter(|p| !b.promotions.contains(p))
         .collect();
-    if !game
-        .players
-        .get(owner)
-        .is_some_and(|p| p.policies.contains("hallyu"))
-    {
-        for i in 0..3.min(available.len()) {
-            let j = i + game
-                .rng
-                .gameplay
-                .below((available.len() - i) as u32)
-                .unwrap() as usize;
-            available.swap(i, j);
-        }
-        available.truncate(3);
+    for i in 0..3.min(available.len()) {
+        let j = i + game
+            .rng
+            .gameplay
+            .below((available.len() - i) as u32)
+            .unwrap() as usize;
+        available.swap(i, j);
     }
+    available.truncate(3);
     state_mut(game).bands.get_mut(&unit).unwrap().offered = available;
 }
 /// Rounded public probability table in ascending stars, normalized by its row sum.
@@ -420,10 +420,36 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 5 => (150, 0),
                 _ => (200, 200),
             };
-            // All concert tourism is a directed burst, without ordinary tourism modifiers.
             let amount =
                 i64::from(v.base_tourism) * (100 + i64::from(bomb) + i64::from(b.album_sales));
             culture::accrue_tourism(game, actor, v.target, amount);
+            let peace_percent = crate::ordinary_content::tourism_percent(
+                game,
+                actor,
+                v.city,
+                crate::ordinary_content::TourismSource::ConcertsAtPeace,
+            );
+            let peace_bonus = amount * i64::from(peace_percent) / 100;
+            let mut venue_tourism = amount;
+            if peace_bonus > 0 {
+                let peaceful_civilizations: Vec<_> = game
+                    .players
+                    .iter()
+                    .filter(|(id, p)| {
+                        *id != actor
+                            && p.alive
+                            && p.kind == PlayerKind::Major
+                            && !crate::systems::is_at_war(game, actor, *id)
+                    })
+                    .map(|(id, _)| id)
+                    .collect();
+                for target in peaceful_civilizations {
+                    culture::accrue_tourism(game, actor, target, peace_bonus);
+                    if target == v.target {
+                        venue_tourism += peace_bonus;
+                    }
+                }
+            }
             if b.promotions.contains(&Promotion::GoesTo11) {
                 let targets: Vec<_> = game
                     .cities
@@ -449,7 +475,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 let p = game.players.get_mut(actor).unwrap();
                 p.gold = p
                     .gold
-                    .saturating_add((amount / 4).min(i64::from(i32::MAX)) as i32);
+                    .saturating_add((venue_tourism / 4).min(i64::from(i32::MAX)) as i32);
             }
             if b.promotions.contains(&Promotion::Indie) {
                 let c = game.cities.get_mut(v.city).unwrap();
@@ -468,7 +494,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 target: v.target,
                 plot,
                 stars,
-                tourism: amount,
+                tourism: venue_tourism,
                 retired,
             };
             state_mut(game).concerts.push(concert);
@@ -494,7 +520,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             }
             return vec![format!(
                 "Rock concert: {stars} stars, {} Tourism{}",
-                amount / 100,
+                venue_tourism / 100,
                 if retired { "; band retired" } else { "" }
             )];
         }
@@ -516,7 +542,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
         if b.owner != actor {
             continue;
         }
-        for &promotion in &b.offered {
+        for promotion in promotion_choices(game, b) {
             out.push(Command::Promote { unit, promotion });
         }
         out.push(Command::Concert { unit });
@@ -536,7 +562,11 @@ pub fn observation(game: &Game, actor: PlayerId) -> State {
             .bands
             .iter()
             .filter(|(_, b)| b.owner == actor)
-            .map(|(&u, b)| (u, b.clone()))
+            .map(|(&u, b)| {
+                let mut band = b.clone();
+                band.offered = promotion_choices(game, b).collect();
+                (u, band)
+            })
             .collect(),
         concerts: state(game)
             .concerts

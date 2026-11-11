@@ -13,7 +13,7 @@ interpreter for arbitrary statistics. Player choices remain external commands.
 
 ## Sources and profile
 
-Sources were consulted on 2026-11-10. Production, purchase costs, and yields use
+Sources were consulted on 2026-11-10 and 2026-11-11. Production, purchase costs, and yields use
 Standard speed base numbers; simulator yield/currency amounts are hundredths.
 
 - [Public GS Civilopedia policy roster](https://www.civilopedia.net/en-US/gathering-storm/governments/policy_raid/)
@@ -42,31 +42,56 @@ the Wiki's explicitly separated normal effects. In particular:
 - [Robber Barons](https://civilization.fandom.com/wiki/Robber_Barons_%28Civ6%29): Stock Exchange gold and Factory production are separate conditions.
 - [Elite Forces](https://civilization.fandom.com/wiki/Elite_Forces_%28Civ6%29): Industrial through Future in GS, with two gold military upkeep.
 - [Twilight Valor](https://civilization.fandom.com/wiki/Twilight_Valor_%28Civ6%29) and [Letters of Marque](https://civilization.fandom.com/wiki/Letters_of_Marque_%28Civ6%29) remain ordinary dark cards; Dramatic Ages removes them.
-- [Flower Power](https://civilization.fandom.com/wiki/Flower_Power_%28Civ6%29): increases land-unit production/purchase **cost**, rather than stopping their production.
 
 Dramatic Ages golden cards and its four extra dark cards remain inspectable
 metadata. `policy_allowed` explicitly rejects them because this simulator has no
 Dramatic Ages mode. They are not ordinary playable cards or completion evidence.
 
 
-Known missing whole-card consumers are also explicit `unsupported_reason` fields
-in `PolicyRule`. `policy_allowed` rejects those commands while their domain
-implementations are pending. For example, an upgrade discount is not accepted
-merely because its typed amount is present. The responsible owner removes a
-specific reason only when its runtime consumer is connected and checked.
+`PolicyRule::unsupported_reason` can reject a card with an incomplete runtime
+effect. The current standard card definitions have consumers in the simulator's
+implemented domains. Optional-mode admission is tracked separately.
 
 `policy_loadout`, `policy_slots`, and `policy_loadout_allowed` share one eligibility
 and capacity formula. The redacted `PolicyLoadoutView` contains only the player's
 current cards, resulting slots, and public card definitions with own-player
 unavailability explanations. Its action-space consumer selects only cards without
-an unavailable reason. Dark-card ranges use the public world era; original-capital
-flags do not substitute for the player's current capital identity.
+an unavailable reason. Dark-card ranges use the public world era. A later era or
+obsolescence check is applied when submitting the next loadout. Existing slotted
+cards remain active until the player changes that loadout or government.
+Capital effects use the player's current capital identity.
 
 The [Rationalism](https://civilization.fandom.com/wiki/Rationalism_%28Civ6%29)
 family receives separate 50% bonuses for population 15 and effective district
 adjacency four. These affect the relevant building yields. The Wiki policy list
 also identifies After Action Reports' actual 50% experience effect as mislabeled
 25% in the game text; this implementation uses 50%.
+
+## Late-game policy effects
+
+- Flower Power is a Dark Age wildcard from Atomic through Future. Its cost penalty
+  doubles production and purchase prices for land units other than Rock Bands.
+  Production investment and per-turn output use the existing production rules.
+  Generic purchases apply the cost multiplier after price discounts, then round
+  down to whole hundredths. Naturalist and religious-unit purchases apply it to
+  their normal faith quote. A concert gives an extra copy of its base award to
+  each living major at peace with the performer, including a peaceful host.
+  [Gathering Storm June 2019 update](https://civilization.fandom.com/wiki/Civilization_VI_June_2019_Update)
+- Twilight Valor is a Dark Age wildcard from Classical through Renaissance. It
+  boosts melee attacks and recon attacks, with Warrior Monks excluded. The
+  simulator applies its territory restriction to passive turn recovery.
+  Immediate rewards such as promotion healing keep their own rules.
+  [Twilight Valor](https://civilization.fandom.com/wiki/Twilight_Valor_%28Civ6%29)
+- Native Conquest compares the two units' catalog eras. Victories over earlier-era
+  units pay half the defender's strongest base combat strength in gold on Standard
+  speed. The simulator scales that reward by game speed and credits it in
+  hundredths.
+  [Native Conquest](https://www.civilopedia.net/en-US/rise-and-fall/governments/policy_native_conquest/)
+- Defense of the Motherland requires Communism and Class Struggle. Its production
+  bonus covers support units from Modern through Information. Its home-territory
+  immunity prevents new weariness from those battles. Propaganda, Martial Law
+  and Fascist Legacy reduce new weariness in the ordinary combat model.
+  [Defense of the Motherland](https://civilization.fandom.com/wiki/Defense_of_the_Motherland_%28Civ6%29)
 
 ## Runtime boundaries
 

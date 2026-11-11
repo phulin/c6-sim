@@ -256,7 +256,8 @@ pub fn purchase_cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> 
     {
         cost = cost * 70 / 100;
     }
-    i32::try_from(cost).ok()
+    let policy = crate::ordinary_content::unit_production_cost_percent(rules, game, actor, kind);
+    i32::try_from(cost * i64::from(100 + policy) / 100).ok()
 }
 
 pub fn purchase_allowed(

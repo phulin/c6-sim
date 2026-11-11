@@ -955,14 +955,38 @@ pub fn envoy_city_yield_amount(game: &Game, city: CityId, cs: PlayerId) -> i32 {
         }
 }
 pub fn advance_envoy_influence(_rules: &Ruleset, game: &mut Game) {
-    let updates:Vec<_>=game.players.iter().filter(|(_,p)|p.alive && p.kind==PlayerKind::Major).map(|(id,p)| {
-        let (base,threshold,envoys)=match p.government.as_str(){"chiefdom"=>(0,100,1),"autocracy"|"oligarchy"|"classical_republic"=>(3,100,1),"monarchy"|"theocracy"|"merchant_republic"=>(5,150,2),"fascism"|"communism"|"democracy"=>(7,200,3),_=>(9,250,4)};
-        let buildings:i32=p.cities.iter().filter_map(|&id|game.cities.get(id)).flat_map(|c|&c.districts).filter_map(|&d|game.districts.get(d)).filter(|d|!d.pillaged).map(|d|if d.buildings.contains("consulate"){2}else{0}+if d.buildings.contains("chancery"){3}else{0}).sum();
-        let policy=if p.policies.contains("gunboat_diplomacy"){4}else if p.policies.contains("charismatic_leader"){2}else{0};
-        let mut rate=(base+buildings+policy+alliance_envoy_points(game,id))*100;
-        if p.government=="monarchy" {rate=rate*150/100;}
-        (id,rate,threshold*100,envoys)
-    }).collect();
+    let updates: Vec<_> = game
+        .players
+        .iter()
+        .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
+        .filter_map(|(id, p)| {
+            let policy = crate::ordinary_content::influence_bonus(game, id)?;
+            let (base, threshold, envoys) = match p.government.as_str() {
+                "chiefdom" => (0, 100, 1),
+                "autocracy" | "oligarchy" | "classical_republic" => (3, 100, 1),
+                "monarchy" | "theocracy" | "merchant_republic" => (5, 150, 2),
+                "fascism" | "communism" | "democracy" => (7, 200, 3),
+                _ => (9, 250, 4),
+            };
+            let buildings: i32 = p
+                .cities
+                .iter()
+                .filter_map(|&id| game.cities.get(id))
+                .flat_map(|c| &c.districts)
+                .filter_map(|&d| game.districts.get(d))
+                .filter(|d| !d.pillaged)
+                .map(|d| {
+                    2 * i32::from(d.buildings.contains("consulate"))
+                        + 3 * i32::from(d.buildings.contains("chancery"))
+                })
+                .sum();
+            let mut rate = (base + buildings + alliance_envoy_points(game, id)) * 100 + policy;
+            if p.government == "monarchy" {
+                rate = rate * 150 / 100;
+            }
+            Some((id, rate, threshold * 100, envoys))
+        })
+        .collect();
     for (id, rate, threshold, envoys) in updates {
         let points = game
             .systems
@@ -1999,6 +2023,14 @@ pub struct GovernorCitystateObservation {
     pub influence: i32,
 }
 pub fn observe_governors_citystates(game: &Game, actor: PlayerId) -> GovernorCitystateObservation {
+    observe_governors_citystates_inner(None, game, actor)
+}
+
+pub(super) fn observe_governors_citystates_inner(
+    rules: Option<&Ruleset>,
+    game: &Game,
+    actor: PlayerId,
+) -> GovernorCitystateObservation {
     let Some(p) = game.players.get(actor) else {
         return GovernorCitystateObservation::default();
     };
@@ -2042,7 +2074,15 @@ pub fn observe_governors_citystates(game: &Game, actor: PlayerId) -> GovernorCit
             .cities
             .iter()
             .filter(|&&id| game.cities.get(id).is_some_and(|c| c.owner == actor))
-            .map(|&id| (id, loyalty_breakdown(game, id)))
+            .map(|&id| {
+                (
+                    id,
+                    rules.map_or_else(
+                        || loyalty_breakdown(game, id),
+                        |rules| loyalty_breakdown_with_rules(rules, game, id),
+                    ),
+                )
+            })
             .collect(),
         levies: game
             .systems

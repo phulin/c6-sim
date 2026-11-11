@@ -38,6 +38,11 @@ fn compile_selector(selector: ProductionSelector) -> Option<UnitSelector> {
             classes: c.to_vec(),
             through,
         },
+        ProductionSelector::ClassesBetween(c, from, through) => UnitSelector::ClassesBetween {
+            classes: c.to_vec(),
+            from,
+            through,
+        },
         ProductionSelector::Military => UnitSelector::CombatStrength,
         ProductionSelector::Naval(through) => UnitSelector::Naval { through },
         ProductionSelector::AircraftAndCarriers => UnitSelector::AircraftAndCarriers,

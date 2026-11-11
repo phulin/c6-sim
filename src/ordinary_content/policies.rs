@@ -447,7 +447,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 HomeWarWearinessImmune,
-                Production(Classes(&[UnitClass::Support], Era::Information), 100),
+                Production(
+                    ClassesBetween(&[UnitClass::Support], Era::Modern, Era::Information),
+                    100,
+                ),
             ],
         },
         PolicyRule {
@@ -705,7 +708,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 Tourism(ConcertsAtPeace, 100),
-                Production(AllUnitsExceptRockBands, -100),
+                UnitProductionCostPercent(100),
             ],
         },
         PolicyRule {
@@ -2795,40 +2798,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         },
     ];
     for card in &mut rules {
-        card.unsupported_reason = match card.key {
-            "second_strike_capability" => {
-                Some("nuclear device maintenance discounts are not implemented")
-            }
-            "native_conquest" => Some("earlier-era combat victory gold is not implemented"),
-            "propaganda" | "martial_law" | "gov_fascism" | "defense_of_motherland" => {
-                Some("war weariness policy effects are not implemented")
-            }
-            "twilight_valor" => {
-                Some("the restriction on healing outside friendly territory is not implemented")
-            }
-            "cryptography"
-            | "machiavellianism"
-            | "nuclear_espionage"
-            | "future_counter_science" => {
-                Some("the policy's espionage effects are not implemented")
-            }
-            "future_counter_diplomatic" => {
-                Some("the World Congress diplomatic favor refund is not implemented")
-            }
-            "rogue_state" => Some("the restriction on earning envoy influence is not implemented"),
-            "automated_workforce" => Some("the policy's loyalty penalty is not implemented"),
-            "gunboat_diplomacy" => {
-                Some("automatic open borders with city states are not implemented")
-            }
-            "future_victory_culture" => {
-                Some("unrestricted Rock Band promotion offers are not implemented")
-            }
-            "flower_power" => Some("the policy's concert tourism bonus is not implemented"),
-            "future_victory_science" => {
-                Some("the policy's Spaceport power supply is not implemented")
-            }
-            _ => None,
-        };
         card.dramatic_age_only = card.golden_age
             || matches!(
                 card.key,
@@ -2884,12 +2853,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     Amenities(CityCondition::All, -2),
                 ]
             }
-            "flower_power" => {
-                card.effects = vec![
-                    Tourism(ConcertsAtPeace, 100),
-                    UnitProductionCostPercent(100),
-                ]
-            }
             "after_action_reports" => {
                 card.effects = vec![Experience {
                     class: None,
@@ -2909,9 +2872,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         max_era: Era::Renaissance,
         dark_age: true,
         golden_age: false,
-        unsupported_reason: Some(
-            "the restriction on healing outside friendly territory is not implemented",
-        ),
+        unsupported_reason: None,
         dramatic_age_only: false,
         obsolete_by: &[],
         effects: vec![Combat(MeleeAttack, 5), CannotHealOutsideTerritory],
