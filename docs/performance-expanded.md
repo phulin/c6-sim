@@ -11,7 +11,9 @@ actions and policy choices prevent treating different pins as a speedup test.
 
 Build the CLI and query probe from a committed source pin using Cargo's default
 release profile and reuse `target/release`. Run one benchmark process at a time,
-after full test/check work has finished. Record the public commit, compiler,
+after full test/check work has finished for isolated timing. Later overlapping
+shared-host batches disclose that overlap and make no controlled speedup claim.
+Record the public commit, compiler,
 hardware, rules identity, exact commands and resulting gameplay summaries. The
 small timing report is sufficient; no copied source trees or per-run build trees
 are needed.
@@ -750,3 +752,75 @@ operation:
 Current route projection batches known destination IDs and capacity once per
 menu, then iterates the owner's unit roster. Formation quote pruning and route
 menus add no persistent derived cache.
+
+
+## Explicit attack choices and contextual unit capabilities
+
+Measured source `c9ce91d843ab4efc4de67ec981b237f09eba5669` includes
+`113a3ae` directional movement/Redcoat landing, `9da4036` shared installed
+Tagma support, and `45426a1` explicit installed attack modes and prepared
+encounter methods. Schema 14 requires mechanics revision 9. Optimized CLI
+SHA-256:
+`6f734f12979cad1e3ec9da5c99041e906e28866bca3cf490c8b0ca175e0886b9`.
+Compiler: rustc 1.98.1 (`48a229cea`, LLVM 22.1.8); Linux 6.8.0-31-generic
+x86_64; 12-vCPU KVM guest exposing AMD EPYC 7642.
+
+Final validation passed **913 tests across 100 targets**, zero failures and
+zero ignored tests; zero doctests; strict all-target Clippy. Commands:
+
+```sh
+cargo test --locked --all-targets
+cargo test --locked --doc
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked --release --bin c6-sim --example expansion_bench
+```
+
+Temporary committed-input exports shared the Cargo target and were removed
+after completion. All builds disabled incremental compilation. Debug validation
+used `CARGO_PROFILE_DEV_DEBUG=0` and
+`RUSTFLAGS='-C metadata=c6sim-final-c9ce91d843ab'`; release used
+`RUSTFLAGS='-C metadata=c6sim-release-c9ce91d843ab'`.
+
+All seven replay commands use seed 1, 24×16, four majors, two city-states,
+barbarians enabled, one game and `--benchmark --json`; rosters and turn limits
+are below. The added command was:
+
+```sh
+target/release/c6-sim --seed 1 --turns 100 --width 24 --height 16 --players 4 --civilizations persia,byzantium,england,rome --city-states 2 --barbarians true --games 1 --benchmark --json
+target/release/examples/expansion_bench 200
+```
+
+| Roster | Rounds | Actions | Seconds | Actions/s | Score winner | Cities | Units |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rome, Russia, Korea, Japan | 50 | 7,641 | 33.53 | 227.91 | 1 | 6 | 64 |
+| Māori, Russia, Korea, Japan | 50 | 7,805 | 34.37 | 227.11 | 0 | 6 | 71 |
+| Rome, Russia, Korea, Japan | 150 | 26,047 | 161.29 | 161.49 | 0 | 6 | 110 |
+| Mongolia, Portugal, Ottomans, Poland | 100 | 16,915 | 88.22 | 191.73 | 0 | 6 | 82 |
+| Khmer, Phoenicia, Vietnam, Kongo | 100 | 17,042 | 93.11 | 183.03 | 2 | 7 | 91 |
+| England, Zulu, Poland, Mongolia | 100 | 17,342 | 93.95 | 184.58 | 2 | 7 | 91 |
+| Persia, Byzantium, England, Rome | 100 | 17,477 | 94.87 | 184.21 | 0 | 8 | 81 |
+
+All seven exited successfully at the requested limits. These are single timing
+samples of complete arena trajectories; earlier cases overlapped debug checks.
+Changed available choices alter action counts and outcomes. They establish no
+controlled speedup, exact official-rule behavior or late-game GDR throughput.
+Focused tests exercise both hybrid attack modes, support and retaliation,
+wall/capture effects, landing and escorts, aura recipient eligibility and
+military/theological encounters directly.
+
+The final query probe preserved serialized state and RNG; visibility refresh
+also preserved RNG. Values are microseconds per operation, 200 iterations per
+case with fewer snapshot/reload calls. Legal counts remain 37/132/37/149.
+
+| Board | Added / total units | Frame | Compatibility decision plus rules-aware observation | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3,188.9 | 4,556.2 | 42.0 | 138.1 | 3,112.4 | 2,581.0 |
+| 24×16 | 128 / 145 | 4,021.6 | 6,079.3 | 51.0 | 1,094.7 | 3,220.5 | 2,518.5 |
+| 36×24 | 0 / 17 | 3,397.8 | 5,228.9 | 100.2 | 165.0 | 5,268.3 | 3,273.2 |
+| 36×24 | 128 / 145 | 4,195.0 | 6,414.4 | 110.9 | 1,482.8 | 5,805.4 | 3,249.7 |
+
+Attack-mode enumeration is bounded by installed declarations, which reject
+duplicates. Aura evaluation scans the recipient owner's unit roster and adds
+no stored bonus or persistent cache. Movement projects directional prices once
+with other owner-known capabilities. These fixtures do not measure dense
+late-game aura networks or every official rule.

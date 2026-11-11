@@ -106,7 +106,7 @@ owner and category. Patrol status is public for visible aircraft, while home-bas
 state remains private. Automatic interception readiness follows patrol status
 and surviving combat strength.
 
-Schema 14 snapshots also require the current mechanics fingerprint, revision 8.
+Schema 14 snapshots also require the current mechanics fingerprint, revision 9.
 An older revision is rejected even when its schema number matches, because its
 installed definitions or transition semantics differ.
 
@@ -161,3 +161,27 @@ a permission result does not expose hidden city records. Historical map memory
 remains stale when appropriate, while removed endpoints no longer produce
 unexecutable advertised orders. The menu batches known destinations and capacity
 within one projection rather than retaining a persistent derived cache.
+
+
+Movement's owner-known cost profile distinguishes embarkation from
+disembarkation. Installed free-landing capability changes the disembark price;
+it does not bypass entry restrictions, positive-budget admission, escort pricing
+or stopping rules. Authoritative and observed steps use the same profile.
+The profile is derived observation data rather than new authoritative unit state.
+
+A bounded installed support aura declares recipient domain, radius and combat
+and religious strength. Both encounter contexts use one query over the owner's
+unit roster. Position and definitions determine support at the time of combat;
+there is no persisted aura bonus or invalidation scheme. Overlapping sources use
+the strongest contribution and exclude the source itself.
+
+
+An ordinary attack command carries an explicit bounded `AttackMode`; each unit
+installs its permitted modes independently of its defensive strength. A prepared
+attack retains the chosen encounter method, and strength, retaliation, support,
+wall interaction and capture consume that method. Action families preserve the
+same choice through enumeration, membership and policy sampling. Ordinary
+stock declarations select one mode, while hybrid declarations install both;
+execution never chooses a method from whichever strength happens to be largest.
+Dedicated air and city methods remain separate. Duplicate installed modes reject
+when rules are validated.

@@ -87,11 +87,11 @@ orders, direct formation recruitment and Ikanda effects in `664fb30`.
 Probability, retreat selection and formation prices remain documented independent
 profiles, not reconstructed original algorithms.
 
-## Current concrete candidates
+## Attack, landing and support findings
 
 Reviewed implementation `8b26f0721ca488ecfd8e853cece431276fc652e3` against
-public descriptions. These are feature candidates, not architecture-refactoring
-tasks or an exhaustive remaining inventory.
+public descriptions. These were feature candidates, not an exhaustive remaining inventory.
+All three have subsequent implementations noted below.
 
 | Clause | Current boundary and missing behavior |
 |---|---|
@@ -103,3 +103,34 @@ Varu/Toa adjacency penalties, Carolean remaining-movement strength and GDR Jump
 already have consumers and are not newly absent features. These findings do not
 establish correctness of every surrounding condition. Optional modes and other
 standard-game clauses remain incomplete.
+
+
+Directional movement profiles and installed Redcoat free disembark landed in
+`113a3ae`. Shared installed land-support eligibility for ordinary and theological
+combat landed in `9da4036`; distinct colocated recipients qualify, the source is
+excluded and overlapping support does not stack. Explicit installed attack
+modes, external choices and prepared encounter methods landed in `45426a1`.
+The selected method also controls siege support and GDR ranged-only city bonuses.
+Focused command, observation, atomic rejection, query-purity and snapshot tests
+cover these branches. These changes do not establish full official rules.
+
+## Next concrete ordinary features
+
+Read-only review at `9673e6226339095a6b3078b58dfdf39c1a328bb0` inspected
+actual construction, charge, upkeep and yield consumers. The subsequent attack,
+landing and aura changes do not implement the missing work below.
+
+| Feature | Existing consumer and missing complete behavior |
+|---|---|
+| [Legion forestry](https://civilization.fandom.com/wiki/Legion_%28Civ6%29) and [charged military maintenance](https://civilization.fandom.com/wiki/Nau_%28Civ6%29) | Roman Fort, Pa, Feitoria and charged-unit improvement removal already exist. Ordinary repair/feature clearing require `can_improve`; fallout cleanup hardcodes Builder/Engineer. Legion Woods clearing, applicable repair/cleanup and survival after spending a military unit's last charge need explicit worker-operation capabilities and shared preparation. Do not grant every improvement or resource harvest by enabling a broad Builder flag. Toa's precise repair/cleanup set needs further public confirmation. |
+| [Ski Resort](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_ski_resort/) | Tourism and amenity machinery exist, but there is no installed definition or mountain-target construction action. Implement adjacent Builder work, Professional Sports, spacing, charge spending, permanence, unworkability and pillage rejection together. Merely registering the key cannot let an ordinary Builder reach a mountain. |
+| [Seastead](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_seastead/) | Research exists, but no installed improvement, construction choice or reciprocal marine adjacency consumer. Implement water/spacing assessment, food/housing, production from Fishing Boats and their reciprocal production, and Reef culture/tourism. State the profile's lake/terrain representation explicitly. |
+
+These features expose one bounded architecture need: improvement definitions
+currently cannot express target reach, spacing, workability and permanence,
+while a unit's broad construction flag also gates repair and clearing. Shared
+fact-based worker assessments and prepared operations should own admission and
+spending, with domain declarations for these actual cases. They do not justify
+an arbitrary scripting system. Own-territory requirements remain the existing
+profile until public evidence establishes additional exceptions. Optional modes
+and other standard-game clauses also remain incomplete.
