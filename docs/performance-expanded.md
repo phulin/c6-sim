@@ -2630,3 +2630,55 @@ commands settle before the next decision. Neither this full run nor focused
 checks prove complete official-game equivalence. Political configuration pricing,
 free windows and complete-loadout repair are the next separate shared feature;
 they remain excluded from this source pin.
+
+
+The release build, all seven unfiltered games and both query probes passed at
+this same `2c62679` production pin. Logs:
+`/tmp/c6sim-feature-replays-dxxw4s5u`, metadata
+`c6sim-release-2c6267992671`; build command/profile/environment match the
+preceding checkpoints. Executable SHA-256s:
+
+- CLI: `3af82e7f8585997bf6238894eb5314d3a3571d2460c5bfffb453a6337d7235b8`.
+- Army probe: `5e0103cdbbe5a8712aec6b46d2e305263fa75e577f486cf32578c0c3429bd747`.
+- Worker probe: `1883ddf578e118f51810e3d4c3ee01e6368574ccb7d7baf145a8094af08d9ea8`.
+
+All games finished with Score at their requested limits with unchanged seed,
+board, rosters, NPC settings and flags. No case was filtered or shortened.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,476 | 61 | 36.829 | 203.0 |
+| kupe50 | 50 | 7,364 | 53 | 35.566 | 207.1 |
+| named150 | 150 | 24,575 | 113 | 175.397 | 140.1 |
+| unique100 | 100 | 16,183 | 81 | 89.937 | 179.9 |
+| districts100 | 100 | 15,957 | 77 | 89.907 | 177.5 |
+| formations100 | 100 | 16,220 | 77 | 89.258 | 181.7 |
+| dual100 | 100 | 15,916 | 82 | 90.910 | 175.1 |
+
+The army probe passed state/RNG assertions with 200 iterations. Microseconds per
+operation:
+
+| Board | Added / total units | Frame | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3401.5 | 46.3 | 195.9 | 3500.7 | 4071.4 |
+| 24×16 | 128 / 145 | 5542.1 | 66.8 | 1514.4 | 3793.3 | 3186.1 |
+| 36×24 | 0 / 17 | 3782.2 | 103.2 | 231.9 | 5896.1 | 4067.0 |
+| 36×24 | 128 / 145 | 6163.7 | 153.6 | 2176.5 | 5985.6 | 4058.1 |
+
+The worker probe passed state/snapshot/RNG and choice/admission assertions with
+100 iterations. Microseconds per operation:
+
+| Builders | Total units | Builders with choices | Work choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 11443.123 | 2300.632 | NA |
+| 8 | 11 | 8 | 149 | 12681.960 | 3229.105 | 1.040 |
+| 24 | 27 | 24 | 448 | 14475.174 | 4730.492 | 0.891 |
+
+Named150 changed to 24,575 commands/113 units (previously 24,706/100), unique100
+to 16,183 commands (previously 16,189), and dual100 to 15,916 commands/82 units
+(previously 16,282/84). Changed work and overlapping debug/shared-host activity
+prevent a controlled speedup claim. Fixed self-play rosters and synthetic query
+fixtures do not systematically exercise all Plaza loss/rebuild/work-slot cases;
+focused capture/completion/snapshot tests supply those checks. The next political
+configuration implementation remains off-tree and excluded. Full official game
+coverage remains incomplete.
