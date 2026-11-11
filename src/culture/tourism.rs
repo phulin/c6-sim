@@ -143,9 +143,18 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                     WorkKind::Relic | WorkKind::Artifact | WorkKind::Art(ArtKind::Sculpture)
                 )
             {
-                out.food += 200;
-                out.production += 200;
-                out.gold += 400;
+                // Nkisi is a work yield: theming doubles every bonus, while
+                // Reliquaries triples only Relic Faith (including this bonus).
+                out.food += 200 * m;
+                out.production += 200 * m;
+                out.gold += 400 * m;
+                out.faith += 100
+                    * m
+                    * if w.kind == WorkKind::Relic {
+                        reliquaries(game, city)
+                    } else {
+                        1
+                    };
             }
             if has(rules, owner, Trait::LithuanianUnion) && w.kind == WorkKind::Relic {
                 out.gold += 400;
