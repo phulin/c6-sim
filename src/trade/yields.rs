@@ -113,15 +113,24 @@ fn shared_policy_yields(
 }
 /// Current district yields and modifiers are recomputed, rather than frozen when selected.
 pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields {
+    route_yields_for_viewer(rules, game, route, None).0
+}
+
+pub(super) fn route_yields_for_viewer(
+    rules: &Ruleset,
+    game: &Game,
+    route: &TradeRoute,
+    viewer: Option<PlayerId>,
+) -> (Yields, bool) {
     let (Some(a), Some(b), Some(p)) = (
         game.cities.get(route.origin),
         game.cities.get(route.destination),
         game.players.get(route.owner),
     ) else {
-        return Yields::ZERO;
+        return (Yields::ZERO, true);
     };
-    if crate::systems::is_at_war(game, route.owner, b.owner) {
-        return Yields::ZERO;
+    if !route_operational(game, route) {
+        return (Yields::ZERO, true);
     }
     let foreign = a.owner != b.owner;
     let mut out = districts(rules, game, route.destination, foreign);
@@ -213,6 +222,14 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
     ) {
         out.gold += 100 * (route.path.len().saturating_sub(1) / 5) as i32;
     }
+    let traits = crate::civilization::complete::bilateral_trade_yields(
+        rules,
+        game,
+        route.origin,
+        route.destination,
+        viewer,
+    );
+    out += traits.origin;
     out += crate::civilization::trade_yields(rules, p, foreign);
     out += crate::civilization::traits::contextual_trade_yields(
         rules,
@@ -351,13 +368,16 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
                 }
             })
             .sum();
-    out.scale_percent((100 + policy_percent).max(0))
-        .scale_percent(crate::civilization::complete::trade_percent(
-            rules,
-            game,
-            route.origin,
-            route.destination,
-        ))
+    (
+        out.scale_percent((100 + policy_percent).max(0))
+            .scale_percent(crate::civilization::complete::trade_percent(
+                rules,
+                game,
+                route.origin,
+                route.destination,
+            )),
+        traits.origin_complete,
+    )
 }
 /// Yield effects paid to destination and intermediate cities, once per route.
 pub fn incoming_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
@@ -366,7 +386,18 @@ pub fn incoming_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     };
     let mut out = Yields::ZERO;
     for (_, r) in game.trade_routes.iter() {
+        if !route_operational(game, r) {
+            continue;
+        }
         if r.destination == city {
+            out += crate::civilization::complete::bilateral_trade_yields(
+                rules,
+                game,
+                r.origin,
+                r.destination,
+                None,
+            )
+            .destination;
             for (_, wonder_city, effect) in
                 crate::ordinary_content::wonder_effects(rules, game, c.owner)
             {
@@ -394,4 +425,25 @@ pub fn incoming_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
         }
     }
     out
+}
+
+/// Also used by income queries before deferred route cleanup runs. Candidate
+/// previews have a living idle trader but are not yet in the route store.
+fn route_operational(game: &Game, route: &TradeRoute) -> bool {
+    let (Some(a), Some(b), Some(p), Some(unit)) = (
+        game.cities.get(route.origin),
+        game.cities.get(route.destination),
+        game.players.get(route.owner),
+        game.units.get(route.trader),
+    ) else {
+        return false;
+    };
+    a.owner == route.owner
+        && p.alive
+        && unit.owner == route.owner
+        && unit.kind == "trader"
+        && unit.hp > 0
+        && game.players.get(b.owner).is_some_and(|p| p.alive)
+        && !crate::systems::is_at_war(game, route.owner, b.owner)
+        && crate::congress::trade_allowed(game, route.owner, b.owner)
 }

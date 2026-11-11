@@ -753,8 +753,13 @@ pub struct Preview {
     pub path: Vec<PlotId>,
     pub duration: u32,
     pub yields: crate::yields::Yields,
+    /// Whether the new infrastructure trait estimate omitted no hidden facts.
+    /// This does not certify completeness of all pre-existing preview mechanics.
+    #[serde(default)]
+    pub yields_complete: bool,
 }
-/// Read-only legal destination preview, with the same path and yields as establishment.
+/// Read-only legal destination preview. Infrastructure trait estimates include
+/// only currently visible remote improvements; settled income uses live facts.
 pub fn preview(
     rules: &Ruleset,
     game: &Game,
@@ -782,12 +787,15 @@ pub fn preview(
         returning: false,
         elapsed_turns: 0,
     };
+    let (route_yields, yields_complete) =
+        yields::route_yields_for_viewer(rules, game, &route, Some(actor));
     Ok(Preview {
         origin,
         destination,
         path: route.path.clone(),
         duration: remaining_turns(game, &route),
-        yields: route_yields(rules, game, &route),
+        yields: route_yields,
+        yields_complete,
     })
 }
 /// Called before destroying a unit through combat or another shared unit-removal path.

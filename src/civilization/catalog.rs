@@ -1057,11 +1057,11 @@ fn install_traits(r: &mut Ruleset) {
         ),
         (
             "cleopatra",
-            "Mediterranean's Bride: incoming route gold/food and alliance points unsupported",
+            "Mediterranean's Bride: alliance points unsupported",
         ),
         (
             "wilhelmina",
-            "Radio Oranje: incoming international route culture and domestic route loyalty unsupported",
+            "Radio Oranje: domestic route loyalty unsupported",
         ),
         (
             "harald_hardrada",

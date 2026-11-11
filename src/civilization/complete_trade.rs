@@ -88,20 +88,6 @@ pub fn trade_yields(r: &Ruleset, g: &Game, origin: CityId, destination: CityId) 
     if foreign && has(r, p, Trait::AksumiteLegacy) {
         out.faith += 50 * resource_count;
     }
-    if has(r, p, Trait::FavorableTerms) {
-        let pastures = b
-            .territory
-            .iter()
-            .filter(|id| {
-                g.board.get(**id).is_some_and(|t| {
-                    t.improvement.as_ref().is_some_and(|i| {
-                        !i.pillaged && matches!(i.kind.as_str(), "camp" | "pasture")
-                    })
-                })
-            })
-            .count() as i32;
-        out += y(pastures, 0, 0, 0, 0, 0);
-    }
     if has(r, p, Trait::TreasureFleet)
         && crate::geography::continent(g, a.plot) != crate::geography::continent(g, b.plot)
     {
@@ -154,4 +140,81 @@ pub fn trade_percent(r: &Ruleset, g: &Game, origin: CityId, destination: CityId)
     } else {
         100
     }
+}
+
+/// Additive leader contributions, before the origin's route multipliers.
+/// Flat outgoing catalog abilities remain in the ordinary trade hook.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RouteTraitYields {
+    pub origin: Yields,
+    pub destination: Yields,
+    /// False only when an origin estimate omitted potentially relevant facts.
+    pub origin_complete: bool,
+}
+
+/// Assess both endpoints together. A viewer uses currently visible improvements
+/// only; hidden destination infrastructure must not become a preview oracle.
+pub fn bilateral_trade_yields(
+    r: &Ruleset,
+    g: &Game,
+    origin: CityId,
+    destination: CityId,
+    viewer: Option<PlayerId>,
+) -> RouteTraitYields {
+    let mut out = RouteTraitYields {
+        origin_complete: true,
+        ..RouteTraitYields::default()
+    };
+    let (Some(a), Some(b)) = (g.cities.get(origin), g.cities.get(destination)) else {
+        return out;
+    };
+    let (Some(sender), Some(recipient)) = (g.players.get(a.owner), g.players.get(b.owner)) else {
+        return out;
+    };
+    let foreign = a.owner != b.owner;
+    if has(r, sender, Trait::FavorableTerms) || has(r, recipient, Trait::FavorableTerms) {
+        if has(r, sender, Trait::FavorableTerms) {
+            out.origin_complete = viewer.is_none_or(|observer| {
+                observer == b.owner
+                    || g.players
+                        .get(observer)
+                        .is_some_and(|p| b.territory.iter().all(|id| p.visible.contains(id)))
+            });
+        }
+        let count = b
+            .territory
+            .iter()
+            .filter(|id| {
+                // Owned cities are authoritative. Remote hidden infrastructure is
+                // omitted, even when its last-seen tile remains in memory.
+                let visible = viewer.is_none_or(|observer| {
+                    observer == b.owner
+                        || g.players
+                            .get(observer)
+                            .is_some_and(|p| p.visible.contains(*id))
+                });
+                visible
+                    && g.board.get(**id).is_some_and(|t| {
+                        t.owner == Some(b.owner)
+                            && t.improvement.as_ref().is_some_and(|i| {
+                                !i.pillaged && matches!(i.kind.as_str(), "camp" | "pasture")
+                            })
+                    })
+            })
+            .count() as i32;
+        if has(r, sender, Trait::FavorableTerms) {
+            out.origin.food += 100 * count;
+        }
+        if has(r, recipient, Trait::FavorableTerms) {
+            out.destination.gold += 100 * count;
+        }
+    }
+    if foreign && has(r, recipient, Trait::MediterraneanBride) {
+        out.origin.food += 200;
+        out.destination.gold += 200;
+    }
+    if foreign && has(r, recipient, Trait::RadioOranje) {
+        out.destination.culture += 200;
+    }
+    out
 }
