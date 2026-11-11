@@ -303,7 +303,7 @@ fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards(
 }
 
 #[test]
-fn loaded_carrier_and_levied_units_reject_atomically() {
+fn loaded_levied_carrier_rejects_atomically() {
     let mut sim = fixture();
     let plot = center(&sim);
     let carrier = add(&mut sim, OWNER, "aircraft_carrier", plot);
@@ -315,12 +315,6 @@ fn loaded_carrier_and_levied_units_reject_atomically() {
             patrol: None,
         },
     );
-    let before = sim.snapshot_json().unwrap();
-    assert!(
-        sim.execute(OWNER, Command::DisbandUnit { unit: carrier })
-            .is_err()
-    );
-    assert_eq!(before, sim.snapshot_json().unwrap());
     sim.game
         .systems
         .diplomacy
@@ -333,7 +327,6 @@ fn loaded_carrier_and_levied_units_reject_atomically() {
             paid: 0,
             returned: false,
         });
-    sim.game.systems.air.aircraft.clear();
     let before = sim.snapshot_json().unwrap();
     assert!(
         sim.execute(OWNER, Command::DisbandUnit { unit: carrier })
@@ -865,4 +858,195 @@ fn explicit_spy_travel_resumes_attention_without_changing_activity_or_allowances
     assert!(
         matches!(sim.game.systems.espionage.spies[&spy].status,c6_sim::espionage::MissionState::Traveling {city,..} if city == target)
     );
+}
+
+fn load_carrier(sim: &mut Simulator, count: usize, patrol: bool) -> (UnitId, Vec<UnitId>) {
+    let plot = center(sim);
+    let carrier = add(sim, OWNER, "aircraft_carrier", plot);
+    let cargo: Vec<_> = (0..count)
+        .map(|i| {
+            let kind = if i == 0 { "fighter" } else { "bomber" };
+            let id = add(sim, OWNER, kind, plot);
+            let deployed = patrol && i == 0;
+            let destination = sim.game.board.neighbors(plot)[0];
+            if deployed {
+                sim.game.units.get_mut(id).unwrap().plot = destination;
+            }
+            sim.game.systems.air.aircraft.insert(
+                id,
+                c6_sim::air::Aircraft {
+                    base: c6_sim::air::Base::Carrier(carrier),
+                    patrol: deployed.then_some(destination),
+                },
+            );
+            id
+        })
+        .collect();
+    (carrier, cargo)
+}
+
+#[test]
+fn disband_empty_partial_and_full_carriers_removes_only_their_cargo_and_replays() {
+    for count in 0..=2 {
+        for patrol in [false, true] {
+            let mut sim = fixture();
+            let (carrier, cargo) = load_carrier(&mut sim, count, patrol);
+            let plot = center(&sim);
+            // A city slot on the same plot stays available: cargo must not evacuate.
+            let survivor = add(&mut sim, OWNER, "fighter", plot);
+            let city = sim.game.players.get(OWNER).unwrap().cities[0];
+            sim.game.systems.air.aircraft.insert(
+                survivor,
+                c6_sim::air::Aircraft {
+                    base: c6_sim::air::Base::City(city),
+                    patrol: None,
+                },
+            );
+            sim.game.units.get_mut(carrier).unwrap().attacks_remaining = 0;
+            for id in &cargo {
+                let u = sim.game.units.get_mut(*id).unwrap();
+                u.hp = 21;
+                u.movement = c6_sim::MovementPoints::ZERO;
+                u.standing_order = StandingOrder::Sleep;
+                sim.game.systems.tactics.promotion_levels.insert(*id, 0);
+                sim.game
+                    .systems
+                    .culture
+                    .people_effects
+                    .unit_movement
+                    .insert(*id, 1);
+            }
+            // Publish a settled fixture before checking command-specific effects.
+            sim.execute(OWNER, Command::SkipUnit { unit: carrier })
+                .unwrap();
+            let before = sim.snapshot_json().unwrap();
+            let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
+            let rng = sim.game.rng.clone();
+            let rewards: Vec<_> = sim
+                .game
+                .players
+                .iter()
+                .map(|(id, p)| {
+                    (
+                        id,
+                        p.gold,
+                        p.faith,
+                        serde_json::to_string(&p.research).unwrap(),
+                        serde_json::to_string(&p.civic_research).unwrap(),
+                    )
+                })
+                .collect();
+            let history = serde_json::to_string(&sim.game.systems.research_boosts).unwrap();
+            let religion = serde_json::to_string(&sim.game.world.religions).unwrap();
+            let command = Command::DisbandUnit { unit: carrier };
+            let frame = sim.decision_frame().unwrap();
+            assert!(
+                frame
+                    .observation()
+                    .action_choices
+                    .as_ref()
+                    .unwrap()
+                    .contains(&command)
+            );
+            assert!(sim.decision().legal_commands.contains(&command));
+            assert!(sim.validate(OWNER, &command).is_ok());
+            assert_eq!(rng, sim.game.rng);
+            sim.execute(OWNER, command.clone()).unwrap();
+            replay.execute(OWNER, command).unwrap();
+            assert_eq!(
+                sim.snapshot_json().unwrap(),
+                replay.snapshot_json().unwrap()
+            );
+            assert_eq!(rng, sim.game.rng);
+            assert_eq!(
+                history,
+                serde_json::to_string(&sim.game.systems.research_boosts).unwrap()
+            );
+            assert_eq!(
+                religion,
+                serde_json::to_string(&sim.game.world.religions).unwrap()
+            );
+            assert_eq!(
+                rewards,
+                sim.game
+                    .players
+                    .iter()
+                    .map(|(id, p)| (
+                        id,
+                        p.gold,
+                        p.faith,
+                        serde_json::to_string(&p.research).unwrap(),
+                        serde_json::to_string(&p.civic_research).unwrap()
+                    ))
+                    .collect::<Vec<_>>()
+            );
+            let view = sim.decision_frame().unwrap();
+            for id in std::iter::once(&carrier).chain(cargo.iter()) {
+                assert!(!sim.game.units.contains(*id));
+                assert!(!sim.game.players.get(OWNER).unwrap().units.contains(id));
+                assert!(!sim.game.systems.air.aircraft.contains_key(id));
+                assert!(!sim.game.systems.tactics.promotion_levels.contains_key(id));
+                assert!(
+                    !sim.game
+                        .systems
+                        .culture
+                        .people_effects
+                        .unit_movement
+                        .contains_key(id)
+                );
+                assert!(
+                    !view
+                        .observation()
+                        .units
+                        .iter()
+                        .any(|(known, _)| known == id)
+                );
+                assert!(
+                    !sim.decision()
+                        .legal_commands
+                        .contains(&Command::DisbandUnit { unit: *id })
+                );
+            }
+            assert!(sim.game.units.contains(survivor));
+            assert_eq!(
+                sim.game.systems.air.aircraft[&survivor].base,
+                c6_sim::air::Base::City(city)
+            );
+            c6_sim::air::validate_state(&sim.rules, &sim.game).unwrap();
+            Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn damaged_loaded_carrier_stays_illegal_and_atomic_with_patrol() {
+    let mut sim = fixture();
+    let (carrier, _) = load_carrier(&mut sim, 2, true);
+    sim.game.units.get_mut(carrier).unwrap().hp = 99;
+    let before = sim.snapshot_json().unwrap();
+    let command = Command::DisbandUnit { unit: carrier };
+    assert!(!sim.decision().legal_commands.contains(&command));
+    assert!(sim.validate(OWNER, &command).is_err());
+    assert!(sim.execute(OWNER, command).is_err());
+    assert_eq!(before, sim.snapshot_json().unwrap());
+}
+
+#[test]
+fn last_loaded_carrier_removes_cargo_before_terminal_elimination() {
+    let mut sim = fixture();
+    let (carrier, cargo) = load_carrier(&mut sim, 2, true);
+    let cities = sim.game.players.get(OWNER).unwrap().cities.clone();
+    for city in cities {
+        c6_sim::engine::transfer_city(&mut sim.game, city, PlayerId(1)).unwrap();
+    }
+    let report = sim
+        .execute(OWNER, Command::DisbandUnit { unit: carrier })
+        .unwrap();
+    assert!(!sim.game.players.get(OWNER).unwrap().alive);
+    assert!(sim.game.players.get(OWNER).unwrap().units.is_empty());
+    assert!(cargo.iter().all(|id| !sim.game.units.contains(*id)));
+    assert_ne!(sim.game.active_player, OWNER);
+    assert_ne!(report.next_player, Some(OWNER));
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
 }
