@@ -720,7 +720,7 @@ pub(super) fn can_activate(
         PersonEffect::TileLuxury=>game.board.get(plot).and_then(|t|t.resource.as_ref()).and_then(|r|rules.resources.get(r)).is_some_and(|r|r.class==ResourceClass::Luxury),
         PersonEffect::Building(k)=>rules.buildings.get(k).is_some_and(|b|target_district(game,target,&b.district).is_some()),
         PersonEffect::Spawn{unit,..}=>rules.units.contains_key(unit)&&game.board.get(plot).is_some_and(|t|rules.units[unit].domain==if crate::query::is_water(t){Domain::Sea}else{Domain::Land}),
-        PersonEffect::NavalMelee=>game.board.get(plot).is_some_and(crate::query::is_water)&&rules.units.values().any(|u|u.class==UnitClass::NavalMelee),
+        PersonEffect::NavalMelee=>game.board.get(plot).is_some_and(crate::query::is_water)&&naval_melee_gift(rules, game.players.get(actor).unwrap()).is_some(),
         PersonEffect::Relic=>game.systems.culture.works.iter().filter(|w|w.kind==WorkKind::Relic).count()<24&&matches!(target,Target::Slot(s) if slot_valid(game,actor,s,WorkKind::Relic)&&free(game,s)),
         PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>target_city(game,target).is_some_and(|c|owned(game,actor,c)),
         PersonEffect::DistrictBonus{..}=>target_district(game,target,"").is_some_and(|i|game.districts.get(i).is_some_and(|d|owned(game,actor,d.city))),
@@ -732,6 +732,29 @@ fn grant_yields(rules: &Ruleset, game: &mut Game, actor: PlayerId, y: Yields) {
     p.gold += y.gold;
     p.faith += y.faith;
     crate::research::credit_yields(rules, game, actor, y.science, y.culture);
+}
+/// This simulator retains era-based gift progression: public Hanno descriptions
+/// establish the class and movement grant, but not progression or tie breaking.
+/// This is a free grant, so ordinary research and resource payment checks do not
+/// apply. Installed civilization replacements still constrain the unit identity.
+fn naval_melee_gift<'a>(rules: &'a Ruleset, player: &Player) -> Option<&'a str> {
+    rules
+        .units
+        .iter()
+        .filter(|(key, unit)| {
+            unit.class == UnitClass::NavalMelee
+                && unit.domain == Domain::Sea
+                && unit.era <= player.era
+                && crate::civilization::content_available(
+                    rules,
+                    player,
+                    crate::civilization::ContentKind::Unit,
+                    key,
+                )
+        })
+        // BTreeMap key order explicitly resolves equal-era candidates; no RNG.
+        .max_by_key(|(key, unit)| (unit.era, key.as_str()))
+        .map(|(key, _)| key.as_str())
 }
 fn spawn(
     rules: &Ruleset,
@@ -981,14 +1004,9 @@ pub(super) fn activate(
                     movement,
                 } => spawn(rules, game, actor, plot, &unit, promoted, movement),
                 PersonEffect::NavalMelee => {
-                    let p = game.players.get(actor).unwrap();
-                    let key = rules
-                        .units
-                        .iter()
-                        .filter(|(_, u)| u.class == UnitClass::NavalMelee && u.era <= p.era)
-                        .max_by_key(|(_, u)| u.era)
-                        .map(|(k, _)| k.clone())
-                        .unwrap_or("galley".into());
+                    let key = naval_melee_gift(rules, game.players.get(actor).unwrap())
+                        .expect("validated civilization-available naval melee gift")
+                        .to_owned();
                     spawn(rules, game, actor, plot, &key, false, 2);
                 }
                 PersonEffect::ConvertBarbarians => {

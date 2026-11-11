@@ -416,6 +416,7 @@ fn commander_aura_era_range_retirement_and_external_promotion() {
     g.board.get_mut(PlotId(66)).unwrap().terrain = Terrain::Coast;
     activate(&r, &mut g, p, Target::Plot(PlotId(66)));
     let (new, u) = g.units.iter().find(|(new, _)| *new != id).unwrap();
+    assert_eq!(u.kind, "galley");
     assert_eq!(r.units[&u.kind].class, c6_sim::rules::UnitClass::NavalMelee);
     assert_eq!(culture::unit_retirement_bonuses(&r, &g, new).1, 2);
     assert_eq!(
