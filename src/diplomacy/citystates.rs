@@ -1746,14 +1746,21 @@ pub fn on_citystate_event(
                 );
             }
         }
-        GameEvent::ReligionConverted { actor, city, .. }
-            if has_suzerain_ability(game, *actor, SuzerainAbility::Fez)
-                && game.systems.diplomacy.fez_converted.insert((*actor, *city)) =>
-        {
-            let amount = game.cities.get(*city).map_or(0, |c| {
-                c.population.min(i32::MAX as u32 / 2000) as i32 * 2000
-            });
-            crate::research::credit_yields(rules, game, *actor, amount, 0);
+        GameEvent::ReligionConverted {
+            actor: Some(actor),
+            city,
+            source,
+            ..
+        } if source.qualifies_for_fez() => {
+            // First attributable conversion is history even before suzerainty or
+            // during anarchy. A later reconversion cannot manufacture a reward.
+            let first = game.systems.diplomacy.fez_converted.insert((*actor, *city));
+            if first && has_suzerain_ability(game, *actor, SuzerainAbility::Fez) {
+                let amount = game.cities.get(*city).map_or(0, |c| {
+                    c.population.min(i32::MAX as u32 / 2000) as i32 * 2000
+                });
+                crate::research::credit_yields(rules, game, *actor, amount, 0);
+            }
         }
         _ => {}
     }
@@ -1941,8 +1948,11 @@ fn complete_event_quests(rules: &Ruleset, game: &mut Game, event: &crate::engine
             item: Production::Unit(kind),
             ..
         } => Some((*actor, Quest::TrainUnit(kind.kind.clone()))),
-        GameEvent::ReligionConverted { actor, city, .. } if game.cities.get(*city).is_some() => {
-            Some((*actor, Quest::ConvertReligion))
+        GameEvent::ReligionConverted { religion, city, .. } if game.cities.get(*city).is_some() => {
+            game.world
+                .religions
+                .get(*religion)
+                .map(|r| (r.founder, Quest::ConvertReligion))
         }
         _ => None,
     };
@@ -2020,7 +2030,7 @@ pub fn on_great_person_activated(_rules: &Ruleset, game: &mut Game, actor: Playe
         .map(|(id, _)| id)
         .collect();
     for city in cities {
-        crate::religion::add_pressure(game, city, religion, 400);
+        crate::religion::add_pressure_by(game, actor, city, religion, 400);
     }
 }
 pub fn validate_citystate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {

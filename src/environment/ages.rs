@@ -382,7 +382,11 @@ impl HistoricMoment {
                 holy_city,
                 during_war,
             } => (
-                format!("religion-conversion:{}", city.0),
+                format!(
+                    "religion-conversion-{}:{}",
+                    if *holy_city { "holy" } else { "war" },
+                    city.0
+                ),
                 if *holy_city {
                     4
                 } else if *during_war {
@@ -462,8 +466,9 @@ pub fn historic_moment(game: &mut Game, actor: PlayerId, moment: HistoricMoment)
     record_historic_moment(game, actor, moment, true);
 }
 
-/// Capture already settled the founded-faith first-conversion dedication hook.
-/// Record the base conversion moment through the same recurrence/multiplier kernel.
+/// First-faith Exodus has already settled in the common religion kernel.
+/// The independent profile treats holy and war as separate moments. Holy is
+/// first-only per actor/city; genuine wartime conversions may recur.
 pub(crate) fn conversion_moment_after_dedication(
     game: &mut Game,
     actor: PlayerId,
@@ -471,16 +476,30 @@ pub(crate) fn conversion_moment_after_dedication(
     holy_city: bool,
     during_war: bool,
 ) {
-    record_historic_moment(
-        game,
-        actor,
-        HistoricMoment::ReligionConversion {
-            city,
-            holy_city,
-            during_war,
-        },
-        false,
-    );
+    if holy_city {
+        record_historic_moment(
+            game,
+            actor,
+            HistoricMoment::ReligionConversion {
+                city,
+                holy_city: true,
+                during_war: false,
+            },
+            false,
+        );
+    }
+    if during_war {
+        record_historic_moment(
+            game,
+            actor,
+            HistoricMoment::ReligionConversion {
+                city,
+                holy_city: false,
+                during_war: true,
+            },
+            false,
+        );
+    }
 }
 
 fn record_historic_moment(
@@ -555,14 +574,22 @@ fn record_historic_moment(
     if points == 0 && dedication_points == 0 {
         return;
     }
-    if !game
+    let first = game
         .systems
         .environment
         .historic_moments
         .entry(actor)
         .or_default()
-        .insert(key.clone())
-    {
+        .insert(key.clone());
+    let recurring_war = matches!(
+        moment,
+        HistoricMoment::ReligionConversion {
+            holy_city: false,
+            during_war: true,
+            ..
+        }
+    );
+    if !first && !recurring_war {
         return;
     }
     let e = game.systems.environment.eras.get(&actor);

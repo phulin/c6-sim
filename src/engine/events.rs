@@ -31,7 +31,9 @@ pub enum GameEvent {
         points_cost: i32,
     },
     ReligionConverted {
-        actor: PlayerId,
+        /// Owner of the action causing this transition; passive pressure has none.
+        actor: Option<PlayerId>,
+        source: crate::religion::ConversionSource,
         city: CityId,
         religion: ReligionId,
     },

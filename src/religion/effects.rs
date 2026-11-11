@@ -5,24 +5,32 @@ pub fn has_belief(game: &Game, religion: ReligionId, key: &str) -> bool {
     has(game, religion, key)
 }
 pub fn force_majority(game: &mut Game, city: CityId, religion: ReligionId) {
+    force_majority_from(game, city, religion, None, ConversionSource::Passive);
+}
+fn force_majority_from(
+    game: &mut Game,
+    city: CityId,
+    religion: ReligionId,
+    actor: Option<PlayerId>,
+    source: ConversionSource,
+) {
     if game.cities.contains(city) && game.world.religions.contains(religion) {
-        effects::initialize_population(game, city);
+        initialize_population(game, city);
         let secular = game.systems.religion.secular_pressure[&city];
-        pressure(
+        pressure_by(
             game,
             city,
             religion,
             secular.saturating_mul(2).saturating_add(1000),
             100,
+            actor,
+            source,
         );
     }
 }
-/// An active conversion also notifies diplomacy and holy-city emergencies.
-/// Passive pressure and initial founding continue to use `force_majority`.
+/// Attributable forced ability conversion; this is not a Spread action.
 pub fn force_majority_by(game: &mut Game, actor: PlayerId, city: CityId, religion: ReligionId) {
-    let before = game.cities.get(city).and_then(majority);
-    force_majority(game, city, religion);
-    notify_conversion_by(game, actor, city, religion, before);
+    force_majority_from(game, city, religion, Some(actor), ConversionSource::Ability);
 }
 pub fn production_bonus(
     rules: &Ruleset,
@@ -175,7 +183,7 @@ pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: 
             .map(|(id, _)| id)
             .collect();
         for c in cities {
-            pressure(game, c, r, 250, 0);
+            add_pressure_by(game, winner.owner, c, r, 250);
         }
     }
 }
@@ -228,7 +236,7 @@ pub fn on_envoys_added(game: &mut Game, actor: PlayerId, city_state: PlayerId, c
             .map(|(id, _)| id)
             .collect();
         for c in cities {
-            pressure(game, c, r, (count as i32).saturating_mul(200), 0);
+            add_pressure_by(game, actor, c, r, (count as i32).saturating_mul(200));
         }
     }
 }
@@ -357,6 +365,30 @@ pub fn district_completed(rules: &Ruleset, game: &mut Game, city: CityId, distri
 pub fn add_pressure(game: &mut Game, city: CityId, religion: ReligionId, amount: i32) {
     if game.cities.contains(city) && game.world.religions.contains(religion) && amount >= 0 {
         pressure(game, city, religion, amount, 0);
+    }
+}
+/// Pressure from a known action owner, preserving religion/actor independence.
+pub fn add_pressure_by(
+    game: &mut Game,
+    actor: PlayerId,
+    city: CityId,
+    religion: ReligionId,
+    amount: i32,
+) {
+    if game.players.contains(actor)
+        && game.cities.contains(city)
+        && game.world.religions.contains(religion)
+        && amount >= 0
+    {
+        pressure_by(
+            game,
+            city,
+            religion,
+            amount,
+            0,
+            Some(actor),
+            ConversionSource::Ability,
+        );
     }
 }
 pub(super) fn tactical_strength(
@@ -811,7 +843,6 @@ pub(crate) struct MilitaryCaptureConversion {
     religion: Option<ReligionId>,
     before: Option<ReligionId>,
     during_war: bool,
-    holy_city: bool,
 }
 
 pub(crate) fn prepare_military_capture_conversion(
@@ -828,11 +859,6 @@ pub(crate) fn prepare_military_capture_conversion(
             .cities
             .get(city)
             .is_some_and(|c| crate::systems::is_at_war(game, actor, c.owner)),
-        holy_city: game
-            .world
-            .religions
-            .iter()
-            .any(|(_, r)| r.holy_city == Some(city)),
     }
 }
 
@@ -849,33 +875,26 @@ pub(crate) fn apply_military_capture_conversion(
         religion,
         before,
         during_war,
-        holy_city,
     } = context;
     let Some(religion) = religion else {
         clear_city_religion(game, city);
         return;
     };
-    // The converter may follow somebody else's founded religion. Preserve belief
-    // ownership, but credit semantic conversion/Fez to the actor doing the capture.
+    // Source carries pre-acquisition war facts; the common kernel owns all rewards.
     initialize_population(game, city);
     let secular = game.systems.religion.secular_pressure[&city];
-    pressure_by(
+    apply_pressure(
         game,
         city,
         religion,
         secular.saturating_mul(2).saturating_add(1000),
         100,
-        Some(actor),
     );
-    if before != Some(religion)
-        && game.cities.get(city).and_then(majority) == Some(religion)
-        && game
-            .players
-            .get(actor)
-            .is_some_and(|p| p.religion == Some(religion))
-    {
-        crate::environment::conversion_moment_after_dedication(
-            game, actor, city, holy_city, during_war,
-        );
-    }
+    notify_majority_changed_by(
+        game,
+        city,
+        before,
+        Some(actor),
+        ConversionSource::MilitaryCapture { during_war },
+    );
 }

@@ -232,7 +232,7 @@ pub(super) fn condemn(rules: &Ruleset, game: &mut Game, m: UnitId, r: UnitId) {
                 *p = (*p - 125).max(0);
             }
             recompute_with_secular(city, secular);
-            notify_majority_changed(game, c, before);
+            notify_majority_changed_by(game, c, before, Some(actor), ConversionSource::Condemn);
         }
     }
     remove_unit(rules, game, r);

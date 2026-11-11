@@ -38,8 +38,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 28, matching installed definitions
-and mechanics revision 37. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 29, matching installed definitions
+and mechanics revision 38. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -248,3 +248,15 @@ effect. See [Feitoria](feitoria.md).
 `SystemsState.bankruptcy` retains the last unfunded budget and actual pending
 installment cashflows. These are historical settlement facts; queries do not
 recompute them from a surviving army or mutate them. See [bankruptcy](bankruptcy.md).
+
+
+Schema 29 records `ReligionConverted` with `actor: Option<PlayerId>` and a
+concrete `religion::ConversionSource`. Passive pressure has no invented actor;
+founder-owned belief, dedication and quest effects remain independent of the
+converter. The canonical Fez actor/city history now records qualifying conversions
+before suzerainty as well as rewarded ones. Earlier snapshots reject rather than
+reconstructing an event's cause or first-conversion history. Mechanics revision
+38 routes existing sources through one majority-transition consequence kernel,
+with repeat wartime moments and separate holy/war identities. See
+[shared conversions](shared-conversion-rules.md) for the explicit source,
+recurrence and Taj profiles.

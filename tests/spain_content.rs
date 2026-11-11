@@ -1068,11 +1068,11 @@ fn capture_conversion_historic_moment_and_source_specific_diplomacy() {
         assert_eq!(
             s.game.players.get(A).unwrap().era_score
                 - control.game.players.get(A).unwrap().era_score,
-            if holy { 4 } else { 3 }
+            if holy { 7 } else { 3 }
         );
         assert!(
             s.game.systems.environment.historic_moments[&A]
-                .contains(&format!("religion-conversion:{}", c[2].0))
+                .contains(&format!("religion-conversion-war:{}", c[2].0))
         );
         assert!(s.game.systems.diplomacy.conversions.is_empty());
         assert_eq!(
@@ -1150,14 +1150,15 @@ fn foreign_founded_majority_capture_credits_actual_converter_fez_once() {
             .environment
             .historic_moments
             .get(&A)
-            .is_some_and(|set| set.contains(&format!("religion-conversion:{}", c[2].0)))
+            .is_some_and(|set| set.contains(&format!("religion-conversion-war:{}", c[2].0)))
     );
     let before = s.game.players.get(A).unwrap().research.overflow;
     c6_sim::diplomacy::on_citystate_event(
         &s.rules,
         &mut s.game,
         &c6_sim::engine::GameEvent::ReligionConverted {
-            actor: A,
+            actor: Some(A),
+            source: religion::ConversionSource::MilitaryCapture { during_war: true },
             city: c[2],
             religion: faith_id,
         },
@@ -1627,7 +1628,7 @@ fn founded_faith_capture_awards_one_exodus_bonus_alongside_war_moment() {
         assert_eq!(
             s.game.players.get(A).unwrap().era_score
                 - control.game.players.get(A).unwrap().era_score,
-            if holy { 6 } else { 5 } + if taj { 2 } else { 0 }
+            if holy { 9 } else { 5 } + if taj { if holy { 3 } else { 2 } } else { 0 }
         );
     }
 }
@@ -1705,7 +1706,7 @@ fn own_founded_reconversion_and_recapture_do_not_replay_first_conversion_score()
         u.attacks_remaining = 1;
         let before = s.game.players.get(A).unwrap().era_score;
         capture(&mut s, attacker, c[2]);
-        assert_eq!(s.game.players.get(A).unwrap().era_score, before);
+        assert_eq!(s.game.players.get(A).unwrap().era_score, before + 3);
         assert_eq!(
             religion::majority(s.game.cities.get(c[2]).unwrap()),
             Some(own)

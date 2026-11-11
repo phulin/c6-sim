@@ -136,3 +136,15 @@ credits the converter separately from the faith founder, and shares ordinary
 grant/deferred-unit and historic-moment kernels. Ordinary-source uncertainties
 and shared simulation limits remain explicit. Further work prioritizes shared
 rules and ordinary content available to all civilizations.
+
+
+[Shared conversion rules](shared-conversion-rules.md) distinguish actual
+converters from faith founders across ordinary religious actions, theological
+combat, passive rounds and existing ability/capture sources. Founder rewards
+and founded-faith quests remain independent of Fez actor history; explicit
+Spread alone invokes the documented promise/emergency profile. Wartime moments
+recur on genuine transitions and stack with a separate first-only holy moment.
+Fez source/history, passive base moments, holy recurrence and component-wise
+Taj eligibility retain explicit public-source interpretations. Ordinary Tier
+1–3 government effects are the next shared-content priority; this does not
+certify complete religion or government coverage.

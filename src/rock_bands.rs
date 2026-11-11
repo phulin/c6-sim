@@ -496,7 +496,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             if b.promotions.contains(&Promotion::ReligiousRock)
                 && let Some(religion) = game.players.get(actor).unwrap().religion
             {
-                crate::religion::force_majority(game, v.city, religion);
+                crate::religion::force_majority_by(game, actor, v.city, religion);
             }
             let retired = stars <= 2;
             let concert = Concert {

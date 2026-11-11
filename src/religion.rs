@@ -12,6 +12,25 @@ pub use promotions::{apostle_promotions, promotion_choices};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub use view::{CityReligionFacts, Observation, action_options, observe};
+/// Public-rule source facts used by conversion rewards and diplomatic consequences.
+/// Passive includes population/founding and anonymous pressure imports: no invented actor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConversionSource {
+    Passive,
+    Spread,
+    RemoveHeresy,
+    TheologicalCombat,
+    Condemn,
+    Ability,
+    MilitaryCapture { during_war: bool },
+}
+impl ConversionSource {
+    /// Independent profile: attributable religious/ability conversions qualify;
+    /// anonymous pressure and military condemnation do not earn Fez rewards.
+    pub(crate) fn qualifies_for_fez(self) -> bool {
+        !matches!(self, Self::Passive | Self::Condemn)
+    }
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub inquisitions: BTreeSet<ReligionId>,
@@ -607,7 +626,15 @@ fn recompute_with_secular(city: &mut City, secular: i32) {
         .collect();
 }
 fn pressure(game: &mut Game, city: CityId, religion: ReligionId, amount: i32, remove_percent: i32) {
-    pressure_by(game, city, religion, amount, remove_percent, None);
+    pressure_by(
+        game,
+        city,
+        religion,
+        amount,
+        remove_percent,
+        None,
+        ConversionSource::Passive,
+    );
 }
 fn pressure_by(
     game: &mut Game,
@@ -616,10 +643,21 @@ fn pressure_by(
     amount: i32,
     remove_percent: i32,
     converter: Option<PlayerId>,
+    source: ConversionSource,
+) {
+    let before = game.cities.get(city).and_then(majority);
+    apply_pressure(game, city, religion, amount, remove_percent);
+    notify_majority_changed_by(game, city, before, converter, source);
+}
+fn apply_pressure(
+    game: &mut Game,
+    city: CityId,
+    religion: ReligionId,
+    amount: i32,
+    remove_percent: i32,
 ) {
     effects::initialize_population(game, city);
     let secular = game.systems.religion.secular_pressure[&city];
-    let before = game.cities.get(city).and_then(majority);
     let c = game.cities.get_mut(city).unwrap();
     for (&id, p) in &mut c.religious_pressure {
         if id != religion {
@@ -629,32 +667,33 @@ fn pressure_by(
     let entry = c.religious_pressure.entry(religion).or_default();
     *entry = entry.saturating_add(amount).max(0);
     recompute_with_secular(c, secular);
-    notify_majority_changed_by(game, city, before, converter);
 }
 fn notify_majority_changed(game: &mut Game, city: CityId, before: Option<ReligionId>) {
-    notify_majority_changed_by(game, city, before, None);
+    notify_majority_changed_by(game, city, before, None, ConversionSource::Passive);
 }
 fn notify_majority_changed_by(
     game: &mut Game,
     city: CityId,
     before: Option<ReligionId>,
     converter: Option<PlayerId>,
+    source: ConversionSource,
 ) {
     let Some(religion) = game.cities.get(city).and_then(majority) else {
         return;
     };
-    if before != Some(religion)
-        && let Some(founder) = game.world.religions.get(religion).map(|r| r.founder)
-    {
-        crate::engine::emit_game_event(
-            game,
-            crate::engine::GameEvent::ReligionConverted {
-                actor: converter.unwrap_or(founder),
-                city,
-                religion,
-            },
-        );
+    // Unchanged-majority calls are not conversions and must not consume histories.
+    if before == Some(religion) {
+        return;
     }
+    crate::engine::emit_game_event(
+        game,
+        crate::engine::GameEvent::ReligionConverted {
+            actor: converter,
+            source,
+            city,
+            religion,
+        },
+    );
     if game.cities.get(city).and_then(majority) == Some(religion)
         && game.systems.religion.converted.insert((religion, city))
         && let Some(founder) = game.world.religions.get(religion).map(|r| r.founder)
@@ -679,18 +718,34 @@ fn notify_majority_changed_by(
             }
         }
     }
-}
-/// Active conversion consequences shared by unit spreads and forced ability conversions.
-fn notify_conversion_by(
-    game: &mut Game,
-    actor: PlayerId,
-    city: CityId,
-    religion: ReligionId,
-    before: Option<ReligionId>,
-) {
-    if before == Some(religion) || game.cities.get(city).and_then(majority) != Some(religion) {
-        return;
+    if let Some(actor) = converter {
+        if source == ConversionSource::Spread {
+            notify_spread_conversion(game, actor, city, religion);
+        }
+        if game
+            .players
+            .get(actor)
+            .is_some_and(|p| p.religion == Some(religion))
+        {
+            let holy = game
+                .world
+                .religions
+                .iter()
+                .any(|(id, r)| id != religion && r.holy_city == Some(city));
+            let war = match source {
+                ConversionSource::MilitaryCapture { during_war } => during_war,
+                _ => game
+                    .cities
+                    .get(city)
+                    .is_some_and(|c| crate::systems::is_at_war(game, actor, c.owner)),
+            };
+            crate::environment::conversion_moment_after_dedication(game, actor, city, holy, war);
+        }
     }
+}
+/// Only an explicit Spread action invokes the spread promise/emergency policy.
+/// Other sources retain conversion rewards without manufacturing that offense.
+fn notify_spread_conversion(game: &mut Game, actor: PlayerId, city: CityId, religion: ReligionId) {
     crate::diplomacy::record_conversion(game, actor, city);
     let victims: Vec<_> = game
         .world
@@ -843,7 +898,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let amount = (i64::from(u.religious_strength.max(1)) * i64::from(u.hp) * 2 * multiplier
                 / 100)
                 .clamp(0, i64::from(i32::MAX)) as i32;
-            pressure(
+            pressure_by(
                 game,
                 city,
                 id,
@@ -855,11 +910,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 } else {
                     10
                 },
+                Some(actor),
+                ConversionSource::Spread,
             );
-            if majority(game.cities.get(city).unwrap()) == Some(id) {
-                game.systems.religion.converted.insert((id, city));
-            }
-            notify_conversion_by(game, actor, city, id, before);
             if before != Some(id)
                 && majority(game.cities.get(city).unwrap()) == Some(id)
                 && u.promotions.contains("indulgence_vendor")
@@ -888,7 +941,15 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             {
                 carry.retain(|religion, _| *religion == id);
             }
-            pressure(game, city, id, 0, if full_removal { 100 } else { 75 });
+            pressure_by(
+                game,
+                city,
+                id,
+                0,
+                if full_removal { 100 } else { 75 },
+                Some(actor),
+                ConversionSource::RemoveHeresy,
+            );
             charge(rules, game, unit);
         }
         Command::Heal { guru } => {
@@ -993,7 +1054,15 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                             let p = c.religious_pressure.entry(lost).or_default();
                             *p = (*p - 250).max(0);
                         }
-                        pressure(game, city, won, 250, 0);
+                        pressure_by(
+                            game,
+                            city,
+                            won,
+                            250,
+                            0,
+                            Some(winner.owner),
+                            ConversionSource::TheologicalCombat,
+                        );
                     }
                     if loser.promotions.contains("martyr") {
                         let city = game.players.get(loser.owner).and_then(|p| p.capital);

@@ -603,3 +603,23 @@ credit, founder effects and first-conversion dedication are separate recipients
 and responsibilities, with one historic-moment recorder rather than score
 rollback. Colonial unit grants use the existing deferred acquisition path.
 See [Spain](spain-content.md) for the public-source profiles.
+
+
+## Shared conversion ownership
+
+A city's genuine majority transition is the authority for conversion
+consequences. Pressure producers supply concrete source facts and an optional
+actual converter; ordinary passive pressure has none. Capture carries the
+pre-acquisition majority and war relation into the same transition. The religion
+domain settles founder belief/dedication effects and source-specific diplomacy;
+typed events carry actor rewards and founded-faith quest facts to their existing
+owners. The converter, carried faith and faith founder never substitute for one
+another.
+
+Existing per-faith/city first history and per-actor/city Fez history remain
+separate because their recipients and recurrence differ. No derived conversion
+cache, new reward ledger or generic effect dispatcher is needed. Era recording
+owns independent holy and wartime moments; only genuine transitions request
+those moments after the first-faith dedication hook. Schema 29/mechanics 38
+reject older pending-event/history contracts. Public-source choices and tests
+are documented in [shared conversion rules](shared-conversion-rules.md).

@@ -518,12 +518,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     .map(|(id, _)| id)
                     .collect();
                 for id in ids {
-                    *g.cities
-                        .get_mut(id)
-                        .unwrap()
-                        .religious_pressure
-                        .entry(religion)
-                        .or_default() += 250;
+                    crate::religion::add_pressure_by(g, actor, id, religion, 250);
                 }
             }
         }
