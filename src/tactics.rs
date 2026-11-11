@@ -225,7 +225,8 @@ pub fn validate(
                         && crate::visibility::unit_visible(rules, game, actor, *target)
                         && crate::systems::is_at_war(game, actor, u.owner)
                         && game.board.distance(c.plot, u.plot).is_some_and(|d| d <= 2)
-                        && crate::geography::line_of_sight(game, c.plot, u.plot)
+                        && crate::geography::actor_line_of_sight(game, actor, c.plot, u.plot)
+                            == crate::geography::Sight::Clear
                 })
         }),
         Command::CaptureCivilian { unit, target } => ready(*unit).is_some_and(|u| {

@@ -233,11 +233,45 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                     })
                     .map(|(id, _)| crate::engine::AttackTarget::City(*id)),
             );
+            let mut unconfirmed = Vec::new();
+            targets.retain(|target| {
+                let plot = match target {
+                    crate::engine::AttackTarget::Unit(id) => {
+                        o.units.iter().find(|(i, _)| i == id).unwrap().1.plot
+                    }
+                    crate::engine::AttackTarget::City(id) => {
+                        o.cities.iter().find(|(i, _)| i == id).unwrap().1.plot
+                    }
+                };
+                match if ranged && range <= 2 {
+                    crate::geography::observed_line_of_sight(o, u.plot, plot)
+                } else {
+                    crate::geography::Sight::Clear
+                } {
+                    crate::geography::Sight::Clear => true,
+                    crate::geography::Sight::Blocked => false,
+                    crate::geography::Sight::Unconfirmed => {
+                        unconfirmed.push(target.clone());
+                        false
+                    }
+                }
+            });
+            if !unconfirmed.is_empty() {
+                out.push(Family {
+                    availability: Availability::Unconfirmed {
+                        reason: "Ranged line of sight needs current tile knowledge".into(),
+                    },
+                    resolves: Vec::new(),
+                    choices: ActionFamily::Attack(crate::action_space::AttackOptions {
+                        attacker: *id,
+                        targets: unconfirmed,
+                    }),
+                });
+            }
             if !targets.is_empty() {
                 out.push(Family {
                     availability: Availability::Conditional {
-                        reason: "Combat line of sight and target access may remain uncertain"
-                            .into(),
+                        reason: "Target access or private abilities may prevent this order".into(),
                     },
                     resolves: Vec::new(),
                     choices: ActionFamily::Attack(crate::action_space::AttackOptions {
@@ -436,27 +470,42 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
             && v.walls > 0
             && s.city_attacks_remaining.get(city).copied().unwrap_or(0) > 0
         {
-            uncertain.extend(
-                o.units
-                    .iter()
-                    .filter(|(_, u)| {
-                        at_war(o, u.owner)
-                            && rules.units.get(&u.kind).is_some_and(|d| {
-                                d.melee > 0
-                                    && !matches!(
-                                        d.class,
-                                        UnitClass::Civilian
-                                            | UnitClass::Religious
-                                            | UnitClass::Support
-                                    )
-                            })
-                            && distance(o, v.plot, u.plot).is_some_and(|d| d <= 2)
-                    })
-                    .map(|(target, _)| Command::CityRangedAttack {
-                        city: *city,
-                        target: *target,
-                    }),
-            );
+            let candidates = o
+                .units
+                .iter()
+                .filter(|(_, u)| {
+                    at_war(o, u.owner)
+                        && rules.units.get(&u.kind).is_some_and(|d| {
+                            d.melee > 0
+                                && !matches!(
+                                    d.class,
+                                    UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+                                )
+                        })
+                        && distance(o, v.plot, u.plot).is_some_and(|d| d <= 2)
+                })
+                .collect::<Vec<_>>();
+            let mut unconfirmed = Vec::new();
+            for (target, u) in candidates {
+                let command = Command::CityRangedAttack {
+                    city: *city,
+                    target: *target,
+                };
+                match crate::geography::observed_line_of_sight(o, v.plot, u.plot) {
+                    crate::geography::Sight::Clear => uncertain.push(command),
+                    crate::geography::Sight::Blocked => {}
+                    crate::geography::Sight::Unconfirmed => unconfirmed.push(command),
+                }
+            }
+            if !unconfirmed.is_empty() {
+                out.push(Family {
+                    availability: Availability::Unconfirmed {
+                        reason: "Ranged line of sight needs current tile knowledge".into(),
+                    },
+                    resolves: Vec::new(),
+                    choices: ActionFamily::Tactics(unconfirmed),
+                });
+            }
         }
     }
     if !known.is_empty() {

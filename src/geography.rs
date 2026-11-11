@@ -444,22 +444,111 @@ pub fn refresh_city_effects(game: &mut Game) {
 pub fn line_of_sight(game: &Game, from: PlotId, to: PlotId) -> bool {
     line_of_sight_with_woods(game, from, to, false)
 }
+/// Actor-known rays require current endpoint and intervening tile facts. Remembered
+/// terrain may have changed (for example woods), so stale tiles remain unconfirmed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sight {
+    Clear,
+    Blocked,
+    Unconfirmed,
+}
+
+pub fn observed_line_of_sight(
+    o: &crate::visibility::Observation,
+    from: PlotId,
+    to: PlotId,
+) -> Sight {
+    sight_with_facts(o.width, o.height, o.wrap_x, from, to, false, |p| {
+        let tile = o
+            .visible
+            .contains(&p)
+            .then(|| o.known_tiles.get(&p))
+            .flatten()?;
+        let mountain = o
+            .geography
+            .wonders
+            .values()
+            .any(|w| w.tiles.contains(&p) && definition(w.kind).mountain);
+        Some((tile, mountain))
+    })
+}
+
+pub fn actor_line_of_sight(game: &Game, actor: PlayerId, from: PlotId, to: PlotId) -> Sight {
+    sight_with_facts(
+        game.board.width,
+        game.board.height,
+        game.board.wrap_x,
+        from,
+        to,
+        false,
+        |p| {
+            let player = game.players.get(actor)?;
+            if !player.visible.contains(&p) {
+                return None;
+            }
+            let tile = player.known_plots.get(&p)?;
+            let mountain = game
+                .systems
+                .geography
+                .knowledge
+                .get(&actor)
+                .is_some_and(|knowledge| {
+                    game.systems.geography.wonders.iter().any(|(id, w)| {
+                        knowledge.wonders.contains(id)
+                            && w.tiles.contains(&p)
+                            && definition(w.kind).mountain
+                    })
+                });
+            Some((tile, mountain))
+        },
+    )
+}
+
 pub fn line_of_sight_with_woods(game: &Game, from: PlotId, to: PlotId, ignore_woods: bool) -> bool {
-    let Some(a) = game.board.hex(from) else {
-        return false;
+    sight_with_facts(
+        game.board.width,
+        game.board.height,
+        game.board.wrap_x,
+        from,
+        to,
+        ignore_woods,
+        |p| {
+            Some((
+                game.board.get(p)?,
+                natural_wonder_at(game, p).is_some_and(|(_, k)| definition(k).mountain),
+            ))
+        },
+    ) == Sight::Clear
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sight_with_facts<'a>(
+    width: u32,
+    height: u32,
+    wrap_x: bool,
+    from: PlotId,
+    to: PlotId,
+    ignore_woods: bool,
+    facts: impl Fn(PlotId) -> Option<(&'a Plot, bool)>,
+) -> Sight {
+    let Some(geometry) = crate::hex::HexGeometry::new(width, height, wrap_x) else {
+        return Sight::Blocked;
     };
-    let Some(mut b) = game.board.hex(to) else {
-        return false;
+    let Some(a) = geometry.hex(from) else {
+        return Sight::Blocked;
     };
-    if game.board.wrap_x {
+    let Some(mut b) = geometry.hex(to) else {
+        return Sight::Blocked;
+    };
+    if wrap_x {
         b = [
             b,
             Hex {
-                q: b.q + game.board.width as i32,
+                q: b.q + width as i32,
                 r: b.r,
             },
             Hex {
-                q: b.q - game.board.width as i32,
+                q: b.q - width as i32,
                 r: b.r,
             },
         ]
@@ -469,29 +558,29 @@ pub fn line_of_sight_with_woods(game: &Game, from: PlotId, to: PlotId, ignore_wo
     }
     let steps = a.distance(b);
     if steps < 2 {
-        return true;
+        return Sight::Clear;
     }
-    let source = game.board.get(from).unwrap();
-    let target = game.board.get(to).unwrap();
-    let eye = if source.hills
-        || source.terrain == Terrain::Mountain
-        || natural_wonder_at(game, from).is_some_and(|(_, k)| definition(k).mountain)
-    {
+    let (Some((source, source_mountain)), Some((target, target_mountain))) =
+        (facts(from), facts(to))
+    else {
+        return Sight::Unconfirmed;
+    };
+    let eye = if source.hills || source.terrain == Terrain::Mountain || source_mountain {
         4
     } else {
         1
     };
-    let endpoint = if target.terrain == Terrain::Mountain
-        || natural_wonder_at(game, to).is_some_and(|(_, k)| definition(k).mountain)
-    {
+    let endpoint = if target.terrain == Terrain::Mountain || target_mountain {
         4
     } else if target.hills {
         2
     } else {
         1
     };
-    [-0.000001, 0.000001].iter().any(|&epsilon| {
-        (1..steps).all(|i| {
+    let mut uncertain = false;
+    for epsilon in [-0.000001, 0.000001] {
+        let mut ray_unknown = false;
+        let clear = (1..steps).all(|i| {
             let t = f64::from(i) / f64::from(steps);
             let q = f64::from(a.q) + (f64::from(b.q - a.q)) * t + epsilon;
             let r = f64::from(a.r) + (f64::from(b.r - a.r)) * t + epsilon;
@@ -503,16 +592,17 @@ pub fn line_of_sight_with_woods(game: &Game, from: PlotId, to: PlotId, ignore_wo
             } else if dr > ds {
                 rr = -rq - rs
             }
-            let Some(p) = game.board.id_at(Hex {
+            let Some(p) = geometry.id_at(Hex {
                 q: rq as i32,
                 r: rr as i32,
             }) else {
                 return false;
             };
-            let tile = game.board.get(p).unwrap();
-            let obstruction = if tile.terrain == Terrain::Mountain
-                || natural_wonder_at(game, p).is_some_and(|(_, k)| definition(k).mountain)
-            {
+            let Some((tile, mountain)) = facts(p) else {
+                ray_unknown = true;
+                return true;
+            };
+            let obstruction = if tile.terrain == Terrain::Mountain || mountain {
                 4
             } else {
                 i32::from(tile.hills) * 2
@@ -522,8 +612,17 @@ pub fn line_of_sight_with_woods(game: &Game, from: PlotId, to: PlotId, ignore_wo
                     ) * 2
             };
             f64::from(obstruction) < f64::from(eye) * (1.0 - t) + f64::from(endpoint) * t
-        })
-    })
+        });
+        if clear && !ray_unknown {
+            return Sight::Clear;
+        }
+        uncertain |= clear && ray_unknown;
+    }
+    if uncertain {
+        Sight::Unconfirmed
+    } else {
+        Sight::Blocked
+    }
 }
 /// Pure appeal calculation. The legacy Plot.appeal is an explicit external/local modifier.
 pub fn appeal(_rules: &Ruleset, game: &Game, plot: PlotId) -> i16 {

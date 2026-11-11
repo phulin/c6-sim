@@ -40,3 +40,14 @@ Shared tunnel traversal remains unfinished: constructing tunnel infrastructure c
 The current experience encounter input groups Barbarians and Free Cities in one boolean. Consequently Caesar’s full-Barbarian-XP exemption cannot yet distinguish those opponents and also affects Free City encounters. This is an unresolved simulator limitation; a typed opponent category is required before claiming that distinction is implemented.
 
 `CombatContext.ranged` also currently groups ranged and bombard attacks, although ranged-defense promotions such as Tortoise should not protect against bombard attacks. A typed attack method is needed to close this conditional-effect gap; the existing boolean must not be taken as evidence of complete promotion-effect equivalence.
+
+Ranged unit attacks at range two or less and city ranged attacks share the
+geography ray assessment for discovery and admission. Known blocking terrain
+prunes the target. Current visible terrain establishes a clear ray; stale or
+missing intervening tile knowledge leaves the order `Unconfirmed`, which policies
+cannot select. Explicit unit attack validation rejects such orders with
+`ranged line of sight unconfirmed` without reading hidden blockers or consuming
+movement, attacks or RNG. City attacks likewise require a confirmed clear ray.
+A known blocked ray rules out that ray even when another tile is unknown; either
+fully clear tie ray permits the shot. The existing approximate range greater
+than two LOS exemption remains in effect. This is independent simulator behavior.
