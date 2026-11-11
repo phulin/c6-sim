@@ -92,7 +92,7 @@ fn neutral_and_owned_construction_foreign_rejection_and_fort_defense() {
     assert_eq!(g.units.get(worker).unwrap().charges, 2);
     let defender = unit(&mut g, 1, "warrior", 1);
     assert_eq!(tactics::fort_defense_bonus(&g, PlotId(1)), 4);
-    assert_eq!(tactics::fortification_bonus(&g, defender), 6);
+    assert_eq!(tactics::fortification_bonus(&r, &g, defender), 6);
     g.board.get_mut(PlotId(2)).unwrap().owner = Some(PlayerId(0));
     engineer(&r, &mut g, 0, 2, EngineerWork::Airstrip);
     assert_eq!(
