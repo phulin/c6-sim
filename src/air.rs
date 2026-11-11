@@ -4,6 +4,11 @@ pub(crate) use airlift::{
     Plan as AirliftPlan, apply_prepared as apply_airlift, prepare as prepare_airlift,
 };
 mod combat;
+mod pillage;
+pub use pillage::BombingTarget;
+pub(crate) use pillage::{
+    Plan as AirPillagePlan, apply_prepared as apply_pillage, prepare as prepare_pillage,
+};
 mod wmd;
 use crate::lifecycle::remove_unit;
 use crate::research_boosts::{self, Event as ResearchEvent, Historical};
@@ -65,6 +70,10 @@ pub enum Command {
     },
     ReturnToBase {
         unit: UnitId,
+    },
+    Pillage {
+        unit: UnitId,
+        target: BombingTarget,
     },
     Strike {
         unit: UnitId,
@@ -194,6 +203,9 @@ pub fn validate(
         return Err("unknown or eliminated player".into());
     }
     match cmd {
+        Command::Pillage { unit, target } => {
+            return prepare_pillage(rules, game, actor, *unit, target.clone()).map(|_| ());
+        }
         Command::Airlift {
             unit,
             airport,
@@ -288,6 +300,12 @@ pub fn validate(
     Ok(())
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+    if let Command::Pillage { unit, target } = &cmd {
+        return match prepare_pillage(rules, game, actor, *unit, target.clone()) {
+            Ok(plan) => apply_pillage(rules, game, plan),
+            Err(error) => vec![error],
+        };
+    }
     if let Command::Airlift {
         unit,
         airport,
@@ -304,6 +322,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     }
     let mut combat_events = Vec::new();
     match cmd {
+        Command::Pillage { .. } => unreachable!("pillage has a prepared operation"),
         Command::Airlift { .. } => unreachable!("airlift has a prepared operation"),
         Command::Rebase { unit, base } => {
             let plot = base_info(rules, game, base).unwrap().1;
@@ -669,6 +688,10 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
     }
     wmd::legal_candidates(game, actor, &mut out);
     out.retain(|c| validate(rules, game, actor, c).is_ok());
+    // Strategic targets use the same actor-known adapter as policy discovery.
+    if let Ok(o) = crate::visibility::observe_with_rules(rules, game, actor) {
+        out.extend(pillage::action_options(rules, &o));
+    }
     out.extend(airlift::legal_commands(rules, game, actor));
     out
 }
@@ -943,6 +966,16 @@ pub fn action_options(
             choices: ActionFamily::Air(conditional),
         });
     }
+    let bombing = pillage::action_options(rules, o);
+    if !bombing.is_empty() {
+        out.push(Family {
+            availability: Availability::Conditional {
+                reason: "Concealed occupants or interception may abort strategic bombing".into(),
+            },
+            resolves: Vec::new(),
+            choices: ActionFamily::Air(bombing),
+        });
+    }
     let airlifts = airlift::action_options(rules, o);
     if !airlifts.is_empty() {
         out.push(Family {
@@ -955,4 +988,56 @@ pub fn action_options(
         });
     }
     out
+}
+
+/// Pillaged bases evacuate aircraft to the nearest owned slot within rebase
+/// range. Stable aircraft/base order resolves ties; carrier loss is separate.
+pub(crate) fn scatter_pillaged_base(rules: &Ruleset, game: &mut Game, base: Base) {
+    if !matches!(base, Base::Aerodrome(_) | Base::Airstrip(_)) {
+        return;
+    }
+    let capacity = base_info(rules, game, base).map_or(0, |(_, _, capacity)| capacity);
+    let aircraft: Vec<_> = game
+        .systems
+        .air
+        .aircraft
+        .iter()
+        .filter(|(_, a)| a.base == base)
+        .map(|(id, _)| *id)
+        .collect();
+    for id in aircraft.into_iter().skip(capacity) {
+        let Some(u) = game.units.get(id) else {
+            continue;
+        };
+        let origin = match base {
+            Base::Aerodrome(id) => game.districts.get(id).map(|d| d.plot),
+            Base::Airstrip(plot) => Some(plot),
+            _ => None,
+        }
+        .unwrap_or(u.plot);
+        let (owner, from, range) = (
+            u.owner,
+            origin,
+            rules.units[&u.kind].movement.max(0) as u32 * 2,
+        );
+        let destination = bases(rules, game, owner)
+            .into_iter()
+            .filter_map(|b| {
+                let (_, plot, capacity) = base_info(rules, game, b)?;
+                let distance = game.board.distance(from, plot)?;
+                (b != base && occupancy(game, b) < capacity && distance <= range)
+                    .then_some((distance, b, plot))
+            })
+            .min();
+        if let Some((_, destination, plot)) = destination {
+            let u = game.units.get_mut(id).unwrap();
+            u.plot = plot;
+            u.movement = crate::MovementPoints::ZERO;
+            let a = game.systems.air.aircraft.get_mut(&id).unwrap();
+            a.base = destination;
+            a.patrol = None;
+        } else {
+            remove_unit(game, id);
+        }
+    }
 }

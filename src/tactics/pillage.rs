@@ -116,7 +116,7 @@ pub fn pillage_reward(
 
 /// A district can be pillaged only after its intact buildings are gone. A
 /// building can be targeted only if no other intact building depends on it.
-pub(super) fn district_target_allowed<'a>(
+pub(crate) fn district_target_allowed<'a>(
     rules: &Ruleset,
     kind: &str,
     construction: crate::production::ConstructionStatus,
@@ -196,7 +196,7 @@ pub(super) fn world_district_target_allowed(
         })
 }
 
-pub(super) fn improvement_target_allowed(rules: &Ruleset, tile: &Plot) -> bool {
+pub(crate) fn improvement_target_allowed(rules: &Ruleset, tile: &Plot) -> bool {
     tile.improvement
         .as_ref()
         .is_some_and(|i| !i.pillaged && plunder(base_kind(rules, &i.kind), false).is_some())
@@ -255,6 +255,21 @@ pub(super) fn observe_buildings(
         .iter()
         .filter(|(_, unit)| unit.owner == actor && unit.hp > 0 && !unit.movement.is_empty())
     {
+        if rules
+            .units
+            .get(&unit.kind)
+            .is_some_and(|d| d.class == UnitClass::AirBomber)
+            && game.systems.air.aircraft.contains_key(&id)
+            && unit.attacks_remaining > 0
+        {
+            let range =
+                rules.units[&unit.kind].range + crate::tactics::range_bonus(rules, game, id);
+            reachable.extend(player.visible.iter().copied().filter(|plot| {
+                game.board
+                    .distance(unit.plot, *plot)
+                    .is_some_and(|d| d <= range)
+            }));
+        }
         if direct_pillager(rules, unit) {
             reachable.insert(unit.plot);
         }
@@ -267,7 +282,7 @@ pub(super) fn observe_buildings(
             );
         }
     }
-    // Local reconnaissance discloses the physical inventory while at war.
+    // Local and bomber reconnaissance discloses the physical inventory while at war.
     // Damage and construction status are already visible. Guards and building
     // prerequisites are assessed separately.
     reachable

@@ -85,6 +85,9 @@ pub(super) enum PreparedAction<'r, C> {
         attempt: MovementAttempt,
         plan: query::movement::StepPlan,
     },
+    AirPillage {
+        plan: crate::air::AirPillagePlan,
+    },
     Airlift {
         plan: crate::air::AirliftPlan,
     },
@@ -520,6 +523,13 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             )?;
             crate::ordinary_content::policy_loadout_allowed(rules, game, actor, policies)
         }
+        Command::System(crate::systems::SystemCommand::Air(crate::air::Command::Pillage {
+            unit,
+            target,
+        })) => {
+            let plan = crate::air::prepare_pillage(rules, game, actor, *unit, target.clone())?;
+            return Ok(PreparedAction::AirPillage { plan });
+        }
         Command::System(crate::systems::SystemCommand::Air(crate::air::Command::Airlift {
             unit,
             airport,
@@ -632,6 +642,9 @@ pub(super) fn apply(
         PreparedAction::Move { attempt, plan } => {
             apply_move(rules, game, actor, &attempt, plan, &mut events);
             movement = Some(attempt);
+        }
+        PreparedAction::AirPillage { plan } => {
+            events.extend(crate::air::apply_pillage(rules, game, plan));
         }
         PreparedAction::Airlift { plan } => {
             events.extend(crate::air::apply_airlift(rules, game, plan));

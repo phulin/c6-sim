@@ -480,15 +480,23 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     events.push("tactical action completed".into());
     events
 }
-fn apply_pillage(
+/// Shared infrastructure damage and immediate consequences, without loot or movement costs.
+/// Callers must validate the target first.
+pub(crate) fn damage_infrastructure(
     rules: &Ruleset,
     game: &mut Game,
-    actor: PlayerId,
-    unit: UnitId,
+    plot: PlotId,
+    target: &PillageTarget,
+) {
+    set_infrastructure_damage(rules, game, plot, target.clone(), false);
+}
+fn set_infrastructure_damage(
+    rules: &Ruleset,
+    game: &mut Game,
     plot: PlotId,
     target: PillageTarget,
     repair: bool,
-) {
+) -> (String, bool) {
     let district = game.board.get(plot).unwrap().district;
     let district_target = matches!(target, PillageTarget::District | PillageTarget::Building(_));
     if !repair && district_target {
@@ -542,6 +550,25 @@ fn apply_pillage(
             .buildings
             .set_pillaged(&k, !repair),
     }
+    if !repair {
+        if let Some(id) = district {
+            crate::air::scatter_pillaged_base(rules, game, crate::air::Base::Aerodrome(id));
+        }
+        crate::air::scatter_pillaged_base(rules, game, crate::air::Base::Airstrip(plot));
+    }
+    (kind, district_target)
+}
+
+fn apply_pillage(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    unit: UnitId,
+    plot: PlotId,
+    target: PillageTarget,
+    repair: bool,
+) {
+    let (kind, district_target) = set_infrastructure_damage(rules, game, plot, target, repair);
     let pillage_cost = crate::civilization::complete::pillage_movement_cost(game, unit)
         .unwrap_or(if has(game, unit, "depredation") { 1 } else { 3 });
     let u = game.units.get_mut(unit).unwrap();
@@ -750,7 +777,7 @@ pub use experience::{
     Experience, experience_gain, inherited_experience_percent, training_experience_percent,
     training_movement_bonus,
 };
-mod pillage;
+pub(crate) mod pillage;
 pub use pillage::{Plunder, pillage_reward, plunder, scaled_pillage_amount};
 mod repair;
 pub use repair::{RepairTarget, complete_repair, repair_candidates, repair_cost, validate_repair};
@@ -1045,7 +1072,7 @@ pub struct Observation {
     pub coastal_raiders: BTreeSet<UnitId>,
     #[serde(default)]
     pub visible_districts: BTreeMap<DistrictId, VisibleDistrict>,
-    /// Intact buildings on visible hostile district plots a ready unit can physically pillage.
+    /// Intact buildings on visible hostile districts reachable by a ready ground/coastal pillager or bomber.
     /// An empty set means the district has no intact buildings. Missing plots are undisclosed.
     #[serde(default)]
     pub local_pillage_buildings: BTreeMap<PlotId, BTreeSet<Key>>,
