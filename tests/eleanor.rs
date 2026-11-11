@@ -628,3 +628,119 @@ fn court_decline_and_invalid_offer_reuse_inactive_free_city_identity_across_cycl
         }
     }
 }
+
+fn pending_accession_simulator() -> (c6_sim::Simulator, CityId) {
+    let (rules, mut game, _, target) = accession_fixture();
+    // The loyalty fixtures need no actual theater content. For a validated
+    // snapshot, give each synthetic city its required linked city-center district.
+    for (_, district) in game.districts.iter_mut() {
+        district.kind = "city_center".into();
+        district.buildings = Default::default();
+    }
+    for (id, district) in game.districts.iter() {
+        game.board.get_mut(district.plot).unwrap().district = Some(id);
+    }
+    let mut sim = c6_sim::Simulator::new(std::sync::Arc::new(rules), game).unwrap();
+    d::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(
+        sim.game.systems.diplomacy.defections[&target].kind,
+        DefectionKind::CourtOfLove
+    );
+    (sim, target)
+}
+
+#[test]
+fn pending_court_snapshot_envelope_restores_obligation_and_command_continuation() {
+    use c6_sim::{Command as EngineCommand, Simulator, engine::Obligation, systems::SystemCommand};
+    for accept in [true, false] {
+        let (mut original, target) = pending_accession_simulator();
+        let pending_rng = original.game.rng.clone();
+        let envelope = original.snapshot_json().unwrap();
+        let mut restored =
+            Simulator::from_snapshot_json(original.rules.clone(), &envelope).unwrap();
+        assert_eq!(restored.snapshot_json().unwrap(), envelope);
+        assert_eq!(restored.game.rng, pending_rng);
+        let decision = restored.decision();
+        assert!(decision.mandatory.contains(&Obligation::Defection(target)));
+        let response = EngineCommand::System(SystemCommand::Diplomacy(Command::RespondDefection {
+            city: target,
+            accept,
+        }));
+        assert!(decision.is_required_command(&response));
+        restored.validate(E, &response).unwrap();
+        assert_eq!(restored.game.cities.get(target).unwrap().owner, FOREIGN);
+        assert!(
+            !restored
+                .game
+                .players
+                .iter()
+                .any(|(_, p)| p.kind == PlayerKind::FreeCities)
+        );
+        let unit = original.game.players.get(E).unwrap().units[0];
+        for command in [response, EngineCommand::SkipUnit { unit }] {
+            let left = original.execute(E, command.clone()).unwrap();
+            let right = restored.execute(E, command).unwrap();
+            assert_eq!(
+                serde_json::to_value(left).unwrap(),
+                serde_json::to_value(right).unwrap()
+            );
+            assert_eq!(
+                original.snapshot_json().unwrap(),
+                restored.snapshot_json().unwrap()
+            );
+            assert_eq!(restored.game.rng, pending_rng);
+        }
+        assert!(
+            !restored
+                .decision()
+                .mandatory
+                .contains(&Obligation::Defection(target))
+        );
+        assert!(
+            !restored
+                .game
+                .systems
+                .diplomacy
+                .defections
+                .contains_key(&target)
+        );
+        if accept {
+            assert_eq!(restored.game.cities.get(target).unwrap().owner, E);
+        } else {
+            assert_eq!(
+                restored
+                    .game
+                    .players
+                    .get(restored.game.cities.get(target).unwrap().owner)
+                    .unwrap()
+                    .kind,
+                PlayerKind::FreeCities
+            );
+        }
+        // The command continuation remains a valid, restorable versioned state.
+        Simulator::from_snapshot_json(restored.rules.clone(), &restored.snapshot_json().unwrap())
+            .unwrap();
+    }
+}
+
+#[test]
+fn pending_court_snapshot_rejects_old_envelope_and_game_schemas() {
+    use c6_sim::{
+        Simulator,
+        engine::{Error, SNAPSHOT_VERSION},
+    };
+    let (sim, _) = pending_accession_simulator();
+    let value: serde_json::Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    for envelope_schema in [true, false] {
+        let mut old = value.clone();
+        if envelope_schema {
+            old["version"] = (SNAPSHOT_VERSION - 1).into();
+        } else {
+            old["game"]["schema_version"] = (SNAPSHOT_VERSION - 1).into();
+        }
+        assert!(matches!(
+            Simulator::from_snapshot_json(sim.rules.clone(), &serde_json::to_string(&old).unwrap()),
+            Err(Error::Snapshot(_))
+        ));
+    }
+}
