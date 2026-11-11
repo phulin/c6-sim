@@ -8,6 +8,7 @@ use c6_sim::{
 use std::collections::{BTreeMap, BTreeSet};
 fn observation(kind: PlayerKind) -> Observation {
     Observation {
+        founding: Default::default(),
         domains: Default::default(),
         construction: None,
         owned_districts: Default::default(),

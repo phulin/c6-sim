@@ -81,6 +81,11 @@ fn target_data(game: &Game, target: &AttackTarget) -> Result<(PlayerId, PlotId, 
 /// own validated payloads, while legacy commands retain the original input.
 #[allow(clippy::large_enum_variant)]
 pub(super) enum PreparedAction<'r, C> {
+    FoundCity {
+        settler: UnitId,
+        plot: PlotId,
+        name: String,
+    },
     Move {
         attempt: MovementAttempt,
         plan: query::movement::StepPlan,
@@ -268,53 +273,21 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             Ok(())
         }
         Command::FoundCity { settler, name } => {
-            require(
-                !crate::ordinary_content::no_settlers(rules, game, actor),
-                "current policy forbids founding",
-            )?;
-            require(
-                p.kind == PlayerKind::Major,
-                "only major civilizations may found cities",
-            )?;
-            let u = own_unit(game, actor, *settler)?;
-            require(
-                rules.units.get(&u.kind).is_some_and(|d| d.can_found) && !u.movement.is_empty(),
-                "unit cannot found a city",
-            )?;
-            require(
-                crate::geography::natural_wonder_at(game, u.plot).is_none(),
-                "natural wonder cannot host a city",
-            )?;
-            require(
-                !crate::air::fallout_at(game, u.plot),
-                "clean fallout before founding",
-            )?;
-            let plot = game.board.get(u.plot).ok_or("invalid plot")?;
-            require(
-                plot.feature
-                    .is_none_or(|feature| crate::congress::feature_clear_allowed(game, feature)),
-                "feature clearing banned by World Congress",
-            )?;
-            require(
-                !matches!(
-                    plot.terrain,
-                    Terrain::Mountain | Terrain::Ocean | Terrain::Coast
-                ) && plot.city.is_none()
-                    && plot.district.is_none()
-                    && plot.wonder.is_none()
-                    && plot.owner.is_none_or(|o| o == actor),
-                "invalid city location",
-            )?;
-            require(
-                game.cities
-                    .iter()
-                    .all(|(_, c)| game.board.distance(c.plot, u.plot).unwrap_or(0) >= 4),
-                "cities must be four hexes apart",
-            )?;
+            own_unit(game, actor, *settler)?;
+            let assessment = crate::founding::assess(rules, game, actor, *settler)
+                .ok_or("unit cannot found a city")?;
+            if let Some(blocker) = assessment.blocker {
+                return Err(blocker.message().into());
+            }
             require(
                 !name.trim().is_empty() && name.len() <= 128,
                 "city name required (max 128 bytes)",
-            )
+            )?;
+            return Ok(PreparedAction::FoundCity {
+                settler: *settler,
+                plot: assessment.plot,
+                name: name.clone(),
+            });
         }
         Command::SkipUnit { unit } | Command::FortifyUnit { unit } => {
             let u = own_unit(game, actor, *unit)?;
@@ -639,6 +612,14 @@ pub(super) fn apply(
     let mut events = Vec::new();
     let mut movement = None;
     match action {
+        PreparedAction::FoundCity {
+            settler,
+            plot,
+            name,
+        } => {
+            debug_assert_eq!(game.units.get(settler).unwrap().plot, plot);
+            found_city(rules, game, actor, settler, plot, name, &mut events);
+        }
         PreparedAction::Move { attempt, plan } => {
             apply_move(rules, game, actor, &attempt, plan, &mut events);
             movement = Some(attempt);
@@ -764,82 +745,6 @@ fn apply_legacy(
 ) {
     match cmd {
         Command::Attack { attacker, target } => combat(rules, game, attacker, target, events),
-        Command::FoundCity { settler, name } => {
-            let plot = game.units.get(settler).unwrap().plot;
-            let first_city = game.players.get(actor).unwrap().capital_identity.is_none();
-            let mut territory: BTreeSet<_> = game
-                .board
-                .neighbors(plot)
-                .into_iter()
-                .filter(|p| game.board.get(*p).unwrap().owner.is_none_or(|o| o == actor))
-                .collect();
-            territory.insert(plot);
-            let extra = civilization::founding_extra_tiles(rules, game.players.get(actor).unwrap());
-            let mut candidates: Vec<_> = game
-                .board
-                .ids()
-                .filter(|p| {
-                    !territory.contains(p)
-                        && game.board.distance(plot, *p).is_some_and(|d| d <= 3)
-                        && game.board.get(*p).unwrap().owner.is_none()
-                })
-                .collect();
-            candidates.sort_by_key(|p| (game.board.distance(plot, *p).unwrap(), *p));
-            territory.extend(candidates.into_iter().take(extra as usize));
-            let founded = City {
-                owner: actor,
-                founder: actor,
-                name: name.clone(),
-                plot,
-                population: crate::civilization::traits::founding_population(
-                    rules,
-                    game.players.get(actor).unwrap(),
-                ),
-                hp: 200,
-                loyalty: 100,
-                territory,
-                founded_turn: game.turn,
-                ..City::default()
-            };
-            let city = crate::lifecycle::insert_city(game, founded);
-            let district = game.districts.insert(District {
-                city,
-                kind: "city_center".into(),
-                plot,
-                buildings: civilization::founding_buildings(
-                    rules,
-                    game.players.get(actor).unwrap(),
-                    first_city,
-                )
-                .into_iter()
-                .collect(),
-                ..District::default()
-            });
-            game.cities.get_mut(city).unwrap().districts.push(district);
-            let tile = game.board.get_mut(plot).unwrap();
-            tile.city = Some(city);
-            tile.district = Some(district);
-            tile.improvement = None;
-            tile.feature = None;
-            crate::capital::city_founded(game, actor, city);
-            remove_unit(rules, game, settler);
-            assign_citizens(rules, game, city);
-            if game
-                .board
-                .neighbors(plot)
-                .iter()
-                .any(|p| game.board.get(*p).is_some_and(query::is_water))
-            {
-                research_boosts::record(
-                    game,
-                    actor,
-                    BoostEvent::Occurred(Historical::CoastalCityFounded),
-                );
-            }
-            crate::religion::on_city_founded(game, city);
-            emit_game_event(game, GameEvent::CityFounded { actor, city });
-            events.push(format!("Founded {name}"));
-        }
         Command::SkipUnit { unit } => {
             game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
         }
@@ -981,6 +886,7 @@ fn apply_legacy(
         }
         Command::EndTurn => super::turn::end_turn(rules, game, actor, events),
         Command::MoveUnit { .. }
+        | Command::FoundCity { .. }
         | Command::SetProduction { .. }
         | Command::Purchase { .. }
         | Command::UpgradeUnit { .. }
@@ -1600,4 +1506,88 @@ pub(super) fn normalize_followers(game: &mut Game, city: CityId) {
         .copied()
         .unwrap_or_else(|| game.cities.get(city).unwrap().population);
     crate::religion::on_population_changed(game, city, old);
+}
+
+fn found_city(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    settler: UnitId,
+    plot: PlotId,
+    name: String,
+    events: &mut Vec<String>,
+) {
+    let first_city = game.players.get(actor).unwrap().capital_identity.is_none();
+    let mut territory: BTreeSet<_> = game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .filter(|p| game.board.get(*p).unwrap().owner.is_none_or(|o| o == actor))
+        .collect();
+    territory.insert(plot);
+    let extra = civilization::founding_extra_tiles(rules, game.players.get(actor).unwrap());
+    let mut candidates: Vec<_> = game
+        .board
+        .ids()
+        .filter(|p| {
+            !territory.contains(p)
+                && game.board.distance(plot, *p).is_some_and(|d| d <= 3)
+                && game.board.get(*p).unwrap().owner.is_none()
+        })
+        .collect();
+    candidates.sort_by_key(|p| (game.board.distance(plot, *p).unwrap(), *p));
+    territory.extend(candidates.into_iter().take(extra as usize));
+    let founded = City {
+        owner: actor,
+        founder: actor,
+        name: name.clone(),
+        plot,
+        population: crate::civilization::traits::founding_population(
+            rules,
+            game.players.get(actor).unwrap(),
+        ),
+        hp: 200,
+        loyalty: 100,
+        territory,
+        founded_turn: game.turn,
+        ..City::default()
+    };
+    let city = crate::lifecycle::insert_city(game, founded);
+    let district = game.districts.insert(District {
+        city,
+        kind: "city_center".into(),
+        plot,
+        buildings: civilization::founding_buildings(
+            rules,
+            game.players.get(actor).unwrap(),
+            first_city,
+        )
+        .into_iter()
+        .collect(),
+        ..District::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(district);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.city = Some(city);
+    tile.district = Some(district);
+    tile.improvement = None;
+    tile.feature = None;
+    crate::capital::city_founded(game, actor, city);
+    remove_unit(rules, game, settler);
+    assign_citizens(rules, game, city);
+    if game
+        .board
+        .neighbors(plot)
+        .iter()
+        .any(|p| game.board.get(*p).is_some_and(query::is_water))
+    {
+        research_boosts::record(
+            game,
+            actor,
+            BoostEvent::Occurred(Historical::CoastalCityFounded),
+        );
+    }
+    crate::religion::on_city_founded(game, city);
+    emit_game_event(game, GameEvent::CityFounded { actor, city });
+    events.push(format!("Founded {name}"));
 }

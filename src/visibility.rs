@@ -72,6 +72,11 @@ pub struct KnownPlayerView {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Observation {
+    /// Found City permission only for owned founding units at their current plots.
+    /// This bounded UI fact may depend on hidden spacing obstructions; it does
+    /// not reveal another city's identity, location, owner or other state.
+    #[serde(default)]
+    pub founding: BTreeMap<UnitId, crate::founding::Assessment>,
     pub domains: DomainViews,
     #[serde(default)]
     pub construction: Option<crate::query::construction::ConstructionFacts>,
@@ -457,6 +462,13 @@ fn observe_base(
                 player.known_plots.contains_key(a) && player.known_plots.contains_key(b)
             })
             .copied()
+            .collect(),
+        founding: player
+            .units
+            .iter()
+            .filter_map(|&id| {
+                crate::founding::assess(rules, game, player_id, id).map(|fact| (id, fact))
+            })
             .collect(),
         unit_movement: BTreeMap::new(),
         embark_facilities: BTreeSet::new(),

@@ -20,7 +20,7 @@ mod commands;
 mod turn;
 use crate::{
     ids::*,
-    model::{City, District, Feature, Game, Improvement, Phase, PlayerKind, Terrain, Unit},
+    model::{City, District, Feature, Game, Improvement, Phase, PlayerKind, Unit},
     rules::Ruleset,
 };
 pub use commands::*;

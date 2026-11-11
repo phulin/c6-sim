@@ -77,7 +77,9 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         if def.can_found
             && !crate::ordinary_content::no_settlers_for_player(rules, &o.player)
             && o.player.kind == PlayerKind::Major
-            && can_found_from_view(o, u.plot)
+            && o.founding
+                .get(id)
+                .is_some_and(|fact| fact.allowed_at(u.plot))
         {
             out.push(
                 ActionFamily::FoundCity(FoundCityOptions {
@@ -88,9 +90,7 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
                     },
                     suggested_name: format!("City {}", o.player.cities.len() + 1),
                 }),
-                Availability::Conditional {
-                    reason: "City spacing outside current visibility may prevent founding".into(),
-                },
+                Availability::Known,
                 vec![],
             );
         }
@@ -157,35 +157,6 @@ fn observed_member_can_enter(
             }))
 }
 
-fn can_found_from_view(o: &Observation, plot: PlotId) -> bool {
-    o.known_tiles.get(&plot).is_some_and(|t| {
-        !matches!(
-            t.terrain,
-            Terrain::Mountain | Terrain::Coast | Terrain::Ocean
-        ) && t.city.is_none()
-            && t.district.is_none()
-            && t.wonder.is_none()
-            && t.owner.is_none_or(|p| p == o.player_id)
-            && t.feature.is_none_or(|feature| {
-                o.domains.congress.as_ref().is_none_or(|congress| {
-                    crate::congress::feature_clear_allowed_from_laws(
-                        &congress.active,
-                        o.turn,
-                        feature,
-                    )
-                })
-            })
-    }) && !o.air.fallout.contains_key(&plot)
-        && !o
-            .geography
-            .wonders
-            .values()
-            .any(|w| w.tiles.contains(&plot))
-        && !o
-            .cities
-            .iter()
-            .any(|(_, c)| distance(o, c.plot, plot).is_some_and(|d| d < 4))
-}
 pub(super) fn add_environment(out: &mut ActionSpace, rules: &Ruleset, o: &Observation) {
     if !o.player.alive || o.player.kind != PlayerKind::Major {
         return;
