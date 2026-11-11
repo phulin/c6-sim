@@ -719,11 +719,24 @@ pub fn fortification_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     } else {
         0
     };
-    ordinary.max(if fort_defense_bonus(game, u.plot) > 0 {
-        6
-    } else {
-        0
-    })
+    ordinary.max(
+        if game
+            .board
+            .get(u.plot)
+            .and_then(|p| p.improvement.as_ref())
+            .is_some_and(|i| {
+                !i.pillaged
+                    && rules
+                        .improvements
+                        .get(&i.kind)
+                        .is_some_and(|d| d.automatic_fortification)
+            })
+        {
+            6
+        } else {
+            0
+        },
+    )
 }
 
 /// Immutable encounter consequence, computed before damage or defeat callbacks.

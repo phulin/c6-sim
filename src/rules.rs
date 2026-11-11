@@ -325,6 +325,9 @@ pub enum FlightTourismSource {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ImprovementDef {
+    /// Occupants immediately receive two turns (+6) of fortification while operating.
+    #[serde(default)]
+    pub automatic_fortification: bool,
     /// Converts supported tile bonuses after Flight, within the owning city's workable radius.
     #[serde(default)]
     pub flight_tourism_source: Option<FlightTourismSource>,
@@ -363,6 +366,7 @@ pub struct ImprovementDef {
 impl Default for ImprovementDef {
     fn default() -> Self {
         Self {
+            automatic_fortification: false,
             flight_tourism_source: None,
             owner_change: None,
             destination_route_yields: None,

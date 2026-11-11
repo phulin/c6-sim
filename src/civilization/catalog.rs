@@ -2851,6 +2851,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         r.improvements.insert(
             id.into(),
             ImprovementDef {
+                automatic_fortification: id == "great_wall",
                 flight_tourism_source: None,
                 owner_change: None,
                 destination_route_yields: None,
@@ -2921,6 +2922,7 @@ fn install_generated_content(r: &mut Ruleset) {
         r.improvements.insert(
             id.into(),
             ImprovementDef {
+                automatic_fortification: matches!(id, "roman_fort" | "pa"),
                 flight_tourism_source: None,
                 owner_change: (id == "feitoria").then_some(
                     crate::rules::ImprovementOwnerChangeRule {

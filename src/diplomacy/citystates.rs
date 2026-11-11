@@ -1170,6 +1170,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             .improvements
             .entry(key.into())
             .or_insert(ImprovementDef {
+                automatic_fortification: key == "alcazar",
                 flight_tourism_source: match key {
                     "alcazar" | "batey" | "moai" => Some(FlightTourismSource::Culture),
                     "colossal_head" => Some(FlightTourismSource::Faith),

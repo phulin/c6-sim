@@ -1433,6 +1433,7 @@ fn add_improvements_resources(r: &mut Ruleset) {
         r.improvements.insert(
             id.into(),
             ImprovementDef {
+                automatic_fortification: id == "fort",
                 flight_tourism_source: None,
                 owner_change: None,
                 destination_route_yields: None,
