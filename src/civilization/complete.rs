@@ -186,6 +186,26 @@ pub fn install(r: &mut Ruleset) {
         l.unsupported
             .retain(|gap| gap != "The First Emperor: Builder wonder-rush action unsupported");
     }
+    // These base-ability clauses now have conquest, recurring-city and reward consumers.
+    // Keep the separate unique-infrastructure limitations in each definition.
+    for (id, description) in [
+        (
+            "zulu",
+            "Isibongo: garrison loyalty and conquest corps/army upgrades",
+        ),
+        (
+            "ottoman",
+            "Great Turkish Bombard: siege strength and conquest population/amenity/loyalty effects unsupported",
+        ),
+        (
+            "canada",
+            "Four Faces of Peace: surprise-war restrictions; diplomatic favor and competition bonuses",
+        ),
+    ] {
+        if let Some(c) = r.civilizations.get_mut(id) {
+            c.unsupported.retain(|gap| gap != description);
+        }
+    }
     if let Some(c) = r.civilizations.get_mut("poland") {
         c.unsupported
             .retain(|gap| !gap.starts_with("Golden Liberty:"));
