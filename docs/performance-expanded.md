@@ -489,3 +489,59 @@ The frame avoids the compatibility pair's extra observation work. Whole-player
 visibility refresh remains sensitive to army size. Snapshot/reload use fewer
 timed calls inside the probe. These fixtures provide neither complete-gameplay
 coverage nor a late-game throughput estimate.
+
+## Installed building definitions and air encounter integration
+
+Measured source `16da99465bb9289b8b3708a827c74c2db4b8801c` includes
+authoritative installed building effects, Ordu training, Navigation School,
+Grand Bazaar, Sukiennice, replacement-family envoy yields, typed XP opponents
+and separate ground AA, fighter interception and direct patrol encounters.
+Snapshots remain schema 13 and now require mechanics fingerprint revision 3.
+The optimized binary SHA-256 was
+`7484de8d15bda1bc0969cc51bc85caeb803002cbe985e961ede70ad9ce85c162`.
+
+The committed source passed `cargo test --locked --all-targets` with **746
+tests across 80 targets**, zero failures and zero ignored tests. The doc-test
+command completed with zero doctests, and
+`cargo clippy --locked --all-targets -- -D warnings` passed. Checks used
+temporary exports of explicit committed build inputs, the shared Cargo target,
+disabled incremental compilation and development debug information, and removed
+the temporary sources on completion.
+
+```sh
+cargo build --locked --release --bin c6-sim --example expansion_bench
+target/release/c6-sim --seed 1 --turns 50 --width 24 --height 16 --players 4 --civilizations rome,russia,korea,japan --city-states 2 --barbarians true --games 1 --benchmark --json
+target/release/c6-sim --seed 1 --turns 50 --width 24 --height 16 --players 4 --civilizations maori,russia,korea,japan --city-states 2 --barbarians true --games 1 --benchmark --json
+target/release/c6-sim --seed 1 --turns 150 --width 24 --height 16 --players 4 --civilizations rome,russia,korea,japan --city-states 2 --barbarians true --games 1 --benchmark --json
+target/release/c6-sim --seed 1 --turns 100 --width 24 --height 16 --players 4 --civilizations mongolia,portugal,ottoman,poland --city-states 2 --barbarians true --games 1 --benchmark --json
+target/release/examples/expansion_bench 200
+```
+
+| Roster | Rounds | Actions | Seconds | Actions/s | Score winner | Cities | Units |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rome, Russia, Korea, Japan | 50 | 7,641 | 31.14 | 245.34 | 1 | 6 | 64 |
+| Māori, Russia, Korea, Japan | 50 | 7,804 | 31.33 | 249.05 | 0 | 6 | 71 |
+| Rome, Russia, Korea, Japan | 150 | 26,087 | 152.41 | 171.16 | 0 | 6 | 110 |
+| Mongolia, Portugal, Ottomans, Poland | 100 | 16,506 | 79.89 | 206.60 | 0 | 6 | 102 |
+
+All four exited successfully. These single samples include setup, policy
+selection, observations, action discovery and simulation, and overlapped debug
+checks. The repeated rosters retained their preceding action counts, winners,
+city counts and unit counts. This is regression evidence for those trajectories; it establishes
+neither a controlled speedup nor complete late-game coverage. Focused tests
+exercise the new building and air mechanics beyond these replay states.
+
+The read-only query probe preserved serialized state and RNG. Values are
+microseconds per operation, with 200 iterations per case.
+
+| Board | Added / total units | Frame | Compatibility decision plus rules-aware observation | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 2,620.0 | 3,826.0 | 44.9 | 141.9 | 2,968.1 | 3,189.2 |
+| 24×16 | 128 / 145 | 3,492.7 | 5,280.9 | 48.1 | 1,101.6 | 3,073.8 | 2,417.6 |
+| 36×24 | 0 / 17 | 2,876.2 | 4,248.4 | 102.9 | 161.7 | 5,092.3 | 3,198.7 |
+| 36×24 | 128 / 145 | 3,804.5 | 5,676.0 | 109.5 | 1,655.5 | 5,197.6 | 3,092.0 |
+
+Snapshot and reload use fewer timed calls inside the probe. These measurements
+support keeping shared decision-frame work and avoiding persistent query caches
+without a measured need. Whole-player visibility refresh remains sensitive to
+army size.

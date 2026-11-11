@@ -64,7 +64,7 @@ An action assessment consumes the facts that the actor may use and distinguishes
 
 The lifecycle module owns unit and city insertion, removal and reassignment. These operations update structural links and retire live references such as routes, escorts, governors and occupation decisions in a fixed order. Capture, levy and other callers choose their rule-specific outcomes. Air-base loss resolves during the rules-aware reconciliation checkpoint. District inventory distinguishes installation, building damage and whether the district can operate.
 
-Installed policy definitions supply eligibility and effects from the validated ruleset. Installed wonder definitions supply placement, ordinary effects and completion grants. The snapshot fingerprint covers these definitions and a mechanics revision. Snapshot schema 12 introduced per-wonder builder charge grants. The current schema 13 also records accepted agreement identities, and the mechanics revision prevents resuming snapshots under changed transition rules. Unit production and housing accept typed, source-tagged contributions and own applicability, stacking and rounding. Housing uses the same evaluation for the whole display value, fractional growth calculation and optional source breakdown. Stateful abilities use their domain transitions.
+Installed policy definitions supply eligibility and effects from the validated ruleset. Installed building definitions own their operational effects. Stock installation resolves replacement inheritance once, while runtime queries borrow each installed definition. Installed wonder definitions supply placement, ordinary effects and completion grants. The snapshot fingerprint covers these definitions and a mechanics revision. Snapshot schema 12 introduced per-wonder builder charge grants. The current schema 13 also records accepted agreement identities, and the mechanics revision prevents resuming snapshots under changed transition rules. Unit production and housing accept typed, source-tagged contributions and own applicability, stacking and rounding. Housing uses the same evaluation for the whole display value, fractional growth calculation and optional source breakdown. Stateful abilities use their domain transitions.
 
 Keep the typed stores and ordered iteration. Batch derived work within a decision frame or settlement when callers share inputs. Existing frame and power timings provide examples of this approach. Consider persistent indexes only when a representative measurement identifies a repeated scan and the owning transition can maintain its invariants.
 
@@ -92,3 +92,20 @@ lifecycle operation that adjusts stationed units while callers retain the rules
 for city territory membership. The operation covers conquest, razing, border
 claims and culture bombs. These transitions maintain existing authoritative
 movement facts without introducing a persistent query cache.
+Permanent unit instruction records the bonus earned at creation on the unit.
+Ordu movement and training experience therefore survive ownership changes and
+upgrades. Formation merges retain a single inherited movement gift. The current
+ruleset controls future training, while existing units retain what they already
+earned.
+
+Combat experience records the actual opponent category independently of attack
+method. Air encounters own their damage, retaliation and experience, then use the
+shared defeat transition. Automatic ground AA and fighter interceptions are separate
+phases. Each phase selects its strongest eligible unit with support from that unit's
+owner and category. Patrol status is public for visible aircraft, while home-base
+state remains private. Automatic interception readiness follows patrol status
+and surviving combat strength.
+
+Schema 13 snapshots also require the current mechanics fingerprint, revision 3.
+An older revision is rejected even when its schema number matches, because its
+installed definitions or transition semantics differ.
