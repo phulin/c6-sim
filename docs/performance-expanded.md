@@ -1318,3 +1318,69 @@ Alert, NPC waiting and blocked Mvemba faith commitments have focused command-lev
 fixtures beyond these replay states. No persistent query cache, spatial index or
 whole-Game copy was added. Loaded-carrier Disband, documented timing/climate
 profiles, other civ abilities and optional modes remain outside complete support.
+
+
+## Typed accession and recipient-specific common-war credit
+
+Production source `ce549715ce4572aadd588ca6880c23a01e95704f` combines Court of Love
+(`398d528`), Enkidu (`7e816cb`), corrected catalog descriptions (`68ec655`) and
+schema **18** / mechanics **17**. [Court of Love](eleanor.md) and
+[Enkidu](enkidu.md) document public-source ambiguities and the independent profiles.
+Current installed traits govern the delivered benefits. Great Work pressure derives
+from current work locations; encounter recipient selection filters player owners
+before scanning units. Neither introduces a persistent derived cache.
+
+At that pin, `cargo test --locked --all-targets --no-fail-fast` passed **1,061 tests
+across 118 targets**, zero failed or ignored; `cargo test --locked --doc` passed
+with zero doctests; `cargo clippy --locked --all-targets -- -D warnings` passed.
+Logs: `/tmp/c6sim-final-check-fkv2ukh5`. Afterward, test-only `63e8497` added two
+versioned pending-accession envelope checks; all 14 Eleanor tests and focused
+Clippy passed (`/tmp/eleanor-envelope-{tests,clippy}.log`). They verify both
+responses, restored mandatory decisions, command/report/state/RNG continuation
+and old-schema rejection. The 1,061-test broad run predates those two additions;
+production/build/example inputs remain identical through `63e8497`.
+
+Checks used temporary selective committed Cargo exports, removed at completion,
+shared target output, `CARGO_INCREMENTAL=0`, debug `CARGO_PROFILE_DEV_DEBUG=0`,
+and metadata `-C metadata=c6sim-final-ce549715ce45`. Release metadata was
+`-C metadata=c6sim-release-ce549715ce45`; CLI SHA-256:
+`407891d605dcf5e5018a3428c8b366ebbb0e7e710669907161ad7712cf6811da`.
+Release build and seven full cases use the commands, rosters, seed, board and NPC
+configuration in the preceding section. Each finished with Score at its requested
+round limit; none was shortened or filtered. Logs/probes:
+`/tmp/c6sim-feature-replays-7sn34g_a`.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,488 | 69 | 31.984 | 234.1 |
+| kupe50 | 50 | 6,655 | 40 | 25.519 | 260.8 |
+| named150 | 150 | 24,779 | 104 | 141.068 | 175.7 |
+| unique100 | 100 | 16,135 | 75 | 78.194 | 206.3 |
+| districts100 | 100 | 16,198 | 76 | 78.141 | 207.3 |
+| formations100 | 100 | 16,122 | 76 | 77.696 | 207.5 |
+| dual100 | 100 | 16,254 | 77 | 77.770 | 209.0 |
+
+Both release probes passed: `expansion_bench 200` and `worker_query_bench 100`.
+Army-query microseconds per operation:
+
+| Board | Added / total units | Frame | Decision plus rules-aware observation | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3,265.5 | 4,541.9 | 43.0 | 141.1 | 3,362.9 | 2,733.3 |
+| 24×16 | 128 / 145 | 3,819.4 | 5,463.5 | 55.0 | 1,085.8 | 3,467.9 | 2,695.4 |
+| 36×24 | 0 / 17 | 3,389.2 | 4,932.7 | 108.8 | 160.7 | 5,612.2 | 3,419.4 |
+| 36×24 | 128 / 145 | 3,928.6 | 5,884.9 | 110.7 | 1,505.6 | 5,793.7 | 3,477.3 |
+
+Worker-query microseconds per operation:
+
+| Builders | Total units | Builders with choices | Construction choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 10,704.942 | 2,281.873 | — |
+| 8 | 11 | 8 | 149 | 12,061.825 | 3,310.555 | 0.936 |
+| 24 | 27 | 24 | 448 | 13,177.284 | 4,754.871 | 1.152 |
+
+These are ordinary-roster regressions and synthetic query scaling probes. They
+check state/RNG consistency but do not measure dense Court of Love cities,
+shared-war recipient density, reachable late-game economies or complete official
+gameplay. Timings include concurrent development load; no before/after speedup
+is claimed. Full standard rules, remaining civilization clauses and optional modes
+remain incomplete. No native comparison or exactness claim is made.
