@@ -2,7 +2,7 @@ use c6_sim::{model::Era, rules::Ruleset, standard_rules};
 use std::collections::BTreeSet;
 
 #[test]
-fn standard_research_is_closed_and_acyclic() {
+fn standard_research_declarations_are_closed_and_acyclic() {
     let mut rules = Ruleset::default();
     standard_rules::install(&mut rules);
     for tree in [&rules.technologies, &rules.civics] {
@@ -48,8 +48,11 @@ fn gathering_storm_values_and_intermediate_unlocks() {
     assert_eq!(rules.civics["democracy"].name, "Suffrage");
     assert_eq!(rules.civics["near_future_governance"].era, Era::Information);
     assert_eq!(rules.technologies["offworld_mission"].cost, 250_000);
+    // Future definitions declare costs; each Game owns its generated edges.
+    assert!(rules.technologies["future_tech"].prerequisites.is_empty());
+    let layout = c6_sim::research::layout::generate(&rules, &mut c6_sim::rng::Rng::new(0)).unwrap();
     assert_eq!(
-        rules.technologies["future_tech"].prerequisites,
+        layout.technologies["future_tech"].prerequisites,
         ["offworld_mission"]
     );
 }
