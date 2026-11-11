@@ -219,6 +219,15 @@ pub(super) fn defended(rules: &Ruleset, game: &Game, actor: PlayerId, plot: Plot
     })
 }
 
+/// Neutral engineer infrastructure has no civilization owner in this profile.
+pub(crate) fn neutral_engineer_infrastructure(tile: &Plot) -> bool {
+    tile.owner.is_none()
+        && tile
+            .improvement
+            .as_ref()
+            .is_some_and(|i| matches!(i.kind.as_str(), "fort" | "airstrip"))
+}
+
 pub(super) fn validate_direct(
     rules: &Ruleset,
     game: &Game,
@@ -231,6 +240,8 @@ pub(super) fn validate_direct(
     };
     if !direct_pillager(rules, unit)
         || (!matches!(target, PillageTarget::Route)
+            && !(matches!(target, PillageTarget::Improvement)
+                && neutral_engineer_infrastructure(tile))
             && tile
                 .owner
                 .is_none_or(|owner| !crate::systems::is_at_war(game, actor, owner)))

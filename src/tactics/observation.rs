@@ -315,14 +315,18 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
             }
         }
         if let Some(tile) = o.known_tiles.get(&u.plot) {
-            if d.can_improve && u.charges > 0 && tile.owner == Some(o.player_id) {
+            if crate::engine::workers::capabilities(rules, u).repair
+                && u.charges > 0
+                && (tile.owner == Some(o.player_id)
+                    || pillage::neutral_engineer_infrastructure(tile))
+            {
                 if tile.improvement.as_ref().is_some_and(|i| i.pillaged) {
                     known.push(Command::Repair {
                         unit: *id,
                         target: PillageTarget::Improvement,
                     });
                 }
-                if tile.road.exists() && tile.pillaged {
+                if tile.owner == Some(o.player_id) && tile.road.exists() && tile.pillaged {
                     known.push(Command::Repair {
                         unit: *id,
                         target: PillageTarget::Route,
@@ -336,7 +340,8 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                         target: PillageTarget::Route,
                     });
                 }
-                if tile.owner.is_some_and(|p| at_war(o, p))
+                if (tile.owner.is_some_and(|p| at_war(o, p))
+                    || pillage::neutral_engineer_infrastructure(tile))
                     && pillage::improvement_target_allowed(rules, tile)
                 {
                     uncertain.push(Command::Pillage {
@@ -351,7 +356,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 );
             }
             if u.kind == "military_engineer" && !u.embarked {
-                engineer_options(o, *id, u, tile, &adjacent, &mut uncertain);
+                engineer_options(rules, o, *id, u, tile, &adjacent, &mut uncertain);
             }
         }
         if military(rules, u) && d.domain != Domain::Air && d.class != UnitClass::GiantDeathRobot {
@@ -552,6 +557,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
     out
 }
 fn engineer_options(
+    rules: &Ruleset,
     o: &crate::visibility::Observation,
     id: UnitId,
     u: &Unit,
@@ -571,16 +577,14 @@ fn engineer_options(
         {
             work.push(EngineerWork::Railroad);
         }
-        if u.charges > 0
-            && t.owner == Some(o.player_id)
-            && t.city.is_none()
-            && t.district.is_none()
-            && t.improvement.is_none()
-        {
-            if o.player.technologies.contains("siege_tactics") {
+        if u.charges > 0 && t.city.is_none() && t.district.is_none() && t.improvement.is_none() {
+            if t.feature.is_none() && o.player.technologies.contains("siege_tactics") {
                 work.push(EngineerWork::Fort);
             }
-            if !t.hills && o.player.technologies.contains("rocketry") {
+            if t.owner == Some(o.player_id)
+                && !t.hills
+                && o.player.technologies.contains("rocketry")
+            {
                 work.push(EngineerWork::MissileSilo);
             }
             if !t.hills && t.feature.is_none() && o.player.technologies.contains("flight") {
@@ -611,8 +615,13 @@ fn engineer_options(
                         c.territory.contains(&u.plot)
                             && c.production.as_ref().is_some_and(|p| match p {
                                 Production::District { kind, plot } => {
-                                    ["aqueduct", "canal", "dam"].contains(&kind.as_str())
-                                        && distance(o, u.plot, *plot).is_some_and(|d| d <= 1)
+                                    ["aqueduct", "canal", "dam"].contains(
+                                        &rules
+                                            .unique_content
+                                            .get(kind)
+                                            .and_then(|d| d.replaces.as_deref())
+                                            .unwrap_or(kind),
+                                    ) && distance(o, u.plot, *plot).is_some_and(|d| d <= 1)
                                 }
                                 Production::Building(k) => k == "flood_barrier",
                                 _ => false,

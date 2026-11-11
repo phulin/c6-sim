@@ -308,7 +308,9 @@ fn assess_core(rules: &Ruleset, input: Input<'_>, command: &Command) -> Result<P
         return Err("worker needs a charge and movement without pending orders".into());
     }
     if !unrestricted
-        || tile.owner != Some(actor)
+        || (tile.owner != Some(actor)
+            && !(matches!(command, Command::RepairTile { .. })
+                && crate::tactics::pillage::neutral_engineer_infrastructure(tile)))
         || tile.city.is_some()
         || tile.district.is_some()
         || tile.wonder.is_some()

@@ -136,6 +136,10 @@ pub struct Observation {
 /// by `observe_with_rules`; `None` explicitly means the view was not requested.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DomainViews {
+    /// Current UI permission for actor-known air bases. None means not assessed.
+    /// It reveals access/free-slot eligibility, never hidden occupant identities.
+    #[serde(default)]
+    pub air_rebase: Option<BTreeMap<UnitId, Vec<crate::air::Base>>>,
     pub ordinary_content: Option<crate::ordinary_content::PolicyLoadoutView>,
     pub civilization: Option<crate::civilization::complete::Observation>,
     pub congress: Option<crate::congress::PublicView>,
@@ -615,6 +619,7 @@ pub fn observe_with_rules(
         rules, game, &view,
     ));
     view.domains = DomainViews {
+        air_rebase: Some(crate::air::rebase_permissions(rules, game, &view)),
         ordinary_content: if view.player.kind == PlayerKind::Major {
             Some(crate::ordinary_content::policy_loadout(rules, game, actor)?)
         } else {

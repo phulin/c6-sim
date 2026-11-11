@@ -88,9 +88,13 @@ pub enum Command {
         unit: UnitId,
     },
 }
-pub fn base_info(rules: &Ruleset, game: &Game, base: Base) -> Option<(PlayerId, PlotId, usize)> {
+pub fn base_info(
+    rules: &Ruleset,
+    game: &Game,
+    base: Base,
+) -> Option<(Option<PlayerId>, PlotId, usize)> {
     match base {
-        Base::City(id) => game.cities.get(id).map(|c| (c.owner, c.plot, 1)),
+        Base::City(id) => game.cities.get(id).map(|c| (Some(c.owner), c.plot, 1)),
         Base::Aerodrome(id) => game
             .districts
             .get(id)
@@ -98,7 +102,7 @@ pub fn base_info(rules: &Ruleset, game: &Game, base: Base) -> Option<(PlayerId, 
             .and_then(|d| {
                 game.cities.get(d.city).map(|c| {
                     (
-                        c.owner,
+                        Some(c.owner),
                         d.plot,
                         4 + 2 * usize::from(d.building_operational("hangar"))
                             + 2 * usize::from(d.building_operational("airport"))
@@ -119,7 +123,7 @@ pub fn base_info(rules: &Ruleset, game: &Game, base: Base) -> Option<(PlayerId, 
                     .as_ref()
                     .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
             })
-            .and_then(|p| p.owner.map(|o| (o, id, 3))),
+            .map(|p| (p.owner, id, 3)),
         Base::Carrier(id) => game
             .units
             .get(id)
@@ -131,7 +135,7 @@ pub fn base_info(rules: &Ruleset, game: &Game, base: Base) -> Option<(PlayerId, 
             })
             .map(|u| {
                 (
-                    u.owner,
+                    Some(u.owner),
                     u.plot,
                     2 + ["flight_deck", "hangar_deck", "folding_wings"]
                         .iter()
@@ -140,6 +144,37 @@ pub fn base_info(rules: &Ruleset, game: &Game, base: Base) -> Option<(PlayerId, 
                 )
             }),
     }
+}
+/// Neutral airstrips are shared infrastructure in this approximate profile.
+/// Capacity belongs to the base, not to each civilization. Territorial bases
+/// retain owner-only access; alliances and open borders do not grant basing.
+pub fn base_access(rules: &Ruleset, game: &Game, actor: PlayerId, base: Base) -> bool {
+    base_info(rules, game, base).is_some_and(|(owner, plot, _)| {
+        if let Some(owner) = owner {
+            return owner == actor;
+        }
+        !game.units.iter().any(|(id, unit)| {
+            unit.hp > 0
+                && crate::systems::is_at_war(game, actor, unit.owner)
+                && ((unit.plot == plot && blocking_surface_unit(rules, &unit.kind))
+                    || game
+                        .systems
+                        .air
+                        .aircraft
+                        .get(&id)
+                        .is_some_and(|a| a.base == base))
+        })
+    })
+}
+fn blocking_surface_unit(rules: &Ruleset, kind: &str) -> bool {
+    rules.units.get(kind).is_some_and(|d| {
+        d.domain != Domain::Air
+            && d.melee > 0
+            && !matches!(
+                d.class,
+                UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
+            )
+    })
 }
 pub fn bases(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Base> {
     let mut out: Vec<_> = game
@@ -150,7 +185,7 @@ pub fn bases(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Base> {
         .chain(game.board.ids().map(Base::Airstrip))
         .chain(game.units.iter().map(|(i, _)| Base::Carrier(i)))
         .collect();
-    out.retain(|b| base_info(rules, game, *b).is_some_and(|(o, _, _)| o == actor));
+    out.retain(|b| base_access(rules, game, actor, *b));
     out
 }
 fn occupancy(game: &Game, base: Base) -> usize {
@@ -182,6 +217,7 @@ fn ready<'a>(
         .get(&u.kind)
         .is_some_and(|d| d.domain == Domain::Air)
         || !game.systems.air.aircraft.contains_key(&id)
+        || !base_access(rules, game, actor, game.systems.air.aircraft[&id].base)
     {
         return Err("unit is not a based aircraft".into());
     }
@@ -239,8 +275,8 @@ pub fn validate(
         }
         Command::Rebase { unit, base } => {
             let u = ready(rules, game, actor, *unit)?;
-            let (owner, plot, cap) = base_info(rules, game, *base).ok_or("invalid air base")?;
-            if owner != actor
+            let (_, plot, cap) = base_info(rules, game, *base).ok_or("invalid air base")?;
+            if !base_access(rules, game, actor, *base)
                 || occupancy(game, *base) >= cap
                 || game.systems.air.aircraft[unit].base == *base
                 || !game
@@ -277,7 +313,7 @@ pub fn validate(
                     .air
                     .aircraft
                     .get(unit)
-                    .is_some_and(|a| a.patrol.is_some())
+                    .is_some_and(|a| a.patrol.is_some() && base_access(rules, game, actor, a.base))
             {
                 return Err("aircraft is not patrolling".into());
             }
@@ -546,8 +582,19 @@ fn aa_strength(rules: &Ruleset, u: &Unit) -> i32 {
         }
     }
 }
-/// Synchronizes cargo after carrier movement; loss/capture of home base destroys its aircraft.
+/// Synchronizes cargo; airstrip access/loss evacuates planes, while city and
+/// carrier loss retain their existing destruction semantics.
 pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let strips: BTreeSet<_> = game
+        .systems
+        .air
+        .aircraft
+        .values()
+        .filter_map(|a| matches!(a.base, Base::Airstrip(_)).then_some(a.base))
+        .collect();
+    for base in strips {
+        evacuate_airstrip_access(rules, game, base);
+    }
     let ids: Vec<_> = game.systems.air.aircraft.keys().copied().collect();
     let mut e = vec![];
     let mut occupied: BTreeMap<Base, usize> = BTreeMap::new();
@@ -559,7 +606,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         };
         let owner = u.owner;
         match base_info(rules, game, a.base) {
-            Some((o, p, capacity)) if o == owner => {
+            Some((_, p, capacity)) if base_access(rules, game, owner, a.base) => {
                 let count = occupied.entry(a.base).or_default();
                 if *count >= capacity {
                     remove_unit(rules, game, id);
@@ -708,9 +755,9 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             .units
             .get(id)
             .ok_or("aircraft state references missing unit")?;
-        let (o, p, n) = base_info(rules, game, a.base).ok_or("aircraft references invalid base")?;
+        let (_, p, n) = base_info(rules, game, a.base).ok_or("aircraft references invalid base")?;
         if rules.units[&u.kind].domain != Domain::Air
-            || o != u.owner
+            || !base_access(rules, game, u.owner, a.base)
             || occupancy(game, a.base) > n
             || a.patrol.unwrap_or(p) != u.plot
         {
@@ -759,18 +806,8 @@ pub fn fallout_at(game: &Game, plot: PlotId) -> bool {
         || crate::environment::has_fallout(game, plot)
 }
 
-/// Air choices derived from owned units, infrastructure and visible tiles.
-/// Conditional families describe uncertainty in resolution.
-pub fn action_options(
-    rules: &Ruleset,
-    o: &crate::visibility::Observation,
-) -> Vec<crate::action_space::Family> {
-    use crate::action_space::{ActionFamily, Availability, Family, distance};
-    if !o.player.alive {
-        return Vec::new();
-    }
-    let mut known = Vec::new();
-    let mut conditional = Vec::new();
+/// Only remembered/observed actor-known base identities are permission candidates.
+fn known_bases(rules: &Ruleset, o: &crate::visibility::Observation) -> Vec<(Base, PlotId)> {
     let mut bases: Vec<(Base, PlotId)> = o
         .cities
         .iter()
@@ -786,8 +823,17 @@ pub fn action_options(
     bases.extend(
         o.known_tiles
             .iter()
-            .filter(|(_, t)| {
-                t.owner == Some(o.player_id)
+            .filter(|(plot, t)| {
+                t.owner.is_none_or(|owner| owner == o.player_id)
+                    && (t.owner.is_some()
+                        || !o.units.iter().any(|(id, u)| {
+                            o.known_players.get(&u.owner).is_some_and(|p| p.at_war)
+                                && ((u.plot == **plot && blocking_surface_unit(rules, &u.kind))
+                                    || o.air
+                                        .aircraft
+                                        .get(id)
+                                        .is_some_and(|a| a.base == Base::Airstrip(**plot)))
+                        }))
                     && t.improvement
                         .as_ref()
                         .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
@@ -806,6 +852,69 @@ pub fn action_options(
             })
             .map(|(id, u)| (Base::Carrier(*id), u.plot)),
     );
+    bases
+}
+
+/// Bounded UI permission profile: current eligibility and free slots for known
+/// destinations are public; hidden occupant identities and unknown bases are not.
+pub(crate) fn rebase_permissions(
+    rules: &Ruleset,
+    game: &Game,
+    o: &crate::visibility::Observation,
+) -> BTreeMap<UnitId, Vec<Base>> {
+    let ready_planes: Vec<_> = o
+        .air
+        .aircraft
+        .keys()
+        .filter_map(|id| ready(rules, game, o.player_id, *id).ok().map(|u| (*id, u)))
+        .collect();
+    if !o.player.alive || ready_planes.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut occupied = BTreeMap::<Base, usize>::new();
+    for aircraft in game.systems.air.aircraft.values() {
+        *occupied.entry(aircraft.base).or_default() += 1;
+    }
+    let candidates: Vec<_> = known_bases(rules, o)
+        .into_iter()
+        .filter_map(|(base, _)| {
+            let (_, plot, capacity) = base_info(rules, game, base)?;
+            (base_access(rules, game, o.player_id, base)
+                && occupied.get(&base).copied().unwrap_or(0) < capacity)
+                .then_some((base, plot))
+        })
+        .collect();
+    ready_planes
+        .into_iter()
+        .filter_map(|(id, u)| {
+            let granted: Vec<_> = candidates
+                .iter()
+                .filter_map(|(base, plot)| {
+                    (game.systems.air.aircraft[&id].base != *base
+                        && game.board.distance(u.plot, *plot).is_some_and(|distance| {
+                            distance <= rules.units[&u.kind].movement.max(0) as u32 * 2
+                        }))
+                    .then_some(*base)
+                })
+                .collect();
+            (!granted.is_empty()).then_some((id, granted))
+        })
+        .collect()
+}
+
+/// Air choices derived from owned units, infrastructure and visible tiles.
+/// Conditional families describe uncertainty in resolution.
+pub fn action_options(
+    rules: &Ruleset,
+    o: &crate::visibility::Observation,
+) -> Vec<crate::action_space::Family> {
+    use crate::action_space::{ActionFamily, Availability, Family, distance};
+    if !o.player.alive {
+        return Vec::new();
+    }
+    let mut known = Vec::new();
+    let mut conditional = Vec::new();
+    let bases = known_bases(rules, o);
     let mut launchers = Vec::new();
     for (id, view) in &o.units {
         let Some(u) = view
@@ -823,15 +932,14 @@ pub fn action_options(
                 known.push(Command::ReturnToBase { unit: *id });
             }
             if !u.movement.is_empty() {
-                conditional.extend(
-                    bases
-                        .iter()
-                        .filter(|(b, p)| {
-                            *b != aircraft.base
-                                && distance(o, u.plot, *p)
-                                    .is_some_and(|n| n <= d.movement.max(0) as u32 * 2)
-                        })
-                        .map(|(base, _)| Command::Rebase {
+                known.extend(
+                    o.domains
+                        .air_rebase
+                        .as_ref()
+                        .and_then(|grants| grants.get(id))
+                        .into_iter()
+                        .flatten()
+                        .map(|base| Command::Rebase {
                             unit: *id,
                             base: *base,
                         }),
@@ -996,6 +1104,10 @@ pub(crate) fn scatter_pillaged_base(rules: &Ruleset, game: &mut Game, base: Base
     if !matches!(base, Base::Aerodrome(_) | Base::Airstrip(_)) {
         return;
     }
+    evacuate_airstrip_access(rules, game, base);
+}
+
+fn evacuate_airstrip_access(rules: &Ruleset, game: &mut Game, base: Base) {
     let capacity = base_info(rules, game, base).map_or(0, |(_, _, capacity)| capacity);
     let aircraft: Vec<_> = game
         .systems
@@ -1005,7 +1117,16 @@ pub(crate) fn scatter_pillaged_base(rules: &Ruleset, game: &mut Game, base: Base
         .filter(|(_, a)| a.base == base)
         .map(|(id, _)| *id)
         .collect();
-    for id in aircraft.into_iter().skip(capacity) {
+    let mut retained = 0;
+    for id in aircraft {
+        let accessible = game
+            .units
+            .get(id)
+            .is_some_and(|u| base_access(rules, game, u.owner, base));
+        if accessible && retained < capacity {
+            retained += 1;
+            continue;
+        }
         let Some(u) = game.units.get(id) else {
             continue;
         };

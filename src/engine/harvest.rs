@@ -38,7 +38,7 @@ fn assess<'r>(
         city,
         restricted,
     } = site;
-    assess_work(actor, unit, tile, restricted)?;
+    assess_work(actor, unit, tile, restricted, false)?;
     if !civilization::is_kind(rules, ContentKind::Unit, &unit.kind, "builder")
         || !rules.units.get(&unit.kind).is_some_and(|d| d.can_improve)
         || unit.charges == 0
@@ -76,12 +76,13 @@ fn assess_work(
     unit: &Unit,
     tile: &Plot,
     restricted: bool,
+    neutral_infrastructure: bool,
 ) -> Result<(), &'static str> {
     if unit.owner != actor || unit.movement.is_empty() {
         return Err("work needs an owned unit with movement");
     }
     if restricted
-        || tile.owner != Some(actor)
+        || (tile.owner != Some(actor) && !neutral_infrastructure)
         || tile.city.is_some()
         || tile.district.is_some()
         || tile.wonder.is_some()
@@ -98,7 +99,13 @@ fn assess_removal(
     tile: &Plot,
     restricted: bool,
 ) -> Result<(), &'static str> {
-    assess_work(actor, unit, tile, restricted)?;
+    assess_work(
+        actor,
+        unit,
+        tile,
+        restricted,
+        crate::tactics::pillage::neutral_engineer_infrastructure(tile),
+    )?;
     let capabilities = super::workers::capabilities(rules, unit);
     if !capabilities.remove_improvements || capabilities.survives_last_charge && unit.charges == 0 {
         return Err("unit definition or remaining charge does not allow improvement removal");

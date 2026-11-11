@@ -262,9 +262,11 @@ pub fn validate(
             let Some(tile) = game.board.get(u.plot) else {
                 return false;
             };
-            if !rules.units.get(&u.kind).is_some_and(|d| d.can_improve)
+            if !crate::engine::workers::capabilities(rules, u).repair
                 || u.charges == 0
-                || tile.owner != Some(actor)
+                || (tile.owner != Some(actor)
+                    && !(matches!(target, PillageTarget::Improvement)
+                        && pillage::neutral_engineer_infrastructure(tile)))
             {
                 return false;
             }

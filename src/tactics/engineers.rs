@@ -50,8 +50,13 @@ pub(super) fn validate(
                         })
                         && c.production.as_ref().is_some_and(|p| match p {
                             Production::District { kind, plot } => {
-                                ["aqueduct", "canal", "dam"].contains(&kind.as_str())
-                                    && game.board.distance(u.plot, *plot).is_some_and(|d| d <= 1)
+                                ["aqueduct", "canal", "dam"].contains(
+                                    &rules
+                                        .unique_content
+                                        .get(kind)
+                                        .and_then(|d| d.replaces.as_deref())
+                                        .unwrap_or(kind),
+                                ) && game.board.distance(u.plot, *plot).is_some_and(|d| d <= 1)
                             }
                             Production::Building(k) => k == "flood_barrier",
                             _ => false,
@@ -61,7 +66,8 @@ pub(super) fn validate(
         EngineerWork::Fort => {
             u.charges > 0
                 && p.technologies.contains("siege_tactics")
-                && t.owner == Some(actor)
+                && t.feature.is_none()
+                && t.owner.is_none_or(|owner| owner == actor)
                 && t.city.is_none()
                 && t.district.is_none()
                 && t.improvement.is_none()
@@ -73,7 +79,7 @@ pub(super) fn validate(
         EngineerWork::Airstrip => {
             u.charges > 0
                 && p.technologies.contains("flight")
-                && t.owner == Some(actor)
+                && t.owner.is_none_or(|owner| owner == actor)
                 && !t.hills
                 && t.feature.is_none()
                 && t.city.is_none()
