@@ -34,8 +34,10 @@ the current policy mechanics revision.
 The stock catalog registers 13 ordinary government identities, including all
 three [tier-four governments](tier4-governments.md). Their immutable ability
 records and generic modifiers feed existing gameplay calculations. Registration
-is not complete mechanical coverage of earlier governments or switching rules;
-government-return anarchy remains unimplemented.
+is not complete mechanical coverage of earlier governments or legacy details.
+[Government-return anarchy](government-switching.md) has persistent adoption
+history, benefit/income suppression and an explicit owner-settlement timing
+profile; its repeat/speed formula remains approximate.
 
 The current assembled profile includes 77 technologies and 61 civics. It registers
 50 civilizations, 75 leader/persona definitions and 77 compatible selections;

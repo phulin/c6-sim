@@ -2010,3 +2010,41 @@ behavior. Anarchy is excluded from both this source and these results. The older
 release tables remain measurements of their own source pins. Full official
 gameplay, civilization/leader abilities and optional modes remain incomplete;
 these checks do not establish original-engine equivalence.
+
+
+## Government-return anarchy checkpoint
+
+Validated production source: `60ba89de61b89d77347b1bccb8bc0c89febf6f8e`,
+snapshot schema 28 and mechanics revision 31. Government adoption history and
+anarchy phase belong to the player. First adoptions activate immediately;
+returns suppress government/card benefits and newly generated national income
+through the final complete owner settlement, with expiry at the next own incoming
+activation. Transfers, refunds, upkeep, stocks and non-yield grants retain their
+own semantics. Duration/repeat/speed and grant-boundary uncertainty are explicit
+in [government switching](government-switching.md).
+
+`cargo test --locked --all-targets --no-fail-fast` passed **1,353 tests across
+150 targets**, zero failed or ignored. `cargo test --locked --doc` passed with
+zero doctests; `cargo clippy --locked --all-targets -- -D warnings` passed.
+Logs: `/tmp/c6sim-final-check-cwmvwybh`. The committed selective Cargo/source/test
+export used shared output with `CARGO_INCREMENTAL=0`,
+`CARGO_PROFILE_DEV_DEBUG=0`, `-C metadata=c6sim-final-60ba89de61b8`.
+Compiler and host match preceding checkpoints. Temporary sources were removed
+after terminal success. Closed generated debug outputs were subsequently
+reclaimed; source commits and result logs remain intact.
+
+The final feature-owner run passed 271 tests across 18 targets and scoped strict
+Clippy before integration. Regressions exercise independent speed/repeat
+expectations, last-settlement/foreign/round timing, command/observation bans,
+generic/typed government and policy effects, effective-slot favor, production,
+maintenance and strategic upkeep, saved investments/earned cards, harvest,
+pillage, camp RNG, recurring founder rewards, project callbacks, bilateral
+off-turn receipts, non-yield research grants and mid-interval snapshot replay.
+Existing fixtures that directly install a government now install coherent
+fixture history explicitly instead of relying on loading to invent it.
+
+This pin excludes subsequent Basil city-damage work. No release measurement of
+anarchy is claimed here: the preceding seven-game/probe tables belong to
+`5884f73`, before anarchy. A combined combat-feature source will receive the next
+release run. These regressions do not certify exact official timing, every
+civilization clause, optional modes or complete official gameplay.
