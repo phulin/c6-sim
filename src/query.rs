@@ -305,7 +305,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
         }
     }
     y = apply_yield_percent(y, percent);
-    let y = crate::diplomacy::modify_city_yields(game, id, y)
+    let y = crate::diplomacy::modify_city_yields(rules, game, id, y)
         .scale_percent(100 + crate::civilization::traits::city_yield_percent(rules, game, id));
     let happiness = match amenities(rules, game, id) {
         n if n >= 5 => 20,

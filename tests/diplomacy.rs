@@ -183,9 +183,9 @@ fn governors_establish_promote_and_lose_effects_when_reassigned() {
         science: 1000,
         ..Yields::ZERO
     };
-    assert_eq!(d::modify_city_yields(&game, first, base).science, 1000);
+    assert_eq!(d::modify_city_yields(&rules, &game, first, base).science, 1000);
     game.turn = 5;
-    assert_eq!(d::modify_city_yields(&game, first, base).science, 1495);
+    assert_eq!(d::modify_city_yields(&rules, &game, first, base).science, 1495);
     act(
         &rules,
         &mut game,
@@ -195,10 +195,10 @@ fn governors_establish_promote_and_lose_effects_when_reassigned() {
             city: Some(second),
         },
     );
-    assert_eq!(d::modify_city_yields(&game, first, base).science, 1000);
-    assert_eq!(d::modify_city_yields(&game, second, base).science, 1000);
+    assert_eq!(d::modify_city_yields(&rules, &game, first, base).science, 1000);
+    assert_eq!(d::modify_city_yields(&rules, &game, second, base).science, 1000);
     game.turn = 10;
-    assert_eq!(d::modify_city_yields(&game, second, base).science, 1380);
+    assert_eq!(d::modify_city_yields(&rules, &game, second, base).science, 1380);
     assert!(
         d::validate(
             &rules,

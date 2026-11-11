@@ -312,13 +312,13 @@ fn low_loyalty_thresholds_and_age_pressure() {
 }
 #[test]
 fn building_dependent_envoy_tiers() {
-    let (_, mut g, c) = fixture();
+    let (r, mut g, c) = fixture();
     let cs = PlayerId(2);
     let state = g.systems.diplomacy.city_states.get_mut(&cs).unwrap();
     state.identity = CityStateIdentity::Geneva;
     state.category = d::CityStateCategory::Scientific;
     g.players.get_mut(PlayerId(0)).unwrap().envoys.insert(cs, 6);
-    assert_eq!(d::envoy_city_yield_amount(&g, c, cs), 0);
+    assert_eq!(d::envoy_city_yield_amount(&r, &g, c, cs), 0);
     let district = g.districts.insert(District {
         city: c,
         kind: "campus".into(),
@@ -329,9 +329,9 @@ fn building_dependent_envoy_tiers() {
         construction_cost: 0,
     });
     g.cities.get_mut(c).unwrap().districts.push(district);
-    assert_eq!(d::envoy_city_yield_amount(&g, c, cs), 600);
+    assert_eq!(d::envoy_city_yield_amount(&r, &g, c, cs), 600);
     g.districts.get_mut(district).unwrap().pillaged = true;
-    assert_eq!(d::envoy_city_yield_amount(&g, c, cs), 0);
+    assert_eq!(d::envoy_city_yield_amount(&r, &g, c, cs), 0);
 }
 #[test]
 fn influence_uses_government_and_preserves_remainder() {

@@ -583,11 +583,16 @@ pub fn religious_pressure_percent(game: &Game, city: CityId) -> i32 {
         100
     }
 }
-pub fn city_yields(_rules: &Ruleset, game: &Game, city: CityId) -> Yields {
-    modify_city_yields(game, city, Yields::ZERO)
+pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
+    modify_city_yields(rules, game, city, Yields::ZERO)
 }
 /// Run once after ordinary city yields. Percentage effects include their own flat additions.
-pub fn modify_city_yields(game: &Game, city: CityId, mut base: Yields) -> Yields {
+pub fn modify_city_yields(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    mut base: Yields,
+) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return base;
     };
@@ -599,7 +604,7 @@ pub fn modify_city_yields(game: &Game, city: CityId, mut base: Yields) -> Yields
         if envoys == 0 {
             continue;
         }
-        let bonus = envoy_city_yield_amount(game, city, cs);
+        let bonus = envoy_city_yield_amount(rules, game, city, cs);
         match state.category {
             CityStateCategory::Scientific => base.science = base.science.saturating_add(bonus),
             CityStateCategory::Cultural => base.culture = base.culture.saturating_add(bonus),

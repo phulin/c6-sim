@@ -429,14 +429,14 @@ fn inherited_militaristic_envoy_bonus_and_stockpile_follow_operation() {
         .unwrap()
         .envoys
         .insert(cs, 1);
-    assert_eq!(diplomacy::envoy_city_yield_amount(&sim.game, city, cs), 200);
+    assert_eq!(diplomacy::envoy_city_yield_amount(&sim.rules, &sim.game, city, cs), 200);
     sim.game
         .districts
         .get_mut(district)
         .unwrap()
         .buildings
         .set_pillaged("ordu", true);
-    assert_eq!(diplomacy::envoy_city_yield_amount(&sim.game, city, cs), 100);
+    assert_eq!(diplomacy::envoy_city_yield_amount(&sim.rules, &sim.game, city, cs), 100);
     assert_eq!(
         c6_sim::ordinary_content::resource_stockpile_capacity(&sim.rules, &sim.game, PlayerId(0)),
         50

@@ -881,7 +881,7 @@ pub fn citystate_building_completion_yields(game: &Game, city: CityId, cost: i32
     }
 }
 /// Ethiopia-update building tiers used by this combined stock profile.
-pub fn envoy_city_yield_amount(game: &Game, city: CityId, cs: PlayerId) -> i32 {
+pub fn envoy_city_yield_amount(rules: &Ruleset, game: &Game, city: CityId, cs: PlayerId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
@@ -892,17 +892,16 @@ pub fn envoy_city_yield_amount(game: &Game, city: CityId, cs: PlayerId) -> i32 {
     if envoys == 0 {
         return 0;
     }
-    let buildings: std::collections::BTreeSet<&str> = c
+    // Enumerate physical, operating buildings. Replacement families determine
+    // eligibility independently of the current owner's civilization or unlocks.
+    let buildings: Vec<&str> = c
         .districts
         .iter()
         .filter_map(|&id| game.districts.get(id))
-        .filter(|d| !d.pillaged)
         .flat_map(|d| d.operating_buildings().map(String::as_str))
         .collect();
     let tiers: [&[&str]; 3] = match state.category {
-        CityStateCategory::Scientific => {
-            [&["library"], &["university", "madrasa"], &["research_lab"]]
-        }
+        CityStateCategory::Scientific => [&["library"], &["university"], &["research_lab"]],
         CityStateCategory::Cultural => [
             &["amphitheater"],
             &["art_museum", "archaeological_museum"],
@@ -910,7 +909,7 @@ pub fn envoy_city_yield_amount(game: &Game, city: CityId, cs: PlayerId) -> i32 {
         ],
         CityStateCategory::Religious => [
             &["shrine"],
-            &["temple", "stave_church", "prasat"],
+            &["temple"],
             &[
                 "cathedral",
                 "gurdwara",
@@ -923,37 +922,54 @@ pub fn envoy_city_yield_amount(game: &Game, city: CityId, cs: PlayerId) -> i32 {
                 "dar_e_mehr",
             ],
         ],
-        CityStateCategory::Militaristic => [
-            &["barracks", "stable", "basilikoi_paides", "ordu"],
-            &["armory"],
-            &["military_academy"],
-        ],
+        CityStateCategory::Militaristic => {
+            [&["barracks", "stable"], &["armory"], &["military_academy"]]
+        }
         CityStateCategory::Industrial => [
             &["workshop"],
-            &["factory", "electronics_factory"],
+            &["factory"],
             &["coal_power_plant", "oil_power_plant", "nuclear_power_plant"],
         ],
         CityStateCategory::Trade => [
-            &["market", "lighthouse", "sukiennice"],
-            &["bank", "shipyard", "grand_bazaar"],
+            &["market", "lighthouse"],
+            &["bank", "shipyard"],
             &["stock_exchange", "seaport"],
         ],
+    };
+    let is_family = |actual: &str, base: &str| {
+        crate::civilization::is_kind(
+            rules,
+            crate::civilization::ContentKind::Building,
+            actual,
+            base,
+        )
     };
     let mut amount = i32::from(
         game.players
             .get(c.owner)
             .is_some_and(|p| p.capital == Some(city)),
     );
-    amount += tiers[0].iter().filter(|b| buildings.contains(**b)).count() as i32;
-    if envoys >= 3 {
-        amount += 2 * tiers[1].iter().filter(|b| buildings.contains(**b)).count() as i32;
-        if buildings.contains("consulate") {
+    for building in buildings {
+        for (tier, bases) in tiers.iter().enumerate() {
+            let threshold = [1, 3, 6][tier];
+            // Worship buildings are an explicit belief-defined set, rather than
+            // every tier-three Holy Site building or arbitrary replacement.
+            let matches = bases.iter().any(|base| {
+                if state.category == CityStateCategory::Religious && tier == 2 {
+                    building == *base
+                } else {
+                    is_family(building, base)
+                }
+            });
+            if envoys >= threshold && matches {
+                amount += tier as i32 + 1;
+                break;
+            }
+        }
+        if envoys >= 3 && is_family(building, "consulate") {
             amount += 2;
         }
-    }
-    if envoys >= 6 {
-        amount += 3 * tiers[2].iter().filter(|b| buildings.contains(**b)).count() as i32;
-        if buildings.contains("chancery") {
+        if envoys >= 6 && is_family(building, "chancery") {
             amount += 3;
         }
     }
