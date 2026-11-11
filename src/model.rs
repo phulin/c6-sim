@@ -476,8 +476,13 @@ impl Unit {
         self.standing_order == StandingOrder::None
     }
 
-    pub(crate) fn mark_activity(&mut self) {
+    /// An explicit unit order resumes attention without changing rest or allowances.
+    pub(crate) fn resume_attention(&mut self) {
         self.standing_order = StandingOrder::None;
+    }
+
+    pub(crate) fn mark_activity(&mut self) {
+        self.resume_attention();
         if self.activity == UnitActivity::Idle {
             self.activity = UnitActivity::Active;
         }

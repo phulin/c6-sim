@@ -719,3 +719,149 @@ fn moving_a_carrier_transports_sleeping_aircraft_without_flying_or_waking_it() {
     assert_eq!(aircraft.standing_order, StandingOrder::Sleep);
     assert_eq!(aircraft.activity, UnitActivity::Idle);
 }
+
+#[test]
+fn explicit_worker_and_tactical_repairs_resume_attention_without_breaking_rest() {
+    for tactical in [false, true] {
+        let mut sim = fixture();
+        let city = sim.game.players.get(OWNER).unwrap().cities[0];
+        let home = center(&sim);
+        let plot = sim
+            .game
+            .board
+            .neighbors(home)
+            .into_iter()
+            .find(|p| {
+                let tile = sim.game.board.get(*p).unwrap();
+                tile.city.is_none() && tile.district.is_none() && tile.wonder.is_none()
+            })
+            .unwrap();
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.owner = Some(OWNER);
+        tile.terrain = Terrain::Grassland;
+        tile.feature = None;
+        tile.original_vegetation = c6_sim::model::OriginalVegetation::Absent;
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .territory
+            .insert(plot);
+        sim.game
+            .players
+            .get_mut(OWNER)
+            .unwrap()
+            .resources
+            .insert("iron".into(), 1000);
+        let id = add(&mut sim, OWNER, "legion", plot);
+        let unit = sim.game.units.get_mut(id).unwrap();
+        unit.hp = 30;
+        unit.charges = 1;
+        sim.execute(OWNER, Command::FortifyUnit { unit: id })
+            .unwrap();
+        activate(&mut sim);
+        sim.execute(OWNER, Command::SleepUnit { unit: id }).unwrap();
+        activate(&mut sim);
+        sim.game.board.get_mut(plot).unwrap().improvement = Some(c6_sim::model::Improvement {
+            kind: "farm".into(),
+            pillaged: true,
+        });
+        let unit = sim.game.units.get(id).unwrap();
+        assert_eq!(unit.standing_order, StandingOrder::Sleep);
+        let old = (
+            unit.activity,
+            unit.fortified,
+            unit.fortified_turns,
+            unit.charges,
+            unit.attacks_remaining,
+            unit.hp,
+        );
+        assert_eq!(old.0, UnitActivity::Idle);
+        assert_eq!((old.1, old.2), (true, 2));
+        let command = if tactical {
+            Command::System(c6_sim::systems::SystemCommand::Tactics(
+                c6_sim::tactics::Command::Repair {
+                    unit: id,
+                    target: c6_sim::tactics::PillageTarget::Improvement,
+                },
+            ))
+        } else {
+            Command::RepairTile { builder: id }
+        };
+        sim.execute(OWNER, command).unwrap();
+        let unit = sim.game.units.get(id).unwrap();
+        assert!(unit.needs_orders());
+        assert!(unit.movement.is_empty());
+        assert_eq!(
+            (
+                unit.activity,
+                unit.fortified,
+                unit.fortified_turns,
+                unit.charges,
+                unit.attacks_remaining,
+                unit.hp
+            ),
+            old
+        );
+        assert!(
+            !sim.game
+                .board
+                .get(plot)
+                .unwrap()
+                .improvement
+                .as_ref()
+                .unwrap()
+                .pillaged
+        );
+        activate(&mut sim);
+        assert!(sim.game.units.get(id).unwrap().hp > old.5);
+    }
+}
+
+#[test]
+fn explicit_spy_travel_resumes_attention_without_changing_activity_or_allowances() {
+    let mut sim = fixture();
+    let home = center(&sim);
+    let spy = add(&mut sim, OWNER, "spy", home);
+    let target = sim.game.players.get(PlayerId(1)).unwrap().cities[0];
+    let target_plot = sim.game.cities.get(target).unwrap().plot;
+    let known = sim.game.board.get(target_plot).unwrap().clone();
+    let player = sim.game.players.get_mut(OWNER).unwrap();
+    player.met.insert(PlayerId(1));
+    player.known_plots.insert(target_plot, known);
+    sim.execute(OWNER, Command::SleepUnit { unit: spy })
+        .unwrap();
+    activate(&mut sim);
+    let unit = sim.game.units.get(spy).unwrap();
+    assert_eq!(unit.standing_order, StandingOrder::Sleep);
+    let old = (
+        unit.activity,
+        unit.movement,
+        unit.attacks_remaining,
+        unit.fortified,
+        unit.fortified_turns,
+    );
+    sim.execute(
+        OWNER,
+        Command::System(c6_sim::systems::SystemCommand::Espionage(
+            c6_sim::espionage::Command::Travel { spy, city: target },
+        )),
+    )
+    .unwrap();
+    let unit = sim.game.units.get(spy).unwrap();
+    assert!(unit.needs_orders());
+    assert_eq!(
+        (
+            unit.activity,
+            unit.movement,
+            unit.attacks_remaining,
+            unit.fortified,
+            unit.fortified_turns
+        ),
+        old
+    );
+    assert_eq!(unit.activity, UnitActivity::Idle);
+    assert!(
+        matches!(sim.game.systems.espionage.spies[&spy].status,c6_sim::espionage::MissionState::Traveling {city,..} if city == target)
+    );
+}

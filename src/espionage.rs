@@ -529,6 +529,7 @@ pub(crate) fn return_home(game: &mut Game, spy: UnitId) {
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     match cmd {
         Command::Travel { spy, city } => {
+            game.units.get_mut(spy).unwrap().resume_attention();
             initialize(game, spy, actor);
             let owner = game.cities.get(city).unwrap().owner;
             let s = &game.systems.espionage.spies[&spy];
@@ -544,6 +545,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             mission,
             district,
         } => {
+            game.units.get_mut(spy).unwrap().resume_attention();
             let s = &game.systems.espionage.spies[&spy];
             let (city, owner) = location(&s.status).unwrap();
             let duration = mission_duration(rules, game, s, mission);
@@ -558,9 +560,18 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 game.systems.espionage.siphon_turns.insert(spy, duration);
             }
         }
-        Command::Recall { spy } | Command::Release { spy } => return_home(game, spy),
-        Command::Promote { spy, promotion } => select_promotion(game, spy, promotion),
+        Command::Recall { spy } => {
+            game.units.get_mut(spy).unwrap().resume_attention();
+            return_home(game, spy);
+        }
+        // Release targets a foreign prisoner, rather than ordering an owned unit.
+        Command::Release { spy } => return_home(game, spy),
+        Command::Promote { spy, promotion } => {
+            game.units.get_mut(spy).unwrap().resume_attention();
+            select_promotion(game, spy, promotion);
+        }
         Command::Escape { spy, route } => {
+            game.units.get_mut(spy).unwrap().resume_attention();
             let s = &game.systems.espionage.spies[&spy];
             let MissionState::EscapeChoice { captor, .. } = s.status else {
                 unreachable!()

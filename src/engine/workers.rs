@@ -650,7 +650,9 @@ impl Plan {
                 if let Some(i) = &mut tile.improvement {
                     i.pillaged = false;
                 }
-                game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
+                let unit = game.units.get_mut(unit).unwrap();
+                unit.resume_attention();
+                unit.movement = crate::MovementPoints::ZERO;
                 events.push("Repaired plot".into());
             }
             Self::Clear {

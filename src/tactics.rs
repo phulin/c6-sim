@@ -685,6 +685,7 @@ fn apply_pillage(
         .unwrap_or(if has(game, unit, "depredation") { 1 } else { 3 });
     let u = game.units.get_mut(unit).unwrap();
     if repair {
+        u.resume_attention();
         u.movement = crate::MovementPoints::ZERO;
     } else {
         u.mark_activity();
