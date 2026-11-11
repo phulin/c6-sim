@@ -1671,3 +1671,111 @@ legal choices change trajectories. Concurrent compilation and development affect
 timing; no controlled speedup or native parity is claimed. Ordinary chariot and
 Longship mobility plus stock-definition consolidation are isolated next-batch
 work excluded from this checkpoint. Full official gameplay remains incomplete.
+
+
+## Unit definition ownership, foreign infrastructure and budget settlement
+
+Final compiled source `7e72d78f85323c5e06e0d034b9b2c0290a40e1c0` includes Heavy Chariot/War-Cart starting movement
+(`7d78a4e`), Longship Coast readiness (`32600dd`), consolidated unit definition
+ownership (`3280205`), bankruptcy settlement (`f4a4eb6`), Feitoria economics and
+rules-aware city transfer (`c1c3e8f`), recipient-aware Hanno gifts (`8c8d577`),
+the Ordu readiness assertion (`5472265`) and financial roles (`0bd6626`). Current
+snapshots require schema **23** / mechanics **24**. Later commits through this
+report change documentation only; Cargo inputs, production, tests and examples
+were checked byte-identical to the compiled pin.
+
+The ownership refactor removed 52 superseded baseline unit entries and their
+constructor. Standard unit construction owns 49 overlapping entries; religion
+already owned the other three. Unique readiness now declares Set/Clear instead
+of implicit inheritance. Required templates and duplicate ordinary construction
+fail assembly. Before/after full serialized Ruleset outputs for that ownership-only
+change, atop both movement patches and before Feitoria changes, were identical:
+SHA-256 `1ea9f0c145fa02a54072a5a59f6f7ab0b4ed154886c47b85a9e1ceffda2e5102`.
+This is data-preservation evidence for the refactor, not native rules parity.
+
+Final `cargo test --locked --all-targets --no-fail-fast` passed **1,256 tests
+across 139 targets**, zero failed or ignored. `cargo test --locked --doc` passed
+with zero doctests; `cargo clippy --locked --all-targets -- -D warnings` passed.
+Logs: `/tmp/c6sim-final-check-lzu2vrkt`. Temporary committed Cargo exports were removed after checks;
+shared output used `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0` and
+`-C metadata=c6sim-final-7e72d78f8532`.
+
+The initial diagnostic at `c1c3e8f` ran **1,246 passed, two failed, zero ignored
+across 138 targets**, preserved in `/tmp/c6sim-final-check-ati19mu6`. Hanno's
+class/era-only selector chose a foreign Longship for Rome; `8c8d577` now shares
+civilization-aware selection between admission and expenditure, rejects empty
+eligible rosters, and preserves the actual Roman Galley assertion. The second
+failure equated Ordu continuous movement with the initial Heavy Chariot budget;
+`5472265` retains permanent-instruction checks and tests the separate +1 open-start
+allowance for production and purchase. Neither fix weakens gameplay validation.
+The initial seven release games and both probes also passed at that earlier pin
+(`/tmp/c6sim-feature-replays-es5do6f0`, CLI SHA-256
+`081e79e37ef704387ee904b35fed17e7e5d3cf81d7c4fe58fbd40769fa0853d0`), but are
+not substituted for the final results below. The financial-role profile was
+finalized afterward.
+
+Final release CLI and probes used:
+
+```sh
+cargo build --locked --release --bin c6-sim --example expansion_bench --example worker_query_bench
+```
+
+Build environment: shared target, `CARGO_INCREMENTAL=0`,
+`-C metadata=c6sim-release-7e72d78f8532`. CLI SHA-256: `e60ba53b3aa0535e876aebe8476e867fd79a7cb00eb3aae46ccb0b97e44ae9f1`.
+Army probe SHA-256: `a773fc3b0766efd1c3384974463d557435fb96256f1162dc3ae005fb28e0b232`. Worker probe SHA-256: `f7f31c9371d070cbdcfba58e4e603c00862a7e7e517615763e79a71fd39ea397`.
+All seven cases finished with Score at their requested limits. Common arguments
+and rosters remain the preceding seven-case suite: seed 1, 24×16, four majors,
+two city-states, barbarians enabled, one game, `--benchmark --json`. Cases were
+not filtered or shortened. Logs: `/tmp/c6sim-feature-replays-7c6uikrw`.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,476 | 61 | 36.469 | 205.0 |
+| kupe50 | 50 | 7,364 | 53 | 35.031 | 210.2 |
+| named150 | 150 | 24,815 | 111 | 170.007 | 146.0 |
+| unique100 | 100 | 16,189 | 81 | 87.253 | 185.5 |
+| districts100 | 100 | 15,957 | 77 | 87.421 | 182.5 |
+| formations100 | 100 | 16,220 | 77 | 88.724 | 182.8 |
+| dual100 | 100 | 16,282 | 84 | 93.174 | 174.7 |
+
+The army probe passed state/RNG assertions with 200 iterations. Microseconds per
+operation:
+
+| Board | Added / total units | Frame | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3,295.8 | 45.5 | 197.0 | 3,376.8 | 3,839.0 |
+| 24×16 | 128 / 145 | 5,302.8 | 66.8 | 1,521.4 | 3,635.4 | 3,059.4 |
+| 36×24 | 0 / 17 | 3,740.9 | 151.5 | 226.0 | 5,745.5 | 4,153.8 |
+| 36×24 | 128 / 145 | 6,095.1 | 139.5 | 2,165.9 | 5,966.5 | 3,993.0 |
+
+The worker probe passed state/snapshot/RNG and choice/admission assertions with
+100 iterations. Its prepared-map cliff repair is already included in the source
+pin. Microseconds per operation:
+
+| Builders | Total units | Builders with choices | Work choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 11758.177 | 2217.846 | NA |
+| 8 | 11 | 8 | 149 | 12897.976 | 3266.826 | 0.985 |
+| 24 | 27 | 24 | 448 | 14645.368 | 4607.688 | 0.966 |
+
+These replay/query workloads are not systematic insolvent economies, dense
+Feitoria networks or every Great Person/civilization combination. Dedicated
+command fixtures establish construction, host and route income, previews,
+no-reward pillage/repair, capture cleanup, actual budget thresholds, downstream
+income and installment ordering, cargo/levy cleanup, NPC financial scope, Hanno
+gifts, readiness and snapshot continuity. Finance history is authoritative past
+settlement data; current amenities use a per-player lookup. Destination grants
+scan destination territory; no global cache or award ledger is added. City
+transfer receives Ruleset for definition-owned consequences. No whole-Game
+command copy or new RNG algorithm was introduced.
+
+Public-source uncertainty remains explicit for gift progression, Coast/open
+readiness, Feitoria multipliers/capture interpretation, insolvency timing/selection
+and official NPC finance. The simulator budgets major/city-state economies;
+Barbarian and Free City Gold upkeep/insolvency is outside its sovereign budget
+profile, not a claimed verified native exemption. New choices, grants and rules
+can change trajectories. Concurrent development affects timing; no controlled
+speedup is claimed. All evidence is independent public-description regression,
+not original-engine comparison or native parity. City-state improvement Flight
+tourism and Alcázar automatic fortification are tested off-tree next-batch work,
+excluded from this checkpoint. Full official gameplay coverage remains incomplete.
