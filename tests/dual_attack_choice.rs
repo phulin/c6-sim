@@ -34,6 +34,7 @@ fn fixture() -> (Ruleset, Game) {
     for p in &mut game.board.plots {
         p.terrain = Terrain::Grassland;
         p.feature = None;
+        p.original_vegetation = c6_sim::model::OriginalVegetation::Absent;
         p.hills = false;
         p.owner = None;
     }
@@ -305,8 +306,16 @@ fn terrain_and_line_of_sight_and_exhausted_budgets_respect_mode() {
             .find(|m| s.game.board.distance(*m, to) == Some(1))
             .unwrap();
         s.game.board.get_mut(mid).unwrap().feature = Some(Feature::Woods);
+        s.game.board.get_mut(mid).unwrap().original_vegetation =
+            c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Woods);
         for (_, player) in s.game.players.iter_mut() {
             player.known_plots.get_mut(&mid).unwrap().feature = Some(Feature::Woods);
+            player
+                .known_plots
+                .get_mut(&mid)
+                .unwrap()
+                .original_vegetation =
+                c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Woods);
         }
         // GDR's stock range three follows this simulator's existing indirect-fire rule.
         let result = s.validate(PlayerId(0), &order(a, b, AttackMode::Ranged));

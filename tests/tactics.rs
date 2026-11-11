@@ -27,6 +27,7 @@ fn fixture() -> (Ruleset, Game) {
     for p in &mut g.board.plots {
         p.terrain = Terrain::Grassland;
         p.feature = None;
+        p.original_vegetation = c6_sim::model::OriginalVegetation::Absent;
         p.hills = false;
         p.owner = None;
         p.city = None;

@@ -246,7 +246,19 @@ fn park_is_vertical_and_amenities_follow_city() {
     };
     culture::validate(&r, &g, actor, &cmd).unwrap();
     culture::apply(&r, &mut g, actor, cmd);
-    assert_eq!(culture::tourism(&r, &g, actor), 1200);
+    // The local modifiers sum to 12, while current Appeal also includes
+    // neighboring terrain and the owner's park bonus in this seeded fixture.
+    let modifiers: i32 = vertical
+        .iter()
+        .map(|plot| i32::from(g.board.get(*plot).unwrap().appeal) * 100)
+        .sum();
+    let current_appeal: i32 = vertical
+        .iter()
+        .map(|plot| i32::from(c6_sim::geography::appeal_value(&g, *plot)) * 100)
+        .sum();
+    assert_eq!(modifiers, 1200);
+    assert_eq!(current_appeal, 2200);
+    assert_eq!(culture::tourism(&r, &g, actor), current_appeal);
     assert_eq!(culture::park_amenities(&g, c), 200);
     assert!(!g.units.contains(unit));
 }

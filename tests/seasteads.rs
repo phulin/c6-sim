@@ -68,6 +68,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
         let tile = sim.game.board.get_mut(neighbor).unwrap();
         tile.improvement = None;
         tile.feature = None;
+        tile.original_vegetation = c6_sim::model::OriginalVegetation::Absent;
     }
     let builder = sim.game.units.insert(Unit {
         owner: actor,
@@ -350,6 +351,8 @@ fn custom_definition_keys_and_modified_effects_are_authoritative_and_pure() {
     install(&mut game, plot, "custom_float");
     let n = game.board.neighbors(plot)[0];
     game.board.get_mut(n).unwrap().feature = Some(Feature::Woods);
+    game.board.get_mut(n).unwrap().original_vegetation =
+        c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Woods);
     game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
     game.board.get_mut(plot).unwrap().pillaged = true;
     let before = serde_json::to_string(&game).unwrap();

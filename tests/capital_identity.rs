@@ -52,6 +52,7 @@ fn fixture() -> Simulator {
         tile.terrain = Terrain::Grassland;
         tile.hills = false;
         tile.feature = None;
+        tile.original_vegetation = c6_sim::model::OriginalVegetation::Absent;
         tile.resource = None;
     }
     Simulator { rules, game }

@@ -30,6 +30,7 @@ fn fixture() -> (Ruleset, Game) {
     for t in &mut g.board.plots {
         t.terrain = Terrain::Grassland;
         t.feature = None;
+        t.original_vegetation = c6_sim::model::OriginalVegetation::Absent;
         t.hills = false;
         t.owner = None;
         t.improvement = None;
