@@ -42,3 +42,25 @@ of temporary hazards on unfinished construction, capture inheritance, and
 obsolete unit payment details remain simplified. Overflow preserves effective
 production as a single integer, including production modifiers. [Gathering
 Storm overflow](https://civilization.fandom.com/wiki/Production_%28Civ6%29).
+
+A unit order carries its kind and `Single`, `CorpsOrFleet`, or `ArmyOrArmada`
+formation. The formation is part of bank identity and serialized commands;
+schema 14 replaces the old bare unit-kind payload. Land formations require an
+operating Military Academy, naval formations an operating Seaport, plus the
+owner's formation civic (including Shaka's earlier land civics). An operating
+Ikanda permits land formation orders without the Academy, adds 25 percentage
+points to their production rate, and gives each operating building +2 Gold and
++1 Science. Single units receive no formation rate bonus. [Military Academy](https://civilization.fandom.com/wiki/Military_Academy_%28Civ6%29),
+[Seaport](https://civilization.fandom.com/wiki/Seaport_%28Civ6%29),
+[Ikanda](https://civilization.fandom.com/wiki/Ikanda_%28Civ6%29).
+
+The approximate numeric profile uses 150%/225% base production for direct
+Corps/Fleets and Armies/Armadas, incorporating the ordinary facility's training
+saving. The Ikanda's additional rate stacks with other production percentages;
+an Academy does not apply that facility saving a second time. Currency purchases
+use 200%/300% of the single-unit price before the existing discounts. Public wiki
+wording differs between its City and Combat pages on purchase ratios; this
+explicit profile follows the City's purchase description and is not a parity
+claim. Completion and purchase deploy one stable unit carrying the selected
+formation, with ordinary training and creation effects. [City purchase rules](https://civilization.fandom.com/wiki/City_%28Civ6%29),
+[formation rules](https://civilization.fandom.com/wiki/Unit_%28Civ6%29).

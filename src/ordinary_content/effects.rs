@@ -862,7 +862,7 @@ pub fn faith_purchase_allowed(
     let policy = active_policy_effects(rules, game, actor).any(|e| match (e, item) {
         (PolicyEffect::FaithCivilianPurchase, Production::Unit(k)) => rules
             .units
-            .get(k)
+            .get(k.as_str())
             .is_some_and(|d| d.class == UnitClass::Civilian),
         (PolicyEffect::FaithEntertainmentPurchase, Production::Building(k)) => rules
             .buildings
@@ -873,10 +873,10 @@ pub fn faith_purchase_allowed(
     policy
         || infrastructure_effects(rules, game, actor)
             .any(|(_, e)| e == InfrastructureEffect::FaithLandPurchase)
-            && matches!(item,Production::Unit(k)if rules.units.get(k).is_some_and(|d|d.domain==Domain::Land&&d.class!=UnitClass::Religious&&d.melee.max(d.ranged).max(d.bombard)>0))
+            && matches!(item,Production::Unit(k)if rules.units.get(k.as_str()).is_some_and(|d|d.domain==Domain::Land&&d.class!=UnitClass::Religious&&d.melee.max(d.ranged).max(d.bombard)>0))
 }
 pub fn purchase_percent(rules: &Ruleset, game: &Game, actor: PlayerId, item: &Production) -> i32 {
-    if !matches!(item, Production::Unit(key) if key == "builder") {
+    if !matches!(item, Production::Unit(key) if key.kind == "builder") {
         return 0;
     }
     active_policy_effects(rules, game, actor)

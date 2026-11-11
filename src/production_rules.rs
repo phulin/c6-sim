@@ -102,6 +102,7 @@ impl UnitSelector {
 /// Named bindings expose neutral world facts, never per-target eligibility or prices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProductionFactKind {
+    TrainingFormation,
     TimedProductionGrantActive,
     CaptureProductionWindow,
     IbrahimEstablished,

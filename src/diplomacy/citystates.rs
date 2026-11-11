@@ -1882,7 +1882,7 @@ fn complete_event_quests(rules: &Ruleset, game: &mut Game, event: &crate::engine
             actor,
             item: Production::Unit(kind),
             ..
-        } => Some((*actor, Quest::TrainUnit(kind.clone()))),
+        } => Some((*actor, Quest::TrainUnit(kind.kind.clone()))),
         GameEvent::ReligionConverted { actor, city, .. } if game.cities.get(*city).is_some() => {
             Some((*actor, Quest::ConvertReligion))
         }

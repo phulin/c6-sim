@@ -27,3 +27,13 @@ Snapshots preserve each owner's most recent paid fuel facts, including demand, a
 Ordinary recovery requires at least one of the unit's strategic resource in stock. A fully funded fuel unit keeps full Combat Strength with an empty stockpile and still needs a remaining resource to recover. A fuel unit from an unfunded group waits for its next funded settlement. Resource-exempt units follow the ordinary recovery rules without the stock test. These choices apply to activation recovery. Explicit healing rewards keep their own rules. [Gathering Storm strategic resources](https://www.well-of-souls.com/civ/civ6_gatheringstorm.html), [Zero-surplus Giant Death Robot example](https://steamcommunity.com/app/289070/discussions/0/1744521521326646443/).
 
 Unit emissions follow actual paid Coal, Oil and Uranium upkeep at half the corresponding power fuel rate. Advanced Power Cells halves this contribution again. The simulator records both personal and global emissions. [Climate mechanics](https://civilization.fandom.com/wiki/Climate_%28Civ6%29), [April 2019 balance update](https://civilization.fandom.com/wiki/Civilization_VI_April_2019_Update).
+
+Direct formation orders keep distinct single/corps/army investments and payment
+receipts. Material acquisition is twice the single-unit quote for a Corps/Fleet
+and three times for an Army/Armada, including the profile's initial fuel
+acquisition. Existing recurring fuel settlement charges one unit's
+upkeep for either formation, and gold maintenance uses 150%/200%, shared with
+merged formations. Purchases pay independently while preserving the trained
+copy's progress. Free duplicate-production rewards carry the completed order's
+formation and remain pending with it if no deployment slot exists. [Formation
+resource and maintenance rules](https://civilization.fandom.com/wiki/Unit_%28Civ6%29).

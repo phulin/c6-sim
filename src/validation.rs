@@ -33,6 +33,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     validate_world(rules, game)?;
     crate::npc::validate_state(game)?;
     crate::production::validate_state(rules, game)?;
+    crate::formation_production::validate(rules, game)?;
     crate::unit_economy::adapter::validate_stocks(rules, game)?;
     crate::unit_economy::validate(rules, game)?;
     for (&city, pending) in &game.systems.pending_captures {
@@ -434,7 +435,12 @@ fn validate_production(
 ) -> Result<(), String> {
     match p {
         Production::Repair(target) => crate::tactics::validate_repair(rules, game, city_id, target),
-        Production::Unit(k) => require(rules.units.contains_key(k), "unknown production unit"),
+        Production::Unit(k) => require(
+            rules.units.get(&k.kind).is_some_and(|d| {
+                k.formation == UnitFormation::Single || crate::formation_production::eligible(d)
+            }),
+            "unknown or invalid production unit formation",
+        ),
         Production::Building(k) => require(
             rules.buildings.get(k).is_some_and(|b| {
                 city.districts.iter().any(|id| {

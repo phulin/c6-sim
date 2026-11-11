@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     ids::{CityId, DistrictId},
-    model::{District, Game},
+    model::{District, Game, UnitOrder},
     rules::Ruleset,
 };
 
@@ -325,7 +325,11 @@ pub fn refresh_obsolete(rules: &Ruleset, game: &mut Game, city: CityId) -> Resul
     let Some(Production::Unit(key)) = c.production.as_ref() else {
         return Ok(false);
     };
-    let Some(next) = rules.units.get(key).and_then(|d| d.upgrades_to.as_ref()) else {
+    let Some(next) = rules
+        .units
+        .get(key.as_str())
+        .and_then(|d| d.upgrades_to.as_ref())
+    else {
         return Ok(false);
     };
     let player = game
@@ -338,7 +342,8 @@ pub fn refresh_obsolete(rules: &Ruleset, game: &mut Game, city: CityId) -> Resul
         crate::civilization::ContentKind::Unit,
         next,
     );
-    let target = Production::Unit(next.into());
+    let next_order = UnitOrder::new(next, key.formation);
+    let target = Production::Unit(next_order.clone());
     if c.production_bank.investment(&target).is_some() {
         return Ok(false);
     }
@@ -352,7 +357,8 @@ pub fn refresh_obsolete(rules: &Ruleset, game: &mut Game, city: CityId) -> Resul
         .ok_or("selected production has no investment")?;
     let owner = c.owner;
     let retained = crate::unit_economy::adapter::acquisition_retained_percent(game, city);
-    let mut payment = crate::unit_economy::acquisition_cost(&rules.units[next], retained);
+    let mut payment =
+        crate::formation_production::resource_cost(&rules.units[next], &next_order, retained);
     if let Some(p) = payment.as_mut() {
         p.amount = (p.amount
             - investment
@@ -399,7 +405,10 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 return Err("production investment starts in the future".into());
             }
             let known = match &entry.item {
-                Production::Unit(k) => rules.units.contains_key(k),
+                Production::Unit(k) => rules.units.get(&k.kind).is_some_and(|d| {
+                    k.formation == crate::model::UnitFormation::Single
+                        || crate::formation_production::eligible(d)
+                }),
                 Production::Building(k) => rules.buildings.contains_key(k),
                 Production::Wonder { kind, plot } => {
                     rules.wonders.contains_key(kind) && game.board.get(*plot).is_some()

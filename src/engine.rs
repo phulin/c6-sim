@@ -189,7 +189,7 @@ fn resolve_city_production(
         return ProductionResolution::Unavailable;
     }
     let placement = if let Production::Unit(key) = &item {
-        let Some(plot) = crate::query::deployment_plot(rules, game, city, key) else {
+        let Some(plot) = crate::query::deployment_plot(rules, game, city, key.as_str()) else {
             return ProductionResolution::DeploymentBlocked;
         };
         actions::CompletionPlacement::Unit(plot)

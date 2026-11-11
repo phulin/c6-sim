@@ -39,6 +39,14 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
     use ProductionRuleSource as Source;
     use ProductionScope::{City, Empire};
     let mut out = Vec::new();
+    let mut formation = rule(
+        Source::District("ikanda".into()),
+        UnitSelector::Domain(Domain::Land),
+        25,
+        City,
+    );
+    formation.requires = Some(Fact::TrainingFormation);
+    out.push(formation);
     for building in ordinary_content::INFRASTRUCTURE {
         for effect in building.effects {
             if let ordinary_content::InfrastructureEffect::SettlerProduction(percent) = effect {

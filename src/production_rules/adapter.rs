@@ -29,6 +29,27 @@ pub fn unit_production_breakdown(
     key: &str,
     base: i32,
 ) -> Option<ProductionRate> {
+    unit_order_production_breakdown(rules, game, city, &crate::model::UnitOrder::from(key), base)
+}
+
+pub fn unit_order_production_rate(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    order: &crate::model::UnitOrder,
+    base: i32,
+) -> i32 {
+    unit_order_production_breakdown(rules, game, city, order, base).map_or(0, |rate| rate.amount)
+}
+
+pub fn unit_order_production_breakdown(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    order: &crate::model::UnitOrder,
+    base: i32,
+) -> Option<ProductionRate> {
+    let key = order.as_str();
     use ProductionFactKind as Fact;
     use ProductionRuleSource as Source;
     let c = game.cities.get(city)?;
@@ -155,6 +176,10 @@ pub fn unit_production_breakdown(
         }
     }
     let facts = [
+        ProductionFact {
+            kind: Fact::TrainingFormation,
+            value: i32::from(order.formation != crate::model::UnitFormation::Single),
+        },
         ProductionFact {
             kind: Fact::TimedProductionGrantActive,
             value: i32::from(

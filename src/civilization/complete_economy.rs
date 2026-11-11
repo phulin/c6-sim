@@ -635,9 +635,11 @@ pub fn faith_purchase_allowed(r: &Ruleset, g: &Game, actor: PlayerId, item: &Pro
         }
         Production::Unit(k) => {
             has(r, p, Trait::ExaltedGoddess)
-                && r.units.get(k).is_some_and(|d| d.domain == Domain::Sea)
-                || has(r, p, Trait::AksumiteLegacy) && k == "archaeologist"
-                || has(r, p, Trait::Entrapment) && k == "spy"
+                && r.units
+                    .get(k.as_str())
+                    .is_some_and(|d| d.domain == Domain::Sea)
+                || has(r, p, Trait::AksumiteLegacy) && k.kind == "archaeologist"
+                || has(r, p, Trait::Entrapment) && k.kind == "spy"
         }
         _ => false,
     }

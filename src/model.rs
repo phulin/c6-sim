@@ -199,10 +199,80 @@ pub enum CitizenFocus {
     Culture,
     Faith,
 }
+/// A specific trainable unit commitment. Formation is part of investment identity.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct UnitOrder {
+    pub kind: Key,
+    #[serde(default)]
+    pub formation: UnitFormation,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum UnitFormation {
+    #[default]
+    Single,
+    CorpsOrFleet,
+    ArmyOrArmada,
+}
+impl UnitFormation {
+    pub fn size(self) -> u8 {
+        match self {
+            Self::Single => 1,
+            Self::CorpsOrFleet => 2,
+            Self::ArmyOrArmada => 3,
+        }
+    }
+    pub fn production_percent(self) -> i32 {
+        match self {
+            Self::Single => 100,
+            Self::CorpsOrFleet => 150,
+            Self::ArmyOrArmada => 225,
+        }
+    }
+}
+impl UnitOrder {
+    pub fn as_str(&self) -> &str {
+        &self.kind
+    }
+    pub fn new(kind: impl Into<Key>, formation: UnitFormation) -> Self {
+        Self {
+            kind: kind.into(),
+            formation,
+        }
+    }
+}
+impl From<Key> for UnitOrder {
+    fn from(kind: Key) -> Self {
+        Self::new(kind, UnitFormation::Single)
+    }
+}
+impl From<&str> for UnitOrder {
+    fn from(kind: &str) -> Self {
+        kind.to_owned().into()
+    }
+}
+impl From<&UnitOrder> for UnitOrder {
+    fn from(order: &UnitOrder) -> Self {
+        order.clone()
+    }
+}
+impl From<&String> for UnitOrder {
+    fn from(kind: &String) -> Self {
+        kind.as_str().into()
+    }
+}
+impl std::fmt::Display for UnitOrder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.formation {
+            UnitFormation::Single => write!(f, "{}", self.kind),
+            UnitFormation::CorpsOrFleet => write!(f, "{} corps/fleet", self.kind),
+            UnitFormation::ArmyOrArmada => write!(f, "{} army/armada", self.kind),
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Production {
     Repair(crate::tactics::RepairTarget),
-    Unit(Key),
+    Unit(UnitOrder),
     Building(Key),
     District { kind: Key, plot: PlotId },
     Wonder { kind: Key, plot: PlotId },

@@ -243,6 +243,9 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
                         .get(&d.kind)
                         .and_then(|u| u.replaces.as_deref())
                         .unwrap_or(&d.kind);
+                    if let Some(district) = rules.districts.get(&d.kind) {
+                        y += district.building_bonus_yields;
+                    }
                     y += apply_yield_percent(
                         def.yields,
                         crate::ordinary_content::building_yield_percent(
@@ -728,7 +731,10 @@ pub fn can_research(rules: &Ruleset, player: &Player, key: &str, civic: bool) ->
 }
 pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
     match p {
-        Production::Unit(k) => rules.units.get(k).map(|d| d.cost),
+        Production::Unit(k) => rules
+            .units
+            .get(&k.kind)
+            .map(|d| crate::formation_production::production_cost(d.cost, k)),
         Production::Building(k) => rules.buildings.get(k).map(|d| d.cost),
         Production::District { kind, .. } => rules.districts.get(kind).map(|d| d.cost),
         Production::Wonder { kind, .. } => rules.wonders.get(kind).map(|d| d.cost),
@@ -1135,7 +1141,7 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
         return 0;
     };
     if let Production::Unit(key) = p {
-        return crate::production_rules::adapter::unit_production_rate(
+        return crate::production_rules::adapter::unit_order_production_rate(
             rules, game, city, key, base,
         );
     }
@@ -1237,7 +1243,7 @@ pub fn production_cost_in_city(
         let owner = game.cities.get(city)?.owner;
         Some(apply_percent(
             production_cost(rules, item)?,
-            crate::ordinary_content::unit_production_cost_percent(rules, game, owner, key),
+            crate::ordinary_content::unit_production_cost_percent(rules, game, owner, key.as_str()),
         ))
     } else {
         production_cost(rules, item)
@@ -1296,7 +1302,7 @@ pub fn purchase_percent(
     faith: bool,
 ) -> i32 {
     let base = crate::civilization::complete::purchase_percent(rules, game, city, item, faith);
-    let discount = if matches!(item, Production::Unit(k) if rules.units.get(k).is_some_and(|d| d.domain == Domain::Land && !matches!(d.class, UnitClass::Civilian | UnitClass::Religious)))
+    let discount = if matches!(item, Production::Unit(k) if rules.units.get(k.as_str()).is_some_and(|d| d.domain == Domain::Land && !matches!(d.class, UnitClass::Civilian | UnitClass::Religious)))
     {
         crate::diplomacy::citystate_unit_purchase_discount(game, city)
     } else {
@@ -1309,7 +1315,7 @@ pub fn purchase_percent(
     let percent = (base - discount + ordinary).max(0);
     let policy_cost = match (owner, item) {
         (Some(actor), Production::Unit(key)) => {
-            crate::ordinary_content::unit_production_cost_percent(rules, game, actor, key)
+            crate::ordinary_content::unit_production_cost_percent(rules, game, actor, key.as_str())
         }
         _ => 0,
     };
@@ -1349,14 +1355,14 @@ pub fn purchase_cost(
         && let Production::Unit(kind) = item
         && rules
             .units
-            .get(kind)
-            .is_some_and(|d| d.class == UnitClass::Religious || kind == "warrior_monk")
+            .get(kind.as_str())
+            .is_some_and(|d| d.class == UnitClass::Religious || kind.kind == "warrior_monk")
     {
-        return crate::religion::purchase_cost(rules, game, city, kind);
+        return crate::religion::purchase_cost(rules, game, city, kind.as_str());
     }
     let base = match item {
         Production::Unit(kind) => {
-            let d = rules.units.get(kind)?;
+            let d = rules.units.get(kind.as_str())?;
             let mut cost =
                 crate::environment::purchase_cost(game, actor, d, faith).or_else(|| {
                     (faith && faith_purchase_allowed(rules, game, actor, item))
@@ -1371,7 +1377,7 @@ pub fn purchase_cost(
                     crate::congress::purchase_percent(game, if faith { "faith" } else { "gold" }),
                 );
             }
-            cost
+            crate::formation_production::purchase_cost(cost, kind)
         }
         Production::Building(kind) => {
             let d = rules.buildings.get(kind)?;

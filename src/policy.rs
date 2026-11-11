@@ -205,8 +205,10 @@ impl NpcPolicy {
             Command::PromoteUnit { .. } => 8500,
             Command::RepairTile { .. } | Command::ImproveTile { .. } => 8000,
             Command::SetProduction { production, .. } => match production {
-                Production::Unit(key) if key.to_ascii_uppercase().contains("SETTLER") => -10000,
-                Production::Unit(key) if key.to_ascii_uppercase().contains("BUILDER") => {
+                Production::Unit(key) if key.kind.to_ascii_uppercase().contains("SETTLER") => {
+                    -10000
+                }
+                Production::Unit(key) if key.kind.to_ascii_uppercase().contains("BUILDER") => {
                     if o.units.iter().any(|(_, u)| {
                         u.owner == o.player_id && u.kind.to_ascii_uppercase().contains("BUILDER")
                     }) {
@@ -299,7 +301,7 @@ impl NpcPolicy {
             Command::Purchase {
                 item: Production::Unit(key),
                 ..
-            } if key.to_ascii_uppercase().contains("SETTLER") => -10000,
+            } if key.kind.to_ascii_uppercase().contains("SETTLER") => -10000,
             _ => 0,
         }
     }

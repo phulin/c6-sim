@@ -5,11 +5,17 @@ use crate::engine::{GameEvent, ProductionSource};
 pub struct PendingUnitGrant {
     pub actor: PlayerId,
     pub city: CityId,
-    pub kind: String,
+    pub order: crate::model::UnitOrder,
     pub remaining: u32,
 }
-fn grant_unit(rules: &Ruleset, game: &mut Game, actor: PlayerId, city: CityId, key: &str) -> bool {
-    let Some(d) = rules.units.get(key) else {
+fn grant_unit(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city: CityId,
+    key: &crate::model::UnitOrder,
+) -> bool {
+    let Some(d) = rules.units.get(key.as_str()) else {
         return false;
     };
     let Some(c) = game.cities.get(city) else {
@@ -49,7 +55,8 @@ fn grant_unit(rules: &Ruleset, game: &mut Game, actor: PlayerId, city: CityId, k
         })
     });
     let Some(plot) = plot else { return false };
-    crate::engine::create_unit_in_city(rules, game, actor, key, plot, city);
+    let id = crate::engine::create_unit_in_city(rules, game, actor, key.as_str(), plot, city);
+    crate::formation_production::grant(rules, game, id, key);
     true
 }
 fn grant_units(
@@ -57,11 +64,12 @@ fn grant_units(
     game: &mut Game,
     actor: PlayerId,
     city: CityId,
-    key: &str,
+    key: impl Into<crate::model::UnitOrder>,
     count: u32,
 ) {
+    let key = key.into();
     let mut remaining = count;
-    while remaining > 0 && grant_unit(rules, game, actor, city, key) {
+    while remaining > 0 && grant_unit(rules, game, actor, city, &key) {
         remaining -= 1
     }
     if remaining > 0 {
@@ -71,7 +79,7 @@ fn grant_units(
             .push(PendingUnitGrant {
                 actor,
                 city,
-                kind: key.into(),
+                order: key,
                 remaining,
             })
     }
@@ -80,7 +88,7 @@ fn retry_units(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let pending = std::mem::take(&mut game.systems.ordinary_content.pending_units);
     for g in pending {
         if g.actor == actor {
-            grant_units(rules, game, actor, g.city, &g.kind, g.remaining)
+            grant_units(rules, game, actor, g.city, &g.order, g.remaining)
         } else {
             game.systems.ordinary_content.pending_units.push(g)
         }
@@ -361,7 +369,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
         } => {
             if rules
                 .units
-                .get(kind)
+                .get(kind.as_str())
                 .is_some_and(|d| d.domain == Domain::Sea)
                 && wonder_effects(rules, game, *actor)
                     .any(|(_, _, e)| *e == WonderEffect::DuplicateTrainedNaval)

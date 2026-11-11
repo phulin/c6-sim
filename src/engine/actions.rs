@@ -423,11 +423,11 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 )
             } else {
                 let placement = if let Production::Unit(key) = item {
-                    if rules.units[key].class == crate::rules::UnitClass::Religious {
+                    if rules.units[key.as_str()].class == crate::rules::UnitClass::Religious {
                         return Err("use Religion::Purchase for religious units".into());
                     }
                     CompletionPlacement::Unit(
-                        query::deployment_plot(rules, game, *city, key)
+                        query::deployment_plot(rules, game, *city, key.as_str())
                             .ok_or("no room for purchased unit")?,
                     )
                 } else {
@@ -1407,7 +1407,7 @@ pub(super) fn complete_production(
             events.push(format!("City {} completed repair", city.0));
         }
         Production::Unit(k) => {
-            if rules.units[&k].can_found
+            if rules.units[k.as_str()].can_found
                 && crate::diplomacy::settler_consumes_population(game, city)
             {
                 game.cities.get_mut(city).unwrap().population = game
@@ -1423,7 +1423,9 @@ pub(super) fn complete_production(
             let CompletionPlacement::Unit(spawn) = placement else {
                 unreachable!("unit completion requires a prepared deployment plot");
             };
-            let _unit = spawn_unit_with_origin(rules, game, actor, &k, spawn, Some(city), source);
+            let unit =
+                spawn_unit_with_origin(rules, game, actor, k.as_str(), spawn, Some(city), source);
+            crate::formation_production::grant(rules, game, unit, &k);
             events.push(format!("City {} completed {k}", city.0));
         }
         Production::Building(k) => {

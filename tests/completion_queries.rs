@@ -856,7 +856,7 @@ fn observed_construction_has_spatial_production_and_unit_purchases_with_known_ma
     };
     assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::District{kind,..},..}if kind=="campus")));
     assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::Wonder{kind,..},..}if kind=="oracle")));
-    assert!(commands.iter().any(|c|matches!(c,Command::Purchase{item:Production::Unit(kind),currency:c6_sim::engine::Currency::Gold,..}if kind=="warrior")));
+    assert!(commands.iter().any(|c|matches!(c,Command::Purchase{item:Production::Unit(kind),currency:c6_sim::engine::Currency::Gold,..}if kind.kind=="warrior")));
     for command in &commands {
         if matches!(
             command,
@@ -1151,7 +1151,7 @@ fn observed_purchases_prune_known_cost_and_deployment_blockers() {
     }
     let o = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
     assert!(!construction_commands(&rules, &o).iter().any(
-        |c| matches!(c,c6_sim::Command::Purchase{item:Production::Unit(kind),..}if kind=="warrior")
+        |c| matches!(c,c6_sim::Command::Purchase{item:Production::Unit(kind),..}if kind.kind=="warrior")
     ));
 }
 

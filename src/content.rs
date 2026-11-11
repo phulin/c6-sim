@@ -1572,6 +1572,8 @@ fn add_districts(r: &mut Ruleset) {
         r.districts.insert(
             id.into(),
             DistrictDef {
+                land_formation_training: false,
+                building_bonus_yields: Yields::ZERO,
                 naval_training_movement: 0,
                 foreign_continent_loyalty: 0,
                 great_person_expenditure_tiles: 0,

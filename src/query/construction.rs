@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PurchaseItem {
-    Unit(Key),
+    Unit(UnitOrder),
     Building(Key),
     District(Key),
 }
@@ -95,7 +95,8 @@ pub(super) fn truth_district_purchase_cost(
 pub struct CityConstructionFacts {
     pub extra_specialty_districts: u32,
     pub resource_retained_percent: Option<i32>,
-    pub unit_recruitment: BTreeMap<Key, Result<(), String>>,
+    #[serde(with = "recruitment_entries")]
+    pub unit_recruitment: BTreeMap<UnitOrder, Result<(), String>>,
     pub building_restrictions: BTreeMap<Key, Result<(), String>>,
     pub project_restrictions: BTreeMap<Key, Result<(), String>>,
     #[serde(with = "price_entries")]
@@ -175,9 +176,11 @@ fn city_facts(
     for item in items {
         let key = match item {
             Production::Unit(k) => {
-                facts
-                    .unit_recruitment
-                    .insert(k.clone(), unit_gate(rules, game, city, k));
+                facts.unit_recruitment.insert(
+                    k.clone(),
+                    unit_gate(rules, game, city, k.as_str())
+                        .and_then(|()| crate::formation_production::gate(rules, game, city, k)),
+                );
                 Some(PurchaseItem::Unit(k.clone()))
             }
             Production::Building(k) => {
@@ -214,6 +217,25 @@ fn city_facts(
 fn extra_specialty_districts(game: &Game, city: CityId) -> u32 {
     crate::culture::city_bonus(game, city, crate::culture::CityBonusKind::ExtraDistricts).max(0)
         as u32
+}
+mod recruitment_entries {
+    use super::*;
+    use serde::{Deserializer, Serializer};
+    pub fn serialize<S: Serializer>(
+        value: &BTreeMap<UnitOrder, Result<(), String>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value.iter().collect::<Vec<_>>().serialize(serializer)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<UnitOrder, Result<(), String>>, D::Error> {
+        Ok(
+            Vec::<(UnitOrder, Result<(), String>)>::deserialize(deserializer)?
+                .into_iter()
+                .collect(),
+        )
+    }
 }
 mod price_entries {
     use super::{PurchaseItem, PurchasePrices};
@@ -282,7 +304,7 @@ pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Construct
         let items: Vec<_> = rules
             .units
             .keys()
-            .cloned()
+            .flat_map(|k| crate::formation_production::orders(k))
             .map(Production::Unit)
             .chain(rules.buildings.keys().cloned().map(Production::Building))
             .chain(rules.projects.keys().cloned().map(Production::Project))
@@ -301,7 +323,8 @@ pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Construct
     for (kind, item) in rules
         .units
         .keys()
-        .map(|k| (PurchaseItem::Unit(k.clone()), Production::Unit(k.clone())))
+        .flat_map(|k| crate::formation_production::orders(k))
+        .map(|k| (PurchaseItem::Unit(k.clone()), Production::Unit(k)))
         .chain(rules.buildings.keys().map(|k| {
             (
                 PurchaseItem::Building(k.clone()),
@@ -1133,7 +1156,7 @@ fn eligibility(
     }
     let requirements = match item {
         Production::Unit(k) => {
-            let d = rules.units.get(k).ok_or("unknown unit")?;
+            let d = rules.units.get(k.as_str()).ok_or("unknown unit")?;
             match (d.acquisition, method) {
                 (UnitAcquisition::GrantedOnly, _) => {
                     return Err("unit requires its explicit grant or recruitment action".into());
@@ -1155,7 +1178,7 @@ fn eligibility(
                         .into(),
                 );
             }
-            if !civilization::content_available(rules, player, ContentKind::Unit, k) {
+            if !civilization::content_available(rules, player, ContentKind::Unit, k.as_str()) {
                 return Err("unit unavailable to this civilization".into());
             }
             if d.can_found && (player.kind != PlayerKind::Major || c.population < 2) {
@@ -1163,10 +1186,11 @@ fn eligibility(
             }
             if d.domain == Domain::Sea {
                 require(
-                    map.any(map.geometry.neighbors(c.plot), |id| {
-                        map.check(id, super::is_water)
-                    }),
-                    "naval unit requires coastal city",
+                    Check::from(!harbor_plots(rules, c, map).is_empty())
+                        .or(map.any(map.geometry.neighbors(c.plot), |id| {
+                            map.check(id, super::is_water)
+                        })),
+                    "naval unit requires coastal city or operating harbor",
                     unknown,
                 )?;
             }
@@ -1174,8 +1198,11 @@ fn eligibility(
                 || matches!(method, AcquisitionMethod::Selection)
                     && c.production_bank.investment(item).is_none()
             {
-                assessment.resource_payment =
-                    unit_economy::acquisition_cost(d, cf.resource_retained_percent.unwrap_or(100));
+                assessment.resource_payment = crate::formation_production::resource_cost(
+                    d,
+                    k,
+                    cf.resource_retained_percent.unwrap_or(100),
+                );
                 if !unit_economy::can_pay(&player.resources, assessment.resource_payment.as_ref()) {
                     return Err("insufficient strategic stock".into());
                 }
@@ -1374,6 +1401,39 @@ fn deployment_class(class: UnitClass) -> bool {
         UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
     )
 }
+fn harbor_plots(rules: &Ruleset, c: &City, map: &PlacementMap<'_>) -> Vec<PlotId> {
+    c.districts
+        .iter()
+        .filter_map(|id| map.districts.get(id))
+        .filter(|d| {
+            d.construction == ConstructionStatus::Complete
+                && !d.pillaged
+                && civilization::is_kind(rules, ContentKind::District, d.kind, "harbor")
+        })
+        .map(|d| d.plot)
+        .collect()
+}
+fn deployment_candidates(
+    rules: &Ruleset,
+    c: &City,
+    key: &str,
+    map: &PlacementMap<'_>,
+) -> Vec<PlotId> {
+    let mut plots = Vec::new();
+    if rules
+        .units
+        .get(key)
+        .is_some_and(|d| d.domain == Domain::Sea)
+    {
+        for harbor in harbor_plots(rules, c, map) {
+            plots.push(harbor);
+            plots.extend(map.geometry.neighbors(harbor));
+        }
+    }
+    plots.push(c.plot);
+    plots.extend(map.geometry.neighbors(c.plot));
+    plots
+}
 fn deployment_slot(
     rules: &Ruleset,
     c: &City,
@@ -1407,7 +1467,13 @@ fn deployment_slot(
                     p.terrain,
                     TileTerrain::Coast | TileTerrain::Ocean | TileTerrain::Mountain
                 ),
-                Domain::Sea => super::is_water(p) || p.city.is_some(),
+                Domain::Sea => {
+                    super::is_water(p)
+                        || p.city.is_some()
+                            && map.any(map.geometry.neighbors(plot), |id| {
+                                map.check(id, super::is_water)
+                            }) == Check::Yes
+                }
                 Domain::Air => cf.air_deployment_plots.contains(&plot),
             }
     })
@@ -1420,10 +1486,9 @@ fn deployment(
     map: &PlacementMap<'_>,
     occupants: &[(PlayerId, &str, PlotId)],
 ) -> Check {
-    map.any(
-        std::iter::once(c.plot).chain(map.geometry.neighbors(c.plot)),
-        |plot| deployment_slot(rules, c, key, cf, map, occupants, plot),
-    )
+    map.any(deployment_candidates(rules, c, key, map), |plot| {
+        deployment_slot(rules, c, key, cf, map, occupants, plot)
+    })
 }
 
 fn truth_acquisition_assessment(
@@ -1567,8 +1632,8 @@ pub(super) fn truth_deployment(
         .iter()
         .map(|(_, u)| (u.owner, u.kind.as_str(), u.plot))
         .collect();
-    std::iter::once(c.plot)
-        .chain(map.geometry.neighbors(c.plot))
+    deployment_candidates(rules, c, key, &map)
+        .into_iter()
         .find(|plot| deployment_slot(rules, c, key, &cf, &map, &occupants, *plot) == Check::Yes)
 }
 
@@ -1596,7 +1661,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         let items: Vec<_> = rules
             .units
             .keys()
-            .cloned()
+            .flat_map(|k| crate::formation_production::orders(k))
             .map(Production::Unit)
             .chain(rules.buildings.keys().cloned().map(Production::Building))
             .chain(rules.projects.keys().cloned().map(Production::Project))
@@ -1681,7 +1746,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                             continue;
                         }
                         if let Production::Unit(key) = &item {
-                            match deployment(rules, c, key, cf, &map, &occupants) {
+                            match deployment(rules, c, key.as_str(), cf, &map, &occupants) {
                                 Check::No => continue,
                                 Check::Unknown => {
                                     uncertain.get_or_insert(

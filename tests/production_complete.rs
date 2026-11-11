@@ -92,7 +92,7 @@ fn insufficient_start_stock_is_atomic_and_resuming_never_charges_again() {
         "swordsman",
     )
     .to_owned();
-    let target = Production::Unit(key.clone());
+    let target = Production::Unit(key.clone().into());
     game.players
         .get_mut(actor)
         .unwrap()
@@ -636,7 +636,7 @@ fn end_turn_migrates_an_unlocked_unit_and_pays_for_the_successor() {
     production::add(&sim.rules, &mut sim.game, city, 101).unwrap();
     sim.execute(actor, Command::EndTurn).unwrap();
     let c = sim.game.cities.get(city).unwrap();
-    let successor = Production::Unit(target);
+    let successor = Production::Unit(target.into());
     assert_eq!(c.production.as_ref(), Some(&successor));
     assert!(c.production_bank.investment(&warrior).is_none());
     let investment = c.production_bank.investment(&successor).unwrap();

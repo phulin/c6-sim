@@ -177,7 +177,7 @@ fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
             &s.rules,
             &s.game,
             city,
-            &Production::Unit(forbidden.clone())
+            &Production::Unit(forbidden.clone().into())
         )
         .is_err()
     );
@@ -385,7 +385,7 @@ fn only_majors_can_found_cities_or_obtain_settlers_from_city_production() {
     assert!(s.execute(actor, production).is_err());
     assert!(s.execute(actor, purchase).is_err());
     assert_eq!(before, s.snapshot_json().unwrap());
-    assert!(!s.decision().legal_commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::Unit(k),..}|Command::Purchase{item:Production::Unit(k),..} if k=="settler")));
+    assert!(!s.decision().legal_commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::Unit(k),..}|Command::Purchase{item:Production::Unit(k),..} if k.kind=="settler")));
 }
 
 #[test]

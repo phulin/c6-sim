@@ -136,7 +136,7 @@ fn end_turn(sim: &mut Simulator, actor: PlayerId) {
                         city,
                         production: Production::Unit(key),
                     },
-                ) => owed == city && key == "scout",
+                ) => owed == city && key.kind == "scout",
                 _ => false,
             })
             .unwrap_or_else(|| panic!("missing test choice for {obligation:?}"));

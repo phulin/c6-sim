@@ -125,14 +125,15 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             };
             match &item {
                 Production::Unit(kind) => {
-                    let Some(d) = r.units.get(kind) else {
+                    let Some(d) = r.units.get(kind.as_str()) else {
                         return log;
                     };
                     if source == crate::engine::ProductionSource::Production
                         && owns(r, g, actor, Trait::PeopleSteppe)
-                        && (d.class == UnitClass::LightCavalry || kind == "saka_horse_archer")
+                        && (d.class == UnitClass::LightCavalry || kind.kind == "saka_horse_archer")
+                        && let Some(id) = spawn(r, g, actor, kind.as_str(), c.plot)
                     {
-                        spawn(r, g, actor, kind, c.plot);
+                        crate::formation_production::grant(r, g, id, kind);
                     }
                     if source == crate::engine::ProductionSource::Production
                         && d.class != UnitClass::Civilian

@@ -670,10 +670,15 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
         } => match item {
             Production::Repair(_) => (),
             Production::Unit(key) => {
-                if rules.unique_content.contains_key(key) {
-                    moments.push((*actor, HistoricMoment::UniqueUnit { key: key.clone() }));
+                if rules.unique_content.contains_key(key.as_str()) {
+                    moments.push((
+                        *actor,
+                        HistoricMoment::UniqueUnit {
+                            key: key.kind.clone(),
+                        },
+                    ));
                 }
-                if let Some(d) = rules.units.get(key) {
+                if let Some(d) = rules.units.get(key.as_str()) {
                     if d.domain == crate::rules::Domain::Sea {
                         moments.push((
                             *actor,

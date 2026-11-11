@@ -131,6 +131,12 @@ pub struct ResearchDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DistrictDef {
+    /// Allows direct land formations without a Military Academy.
+    #[serde(default)]
+    pub land_formation_training: bool,
+    /// Additional yields for each operating building installed in this district.
+    #[serde(default)]
+    pub building_bonus_yields: Yields,
     /// Permanent movement instruction for naval units produced or purchased here.
     #[serde(default)]
     pub naval_training_movement: i32,
