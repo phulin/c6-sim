@@ -668,3 +668,85 @@ iterations per case and fewer snapshot/reload calls.
 Founding permission iterates the owner's unit roster. Separate-landmass spacing
 floods topology only for distance-three candidates and retains no derived cache.
 Thành conversion reuses the existing district tourism pass.
+
+
+## Formation orders and bounded trade selection
+
+Measured production source `8b26f0721ca488ecfd8e853cece431276fc652e3`
+includes complete unit-order identity and formation recruitment, Dockyard
+instruction/loyalty, Hussar retreat, Sea Dog prizes, blocked-order quote pruning
+and bounded current route menus. Snapshot schema 14 requires mechanics revision 8.
+Optimized CLI SHA-256:
+`9b034d12fcd46a74d55c605a701c0b07a9633f4f6ec5ce1c74bcf92022c03514`.
+
+Final checks passed: **890 tests across 97 targets**, zero failures or ignored
+tests; zero doctests; strict all-target Clippy. Commands were
+`cargo test --locked --all-targets`, `cargo test --locked --doc` and
+`cargo clippy --locked --all-targets -- -D warnings`. Temporary committed-input
+exports shared the Cargo target with `CARGO_INCREMENTAL=0`,
+`CARGO_PROFILE_DEV_DEBUG=0` and
+`RUSTFLAGS='-C metadata=c6sim-final-8b26f0721ca4'`.
+The release build used `cargo build --locked --release --bin c6-sim --example expansion_bench`
+and `RUSTFLAGS='-C metadata=c6sim-release-8b26f0721ca4'`.
+Unique metadata prevents freshness collisions between different exported candidates.
+
+The initial production source
+`c8dfa03ad73feda4f6cf22dd6bc4f83b7ca03ba2` failed all-target compilation on one
+unmigrated test fixture (`PendingUnitGrant.kind`); the test-only correction
+`e340049cd267f17539ae34c97123b8dae491d5e0` passed 881 tests, doctests and Clippy.
+Those pins have identical production inputs. Its CLI SHA-256 was
+`9c97f848dd4a4e3330ab4135b22593a07a73373908b91bd770ccb018b4751abb`.
+Five earlier replay rosters passed at that production source, but the new
+England/Zulu/Poland/Mongolia case failed on turn 94 after 15,437 accepted
+commands: Player 2's Trader 134 tried to establish a route to removed City 7.
+The remembered former-owned city remained in fog, and discovery advertised an
+order whose endpoint admission rejected it. The final shared bounded menu
+omits that invalid order while preserving historical map memory. The seed,
+command and original source retain this reproducible failure; the policy does
+not filter or retry rejected commands.
+
+The six final commands use seed 1, 24×16, four majors, two city-states,
+barbarians enabled, one game, `--benchmark --json`, with the rosters and turn
+limits below. The new command and read-only probe are:
+
+```sh
+target/release/c6-sim --seed 1 --turns 100 --width 24 --height 16 --players 4 --civilizations england,zulu,poland,mongolia --city-states 2 --barbarians true --games 1 --benchmark --json
+target/release/examples/expansion_bench 200
+```
+
+| Roster | Rounds | Actions | Seconds | Actions/s | Score winner | Cities | Units |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rome, Russia, Korea, Japan | 50 | 7,641 | 33.63 | 227.23 | 1 | 6 | 64 |
+| Māori, Russia, Korea, Japan | 50 | 7,805 | 33.98 | 229.67 | 0 | 6 | 71 |
+| Rome, Russia, Korea, Japan | 150 | 26,047 | 163.00 | 159.80 | 0 | 6 | 110 |
+| Mongolia, Portugal, Ottomans, Poland | 100 | 17,232 | 94.14 | 183.05 | 3 | 8 | 78 |
+| Khmer, Phoenicia, Vietnam, Kongo | 100 | 17,375 | 96.06 | 180.87 | 2 | 8 | 91 |
+| England, Zulu, Poland, Mongolia | 100 | 17,010 | 92.06 | 184.76 | 3 | 8 | 77 |
+
+All six exited successfully at their complete requested limits. These are
+single shared-host timing samples, including setup, policies, observation,
+action discovery and simulation. Debug checks overlapped parts of the batch.
+Different legal choices change trajectories; this is not controlled performance
+comparison, full official-rule coverage or late-game formation throughput.
+
+A focused paired query probe with 100 iterations, before and after pruning
+purchase prices for blocked formation orders, kept legal counts 37/132/37/149.
+Frame times changed 3,613→3,075, 4,578→3,949, 3,900→3,276 and
+4,784→4,226 microseconds in the four fixtures. This uncontrolled sample
+motivates avoiding unnecessary price projection; it establishes no general
+speedup. Rejection facts and per-order investments remain available.
+
+The final 200-iteration query probe preserved serialized state and RNG; visibility
+refresh also preserved RNG. Snapshot/reload use fewer calls. Microseconds per
+operation:
+
+| Board | Added / total units | Frame | Compatibility decision plus rules-aware observation | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3,081.3 | 4,552.4 | 41.8 | 137.0 | 3,102.3 | 2,608.6 |
+| 24×16 | 128 / 145 | 4,065.4 | 5,989.8 | 52.5 | 1,066.6 | 3,234.1 | 2,617.0 |
+| 36×24 | 0 / 17 | 3,547.4 | 5,282.7 | 104.1 | 160.7 | 5,197.1 | 3,227.8 |
+| 36×24 | 128 / 145 | 4,340.2 | 6,585.7 | 112.0 | 1,490.1 | 5,303.2 | 3,271.8 |
+
+Current route projection batches known destination IDs and capacity once per
+menu, then iterates the owner's unit roster. Formation quote pruning and route
+menus add no persistent derived cache.

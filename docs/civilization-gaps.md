@@ -4,9 +4,10 @@ Reviewed public simulator commit `8f0830dbda722d4e591646b148297efdf32813d3` agai
 
 The baseline findings below have subsequent implementation updates at the end.
 Cyrus, Domrey, Cothon, Lavra, Keshig/Jong, Thành tourism and Nkisi work Faith now
-have consumers and focused tests. Confirmed remaining candidates include Royal
-Navy Dockyard instruction/loyalty, Ikanda formation production, Sea Dog captures
-and Winged Hussar retreat. This list still does not certify the rest of the roster.
+have consumers and focused tests. Royal Navy Dockyard instruction/loyalty,
+Ikanda formation production, Sea Dog captures and Winged Hussar retreat have also
+been implemented. Current concrete candidates are listed below; this document
+still does not certify the rest of the roster.
 
 ## Implemented clauses hidden by stale documentation
 
@@ -77,3 +78,28 @@ Cothon recovery landed in `29ff383`. Lavra expenditure growth landed in
 `6fc653d`, covering charge activation, Prophet founding, corporation creation and
 Comandante retirement. Installed district definitions control these capabilities;
 common combat, health, territorial growth and culture formulas remain approximate.
+
+
+Dockyard instruction and current-capital continent loyalty landed in `0dab215`;
+Winged Hussar retreat and legal escort advance in `cb76f0c`; Sea Dog prizes
+through shared defeat and legal water placement in `3d13cd0`; complete unit
+orders, direct formation recruitment and Ikanda effects in `664fb30`.
+Probability, retreat selection and formation prices remain documented independent
+profiles, not reconstructed original algorithms.
+
+## Current concrete candidates
+
+Reviewed implementation `8b26f0721ca488ecfd8e853cece431276fc652e3` against
+public descriptions. These are feature candidates, not architecture-refactoring
+tasks or an exhaustive remaining inventory.
+
+| Clause | Current boundary and missing behavior |
+|---|---|
+| [Immortal melee/ranged choice](https://civilization.fandom.com/wiki/Immortal_%28Civ6%29) and [GDR dual attacks](https://civilization.fandom.com/wiki/Combat_%28Civ6%29) | `Command::Attack` and `AttackOptions` omit method selection; validation and `AttackMethod::unit_attack` choose ranged whenever ranged statistics exist. The external policy cannot choose melee city capture. Installed attack capabilities must distinguish permitted methods and carry the selected method through admission and resolution. |
+| [Redcoat free disembarkation](https://www.civilopedia.net/en-US/gathering-storm/units/unit_english_redcoat/) | Foreign-continent strength already exists. Movement uses one symmetric embark/disembark price, with no Redcoat capability. Directional transition pricing must be shared by truth and observed movement, including escorts and destination terrain. |
+| [Tagma land and religious aura](https://www.civilopedia.net/fr/gathering-storm/units/unit_byzantine_tagma/) | The military strength consumer exists but does not restrict recipient domain to Land; theological strength does not consume the aura. Recipient eligibility should be shared across combat contexts, with explicit nonstacking semantics. |
+
+Varu/Toa adjacency penalties, Carolean remaining-movement strength and GDR Jump
+already have consumers and are not newly absent features. These findings do not
+establish correctness of every surrounding condition. Optional modes and other
+standard-game clauses remain incomplete.
