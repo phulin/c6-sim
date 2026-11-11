@@ -673,17 +673,9 @@ pub fn government_tourism_percent(a: &str, b: &str) -> i32 {
     }
 }
 fn majority_religion(game: &Game, actor: PlayerId) -> Option<ReligionId> {
-    let p = game.players.get(actor)?;
-    let mut n = BTreeMap::<ReligionId, usize>::new();
-    for city in &p.cities {
-        if let Some(r) = game.cities.get(*city).and_then(crate::religion::majority) {
-            *n.entry(r).or_default() += 1;
-        }
-    }
-    n.into_iter()
-        .find(|(_, n)| *n > p.cities.len() / 2)
-        .map(|(r, _)| r)
+    crate::religion::empire_majority(game, actor)
 }
+
 pub fn tourism_to(rules: &Ruleset, game: &Game, actor: PlayerId, target: PlayerId) -> i64 {
     let Some(p) = game.players.get(actor) else {
         return 0;

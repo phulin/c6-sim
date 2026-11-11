@@ -170,6 +170,7 @@ pub struct Player {
     pub resources: BTreeMap<Key, i32>,
     pub envoys: BTreeMap<PlayerId, u32>,
     pub unassigned_envoys: u32,
+    /// Founded religion; current empire majority is derived from owned cities.
     pub religion: Option<ReligionId>,
     pub pantheon: Option<Key>,
     pub great_people_points: BTreeMap<Key, i32>,

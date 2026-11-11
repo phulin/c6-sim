@@ -129,10 +129,16 @@ pub fn strength(
         };
     }
     if has(r, p, Trait::ElEscorial)
-        && p.religion.is_some()
-        && enemy
-            .and_then(|e| g.players.get(e.owner))
-            .is_some_and(|e| e.religion != p.religion)
+        && different_empire_faiths(
+            g,
+            u.owner,
+            enemy.map(|e| e.owner).or_else(|| {
+                tile.filter(|_| attacking)
+                    .and_then(|t| t.city)
+                    .and_then(|city| g.cities.get(city))
+                    .map(|c| c.owner)
+            }),
+        )
     {
         bonus += 5;
     }
@@ -577,6 +583,17 @@ pub fn heals_neutral_sea(r: &Ruleset, g: &Game, id: UnitId) -> bool {
     })
 }
 
+// El Escorial compares civilizations' current majority faiths. Neither a unit's
+// carried faith, its owner's founded faith, nor the battle city's faith selects it.
+fn different_empire_faiths(g: &Game, owner: PlayerId, opponent: Option<PlayerId>) -> bool {
+    let Some(own) = crate::religion::empire_majority(g, owner) else {
+        return false;
+    };
+    opponent
+        .and_then(|other| crate::religion::empire_majority(g, other))
+        .is_some_and(|other| other != own)
+}
+
 pub fn religious_strength_bonus(
     r: &Ruleset,
     g: &Game,
@@ -601,11 +618,7 @@ pub fn religious_strength_bonus(
             })
             .count() as i32;
     }
-    if has(r, p, Trait::ElEscorial)
-        && let Some(other) = opponent.and_then(|id| g.players.get(id))
-        && p.religion.is_some()
-        && other.religion != p.religion
-    {
+    if has(r, p, Trait::ElEscorial) && different_empire_faiths(g, u.owner, opponent) {
         n += 5;
     }
     n

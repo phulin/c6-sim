@@ -39,7 +39,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 28, matching installed definitions
-and mechanics revision 35. Older contracts reject explicitly. These JSON
+and mechanics revision 36. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -127,6 +127,14 @@ farm-resource Food effect. Runtime queries do not infer it from a building name.
 `WaterHousing` adds derived `Lake` and `Oasis` trace categories; no Game fields
 are added. Free first-district building grants reuse construction eligibility,
 including installed/pillaged replacement families, without an affordability gate.
+
+Mechanics revision 36 uses `religion::empire_majority` for current owned-city
+majority faith, shared by Tourism and El Escorial. `Player.religion` remains the
+founded religion; a religious unit carries its own faith separately. El Escorial
+uses its installed trait for full removal, including rival fractional pressure,
+and compares nonempty empire majorities for its existing +5 combat bonus.
+Charges, lifecycle and the general pressure model retain their existing owners.
+No new Game fields are added. See [Philip II](philip-inquisition.md).
 
 
 `Command::ImproveTile {builder,plot,improvement}` requires an explicit target.

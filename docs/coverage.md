@@ -121,3 +121,10 @@ reward families. Palgum has its sourced cost and definition-owned freshwater
 Food, including lake/Oasis sources, with operationality and capture handling.
 Arithmetic, frozen founder timing and capture-history choices remain explicit
 profiles; these paths do not certify complete official-game equivalence.
+
+[Philip II](philip-inquisition.md) uses the installed El Escorial trait for
+full removal of other religious presence and a shared current-empire-majority
+query for combat. Founded faith, majority faith and a unit's carried faith have
+distinct roles. Rival fractional pressure is cleared by full removal; existing
+charges, action costs, retirement and RNG ordering remain in their domains.
+General religious and combat arithmetic remains approximate.

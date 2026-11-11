@@ -142,6 +142,27 @@ pub fn majority(city: &City) -> Option<ReligionId> {
         .iter()
         .find_map(|(&id, &n)| (n > city.population / 2).then_some(id))
 }
+/// Faith followed by strictly more than half of the player's currently owned cities.
+/// Separate from founded faith and from an individual religious unit's faith.
+pub fn empire_majority(game: &Game, actor: PlayerId) -> Option<ReligionId> {
+    let player = game.players.get(actor)?;
+    let mut counts = BTreeMap::new();
+    let mut total = 0;
+    for city in player
+        .cities
+        .iter()
+        .filter_map(|id| game.cities.get(*id))
+        .filter(|city| city.owner == actor)
+    {
+        total += 1;
+        if let Some(religion) = majority(city) {
+            *counts.entry(religion).or_insert(0) += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .find_map(|(religion, n)| (n > total / 2).then_some(religion))
+}
 fn near(game: &Game, a: PlotId, b: PlotId, radius: u32) -> bool {
     game.board.distance(a, b).is_some_and(|n| n <= radius)
 }
@@ -833,11 +854,21 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
         Command::RemoveHeresy { unit, city } => {
             let id = game.units.get(unit).unwrap().religion.unwrap();
-            let spanish = game
-                .players
-                .get(actor)
-                .is_some_and(|p| p.leader == "philip_ii");
-            pressure(game, city, id, 0, if spanish { 100 } else { 75 });
+            let full_removal = game.players.get(actor).is_some_and(|p| {
+                crate::civilization::traits::has(
+                    rules,
+                    p,
+                    crate::civilization::traits::Trait::ElEscorial,
+                )
+            });
+            // Remove all competing presence, including unspent fractional passive
+            // pressure, without inventing pressure for the Inquisitor's own faith.
+            if full_removal
+                && let Some(carry) = game.systems.religion.fractional_pressure.get_mut(&city)
+            {
+                carry.retain(|religion, _| *religion == id);
+            }
+            pressure(game, city, id, 0, if full_removal { 100 } else { 75 });
             charge(rules, game, unit);
         }
         Command::Heal { guru } => {

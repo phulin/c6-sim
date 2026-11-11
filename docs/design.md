@@ -585,3 +585,11 @@ water premium rather than enumerating individual sources. Ninu's durable
 first-construction history belongs to the player; the free building reuses
 current construction eligibility rather than a parallel grant validator.
 See [Babylon/Hammurabi](babylon-traits.md) for the arithmetic and capture profiles.
+
+Religious identity is scoped to the rule that consumes it. The player's founded
+faith is a durable fact; empire majority is derived from currently owned city
+majorities; a religious unit carries its own faith. Tourism and El Escorial
+share the pure empire-majority query. Purge uses unit faith and an installed
+trait, while combat compares empires. This replaces a leader-name fallback and
+an incorrect founded-faith comparison without storing another religion ledger.
+See [Philip II](philip-inquisition.md).
