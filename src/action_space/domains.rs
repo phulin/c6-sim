@@ -1,7 +1,7 @@
 //! Adjacent navigation, founding, and bounded era reward placement.
 use super::*;
 use crate::{
-    model::{PlayerKind, Terrain},
+    model::{PlayerKind, Terrain, Unit},
     rules::{Domain, Ruleset, UnitClass},
     visibility::Observation,
 };
@@ -38,63 +38,37 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         if def.domain == Domain::Air {
             continue;
         }
-        let Some(caps) = o.unit_movement.get(id) else {
+        if !o.unit_movement.contains_key(id) {
             super::observe::missing(
                 out,
                 ActionDomain::Navigation,
                 "Owned movement capabilities were not requested",
             );
             continue;
-        };
+        }
+        let escort = o
+            .domains
+            .tactics
+            .as_ref()
+            .and_then(|t| t.units.get(id))
+            .and_then(|facts| facts.escort)
+            .and_then(|peer| {
+                o.units
+                    .iter()
+                    .find(|(id, _)| *id == peer)
+                    .and_then(|(_, view)| view.owned.as_ref())
+                    .filter(|unit| unit.owner == o.player_id)
+                    .map(|unit| (peer, unit))
+            });
         let destinations = neighbors(o, u.plot)
             .into_iter()
-            .filter(|p| {
-                if crate::query::movement::observed_affordability(rules, o, *id, *p)
-                    == crate::query::movement::Affordability::Unaffordable
-                {
-                    return false;
-                }
-                if !o.visible.contains(p) {
-                    return true;
-                }
-                let Some(tile) = o.known_tiles.get(p) else {
-                    return true;
-                };
-                !o.units.iter().any(|(other, v)| {
-                    if other == id || v.plot != *p {
-                        return false;
-                    }
-                    let active = active_traders.contains(other);
-                    if crate::query::stacking_layer(def.class) == 0
-                        && v.kind == "trader"
-                        && o.domains.trade.is_none()
-                    {
-                        return false;
-                    }
-                    !crate::tactics::hostile_entry_allowed_observed(rules, o, *id, *other)
-                        && crate::query::entry_blocks(
-                            def.class,
-                            rules.units.get(&v.kind).map(|d| d.class),
-                            v.owner == o.player_id,
-                            active,
-                            v.kind == "spy",
-                        )
-                }) && crate::query::terrain_entry_allowed(caps, tile)
-                    && !o.geography.wonders.values().any(|w| {
-                        w.tiles.contains(p) && !crate::geography::definition(w.kind).passable
+            .filter(|plot| {
+                observed_member_can_enter(rules, o, *id, u, *plot, &active_traders)
+                    && escort.is_none_or(|(peer, unit)| {
+                        observed_member_can_enter(rules, o, peer, unit, *plot, &active_traders)
                     })
-                    && !o
-                        .cities
-                        .iter()
-                        .any(|(_, c)| c.plot == *p && c.owner != o.player_id)
-                    && (def.class == UnitClass::Religious && u.kind != "inquisitor"
-                        || u.kind == "rock_band"
-                        || tile.owner.is_none_or(|owner| {
-                            owner == o.player_id
-                                || o.known_players
-                                    .get(&owner)
-                                    .is_none_or(|v| v.at_war || v.open_borders)
-                        }))
+                    && crate::query::movement::observed_affordability(rules, o, *id, *plot)
+                        != crate::query::movement::Affordability::Unaffordable
             })
             .collect::<Vec<_>>();
         if !destinations.is_empty() {
@@ -122,6 +96,68 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         }
     }
 }
+/// Missing destination facts keep the order conditional. Each member of an
+/// escort pair must pass the same observed terrain and stacking checks.
+fn observed_member_can_enter(
+    rules: &Ruleset,
+    o: &Observation,
+    id: UnitId,
+    unit: &Unit,
+    plot: PlotId,
+    active_traders: &BTreeSet<UnitId>,
+) -> bool {
+    let Some(tile) = o.known_tiles.get(&plot) else {
+        return true;
+    };
+    if o.unit_movement
+        .get(&id)
+        .is_some_and(|caps| !crate::query::terrain_entry_allowed(caps, tile))
+    {
+        return false;
+    }
+    if !o.visible.contains(&plot) {
+        return true;
+    }
+    let Some(def) = rules.units.get(&unit.kind) else {
+        return true;
+    };
+    !o.units.iter().any(|(other, v)| {
+        if *other == id || v.plot != plot {
+            return false;
+        }
+        if crate::query::stacking_layer(def.class) == 0
+            && v.kind == "trader"
+            && o.domains.trade.is_none()
+        {
+            return false;
+        }
+        !crate::tactics::hostile_entry_allowed_observed(rules, o, id, *other)
+            && crate::query::entry_blocks(
+                def.class,
+                rules.units.get(&v.kind).map(|d| d.class),
+                v.owner == o.player_id,
+                active_traders.contains(other),
+                v.kind == "spy",
+            )
+    }) && !o
+        .geography
+        .wonders
+        .values()
+        .any(|w| w.tiles.contains(&plot) && !crate::geography::definition(w.kind).passable)
+        && !o
+            .cities
+            .iter()
+            .any(|(_, city)| city.plot == plot && city.owner != o.player_id)
+        && (def.class == UnitClass::Religious && unit.kind != "inquisitor"
+            || unit.kind == "rock_band"
+            || tile.owner.is_none_or(|owner| {
+                owner == o.player_id
+                    || o.known_players
+                        .get(&owner)
+                        .is_none_or(|v| v.at_war || v.open_borders)
+            }))
+}
+
 fn can_found_from_view(o: &Observation, plot: PlotId) -> bool {
     o.known_tiles.get(&plot).is_some_and(|t| {
         !matches!(

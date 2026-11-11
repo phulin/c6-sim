@@ -739,3 +739,115 @@ fn city_economy_choices_from_owned_facts_pass_authoritative_preflight() {
             .unwrap();
     }
 }
+
+#[test]
+fn escort_orders_check_the_visible_stacking_layer_of_both_units() {
+    use c6_sim::{
+        GameConfig, Simulator,
+        model::{Terrain, Unit},
+        rules::Ruleset,
+        systems::SystemCommand,
+        tactics::Command as Tactics,
+    };
+    use std::sync::Arc;
+
+    let rules = Arc::new(Ruleset::stock());
+    let game = c6_sim::setup::new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    let (civilian, settler) = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, u)| u.owner == actor && u.kind == "settler")
+        .unwrap();
+    let from = settler.plot;
+    let military = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, u)| u.owner == actor && u.kind == "warrior")
+        .unwrap()
+        .0;
+    sim.game.units.get_mut(military).unwrap().plot = from;
+    let to = sim
+        .game
+        .board
+        .neighbors(from)
+        .into_iter()
+        .find(|plot| {
+            sim.game
+                .board
+                .get(*plot)
+                .is_some_and(c6_sim::query::is_passable_land)
+                && c6_sim::geography::passable(&sim.game, *plot)
+                && !sim.game.units.iter().any(|(_, unit)| unit.plot == *plot)
+        })
+        .unwrap();
+    sim.execute(
+        actor,
+        Command::System(SystemCommand::Tactics(Tactics::LinkEscort {
+            military,
+            civilian,
+        })),
+    )
+    .unwrap();
+
+    let order = Command::MoveUnit { unit: civilian, to };
+    let blocker = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "slinger".into(),
+        hp: 100,
+        movement: 1,
+        plot: to,
+        ..Unit::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().units.push(blocker);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(c6_sim::query::can_enter(
+        &sim.rules, &sim.game, civilian, to
+    ));
+    assert!(!c6_sim::query::can_enter(
+        &sim.rules, &sim.game, military, to
+    ));
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&order)
+    );
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(actor, order.clone()).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    sim.game.units.remove(blocker).unwrap();
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .units
+        .retain(|id| *id != blocker);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&order));
+    let mut remembered = frame.observation().clone();
+    remembered.visible.remove(&to);
+    remembered.known_tiles.get_mut(&to).unwrap().terrain = Terrain::Mountain;
+    assert!(!from_observation(&sim.rules, &remembered).contains(&order));
+    remembered.known_tiles.remove(&to);
+    assert!(from_observation(&sim.rules, &remembered).contains(&order));
+
+    sim.execute(actor, order).unwrap();
+    assert_eq!(sim.game.units.get(civilian).unwrap().plot, to);
+    assert_eq!(sim.game.units.get(military).unwrap().plot, to);
+}
