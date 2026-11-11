@@ -2282,3 +2282,83 @@ systematically exercise Philip's religious capture/pressure edge cases; focused
 command/combat/replay tests supply those checks. Spain civilization/unique-content
 work remains off-tree and excluded. Full official gameplay and optional modes
 remain incomplete; none of these results establish original-engine equivalence.
+
+
+## Spain and shared capture integration
+
+Validated production source: `fe5d9509b75ce6061e1f1d3486c718a09bb050b8`,
+snapshot schema 28 and mechanics revision 37. This includes the preceding
+Philip/Babylon/Tokugawa work and [Spain content](spain-content.md).
+Mission effects are installed definitions; military capture preserves immutable
+faith/war facts and uses the ordinary acquisition, conversion, reward and
+historic-moment kernels. No additional authoritative Game fields were added.
+
+`cargo test --locked --all-targets --no-fail-fast` passed **1,441 tests across
+156 targets**, zero failed or ignored. `cargo test --locked --doc` passed with
+zero doctests; `cargo clippy --locked --all-targets -- -D warnings` passed.
+Logs: `/tmp/c6sim-final-check-w903tdpo`. The selective committed Cargo/source/test
+export used shared target, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`,
+`-C metadata=c6sim-final-fe5d9509b75c`. Compiler and host match preceding
+checkpoints. Temporary sources were removed after terminal success; only the
+closed generated debug outputs were subsequently reclaimed. Commits and logs
+remain.
+
+Final focused Spain validation passed 99 tests (25 Spain, 48 Philip/religion,
+26 environment) and scoped strict Clippy. An earlier 98-test related batch
+preceded the final scoring refinement. Actual capture fixtures exposed duplicate
+Exodus credit (7 instead of the existing model's expected 5); a base-only entry
+point now uses the same moment recorder after the first-faith hook settles its
+separate dedication. Those regression totals establish this simulator's profile,
+not official-game equivalence. Broader source attribution, holy/war stacking and
+repeated conversion moments are separate subsequent shared-rules work and are
+excluded from this source pin.
+
+Release validation at this same pin passed the build, all seven unfiltered
+games and both query probes. Logs: `/tmp/c6sim-feature-replays-kkyzjk1a`;
+metadata `c6sim-release-fe5d9509b75c`. Build command/profile/environment match
+the preceding checkpoint. CLI SHA-256:
+`693dce0e20a51f589b7de129c793d64798fe5a324add9994fddb46c866c42fb3`.
+Army probe SHA-256:
+`5b4658fd32aaf82ac6c7a8ef82e9f96472935cdb39a18234d0f28f672c58fa3f`.
+Worker probe SHA-256:
+`024474d061ea4f689498a7d231a5df4a5b8d178ebd38612ddd1d93725db17a31`.
+
+All games finished with Score at their requested limits, using the same seed,
+board, rosters, NPC settings and flags as the preceding cases. No filtering or
+shortening was applied.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,476 | 61 | 36.160 | 206.7 |
+| kupe50 | 50 | 7,364 | 53 | 35.387 | 208.1 |
+| named150 | 150 | 24,735 | 105 | 171.424 | 144.3 |
+| unique100 | 100 | 16,189 | 81 | 89.645 | 180.6 |
+| districts100 | 100 | 15,957 | 77 | 88.791 | 179.7 |
+| formations100 | 100 | 16,220 | 77 | 88.912 | 182.4 |
+| dual100 | 100 | 16,282 | 84 | 95.001 | 171.4 |
+
+The army probe passed state/RNG assertions with 200 iterations. Microseconds per
+operation:
+
+| Board | Added / total units | Frame | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3448.9 | 45.8 | 212.4 | 3584.9 | 3883.0 |
+| 24×16 | 128 / 145 | 5367.0 | 71.8 | 1529.9 | 3620.4 | 3389.6 |
+| 36×24 | 0 / 17 | 3539.6 | 102.7 | 234.4 | 5744.5 | 4125.5 |
+| 36×24 | 128 / 145 | 5932.8 | 135.3 | 2244.4 | 5926.2 | 3926.9 |
+
+The worker probe passed state/snapshot/RNG and choice/admission assertions with
+100 iterations. Microseconds per operation:
+
+| Builders | Total units | Builders with choices | Work choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 11091.043 | 2278.302 | NA |
+| 8 | 11 | 8 | 149 | 12842.408 | 3440.840 | 0.958 |
+| 24 | 27 | 24 | 448 | 14457.104 | 4816.816 | 1.328 |
+
+Checks overlapped debug validation/development on the shared host; no controlled
+speedup is claimed. The fixed rosters and synthetic army/worker fixtures do not
+systematically exercise Mission networks or Conquistador religious capture;
+focused command/turn/replay fixtures supply those checks. The next shared
+conversion implementation remains excluded from this pin. Complete official
+gameplay and optional modes remain incomplete.
