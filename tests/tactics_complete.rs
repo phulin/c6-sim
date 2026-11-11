@@ -791,31 +791,30 @@ fn experience_uses_strength_ratio_training_and_city_and_barbarian_boundaries() {
     let (r, mut g) = fixture();
     let id = unit(&mut g, 0, "warrior", PlotId(0));
     g.units.get_mut(id).unwrap().experience = 0;
-    let encounter =
-        |enemy_strength, defeated_enemy, barbarian_or_free_city| tactics::Experience::Unit {
-            own_strength: 20,
-            enemy_strength,
-            ranged: false,
-            initiated: true,
-            defeated_enemy,
-            barbarian_or_free_city,
-        };
+    let encounter = |enemy_strength, defeated_enemy, opponent| tactics::Experience::Unit {
+        own_strength: 20,
+        enemy_strength,
+        ranged: false,
+        initiated: true,
+        defeated_enemy,
+        opponent,
+    };
     let before = g.rng.clone();
     assert_eq!(
-        tactics::experience_gain(&r, &g, id, encounter(20, false, false)),
+        tactics::experience_gain(&r, &g, id, encounter(20, false, PlayerKind::Major)),
         4
     );
     assert_eq!(
-        tactics::experience_gain(&r, &g, id, encounter(40, true, false)),
+        tactics::experience_gain(&r, &g, id, encounter(40, true, PlayerKind::Major)),
         7
     );
     g.units.get_mut(id).unwrap().training_experience_percent = 50;
     assert_eq!(
-        tactics::experience_gain(&r, &g, id, encounter(20, false, false)),
+        tactics::experience_gain(&r, &g, id, encounter(20, false, PlayerKind::Major)),
         6
     );
     assert_eq!(
-        tactics::experience_gain(&r, &g, id, encounter(100, true, false)),
+        tactics::experience_gain(&r, &g, id, encounter(100, true, PlayerKind::Major)),
         8
     );
     assert_eq!(
@@ -844,7 +843,7 @@ fn experience_uses_strength_ratio_training_and_city_and_barbarian_boundaries() {
     );
     g.units.get_mut(id).unwrap().experience = 15;
     assert_eq!(
-        tactics::experience_gain(&r, &g, id, encounter(100, true, true)),
+        tactics::experience_gain(&r, &g, id, encounter(100, true, PlayerKind::Barbarian)),
         1
     );
     assert_eq!(

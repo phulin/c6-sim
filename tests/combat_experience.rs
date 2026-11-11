@@ -1,0 +1,316 @@
+//! Independent simulator XP profile; no native parity claim.
+use c6_sim::{
+    air::{self, Command as AirCommand, Target},
+    content::stock_ruleset,
+    engine::{AttackTarget, Command, Simulator},
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    tactics::{self, Experience},
+};
+use std::sync::Arc;
+
+fn fixture(caesar: bool, opponent: PlayerKind) -> (Ruleset, Game) {
+    let mut r = stock_ruleset();
+    air::install_rules(&mut r);
+    let mut g = new_game(
+        &r,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    g.units = Default::default();
+    g.cities = Default::default();
+    g.districts = Default::default();
+    g.systems.air = Default::default();
+    let len = g.board.plots.len();
+    for (_, p) in g.players.iter_mut() {
+        p.units.clear();
+        p.cities.clear();
+        p.visible.extend((0..len).map(|i| PlotId(i as u32)));
+        p.leader = "trajan".into();
+        p.civilization = "rome".into();
+        p.government = "oligarchy".into();
+    }
+    if caesar {
+        g.players.get_mut(PlayerId(0)).unwrap().leader = "julius_caesar".into();
+    }
+    g.players.get_mut(PlayerId(1)).unwrap().kind = opponent;
+    for p in &mut g.board.plots {
+        *p = Plot {
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        };
+    }
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    (r, g)
+}
+fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId, hp: i32) -> UnitId {
+    let id = g.units.insert(Unit {
+        owner: PlayerId(owner),
+        kind: kind.into(),
+        plot,
+        hp,
+        movement: c6_sim::MovementPoints::from_whole(10),
+        attacks_remaining: 1,
+        experience: 15,
+        training_experience_percent: 50,
+        ..Default::default()
+    });
+    g.players.get_mut(PlayerId(owner)).unwrap().units.push(id);
+    g.systems
+        .culture
+        .people_effects
+        .unit_experience_percent
+        .insert(id, 50);
+    id
+}
+fn city(g: &mut Game, owner: u32, plot: u32) {
+    let id = g.cities.insert(City {
+        owner: PlayerId(owner),
+        founder: PlayerId(owner),
+        plot: PlotId(plot),
+        hp: 200,
+        population: 3,
+        ..Default::default()
+    });
+    g.players.get_mut(PlayerId(owner)).unwrap().cities.push(id);
+    g.board.get_mut(PlotId(plot)).unwrap().city = Some(id);
+    g.board.get_mut(PlotId(plot)).unwrap().owner = Some(PlayerId(owner));
+}
+fn encounter(opponent: PlayerKind, ranged: bool, initiated: bool, kill: bool) -> Experience {
+    Experience::Unit {
+        own_strength: 20,
+        enemy_strength: 20,
+        ranged,
+        initiated,
+        defeated_enemy: kill,
+        opponent,
+    }
+}
+#[test]
+fn first_promotion_boundary_distinguishes_barbarians_free_cities_and_major_players() {
+    for caesar in [false, true] {
+        let (r, mut g) = fixture(caesar, PlayerKind::Major);
+        let id = unit(&mut g, 0, "warrior", PlotId(0), 100);
+        // Unspent grants are not consumed levels and do not trigger the cap.
+        g.systems.tactics.free_promotions.insert(id, 3);
+        for (xp, level) in [(0, 0), (14, 0), (15, 0), (0, 1)] {
+            g.units.get_mut(id).unwrap().experience = xp;
+            g.systems.tactics.promotion_levels.insert(id, level);
+            let before = serde_json::to_vec(&g).unwrap();
+            for opponent in [
+                PlayerKind::Barbarian,
+                PlayerKind::FreeCities,
+                PlayerKind::Major,
+                PlayerKind::CityState,
+            ] {
+                let limited = (xp >= 15 || level > 0)
+                    && (opponent == PlayerKind::FreeCities
+                        || opponent == PlayerKind::Barbarian && !caesar);
+                for ranged in [false, true] {
+                    for initiated in [false, true] {
+                        for kill in [false, true] {
+                            let gain = tactics::experience_gain(
+                                &r,
+                                &g,
+                                id,
+                                encounter(opponent, ranged, initiated, kill),
+                            );
+                            assert_eq!(
+                                gain,
+                                if limited {
+                                    1
+                                } else {
+                                    // 100% base + 50 training + 50 retired person + 20 oligarchy.
+                                    let base: f64 = if kill { 2.0 } else { 1.0 }
+                                        + if ranged { 1.0 } else { 2.0 }
+                                        + if initiated { 1.0 } else { 0.0 };
+                                    (base * 2.2).round().min(8.0) as u32
+                                },
+                                "{caesar} {opponent:?} {xp} {level} {ranged} {initiated} {kill}"
+                            );
+                        }
+                    }
+                }
+            }
+            assert_eq!(serde_json::to_vec(&g).unwrap(), before);
+            let restored: Game = serde_json::from_slice(&before).unwrap();
+            assert_eq!(
+                tactics::experience_gain(
+                    &r,
+                    &g,
+                    id,
+                    encounter(PlayerKind::Barbarian, false, true, true)
+                ),
+                tactics::experience_gain(
+                    &r,
+                    &restored,
+                    id,
+                    encounter(PlayerKind::Barbarian, false, true, true)
+                )
+            );
+        }
+    }
+}
+#[test]
+fn ordinary_kills_and_retaliation_keep_the_actual_opposing_kind() {
+    for kind in [
+        PlayerKind::Barbarian,
+        PlayerKind::FreeCities,
+        PlayerKind::Major,
+    ] {
+        for retaliation in [false, true] {
+            let (r, mut g) = fixture(true, kind);
+            let to = g.board.neighbors(PlotId(0))[0];
+            let (owner, other_owner) = if retaliation { (1, 0) } else { (0, 1) };
+            // Defender wins the retaliating encounter; Caesar survives either role.
+            let a = unit(
+                &mut g,
+                owner,
+                "warrior",
+                PlotId(0),
+                if retaliation { 1 } else { 100 },
+            );
+            let b = unit(
+                &mut g,
+                other_owner,
+                "warrior",
+                to,
+                if retaliation { 100 } else { 1 },
+            );
+            let survivor = if retaliation { b } else { a };
+            g.active_player = PlayerId(owner);
+            let mut expected = g.rng.clone();
+            expected.gameplay.below(13);
+            expected.gameplay.below(13);
+            let mut s = Simulator {
+                rules: Arc::new(r),
+                game: g,
+            };
+            s.execute(
+                PlayerId(owner),
+                Command::Attack {
+                    attacker: a,
+                    target: AttackTarget::Unit(b),
+                },
+            )
+            .unwrap();
+            let xp = s.game.units.get(survivor).unwrap().experience - 15;
+            if kind == PlayerKind::FreeCities {
+                assert_eq!(xp, 1);
+            } else {
+                assert!(
+                    (2..=8).contains(&xp),
+                    "{kind:?}, retaliation={retaliation}, xp={xp}"
+                );
+            }
+            assert!(!s.game.units.contains(if retaliation { a } else { b }));
+            assert_eq!(s.game.rng, expected);
+            let snapshot = serde_json::to_vec(&s.game).unwrap();
+            let restored: Game = serde_json::from_slice(&snapshot).unwrap();
+            assert_eq!(restored.units.get(survivor).unwrap().experience, 15 + xp);
+        }
+    }
+}
+#[test]
+fn air_kills_and_fighter_interception_preserve_opponent_kind() {
+    for kind in [
+        PlayerKind::Barbarian,
+        PlayerKind::FreeCities,
+        PlayerKind::Major,
+    ] {
+        let (r, mut g) = fixture(true, kind);
+        city(&mut g, 0, 0);
+        let plane = unit(&mut g, 0, "bomber", PlotId(0), 100);
+        let victim = unit(&mut g, 1, "warrior", PlotId(3), 1);
+        air::reconcile(&r, &mut g);
+        let c = AirCommand::Strike {
+            unit: plane,
+            target: Target::Unit(victim),
+        };
+        let before = serde_json::to_vec(&g).unwrap();
+        assert!(air::legal_commands(&r, &g, PlayerId(0)).contains(&c));
+        air::validate(&r, &g, PlayerId(0), &c).unwrap();
+        assert_eq!(serde_json::to_vec(&g).unwrap(), before);
+        air::apply(&r, &mut g, PlayerId(0), c);
+        assert!(!g.units.contains(victim));
+        let gain = g.units.get(plane).unwrap().experience - 15;
+        assert_eq!(gain, if kind == PlayerKind::FreeCities { 1 } else { 5 });
+
+        // Caesar's defending fighter kills a hostile delivery bomber: identity
+        // must survive both the interception branch and defeat cleanup.
+        let (r, mut g) = fixture(true, kind);
+        city(&mut g, 0, 0);
+        city(&mut g, 1, 4);
+        let fighter = unit(&mut g, 0, "fighter", PlotId(0), 100);
+        let bomber = unit(&mut g, 1, "bomber", PlotId(4), 1);
+        let target = unit(&mut g, 0, "warrior", PlotId(3), 100);
+        air::reconcile(&r, &mut g);
+        let patrol = AirCommand::Patrol {
+            unit: fighter,
+            plot: PlotId(3),
+        };
+        air::validate(&r, &g, PlayerId(0), &patrol).unwrap();
+        air::apply(&r, &mut g, PlayerId(0), patrol);
+        let strike = AirCommand::Strike {
+            unit: bomber,
+            target: Target::Unit(target),
+        };
+        air::validate(&r, &g, PlayerId(1), &strike).unwrap();
+        air::apply(&r, &mut g, PlayerId(1), strike);
+        assert!(!g.units.contains(bomber));
+        let gain = g.units.get(fighter).unwrap().experience - 15;
+        assert_eq!(gain, if kind == PlayerKind::FreeCities { 1 } else { 8 });
+        assert_eq!(g.units.get(target).unwrap().hp, 100);
+    }
+}
+
+#[test]
+fn defensive_air_xp_and_anti_air_xp_keep_the_opposing_kind() {
+    for kind in [
+        PlayerKind::Barbarian,
+        PlayerKind::FreeCities,
+        PlayerKind::Major,
+    ] {
+        for anti_air in [false, true] {
+            let (r, mut g) = fixture(true, kind);
+            city(&mut g, 1, 0);
+            let bomber = unit(
+                &mut g,
+                1,
+                "bomber",
+                PlotId(0),
+                if anti_air { 1 } else { 100 },
+            );
+            let target = unit(&mut g, 0, "tank", PlotId(3), 100);
+            let recipient = if anti_air {
+                unit(&mut g, 0, "missile_cruiser", PlotId(4), 100)
+            } else {
+                target
+            };
+            air::reconcile(&r, &mut g);
+            let strike = AirCommand::Strike {
+                unit: bomber,
+                target: Target::Unit(target),
+            };
+            air::validate(&r, &g, PlayerId(1), &strike).unwrap();
+            air::apply(&r, &mut g, PlayerId(1), strike);
+            let gain = g.units.get(recipient).unwrap().experience - 15;
+            if kind == PlayerKind::FreeCities {
+                assert_eq!(gain, 1);
+            } else {
+                assert!(
+                    (2..=8).contains(&gain),
+                    "{kind:?}, anti_air={anti_air}, gain={gain}"
+                );
+            }
+            assert_eq!(g.units.contains(bomber), !anti_air);
+        }
+    }
+}

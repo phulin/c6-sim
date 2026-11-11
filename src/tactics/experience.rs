@@ -5,10 +5,12 @@ pub enum Experience {
     Unit {
         own_strength: i32,
         enemy_strength: i32,
+        /// XP encounter category, independent of promotion damage-method matching.
         ranged: bool,
         initiated: bool,
         defeated_enemy: bool,
-        barbarian_or_free_city: bool,
+        /// Actual opposing player category; Free Cities are not Barbarians.
+        opponent: PlayerKind,
     },
     CityAttack {
         reduced_to_zero: bool,
@@ -33,16 +35,17 @@ pub fn experience_gain(rules: &Ruleset, game: &Game, id: UnitId, context: Experi
             ..
         } | Experience::CityAttack { .. }
     );
-    if matches!(
-        context,
-        Experience::Unit {
-            barbarian_or_free_city: true,
-            ..
+    if let Experience::Unit { opponent, .. } = context {
+        let limited = match opponent {
+            PlayerKind::Barbarian => {
+                !crate::civilization::complete::full_barbarian_experience(rules, game, u.owner)
+            }
+            PlayerKind::FreeCities => true,
+            PlayerKind::Major | PlayerKind::CityState => false,
+        };
+        if limited && (u.experience >= 15 || promotion_level(game, id) > 0) {
+            return 1;
         }
-    ) && (u.experience >= 15 || promotion_level(game, id) > 0)
-        && !crate::civilization::complete::full_barbarian_experience(rules, game, u.owner)
-    {
-        return 1;
     }
     let (base, capped) = match context {
         Experience::Unit {

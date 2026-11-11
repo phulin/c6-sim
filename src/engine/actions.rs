@@ -1203,11 +1203,6 @@ fn combat(
         attacker.hp <= retaliation,
         victim_lost,
     );
-    let npc = |owner| {
-        game.players
-            .get(owner)
-            .is_some_and(|p| matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities))
-    };
     let attacker_xp = match target {
         AttackTarget::Unit(_) => crate::tactics::experience_gain(
             rules,
@@ -1219,7 +1214,7 @@ fn combat(
                 ranged,
                 initiated: true,
                 defeated_enemy: victim_lost,
-                barbarian_or_free_city: npc(owner),
+                opponent: game.players.get(owner).unwrap().kind,
             },
         ),
         _ => 0,
@@ -1236,7 +1231,7 @@ fn combat(
                     ranged,
                     initiated: false,
                     defeated_enemy: attacker.hp <= retaliation,
-                    barbarian_or_free_city: npc(attacker.owner),
+                    opponent: game.players.get(attacker.owner).unwrap().kind,
                 },
             )
         })

@@ -351,9 +351,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                     to: plot,
                 };
                 let city_was_zero = matches!(target,Target::City(id) if game.cities.get(id).is_some_and(|c|c.hp<=0));
-                let hostile_minor = game.players.get(defender_owner).is_some_and(|p| {
-                    matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities)
-                });
+                let opponent_kind = game.players.get(defender_owner).unwrap().kind;
                 let stats = crate::query::unit_stats(rules, game, unit).unwrap();
                 let attack = stats.ranged.max(stats.bombard)
                     + crate::query::diplomatic_combat_bonus(game, actor, defender_owner)
@@ -428,7 +426,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                         ranged: true,
                         initiated: true,
                         defeated_enemy: !game.units.contains(id),
-                        barbarian_or_free_city: hostile_minor,
+                        opponent: opponent_kind,
                     },
                     Target::City(id) => crate::tactics::Experience::CityAttack {
                         reduced_to_zero: game.cities.get(id).is_some_and(|c| c.hp <= 0),
@@ -439,9 +437,6 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 if let Target::Unit(id) = target
                     && game.units.contains(id)
                 {
-                    let minor = game.players.get(actor).is_some_and(|p| {
-                        matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities)
-                    });
                     let defensive_gain = crate::tactics::experience_gain(
                         rules,
                         game,
@@ -452,7 +447,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                             ranged: true,
                             initiated: false,
                             defeated_enemy: false,
-                            barbarian_or_free_city: minor,
+                            opponent: game.players.get(actor).unwrap().kind,
                         },
                     );
                     let u = game.units.get_mut(id).unwrap();
@@ -621,10 +616,6 @@ fn intercept(
     let killed = game.units.get(attacker).unwrap().hp <= 0;
     let interceptor = game.units.get(id).unwrap().owner;
     crate::diplomacy::record_battle(rules, game, actor, interceptor, plot, killed, false);
-    let attacker_minor = game
-        .players
-        .get(actor)
-        .is_some_and(|p| matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities));
     if rules
         .units
         .get(&game.units.get(id).unwrap().kind)
@@ -640,7 +631,7 @@ fn intercept(
                 ranged: defending_fighter.is_none(),
                 initiated: false,
                 defeated_enemy: killed,
-                barbarian_or_free_city: attacker_minor,
+                opponent: game.players.get(actor).unwrap().kind,
             },
         );
         let u = game.units.get_mut(id).unwrap();
@@ -648,10 +639,6 @@ fn intercept(
     }
     if !killed {
         let owner = game.units.get(id).unwrap().owner;
-        let hostile_minor = game
-            .players
-            .get(owner)
-            .is_some_and(|p| matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities));
         let gain = crate::tactics::experience_gain(
             rules,
             game,
@@ -662,7 +649,7 @@ fn intercept(
                 ranged: defending_fighter.is_none(),
                 initiated: true,
                 defeated_enemy: false,
-                barbarian_or_free_city: hostile_minor,
+                opponent: game.players.get(owner).unwrap().kind,
             },
         );
         let u = game.units.get_mut(attacker).unwrap();
