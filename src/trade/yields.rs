@@ -1,6 +1,6 @@
 use super::*;
 use crate::civilization::{ContentKind, is_kind};
-use crate::ordinary_content::{PolicyEffect, TradeScope, WonderEffect};
+use crate::ordinary_content::{BuildingEffect, PolicyEffect, TradeScope, WonderEffect};
 use crate::yields::Yields;
 fn family(rules: &Ruleset, actual: &str, base: &str) -> bool {
     is_kind(rules, ContentKind::District, actual, base)
@@ -234,6 +234,13 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
     out += crate::congress::trade_yields(game, b.owner);
     out.production += crate::congress::emergency_trade_production(game, a.owner, b.owner);
     out.gold += crate::congress::emergency_citystate_trade_gold(game, a.owner, route.destination);
+    for effect in crate::ordinary_content::building_effects(rules, game, route.origin) {
+        if let BuildingEffect::OriginTradeYields { scope, yields } = effect
+            && scope_matches(game, a.owner, b.owner, scope)
+        {
+            out += yields;
+        }
+    }
     out += shared_policy_yields(rules, game, a.owner, b.owner, false);
     if foreign {
         out.gold += crate::geography::trade_gold_bonus(game, route.origin);
