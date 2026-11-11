@@ -258,6 +258,99 @@ fn cancellation_returns_unit_without_creating_a_post() {
     assert!(!trade::is_active_trader(&g, u));
 }
 #[test]
+fn fallout_ends_trade_and_removes_live_unit_references_immediately() {
+    let (rules, mut game, _, destination, trader) = fixture(5);
+    let route = start(&rules, &mut game, trader, destination);
+    trade::on_player_turn(&rules, &mut game, PlayerId(0));
+    let unit = game.units.get_mut(trader).unwrap();
+    unit.hp = 50;
+    let plot = unit.plot;
+    game.systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .fallout_until = game.turn + 1;
+    game.systems.geography.unit_gifts.insert(
+        trader,
+        [c6_sim::geography::Gift::WaterOfLife].into_iter().collect(),
+    );
+
+    c6_sim::environment::on_round(&rules, &mut game);
+
+    assert!(!game.units.contains(trader));
+    assert!(
+        !game
+            .players
+            .get(PlayerId(0))
+            .unwrap()
+            .units
+            .contains(&trader)
+    );
+    assert!(!game.trade_routes.contains(route));
+    assert!(!game.systems.geography.unit_gifts.contains_key(&trader));
+    assert!(!trade::has_post(&game, destination, PlayerId(0)));
+    trade::validate_state(&game).unwrap();
+}
+
+#[test]
+fn city_transfer_recalls_trader_and_releases_owner_bound_state() {
+    let (rules, mut game, origin, destination, trader) = fixture(5);
+    let former_owner = PlayerId(0);
+    let recipient = PlayerId(1);
+    let origin_plot = game.cities.get(origin).unwrap().plot;
+    let destination_plot = game.cities.get(destination).unwrap().plot;
+    let route = start(&rules, &mut game, trader, destination);
+    let governor = Governor {
+        kind: "magnus".into(),
+        city: Some(origin),
+        established_turn: game.turn + 1,
+        ..Governor::default()
+    };
+    game.players
+        .get_mut(former_owner)
+        .unwrap()
+        .governors
+        .push(governor);
+    let city = game.cities.get_mut(origin).unwrap();
+    city.governor = Some("magnus".into());
+    city.worked_plots.insert(origin_plot);
+    city.production = Some(Production::Unit("warrior".into()));
+    game.systems.pending_captures.insert(
+        origin,
+        c6_sim::systems::PendingCapture {
+            captor: former_owner,
+            previous_owner: recipient,
+        },
+    );
+
+    let rng = serde_json::to_value(&game.rng).unwrap();
+    c6_sim::engine::transfer_city(&mut game, origin, recipient).unwrap();
+
+    assert_eq!(serde_json::to_value(&game.rng).unwrap(), rng);
+    assert!(!game.trade_routes.contains(route));
+    let trader = game.units.get(trader).unwrap();
+    assert_eq!(trader.owner, former_owner);
+    assert_eq!(trader.plot, destination_plot);
+    assert!(trader.movement.is_empty());
+    let city = game.cities.get(origin).unwrap();
+    assert_eq!(city.owner, recipient);
+    assert!(city.governor.is_none());
+    assert!(city.worked_plots.is_empty());
+    assert!(city.production.is_none());
+    assert_eq!(game.board.get(origin_plot).unwrap().owner, Some(recipient));
+    let old_player = game.players.get(former_owner).unwrap();
+    assert_eq!(old_player.cities, vec![destination]);
+    assert_eq!(old_player.capital, Some(destination));
+    assert!(old_player.governors[0].city.is_none());
+    assert_eq!(old_player.governors[0].established_turn, 0);
+    let new_player = game.players.get(recipient).unwrap();
+    assert_eq!(new_player.cities, vec![origin]);
+    assert_eq!(new_player.capital, Some(origin));
+    assert!(!game.systems.pending_captures.contains_key(&origin));
+}
+
+#[test]
 fn active_snapshot_roundtrip_preserves_unit_path_progress() {
     let (r, mut g, _, b, u) = fixture(5);
     start(&r, &mut g, u, b);

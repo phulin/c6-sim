@@ -325,20 +325,6 @@ pub fn validate_levy(
         .map(|_| ())
         .map_err(str::to_owned)
 }
-fn transfer_unit(game: &mut Game, unit: UnitId, to: PlayerId) {
-    if let Some(u) = game.units.get_mut(unit) {
-        if let Some(p) = game.players.get_mut(u.owner) {
-            p.units.retain(|&id| id != unit);
-        }
-        u.owner = to;
-        if let Some(p) = game.players.get_mut(to)
-            && !p.units.contains(&unit)
-        {
-            p.units.push(unit);
-            p.units.sort();
-        }
-    }
-}
 pub(super) fn execute_levy(
     rules: &Ruleset,
     game: &mut Game,
@@ -347,7 +333,8 @@ pub(super) fn execute_levy(
 ) -> Result<(), &'static str> {
     let levy = prepare_levy(rules, game, actor, city_state)?;
     for &id in &levy.units {
-        transfer_unit(game, id, actor);
+        crate::lifecycle::transfer_unit(game, id, actor, crate::lifecycle::UnitTransfer::Levy)
+            .expect("validated levy players and units exist");
         if let Some(kind) = game.units.get(id).map(|u| u.kind.clone()) {
             on_unit_acquired(rules, game, actor, &kind);
         }
@@ -393,7 +380,8 @@ pub fn advance_levies(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
     for (i, cs, controller, units) in returning {
         for id in units {
             if game.units.get(id).is_some_and(|u| u.owner == controller) {
-                transfer_unit(game, id, cs);
+                crate::lifecycle::transfer_unit(game, id, cs, crate::lifecycle::UnitTransfer::Levy)
+                    .expect("recorded levy players and units exist");
             }
         }
         game.systems.diplomacy.levies[i].returned = true;

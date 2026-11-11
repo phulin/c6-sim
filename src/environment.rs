@@ -861,14 +861,10 @@ pub fn resolve_disaster(game: &mut Game, kind: DisasterKind, epicenter: PlotId, 
     let dead: Vec<_> = game
         .units
         .iter()
-        .filter(|(_, u)| u.hp <= 0)
-        .map(|(id, u)| (id, u.owner))
+        .filter_map(|(id, u)| (u.hp <= 0).then_some(id))
         .collect();
-    for (unit, owner) in dead {
-        game.units.remove(unit);
-        if let Some(p) = game.players.get_mut(owner) {
-            p.units.retain(|id| *id != unit);
-        }
+    for unit in dead {
+        crate::lifecycle::remove_unit(game, unit);
     }
     for victim in victims {
         crate::congress::disaster(game, victim);

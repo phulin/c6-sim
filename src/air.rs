@@ -1,5 +1,6 @@
 //! Approximate, public-documentation-inspired air operations. Decisions are external.
 mod wmd;
+use crate::lifecycle::remove_unit;
 use crate::research_boosts::{self, Event as ResearchEvent, Historical};
 use crate::{
     ids::*,
@@ -626,12 +627,6 @@ fn intercept(
     }
     damage
 }
-fn remove_unit(game: &mut Game, id: UnitId) {
-    crate::engine::remove_unit(game, id);
-    game.systems.air.aircraft.remove(&id);
-    crate::tactics::cleanup(game);
-}
-
 /// Synchronizes cargo after carrier movement; loss/capture of home base destroys its aircraft.
 pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let ids: Vec<_> = game.systems.air.aircraft.keys().copied().collect();

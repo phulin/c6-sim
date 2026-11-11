@@ -1,0 +1,263 @@
+//! Structural entity changes and their immediate gameplay references.
+use crate::{ids::*, model::*, rules::Ruleset};
+
+/// Insert a fully initialized unit. Callers supply the rules for its creation.
+pub(crate) fn insert_unit(game: &mut Game, unit: Unit) -> UnitId {
+    let owner = unit.owner;
+    let id = game.units.insert(unit);
+    game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+pub(crate) fn remove_unit(game: &mut Game, unit: UnitId) {
+    let Some(owner) = game.units.get(unit).map(|u| u.owner) else {
+        return;
+    };
+    crate::trade::unit_removed(game, unit);
+    crate::tactics::detach_unit(game, unit);
+    game.units.remove(unit);
+    if let Some(player) = game.players.get_mut(owner) {
+        player.units.retain(|id| *id != unit);
+    }
+
+    let tactics = &mut game.systems.tactics;
+    tactics.units.remove(&unit);
+    tactics.civilian_origins.remove(&unit);
+    tactics.liberation.remove(&unit);
+    tactics.free_promotions.remove(&unit);
+    tactics.promotion_levels.remove(&unit);
+
+    let religion = &mut game.systems.religion;
+    religion.promotion_choices.remove(&unit);
+    religion.extra_promotions.remove(&unit);
+    religion.initialized_units.remove(&unit);
+    religion.indulgence_cities.retain(|(id, _)| *id != unit);
+
+    let culture = &mut game.systems.culture;
+    culture.rock_bands.bands.remove(&unit);
+    culture.archaeologist_museum.remove(&unit);
+    culture.people_effects.unit_experience_percent.remove(&unit);
+    culture.people_effects.unit_movement.remove(&unit);
+    for person in &mut culture.people {
+        if person.location == crate::culture::PersonLocation::Unit(unit) {
+            person.location = crate::culture::PersonLocation::Retired;
+        }
+    }
+
+    game.systems.civilization.generals.remove(&unit);
+    game.systems.civilization.units.remove(&unit);
+    game.systems.geography.unit_gifts.remove(&unit);
+    game.systems.geography.fjord_visits.remove(&unit);
+    game.systems.npc.units.remove(&unit);
+    game.systems
+        .ordinary_content
+        .pyramids_charged_units
+        .remove(&unit);
+    // Carrier cargo follows the rules-aware air checkpoint, which reports its loss.
+    game.systems.air.aircraft.remove(&unit);
+    crate::espionage::unit_removed(game, unit);
+}
+
+pub(crate) enum UnitTransfer {
+    /// Captures and conversions that consume the unit's current orders.
+    Exhaust,
+    /// Conversions that preserve the unit's current movement and attacks.
+    Preserve,
+    /// Temporary control preserves orders and sorts the receiving roster.
+    Levy,
+}
+
+pub(crate) fn transfer_unit(
+    game: &mut Game,
+    unit: UnitId,
+    recipient: PlayerId,
+    transfer: UnitTransfer,
+) -> Result<(), String> {
+    let old_owner = game.units.get(unit).ok_or("unknown unit")?.owner;
+    // An expiring levy can return units to a defeated city-state.
+    if old_owner == recipient
+        || !game
+            .players
+            .get(recipient)
+            .is_some_and(|player| player.alive || matches!(transfer, UnitTransfer::Levy))
+    {
+        return Err("invalid unit recipient".into());
+    }
+    game.players
+        .get_mut(old_owner)
+        .ok_or("missing previous owner")?
+        .units
+        .retain(|id| *id != unit);
+    let player = game.players.get_mut(recipient).unwrap();
+    player.units.push(unit);
+    if matches!(transfer, UnitTransfer::Levy) {
+        player.units.sort();
+    }
+    if player.kind != PlayerKind::Barbarian {
+        game.systems.npc.units.remove(&unit);
+    }
+    let state = game.units.get_mut(unit).unwrap();
+    state.owner = recipient;
+    if matches!(transfer, UnitTransfer::Exhaust) {
+        state.movement = crate::MovementPoints::ZERO;
+        state.attacks_remaining = 0;
+        state.fortified = false;
+        state.fortified_turns = 0;
+    }
+    crate::tactics::detach_unit(game, unit);
+    game.systems.tactics.liberation.remove(&unit);
+    crate::trade::unit_removed(game, unit);
+    Ok(())
+}
+
+/// Register the city and its initial territory. The founder creates its center
+/// and assigns founding effects once the physical site is ready.
+pub(crate) fn insert_city(game: &mut Game, city: City) -> CityId {
+    let owner = city.owner;
+    let id = game.cities.insert(city);
+    game.players.get_mut(owner).unwrap().cities.push(id);
+    claim_territory(game, id, owner);
+    id
+}
+
+pub(crate) fn transfer_city(
+    game: &mut Game,
+    city: CityId,
+    recipient: PlayerId,
+) -> Result<(), String> {
+    let old_owner = game.cities.get(city).ok_or("unknown city")?.owner;
+    if !game.players.get(recipient).is_some_and(|p| p.alive) {
+        return Err("recipient must be alive".into());
+    }
+    if old_owner == recipient {
+        return Err("city already owned".into());
+    }
+    if !game.players.contains(old_owner) {
+        return Err("missing previous owner".into());
+    }
+
+    // Recall Traders while their former home and the previous owner still exist.
+    crate::trade::city_owner_changed(game, city);
+    lose_city(game, old_owner, city);
+    clear_governors(game, city);
+    game.players.get_mut(recipient).unwrap().cities.push(city);
+    crate::environment::disconnect_city_power(game, old_owner, city);
+
+    let state = game.cities.get_mut(city).unwrap();
+    state.owner = recipient;
+    state.governor = None;
+    state.worked_plots.clear();
+    crate::capital::city_gained(game, recipient, city);
+    crate::production::owner_changed(game, city);
+    claim_territory(game, city, recipient);
+    clear_ownership_decisions(game, city);
+    Ok(())
+}
+
+/// Remove a non-original-capital city and release its territory. Fog-of-war
+/// observations remain historical until the observing player sees those plots.
+pub fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), String> {
+    let owner = game.cities.get(city).ok_or("unknown city")?.owner;
+    if crate::capital::is_protected(game, city) {
+        return Err("original capital cannot be razed".into());
+    }
+    if !game.players.contains(owner) {
+        return Err("missing previous owner".into());
+    }
+
+    lose_city(game, owner, city);
+    crate::trade::city_removed(game, city);
+    crate::culture::on_city_removed(game, city);
+
+    let state = game.cities.remove(city).unwrap();
+    for &district in &state.districts {
+        game.districts.remove(district);
+        game.systems.environment.reactor_age.remove(&district);
+    }
+    for plot in state.territory {
+        if let Some(tile) = game.board.get_mut(plot) {
+            if tile.owner == Some(owner) {
+                tile.owner = None;
+            }
+            if tile.city == Some(city) {
+                tile.city = None;
+            }
+            if tile.district.is_some_and(|d| state.districts.contains(&d)) {
+                tile.district = None;
+            }
+            tile.wonder = None;
+        }
+    }
+
+    clear_governors(game, city);
+    game.world.wonders.retain(|_, id| *id != city);
+    for (_, religion) in game.world.religions.iter_mut() {
+        if religion.holy_city == Some(city) {
+            religion.holy_city = None;
+        }
+    }
+    clear_ownership_decisions(game, city);
+    game.systems
+        .diplomacy
+        .fez_converted
+        .retain(|(_, id)| *id != city);
+    game.systems.tactics.city_attacks.remove(&city);
+    game.systems.tactics.city_attack_counts.remove(&city);
+    game.systems.city_economy.cities.remove(&city);
+    crate::environment::disconnect_city_power(game, owner, city);
+    game.systems.geography.pamukkale_amenities.remove(&city);
+    game.systems.culture.people_effects.cities.remove(&city);
+    game.systems
+        .culture
+        .corporations
+        .pending_products
+        .remove(&city);
+
+    let religion = &mut game.systems.religion;
+    religion.converted.retain(|(_, id)| *id != city);
+    religion.dar_e_mehr_since.remove(&city);
+    religion.surviving_dar_e_mehr.remove(&city);
+    religion.population.remove(&city);
+    religion.secular_pressure.remove(&city);
+    religion.fractional_pressure.remove(&city);
+    religion.indulgence_cities.retain(|(_, id)| *id != city);
+
+    crate::espionage::reconcile(rules, game);
+    let _ = crate::air::reconcile(rules, game);
+    Ok(())
+}
+
+fn lose_city(game: &mut Game, owner: PlayerId, city: CityId) {
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .cities
+        .retain(|id| *id != city);
+    crate::capital::city_lost(game, owner, city);
+}
+
+fn claim_territory(game: &mut Game, city: CityId, owner: PlayerId) {
+    for &plot in &game.cities.get(city).unwrap().territory {
+        game.board.get_mut(plot).unwrap().owner = Some(owner);
+    }
+}
+
+fn clear_governors(game: &mut Game, city: CityId) {
+    for (_, player) in game.players.iter_mut() {
+        for governor in &mut player.governors {
+            if governor.city == Some(city) {
+                governor.city = None;
+                governor.established_turn = 0;
+            }
+        }
+    }
+}
+
+fn clear_ownership_decisions(game: &mut Game, city: CityId) {
+    game.systems.pending_captures.remove(&city);
+    let diplomacy = &mut game.systems.diplomacy;
+    diplomacy.occupations.remove(&city);
+    diplomacy.defections.remove(&city);
+    diplomacy.defection_rejections.remove(&city);
+    diplomacy.free_city_pressure.remove(&city);
+}

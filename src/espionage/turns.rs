@@ -1,11 +1,10 @@
 use super::*;
 
 pub(super) fn kill(game: &mut Game, id: UnitId) {
-    if let Some(u) = game.units.remove(id)
-        && let Some(p) = game.players.get_mut(u.owner)
-    {
-        p.units.retain(|u| *u != id);
-    }
+    crate::lifecycle::remove_unit(game, id);
+}
+
+pub(crate) fn unit_removed(game: &mut Game, id: UnitId) {
     game.systems.espionage.spies.remove(&id);
     game.systems
         .espionage

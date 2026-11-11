@@ -202,9 +202,7 @@ fn charge(g: &mut Game, id: UnitId) {
     u.charges -= 1;
     u.movement = crate::MovementPoints::ZERO;
     if u.charges == 0 && u.kind == "builder" {
-        let owner = u.owner;
-        g.units.remove(id);
-        g.players.get_mut(owner).unwrap().units.retain(|x| *x != id);
+        crate::lifecycle::remove_unit(g, id);
     }
 }
 pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
@@ -241,12 +239,7 @@ pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<St
                 crate::engine::transfer_unit(g, id, actor)
                     .expect("validated conversion actors and units exist");
             }
-            g.units.remove(unit);
-            g.players
-                .get_mut(actor)
-                .unwrap()
-                .units
-                .retain(|id| *id != unit);
+            crate::lifecycle::remove_unit(g, unit);
         }
         Command::CreateInfrastructure { unit, kind, plot } => {
             g.board.get_mut(plot).unwrap().improvement = Some(Improvement {

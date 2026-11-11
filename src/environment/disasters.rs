@@ -169,14 +169,10 @@ pub(super) fn advance_weather(game: &mut Game) {
     let dead: Vec<_> = game
         .units
         .iter()
-        .filter(|(_, u)| u.hp <= 0)
-        .map(|(id, u)| (id, u.owner))
+        .filter_map(|(id, u)| (u.hp <= 0).then_some(id))
         .collect();
-    for (id, owner) in dead {
-        game.units.remove(id);
-        if let Some(p) = game.players.get_mut(owner) {
-            p.units.retain(|u| *u != id);
-        }
+    for id in dead {
+        crate::lifecycle::remove_unit(game, id);
     }
     let weather = std::mem::take(&mut game.systems.environment.weather);
     for mut w in weather {

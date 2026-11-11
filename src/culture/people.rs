@@ -858,15 +858,13 @@ pub(super) fn activate(
                         .map(|(id, _)| id)
                         .collect();
                     for id in units {
-                        let u = game.units.get_mut(id).unwrap();
-                        let old = u.owner;
-                        u.owner = actor;
-                        game.players
-                            .get_mut(old)
-                            .unwrap()
-                            .units
-                            .retain(|u| *u != id);
-                        game.players.get_mut(actor).unwrap().units.push(id);
+                        crate::lifecycle::transfer_unit(
+                            game,
+                            id,
+                            actor,
+                            crate::lifecycle::UnitTransfer::Preserve,
+                        )
+                        .expect("validated conversion actors and units exist");
                     }
                 }
                 PersonEffect::Musketmen => {

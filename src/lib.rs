@@ -4,6 +4,7 @@ pub mod content;
 pub mod engine;
 pub mod hex;
 pub mod ids;
+mod lifecycle;
 pub mod model;
 pub mod movement;
 pub use movement::{MovementPoints, RouteTier};

@@ -587,7 +587,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::PurchaseNaturalist { city } => {
             let cost = naturalist_cost(game, actor);
             let plot = crate::query::deployment_plot(rules, game, city, "naturalist").unwrap();
-            let id = game.units.insert(Unit {
+            crate::lifecycle::insert_unit(game, Unit {
                 owner: actor,
                 kind: "naturalist".into(),
                 plot,
@@ -598,7 +598,6 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             });
             let p = game.players.get_mut(actor).unwrap();
             p.faith -= cost;
-            p.units.push(id);
             *game
                 .systems
                 .culture
@@ -638,7 +637,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 let plot =
                     crate::query::deployment_plot(rules, game, city, "great_prophet").unwrap();
                 let def = &rules.units["great_prophet"];
-                let unit = game.units.insert(Unit {
+                let unit = crate::lifecycle::insert_unit(game, Unit {
                     owner: actor,
                     kind: "great_prophet".into(),
                     plot,
@@ -647,7 +646,6 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                     charges: 1,
                     ..Unit::default()
                 });
-                game.players.get_mut(actor).unwrap().units.push(unit);
                 linked_unit = Some(unit);
             }
             game.systems.culture.claimed.insert(d.id.clone());
@@ -780,7 +778,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 origin,
                 location: to,
             });
-            consume_unit(game, actor, unit);
+            consume_unit(game, unit);
             crate::research_boosts::record(
                 game,
                 actor,
@@ -806,23 +804,18 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 u.charges -= 1;
                 u.movement = crate::MovementPoints::ZERO;
             } else {
-                consume_unit(game, actor, unit);
+                consume_unit(game, unit);
             }
         }
     }
     vec!["culture action completed".into()]
 }
-fn consume_unit(game: &mut Game, actor: PlayerId, id: UnitId) {
+fn consume_unit(game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.charges -= 1;
     u.movement = crate::MovementPoints::ZERO;
     if u.charges == 0 {
-        game.units.remove(id);
-        game.players
-            .get_mut(actor)
-            .unwrap()
-            .units
-            .retain(|u| *u != id);
+        crate::lifecycle::remove_unit(game, id);
     }
 }
 

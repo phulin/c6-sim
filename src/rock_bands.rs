@@ -371,7 +371,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::Purchase { city, name } => {
             let cost = purchase_cost(game, actor);
             let plot = crate::query::deployment_plot(rules, game, city, "rock_band").unwrap();
-            let unit = game.units.insert(Unit {
+            let unit = crate::lifecycle::insert_unit(game, Unit {
                 owner: actor,
                 kind: "rock_band".into(),
                 plot,
@@ -381,7 +381,6 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             });
             let p = game.players.get_mut(actor).unwrap();
             p.faith -= cost;
-            p.units.push(unit);
             *state_mut(game).purchased.entry(actor).or_default() += 1;
             state_mut(game).bands.insert(
                 unit,
@@ -499,13 +498,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             };
             state_mut(game).concerts.push(concert);
             if retired {
-                state_mut(game).bands.remove(&unit);
-                game.units.remove(unit);
-                game.players
-                    .get_mut(actor)
-                    .unwrap()
-                    .units
-                    .retain(|&u| u != unit);
+                crate::lifecycle::remove_unit(game, unit);
             } else {
                 let b = state_mut(game).bands.get_mut(&unit).unwrap();
                 b.performed.insert(plot);

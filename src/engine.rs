@@ -2,7 +2,8 @@ mod actions;
 pub(crate) mod capture;
 mod combat_context;
 mod knowledge;
-pub(crate) use actions::{obligations as observed_obligations, remove_unit};
+pub(crate) use crate::lifecycle::remove_unit;
+pub(crate) use actions::obligations as observed_obligations;
 pub(crate) use knowledge::observed_primitive_choices;
 mod events;
 pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event};
@@ -154,44 +155,7 @@ fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
 /// Transfer ownership while keeping authoritative membership and plot references coherent.
 /// Callers choose the recipient externally or through an explicit NPC system.
 pub fn transfer_city(game: &mut Game, city: CityId, new_owner: PlayerId) -> Result<(), String> {
-    let old_owner = game.cities.get(city).ok_or("unknown city")?.owner;
-    if !game.players.get(new_owner).is_some_and(|p| p.alive) {
-        return Err("recipient must be alive".into());
-    }
-    if old_owner == new_owner {
-        return Err("city already owned".into());
-    }
-    crate::trade::city_owner_changed(game, city);
-    let territory = game.cities.get(city).unwrap().territory.clone();
-    let old = game
-        .players
-        .get_mut(old_owner)
-        .ok_or("missing previous owner")?;
-    old.cities.retain(|c| *c != city);
-    crate::capital::city_lost(game, old_owner, city);
-    for (_, p) in game.players.iter_mut() {
-        for g in &mut p.governors {
-            if g.city == Some(city) {
-                g.city = None;
-                g.established_turn = 0;
-            }
-        }
-    }
-    game.players.get_mut(new_owner).unwrap().cities.push(city);
-    crate::environment::disconnect_city_power(game, old_owner, city);
-    let c = game.cities.get_mut(city).unwrap();
-    c.owner = new_owner;
-    c.governor = None;
-    c.worked_plots.clear();
-    crate::capital::city_gained(game, new_owner, city);
-    crate::production::owner_changed(game, city);
-    for p in territory {
-        game.board.get_mut(p).unwrap().owner = Some(new_owner);
-    }
-    game.systems.diplomacy.defections.remove(&city);
-    game.systems.diplomacy.defection_rejections.remove(&city);
-    game.systems.diplomacy.free_city_pressure.remove(&city);
-    Ok(())
+    crate::lifecycle::transfer_city(game, city, new_owner)
 }
 
 /// Complete the selected item when its investment and deployment permit it.
@@ -323,29 +287,12 @@ pub(crate) fn create_unit(
 
 /// Change a unit's owner while preserving identity and clearing incompatible orders.
 pub fn transfer_unit(game: &mut Game, unit: UnitId, new_owner: PlayerId) -> Result<(), String> {
-    let old_owner = game.units.get(unit).ok_or("unknown unit")?.owner;
-    if old_owner == new_owner || !game.players.get(new_owner).is_some_and(|p| p.alive) {
-        return Err("invalid unit recipient".into());
-    }
-    game.players
-        .get_mut(old_owner)
-        .ok_or("missing previous owner")?
-        .units
-        .retain(|id| *id != unit);
-    game.players.get_mut(new_owner).unwrap().units.push(unit);
-    let u = game.units.get_mut(unit).unwrap();
-    u.owner = new_owner;
-    u.movement = crate::MovementPoints::ZERO;
-    u.attacks_remaining = 0;
-    u.fortified = false;
-    u.fortified_turns = 0;
-    for (&id, state) in &mut game.systems.tactics.units {
-        if id == unit || state.escort == Some(unit) {
-            state.escort = None;
-        }
-    }
-    game.systems.tactics.liberation.remove(&unit);
-    Ok(())
+    crate::lifecycle::transfer_unit(
+        game,
+        unit,
+        new_owner,
+        crate::lifecycle::UnitTransfer::Exhaust,
+    )
 }
 
 /// Apply a free building effect through the same authoritative construction callback.

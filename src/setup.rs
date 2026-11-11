@@ -339,7 +339,7 @@ pub fn new_game_with_roster(
                 let charges = def
                     .charges
                     .saturating_add(crate::civilization::unit_charge_bonus(rules, player, kind));
-                let id = game.units.insert(Unit {
+                crate::lifecycle::insert_unit(&mut game, Unit {
                     owner,
                     kind: kind.into(),
                     plot: *start,
@@ -349,13 +349,12 @@ pub fn new_game_with_roster(
                     charges,
                     ..Unit::default()
                 });
-                game.players.get_mut(owner).unwrap().units.push(id);
             }
         } else {
             let territory = std::iter::once(*start)
                 .chain(game.board.neighbors(*start))
                 .collect();
-            let city = game.cities.insert(City {
+            let city = crate::lifecycle::insert_city(&mut game, City {
                 owner,
                 founder: owner,
                 name: format!("City State {}", i + 1 - config.major_players as usize),
@@ -374,15 +373,11 @@ pub fn new_game_with_roster(
                 ..District::default()
             });
             game.cities.get_mut(city).unwrap().districts.push(district);
-            for p in game.cities.get(city).unwrap().territory.clone() {
-                game.board.get_mut(p).unwrap().owner = Some(owner);
-            }
             let t = game.board.get_mut(*start).unwrap();
             t.city = Some(city);
             t.district = Some(district);
-            game.players.get_mut(owner).unwrap().cities.push(city);
             crate::capital::city_founded(&mut game, owner, city);
-            let id = game.units.insert(Unit {
+            crate::lifecycle::insert_unit(&mut game, Unit {
                 owner,
                 kind: "warrior".into(),
                 plot: *start,
@@ -391,7 +386,6 @@ pub fn new_game_with_roster(
                 attacks_remaining: 1,
                 ..Unit::default()
             });
-            game.players.get_mut(owner).unwrap().units.push(id);
         }
     }
     if config.barbarians {

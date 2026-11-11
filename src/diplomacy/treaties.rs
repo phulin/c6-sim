@@ -1040,8 +1040,6 @@ fn apply_extended_terms(game: &mut Game, from: PlayerId, to: PlayerId, t: &Terms
         );
     }
     for &city in &t.cities {
-        // A peacefully transferred city is no longer held by the original occupier.
-        game.systems.diplomacy.occupations.remove(&city);
         crate::engine::transfer_city(game, city, to).expect("validated city transfer");
         game.cities.get_mut(city).unwrap().occupied = false;
     }

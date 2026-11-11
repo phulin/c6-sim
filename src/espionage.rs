@@ -14,6 +14,7 @@ use crate::{ids::*, model::*, rules::*};
 pub use options::action_options;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+pub(crate) use turns::unit_removed;
 pub use turns::{on_player_turn, on_round, reconcile, success_probability, validate_state};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]

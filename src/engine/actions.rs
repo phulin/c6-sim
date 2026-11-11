@@ -631,7 +631,7 @@ pub(super) fn apply(
                 .collect();
             candidates.sort_by_key(|p| (game.board.distance(plot, *p).unwrap(), *p));
             territory.extend(candidates.into_iter().take(extra as usize));
-            let city = game.cities.insert(City {
+            let founded = City {
                 owner: actor,
                 founder: actor,
                 name: name.clone(),
@@ -642,10 +642,11 @@ pub(super) fn apply(
                 ),
                 hp: 200,
                 loyalty: 100,
-                territory: territory.clone(),
+                territory,
                 founded_turn: game.turn,
                 ..City::default()
-            });
+            };
+            let city = crate::lifecycle::insert_city(game, founded);
             let district = game.districts.insert(District {
                 city,
                 kind: "city_center".into(),
@@ -660,15 +661,11 @@ pub(super) fn apply(
                 ..District::default()
             });
             game.cities.get_mut(city).unwrap().districts.push(district);
-            for p in territory {
-                game.board.get_mut(p).unwrap().owner = Some(actor);
-            }
             let tile = game.board.get_mut(plot).unwrap();
             tile.city = Some(city);
             tile.district = Some(district);
             tile.improvement = None;
             tile.feature = None;
-            game.players.get_mut(actor).unwrap().cities.push(city);
             crate::capital::city_founded(game, actor, city);
             remove_unit(game, settler);
             assign_citizens(rules, game, city);
@@ -880,17 +877,6 @@ fn consume_charge(game: &mut Game, id: UnitId) {
         remove_unit(game, id);
     }
 }
-pub(crate) fn remove_unit(game: &mut Game, id: UnitId) {
-    crate::trade::unit_removed(game, id);
-    game.systems.culture.rock_bands.bands.remove(&id);
-    game.systems.geography.unit_gifts.remove(&id);
-    game.systems.geography.fjord_visits.remove(&id);
-    if let Some(u) = game.units.remove(id)
-        && let Some(p) = game.players.get_mut(u.owner)
-    {
-        p.units.retain(|x| *x != id);
-    }
-}
 pub(super) fn spawn_unit(
     rules: &Ruleset,
     game: &mut Game,
@@ -911,7 +897,7 @@ pub(super) fn spawn_unit_with_origin(
     source: ProductionSource,
 ) -> UnitId {
     let d = &rules.units[key];
-    let id = game.units.insert(Unit {
+    let unit = Unit {
         owner: actor,
         kind: key.into(),
         plot,
@@ -927,8 +913,8 @@ pub(super) fn spawn_unit_with_origin(
             ))
             .saturating_add(crate::environment::unit_charge_bonus(game, actor, key)),
         ..Unit::default()
-    });
-    game.players.get_mut(actor).unwrap().units.push(id);
+    };
+    let id = crate::lifecycle::insert_unit(game, unit);
     let allowance = query::unit_stats(rules, game, id)
         .expect("spawned unit has rule definition")
         .movement;

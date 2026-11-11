@@ -4,6 +4,7 @@ mod effects;
 mod promotions;
 mod view;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
+use crate::lifecycle::remove_unit;
 pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
 pub use effects::*;
 pub use promotions::{apostle_promotions, promotion_choices};
@@ -527,15 +528,6 @@ pub fn validate(
         Command::Purchase { city, kind } => purchase_allowed(rules, game, actor, *city, kind)?,
     }
     Ok(())
-}
-fn remove_unit(game: &mut Game, id: UnitId) {
-    game.systems.religion.promotion_choices.remove(&id);
-    game.systems.religion.extra_promotions.remove(&id);
-    if let Some(u) = game.units.remove(id)
-        && let Some(p) = game.players.get_mut(u.owner)
-    {
-        p.units.retain(|&i| i != id);
-    }
 }
 fn charge(game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();

@@ -1125,7 +1125,7 @@ pub(super) fn claim_unit_reward(
     };
     rewards.remove(index);
     let d = &rules.units[kind];
-    let id = game.units.insert(Unit {
+    crate::lifecycle::insert_unit(game, Unit {
         owner: actor,
         kind: kind.into(),
         plot,
@@ -1134,7 +1134,6 @@ pub(super) fn claim_unit_reward(
         attacks_remaining: 1,
         ..Default::default()
     });
-    game.players.get_mut(actor).unwrap().units.push(id);
     vec![format!("claimed {kind} reward")]
 }
 

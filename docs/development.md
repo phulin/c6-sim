@@ -13,6 +13,7 @@ Read [design](design.md) for the model and [the API contract](api-contract.md) f
 | `src/hex.rs`, `src/setup.rs`, `src/rng.rs` | Board geometry, generated starting worlds and explicit RNG streams |
 | `src/modifier.rs`, `src/yields.rs`, `src/query.rs` | Typed effects, fixed-point yield arithmetic and derived mechanics |
 | `src/engine.rs`, `src/engine/` | Simulator, checked commands, legal decisions, core actions and turn progression |
+| `src/lifecycle.rs` | Unit and city membership, territory changes and live references to removed entities |
 | `src/systems.rs`, `src/systems/` | Explicit advanced-system commands, upkeep and victory progression |
 | `src/visibility.rs` | Visibility, remembered tiles and policy-facing observations |
 | `src/policy.rs` | External policy interface, random major policy, NPC heuristics and self-play driver |
@@ -22,6 +23,8 @@ Read [design](design.md) for the model and [the API contract](api-contract.md) f
 `Game` stores authoritative mutable facts, phase and RNG state; `Arc<Ruleset>` shares immutable definitions. Queries derive yields, movement and eligibility. Stable IDs are never recycled. Ordered traversal and explicit random streams support deterministic replay. Yield, money and progress values use hundredths; population, movement and health use whole values.
 
 All major-player choices belong to external policies. Rule upkeep must not silently choose research, production, diplomatic responses or other decisions for them. Keep NPC heuristics explicit in policy code. Hosts have access to authoritative state; pass observations into untrusted or information-limited policies. Legal-command generation and validation must agree and must respect the intended information boundary.
+
+Gameplay systems choose the effects of a spawn, capture, levy, conversion or raze. Use the entity lifecycle for store and roster edits. Air-base losses and other rules-aware reconciliation run at their gameplay checkpoints. Historical records keep stable entity IDs after removal.
 
 ## Extend a rule end to end
 

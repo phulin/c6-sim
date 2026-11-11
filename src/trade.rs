@@ -565,14 +565,7 @@ pub fn plunder(
     let amount = (100_i64 * i64::from((100 + percent).max(0))).min(i64::from(i32::MAX)) as i32;
     game.players.get_mut(actor).unwrap().gold += amount;
     game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
-    crate::tactics::detach_unit(game, r.trader);
-    game.units.remove(r.trader);
-    game.players
-        .get_mut(r.owner)
-        .unwrap()
-        .units
-        .retain(|u| *u != r.trader);
-    crate::tactics::cleanup(game);
+    crate::lifecycle::remove_unit(game, r.trader);
     vec![format!("Trade route plundered for {} Gold", amount / 100)]
 }
 /// Foreign observations reveal a currently visible traveller, never its hidden itinerary.

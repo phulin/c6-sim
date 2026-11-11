@@ -1,4 +1,5 @@
 //! Explicit approximate tactical choices; no native game dependency.
+use crate::lifecycle::remove_unit;
 use crate::{
     ids::*,
     model::*,
@@ -635,12 +636,6 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
     }
     events
 }
-fn remove_unit(game: &mut Game, id: UnitId) {
-    unlink(game, id);
-    crate::engine::remove_unit(game, id);
-    cleanup(game);
-}
-
 pub fn escort(game: &Game, id: UnitId) -> Option<UnitId> {
     game.systems.tactics.units.get(&id).and_then(|s| s.escort)
 }

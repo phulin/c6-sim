@@ -129,6 +129,10 @@ fn levy_has_real_cost_stable_identity_and_returns_without_rng() {
         plot: PlotId(5),
         hp: 77,
         experience: 21,
+        movement: c6_sim::MovementPoints::ONE,
+        attacks_remaining: 2,
+        fortified: true,
+        fortified_turns: 2,
         ..Unit::default()
     });
     g.players.get_mut(cs).unwrap().units.push(u);
@@ -139,6 +143,11 @@ fn levy_has_real_cost_stable_identity_and_returns_without_rng() {
     d::levy_army(&r, &mut g, actor, cs);
     assert_eq!(g.units.get(u).unwrap().owner, actor);
     assert_eq!(g.units.get(u).unwrap().hp, 77);
+    assert_eq!(
+        g.units.get(u).unwrap().movement,
+        c6_sim::MovementPoints::ONE
+    );
+    assert_eq!(g.units.get(u).unwrap().attacks_remaining, 2);
     assert_eq!(g.players.get(actor).unwrap().gold, 100000 - cost);
     let expires = g.systems.diplomacy.levies.last().unwrap().expires;
     assert_eq!(expires, g.turn + 30);
@@ -148,7 +157,12 @@ fn levy_has_real_cost_stable_identity_and_returns_without_rng() {
     g.turn = expires;
     d::advance_levies(&r, &mut g);
     assert_eq!(g.units.get(u).unwrap().owner, cs);
-    assert_eq!(g.units.get(u).unwrap().experience, 21);
+    let returned = g.units.get(u).unwrap();
+    assert_eq!(returned.experience, 21);
+    assert_eq!(returned.movement, c6_sim::MovementPoints::ONE);
+    assert_eq!(returned.attacks_remaining, 2);
+    assert!(returned.fortified);
+    assert_eq!(returned.fortified_turns, 2);
     assert_eq!(rng, serde_json::to_string(&g.rng).unwrap());
 }
 #[test]

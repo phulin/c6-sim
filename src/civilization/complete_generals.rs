@@ -250,13 +250,7 @@ pub fn retire_general(
                 let u = g.units.get_mut(unit).unwrap();
                 u.hp = (u.hp - 30).max(0);
                 if u.hp == 0 {
-                    let owner = u.owner;
-                    g.units.remove(unit);
-                    g.players
-                        .get_mut(owner)
-                        .unwrap()
-                        .units
-                        .retain(|id| *id != unit);
+                    crate::lifecycle::remove_unit(g, unit);
                 }
             }
         }
@@ -284,7 +278,5 @@ pub fn retire_general(
         .or_default()
         .retired_generals
         .insert(identity);
-    g.systems.civilization.generals.remove(&id);
-    g.units.remove(id);
-    g.players.get_mut(actor).unwrap().units.retain(|u| *u != id);
+    crate::lifecycle::remove_unit(g, id);
 }
