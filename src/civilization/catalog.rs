@@ -1883,6 +1883,10 @@ fn install_units(r: &mut Ruleset) {
                 condition: crate::rules::StartMovementCondition::OpenTerrain,
                 amount: 2,
             }),
+            "viking_longship" => Some(crate::rules::StartMovementBonus {
+                condition: crate::rules::StartMovementCondition::CoastalWaters,
+                amount: 1,
+            }),
             "war_cart" => Some(crate::rules::StartMovementBonus {
                 condition: crate::rules::StartMovementCondition::OpenTerrain,
                 amount: 1,

@@ -90,6 +90,8 @@ pub struct UnitSupportAura {
 pub enum StartMovementCondition {
     OpenTerrain,
     EnemyTerritory,
+    /// Sea units starting on Coast terrain (not Ocean or land passages).
+    CoastalWaters,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartMovementBonus {
@@ -151,7 +153,7 @@ pub struct UnitDef {
     pub faith_cost: i32,
     pub maintenance: i32,
     pub movement: i32,
-    /// Additional land readiness; independent of the unit's name and civilization.
+    /// Additional conditional readiness; independent of the unit's name and civilization.
     #[serde(default)]
     pub start_movement_bonus: Option<StartMovementBonus>,
     pub sight: u32,

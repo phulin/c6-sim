@@ -1,0 +1,322 @@
+use c6_sim::{
+    Command, MovementPoints as Mp, Simulator, action_space,
+    content::stock_ruleset,
+    ids::{PlayerId, PlotId, UnitId},
+    model::{Terrain, Unit},
+    query, readiness,
+    rules::{Domain, StartMovementBonus, StartMovementCondition},
+    setup::{GameConfig, new_game},
+    visibility,
+};
+use std::sync::Arc;
+
+const A: PlayerId = PlayerId(0);
+const B: PlayerId = PlayerId(1);
+
+fn fixture() -> Simulator {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.units = Default::default();
+    game.systems.npc.villages.clear();
+    game.systems.geography = Default::default();
+    game.board.river_edges.clear();
+    game.board.cliff_edges.clear();
+    for (_, p) in game.players.iter_mut() {
+        p.units.clear();
+        p.technologies.insert("cartography".into());
+        p.known_cliff_edges.clear();
+        p.visible.extend(game.board.ids());
+        p.discovered = p.visible.clone();
+        p.research.selected = Some("pottery".into());
+        p.civic_research.selected = Some("code_of_laws".into());
+    }
+    for tile in &mut game.board.plots {
+        *tile = Default::default();
+        tile.terrain = Terrain::Coast;
+    }
+    Simulator {
+        rules: Arc::new(rules),
+        game,
+    }
+}
+fn add(s: &mut Simulator, kind: &str) -> UnitId {
+    let id = s.game.units.insert(Unit {
+        owner: A,
+        kind: kind.into(),
+        plot: PlotId(0),
+        hp: 100,
+        movement: Mp::ZERO,
+        movement_start: Some(Mp::ZERO),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    s.game.players.get_mut(A).unwrap().units.push(id);
+    id
+}
+fn activate(s: &mut Simulator) {
+    s.execute(A, Command::EndTurn).unwrap();
+    s.execute(B, Command::EndTurn).unwrap();
+    assert_eq!(s.game.active_player, A);
+}
+fn budget(s: &Simulator, id: UnitId) -> Mp {
+    s.game.units.get(id).unwrap().movement
+}
+fn step(s: &mut Simulator, id: UnitId, to: PlotId) {
+    visibility::refresh_visibility(&s.rules, &mut s.game);
+    let cmd = Command::MoveUnit { unit: id, to };
+    let observed = visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
+    assert!(action_space::from_observation(&s.rules, &observed).contains(&cmd));
+    assert!(s.decision().legal_commands.contains(&cmd));
+    s.execute(A, cmd).unwrap();
+}
+fn no_step(s: &mut Simulator, id: UnitId, to: PlotId) {
+    let cmd = Command::MoveUnit { unit: id, to };
+    let observed = visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
+    assert!(!action_space::from_observation(&s.rules, &observed).contains(&cmd));
+    assert!(!s.decision().legal_commands.contains(&cmd));
+    let before = s.snapshot_json().unwrap();
+    assert!(s.execute(A, cmd).is_err());
+    assert_eq!(before, s.snapshot_json().unwrap());
+}
+
+#[test]
+fn coast_start_assigns_four_real_steps_and_snapshot_continuation() {
+    let mut s = fixture();
+    let id = add(&mut s, "viking_longship");
+    assert_eq!(s.rules.units["viking_longship"].movement, 3);
+    activate(&mut s);
+    assert_eq!(budget(&s, id), Mp::from_whole(4));
+    assert_eq!(
+        s.game.units.get(id).unwrap().movement_start,
+        Some(Mp::from_whole(4))
+    );
+    // The bonus is not a dynamic query statistic or a cheaper Coast entry.
+    assert_eq!(
+        query::unit_stats(&s.rules, &s.game, id).unwrap().movement,
+        Mp::from_whole(3)
+    );
+    s.game.board.get_mut(PlotId(1)).unwrap().terrain = Terrain::Ocean;
+    let rng = s.game.rng.clone();
+    step(&mut s, id, PlotId(1));
+    assert_eq!(budget(&s, id), Mp::from_whole(3));
+    let mut restored =
+        Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
+    for to in [PlotId(2), PlotId(3), PlotId(4)] {
+        step(&mut s, id, to);
+        step(&mut restored, id, to);
+    }
+    assert_eq!(
+        s.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
+    assert_eq!(budget(&s, id), Mp::ZERO);
+    no_step(&mut s, id, PlotId(5));
+    assert_eq!(s.game.rng, rng);
+    activate(&mut s);
+    assert_eq!(budget(&s, id), Mp::from_whole(4));
+}
+
+#[test]
+fn ocean_start_gets_three_and_entering_coast_never_refunds_or_regrants() {
+    let mut s = fixture();
+    let id = add(&mut s, "viking_longship");
+    s.game.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Ocean;
+    activate(&mut s);
+    assert_eq!(budget(&s, id), Mp::from_whole(3));
+    for to in [PlotId(1), PlotId(0), PlotId(1)] {
+        step(&mut s, id, to);
+    }
+    assert_eq!(budget(&s, id), Mp::ZERO);
+    no_step(&mut s, id, PlotId(2));
+    activate(&mut s);
+    assert_eq!(budget(&s, id), Mp::from_whole(4));
+}
+
+#[test]
+fn capability_is_definition_driven_and_applies_only_to_sea_on_coast() {
+    let mut s = fixture();
+    let id = add(&mut s, "viking_longship");
+    Arc::make_mut(&mut s.rules)
+        .units
+        .get_mut("viking_longship")
+        .unwrap()
+        .start_movement_bonus = None;
+    activate(&mut s);
+    assert_eq!(budget(&s, id), Mp::from_whole(3));
+    let mut custom = s.rules.units["galley"].clone();
+    custom.start_movement_bonus = Some(StartMovementBonus {
+        condition: StartMovementCondition::CoastalWaters,
+        amount: 2,
+    });
+    Arc::make_mut(&mut s.rules)
+        .units
+        .insert("custom".into(), custom);
+    s.game.units.get_mut(id).unwrap().kind = "custom".into();
+    assert_eq!(
+        readiness::movement_allowance(&s.rules, &s.game, id),
+        Mp::from_whole(5)
+    );
+    // Coast is a terrain tag; no bonus for an adjacent-water land passage,
+    // nor for Ocean. Lake topology is not distinguished in this profile.
+    for terrain in [Terrain::Grassland, Terrain::Ocean] {
+        s.game.board.get_mut(PlotId(0)).unwrap().terrain = terrain;
+        assert_eq!(
+            readiness::movement_allowance(&s.rules, &s.game, id),
+            Mp::from_whole(3)
+        );
+    }
+}
+
+#[test]
+fn rules_admission_preserves_condition_specific_domains_and_checked_amounts() {
+    for (condition, domain, amount, valid) in [
+        (StartMovementCondition::CoastalWaters, Domain::Sea, 1, true),
+        (
+            StartMovementCondition::CoastalWaters,
+            Domain::Land,
+            1,
+            false,
+        ),
+        (StartMovementCondition::CoastalWaters, Domain::Air, 1, false),
+        (StartMovementCondition::CoastalWaters, Domain::Sea, 0, false),
+        (
+            StartMovementCondition::CoastalWaters,
+            Domain::Sea,
+            -1,
+            false,
+        ),
+        (
+            StartMovementCondition::CoastalWaters,
+            Domain::Sea,
+            i32::MAX,
+            false,
+        ),
+        (StartMovementCondition::OpenTerrain, Domain::Sea, 1, false),
+        (
+            StartMovementCondition::EnemyTerritory,
+            Domain::Sea,
+            1,
+            false,
+        ),
+    ] {
+        let mut s = fixture();
+        let d = Arc::make_mut(&mut s.rules).units.get_mut("galley").unwrap();
+        d.domain = domain;
+        d.start_movement_bonus = Some(StartMovementBonus { condition, amount });
+        let result = Simulator::new(s.rules, s.game);
+        if valid {
+            assert!(result.is_ok());
+        } else {
+            assert!(
+                result
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("invalid unit start movement bonus: galley")
+            );
+        }
+    }
+}
+
+#[test]
+fn policy_stacks_and_transfer_or_upgrade_never_grants_midturn_movement() {
+    let mut s = fixture();
+    let id = add(&mut s, "viking_longship");
+    s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(A);
+    let p = s.game.players.get_mut(A).unwrap();
+    p.government = "democracy".into();
+    p.policies.insert("logistics".into());
+    activate(&mut s);
+    assert_eq!(budget(&s, id), Mp::from_whole(5));
+    c6_sim::engine::transfer_unit(&s.rules, &mut s.game, id, B).unwrap();
+    assert_eq!(budget(&s, id), Mp::ZERO);
+    s.execute(A, Command::EndTurn).unwrap();
+    assert_eq!(budget(&s, id), Mp::from_whole(4));
+    s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(B);
+    s.game.players.get_mut(B).unwrap().gold = 1_000_000;
+    s.execute(B, Command::UpgradeUnit { unit: id }).unwrap();
+    assert_eq!(s.game.units.get(id).unwrap().kind, "caravel");
+    assert_eq!(budget(&s, id), Mp::ZERO);
+    assert!(s.rules.units["caravel"].start_movement_bonus.is_none());
+}
+
+#[test]
+fn production_and_purchase_use_deployment_terrain_then_next_coast_activation() {
+    use c6_sim::{engine::Currency, model::Production, production};
+    for purchase in [false, true] {
+        let mut s = fixture();
+        s.game.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Grassland;
+        let settler = add(&mut s, "settler");
+        let u = s.game.units.get_mut(settler).unwrap();
+        u.movement = Mp::from_whole(2);
+        u.movement_start = Some(Mp::from_whole(2));
+        s.execute(
+            A,
+            Command::FoundCity {
+                settler,
+                name: "Port".into(),
+            },
+        )
+        .unwrap();
+        let city = s.game.players.get(A).unwrap().cities[0];
+        let p = s.game.players.get_mut(A).unwrap();
+        p.civilization = "norway".into();
+        p.leader = "harald_hardrada".into();
+        p.technologies.insert("sailing".into());
+        p.gold = 1_000_000;
+        let item = Production::Unit("viking_longship".into());
+        if purchase {
+            s.execute(
+                A,
+                Command::Purchase {
+                    city,
+                    item,
+                    currency: Currency::Gold,
+                },
+            )
+            .unwrap();
+        } else {
+            let cost = query::production_cost_in_city(&s.rules, &s.game, city, &item).unwrap();
+            production::select(&s.rules, &mut s.game, city, item).unwrap();
+            production::add(&s.rules, &mut s.game, city, cost).unwrap();
+            assert!(c6_sim::engine::complete_city_production(
+                &s.rules,
+                &mut s.game,
+                city,
+                &mut Vec::new()
+            ));
+        }
+        let id = s
+            .game
+            .players
+            .get(A)
+            .unwrap()
+            .units
+            .iter()
+            .copied()
+            .find(|id| s.game.units.get(*id).unwrap().kind == "viking_longship")
+            .unwrap();
+        assert_eq!(s.game.units.get(id).unwrap().plot, PlotId(0));
+        assert_eq!(budget(&s, id), Mp::from_whole(3));
+        step(&mut s, id, PlotId(1));
+        assert_eq!(budget(&s, id), Mp::from_whole(2));
+        production::select(
+            &s.rules,
+            &mut s.game,
+            city,
+            Production::Unit("warrior".into()),
+        )
+        .unwrap();
+        activate(&mut s);
+        assert_eq!(budget(&s, id), Mp::from_whole(4));
+    }
+}

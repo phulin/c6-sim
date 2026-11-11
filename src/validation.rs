@@ -612,7 +612,16 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     for (key, d) in &rules.units {
         require(
             d.start_movement_bonus.is_none_or(|bonus| {
-                d.domain == crate::rules::Domain::Land
+                let domain = match bonus.condition {
+                    crate::rules::StartMovementCondition::CoastalWaters => {
+                        crate::rules::Domain::Sea
+                    }
+                    crate::rules::StartMovementCondition::OpenTerrain
+                    | crate::rules::StartMovementCondition::EnemyTerritory => {
+                        crate::rules::Domain::Land
+                    }
+                };
+                d.domain == domain
                     && bonus.amount > 0
                     && d.movement.checked_add(bonus.amount).is_some()
             }),

@@ -15,25 +15,42 @@ fn individual_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> MovementPoi
         return MovementPoints::ZERO;
     };
     let conditional = definition.start_movement_bonus.filter(|bonus| {
-        // Deliberate land-only simulator contract: water/embarked transport does
-        // not acquire either tactical land bonus, even in hostile owned waters.
-        definition.domain == Domain::Land
-            && !unit.embarked
+        !unit.embarked
             && game.board.get(unit.plot).is_some_and(|tile| {
-                !matches!(
-                    tile.terrain,
-                    Terrain::Coast | Terrain::Ocean | Terrain::Mountain
-                ) && match bonus.condition {
-                    StartMovementCondition::OpenTerrain => {
-                        !tile.hills
-                            && !matches!(
-                                tile.feature,
-                                Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
-                            )
+                match bonus.condition {
+                    StartMovementCondition::CoastalWaters => {
+                        definition.domain == Domain::Sea && tile.terrain == Terrain::Coast
                     }
-                    StartMovementCondition::EnemyTerritory => tile.owner.is_some_and(|owner| {
-                        owner != unit.owner && crate::systems::is_at_war(game, unit.owner, owner)
-                    }),
+                    StartMovementCondition::OpenTerrain
+                    | StartMovementCondition::EnemyTerritory => {
+                        // Tactical land conditions remain unavailable to sea
+                        // units, embarked transport, and impassable land.
+                        definition.domain == Domain::Land
+                            && !matches!(
+                                tile.terrain,
+                                Terrain::Coast | Terrain::Ocean | Terrain::Mountain
+                            )
+                            && match bonus.condition {
+                                StartMovementCondition::OpenTerrain => {
+                                    !tile.hills
+                                        && !matches!(
+                                            tile.feature,
+                                            Some(
+                                                Feature::Woods
+                                                    | Feature::Rainforest
+                                                    | Feature::Marsh
+                                            )
+                                        )
+                                }
+                                StartMovementCondition::EnemyTerritory => {
+                                    tile.owner.is_some_and(|owner| {
+                                        owner != unit.owner
+                                            && crate::systems::is_at_war(game, unit.owner, owner)
+                                    })
+                                }
+                                StartMovementCondition::CoastalWaters => unreachable!(),
+                            }
+                    }
                 }
             })
     });
