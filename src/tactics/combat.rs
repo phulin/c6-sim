@@ -460,7 +460,7 @@ pub fn wall_level(game: &Game, city: CityId) -> u8 {
     c.districts
         .iter()
         .filter_map(|id| game.districts.get(*id))
-        .flat_map(|d| d.buildings.iter())
+        .flat_map(|d| d.buildings.unpillaged())
         .map(|k| match k.as_str() {
             "ancient_walls" => 1,
             "medieval_walls" => 2,

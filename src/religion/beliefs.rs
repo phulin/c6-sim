@@ -301,7 +301,7 @@ pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
             c.districts.iter().any(|id| {
                 game.districts
                     .get(*id)
-                    .is_some_and(|d| d.pillaged && d.buildings.contains("dar_e_mehr"))
+                    .is_some_and(|d| d.pillaged && d.buildings.is_unpillaged("dar_e_mehr"))
             })
         });
     if surviving {
@@ -361,7 +361,7 @@ fn follower_yields(rules: &Ruleset, game: &Game, city: CityId, religion: Religio
             .collect();
         let per_route: i32 = holy
             .iter()
-            .map(|d| 200 + 200 * d.buildings.len() as i32)
+            .map(|d| 200 + 200 * d.operating_buildings().count() as i32)
             .sum();
         let international = game
             .trade_routes

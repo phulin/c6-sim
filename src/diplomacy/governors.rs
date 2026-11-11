@@ -696,8 +696,7 @@ pub fn modify_city_yields(game: &Game, city: CityId, mut base: Yields) -> Yields
             .filter_map(|&id| game.districts.get(id))
             .filter(|d| crate::production::district_operational(d))
             .map(|d| {
-                d.buildings
-                    .iter()
+                d.operating_buildings()
                     .filter(|k| {
                         matches!(
                             k.as_str(),
@@ -1005,7 +1004,7 @@ pub fn renewable_extra_power(game: &Game, city: CityId) -> u32 {
             .filter(|&&id| {
                 game.districts.get(id).is_some_and(|d| {
                     crate::production::district_operational(d)
-                        && d.buildings.contains("hydroelectric_dam")
+                        && d.building_operational("hydroelectric_dam")
                 })
             })
             .count() as u32)

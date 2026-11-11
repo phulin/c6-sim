@@ -182,9 +182,9 @@ fn score_counts_completed_assets_and_historical_recruitment() {
         tactics::validate(&rules, &game, B, &command).unwrap();
         tactics::apply(&rules, &mut game, B, command);
     }
-    assert!(game.districts.get(district).unwrap().buildings.is_empty());
-    assert!(game.districts.get(district).unwrap().pillaged);
-    assert!(game.systems.tactics.pillaged_buildings[&district].contains("shrine"));
+    let holy_site = game.districts.get(district).unwrap();
+    assert!(holy_site.pillaged);
+    assert!(holy_site.buildings.is_pillaged("shrine"));
     assert_eq!(score_breakdown(&rules, &game, A), Some(score));
 
     // Resolve the retained inventory according to current ownership. The Palace

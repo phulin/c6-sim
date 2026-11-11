@@ -16,23 +16,37 @@ pub fn has_building(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> b
         .get(city)
         .into_iter()
         .flat_map(|c| c.districts.iter())
-        .filter_map(|id| game.districts.get(*id).map(|d| (*id, d)))
-        .filter(|(_, d)| crate::production::district_operational(d))
-        .any(|(id, d)| {
-            d.buildings.iter().any(|k| {
-                !game
-                    .systems
-                    .tactics
-                    .pillaged_buildings
-                    .get(&id)
-                    .is_some_and(|set| set.contains(k))
-                    && crate::civilization::is_kind(
-                        rules,
-                        crate::civilization::ContentKind::Building,
-                        k,
-                        kind,
-                    )
-            })
+        .filter_map(|id| game.districts.get(*id))
+        .flat_map(District::operating_buildings)
+        .any(|key| {
+            crate::civilization::is_kind(
+                rules,
+                crate::civilization::ContentKind::Building,
+                key,
+                kind,
+            )
+        })
+}
+
+pub(super) fn has_installed_building(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: &str,
+) -> bool {
+    game.cities
+        .get(city)
+        .into_iter()
+        .flat_map(|c| &c.districts)
+        .filter_map(|id| game.districts.get(*id))
+        .flat_map(|d| d.buildings.installed())
+        .any(|key| {
+            crate::civilization::is_kind(
+                rules,
+                crate::civilization::ContentKind::Building,
+                key,
+                kind,
+            )
         })
 }
 
@@ -159,7 +173,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                         crate::production::district_operational(d)
                             && matches!(d.kind.as_str(), "government_plaza" | "diplomatic_quarter")
                     })
-                    .map(|d| d.buildings.len() as i32)
+                    .map(|d| d.operating_buildings().count() as i32)
                     .sum::<i32>()
                     + i32::from(
                         game.players

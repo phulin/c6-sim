@@ -51,7 +51,7 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
         DisasterKind::NuclearAccident => game
             .districts
             .iter()
-            .any(|(_, d)| d.plot == id && d.buildings.contains("nuclear_power_plant")),
+            .any(|(_, d)| d.plot == id && d.buildings.is_unpillaged("nuclear_power_plant")),
     }
 }
 pub fn disaster_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {

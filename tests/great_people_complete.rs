@@ -259,7 +259,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                 .get_mut(id)
                 .unwrap()
                 .buildings
-                .insert("temple".into());
+                .install("temple".into());
             target = Target::Slot(Slot {
                 city: c,
                 building: "temple".into(),
@@ -358,7 +358,7 @@ fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
             .get(district(&g, c, "campus"))
             .unwrap()
             .buildings
-            .contains("library")
+            .is_installed("library")
     );
     assert_eq!(culture::person_city_yields(&r, &g, c).science, 100);
     let id = person(&mut g, "jane_drew", PlotId(65));
@@ -580,7 +580,7 @@ fn optional_corporation_consumes_unused_merchant_and_products_require_external_p
         .get_mut(hub)
         .unwrap()
         .buildings
-        .insert("stock_exchange".into());
+        .install("stock_exchange".into());
     let item = Production::Project("create_product".into());
     let city = g.cities.get_mut(c).unwrap();
     city.production = Some(item.clone());

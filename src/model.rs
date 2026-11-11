@@ -217,8 +217,124 @@ pub struct District {
     pub city: CityId,
     pub kind: Key,
     pub plot: PlotId,
-    pub buildings: BTreeSet<Key>,
+    pub buildings: BuildingInventory,
     pub pillaged: bool,
+}
+
+impl District {
+    pub fn building_operational(&self, key: &str) -> bool {
+        crate::production::district_operational(self) && self.buildings.is_unpillaged(key)
+    }
+
+    pub fn operating_buildings(&self) -> impl Iterator<Item = &Key> {
+        crate::production::district_operational(self)
+            .then(|| self.buildings.unpillaged())
+            .into_iter()
+            .flatten()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BuildingStatus {
+    Intact,
+    Pillaged,
+}
+
+/// The district owns all installed buildings in content-key order. The
+/// district's own pillage flag suspends operation without changing this inventory.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BuildingInventory(BTreeMap<Key, BuildingStatus>);
+
+impl BuildingInventory {
+    pub fn status(&self, key: &str) -> Option<BuildingStatus> {
+        self.0.get(key).copied()
+    }
+
+    pub fn is_installed(&self, key: &str) -> bool {
+        self.0.contains_key(key)
+    }
+
+    pub fn is_unpillaged(&self, key: &str) -> bool {
+        self.status(key) == Some(BuildingStatus::Intact)
+    }
+
+    pub fn is_pillaged(&self, key: &str) -> bool {
+        self.status(key) == Some(BuildingStatus::Pillaged)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn installed(&self) -> impl Iterator<Item = &Key> {
+        self.0.keys()
+    }
+
+    pub fn unpillaged(&self) -> impl Iterator<Item = &Key> {
+        self.with_status(BuildingStatus::Intact)
+    }
+
+    pub fn pillaged(&self) -> impl Iterator<Item = &Key> {
+        self.with_status(BuildingStatus::Pillaged)
+    }
+
+    fn with_status(&self, wanted: BuildingStatus) -> impl Iterator<Item = &Key> {
+        self.0
+            .iter()
+            .filter_map(move |(key, &status)| (status == wanted).then_some(key))
+    }
+
+    pub fn install(&mut self, key: Key) {
+        self.0.entry(key).or_insert(BuildingStatus::Intact);
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+
+    pub fn set_pillaged(&mut self, key: &str, pillaged: bool) {
+        if let Some(status) = self.0.get_mut(key) {
+            *status = if pillaged {
+                BuildingStatus::Pillaged
+            } else {
+                BuildingStatus::Intact
+            };
+        }
+    }
+
+    pub fn pillage_all(&mut self) -> bool {
+        let mut changed = false;
+        for status in self.0.values_mut() {
+            changed |= *status == BuildingStatus::Intact;
+            *status = BuildingStatus::Pillaged;
+        }
+        changed
+    }
+}
+
+impl Extend<Key> for BuildingInventory {
+    fn extend<I: IntoIterator<Item = Key>>(&mut self, iter: I) {
+        for key in iter {
+            self.install(key);
+        }
+    }
+}
+
+impl FromIterator<Key> for BuildingInventory {
+    fn from_iter<I: IntoIterator<Item = Key>>(iter: I) -> Self {
+        Self(
+            iter.into_iter()
+                .map(|key| (key, BuildingStatus::Intact))
+                .collect(),
+        )
+    }
+}
+
+impl<const N: usize> From<[Key; N]> for BuildingInventory {
+    fn from(keys: [Key; N]) -> Self {
+        keys.into_iter().collect()
+    }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Unit {

@@ -79,8 +79,8 @@ pub fn base_info(rules: &Ruleset, game: &Game, base: Base) -> Option<(PlayerId, 
                     (
                         c.owner,
                         d.plot,
-                        2 + 3 * usize::from(d.buildings.contains("hangar"))
-                            + 3 * usize::from(d.buildings.contains("airport"))
+                        2 + 3 * usize::from(d.building_operational("hangar"))
+                            + 3 * usize::from(d.building_operational("airport"))
                             + crate::culture::district_bonus(
                                 game,
                                 id,

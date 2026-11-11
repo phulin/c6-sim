@@ -80,7 +80,7 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
             && crate::production::district_operational(d)
         {
             total += rules.districts.get(&d.kind).map_or(0, |d| d.housing);
-            for b in &d.buildings {
+            for b in d.operating_buildings() {
                 total += rules.buildings.get(b).map_or(0, |b| b.housing);
             }
         }
@@ -117,7 +117,7 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
             && crate::production::district_operational(d)
         {
             total += rules.districts.get(&d.kind).map_or(0, |d| d.amenities);
-            for b in &d.buildings {
+            for b in d.operating_buildings() {
                 total += rules.buildings.get(b).map_or(0, |b| b.amenities);
             }
         }
@@ -299,7 +299,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
                 y += def.base_yields;
             }
             y += district_adjacency(rules, game, d.plot, &d.kind);
-            for b in &d.buildings {
+            for b in d.operating_buildings() {
                 if let Some(def) = rules.buildings.get(b) {
                     let family = rules
                         .unique_content
@@ -1017,7 +1017,7 @@ pub(crate) fn modifiers<'a>(
                 .get(*id)
                 .filter(|d| crate::production::district_operational(d))
             {
-                for key in &d.buildings {
+                for key in d.operating_buildings() {
                     if let Some(b) = rules.buildings.get(key) {
                         result.extend(b.modifiers.iter().filter(|m| relevant(source, m)));
                     }

@@ -88,7 +88,7 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
                         city.districts
                             .iter()
                             .filter_map(|id| game.districts.get(*id))
-                            .find(|d| d.buildings.contains(&s.building))
+                            .find(|d| d.building_operational(&s.building))
                             .map(|d| d.plot)
                     })
                     .unwrap_or(city.plot);

@@ -81,7 +81,6 @@ pub fn raze(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), String
     let districts = c.districts;
     for id in &districts {
         game.districts.remove(*id);
-        game.systems.tactics.pillaged_buildings.remove(id);
     }
     for plot in &c.territory {
         if let Some(p) = game.board.get_mut(*plot) {

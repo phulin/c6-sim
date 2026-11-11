@@ -103,7 +103,6 @@ pub struct CityConstructionFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub district_purchase: Option<DistrictPurchaseTerms>,
     pub air_deployment_plots: BTreeSet<PlotId>,
-    pub pillaged_buildings: BTreeMap<DistrictId, BTreeSet<Key>>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConstructionFacts {
@@ -133,17 +132,6 @@ fn unit_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(
 }
 fn building_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(), String> {
     crate::ordinary_content::building_allowed(rules, game, city, kind)?;
-    if game.cities.get(city).is_some_and(|c| {
-        c.districts.iter().any(|id| {
-            game.systems
-                .tactics
-                .pillaged_buildings
-                .get(id)
-                .is_some_and(|keys| keys.contains(kind))
-        })
-    }) {
-        return Err("pillaged building requires repair production".into());
-    }
     if kind == "flood_barrier" && crate::environment::coastal_lowland_count(game, city) == 0 {
         return Err("flood barrier requires unsubmerged coastal lowland territory".into());
     }
@@ -178,11 +166,6 @@ fn city_facts(
         extra_specialty_districts: extra_specialty_districts(game, city),
         ..Default::default()
     };
-    for id in &c.districts {
-        if let Some(keys) = game.systems.tactics.pillaged_buildings.get(id) {
-            facts.pillaged_buildings.insert(*id, keys.clone());
-        }
-    }
     for item in items {
         let key = match item {
             Production::Unit(k) => {
@@ -379,7 +362,7 @@ struct DistrictFacts<'a> {
     city: CityId,
     kind: &'a str,
     pillaged: bool,
-    buildings: Option<&'a BTreeSet<Key>>,
+    buildings: Option<&'a BuildingInventory>,
     plot: PlotId,
 }
 impl<'a> DistrictFacts<'a> {
@@ -483,7 +466,7 @@ impl<'a> PlacementMap<'a> {
         if building {
             d.buildings.map_or(Check::Unknown, |keys| {
                 Check::from(
-                    keys.iter()
+                    keys.unpillaged()
                         .any(|k| civilization::is_kind(rules, ContentKind::Building, k, kind)),
                 )
             })
@@ -1263,19 +1246,23 @@ fn eligibility(
                 return Err("building district is contaminated by fallout".into());
             }
             let buildings = district.buildings.ok_or("own building state unavailable")?;
-            if buildings.contains(k) {
-                return Err("building already present".into());
+            match buildings.status(k) {
+                Some(BuildingStatus::Pillaged) => {
+                    return Err("pillaged building requires repair production".into());
+                }
+                Some(BuildingStatus::Intact) => return Err("building already present".into()),
+                None => {}
             }
             if d.prerequisite_building.as_ref().is_some_and(|key| {
                 !buildings
-                    .iter()
+                    .unpillaged()
                     .any(|actual| civilization::is_kind(rules, ContentKind::Building, actual, key))
             }) {
                 return Err("prerequisite building missing".into());
             }
             if !d.prerequisite_building_any.is_empty()
                 && !d.prerequisite_building_any.iter().any(|base| {
-                    buildings.iter().any(|actual| {
+                    buildings.unpillaged().any(|actual| {
                         civilization::is_kind(rules, ContentKind::Building, actual, base)
                     })
                 })
@@ -1284,7 +1271,7 @@ fn eligibility(
             }
             if d.mutually_exclusive_buildings.iter().any(|base| {
                 buildings
-                    .iter()
+                    .installed()
                     .any(|actual| civilization::is_kind(rules, ContentKind::Building, actual, base))
             }) {
                 return Err("mutually exclusive building already present".into());
@@ -1370,27 +1357,23 @@ fn eligibility(
                     if district.pillaged {
                         return Err("repair district before its buildings".into());
                     }
-                    if !cf
-                        .pillaged_buildings
-                        .get(&id)
-                        .is_some_and(|keys| keys.contains(building))
-                    {
+                    let buildings = district.buildings.ok_or("own building state unavailable")?;
+                    if !buildings.is_pillaged(building) {
                         return Err("building is intact or not present".into());
                     }
                     let def = rules
                         .buildings
                         .get(building)
                         .ok_or("unknown repair building")?;
-                    let active = district.buildings.ok_or("own building state unavailable")?;
                     if def
                         .prerequisite_building
                         .as_ref()
-                        .is_some_and(|key| !active.contains(key))
+                        .is_some_and(|key| !buildings.is_unpillaged(key))
                         || !def.prerequisite_building_any.is_empty()
                             && !def
                                 .prerequisite_building_any
                                 .iter()
-                                .any(|key| active.contains(key))
+                                .any(|key| buildings.is_unpillaged(key))
                     {
                         return Err("repair prerequisite building first".into());
                     }
@@ -1642,12 +1625,16 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                 )));
             }
         }
-        for (id, keys) in &cf.pillaged_buildings {
-            for building in keys {
-                items.push(Production::Repair(crate::tactics::RepairTarget::Building {
-                    district: *id,
-                    building: building.clone(),
-                }));
+        for (id, d) in &map.districts {
+            if d.city == *city
+                && let Some(buildings) = d.buildings
+            {
+                for building in buildings.pillaged() {
+                    items.push(Production::Repair(crate::tactics::RepairTarget::Building {
+                        district: *id,
+                        building: building.clone(),
+                    }));
+                }
             }
         }
         let context = ConstructionContext {

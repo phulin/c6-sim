@@ -130,8 +130,8 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                 }) {
                     campuses += i64::from(d.kind == "campus");
                     spaceports += i64::from(d.kind == "spaceport");
-                    athletics += i64::from(d.buildings.contains("stadium"))
-                        + i64::from(d.buildings.contains("aquatics_center"));
+                    athletics += i64::from(d.building_operational("stadium"))
+                        + i64::from(d.building_operational("aquatics_center"));
                 }
                 let increment = match c.kind {
                     ScoredKind::WorldGames => athletics.saturating_mul(1000),
@@ -277,8 +277,8 @@ pub fn competition_tourism(game: &Game, city: CityId) -> i32 {
         .filter_map(|id| game.districts.get(*id))
         .map(|d| {
             i32::from(d.kind == "campus") * b.campus_tourism
-                + (i32::from(d.buildings.contains("stadium"))
-                    + i32::from(d.buildings.contains("aquatics_center")))
+                + (i32::from(d.building_operational("stadium"))
+                    + i32::from(d.building_operational("aquatics_center")))
                     * b.athletic_tourism
         })
         .sum::<i32>()
@@ -316,8 +316,8 @@ pub fn resource_accumulation_bonus(game: &Game, city: CityId) -> i32 {
         .iter()
         .filter_map(|id| game.districts.get(*id))
         .map(|d| {
-            i32::from(d.buildings.contains("university")) * b.university_resources
-                + i32::from(d.buildings.contains("research_lab")) * b.laboratory_resources
+            i32::from(d.building_operational("university")) * b.university_resources
+                + i32::from(d.building_operational("research_lab")) * b.laboratory_resources
         })
         .sum()
 }

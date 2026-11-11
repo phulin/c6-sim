@@ -502,16 +502,16 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
         if has(r, p, Trait::GrandBarays) && fam == "aqueduct" {
             out += y(0, 0, 0, 0, 0, c.population as i32);
         }
-        if d.buildings.contains("madrasa") {
+        if d.building_operational("madrasa") {
             out.faith += crate::query::district_adjacency(r, g, d.plot, &d.kind).science;
         }
         if has(r, p, Trait::MonasteriesKing) && fam == "holy_site" {
             out.food += crate::query::district_adjacency(r, g, d.plot, &d.kind).faith;
         }
-        if d.buildings.contains("tsikhe") && golden(g, c.owner) {
+        if d.building_operational("tsikhe") && golden(g, c.owner) {
             out.faith += 400;
         }
-        if d.buildings.contains("prasat") {
+        if d.building_operational("prasat") {
             out.culture += c.population as i32 * 50;
         }
     }
@@ -595,7 +595,7 @@ pub fn city_percent(r: &Ruleset, g: &Game, id: CityId) -> Yields {
             .filter_map(|id| g.districts.get(*id))
             .any(|d| {
                 crate::production::district_operational(d)
-                    && d.buildings.iter().any(|k| is_worship(k))
+                    && d.operating_buildings().any(|k| is_worship(k))
             })
     {
         out.science += 10;
@@ -740,7 +740,7 @@ pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base:
         && t.district
             .and_then(|id| g.districts.get(id))
             .is_some_and(|d| {
-                crate::production::district_operational(d) && d.buildings.contains("stave_church")
+                crate::production::district_operational(d) && d.building_operational("stave_church")
             })
     {
         out.faith += 100

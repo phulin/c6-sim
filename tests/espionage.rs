@@ -166,7 +166,7 @@ fn mission_effects_rng_and_promotion() {
                     .get_mut(d)
                     .unwrap()
                     .buildings
-                    .insert("market".into());
+                    .install("market".into());
             }
             Mission::SabotageProduction => {
                 g.districts
@@ -236,10 +236,15 @@ fn mission_effects_rng_and_promotion() {
             }
             Mission::SabotageProduction => {
                 assert!(!g.districts.get(d).unwrap().pillaged);
-                assert!(g.districts.get(d).unwrap().buildings.is_empty());
+                let district = g.districts.get(d).unwrap();
+                assert!(district.operating_buildings().next().is_none());
                 assert_eq!(
-                    g.systems.tactics.pillaged_buildings[&d],
-                    ["factory".into(), "workshop".into()].into()
+                    district
+                        .buildings
+                        .pillaged()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>(),
+                    ["factory", "workshop"]
                 );
                 assert_eq!(c6_sim::production::progress(&g, away), 9000);
             }
@@ -407,7 +412,7 @@ fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .insert("amphitheater".into());
+        .install("amphitheater".into());
     let own_d = g.districts.insert(District {
         city: home,
         kind: "city_center".into(),
@@ -639,7 +644,7 @@ fn research_history_records_effect_success_and_defender_kills_only() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .insert("market".into());
+        .install("market".into());
     act(
         &r,
         &mut g,

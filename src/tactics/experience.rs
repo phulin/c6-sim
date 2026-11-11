@@ -113,7 +113,7 @@ pub fn training_experience_percent(rules: &Ruleset, game: &Game, city: CityId, k
         .iter()
         .filter_map(|id| game.districts.get(*id))
         .filter(|d| !d.pillaged)
-        .flat_map(|d| d.buildings.iter())
+        .flat_map(|d| d.operating_buildings())
         .map(|k| {
             rules
                 .unique_content

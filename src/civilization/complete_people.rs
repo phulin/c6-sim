@@ -128,7 +128,7 @@ pub fn gp_city_points(r: &Ruleset, g: &Game, id: CityId, class: Class) -> i32 {
             && c.districts
                 .iter()
                 .filter_map(|id| g.districts.get(*id))
-                .any(|d| d.buildings.iter().any(|k| is_worship(k)))
+                .any(|d| d.operating_buildings().any(|k| is_worship(k)))
         {
             n += 100;
         }

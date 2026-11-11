@@ -101,7 +101,7 @@ fn loyalty_breakdown_inner(rules: Option<&Ruleset>, game: &Game, city: CityId) -
         monument: i32::from(c.districts.iter().any(|&id| {
             game.districts
                 .get(id)
-                .is_some_and(|d| !d.pillaged && d.buildings.contains("monument"))
+                .is_some_and(|d| d.building_operational("monument"))
         })),
         religion: p
             .religion

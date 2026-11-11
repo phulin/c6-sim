@@ -1087,7 +1087,7 @@ pub fn wonder_allowed(
                 .is_some_and(|d| {
                     d.city == city
                         && !d.pillaged
-                        && d.buildings.iter().any(|k| {
+                        && d.operating_buildings().any(|k| {
                             crate::civilization::is_kind(
                                 rules,
                                 crate::civilization::ContentKind::Building,

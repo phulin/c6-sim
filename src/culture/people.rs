@@ -1134,7 +1134,7 @@ pub fn person_city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
             for id in &c.districts {
                 if game.districts.get(*id).is_some_and(|d| {
                     crate::production::district_operational(d)
-                        && d.buildings.iter().any(|building| {
+                        && d.operating_buildings().any(|building| {
                             crate::civilization::is_kind(
                                 rules,
                                 crate::civilization::ContentKind::Building,
@@ -1785,10 +1785,10 @@ pub fn regional_bonuses(game: &Game, city: CityId) -> (i32, i32) {
         {
             continue;
         }
-        if d.buildings.contains("factory")
-            || d.buildings.contains("nuclear_power_plant")
-            || d.buildings.contains("oil_power_plant")
-            || d.buildings.contains("coal_power_plant")
+        if d.building_operational("factory")
+            || d.building_operational("nuclear_power_plant")
+            || d.building_operational("oil_power_plant")
+            || d.building_operational("coal_power_plant")
         {
             production = production.max(district_bonus(
                 game,
@@ -1796,10 +1796,10 @@ pub fn regional_bonuses(game: &Game, city: CityId) -> (i32, i32) {
                 DistrictBonusKind::RegionalProduction,
             ));
         }
-        if d.buildings.contains("zoo")
-            || d.buildings.contains("stadium")
-            || d.buildings.contains("aquarium")
-            || d.buildings.contains("aquatics_center")
+        if d.building_operational("zoo")
+            || d.building_operational("stadium")
+            || d.building_operational("aquarium")
+            || d.building_operational("aquatics_center")
         {
             amenities = amenities.max(district_bonus(
                 game,
@@ -1827,7 +1827,7 @@ fn activation_plot(game: &Game, d: &PersonDef, target: &Target) -> Option<PlotId
             city.districts
                 .iter()
                 .filter_map(|id| game.districts.get(*id))
-                .find(|d| d.buildings.contains(&s.building))
+                .find(|d| d.building_operational(&s.building))
                 .map(|d| d.plot)
                 .or(Some(city.plot))
         }
@@ -2451,16 +2451,9 @@ pub fn finalize_people_metadata(rules: &mut Ruleset) {
     }
 }
 pub fn building_active(game: &Game, id: DistrictId, key: &str) -> bool {
-    game.districts.get(id).is_some_and(|d| {
-        crate::production::district_operational(d)
-            && d.buildings.contains(key)
-            && !game
-                .systems
-                .tactics
-                .pillaged_buildings
-                .get(&id)
-                .is_some_and(|keys| keys.contains(key))
-    })
+    game.districts
+        .get(id)
+        .is_some_and(|d| d.building_operational(key))
 }
 /// Local sources receive local modifiers before the empire-wide class multiplier.
 pub fn city_great_people_points(
@@ -2498,10 +2491,7 @@ pub fn city_great_people_points(
                 *points.entry(*class).or_default() += n + oracle;
             }
         }
-        for key in &d.buildings {
-            if !building_active(game, *id, key) {
-                continue;
-            }
+        for key in d.operating_buildings() {
             if let Some(def) = rules.buildings.get(key) {
                 for (class, n) in &def.great_people_points {
                     *points.entry(*class).or_default() += n;
@@ -2569,10 +2559,9 @@ pub fn great_people_points_per_turn(
                     .districts
                     .iter()
                     .filter(|(_, d)| owned(game, actor, d.city))
-                    .flat_map(|(id, d)| d.buildings.iter().map(move |building| (id, building)))
-                    .filter(|(id, building)| {
-                        building_active(game, *id, building)
-                            && crate::civilization::is_kind(
+                    .flat_map(|(_, d)| d.operating_buildings())
+                    .filter(|building| {
+                        crate::civilization::is_kind(
                                 rules,
                                 crate::civilization::ContentKind::Building,
                                 building,

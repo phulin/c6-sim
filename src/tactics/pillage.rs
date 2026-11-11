@@ -189,7 +189,7 @@ pub(super) fn world_district_target_allowed(
                 &d.kind,
                 d.construction,
                 d.pillaged,
-                d.buildings.iter().map(String::as_str),
+                d.buildings.unpillaged().map(String::as_str),
                 target,
             )
         })
@@ -286,7 +286,7 @@ pub(super) fn observe_buildings(
                 district.construction,
                 district.pillaged,
             )
-            .then(|| (plot, district.buildings.iter().cloned().collect()))
+            .then(|| (plot, district.buildings.unpillaged().cloned().collect()))
         })
         .collect()
 }

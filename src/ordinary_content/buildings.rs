@@ -247,7 +247,7 @@ pub fn ordinary_building_amenities(rules: &Ruleset, game: &Game, city: CityId) -
                                 .iter()
                                 .filter_map(|d| game.districts.get(*d))
                                 .any(|d| {
-                                    d.buildings.iter().any(|k| {
+                                    d.operating_buildings().any(|k| {
                                         crate::civilization::is_kind(
                                             rules,
                                             crate::civilization::ContentKind::Building,
@@ -338,7 +338,7 @@ pub fn ordinary_building_allowed(
             RiverRequired if !game.board.get(c.plot).is_some_and(|p| p.river) => {
                 return Err("building requires a river city".into());
             }
-            OnePerCity if has_building(rules, game, city, key) => {
+            OnePerCity if super::effects::has_installed_building(rules, game, city, key) => {
                 return Err("building limited to one per city".into());
             }
             _ => {}

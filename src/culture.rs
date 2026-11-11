@@ -237,7 +237,7 @@ fn building(game: &Game, city: CityId, key: &str) -> bool {
         c.districts.iter().any(|d| {
             game.districts
                 .get(*d)
-                .is_some_and(|d| !d.pillaged && d.buildings.contains(key))
+                .is_some_and(|d| d.building_operational(key))
         })
     })
 }

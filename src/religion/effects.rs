@@ -541,7 +541,7 @@ pub(super) fn friendly_religious(game: &Game, actor: PlayerId, unit: &Unit) -> b
 pub fn on_natural_disaster_district_pillaged(game: &mut Game, district: DistrictId) {
     if let Some(d) = game.districts.get(district)
         && crate::production::district_operational(d)
-        && d.buildings.contains("dar_e_mehr")
+        && d.building_operational("dar_e_mehr")
     {
         game.systems.religion.surviving_dar_e_mehr.insert(d.city);
     }
@@ -702,7 +702,7 @@ pub fn wonder_allowed(
                 && crate::production::district_operational(d)
                 && near(game, d.plot, plot, 1)
                 && (key != "mahabodhi_temple"
-                    || d.buildings.iter().any(|actual| {
+                    || d.operating_buildings().any(|actual| {
                         crate::civilization::is_kind(
                             rules,
                             crate::civilization::ContentKind::Building,
@@ -752,12 +752,11 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
                 let adjacency =
                     crate::query::district_adjacency(rules, game, d.plot, &d.kind).faith;
                 let buildings: i32 = d
-                    .buildings
-                    .iter()
+                    .operating_buildings()
                     .filter_map(|k| rules.buildings.get(k))
                     .map(|b| b.yields.faith)
                     .sum();
-                let age = if d.buildings.contains("dar_e_mehr") {
+                let age = if d.building_operational("dar_e_mehr") {
                     game.systems
                         .religion
                         .dar_e_mehr_since

@@ -7,7 +7,7 @@ pub(crate) use knowledge::observed_primitive_choices;
 mod events;
 pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event};
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
-pub const SNAPSHOT_VERSION: u32 = 10;
+pub const SNAPSHOT_VERSION: u32 = 11;
 mod commands;
 mod turn;
 use crate::{
@@ -379,7 +379,7 @@ pub fn grant_building(
         .get(district)
         .unwrap()
         .buildings
-        .contains(key)
+        .is_installed(key)
     {
         return Ok(false);
     }
@@ -388,7 +388,7 @@ pub fn grant_building(
             .get(district)
             .unwrap()
             .buildings
-            .contains(key)
+            .is_installed(key)
     }) {
         return Err("grant conflicts with existing building".into());
     }

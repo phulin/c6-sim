@@ -418,20 +418,19 @@ fn pillaged_buildings_require_repair_instead_of_new_construction() {
         .unwrap()
         .technologies
         .insert("writing".into());
-    game.systems
-        .tactics
-        .pillaged_buildings
-        .entry(district)
-        .or_default()
-        .insert("library".into());
-    assert!(
-        query::can_produce(
-            &rules,
-            &game,
-            city_id,
-            &Production::Building("library".into())
-        )
-        .is_err()
+    game.players.get_mut(a).unwrap().gold = 100_000;
+    let building = Production::Building("library".into());
+    assert!(query::can_purchase(&rules, &game, city_id, &building, false).is_ok());
+    let inventory = &mut game.districts.get_mut(district).unwrap().buildings;
+    inventory.install("library".into());
+    inventory.set_pillaged("library", true);
+    assert_eq!(
+        query::can_produce(&rules, &game, city_id, &building).unwrap_err(),
+        "pillaged building requires repair production"
+    );
+    assert_eq!(
+        query::can_purchase(&rules, &game, city_id, &building, false).unwrap_err(),
+        "pillaged building requires repair production"
     );
     let repair = Production::Repair(c6_sim::tactics::RepairTarget::Building {
         district,

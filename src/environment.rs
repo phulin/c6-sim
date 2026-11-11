@@ -215,7 +215,7 @@ fn buildings(game: &Game, city: CityId) -> impl Iterator<Item = &str> {
     game.districts
         .iter()
         .filter(move |(_, d)| d.city == city && crate::production::district_operational(d))
-        .flat_map(|(_, d)| d.buildings.iter().map(String::as_str))
+        .flat_map(|(_, d)| d.operating_buildings().map(String::as_str))
 }
 pub fn power_building(key: &str) -> (u32, Yields) {
     match key {
@@ -340,7 +340,7 @@ pub fn city_yield_adjustment(_rules: &Ruleset, game: &Game, city: CityId) -> Yie
     for (_, d) in game
         .districts
         .iter()
-        .filter(|(_, d)| d.city == city && !d.pillaged && d.buildings.contains("coal_power_plant"))
+        .filter(|(_, d)| d.city == city && d.building_operational("coal_power_plant"))
     {
         result.production +=
             crate::query::district_adjacency(_rules, game, d.plot, &d.kind).production;
@@ -467,7 +467,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             .filter(|(_, d)| game.cities.get(d.city).is_some_and(|c| c.owner == actor))
         {
             baseline.push(format!("dedication-district:{}", id.0));
-            for b in &d.buildings {
+            for b in d.buildings.unpillaged() {
                 baseline.push(format!("science-building:{}:{b}", id.0));
                 baseline.push(format!("greatwork-building:{}:{b}", id.0));
                 baseline.push(format!("industrial-building:{}:{b}", id.0));
@@ -571,7 +571,7 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec
                     milestones.push((format!("dedication-district:{}", id.0), 1));
                 }
                 if dedication == Some(Dedication::HeartbeatOfSteam) {
-                    for b in &d.buildings {
+                    for b in d.buildings.unpillaged() {
                         if _rules
                             .buildings
                             .get(b)
@@ -584,12 +584,12 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec
                     }
                 }
                 if dedication == Some(Dedication::SkyAndStars) && d.kind == "aerodrome" {
-                    for b in &d.buildings {
+                    for b in d.buildings.unpillaged() {
                         milestones.push((format!("aerodrome-building:{}:{b}", id.0), 1));
                     }
                 }
                 if dedication == Some(Dedication::PenBrushVoice) {
-                    for b in &d.buildings {
+                    for b in d.buildings.unpillaged() {
                         if matches!(
                             b.as_str(),
                             "amphitheater"
@@ -603,7 +603,7 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec
                     }
                 }
                 if dedication == Some(Dedication::FreeInquiry) {
-                    for b in &d.buildings {
+                    for b in d.buildings.unpillaged() {
                         if _rules
                             .buildings
                             .get(b)
@@ -1391,7 +1391,7 @@ pub fn city_amenities(_rules: &Ruleset, game: &Game, city: CityId) -> i32 {
                 .is_some_and(|source| source.owner == c.owner)
     }) {
         let powered = power_breakdown(game, d.city);
-        if d.buildings.contains("stadium")
+        if d.building_operational("stadium")
             && game
                 .board
                 .distance(d.plot, c.plot)
@@ -1400,7 +1400,7 @@ pub fn city_amenities(_rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         {
             stadium = 2;
         }
-        if d.buildings.contains("aquatic_center")
+        if d.building_operational("aquatic_center")
             && game
                 .board
                 .distance(d.plot, c.plot)

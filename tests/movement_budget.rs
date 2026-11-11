@@ -340,7 +340,7 @@ fn zone_of_control_exhausts_a_discounted_step_but_rivers_block_projection() {
 }
 
 #[test]
-fn whole_point_v10_snapshot_continues_without_a_recorded_grant() {
+fn whole_point_snapshot_continues_without_a_recorded_grant() {
     let mut sim = fixture();
     let id = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_whole(2));
     let to = sim.game.board.get_mut(TO).unwrap();
@@ -351,7 +351,7 @@ fn whole_point_v10_snapshot_continues_without_a_recorded_grant() {
 
     let mut snapshot: serde_json::Value =
         serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
-    assert_eq!(snapshot["version"], 10);
+    assert_eq!(snapshot["version"], 11);
     assert_eq!(snapshot["game"]["board"]["plots"][0]["road"], 4);
     let saved_unit = &mut snapshot["game"]["units"]["slots"][id.0 as usize];
     assert_eq!(saved_unit["movement"], 2);

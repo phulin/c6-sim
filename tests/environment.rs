@@ -77,7 +77,12 @@ fn dispatch_consumes_fuel_only_for_demand_and_queries_are_pure() {
     assert_eq!(y.science, 0);
     // With no demand, no fuel burns.
     for (_, d) in g.districts.iter_mut() {
-        d.buildings.retain(|s| s == "coal_power_plant");
+        d.buildings = d
+            .buildings
+            .installed()
+            .filter(|k| *k == "coal_power_plant")
+            .cloned()
+            .collect();
     }
     g.players
         .get_mut(p)
@@ -182,7 +187,7 @@ fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .insert("flood_barrier".into());
+        .install("flood_barrier".into());
     // Seven points reach Phase VI, when unprotected two-meter tiles submerge.
     g.world.co2 = 1_750_000;
     on_round(&rules, &mut g);
@@ -221,7 +226,7 @@ fn renewable_dispatch_precedes_clean_fuels_and_respects_pillage() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .insert("nuclear_power_plant".into());
+        .install("nuclear_power_plant".into());
     g.players
         .get_mut(p)
         .unwrap()

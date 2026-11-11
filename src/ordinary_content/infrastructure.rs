@@ -336,7 +336,7 @@ pub fn building_allowed(
             .cities
             .iter()
             .filter(|(id, other)| *id != city && other.owner == c.owner)
-            .any(|(id, _)| super::has_building(rules, game, id, key))
+            .any(|(id, _)| super::effects::has_installed_building(rules, game, id, key))
     {
         return Err("government building already exists in empire".into());
     }
@@ -400,9 +400,9 @@ pub fn infrastructure_loyalty(game: &Game, city: CityId) -> i32 {
             p.cities.iter().any(|id| {
                 game.cities.get(*id).is_some_and(|c| {
                     c.districts.iter().any(|d| {
-                        game.districts.get(*d).is_some_and(|d| {
-                            !d.pillaged && d.buildings.contains("audience_chamber")
-                        })
+                        game.districts
+                            .get(*d)
+                            .is_some_and(|d| d.building_operational("audience_chamber"))
                     })
                 })
             })
@@ -469,7 +469,7 @@ pub fn infrastructure_plot_yields(
                 && game.board.distance(d.plot, plot) == Some(1)
         })
     {
-        if d.buildings.contains("grove") {
+        if d.building_operational("grove") {
             if crate::geography::appeal_value(game, plot) >= 4 {
                 out += Yields {
                     food: 200,
@@ -485,7 +485,7 @@ pub fn infrastructure_plot_yields(
                 }
             }
         }
-        if d.buildings.contains("sanctuary") {
+        if d.building_operational("sanctuary") {
             if crate::geography::appeal_value(game, plot) >= 4 {
                 out += Yields {
                     science: 200,
@@ -539,17 +539,8 @@ fn active_spy_infrastructure(
         .filter(move |(_, d)| {
             !d.pillaged && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
         })
-        .flat_map(move |(id, d)| {
-            d.buildings
-                .iter()
-                .filter(move |key| {
-                    !game
-                        .systems
-                        .tactics
-                        .pillaged_buildings
-                        .get(&id)
-                        .is_some_and(|set| set.contains(*key))
-                })
+        .flat_map(move |(_, d)| {
+            d.operating_buildings()
                 .filter_map(|key| infrastructure_rule(key))
                 .flat_map(move |definition| {
                     definition

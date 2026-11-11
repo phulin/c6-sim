@@ -109,7 +109,7 @@ pub(super) fn grant_stolen_eureka(
 }
 
 fn steal_work(game: &mut Game, actor: PlayerId, city: CityId, district: DistrictId) -> bool {
-    let buildings = &game.districts.get(district).unwrap().buildings;
+    let district = game.districts.get(district).unwrap();
     let mut works: Vec<_> = game
         .systems
         .culture
@@ -118,7 +118,7 @@ fn steal_work(game: &mut Game, actor: PlayerId, city: CityId, district: District
         .enumerate()
         .filter(|(id, work)| {
             work.location.city == city
-                && buildings.contains(&work.location.building)
+                && district.building_operational(&work.location.building)
                 && !game.systems.culture.destroyed_works.contains(&(*id as u32))
         })
         .collect();
@@ -176,17 +176,7 @@ fn pillage_buildings(game: &mut Game, id: DistrictId) -> bool {
     let Some(district) = game.districts.get_mut(id) else {
         return false;
     };
-    let pillaged = std::mem::take(&mut district.buildings);
-    if pillaged.is_empty() {
-        return false;
-    }
-    game.systems
-        .tactics
-        .pillaged_buildings
-        .entry(id)
-        .or_default()
-        .extend(pillaged);
-    true
+    district.buildings.pillage_all()
 }
 
 fn breach_dam(game: &mut Game, district: DistrictId) -> bool {

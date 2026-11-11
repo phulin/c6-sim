@@ -101,8 +101,14 @@ fn babylon_off_selection_eureka_discovers_and_first_district_reward_is_once_per_
         source: ProductionSource::Production,
     };
     civ::on_event(&r, &mut g, event.clone());
-    assert!(g.districts.get(d).unwrap().buildings.contains("library"));
-    g.districts.get_mut(d).unwrap().buildings.clear();
+    assert!(
+        g.districts
+            .get(d)
+            .unwrap()
+            .buildings
+            .is_installed("library")
+    );
+    g.districts.get_mut(d).unwrap().buildings = Default::default();
     civ::on_event(&r, &mut g, event);
     assert!(g.districts.get(d).unwrap().buildings.is_empty());
 }
@@ -552,7 +558,7 @@ fn queens_bibliotheque_obeys_real_government_tiers_prerequisites_and_exclusion()
         .get_mut(plaza)
         .unwrap()
         .buildings
-        .insert("ancestral_hall".into());
+        .install("ancestral_hall".into());
     g.players.get_mut(a).unwrap().government = "classical_republic".into();
     assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
     g.players.get_mut(a).unwrap().government = "monarchy".into();
@@ -561,7 +567,7 @@ fn queens_bibliotheque_obeys_real_government_tiers_prerequisites_and_exclusion()
         .get_mut(plaza)
         .unwrap()
         .buildings
-        .insert("intelligence_agency".into());
+        .install("intelligence_agency".into());
     assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
     g.districts
         .get_mut(plaza)

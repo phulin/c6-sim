@@ -449,12 +449,7 @@ fn ordinary_building_abilities_have_live_yield_housing_and_pillage_consumers() {
     let y = ordinary::plot_yields(&r, &g, c, worked_coast);
     assert_eq!((y.food, y.production, y.gold), (100, 100, 200));
     assert_eq!(ordinary::housing(&r, &g, c), 2);
-    g.systems
-        .tactics
-        .pillaged_buildings
-        .entry(harbor)
-        .or_default()
-        .extend(["lighthouse".into(), "shipyard".into(), "seaport".into()]);
+    assert!(g.districts.get_mut(harbor).unwrap().buildings.pillage_all());
     assert_eq!(
         ordinary::plot_yields(&r, &g, c, worked_coast),
         c6_sim::yields::Yields::ZERO

@@ -394,7 +394,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     .is_some_and(|p| p.district == Some(id)),
             "invalid district kind or plot link",
         )?;
-        for k in &d.buildings {
+        for k in d.buildings.installed() {
             require(
                 rules.buildings.get(k).is_some_and(|b| {
                     crate::civilization::is_kind(

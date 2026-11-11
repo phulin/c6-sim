@@ -401,7 +401,7 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
     game.districts.get_mut(district).unwrap().pillaged = true;
     assert_eq!(query::trade_capacity(&rules, &game, owner), 4);
     game.districts.get_mut(district).unwrap().pillaged = false;
-    game.districts.get_mut(district).unwrap().buildings.clear();
+    game.districts.get_mut(district).unwrap().buildings = Default::default();
     assert_eq!(query::trade_capacity(&rules, &game, owner), 5);
     rules
         .wonders

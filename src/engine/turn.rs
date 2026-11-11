@@ -165,7 +165,7 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
     let mut maintenance = crate::unit_economy::total_gold_maintenance(rules, game, actor);
     for (_, d) in game.districts.iter() {
         if game.cities.get(d.city).is_some_and(|c| c.owner == actor) {
-            for k in &d.buildings {
+            for k in d.buildings.unpillaged() {
                 maintenance = maintenance.saturating_add(rules.buildings[k].maintenance);
             }
         }

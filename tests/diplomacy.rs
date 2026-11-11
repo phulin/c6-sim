@@ -522,14 +522,14 @@ fn envoy_tiers_and_supported_suzerain_bonus_change_city_yields() {
         .get_mut(campus)
         .unwrap()
         .buildings
-        .insert("university".into());
+        .install("university".into());
     game.players.get_mut(a).unwrap().envoys.insert(cs, 3);
     assert_eq!(d::city_yields(&rules, &game, capital).science, 460);
     game.districts
         .get_mut(campus)
         .unwrap()
         .buildings
-        .insert("research_lab".into());
+        .install("research_lab".into());
     game.players.get_mut(a).unwrap().envoys.insert(cs, 6);
     assert_eq!(d::city_yields(&rules, &game, capital).science, 805);
 }

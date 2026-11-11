@@ -550,7 +550,7 @@ fn dar_e_mehr_survives_real_flood_damage_but_military_pillaging_removes_its_outp
         .get_mut(site)
         .unwrap()
         .buildings
-        .insert("dar_e_mehr".into());
+        .install("dar_e_mehr".into());
     g.world.era = Era::Classical;
     religion::building_completed(&mut g, a, "dar_e_mehr");
     g.world.era = Era::Renaissance;
@@ -674,7 +674,7 @@ fn founding_can_choose_worship_or_enhancer_and_later_evangelize_a_founder() {
                 .get_mut(site)
                 .unwrap()
                 .buildings
-                .insert("cathedral".into());
+                .install("cathedral".into());
             assert!(
                 c6_sim::query::can_produce(&r, &g, a, &item).is_err(),
                 "an existing worship building survives conversion and prevents a second"
@@ -804,7 +804,7 @@ fn unique_temple_families_preserve_prerequisites_intrinsic_choir_and_feed_the_wo
         let site = g.cities.get(a).unwrap().districts[0];
         let d = g.districts.get_mut(site).unwrap();
         d.buildings.remove("temple");
-        d.buildings.insert(kind.into());
+        d.buildings.install(kind.into());
         assert!(
             religion::purchase_allowed(&r, &g, PlayerId(0), a, "apostle").is_ok(),
             "{kind}"

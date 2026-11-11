@@ -153,7 +153,7 @@ fn building_faith(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> i32 
         .flat_map(|c| c.districts.iter())
         .filter_map(|id| game.districts.get(*id))
         .filter(|d| crate::production::district_operational(d))
-        .flat_map(|d| d.buildings.iter())
+        .flat_map(|d| d.operating_buildings())
         .filter(|actual| {
             crate::civilization::is_kind(
                 rules,
@@ -171,7 +171,7 @@ fn building(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
         c.districts.iter().any(|id| {
             game.districts.get(*id).is_some_and(|d| {
                 crate::production::district_operational(d)
-                    && d.buildings.iter().any(|actual| {
+                    && d.operating_buildings().any(|actual| {
                         crate::civilization::is_kind(
                             rules,
                             crate::civilization::ContentKind::Building,

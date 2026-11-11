@@ -62,7 +62,7 @@ impl PowerSource {
                 d.city == self.city
                     && d.plot == self.plot
                     && crate::production::district_operational(d)
-                    && d.buildings.contains(self.plant.building())
+                    && d.building_operational(self.plant.building())
             })
     }
 
@@ -131,7 +131,7 @@ fn plan_dispatch(
             && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
     }) {
         for plant in PowerPlant::ALL {
-            if d.buildings.contains(plant.building())
+            if d.building_operational(plant.building())
                 && stock.get(plant.resource()).is_some_and(|&n| n > 0)
             {
                 sources.push(PlannedSource {
@@ -491,7 +491,7 @@ pub fn regional_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                 .is_some_and(|n| n <= radius)
     }) {
         for factory in ["factory", "electronics_factory"] {
-            if d.buildings.contains(factory) {
+            if d.building_operational(factory) {
                 let supplied = power_breakdown(game, d.city)
                     .powered_buildings
                     .contains(factory);
@@ -513,10 +513,10 @@ pub fn regional_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                 factories.push((d.city, value));
             }
         }
-        if d.buildings.contains("oil_power_plant") {
+        if d.building_operational("oil_power_plant") {
             plants.push((d.city, 300));
         }
-        if d.buildings.contains("nuclear_power_plant") {
+        if d.building_operational("nuclear_power_plant") {
             plants.push((d.city, 400));
             plant_science = plant_science.max(300);
         }
@@ -541,7 +541,7 @@ pub fn regional_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
         .filter(|(_, d)| {
             d.city == city
                 && crate::production::district_operational(d)
-                && d.buildings.contains("coal_power_plant")
+                && d.building_operational("coal_power_plant")
         })
         .map(|(_, d)| crate::query::district_adjacency(rules, game, d.plot, &d.kind).production)
         .sum::<i32>();
@@ -565,7 +565,7 @@ pub fn regional_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
 pub fn reactor_age(game: &Game, city: CityId) -> Option<u32> {
     game.districts
         .iter()
-        .filter(|(_, d)| d.city == city && d.buildings.contains("nuclear_power_plant"))
+        .filter(|(_, d)| d.city == city && d.buildings.is_unpillaged("nuclear_power_plant"))
         .map(|(id, _)| {
             game.systems
                 .environment
@@ -585,7 +585,7 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
         let ids: Vec<_> = game
             .districts
             .iter()
-            .filter(|(_, d)| d.city == city && d.buildings.contains("nuclear_power_plant"))
+            .filter(|(_, d)| d.city == city && d.buildings.is_unpillaged("nuclear_power_plant"))
             .map(|(id, _)| id)
             .collect();
         for id in ids {
@@ -609,7 +609,7 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
     if let Some(target) = target {
         for (id, d) in game.districts.iter_mut().filter(|(_, d)| {
             d.city == city
-                && d.buildings.iter().any(|key| {
+                && d.operating_buildings().any(|key| {
                     matches!(
                         key.as_str(),
                         "coal_power_plant" | "oil_power_plant" | "nuclear_power_plant"
@@ -617,9 +617,11 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
                 })
         }) {
             for k in ["coal_power_plant", "oil_power_plant", "nuclear_power_plant"] {
-                d.buildings.remove(k);
+                if d.building_operational(k) {
+                    d.buildings.remove(k);
+                }
             }
-            d.buildings.insert(target.into());
+            d.buildings.install(target.into());
             game.systems.environment.reactor_age.insert(id, 0);
         }
         if let Some(dispatch) = game.systems.environment.power_dispatch.get_mut(&actor) {
@@ -640,7 +642,10 @@ pub fn project_allowed(game: &Game, city: CityId, key: &str) -> bool {
                 "convert_to_oil_power" => "oil_power_plant",
                 _ => "nuclear_power_plant",
             };
-            !buildings(game, city).any(|b| b == target)
+            !game
+                .districts
+                .iter()
+                .any(|(_, d)| d.city == city && d.buildings.is_installed(target))
                 && buildings(game, city).any(|b| {
                     matches!(
                         b,
@@ -658,7 +663,7 @@ pub(super) fn advance_reactors(game: &mut Game, actor: PlayerId) {
         .iter()
         .filter(|(_, d)| {
             crate::production::district_operational(d)
-                && d.buildings.contains("nuclear_power_plant")
+                && d.building_operational("nuclear_power_plant")
                 && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
         })
         .map(|(id, d)| (id, d.plot))
@@ -777,7 +782,7 @@ pub fn renewable_power(game: &Game, city: CityId) -> u32 {
         .filter(|(_, d)| {
             d.city == city
                 && crate::production::district_operational(d)
-                && d.buildings.contains("hydroelectric_dam")
+                && d.building_operational("hydroelectric_dam")
         })
         .count() as u32
         * 6;

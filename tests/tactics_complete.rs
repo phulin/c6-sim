@@ -549,6 +549,9 @@ fn captured_city_raze_removes_entities_and_roundtrips_snapshot() {
         plot,
         ..Default::default()
     });
+    let buildings = &mut g.districts.get_mut(district).unwrap().buildings;
+    buildings.install("monument".into());
+    buildings.set_pillaged("monument", true);
     g.cities.get_mut(city).unwrap().districts.push(district);
     g.players.get_mut(PlayerId(1)).unwrap().cities.push(city);
     let tile = g.board.get_mut(plot).unwrap();
@@ -569,6 +572,14 @@ fn captured_city_raze_removes_entities_and_roundtrips_snapshot() {
     )
     .unwrap();
     assert_eq!(s.game.cities.get(city).unwrap().owner, PlayerId(0));
+    assert!(
+        s.game
+            .districts
+            .get(district)
+            .unwrap()
+            .buildings
+            .is_pillaged("monument")
+    );
     assert!(s.game.systems.pending_captures.contains_key(&city));
     s.execute(
         PlayerId(0),

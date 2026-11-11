@@ -306,7 +306,7 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
         !sim.game
             .districts
             .iter()
-            .any(|(_, d)| d.buildings.contains("palace"))
+            .any(|(_, d)| d.buildings.is_installed("palace"))
     );
     let snapshot = sim.snapshot_json().unwrap();
     sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();

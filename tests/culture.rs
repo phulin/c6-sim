@@ -399,7 +399,7 @@ fn archaeology_creates_artifacts_with_external_origin_choice() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .insert("archaeological_museum".into());
+        .install("archaeological_museum".into());
     g.players
         .get_mut(actor)
         .unwrap()

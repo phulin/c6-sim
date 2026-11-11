@@ -922,7 +922,7 @@ fn validate_extended_terms(
                     < c.districts
                         .iter()
                         .filter_map(|id| game.districts.get(*id))
-                        .flat_map(|d| d.buildings.iter())
+                        .flat_map(|d| d.buildings.unpillaged())
                         .filter_map(|k| rules.buildings.get(k))
                         .map(|b| b.defense)
                         .sum::<i32>()
@@ -1384,7 +1384,7 @@ fn validate_installments(
         .districts
         .iter()
         .filter(|(_, d)| game.cities.get(d.city).is_some_and(|c| c.owner == actor))
-        .flat_map(|(_, d)| d.buildings.iter())
+        .flat_map(|(_, d)| d.buildings.unpillaged())
         .filter_map(|k| rules.buildings.get(k))
         .map(|b| i64::from(b.maintenance))
         .sum();

@@ -62,7 +62,7 @@ pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 
         .iter()
         .filter_map(|id| game.districts.get(*id))
         .filter(|d| crate::production::district_operational(d))
-        .flat_map(|d| d.buildings.iter())
+        .flat_map(|d| d.operating_buildings())
         .map(|k| {
             rules
                 .unique_content

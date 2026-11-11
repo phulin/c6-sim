@@ -22,18 +22,9 @@ pub(super) fn base<'a>(rules: &'a Ruleset, mut key: &'a str) -> &'a str {
     key
 }
 fn has_building(rules: &Ruleset, game: &Game, id: DistrictId, key: &str) -> bool {
-    game.districts.get(id).is_some_and(|d| {
-        crate::production::district_operational(d)
-            && d.buildings.iter().any(|b| {
-                base(rules, b) == key
-                    && !game
-                        .systems
-                        .tactics
-                        .pillaged_buildings
-                        .get(&id)
-                        .is_some_and(|s| s.contains(b))
-            })
-    })
+    game.districts
+        .get(id)
+        .is_some_and(|d| d.operating_buildings().any(|b| base(rules, b) == key))
 }
 fn count(rules: &Ruleset, game: &Game, actor: PlayerId, metric: &Metric) -> u32 {
     let Some(p) = game.players.get(actor) else {

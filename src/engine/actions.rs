@@ -1366,7 +1366,7 @@ pub(super) fn complete_production(
                 .get_mut(district)
                 .unwrap()
                 .buildings
-                .insert(k.clone());
+                .install(k.clone());
             game.cities.get_mut(city).unwrap().walls += d.defense;
             crate::religion::building_completed(game, city, &k);
             events.push(format!("City {} completed {k}", city.0));

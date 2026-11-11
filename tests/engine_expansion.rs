@@ -65,7 +65,7 @@ fn founding_purchase_boost_and_snapshot_use_identity_effects() {
             .get(*d)
             .unwrap()
             .buildings
-            .contains("monument")
+            .is_installed("monument")
     }));
     s.game.players.get_mut(actor).unwrap().gold = 100_000;
     s.execute(

@@ -272,7 +272,7 @@ fn age_of_steam_counts_completed_industrial_buildings_and_only_their_city() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .insert("workshop".into());
+        .install("workshop".into());
     assert_eq!(
         traits::city_yield_percent_by_type(&rules, &g, c).production,
         10
@@ -376,7 +376,7 @@ fn marae_feature_yields_and_flight_tourism_need_active_building() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .insert("marae".into());
+        .install("marae".into());
     let plot = neighbors[3];
     g.board.get_mut(plot).unwrap().feature = Some(Feature::Marsh);
     assert_eq!(

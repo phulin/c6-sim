@@ -416,7 +416,7 @@ fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
             .get(dam)
             .unwrap()
             .buildings
-            .contains("hydroelectric_dam")
+            .is_installed("hydroelectric_dam")
     );
     assert_eq!(effective_power(&sim.game, second).supplied, 3);
     assert_eq!(
@@ -476,14 +476,14 @@ fn hydro_and_recommission_have_real_state_effects() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .insert("hydroelectric_dam".into());
+        .install("hydroelectric_dam".into());
     assert!(preview_power(&r, &g, p).1.is_empty());
     assert_eq!(effective_power(&g, c).supplied, 5);
     g.districts
         .get_mut(d)
         .unwrap()
         .buildings
-        .insert("nuclear_power_plant".into());
+        .install("nuclear_power_plant".into());
     g.systems.environment.reactor_age.insert(d, 42);
     assert!(project_allowed(&g, c, "recommission_nuclear_reactor"));
     project_completed(&mut g, p, c, "recommission_nuclear_reactor");
@@ -503,14 +503,14 @@ fn hydro_and_recommission_have_real_state_effects() {
             .get(d)
             .unwrap()
             .buildings
-            .contains("oil_power_plant")
+            .is_installed("oil_power_plant")
     );
     assert!(
         !g.districts
             .get(d)
             .unwrap()
             .buildings
-            .contains("nuclear_power_plant")
+            .is_installed("nuclear_power_plant")
     );
     assert!(!project_allowed(&g, c, "convert_to_oil_power"));
 }
@@ -559,7 +559,7 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
             .get_mut(d)
             .unwrap()
             .buildings
-            .insert("nuclear_power_plant".into());
+            .install("nuclear_power_plant".into());
         assert!(disaster_eligible(&g, kind, plot), "{kind:?}");
         let before = g.rng.clone();
         resolve_disaster(&mut g, kind, plot, 3);
@@ -813,7 +813,7 @@ fn barrier_cost_follows_lowland_count_and_completed_barrier_reclaims_land() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .insert("flood_barrier".into());
+        .install("flood_barrier".into());
     reconcile_barriers(&mut g);
     assert!(!g.systems.environment.hazards[&plot].flooded);
 }

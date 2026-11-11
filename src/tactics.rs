@@ -24,7 +24,6 @@ pub struct TacticsState {
     pub strongest_ranged: BTreeMap<PlayerId, i32>,
     #[serde(default)]
     pub strongest_melee: BTreeMap<PlayerId, i32>,
-    pub pillaged_buildings: BTreeMap<DistrictId, BTreeSet<String>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UnitTactics {
@@ -519,26 +518,12 @@ fn apply_pillage(
         PillageTarget::District => {
             game.districts.get_mut(district.unwrap()).unwrap().pillaged = !repair
         }
-        PillageTarget::Building(k) => {
-            let id = district.unwrap();
-            if repair {
-                game.systems
-                    .tactics
-                    .pillaged_buildings
-                    .entry(id)
-                    .or_default()
-                    .remove(&k);
-                game.districts.get_mut(id).unwrap().buildings.insert(k);
-            } else {
-                game.districts.get_mut(id).unwrap().buildings.remove(&k);
-                game.systems
-                    .tactics
-                    .pillaged_buildings
-                    .entry(id)
-                    .or_default()
-                    .insert(k);
-            }
-        }
+        PillageTarget::Building(k) => game
+            .districts
+            .get_mut(district.unwrap())
+            .unwrap()
+            .buildings
+            .set_pillaged(&k, !repair),
     }
     let pillage_cost = crate::civilization::complete::pillage_movement_cost(game, unit)
         .unwrap_or(if has(game, unit, "depredation") { 1 } else { 3 });
@@ -717,10 +702,6 @@ pub fn cleanup(game: &mut Game) {
         .tactics
         .city_attacks
         .retain(|id| game.cities.contains(*id));
-    game.systems
-        .tactics
-        .pillaged_buildings
-        .retain(|id, _| game.districts.contains(*id));
 }
 pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     game.systems
@@ -789,19 +770,20 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
             PillageTarget::Route,
             PillageTarget::District,
         ];
-        if let Some(d) = game.board.get(u.plot).and_then(|p| p.district) {
-            if let Some(district) = game.districts.get(d) {
-                targets.extend(
-                    district
-                        .buildings
-                        .iter()
-                        .cloned()
-                        .map(PillageTarget::Building),
-                );
-            }
-            if let Some(s) = game.systems.tactics.pillaged_buildings.get(&d) {
-                targets.extend(s.iter().cloned().map(PillageTarget::Building));
-            }
+        if let Some(district) = game
+            .board
+            .get(u.plot)
+            .and_then(|p| p.district)
+            .and_then(|id| game.districts.get(id))
+        {
+            targets.extend(
+                district
+                    .buildings
+                    .unpillaged()
+                    .chain(district.buildings.pillaged())
+                    .cloned()
+                    .map(PillageTarget::Building),
+            );
         }
         for target in targets {
             out.push(Command::Pillage {
@@ -867,7 +849,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
                 .and_then(|p| p.district)
                 .and_then(|id| game.districts.get(id))
             {
-                for building in &d.buildings {
+                for building in d.operating_buildings() {
                     out.push(Command::CoastalRaid {
                         unit,
                         plot,
@@ -1014,26 +996,6 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         .any(|id| !game.cities.contains(*id))
     {
         return Err("city attack references missing city".into());
-    }
-    for (&id, buildings) in &game.systems.tactics.pillaged_buildings {
-        let district = game
-            .districts
-            .get(id)
-            .ok_or("pillaged buildings reference missing district")?;
-        for kind in buildings {
-            let building = rules
-                .buildings
-                .get(kind)
-                .ok_or("unknown pillaged building")?;
-            let family = rules
-                .unique_content
-                .get(&district.kind)
-                .and_then(|u| u.replaces.as_deref())
-                .unwrap_or(&district.kind);
-            if district.buildings.contains(kind) || building.district != family {
-                return Err("invalid pillaged building membership".into());
-            }
-        }
     }
     Ok(())
 }
@@ -1244,7 +1206,7 @@ pub fn can_pillage_building(rules: &Ruleset, district: &District, building: &str
     pillage::building_is_exposed(
         rules,
         &district.kind,
-        district.buildings.iter().map(String::as_str),
+        district.buildings.unpillaged().map(String::as_str),
         building,
     )
 }

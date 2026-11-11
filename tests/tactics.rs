@@ -125,70 +125,109 @@ fn pillage_rewards_cost_and_repair_preserve_rng() {
 }
 #[test]
 fn buildings_pillaged_before_district_and_persist_repair() {
+    use c6_sim::{Simulator, engine::Command as EngineCommand, systems::SystemCommand};
     let (r, mut g) = fixture();
     let u = unit(&mut g, 0, "warrior", 0);
+    let owner = PlayerId(1);
+    let actor = PlayerId(0);
+    let center = PlotId(5);
+    let campus = PlotId(0);
     let c = g.cities.insert(City {
-        owner: PlayerId(1),
-        plot: PlotId(5),
+        owner,
+        founder: owner,
+        plot: center,
+        population: 1,
+        loyalty: 100,
+        hp: 200,
+        territory: [center, campus].into(),
+        ..Default::default()
+    });
+    let city_center = g.districts.insert(District {
+        city: c,
+        plot: center,
+        kind: "city_center".into(),
         ..Default::default()
     });
     let d = g.districts.insert(District {
         city: c,
-        plot: PlotId(0),
+        plot: campus,
         kind: "campus".into(),
         buildings: ["library".into()].into(),
-        construction: Default::default(),
         construction_cost: 5400,
-        pillaged: false,
+        ..Default::default()
     });
-    let tile = g.board.get_mut(PlotId(0)).unwrap();
-    tile.owner = Some(PlayerId(1));
+    g.cities.get_mut(c).unwrap().districts = vec![city_center, d];
+    g.players.get_mut(owner).unwrap().cities.push(c);
+    let tile = g.board.get_mut(center).unwrap();
+    tile.owner = Some(owner);
+    tile.district = Some(city_center);
+    tile.city = Some(c);
+    let tile = g.board.get_mut(campus).unwrap();
+    tile.owner = Some(owner);
     tile.district = Some(d);
-    let cmd = Command::Pillage {
-        unit: u,
-        target: PillageTarget::District,
+    let pillage = |target| {
+        EngineCommand::System(SystemCommand::Tactics(Command::Pillage { unit: u, target }))
     };
-    assert!(tactics::validate(&r, &g, PlayerId(0), &cmd).is_err());
-    act(
-        &r,
-        &mut g,
-        Command::Pillage {
-            unit: u,
-            target: PillageTarget::Building("library".into()),
-        },
+    let mut sim = Simulator {
+        rules: std::sync::Arc::new(r),
+        game: g,
+    };
+    let rules = sim.rules.clone();
+    let before = sim.game.rng.clone();
+    let science = c6_sim::query::city_yields(&rules, &sim.game, c).science;
+    assert_eq!(
+        c6_sim::city_economy::specialist_slots(&rules, &sim.game, d),
+        1
     );
-    assert!(!g.districts.get(d).unwrap().buildings.contains("library"));
-    assert!(g.systems.tactics.pillaged_buildings[&d].contains("library"));
-    g = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
-    act(&r, &mut g, cmd);
+    assert!(
+        sim.validate(actor, &pillage(PillageTarget::District))
+            .is_err()
+    );
+    sim.execute(actor, pillage(PillageTarget::Building("library".into())))
+        .unwrap();
+    let inventory = &sim.game.districts.get(d).unwrap().buildings;
+    assert!(inventory.is_installed("library"));
+    assert!(inventory.is_pillaged("library"));
+    assert_eq!(
+        c6_sim::city_economy::specialist_slots(&rules, &sim.game, d),
+        0
+    );
+    assert_eq!(
+        c6_sim::query::city_yields(&rules, &sim.game, c).science,
+        science - rules.buildings["library"].yields.science
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+    let pillage_district = pillage(PillageTarget::District);
+    sim.execute(actor, pillage_district.clone()).unwrap();
+    restored.execute(actor, pillage_district).unwrap();
+    assert_eq!(
+        restored.snapshot_json().unwrap(),
+        sim.snapshot_json().unwrap()
+    );
+    assert_eq!(sim.game.rng, before);
+    let mut g = sim.game;
     assert!(g.districts.get(d).unwrap().pillaged);
-    {
-        let city = g.cities.get_mut(c).unwrap();
-        city.districts.push(d);
-        city.population = 1;
-        city.loyalty = 100;
-        city.hp = 200;
-    }
-    g.cities
-        .get_mut(c)
-        .unwrap()
-        .territory
-        .extend([PlotId(0), PlotId(5)]);
-    g.players.get_mut(PlayerId(1)).unwrap().cities.push(c);
-    c6_sim::engine::transfer_city(&mut g, c, PlayerId(0)).unwrap();
+    c6_sim::engine::transfer_city(&mut g, c, actor).unwrap();
+    assert!(!c6_sim::engine::grant_building(&rules, &mut g, c, "library").unwrap());
     let b = unit(&mut g, 0, "builder", 0);
     for target in [
         PillageTarget::District,
         PillageTarget::Building("library".into()),
     ] {
         assert!(
-            tactics::validate(&r, &g, PlayerId(0), &Command::Repair { unit: b, target }).is_err()
+            tactics::validate(
+                &rules,
+                &g,
+                PlayerId(0),
+                &Command::Repair { unit: b, target }
+            )
+            .is_err()
         );
     }
-    let mut sim = c6_sim::engine::Simulator {
-        rules: std::sync::Arc::new(r),
-        game: g,
-    };
+    let mut sim = Simulator { rules, game: g };
     for target in [
         tactics::RepairTarget::District(d),
         tactics::RepairTarget::Building {
@@ -226,8 +265,10 @@ fn buildings_pillaged_before_district_and_persist_repair() {
         sim.execute(PlayerId(0), c6_sim::engine::Command::EndTurn)
             .unwrap();
     }
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     let g = sim.game;
-    assert!(g.districts.get(d).unwrap().buildings.contains("library"));
+    assert!(g.districts.get(d).unwrap().building_operational("library"));
 }
 #[test]
 fn captured_settler_preserves_kind_and_clears_camp_on_entry() {

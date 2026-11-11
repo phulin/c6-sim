@@ -270,7 +270,7 @@ fn trajan_founding_builds_monument_and_snapshot_keeps_identity() {
             .get(*id)
             .unwrap()
             .buildings
-            .contains("monument")
+            .is_installed("monument")
     }));
     let restored = Simulator::from_snapshot_json(rules, &sim.snapshot_json().unwrap()).unwrap();
     assert_eq!(restored.game.players.get(actor).unwrap().leader, "trajan");

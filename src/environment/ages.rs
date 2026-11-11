@@ -912,7 +912,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                 let id = game
                     .districts
                     .iter()
-                    .find(|(_, d)| d.city == *city && d.buildings.contains(key))
+                    .find(|(_, d)| d.city == *city && d.buildings.is_installed(key))
                     .map(|(id, _)| id);
                 if let Some(id) = id {
                     if rules

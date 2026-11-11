@@ -241,7 +241,7 @@ pub fn specialist_slots_for_district(rules: &Ruleset, district: &District) -> u3
     {
         return 0;
     }
-    district.buildings.len().min(3) as u32
+    district.operating_buildings().count().min(3) as u32
 }
 fn specialist_yield_per_citizen(rules: &Ruleset, kind: &str) -> Yields {
     let base = rules

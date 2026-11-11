@@ -143,7 +143,7 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
         city,
         kind: "campus".into(),
         plot: center,
-        buildings: BTreeSet::from(["library".into()]),
+        buildings: ["library".into()].into(),
         pillaged: false,
         construction: Default::default(),
         construction_cost: 0,

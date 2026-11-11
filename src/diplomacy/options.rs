@@ -131,7 +131,7 @@ pub fn observe_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> Obse
         .districts
         .iter()
         .filter(|(_, d)| game.cities.get(d.city).is_some_and(|c| c.owner == actor))
-        .flat_map(|(_, d)| d.buildings.iter())
+        .flat_map(|(_, d)| d.buildings.unpillaged())
         .filter_map(|k| rules.buildings.get(k))
         .map(|b| i64::from(b.maintenance))
         .sum();
@@ -775,7 +775,7 @@ fn deal_options(
                         >= o.owned_districts
                             .iter()
                             .filter(|(_, d)| d.city == *id)
-                            .flat_map(|(_, d)| d.buildings.iter())
+                            .flat_map(|(_, d)| d.buildings.unpillaged())
                             .filter_map(|k| rules.buildings.get(k))
                             .map(|b| b.defense)
                             .sum::<i32>()

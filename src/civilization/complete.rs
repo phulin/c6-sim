@@ -204,7 +204,7 @@ fn city_building(g: &Game, c: &City, kind: &str) -> bool {
     c.districts
         .iter()
         .filter_map(|id| g.districts.get(*id))
-        .any(|d| !d.pillaged && d.buildings.contains(kind))
+        .any(|d| d.building_operational(kind))
 }
 fn golden(g: &Game, p: PlayerId) -> bool {
     g.systems.environment.eras.get(&p).is_some_and(|e| {

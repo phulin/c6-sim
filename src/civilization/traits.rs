@@ -599,7 +599,7 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
             if let Some(d) = g.districts.get(*id)
                 && !d.pillaged
             {
-                let n = d.buildings.len() as i32;
+                let n = d.operating_buildings().count() as i32;
                 out += match g.board.get(d.plot).and_then(|p| p.feature) {
                     Some(Feature::Woods) => y(0, 0, 0, 0, n, 0),
                     Some(Feature::Rainforest) => y(0, 0, 0, n, 0, 0),
@@ -860,7 +860,7 @@ pub fn city_yield_percent_by_type(r: &Ruleset, g: &Game, id: CityId) -> Yields {
                 .filter(|d| {
                     !d.pillaged && is_kind(r, ContentKind::District, &d.kind, "industrial_zone")
                 })
-                .map(|d| d.buildings.len() as i32)
+                .map(|d| d.operating_buildings().count() as i32)
                 .sum::<i32>();
     }
     out
@@ -876,7 +876,7 @@ fn active_building(g: &Game, c: &City, kind: &str) -> bool {
     c.districts
         .iter()
         .filter_map(|id| g.districts.get(*id))
-        .any(|d| !d.pillaged && d.buildings.contains(kind))
+        .any(|d| d.building_operational(kind))
 }
 fn terrain_diversity(g: &Game, owner: PlayerId) -> i32 {
     if let Some(history) = g

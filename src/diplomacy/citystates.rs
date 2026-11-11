@@ -252,7 +252,7 @@ fn discounted_levy_price(game: &Game, actor: PlayerId, mut paid: i32) -> i32 {
                 c.districts.iter().any(|&d| {
                     game.districts
                         .get(d)
-                        .is_some_and(|d| d.buildings.contains("foreign_ministry"))
+                        .is_some_and(|d| d.building_operational("foreign_ministry"))
                 })
             })
         })
@@ -437,7 +437,7 @@ pub fn citystate_great_people_bonus(game: &Game, city: CityId, class: &str) -> i
         })
         .map(|d| {
             if kind != "theater_square" {
-                return 100 * (1 + d.buildings.len() as i32);
+                return 100 * (1 + d.operating_buildings().count() as i32);
             }
             let buildings: &[&str] = match class {
                 "writer" => &["amphitheater"],
@@ -446,8 +446,7 @@ pub fn citystate_great_people_bonus(game: &Game, city: CityId, class: &str) -> i
                 _ => &[],
             };
             100 * (i32::from(class == "writer")
-                + d.buildings
-                    .iter()
+                + d.operating_buildings()
                     .filter(|b| buildings.contains(&b.as_str()))
                     .count() as i32)
         })
@@ -711,7 +710,7 @@ pub fn citystate_unit_purchase_discount(game: &Game, city: CityId) -> i32 {
         .iter()
         .filter_map(|&id| game.districts.get(id))
         .filter(|d| !d.pillaged && d.kind == "encampment")
-        .map(|d| d.buildings.len())
+        .map(|d| d.operating_buildings().count())
         .sum::<usize>();
     (buildings.min(3) * 20) as i32
 }
@@ -781,7 +780,7 @@ pub fn citystate_power(game: &Game, city: CityId) -> u32 {
         .iter()
         .filter_map(|&id| game.districts.get(id))
         .filter(|d| !d.pillaged && d.kind == "harbor")
-        .map(|d| d.buildings.len() as u32 * 2)
+        .map(|d| d.operating_buildings().count() as u32 * 2)
         .sum()
 }
 /// Flat faith produced by a player's diplomatic mission to a city-state.
@@ -887,7 +886,7 @@ pub fn envoy_city_yield_amount(game: &Game, city: CityId, cs: PlayerId) -> i32 {
         .iter()
         .filter_map(|&id| game.districts.get(id))
         .filter(|d| !d.pillaged)
-        .flat_map(|d| d.buildings.iter().map(String::as_str))
+        .flat_map(|d| d.operating_buildings().map(String::as_str))
         .collect();
     let tiers: [&[&str]; 3] = match state.category {
         CityStateCategory::Scientific => {
@@ -976,8 +975,8 @@ pub fn advance_envoy_influence(_rules: &Ruleset, game: &mut Game) {
                 .filter_map(|&d| game.districts.get(d))
                 .filter(|d| !d.pillaged)
                 .map(|d| {
-                    2 * i32::from(d.buildings.contains("consulate"))
-                        + 3 * i32::from(d.buildings.contains("chancery"))
+                    2 * i32::from(d.building_operational("consulate"))
+                        + 3 * i32::from(d.building_operational("chancery"))
                 })
                 .sum();
             let mut rate = (base + buildings + alliance_envoy_points(game, id)) * 100 + policy;
@@ -1193,7 +1192,7 @@ pub fn citystate_loyalty(game: &Game, city: CityId) -> i32 {
             .iter()
             .filter_map(|&id| game.districts.get(id))
             .filter(|d| !d.pillaged && d.kind == "encampment")
-            .map(|d| d.buildings.len() as i32 * 2)
+            .map(|d| d.operating_buildings().count() as i32 * 2)
             .sum()
     } else {
         0
@@ -2165,7 +2164,7 @@ pub fn levied_strength_bonus(game: &Game, unit: UnitId) -> i32 {
         .filter_map(|&id| game.cities.get(id))
         .flat_map(|c| &c.districts)
         .filter_map(|&id| game.districts.get(id))
-        .any(|d| !d.pillaged && d.buildings.contains("foreign_ministry"))
+        .any(|d| d.building_operational("foreign_ministry"))
     {
         bonus += 4;
     }
