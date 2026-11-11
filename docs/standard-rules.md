@@ -68,7 +68,9 @@ pattern with its ID; `anti_tank_crew` uses `unit_at_crew`, and `anti_air_gun` us
 civilian units. The ordinary table does not copy civilization-specific units.
 
 **Behavioral limits:** base sight is the existing simulator assumption of two;
-trade movement is the simulator's two-point placeholder, not a Civilopedia stat.
+idle Trader movement uses a two-point simulator catalog assumption, not a
+verified Civilopedia stat. [Active routes](trade.md) advance one itinerary tile
+per owner turn, independently of that manual movement budget and terrain.
 Dynamic settler/builder cost scaling, resource quantities and upkeep, required
 buildings/districts for units, class-specific movement/combat bonuses, naval cargo,
 aircraft basing, military-engineer construction, anti-air interception, GDR
