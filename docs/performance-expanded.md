@@ -1919,3 +1919,53 @@ listed here; a populated museum-network benchmark has not been recorded.
 Shipwreck kind/reveal/rewards, foreign digging consequences and historical site
 generation remain incomplete or approximate. Typed shipwreck work is in progress
 off-tree and excluded from this checkpoint. Full official gameplay remains incomplete.
+
+
+## Archaeology and tier-four governments checkpoint
+
+Validated production source: `5884f73bf3f9b0973f0e9fa9045997593de024bf`
+on `main`, snapshot schema 27 and mechanics revision 30. This combines the home
+museum lifecycle above with typed Antiquity/Shipwreck sites, actor-local civic
+revelation, first shipwreck rewards, shared extraction/submergence exhaustion,
+foreign excavation access and territorial incidents, occurrence-bound promises,
+and installed tier-four government abilities, penalties, civic gates and slots.
+The feature contracts and public-source uncertainties are in
+[shipwrecks](shipwrecks.md), [foreign archaeology](foreign-archaeology.md) and
+[tier-four governments](tier4-governments.md). Historical site generation,
+political detection and several arithmetic/timing rules remain explicit simulator
+profiles. Government-return anarchy is separate off-tree work and is excluded.
+
+`cargo test --locked --all-targets --no-fail-fast` passed **1,339 tests across
+149 targets**, zero failed or ignored. `cargo test --locked --doc` passed with
+zero doctests; `cargo clippy --locked --all-targets -- -D warnings` passed.
+Logs: `/tmp/c6sim-final-check-8wk6y8q6`. All compiled Cargo/source/test inputs
+were committed before the check. The selective temporary source export was
+removed after completion. Shared output used `CARGO_INCREMENTAL=0`,
+`CARGO_PROFILE_DEV_DEBUG=0` and `-C metadata=c6sim-final-5884f73bf3f9`.
+Compiler and host match the preceding checkpoints. Closed debug outputs were
+reclaimed after terminal success; commits and result logs remain intact.
+
+The intermediate typed-shipwreck source
+`0ddcc45618dab0f16170de71530177b0ddef5223` also passed all **1,313 tests across
+147 targets**, zero failed or ignored, zero doctests and strict all-target Clippy
+(`/tmp/c6sim-final-check-4opvbpr0`). That pin excludes foreign excavation and
+tier-four abilities; the combined check above validates their integration.
+
+The archaeology fixtures exercise actual museum acquisition/extraction,
+actor-specific reveal, sea-level removal, territorial access and explicit
+promise requests/responses. Government fixtures exercise actual project rewards,
+specialty Culture, amenities, power, strategic income, unit strength and Tourism,
+including modified/removed installed definitions. Promise settlement selects the
+latest resolved undertaking once per pair/kind and preserves original callback
+order rather than repeatedly scanning the complete history per row. These are
+behavior and structural checks; no controlled speedup is claimed.
+
+A release build and the seven unfiltered games plus army/worker query probes
+are running against this exact production pin. Logs:
+`/tmp/c6sim-feature-replays-fa0y8qbq`; metadata
+`c6sim-release-5884f73bf3f9`. The build and the named50/kupe50 games have passed;
+the remaining cases have not yet been claimed. CLI SHA-256:
+`a3155ec05e7f40e2f432bdd9513e5f8a681830a42d5fd93fab8e485756c31950`.
+The older release tables above remain measurements of their own source pins.
+Full official gameplay, civilization/leader abilities and optional modes remain
+incomplete; these checks do not establish original-engine equivalence.
