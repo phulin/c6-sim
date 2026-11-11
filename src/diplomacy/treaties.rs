@@ -592,11 +592,13 @@ fn begin_war(
     let r = game.diplomacy.relation_mut(actor, target);
     r.at_war = true;
     if aggression {
+        let penalties =
+            crate::civilization::complete::effective_war_penalties(game, actor, casus_belli);
         add_grievances(
             game,
             target,
             actor,
-            war_declaration_grievances(casus_belli),
+            war_declaration_grievances(penalties),
             "war declaration",
         );
     }
@@ -1252,6 +1254,8 @@ pub fn record_city_capture(
         .wars
         .get(&Diplomacy::key(attacker, previous))
         .map_or(CasusBelli::Formal, |w| w.casus_belli);
+    // Keep the recorded declaration unchanged: only its penalty interpretation changes.
+    let casus = crate::civilization::complete::effective_war_penalties(game, attacker, casus);
     let base = (population * 5).min(50);
     let existing = game
         .systems
