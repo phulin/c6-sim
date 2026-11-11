@@ -2129,3 +2129,115 @@ Random self-play and these query fixtures do not systematically exercise every
 anarchy boundary, cavalry conversion or personal combat stacking case; focused
 command fixtures supply those checks. Babylon trait work remains off-tree and
 excluded. Full official gameplay remains incomplete.
+
+
+## Babylon, Tokugawa and the Geneva integration correction
+
+Production source: `c71e2638564be85646b325696f9123042b82213f`, snapshot
+schema 28 and mechanics revision 35. This includes [Babylon/Hammurabi](babylon-traits.md)
+and [Tokugawa Tourism](tokugawa-tourism.md): recurring empire Science composition,
+first-district construction assessment/history, definition-owned Palgum effects,
+shared freshwater housing and rival/capital-area Tourism. The feature pages state
+arithmetic, capture and lifecycle profiles and public-source limits.
+
+The initial `cargo test --locked --all-targets --no-fail-fast` completed all
+154 targets with **1,406 passed, one failed and zero ignored**. The sole failure
+was `tests/diplomacy.rs:527`, `envoy_tiers_and_supported_suzerain_bonus_change_city_yields`:
+its city-local Geneva expectation was 460 while the refactored city helper
+returned 400. Geneva's 15% now applies at the recurring empire boundary.
+Canonical log: `/tmp/c6sim-final-check-zjhkuxn0/tests.log`. Doctests and Clippy
+were not run at this pin because the test command failed. The committed selective
+Cargo/source/test export used `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`
+and `-C metadata=c6sim-final-c71e2638564b`; temporary sources were removed after
+terminal failure, then closed generated debug outputs were reclaimed. The failed
+source commit and original observation remain intact.
+
+Test-only correction `06556c8fee5aeea53b47d702fa985444b34cecce` preserves local
+envoy-tier expectations 200/400/700 and checks national Geneva Science at three
+and six envoys, its wartime removal, and actual EndTurn credit exactly once.
+Its 12-test diplomacy target passed, including snapshot/event/RNG replay.
+No production code changed in this correction. The later full check below
+includes this correction rather than representing the original run as green.
+
+Release validation of the original production pin passed all seven unfiltered
+games and both query probes. Build: `cargo build --locked --release --bin c6-sim
+--example expansion_bench --example worker_query_bench`, Cargo default release
+profile, `CARGO_INCREMENTAL=0`, shared target and metadata
+`c6sim-release-c71e2638564b`. Logs: `/tmp/c6sim-feature-replays-6zd80tom`.
+CLI SHA-256: `f596a4c18039fc772d6be19dcd694ac27dc2e250d7839b9d63250380d6e8b94a`.
+Army probe SHA-256: `51a6369434d2936ee9dab7325477d8e3fd3db21a2101193a4c413baebe46bbcf`.
+Worker probe SHA-256: `994c905370f9d28a0d910329021f5ff54fb5b6367e01d456932e3cb99f5a3093`.
+Hashes were captured before subsequent release builds replaced shared binaries.
+
+All seven games finished with Score at their requested limits. Seed, map,
+rosters, NPC settings and CLI flags match the preceding seven-case checkpoints;
+no case was filtered or shortened.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,476 | 61 | 36.141 | 206.9 |
+| kupe50 | 50 | 7,364 | 53 | 35.323 | 208.5 |
+| named150 | 150 | 24,735 | 105 | 171.870 | 143.9 |
+| unique100 | 100 | 16,189 | 81 | 89.107 | 181.7 |
+| districts100 | 100 | 15,957 | 77 | 88.597 | 180.1 |
+| formations100 | 100 | 16,220 | 77 | 88.615 | 183.0 |
+| dual100 | 100 | 16,282 | 84 | 94.688 | 172.0 |
+
+The army probe passed state/RNG assertions with 200 iterations. Microseconds per
+operation:
+
+| Board | Added / total units | Frame | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3350.4 | 46.1 | 208.7 | 3427.6 | 3958.4 |
+| 24×16 | 128 / 145 | 5222.9 | 66.5 | 1548.8 | 3614.6 | 3238.2 |
+| 36×24 | 0 / 17 | 3652.9 | 108.5 | 241.4 | 5696.2 | 3961.8 |
+| 36×24 | 128 / 145 | 6312.7 | 140.8 | 2239.2 | 5935.0 | 3973.1 |
+
+The worker probe passed state/snapshot/RNG and choice/admission assertions with
+100 iterations. Microseconds per operation:
+
+| Builders | Total units | Builders with choices | Work choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 11056.460 | 2238.574 | NA |
+| 8 | 11 | 8 | 149 | 12906.112 | 3169.741 | 0.904 |
+| 24 | 27 | 24 | 448 | 14144.570 | 4666.446 | 1.295 |
+
+Checks overlapped debug validation/development on the shared host; no controlled
+speedup is claimed. The fixed rosters and army/worker fixtures do not
+systematically populate Babylon museums, Mission/Palgum networks or every
+Tokugawa district/route case. Focused command/turn fixtures supply those feature
+checks. The subsequent Philip feature is excluded from this release source.
+
+## Philip and corrected Science integration
+
+Validated production source: `214c52b1f8775c32c66b667f2733a3f228913042`,
+snapshot schema 28 and mechanics revision 36. This includes the preceding
+Babylon/Tokugawa behavior, the Geneva test correction and [Philip II](philip-inquisition.md).
+Founded faith, empire-majority faith and a unit's faith are distinct; Tourism and
+El Escorial share one pure majority query. Full purge uses the installed trait,
+retains ordinary action/retirement sequencing and clears rival fractional
+pressure. Existing extra charges and the current +5 bonus remain.
+
+`cargo test --locked --all-targets --no-fail-fast` passed **1,416 tests across
+155 targets**, zero failed or ignored. `cargo test --locked --doc` passed with
+zero doctests; `cargo clippy --locked --all-targets -- -D warnings` passed.
+Logs: `/tmp/c6sim-final-check-anb5wkdn`. The selective committed Cargo/source/test
+export used shared target, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`,
+`-C metadata=c6sim-final-214c52b1f877`. Compiler and host match preceding
+checkpoints. Temporary sources were removed after terminal success; closed
+generated debug outputs were subsequently reclaimed. Commits and logs remain.
+
+Philip's final focused source passed 116 tests across ten suites plus scoped
+strict Clippy. New actual-purchase/purge/combat tests cover typed identity,
+majorities versus founded/carried faith, carry, final-charge retirement, atomic
+rejection, anarchy and validated snapshot/upkeep replay. No new RNG draws,
+mutable majority cache or additional authoritative fields were added.
+
+A separate release run is live at this same pin in
+`/tmp/c6sim-feature-replays-dn7bjhs0`, metadata `c6sim-release-214c52b1f877`.
+The build and first five games have passed; remaining cases/probes are not yet
+claimed. CLI SHA-256 so far:
+`48514817ce15a0a05c56e006efc4410e4bdb8d4477c0f169067045b622f95354`.
+Spain civilization/unique-content work remains off-tree and excluded. Full
+official gameplay and optional modes remain incomplete; none of these results
+establish original-engine equivalence.
