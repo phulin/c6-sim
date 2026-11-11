@@ -1,0 +1,235 @@
+//! Synthetic regional power probe for the space race.
+//! Run with `cargo run --release --example late_power_bench -- 10000`.
+
+use c6_sim::{
+    environment::{self, PowerBreakdown},
+    hex::Board,
+    ids::{CityId, PlayerId, PlotId},
+    model::{City, District, Era, Game, Player, Plot, World},
+    rng::RngStreams,
+    rules::Ruleset,
+    space_race::{self, Expedition, SpaceProject, SpaceRacePhase},
+};
+use std::{hint::black_box, time::Instant};
+
+const ACTOR: PlayerId = PlayerId(0);
+const WIDTH: u32 = 16;
+const HEIGHT: u32 = 27;
+const DEMANDS: [u32; 3] = [10, 15, 20];
+const FULL: [u32; 12] = [10, 15, 20, 10, 15, 20, 10, 15, 20, 10, 15, 20];
+const PARTIAL: [u32; 12] = [10, 15, 20, 4, 0, 0, 10, 6, 0, 10, 6, 0];
+
+fn fixture(rules: &Ruleset) -> Game {
+    let mut game = Game {
+        map_size: Default::default(),
+        max_religions: None,
+        flow: Default::default(),
+        schema_version: c6_sim::engine::SNAPSHOT_VERSION,
+        ruleset_id: rules.id.clone(),
+        seed: 42,
+        turn: 225,
+        active_player: ACTOR,
+        phase: Default::default(),
+        players: Default::default(),
+        cities: Default::default(),
+        districts: Default::default(),
+        units: Default::default(),
+        board: Board::new(WIDTH, HEIGHT, false, Plot::default()),
+        diplomacy: Default::default(),
+        trade_routes: Default::default(),
+        world: World {
+            era: Era::Future,
+            turn_limit: 500,
+            ..World::default()
+        },
+        rng: RngStreams::new(42),
+        systems: Default::default(),
+    };
+    assert_eq!(
+        game.players.insert(Player {
+            name: "Power fixture".into(),
+            civilization: "rome".into(),
+            leader: rules.civilizations["rome"].default_leader.clone(),
+            government: "chiefdom".into(),
+            alive: true,
+            era: Era::Future,
+            space_race: SpaceRacePhase::Expedition(Expedition {
+                light_years: 10,
+                lagrange_stations: 2,
+            }),
+            ..Player::default()
+        }),
+        ACTOR
+    );
+    game.systems
+        .congress
+        .bonuses
+        .entry(ACTOR)
+        .or_default()
+        .expedition_speed = 3;
+
+    // Centers are four hexes apart in a row, with seven rows between regions.
+    // The middle city's plant reaches all three cities and no other region.
+    for (row, plant) in [
+        (2, "coal_power_plant"),
+        (9, "coal_power_plant"),
+        (16, "oil_power_plant"),
+        (23, "nuclear_power_plant"),
+    ] {
+        for (column, stations) in [(2, 1), (6, 2), (10, 3)] {
+            let plot = PlotId(row * WIDTH + column);
+            let capital = game.cities.is_empty();
+            let city = game.cities.insert(City {
+                owner: ACTOR,
+                founder: ACTOR,
+                name: format!("City {row}-{column}"),
+                plot,
+                population: 12,
+                hp: 200,
+                loyalty: 100,
+                capital,
+                founded_turn: 1,
+                completed_projects: [(SpaceProject::TerrestrialLaser.key().into(), stations)]
+                    .into(),
+                ..City::default()
+            });
+            let owner = game.players.get_mut(ACTOR).unwrap();
+            owner.cities.push(city);
+            if capital {
+                owner.capital = Some(city);
+            }
+            let neighbors = game.board.neighbors(plot);
+            let mut industry = vec!["factory"];
+            if column == 6 {
+                industry.push(plant);
+            }
+            for (site, kind, buildings) in [
+                (plot, "city_center", vec![]),
+                (neighbors[0], "industrial_zone", industry),
+                (neighbors[1], "campus", vec!["university", "research_lab"]),
+                (neighbors[2], "spaceport", vec![]),
+            ] {
+                add_district(&mut game, city, site, kind, buildings);
+            }
+            game.board.get_mut(plot).unwrap().city = Some(city);
+        }
+    }
+    game
+}
+
+fn add_district(game: &mut Game, city: CityId, plot: PlotId, kind: &str, buildings: Vec<&str>) {
+    let tile = game.board.get_mut(plot).unwrap();
+    assert!(tile.owner.is_none());
+    let district = game.districts.insert(District {
+        city,
+        kind: kind.into(),
+        plot,
+        buildings: buildings.into_iter().map(str::to_owned).collect(),
+        ..District::default()
+    });
+    tile.owner = Some(ACTOR);
+    tile.district = Some(district);
+    let c = game.cities.get_mut(city).unwrap();
+    c.territory.insert(plot);
+    c.districts.push(district);
+}
+
+fn micros(iterations: u32, mut operation: impl FnMut()) -> f64 {
+    for _ in 0..50 {
+        operation();
+    }
+    let start = Instant::now();
+    for _ in 0..iterations {
+        operation();
+    }
+    start.elapsed().as_secs_f64() * 1e6 / f64::from(iterations)
+}
+
+fn verify_breakdown(load: &PowerBreakdown, demand: u32, supplied: u32) {
+    assert_eq!((load.demand, load.supplied), (demand, supplied));
+    assert_eq!(
+        (load.fuel_power, load.renewable, load.project_power),
+        (supplied, 0, 0)
+    );
+    let buildings = ["factory".into(), "research_lab".into()].into();
+    if supplied == demand {
+        assert_eq!(load.powered_buildings, buildings);
+        assert!(load.unpowered_buildings.is_empty());
+    } else {
+        assert_eq!(load.unpowered_buildings, buildings);
+        assert!(load.powered_buildings.is_empty());
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let iterations = std::env::args()
+        .nth(1)
+        .map(|arg| arg.parse::<u32>())
+        .transpose()?
+        .unwrap_or(10_000);
+    if iterations == 0 {
+        return Err("iterations must be positive".into());
+    }
+    let rules = Ruleset::stock();
+    let base = fixture(&rules);
+    println!(
+        "case,iterations,cities,districts,plants,coal_burn,oil_burn,uranium_burn,demand,supplied,powered,speed,speed_us,environment_observation_us,per_city_power_breakdowns_us"
+    );
+    for (case, fuel, expected, speed) in [
+        ("full", [24, 12, 3], FULL, 30),
+        ("partial", [13, 4, 1], PARTIAL, 14),
+    ] {
+        let mut game = base.clone();
+        let stocks = &mut game.players.get_mut(ACTOR).unwrap().resources;
+        stocks.extend(
+            ["coal", "oil", "uranium"]
+                .map(str::to_owned)
+                .into_iter()
+                .zip(fuel),
+        );
+        environment::on_player_turn(&rules, &mut game, ACTOR);
+        let stocks = &game.players.get(ACTOR).unwrap().resources;
+        assert!(stocks.values().all(|&stock| stock == 0));
+        let cities = &game.players.get(ACTOR).unwrap().cities;
+        let view = environment::observation(&game, ACTOR);
+        let plants = view.own_power_dispatch.as_ref().unwrap().generation.len();
+        assert_eq!(plants, 4);
+        assert_eq!(view.power.len(), cities.len());
+        assert_eq!(space_race::expedition_speed(&game, ACTOR), Some(speed));
+        let mut powered = 0;
+        for (index, (&city, supplied)) in cities.iter().zip(expected).enumerate() {
+            let demand = DEMANDS[index % DEMANDS.len()];
+            let load = &view.power[&city];
+            verify_breakdown(load, demand, supplied);
+            assert_eq!(environment::power_breakdown(&game, city), *load);
+            powered += u32::from(supplied == demand);
+        }
+
+        let before = serde_json::to_vec(&game)?;
+        let rng = game.rng.clone();
+        let speed_us = micros(iterations, || {
+            black_box(space_race::expedition_speed(black_box(&game), ACTOR));
+        });
+        let observation_us = micros(iterations, || {
+            black_box(environment::observation(black_box(&game), ACTOR));
+        });
+        let city_power_us = micros(iterations, || {
+            for &city in cities {
+                black_box(environment::power_breakdown(black_box(&game), city));
+            }
+        });
+        assert_eq!(rng, game.rng, "query changed RNG");
+        assert_eq!(before, serde_json::to_vec(&game)?, "query changed game");
+        println!(
+            "{case},{iterations},{},{},{plants},{},{},{},{},{},{powered},{speed},{speed_us:.3},{observation_us:.3},{city_power_us:.3}",
+            cities.len(),
+            game.districts.len(),
+            fuel[0],
+            fuel[1],
+            fuel[2],
+            view.power.values().map(|load| load.demand).sum::<u32>(),
+            expected.iter().sum::<u32>(),
+        );
+    }
+    Ok(())
+}
