@@ -1565,3 +1565,109 @@ retained Great Person surface extension, Dutch Harbor/Flood Barrier outcomes,
 Dido capacity and Gitarja shore costs are isolated next-batch work, excluded from
 these results. Full standard/mode gameplay remains incomplete; this is independent
 public-description regression evidence, not native parity.
+
+
+## Shoreline knowledge, shared assessments and conditional readiness
+
+Production and full-test source `1eef6f36e0860874304640f802c4977c6fcc2856` contains physical shoreline cliffs and
+retained on-map Great Person surfaces (`b4246eb`), Dutch Harbor/Flood Barrier
+outcomes (`ceec4e4`), Dido infrastructure capacity (`5e7920e`), Gitarja shore costs
+(`39ef50e`), shared traversal facts (`b1c8b97`), prepared espionage assignments
+(`ff36d65`), loaded-carrier Disband (`1d0fe68`), Qin early Canals (`7423691`) and
+definition-driven Maryannu/Berserker readiness (`1eef6f3`). Schema **22** /
+mechanics **22** is the current snapshot contract.
+
+Final `cargo test --locked --all-targets --no-fail-fast` passed **1,214 tests
+across 133 targets**, zero failed or ignored. `cargo test --locked --doc` passed
+with zero doctests. `cargo clippy --locked --all-targets -- -D warnings` passed.
+Logs: `/tmp/c6sim-final-check-qp4o6j_k`. These checks used temporary selective committed Cargo exports,
+shared output, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0` and
+`-C metadata=c6sim-final-1eef6f36e086`. Temporary sources were removed.
+
+The initial `5f1ec95` build found a policy observation fixture missing the two
+new fields; `4fcb4bf` fixes it. The diagnostic at `a766344` ran **1,181 passed,
+two failed, zero ignored across 131 targets**. Erasing a known plot had left its
+incident edge memory, and directly granting all technologies retained an earlier
+Astrology investment. `57d5d7b` fixes these synthetic fixtures; their 19 focused
+tests and Clippy passed. Production validation was not relaxed. Original logs
+remain `/tmp/c6sim-final-check-rys41iu8` and
+`/tmp/c6sim-final-check-jj7kz8g1`.
+
+The release CLI and army probe were built at `1eef6f3` with:
+
+```sh
+cargo build --locked --release --bin c6-sim --example expansion_bench --example worker_query_bench
+```
+
+Build environment: `CARGO_INCREMENTAL=0`, shared target and
+`-C metadata=c6sim-release-1eef6f36e086`. CLI SHA-256: `3f02a0da3d678bdccddcf0431570f7874e165389556210707a15ffa7de7b7281`.
+All seven cases finished with Score at their requested round limits; none was
+filtered or shortened. Common arguments are seed 1, 24×16, four majors, two
+city-states, barbarians enabled, one game, `--benchmark --json`. Rosters and
+command form are unchanged from the preceding seven-case section. Logs:
+`/tmp/c6sim-feature-replays-5mm2ruw9`.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,476 | 61 | 36.011 | 207.6 |
+| kupe50 | 50 | 7,364 | 53 | 34.691 | 212.3 |
+| named150 | 150 | 24,815 | 111 | 171.851 | 144.4 |
+| unique100 | 100 | 16,189 | 81 | 88.618 | 182.7 |
+| districts100 | 100 | 15,957 | 77 | 88.107 | 181.1 |
+| formations100 | 100 | 16,220 | 77 | 88.624 | 183.0 |
+| dual100 | 100 | 16,282 | 84 | 92.367 | 176.3 |
+
+The army probe passed its state/RNG assertions with 200 iterations. Microseconds
+per operation:
+
+| Board | Added / total units | Frame | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3,377.8 | 47.8 | 213.2 | 3,521.1 | 3,767.5 |
+| 24×16 | 128 / 145 | 5,684.3 | 76.9 | 1,505.6 | 3,599.6 | 3,304.0 |
+| 36×24 | 0 / 17 | 3,735.6 | 107.2 | 244.4 | 5,740.3 | 3,967.2 |
+| 36×24 | 128 / 145 | 6,130.4 | 134.4 | 2,183.4 | 5,956.6 | 4,159.5 |
+
+The first worker probe rejected its controlled terrain as an invalid cliff edge;
+this honest failure remains in `/tmp/c6sim-feature-replays-5mm2ruw9/worker_queries.log`. The fixture changed
+hills without discarding the affected physical edges. `8a8e292` removes only
+incident physical and remembered edges during preparation, outside timing.
+Production, Cargo inputs, tests and the army probe are byte-identical between
+`1eef6f3` and this repair; that equality was checked directly. Its debug example
+and focused example Clippy passed.
+
+The repaired worker probe was built from committed `8a8e29279f604b8dc8feb593d367c1c974c2ef35`:
+
+```sh
+cargo build --locked --release --example worker_query_bench
+target/release/examples/worker_query_bench 100
+```
+
+It used `CARGO_INCREMENTAL=0` and `-C metadata=c6sim-worker-8a8e29279f60`.
+Executable SHA-256: `447e7fa17107a87729a11b3a275bec86f1ffea32bb27b34ded6c26edd75b5000`. Logs: `/tmp/c6sim-shore-worker-40z82yml`. All 100-iteration cases
+passed state/snapshot/RNG and choice/admission assertions. Microseconds per
+operation:
+
+| Builders | Total units | Builders with choices | Work choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 11524.138 | 2284.907 | NA |
+| 8 | 11 | 8 | 149 | 12632.039 | 3410.625 | 0.987 |
+| 24 | 27 | 24 | 448 | 15301.282 | 5103.719 | 0.991 |
+
+The movement refactor retains separate knowledge providers, surface state and
+route domains. Its cliff bypass remains lazy; the counter regression prevents
+Harbor lookups on same-surface or absent/unknown-cliff edges. Espionage gathers
+remembered city ownership once per discovery pass and enumerates mission-shaped
+targets before shared admission. Readiness reads local tile/diplomacy and at most
+one escort, without changing budgets on ordinary movement. No persistent derived
+cache, whole-Game command copy or new RNG algorithm was added.
+
+These ordinary-roster games and synthetic query fixtures do not cover every
+cliff network, spy population, unique unit, late economy or game mode. Separate
+feature tests execute construction, movement, cargo removal, mission commitments,
+conditional allowances and snapshot continuation. Public-source ambiguities in
+cliff generation/Harbor access, park loss, Dido pillage persistence, shore-budget
+admission and readiness timing remain explicit profiles. Added map draws and new
+legal choices change trajectories. Concurrent compilation and development affect
+timing; no controlled speedup or native parity is claimed. Ordinary chariot and
+Longship mobility plus stock-definition consolidation are isolated next-batch
+work excluded from this checkpoint. Full official gameplay remains incomplete.
