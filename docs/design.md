@@ -440,3 +440,14 @@ Qin’s [Masonry Canal route](qin-canals.md) is a scoped alternative in shared
 district prerequisites. It preserves ordinary Steam Power eligibility and
 unrelated custom requirements without changing the immutable Canal definition
 for other players.
+
+
+A remaining authoring problem is duplicate stock-definition ownership.
+`content.rs` constructs ordinary units before `standard_rules/units.rs` replaces
+overlapping keys; declaring a capability in the first constructor can silently
+lose it. Unique templates also mix inherited fields with implicit resets.
+The next bounded correction is one construction owner per ordinary unit and
+explicit inherit/set/clear semantics for contested unique capabilities. Preserve
+the final installed catalog and immutable runtime/custom-definition boundary;
+this needs no generic scripting system or runtime normalization. Consolidating
+trait ability and coverage declarations is a separate follow-on.
