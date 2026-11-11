@@ -52,7 +52,30 @@ struct Approach<'a> {
     land_edge: bool,
     naval_edge: bool,
     naval_passage: bool,
+    traversal: Traversal<'a>,
+}
+
+/// Missing observation facts are conditional, not proof of impassable terrain.
+/// Authoritative melee admission constructs complete facts before the pure core.
+struct Traversal<'a> {
     tile: Option<&'a Plot>,
+    capabilities: Option<&'a MovementCapabilities>,
+}
+impl<'a> Traversal<'a> {
+    fn authoritative(
+        tile: Option<&'a Plot>,
+        capabilities: Option<&'a MovementCapabilities>,
+    ) -> Result<Self, &'static str> {
+        let capabilities = capabilities.ok_or("unknown movement capabilities")?;
+        let tile = tile.ok_or("melee target terrain is impassable")?;
+        Ok(Self {
+            tile: Some(tile),
+            capabilities: Some(capabilities),
+        })
+    }
+    fn observed(tile: Option<&'a Plot>, capabilities: Option<&'a MovementCapabilities>) -> Self {
+        Self { tile, capabilities }
+    }
 }
 
 fn require(ok: bool, error: &'static str) -> Result<(), &'static str> {
@@ -318,7 +341,11 @@ impl<'a> ModeAssessment<'_, 'a> {
                 land_edge: !ranged && crate::bridges::land_edge(a.rules, game, a.unit.plot, plot),
                 naval_edge: ranged || crate::canals::naval_edge(a.rules, game, a.unit.plot, plot),
                 naval_passage: !ranged && crate::canals::naval_passage(a.rules, game, plot),
-                tile: game.board.get(plot),
+                traversal: if ranged {
+                    Traversal::observed(game.board.get(plot), a.capabilities.as_ref())
+                } else {
+                    Traversal::authoritative(game.board.get(plot), a.capabilities.as_ref())?
+                },
             },
             Knowledge::Observed(o) => Approach {
                 sight: if ranged && a.stats.range <= 2 {
@@ -333,17 +360,10 @@ impl<'a> ModeAssessment<'_, 'a> {
                     && crate::bridges::observed_land_edge(a.rules, o, a.unit.plot, plot),
                 naval_edge: ranged || crate::canals::observed_naval_edge(o, a.unit.plot, plot),
                 naval_passage: !ranged && crate::canals::observed_naval_passage(a.rules, o, plot),
-                tile: o.known_tiles.get(&plot),
+                traversal: Traversal::observed(o.known_tiles.get(&plot), a.capabilities.as_ref()),
             },
         };
-        admit_path(
-            a.unit,
-            a.definition,
-            a.capabilities.as_ref(),
-            self.mode,
-            &target,
-            &approach,
-        )
+        admit_path(a.unit, a.definition, self.mode, &target, &approach)
     }
 }
 
@@ -351,7 +371,6 @@ impl<'a> ModeAssessment<'_, 'a> {
 fn admit_path(
     unit: &Unit,
     definition: &crate::rules::UnitDef,
-    capabilities: Option<&MovementCapabilities>,
     mode: AttackMode,
     target: &Target<'_>,
     path: &Approach<'_>,
@@ -370,7 +389,7 @@ fn admit_path(
             // land connection while already on land (the execution convention).
             let embarked_after = definition.domain == Domain::Land
                 && definition.class != UnitClass::GiantDeathRobot
-                && path.tile.is_some_and(crate::query::is_water)
+                && path.traversal.tile.is_some_and(crate::query::is_water)
                 && (unit.embarked || !path.land_edge);
             let arriving_deck = definition.domain == Domain::Land && !embarked_after;
             require(
@@ -378,28 +397,37 @@ fn admit_path(
                 "melee target is on the other bridge surface",
             )?;
         }
-        let caps = capabilities.ok_or("unknown movement capabilities")?;
+        let traversal = &path.traversal;
         require(
-            caps.domain != Domain::Land
-                || unit.embarked
-                || !path.source_deck
-                || path.tile.is_some_and(crate::query::is_water)
-                || path.land_edge,
+            traversal.capabilities.is_none_or(|caps| {
+                caps.domain != Domain::Land
+                    || unit.embarked
+                    || !path.source_deck
+                    || !traversal
+                        .tile
+                        .is_some_and(|tile| !crate::query::is_water(tile))
+                    || path.land_edge
+            }),
             "land attack does not follow the bridge connection",
         )?;
         require(
-            caps.domain != Domain::Sea || path.naval_edge,
+            traversal
+                .capabilities
+                .is_none_or(|caps| caps.domain != Domain::Sea || path.naval_edge),
             "naval attack does not follow the Canal connection",
         )?;
         require(
-            path.tile.is_some_and(|tile| {
-                (caps.domain == Domain::Land && !unit.embarked && path.land_edge)
-                    || crate::query::terrain_entry_allowed_with_passage(
-                        caps,
-                        tile,
-                        path.naval_passage,
-                    )
-            }),
+            traversal
+                .tile
+                .zip(traversal.capabilities)
+                .is_none_or(|(tile, caps)| {
+                    (caps.domain == Domain::Land && !unit.embarked && path.land_edge)
+                        || crate::query::terrain_entry_allowed_with_passage(
+                            caps,
+                            tile,
+                            path.naval_passage,
+                        )
+                }),
             "melee target terrain is impassable",
         )?;
     }

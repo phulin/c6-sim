@@ -342,3 +342,48 @@ fn exhausted_friendly_and_distant_targets_are_rejected_without_state_changes() {
         assert_eq!(before, serde_json::to_vec(&s.game).unwrap(), "{case}");
     }
 }
+
+#[test]
+fn sparse_melee_observations_keep_unknown_entry_conditional() {
+    let (mut s, a, b) = arena("warrior", 1);
+    let target = s.game.units.get(b).unwrap().plot;
+    let c = command(a, b, AttackMode::Melee);
+    let complete = visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
+    let offered = |o: &visibility::Observation| {
+        tactics::action_options(&s.rules, o)
+            .into_iter()
+            .find_map(|f| {
+                if let ActionFamily::Attack(options) = f.choices
+                    && options.attacker == a
+                    && options.mode == AttackMode::Melee
+                    && options.targets.contains(&AttackTarget::Unit(b))
+                {
+                    Some(f.availability)
+                } else {
+                    None
+                }
+            })
+    };
+    for missing in ["tile", "capabilities", "both"] {
+        let mut sparse = complete.clone();
+        if missing != "capabilities" {
+            sparse.known_tiles.remove(&target);
+        }
+        if missing != "tile" {
+            sparse.unit_movement.remove(&a);
+        }
+        assert!(
+            matches!(offered(&sparse), Some(Availability::Conditional { .. })),
+            "{missing}"
+        );
+    }
+    let mut known_blocked = complete.clone();
+    known_blocked.known_tiles.get_mut(&target).unwrap().terrain = Terrain::Mountain;
+    assert_eq!(offered(&known_blocked), None);
+    // A conditional proposal does not bypass authoritative terrain admission.
+    s.validate(PlayerId(0), &c).unwrap();
+    s.game.board.get_mut(target).unwrap().terrain = Terrain::Mountain;
+    let before = serde_json::to_vec(&s.game).unwrap();
+    assert!(s.execute(PlayerId(0), c).is_err());
+    assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
+}
