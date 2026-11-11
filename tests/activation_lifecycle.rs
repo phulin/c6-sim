@@ -168,6 +168,20 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
         });
     select_research(&mut sim, actor);
     assert_eq!(pending_unit_grants(&sim.game, city_state).len(), 1);
+    // Spend movement on a real order: Skip alone preserves idle recovery.
+    let allowance = sim.game.units.get(moved).unwrap().movement;
+    let move_order = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|command| {
+            matches!(command, Command::MoveUnit { unit, to }
+                if *unit == moved && c6_sim::query::movement_cost(
+                    &sim.rules, &sim.game, moved, *to
+                ).is_ok_and(|cost| cost < allowance))
+        })
+        .unwrap();
+    sim.execute(actor, move_order).unwrap();
     sim.execute(actor, Command::SkipUnit { unit: moved })
         .unwrap();
     let report = sim.execute(actor, Command::EndTurn).unwrap();
@@ -228,7 +242,8 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
             .city_attack_counts
             .contains_key(&npc_city)
     );
-    assert_eq!(sim.game.units.get(npc_unit).unwrap().hp, 70);
+    // Idle Skip preserves recovery; it settles only on the next activation.
+    assert_eq!(sim.game.units.get(npc_unit).unwrap().hp, 90);
     assert!(!sim.game.units.get(npc_unit).unwrap().movement.is_empty());
 }
 

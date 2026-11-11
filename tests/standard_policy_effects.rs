@@ -366,7 +366,8 @@ fn twilight_valor_keeps_turn_recovery_inside_own_territory() {
         .into_iter()
         .map(|id| sim.game.units.get(id).unwrap().hp)
         .collect();
-    assert_eq!(hp, [60, 40, 40]);
+    // Ordinary owned land heals 15; this policy still blocks all foreign/neutral recovery.
+    assert_eq!(hp, [55, 40, 40]);
 }
 
 #[test]
