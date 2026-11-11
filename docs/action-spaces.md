@@ -8,6 +8,8 @@ District and wonder orders require the actor to confirm their placement prerequi
 
 Navigation uses public geometry and owned movement capabilities. Hidden occupants must not remove a navigation destination. The engine must resolve a navigation order that encounters hidden blocking information by revealing/stopping through ordinary resolution; an atomic invalid-command response would itself become a hidden-state oracle. Observation equivalence is a contract: identical rules and observations produce identical action spaces, regardless of hidden state or gameplay RNG.
 
+District pillage and coastal raids share the district target assessment with execution. A ready pillager can inspect intact buildings on its visible hostile district plot. A ready coastal raider can inspect them on adjacent visible hostile land plots. This local disclosure supplies the inventory needed to offer an exposed building or the district itself. Distant and fogged foreign building inventories stay undisclosed.
+
 Finite choices retain ordinary typed commands in their domain (`Trade`, `Espionage`, `Air`, `Culture`, `Diplomacy`, and so on). `extend_finite` accepts choices from owner-safe adapters. Passing a list filtered against hidden truth violates its contract; wrapping a truth-filtered list in a family does not make it safe.
 
 Compound choices use domain types rather than a generic form schema:

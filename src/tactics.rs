@@ -115,7 +115,10 @@ pub enum EngineerWork {
     MountainTunnel { plot: PlotId },
 }
 fn military(rules: &Ruleset, u: &Unit) -> bool {
-    rules.units.get(&u.kind).is_some_and(|d| {
+    military_kind(rules, &u.kind)
+}
+fn military_kind(rules: &Ruleset, kind: &str) -> bool {
+    rules.units.get(kind).is_some_and(|d| {
         d.melee > 0
             && !matches!(
                 d.class,
@@ -187,106 +190,25 @@ pub fn validate(
         Command::CoastalRaid { unit, plot, target } => {
             coastal::validate(rules, game, actor, *unit, *plot, target).is_ok()
         }
-        Command::Pillage { unit, target } | Command::Repair { unit, target } => ready(*unit)
-            .is_some_and(|u| {
-                let repair = matches!(cmd, Command::Repair { .. });
-                let Some(tile) = game.board.get(u.plot) else {
-                    return false;
-                };
-                if repair {
-                    if matches!(
-                        target,
-                        PillageTarget::District
-                            | PillageTarget::Building(_)
-                            | PillageTarget::Outpost
-                            | PillageTarget::TribalVillage
-                    ) || !rules.units.get(&u.kind).is_some_and(|d| d.can_improve)
-                        || u.charges == 0
-                        || tile.owner != Some(actor)
-                    {
-                        return false;
-                    }
-                } else if !military(rules, u)
-                    || u.embarked
-                    || (!matches!(target, PillageTarget::Route)
-                        && tile
-                            .owner
-                            .is_none_or(|o| !crate::systems::is_at_war(game, actor, o)))
-                    || game.units.iter().any(|(id, v)| {
-                        id != *unit
-                            && v.plot == u.plot
-                            && military(rules, v)
-                            && crate::systems::is_at_war(game, actor, v.owner)
-                    })
-                {
-                    return false;
-                }
-                if !repair {
-                    let (kind, district) = match target {
-                        PillageTarget::Improvement => {
-                            (tile.improvement.as_ref().map(|i| i.kind.as_str()), false)
-                        }
-                        PillageTarget::Route => (Some("route"), false),
-                        PillageTarget::District | PillageTarget::Building(_) => (
-                            tile.district
-                                .and_then(|id| game.districts.get(id))
-                                .map(|d| d.kind.as_str()),
-                            true,
-                        ),
-                        PillageTarget::Outpost
-                        | PillageTarget::TribalVillage
-                        | PillageTarget::Civilian(_) => (None, false),
-                    };
-                    if kind
-                        .and_then(|k| {
-                            plunder(
-                                rules
-                                    .unique_content
-                                    .get(k)
-                                    .and_then(|u| u.replaces.as_deref())
-                                    .unwrap_or(k),
-                                district,
-                            )
-                        })
-                        .is_none()
-                    {
-                        return false;
-                    }
-                }
-                match target {
-                    PillageTarget::Outpost
-                    | PillageTarget::TribalVillage
-                    | PillageTarget::Civilian(_) => false,
-                    PillageTarget::Improvement => tile
-                        .improvement
-                        .as_ref()
-                        .is_some_and(|i| i.pillaged == repair),
-                    PillageTarget::Route => tile.road.exists() && tile.pillaged == repair,
-                    PillageTarget::District => tile
-                        .district
-                        .and_then(|d| game.districts.get(d))
-                        .is_some_and(|d| {
-                            !matches!(d.kind.as_str(), "city_center" | "encampment" | "oppidum")
-                                && crate::production::district_completed(d)
-                                && d.pillaged == repair
-                                && (repair || d.buildings.is_empty())
-                        }),
-                    PillageTarget::Building(k) => tile.district.is_some_and(|id| {
-                        if repair {
-                            game.systems
-                                .tactics
-                                .pillaged_buildings
-                                .get(&id)
-                                .is_some_and(|s| s.contains(k))
-                        } else {
-                            game.districts.get(id).is_some_and(|d| {
-                                crate::production::district_operational(d)
-                                    && can_pillage_building(rules, d, k)
-                            })
-                        }
-                    }),
-                }
-            }),
+        Command::Pillage { unit, target } => {
+            ready(*unit).is_some_and(|u| pillage::validate_direct(rules, game, actor, u, target))
+        }
+        Command::Repair { unit, target } => ready(*unit).is_some_and(|u| {
+            let Some(tile) = game.board.get(u.plot) else {
+                return false;
+            };
+            if !rules.units.get(&u.kind).is_some_and(|d| d.can_improve)
+                || u.charges == 0
+                || tile.owner != Some(actor)
+            {
+                return false;
+            }
+            match target {
+                PillageTarget::Improvement => tile.improvement.as_ref().is_some_and(|i| i.pillaged),
+                PillageTarget::Route => tile.road.exists() && tile.pillaged,
+                _ => false,
+            }
+        }),
         Command::CityRangedAttack { city, target } => game.cities.get(*city).is_some_and(|c| {
             c.owner == actor
                 && c.walls > 0
@@ -1133,6 +1055,10 @@ pub struct Observation {
     pub coastal_raiders: BTreeSet<UnitId>,
     #[serde(default)]
     pub visible_districts: BTreeMap<DistrictId, VisibleDistrict>,
+    /// Intact buildings on visible hostile district plots a ready unit can physically pillage.
+    /// An empty set means the district has no intact buildings. Missing plots are undisclosed.
+    #[serde(default)]
+    pub local_pillage_buildings: BTreeMap<PlotId, BTreeSet<Key>>,
     #[serde(default)]
     pub visible_outposts: BTreeSet<PlotId>,
     #[serde(default)]
@@ -1228,6 +1154,7 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
                 )
             })
             .collect(),
+        local_pillage_buildings: pillage::observe_buildings(rules, game, actor, player),
         visible_outposts: game
             .world
             .camps
@@ -1314,27 +1241,12 @@ pub fn on_unit_created(rules: &Ruleset, game: &mut Game, id: UnitId) {
 }
 
 pub fn can_pillage_building(rules: &Ruleset, district: &District, building: &str) -> bool {
-    if district.kind == "oppidum"
-        || matches!(
-            rules
-                .unique_content
-                .get(&district.kind)
-                .and_then(|u| u.replaces.as_deref())
-                .unwrap_or(&district.kind),
-            "city_center" | "encampment"
-        )
-        || !district.buildings.contains(building)
-    {
-        return false;
-    }
-    !district
-        .buildings
-        .iter()
-        .filter_map(|k| rules.buildings.get(k))
-        .any(|d| {
-            d.prerequisite_building.as_deref() == Some(building)
-                || d.prerequisite_building_any.iter().any(|k| k == building)
-        })
+    pillage::building_is_exposed(
+        rules,
+        &district.kind,
+        district.buildings.iter().map(String::as_str),
+        building,
+    )
 }
 
 /// A persistent military formation, independent of its land/sea display name.

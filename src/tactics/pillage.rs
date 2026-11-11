@@ -112,3 +112,181 @@ pub fn pillage_reward(
     }
     Some((yields, healing))
 }
+
+/// A district can be pillaged only after its intact buildings are gone. A
+/// building can be targeted only if no other intact building depends on it.
+pub(super) fn district_target_allowed<'a>(
+    rules: &Ruleset,
+    kind: &str,
+    construction: crate::production::ConstructionStatus,
+    pillaged: bool,
+    mut buildings: impl Iterator<Item = &'a str>,
+    target: &PillageTarget,
+) -> bool {
+    if !district_can_be_pillaged(rules, kind, construction, pillaged) {
+        return false;
+    }
+    match target {
+        PillageTarget::District => buildings.next().is_none(),
+        PillageTarget::Building(building) => building_is_exposed(rules, kind, buildings, building),
+        _ => false,
+    }
+}
+
+fn district_can_be_pillaged(
+    rules: &Ruleset,
+    kind: &str,
+    construction: crate::production::ConstructionStatus,
+    pillaged: bool,
+) -> bool {
+    construction == crate::production::ConstructionStatus::Complete
+        && !pillaged
+        && kind != "oppidum"
+        && plunder(base_kind(rules, kind), true).is_some()
+}
+
+pub(super) fn building_is_exposed<'a>(
+    rules: &Ruleset,
+    kind: &str,
+    buildings: impl Iterator<Item = &'a str>,
+    target: &str,
+) -> bool {
+    if kind == "oppidum" || matches!(base_kind(rules, kind), "city_center" | "encampment") {
+        return false;
+    }
+    let mut present = false;
+    for building in buildings {
+        present |= building == target;
+        if rules.buildings.get(building).is_some_and(|d| {
+            d.prerequisite_building.as_deref() == Some(target)
+                || d.prerequisite_building_any.iter().any(|k| k == target)
+        }) {
+            return false;
+        }
+    }
+    present
+}
+
+fn base_kind<'a>(rules: &'a Ruleset, kind: &'a str) -> &'a str {
+    rules
+        .unique_content
+        .get(kind)
+        .and_then(|u| u.replaces.as_deref())
+        .unwrap_or(kind)
+}
+
+pub(super) fn world_district_target_allowed(
+    rules: &Ruleset,
+    game: &Game,
+    tile: &Plot,
+    target: &PillageTarget,
+) -> bool {
+    tile.district
+        .and_then(|id| game.districts.get(id))
+        .is_some_and(|d| {
+            district_target_allowed(
+                rules,
+                &d.kind,
+                d.construction,
+                d.pillaged,
+                d.buildings.iter().map(String::as_str),
+                target,
+            )
+        })
+}
+
+pub(super) fn improvement_target_allowed(rules: &Ruleset, tile: &Plot) -> bool {
+    tile.improvement
+        .as_ref()
+        .is_some_and(|i| !i.pillaged && plunder(base_kind(rules, &i.kind), false).is_some())
+}
+
+pub(super) fn direct_pillager(rules: &Ruleset, unit: &Unit) -> bool {
+    military(rules, unit) && !unit.embarked
+}
+
+pub(super) fn defended(rules: &Ruleset, game: &Game, actor: PlayerId, plot: PlotId) -> bool {
+    game.units.iter().any(|(_, unit)| {
+        unit.plot == plot
+            && military(rules, unit)
+            && crate::systems::is_at_war(game, actor, unit.owner)
+    })
+}
+
+pub(super) fn validate_direct(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    unit: &Unit,
+    target: &PillageTarget,
+) -> bool {
+    let Some(tile) = game.board.get(unit.plot) else {
+        return false;
+    };
+    if !direct_pillager(rules, unit)
+        || (!matches!(target, PillageTarget::Route)
+            && tile
+                .owner
+                .is_none_or(|owner| !crate::systems::is_at_war(game, actor, owner)))
+        || defended(rules, game, actor, unit.plot)
+    {
+        return false;
+    }
+    match target {
+        PillageTarget::Improvement => improvement_target_allowed(rules, tile),
+        PillageTarget::Route => tile.road.exists() && !tile.pillaged,
+        PillageTarget::District | PillageTarget::Building(_) => {
+            world_district_target_allowed(rules, game, tile, target)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn observe_buildings(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+) -> BTreeMap<PlotId, BTreeSet<Key>> {
+    let mut reachable = BTreeSet::new();
+    for (id, unit) in game
+        .units
+        .iter()
+        .filter(|(_, unit)| unit.owner == actor && unit.hp > 0 && !unit.movement.is_empty())
+    {
+        if direct_pillager(rules, unit) {
+            reachable.insert(unit.plot);
+        }
+        if crate::civilization::complete::can_coastal_raid(rules, game, id) {
+            reachable.extend(
+                game.board
+                    .neighbors(unit.plot)
+                    .into_iter()
+                    .filter(|&plot| game.board.get(plot).is_some_and(coastal::land_target)),
+            );
+        }
+    }
+    // Local reconnaissance discloses the physical inventory while at war.
+    // Damage and construction status are already visible. Guards and building
+    // prerequisites are assessed separately.
+    reachable
+        .intersection(&player.visible)
+        .filter_map(|&plot| {
+            let tile = game.board.get(plot)?;
+            if !tile
+                .owner
+                .is_some_and(|owner| crate::systems::is_at_war(game, actor, owner))
+            {
+                return None;
+            }
+            let district = game.districts.get(tile.district?)?;
+            district_can_be_pillaged(
+                rules,
+                &district.kind,
+                district.construction,
+                district.pillaged,
+            )
+            .then(|| (plot, district.buildings.iter().cloned().collect()))
+        })
+        .collect()
+}

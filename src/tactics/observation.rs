@@ -63,43 +63,41 @@ fn district_targets(
     rules: &Ruleset,
     o: &crate::visibility::Observation,
     state: &Observation,
-    id: DistrictId,
+    plot: PlotId,
+    tile: &Plot,
 ) -> Vec<PillageTarget> {
-    let Some(view) = state.visible_districts.get(&id) else {
+    let Some(district) = tile
+        .district
+        .and_then(|id| state.visible_districts.get(&id))
+    else {
         return Vec::new();
     };
-    if view.construction != crate::production::ConstructionStatus::Complete
-        || view.pillaged
-        || matches!(view.kind.as_str(), "city_center" | "encampment" | "oppidum")
+    let Some(buildings) = state.local_pillage_buildings.get(&plot) else {
+        return Vec::new();
+    };
+    // Co-located and adjacent military units are visible, including concealed
+    // units in the ordinary adjacency detection radius.
+    if district.plot != plot
+        || !o.visible.contains(&plot)
+        || o.units.iter().any(|(_, unit)| {
+            unit.plot == plot && military_kind(rules, &unit.kind) && at_war(o, unit.owner)
+        })
     {
         return Vec::new();
     }
-    if let Some((_, d)) = o.owned_districts.iter().find(|(i, _)| *i == id) {
-        if d.buildings.is_empty() {
-            return vec![PillageTarget::District];
-        }
-        return d
-            .buildings
-            .iter()
-            .filter(|k| can_pillage_building(rules, d, k))
-            .cloned()
-            .map(PillageTarget::Building)
-            .collect();
-    }
-    let kind = rules
-        .unique_content
-        .get(&view.kind)
-        .and_then(|d| d.replaces.as_deref())
-        .unwrap_or(&view.kind);
-    let mut targets = vec![PillageTarget::District];
-    targets.extend(
-        rules
-            .buildings
-            .iter()
-            .filter(|(_, d)| d.district == kind)
-            .map(|(key, _)| PillageTarget::Building(key.clone())),
-    );
-    targets
+    std::iter::once(PillageTarget::District)
+        .chain(buildings.iter().cloned().map(PillageTarget::Building))
+        .filter(|target| {
+            pillage::district_target_allowed(
+                rules,
+                &district.kind,
+                district.construction,
+                district.pillaged,
+                buildings.iter().map(String::as_str),
+                target,
+            )
+        })
+        .collect()
 }
 /// Complete finite tactical candidate families, without consulting a Game or
 /// filtering commands through truth-based validation. Conditional choices retain
@@ -264,35 +262,26 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                     });
                 }
             }
-            if military(rules, u) && !u.embarked {
+            if pillage::direct_pillager(rules, u) {
                 if tile.road.exists() && !tile.pillaged {
                     uncertain.push(Command::Pillage {
                         unit: *id,
                         target: PillageTarget::Route,
                     });
                 }
-                if tile.owner.is_some_and(|p| at_war(o, p)) {
-                    if let Some(i) = tile.improvement.as_ref().filter(|i| !i.pillaged) {
-                        let kind = rules
-                            .unique_content
-                            .get(&i.kind)
-                            .and_then(|d| d.replaces.as_deref())
-                            .unwrap_or(&i.kind);
-                        if plunder(kind, false).is_some() {
-                            uncertain.push(Command::Pillage {
-                                unit: *id,
-                                target: PillageTarget::Improvement,
-                            });
-                        }
-                    }
-                    if let Some(district) = tile.district {
-                        uncertain.extend(
-                            district_targets(rules, o, s, district)
-                                .into_iter()
-                                .map(|target| Command::Pillage { unit: *id, target }),
-                        );
-                    }
+                if tile.owner.is_some_and(|p| at_war(o, p))
+                    && pillage::improvement_target_allowed(rules, tile)
+                {
+                    uncertain.push(Command::Pillage {
+                        unit: *id,
+                        target: PillageTarget::Improvement,
+                    });
                 }
+                known.extend(
+                    district_targets(rules, o, s, u.plot, tile)
+                        .into_iter()
+                        .map(|target| Command::Pillage { unit: *id, target }),
+                );
             }
             if u.kind == "military_engineer" && !u.embarked {
                 engineer_options(o, *id, u, tile, &adjacent, &mut uncertain);
@@ -360,7 +349,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 let Some(t) = o
                     .known_tiles
                     .get(plot)
-                    .filter(|t| !water(t) && o.visible.contains(plot))
+                    .filter(|t| coastal::land_target(t) && o.visible.contains(plot))
                 else {
                     continue;
                 };
@@ -376,14 +365,20 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 {
                     targets.push(PillageTarget::TribalVillage);
                 }
-                if t.owner.is_some_and(|p| at_war(o, p)) {
-                    if t.improvement.as_ref().is_some_and(|i| !i.pillaged) {
-                        targets.push(PillageTarget::Improvement);
-                    }
-                    if let Some(district) = t.district {
-                        targets.extend(district_targets(rules, o, s, district));
-                    }
+                if t.owner.is_some_and(|p| at_war(o, p))
+                    && pillage::improvement_target_allowed(rules, t)
+                {
+                    targets.push(PillageTarget::Improvement);
                 }
+                known.extend(
+                    district_targets(rules, o, s, *plot, t)
+                        .into_iter()
+                        .map(|target| Command::CoastalRaid {
+                            unit: *id,
+                            plot: *plot,
+                            target,
+                        }),
+                );
                 targets.extend(
                     o.units
                         .iter()

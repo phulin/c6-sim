@@ -1,4 +1,9 @@
 use super::*;
+
+pub(super) fn land_target(tile: &Plot) -> bool {
+    !matches!(tile.terrain, Terrain::Coast | Terrain::Ocean)
+}
+
 pub(super) fn validate(
     rules: &Ruleset,
     game: &Game,
@@ -10,6 +15,7 @@ pub(super) fn validate(
     let u = game.units.get(id).ok_or("missing raider")?;
     let t = game.board.get(plot).ok_or("missing raid tile")?;
     if u.owner != actor
+        || u.hp <= 0
         || u.movement.is_empty()
         || !crate::civilization::complete::can_coastal_raid(rules, game, id)
         || game.board.distance(u.plot, plot) != Some(1)
@@ -17,7 +23,7 @@ pub(super) fn validate(
             .players
             .get(actor)
             .is_some_and(|p| p.visible.contains(&plot))
-        || matches!(t.terrain, Terrain::Coast | Terrain::Ocean)
+        || !land_target(t)
         || (!matches!(
             target,
             PillageTarget::Outpost | PillageTarget::TribalVillage | PillageTarget::Civilian(_)
@@ -47,56 +53,13 @@ pub(super) fn validate(
                     .is_some_and(|p| p.kind != PlayerKind::Barbarian)
         }
         PillageTarget::TribalVillage => crate::npc::village_available(game, id, plot),
-        PillageTarget::Improvement => t.improvement.as_ref().is_some_and(|i| !i.pillaged),
-        PillageTarget::District => {
-            t.district
-                .and_then(|d| game.districts.get(d))
-                .is_some_and(|d| {
-                    !matches!(d.kind.as_str(), "city_center" | "encampment" | "oppidum")
-                        && !d.pillaged
-                        && d.buildings.is_empty()
-                })
+        PillageTarget::Improvement => pillage::improvement_target_allowed(rules, t),
+        PillageTarget::District | PillageTarget::Building(_) => {
+            pillage::world_district_target_allowed(rules, game, t, target)
         }
-        PillageTarget::Building(k) => t
-            .district
-            .and_then(|d| game.districts.get(d))
-            .is_some_and(|d| !d.pillaged && can_pillage_building(rules, d, k)),
         PillageTarget::Route => false,
     };
-    let reward_known = match target {
-        PillageTarget::Outpost | PillageTarget::TribalVillage | PillageTarget::Civilian(_) => true,
-        PillageTarget::Improvement => t.improvement.as_ref().is_some_and(|i| {
-            plunder(
-                rules
-                    .unique_content
-                    .get(&i.kind)
-                    .and_then(|u| u.replaces.as_deref())
-                    .unwrap_or(&i.kind),
-                false,
-            )
-            .is_some()
-        }),
-        _ => t
-            .district
-            .and_then(|id| game.districts.get(id))
-            .is_some_and(|d| {
-                plunder(
-                    rules
-                        .unique_content
-                        .get(&d.kind)
-                        .and_then(|u| u.replaces.as_deref())
-                        .unwrap_or(&d.kind),
-                    true,
-                )
-                .is_some()
-            }),
-    };
-    if !intact
-        || !reward_known
-        || game.units.iter().any(|(_, v)| {
-            v.plot == plot && military(rules, v) && crate::systems::is_at_war(game, actor, v.owner)
-        })
-    {
+    if !intact || pillage::defended(rules, game, actor, plot) {
         return Err("coastal target defended or already pillaged".into());
     }
     Ok(())
