@@ -3,10 +3,10 @@
 Unit definitions and movement modifiers use whole movement points. Unit state,
 movement queries, owned views, and movement reports use `MovementPoints`, which
 stores integer quarters. JSON exposes points such as `2`, `1.25`, and `0.5`.
-Old whole-valued snapshots remain readable. A unit's activation records its
-granted budget for the expensive first-step exception and movement-sensitive
-healing and combat checks. Older snapshots without that field use the current
-allowance as an approximation.
+Whole-valued numbers remain valid movement values, while snapshot loading
+requires the current schema and rules identity. A unit's activation records its
+granted budget for the expensive first-step exception. Separate activation
+activity records whether the unit acted or attacked for recovery and combat.
 
 | Land route | Movement per connected edge | River bridge |
 | --- | ---: | --- |
@@ -85,3 +85,13 @@ ship already inside can leave through a retained usable connection. Normal land
 traversal remains available. [Golden Gate crossing](golden-gate.md) adds a
 directional land deck over unchanged water; its endpoints and road costs, unit
 surfaces and itinerary modes use the retained bridge layout.
+
+
+[Ordinary shoreline cliffs](cliffs.md) block land/embarked surface changes in
+both directions unless the unit has personal scaling or the selected owned
+Harbor exception applies. Each escort member must qualify independently.
+Golden Gate deck travel remains land; ships and embarked passengers below it
+remain maritime. Cliff memory retains both presence and absence without exposing
+unseen changes. [Gitarja religious shore transitions](gitarja-shore.md) cost
+zero in either direction, while preserving the existing positive-budget gate
+and ordinary technology, cliff, ocean and occupancy restrictions.

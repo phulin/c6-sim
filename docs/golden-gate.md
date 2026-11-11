@@ -21,7 +21,8 @@ Public references checked 2026-11-11:
 No original-game inputs or reverse-engineering sources were used.
 
 
-At this checkpoint, standalone `PersonLocation::OnMap` Great People lack retained
-embark/deck state, unlike linked Unit people. Their complete two-surface movement
-identity remains a known actor-state gap; the cliff-edge follow-up is adding it.
-The Unit and retained trade-itinerary tests do not establish that missing state.
+Standalone `PersonLocation::OnMap` Great People now retain their `embarked`
+surface, alongside plot and movement. Deck travel, underpass arrivals, cliff
+landing, hostile entry and destruction consume that state; linked Unit people
+use their backing unit. Admirals remain maritime. These transitions and snapshot
+continuation have dedicated regressions; see [shoreline cliffs](cliffs.md).

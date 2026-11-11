@@ -28,7 +28,7 @@ Before this extension, the catalog executed bounded flat tile/trade/kill yields,
 | Frederick Barbarossa | Extra military policy slot | City-state combat strength |
 | Kublai Khan | Economic policy slot and first-foreign-owner trading-post boosts through the canonical trade callback | Major-versus-city-state eligibility still needs tightening |
 | Kupe | First city population two, free Builder, capital housing/amenity, pre-settlement yields and deterministic embarked ocean placement | Approximate map placement with a balanced-land fallback when no separated ocean tile can reach a legal unoccupied landing |
-| Gitarja | Coastal faith and naval Faith-purchase eligibility | Religious embarkation and shared purchase/transport edge cases still require review |
+| Gitarja | Coastal faith, naval Faith-purchase eligibility and [free religious embark/disembark](gitarja-shore.md) | Shared purchase/transport rules and positive-budget eligibility follow the documented profile |
 | Yongle | Population-ten city yields; three externally selected typed Lijia process projects | Uses the shared approximate city production/yield model |
 | Wilfrid Laurier | Tundra farm/camp food and mine/lumber production bonuses | Snow/tundra placement exceptions, purchase discounts |
 | Teddy Bull Moose | Dynamic-appeal science/culture with mountain, Woods, natural-wonder and constructed-wonder alternatives; park appeal through geography | Uses shared park placement and independently authored Appeal model |
@@ -108,3 +108,9 @@ derive from current owner/founder instead of accumulating on capture.
 without copying sender multipliers onto the recipient. [Canadian completion favor](canada-rewards.md)
 uses an award-specific credit boundary and preserves generic favor accounting.
 Installed abilities control these consumers, including custom and removed traits.
+
+
+Dido's [government infrastructure capacity](dido-capacity.md) derives from
+currently owned completed Plaza-family districts and compatible installed
+buildings. Placement grants nothing; each completed item contributes once.
+Pillage persistence and current-owner attribution are explicit simulator profiles.

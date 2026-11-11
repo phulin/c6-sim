@@ -38,8 +38,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 21, matching installed definitions
-and mechanics revision 20. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 22, matching installed definitions
+and mechanics revision 21. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 
@@ -123,3 +123,11 @@ regeneration. `query::{can_research,research_cost}` require rules, Game, owner,
 key and civic/technology context. Hidden Future prices return `None`; there is
 no partial player-only fallback. `domains.research_layout` projects only revealed
 research facts for external policies. See [generated research](future-layout.md).
+
+
+`Board.cliff_edges` stores canonical physical shoreline edges. Each player
+retains observed present/absent edges in `known_cliff_edges`; absence from that
+map means unknown. Observation projects that memory rather than hidden terrain.
+Standalone `PersonLocation::OnMap` stores its `embarked` surface independently
+of the underlying plot, so a bridge deck and its underpass remain distinct.
+See [shoreline cliffs](cliffs.md) for movement and serialization contracts.

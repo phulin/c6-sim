@@ -122,7 +122,7 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Pachacuti | inca | Partial | Domestic route food per origin mountain. Mountain tunnel creation remains unsupported. |
 | Gandhi | india | Registered | Satyagraha: faith from peaceful religious civilizations and enemy war weariness; unsupported. |
 | Chandragupta | india | Registered | Arthashastra: early territorial wars and temporary combat/movement; unsupported. |
-| Gitarja | indonesia | Partial | Coastal cities +2 faith. Naval faith purchase and religious embarkation remain unsupported. |
+| Gitarja | indonesia | Partial | Coastal cities +2 faith, naval Faith-purchase eligibility and [zero-cost religious shore transitions](gitarja-shore.md). Shared purchase, movement and positive-budget eligibility retain documented profiles. |
 | Hojo Tokimune | japan | Partial | Encampment/Holy Site/Theater Square +100% production; other Divine Wind effects unsupported. |
 | Tokugawa | japan | Registered | Bakuhan: domestic trade yields, international penalties, isolation tourism and capital loyalty; unsupported. |
 | Jayavarman VII | khmer | Registered | Monasteries of the King: Holy Site food/housing; river food and culture bombs; unsupported. |
@@ -145,7 +145,7 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Suleiman (Muhtesem) | ottoman | Registered | The Magnificent: Golden Age science/culture and non-Golden combat bonus; unsupported. |
 | Cyrus | persia | Partial | Surprise War movement trigger, Formal War declaration/conquest penalty interpretation and occupied-city loyalty. Shared occupation, grievances and timing remain approximate. |
 | Nader Shah | persia | Registered | Sword of Persia: full-health combat and conquered-city domestic route yields; unsupported. |
-| Dido | phoenicia | Partial | [Move Capital](capital-identity.md) moves the Palace and an owned domination claim. The Government Plaza adds district production and some trade capacity. |
+| Dido | phoenicia | Partial | [Move Capital](capital-identity.md) moves the Palace and an owned domination claim. The Government Plaza adds district production; [completed Plaza and compatible installed buildings each add trade capacity](dido-capacity.md). |
 | Jadwiga | poland | Partial | Lithuanian Union: foreign cities losing territory to culture bombs adopt Poland’s founded faith; Holy Site district adjacency and relic yields. Religion/ownership remain approximate. |
 | Joao III | portugal | Registered | Porta do Cerco: sight, city-state open borders and meet-civilization trade capacity; unsupported. |
 | Trajan | rome | Partial | Free Monument in founded cities (ancient-start scope). |

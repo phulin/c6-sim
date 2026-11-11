@@ -392,3 +392,18 @@ states its uncertain native constraints and sampling choices.
 declaration history plus live Rock Band ownership. Correct raw declaration facts
 are distinct from defensive participation and effective grievance penalties. No
 new boost ledger or generic event framework is introduced.
+
+
+Schema 22 stores ordinary physical shoreline cliffs on Board and each player's
+remembered present/absent edges. Unknown, known-clear and known-blocked are
+distinct facts. Only simultaneous endpoint visibility updates that memory.
+Standalone on-map Great People retain their embarked surface just as units do;
+underlying Coast terrain does not identify deck versus underpass occupancy.
+[Cliff rules](cliffs.md) document the approximate map and Harbor profiles.
+
+Dutch Harbor completion reuses the existing culture-bomb transition, and plot
+ownership changes invalidate a partially lost park through its owning culture
+domain. Dido capacity derives from completed/installed infrastructure rather than
+a second award ledger. Gitarja supplies a zero shore price to the existing movement
+profile without granting unrelated entry permissions. These changes keep
+completion, current operation and permission as separate domain concepts.
