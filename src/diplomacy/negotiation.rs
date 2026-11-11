@@ -49,6 +49,9 @@ pub struct Promise {
     pub to: PlayerId,
     pub kind: PromiseKind,
     pub requested: u32,
+    /// One-based occurrence within this offender/victim/kind's append-only incidents.
+    /// Required on load: older saves cannot invent the originating occurrence.
+    pub source_occurrence: u32,
     pub expires: u32,
     pub accepted: Option<bool>,
     #[serde(default)]
@@ -238,6 +241,41 @@ pub(super) fn send_mission(game: &mut Game, actor: PlayerId, target: PlayerId, e
         outcome: None,
     });
 }
+/// Borrowed permission kernel: victim-redacted incident lists preserve pair-local ordinals.
+pub(super) fn assess_promise_request<'a>(
+    turn: u32,
+    actor: PlayerId,
+    target: PlayerId,
+    kind: PromiseKind,
+    incidents: &[DiplomaticIncident],
+    promises: impl Iterator<Item = &'a Promise> + Clone,
+) -> Result<u32, &'static str> {
+    let occurrence = incidents
+        .iter()
+        .filter(|i| i.offender == target && i.victim == actor && i.kind == kind)
+        .count();
+    let occurrence = u32::try_from(occurrence).map_err(|_| "too many diplomatic incidents")?;
+    if occurrence == 0 {
+        return Err("promise requires an observed prior incident");
+    }
+    let matching = promises
+        .clone()
+        .filter(|p| p.by == target && p.to == actor && p.kind == kind);
+    let resolved = matching.clone().filter(|p| p.accepted.is_some()).last();
+    if matching
+        .clone()
+        .any(|p| p.expires > turn && p.accepted.is_none())
+        || resolved.is_some_and(|p| p.expires > turn && p.accepted == Some(true))
+    {
+        return Err("promise request already pending or accepted");
+    }
+    if promises.clone().any(|p| {
+        p.by == target && p.to == actor && p.kind == kind && p.source_occurrence >= occurrence
+    }) {
+        return Err("this incident already prompted a promise request");
+    }
+    Ok(occurrence)
+}
 pub(super) fn validate_promise_request(
     game: &Game,
     actor: PlayerId,
@@ -250,44 +288,19 @@ pub(super) fn validate_promise_request(
             .players
             .get(actor)
             .is_none_or(|p| p.diplomatic_favor < 30)
-        || game.systems.diplomacy.promises.iter().any(|p| {
-            p.by == target
-                && p.to == actor
-                && p.kind == kind
-                && p.expires > game.turn
-                && p.accepted != Some(false)
-        })
     {
         return Err("promise request unavailable (30 favor required)".into());
     }
-    if !game
-        .systems
-        .diplomacy
-        .incidents
-        .iter()
-        .any(|i| i.offender == target && i.victim == actor && i.kind == kind)
-    {
-        return Err("promise requires an observed prior incident".into());
-    }
-    let last = game
-        .systems
-        .diplomacy
-        .incidents
-        .iter()
-        .filter(|i| i.offender == target && i.victim == actor && i.kind == kind)
-        .map(|i| i.turn)
-        .max()
-        .unwrap();
-    if game
-        .systems
-        .diplomacy
-        .promises
-        .iter()
-        .any(|p| p.by == target && p.to == actor && p.kind == kind && p.requested >= last)
-    {
-        return Err("this incident already prompted a promise request".into());
-    }
-    Ok(())
+    assess_promise_request(
+        game.turn,
+        actor,
+        target,
+        kind,
+        &game.systems.diplomacy.incidents,
+        game.systems.diplomacy.promises.iter(),
+    )
+    .map(|_| ())
+    .map_err(str::to_owned)
 }
 pub(super) fn request_promise(
     game: &mut Game,
@@ -295,12 +308,22 @@ pub(super) fn request_promise(
     target: PlayerId,
     kind: PromiseKind,
 ) {
+    let source_occurrence = assess_promise_request(
+        game.turn,
+        actor,
+        target,
+        kind,
+        &game.systems.diplomacy.incidents,
+        game.systems.diplomacy.promises.iter(),
+    )
+    .unwrap();
     game.players.get_mut(actor).unwrap().diplomatic_favor -= 30;
     game.systems.diplomacy.promises.push(Promise {
         by: target,
         to: actor,
         kind,
         requested: game.turn,
+        source_occurrence,
         expires: game.turn + 30,
         accepted: None,
         accepted_turn: None,
@@ -349,27 +372,41 @@ pub fn record_promise_offense(
     victim: PlayerId,
     kind: PromiseKind,
 ) {
-    let mut amount = 0;
-    for p in &mut game.systems.diplomacy.promises {
-        if p.by == offender && p.to == victim && p.kind == kind && p.expires > game.turn {
-            if p.accepted == Some(true) {
-                if p.kind == PromiseKind::MoveTroops
-                    && p.accepted_turn.unwrap_or(p.requested).saturating_add(10) > game.turn
-                {
-                    continue;
-                }
-                amount += if p.offenses == 0 { 100 } else { 25 };
-                p.broken = Some(game.turn);
-            } else if p.accepted == Some(false) {
-                amount += 25;
-            } else {
-                continue;
-            }
-            p.offenses += 1;
-        }
+    // New pending rows do not supersede resolved undertakings. The latest resolved
+    // row supersedes older history even after its own expiry; never revive an old row.
+    let index = effective_promise(&game.systems.diplomacy.promises, offender, victim, kind);
+    let Some(index) = index else {
+        return;
+    };
+    let p = &mut game.systems.diplomacy.promises[index];
+    if p.expires <= game.turn {
+        return;
     }
+    let amount = if p.accepted == Some(true) {
+        if p.kind == PromiseKind::MoveTroops
+            && p.accepted_turn.unwrap_or(p.requested).saturating_add(10) > game.turn
+        {
+            return;
+        }
+        p.broken = Some(game.turn);
+        if p.offenses == 0 { 100 } else { 25 }
+    } else {
+        25
+    };
+    p.offenses = p.offenses.saturating_add(1);
     add_grievances(game, victim, offender, amount, "promise transgression");
 }
+fn effective_promise(
+    promises: &[Promise],
+    offender: PlayerId,
+    victim: PlayerId,
+    kind: PromiseKind,
+) -> Option<usize> {
+    promises
+        .iter()
+        .rposition(|p| p.by == offender && p.to == victim && p.kind == kind && p.accepted.is_some())
+}
+
 pub fn record_conversion(game: &mut Game, converter: PlayerId, city: CityId) {
     if let Some(c) = game.cities.get(city) {
         let victim = c.owner;
@@ -639,14 +676,23 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
             *v = v.saturating_sub(decay).max(0);
         }
     }
-    let lingering: Vec<_> = game
-        .systems
-        .diplomacy
-        .promises
-        .iter()
+    // Batch the latest resolved troop undertaking per directional pair. Select
+    // before checking expiry so expired newer rows never revive older history.
+    let promises = &game.systems.diplomacy.promises;
+    let mut latest_troops = BTreeMap::new();
+    for (index, promise) in promises.iter().enumerate() {
+        if promise.kind == PromiseKind::MoveTroops && promise.accepted.is_some() {
+            latest_troops.insert((promise.by, promise.to), index);
+        }
+    }
+    // Pair order differs from history order; preserve the original callback order.
+    let mut selected: Vec<_> = latest_troops.into_values().collect();
+    selected.sort_unstable();
+    let lingering: Vec<_> = selected
+        .into_iter()
+        .map(|index| &promises[index])
         .filter(|p| {
-            p.kind == PromiseKind::MoveTroops
-                && p.accepted == Some(true)
+            p.accepted == Some(true)
                 && p.broken.is_none()
                 && p.expires > game.turn
                 && p.accepted_turn.unwrap_or(p.requested).saturating_add(10) <= game.turn
@@ -860,15 +906,41 @@ pub(super) fn validate_negotiation_state(game: &Game) -> Result<(), String> {
             return Err("invalid directional grievance".into());
         }
     }
-    for p in &s.promises {
-        if p.by == p.to
+    for (index, p) in s.promises.iter().enumerate() {
+        let source = s
+            .incidents
+            .iter()
+            .filter(|i| i.offender == p.by && i.victim == p.to && i.kind == p.kind)
+            .nth(p.source_occurrence.saturating_sub(1) as usize);
+        if p.source_occurrence == 0
+            || source.is_none_or(|i| i.turn > p.requested)
+            || s.promises[..index].iter().any(|old| {
+                old.by == p.by
+                    && old.to == p.to
+                    && old.kind == p.kind
+                    && (old.source_occurrence >= p.source_occurrence || old.requested > p.requested)
+            })
+            || p.accepted_turn
+                .is_some_and(|t| p.accepted != Some(true) || t < p.requested || t > game.turn)
+            || p.accepted == Some(true) && p.accepted_turn.is_none()
+            || p.by == p.to
             || !exists(p.by)
             || !exists(p.to)
+            || p.requested > game.turn
             || p.expires < p.requested
             || p.broken.is_some_and(|t| t < p.requested)
             || p.broken.is_some() && p.accepted != Some(true)
         {
             return Err("invalid promise history".into());
+        }
+    }
+    for incident in &s.incidents {
+        if incident.offender == incident.victim
+            || !exists(incident.offender)
+            || !exists(incident.victim)
+            || incident.turn > game.turn
+        {
+            return Err("invalid diplomatic incident history".into());
         }
     }
     for v in s.weariness.values() {

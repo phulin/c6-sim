@@ -358,6 +358,63 @@ fn resolve_step(
     })
 }
 
+/// Pure directional border rule shared by actual and observed entry/dig checks.
+pub fn border_permission(own_or_unowned: bool, war: bool, open: bool, exempt: bool) -> bool {
+    own_or_unowned || war || open || exempt
+}
+
+pub(crate) fn territorial_entry_allowed(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    owner: Option<crate::ids::PlayerId>,
+) -> bool {
+    let Some(unit) = game.units.get(id) else {
+        return false;
+    };
+    let Some(def) = rules.units.get(&unit.kind) else {
+        return false;
+    };
+    let exempt = ignores_closed_borders(&unit.kind, def.class)
+        || unit.kind == "archaeologist"
+            && crate::ordinary_content::archaeologist_open_borders(rules, game, unit.owner);
+    border_permission(
+        owner.is_none_or(|owner| owner == unit.owner),
+        owner.is_some_and(|owner| crate::systems::is_at_war(game, unit.owner, owner)),
+        owner.is_some_and(|owner| {
+            crate::diplomacy::has_open_borders(rules, game, owner, unit.owner)
+        }),
+        exempt,
+    )
+}
+
+pub(crate) fn observed_territorial_entry_allowed(
+    rules: &Ruleset,
+    o: &Observation,
+    id: UnitId,
+    unit: &Unit,
+    owner: Option<crate::ids::PlayerId>,
+) -> bool {
+    let exempt = rules
+        .units
+        .get(&unit.kind)
+        .is_some_and(|d| ignores_closed_borders(&unit.kind, d.class))
+        || unit.kind == "archaeologist"
+            && o.unit_movement
+                .get(&id)
+                .is_some_and(|c| c.archaeologist_borders);
+    border_permission(
+        owner.is_none_or(|owner| owner == o.player_id),
+        owner
+            .and_then(|owner| o.known_players.get(&owner))
+            .is_none_or(|p| p.at_war),
+        owner
+            .and_then(|owner| o.known_players.get(&owner))
+            .is_some_and(|p| p.open_borders),
+        exempt,
+    )
+}
+
 pub(crate) fn ignores_closed_borders(kind: &str, class: UnitClass) -> bool {
     kind == "rock_band" || class == UnitClass::Religious && kind != "inquisitor"
 }

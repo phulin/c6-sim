@@ -607,11 +607,16 @@ pub fn observe_with_rules(
     ));
     view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);
     view.congress_ballots = crate::congress::ballot_options(rules, game, actor);
+    let archaeology_access = crate::ordinary_content::archaeologist_open_borders(rules, game, actor);
     view.unit_movement = game
         .units
         .iter()
         .filter(|(_, u)| u.owner == actor)
-        .filter_map(|(id, _)| crate::query::movement_capabilities(rules, game, id).map(|c| (id, c)))
+        .filter_map(|(id, _)| {
+            crate::query::movement_capabilities_with_archaeology_access(
+                rules, game, id, archaeology_access,
+            ).map(|c| (id, c))
+        })
         .collect();
     view.embark_facilities = view
         .visible

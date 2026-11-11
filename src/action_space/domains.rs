@@ -176,13 +176,9 @@ fn observed_member_can_enter(
             .cities
             .iter()
             .any(|(_, city)| city.plot == plot && city.owner != o.player_id)
-        && (crate::query::movement::ignores_closed_borders(&unit.kind, def.class)
-            || tile.owner.is_none_or(|owner| {
-                owner == o.player_id
-                    || o.known_players
-                        .get(&owner)
-                        .is_none_or(|v| v.at_war || v.open_borders)
-            }))
+        && crate::query::movement::observed_territorial_entry_allowed(
+            rules, o, id, unit, tile.owner,
+        )
 }
 
 pub(super) fn add_environment(out: &mut ActionSpace, rules: &Ruleset, o: &Observation) {

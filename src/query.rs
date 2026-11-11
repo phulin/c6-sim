@@ -620,6 +620,9 @@ pub struct MovementCapabilities {
     pub domain: Domain,
     pub can_embark: bool,
     pub can_enter_ocean: bool,
+    /// Owned Terracotta permission, restricted to Archaeologists.
+    #[serde(default)]
+    pub archaeologist_borders: bool,
 }
 
 /// Reads only the unit's definition and its owner's technology and earned abilities.
@@ -629,11 +632,24 @@ pub fn movement_capabilities(
     id: UnitId,
 ) -> Option<MovementCapabilities> {
     let unit = game.units.get(id)?;
+    let access = unit.kind == "archaeologist"
+        && crate::ordinary_content::archaeologist_open_borders(rules, game, unit.owner);
+    movement_capabilities_with_archaeology_access(rules, game, id, access)
+}
+
+pub(crate) fn movement_capabilities_with_archaeology_access(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    access: bool,
+) -> Option<MovementCapabilities> {
+    let unit = game.units.get(id)?;
     let definition = rules.units.get(&unit.kind)?;
     let player = game.players.get(unit.owner)?;
     let robot = definition.class == UnitClass::GiantDeathRobot;
     Some(MovementCapabilities {
         domain: definition.domain,
+        archaeologist_borders: unit.kind == "archaeologist" && access,
         can_embark: definition.domain == Domain::Land
             && (robot
                 || player.technologies.contains("shipbuilding")
@@ -728,6 +744,7 @@ fn assess_entry(
     let Some(p) = game.board.get(to) else {
         return Entry::KnownBlock;
     };
+    let capabilities = movement_capabilities(rules, game, id);
     if crate::cliffs::blocked(rules, game, id, to)
         || d.domain == Domain::Land
             && !u.embarked
@@ -739,7 +756,7 @@ fn assess_entry(
         || p.city
             .and_then(|id| game.cities.get(id))
             .is_some_and(|c| c.owner != u.owner)
-        || !movement_capabilities(rules, game, id).is_some_and(|capabilities| {
+        || !capabilities.is_some_and(|capabilities| {
             (capabilities.domain == Domain::Land
                 && !u.embarked
                 && crate::bridges::land_edge(rules, game, u.plot, to))
@@ -749,12 +766,15 @@ fn assess_entry(
                     crate::canals::naval_passage(rules, game, to),
                 )
         })
-        || !movement::ignores_closed_borders(&u.kind, d.class)
-            && p.owner.is_some_and(|owner| {
-                owner != u.owner
-                    && !at_war(game, u.owner, owner)
-                    && !crate::diplomacy::has_open_borders(rules, game, owner, u.owner)
-            })
+        || !movement::border_permission(
+            p.owner.is_none_or(|owner| owner == u.owner),
+            p.owner.is_some_and(|owner| at_war(game, u.owner, owner)),
+            p.owner.is_some_and(|owner| {
+                crate::diplomacy::has_open_borders(rules, game, owner, u.owner)
+            }),
+            movement::ignores_closed_borders(&u.kind, d.class)
+                || capabilities.is_some_and(|c| c.archaeologist_borders),
+        )
     {
         return Entry::KnownBlock;
     }

@@ -704,9 +704,9 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             continue;
         }
         if u.kind == "archaeologist"
-            && o.known_tiles
-                .get(&u.plot)
-                .is_some_and(|t| t.owner.is_none_or(|p| p == o.player_id))
+            && o.known_tiles.get(&u.plot).is_some_and(|t| {
+                crate::query::movement::observed_territorial_entry_allowed(rules, o, id, u, t.owner)
+            })
             && o.visible.contains(&u.plot)
             && let Some(site) = facts.sites.get(&u.plot)
             && site_kind_revealed(&o.player, site.kind)

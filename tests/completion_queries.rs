@@ -705,6 +705,7 @@ fn shared_terrain_capabilities_preserve_entry_rules_without_implying_border_acce
         domain: Domain::Land,
         can_embark: false,
         can_enter_ocean: false,
+        archaeologist_borders: false,
     };
     let embarked = MovementCapabilities {
         can_embark: true,

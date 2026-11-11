@@ -1,0 +1,819 @@
+//! Public-rule approximation: typed revelation and ordinary water archaeology.
+use c6_sim::{
+    action_space::ActionFamily,
+    culture::{self, Command as Dig, Site, SiteKind, Slot},
+    engine::{Command, Simulator},
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    visibility,
+};
+use std::sync::Arc;
+fn fixture() -> (Simulator, CityId, UnitId, PlayerId) {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let district_plot = *sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .find(|p| **p != center)
+        .unwrap();
+    let district = sim.game.districts.insert(District {
+        city,
+        plot: district_plot,
+        kind: "theater_square".into(),
+        buildings: ["amphitheater".into(), "archaeological_museum".into()].into(),
+        ..Default::default()
+    });
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+    sim.game.board.get_mut(district_plot).unwrap().district = Some(district);
+    let unit = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "archaeologist".into(),
+        hp: 100,
+        plot: center,
+        charges: 3,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().units.push(unit);
+    sim.game
+        .systems
+        .culture
+        .archaeologist_museum
+        .insert(unit, city);
+    (sim, city, unit, actor)
+}
+fn site(sim: &mut Simulator, plot: PlotId, kind: SiteKind) {
+    sim.game.systems.culture.sites.insert(
+        plot,
+        Site {
+            kind,
+            era: Era::Classical,
+            civilizations: vec![PlayerId(0), PlayerId(1)],
+        },
+    );
+}
+fn dig(unit: UnitId, plot: PlotId, city: CityId, index: u8) -> Dig {
+    Dig::Excavate {
+        unit,
+        site: plot,
+        origin: PlayerId(1),
+        to: Slot {
+            city,
+            building: "archaeological_museum".into(),
+            index,
+        },
+    }
+}
+fn has_choice(sim: &Simulator, actor: PlayerId, command: &Dig) -> bool {
+    let o = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    culture::action_options(&sim.rules, &o)
+        .iter()
+        .any(|f| matches!(&f.choices, ActionFamily::Culture(cs) if cs.contains(command)))
+}
+use c6_sim::diplomacy::{self as d, PromiseKind, Terms, Treaty};
+fn foreign() -> (Simulator, CityId, UnitId, PlayerId, PlotId) {
+    let (mut sim, city, unit, actor) = fixture();
+    let from = sim.game.units.get(unit).unwrap().plot;
+    let plot = sim
+        .game
+        .board
+        .neighbors(from)
+        .into_iter()
+        .find(|p| {
+            let tile = sim.game.board.get(*p).unwrap();
+            tile.city.is_none()
+                && tile.district.is_none()
+                && !sim.game.units.iter().any(|(_, u)| u.plot == *p)
+        })
+        .unwrap();
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .remove(&plot);
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .worked_plots
+        .remove(&plot);
+    let other = PlayerId(1);
+    for p in [actor, other] {
+        let player = sim.game.players.get_mut(p).unwrap();
+        player.civics.insert("early_empire".into());
+        player.civics.insert("natural_history".into());
+        player.diplomatic_favor = 200;
+        player.met.insert(if p == actor { other } else { actor });
+        player.visible.insert(plot);
+        player.discovered.insert(plot);
+    }
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.owner = Some(other);
+    tile.terrain = Terrain::Grassland;
+    tile.hills = false;
+    tile.feature = None;
+    tile.city = None;
+    tile.district = None;
+    tile.improvement = None;
+    tile.wonder = None;
+    site(&mut sim, plot, SiteKind::Antiquity);
+    sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(10);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    (sim, city, unit, actor, plot)
+}
+fn grant(sim: &mut Simulator, from: PlayerId, to: PlayerId) {
+    let agreement = sim.game.systems.diplomacy.offers.len() as u32;
+    let give = Terms {
+        open_borders: true,
+        ..Default::default()
+    };
+    sim.game.systems.diplomacy.offers.push(d::Offer {
+        proposer: from,
+        target: to,
+        give: give.clone(),
+        receive: Terms::default(),
+        duration: 30,
+        expires: sim.game.turn + 10,
+        resolved: true,
+        outcome: Some(d::OfferOutcome::Accepted),
+    });
+    for (from, to, terms) in [(from, to, give), (to, from, Terms::default())] {
+        sim.game.systems.diplomacy.treaties.push(Treaty {
+            agreement,
+            from,
+            to,
+            until: sim.game.turn + 30,
+            terms,
+        });
+    }
+}
+fn move_to(sim: &mut Simulator, actor: PlayerId, unit: UnitId, plot: PlotId) {
+    sim.game.active_player = actor;
+    sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(10);
+    sim.execute(actor, Command::MoveUnit { unit, to: plot })
+        .unwrap();
+}
+fn excavation(
+    sim: &mut Simulator,
+    city: CityId,
+    unit: UnitId,
+    actor: PlayerId,
+    plot: PlotId,
+    index: u8,
+) {
+    sim.game.active_player = actor;
+    sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
+    let command = dig(unit, plot, city, index);
+    assert!(has_choice(sim, actor, &command));
+    sim.execute(
+        actor,
+        Command::System(c6_sim::systems::SystemCommand::Culture(command)),
+    )
+    .unwrap();
+}
+fn diplomacy(sim: &mut Simulator, actor: PlayerId, cmd: d::Command) {
+    sim.game.active_player = actor;
+    sim.execute(
+        actor,
+        Command::System(c6_sim::systems::SystemCommand::Diplomacy(cmd)),
+    )
+    .unwrap();
+}
+fn request(sim: &mut Simulator, actor: PlayerId, victim: PlayerId, kind: PromiseKind) {
+    diplomacy(
+        sim,
+        victim,
+        d::Command::RequestPromise {
+            target: actor,
+            kind,
+        },
+    );
+}
+fn respond(sim: &mut Simulator, actor: PlayerId, index: u32, accept: bool) {
+    diplomacy(
+        sim,
+        actor,
+        d::Command::RespondPromise {
+            promise: index,
+            accept,
+        },
+    );
+}
+fn fresh(sim: &mut Simulator, unit: UnitId, plot: PlotId) {
+    // A distinct site, not resetting an exhausted site's identity.
+    sim.game.units.get_mut(unit).unwrap().plot = plot;
+    site(sim, plot, SiteKind::Antiquity);
+    sim.game.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
+    let owner = sim.game.units.get(unit).unwrap().owner;
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .visible
+        .insert(plot);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+}
+fn next_site(sim: &Simulator) -> PlotId {
+    sim.game
+        .board
+        .plots
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (PlotId(i as u32), p))
+        .find(|(id, p)| {
+            p.city.is_none()
+                && p.owner.is_none()
+                && p.district.is_none()
+                && !sim.game.systems.culture.exhausted_sites.contains(id)
+                && !sim.game.systems.culture.sites.contains_key(id)
+                && !sim.game.units.iter().any(|(_, u)| u.plot == *id)
+                && p.terrain == Terrain::Grassland
+        })
+        .unwrap()
+        .0
+}
+fn roundtrip(sim: &mut Simulator) {
+    // Production snapshot path includes full state validation, not just a serde clone.
+    let data = sim.snapshot_json().unwrap();
+    *sim = Simulator::from_snapshot_json(sim.rules.clone(), &data).unwrap();
+}
+#[test]
+fn real_foreign_digs_acceptance_rewards_and_retirement_are_once_only() {
+    let (mut sim, city, unit, actor, plot) = foreign();
+    grant(&mut sim, PlayerId(1), actor);
+    move_to(&mut sim, actor, unit, plot);
+    excavation(&mut sim, city, unit, actor, plot, 0);
+    assert_eq!(sim.game.systems.diplomacy.incidents.len(), 1);
+    assert_eq!(sim.game.systems.diplomacy.incidents[0].victim, PlayerId(1));
+    assert_eq!(d::grievances(&sim.game, PlayerId(1), actor), 0);
+    let before = serde_json::to_string(&sim.game).unwrap();
+    assert!(
+        sim.execute(
+            actor,
+            Command::System(c6_sim::systems::SystemCommand::Culture(dig(
+                unit, plot, city, 0
+            )))
+        )
+        .is_err()
+    );
+    assert_eq!(serde_json::to_string(&sim.game).unwrap(), before);
+    request(&mut sim, actor, PlayerId(1), PromiseKind::StopDigging);
+    roundtrip(&mut sim);
+    respond(&mut sim, actor, 0, true);
+    roundtrip(&mut sim);
+    for (index, expected) in [(1, 100), (2, 125)] {
+        let next = next_site(&sim);
+        fresh(&mut sim, unit, next);
+        excavation(&mut sim, city, unit, actor, next, index);
+        assert_eq!(d::grievances(&sim.game, PlayerId(1), actor), expected);
+        roundtrip(&mut sim);
+    }
+    assert!(!sim.game.units.contains(unit));
+    assert_eq!(sim.game.systems.culture.works.len(), 3);
+    assert_eq!(sim.game.systems.diplomacy.incidents.len(), 3);
+    assert_eq!(sim.game.systems.diplomacy.promises[0].offenses, 2);
+}
+#[test]
+fn entry_direction_current_revocation_and_failed_dig_are_atomic() {
+    let (mut sim, city, unit, actor, plot) = foreign();
+    let move_cmd = Command::MoveUnit { unit, to: plot };
+    assert!(sim.execute(actor, move_cmd.clone()).is_err());
+    grant(&mut sim, actor, PlayerId(1));
+    assert!(sim.execute(actor, move_cmd).is_err());
+    grant(&mut sim, PlayerId(1), actor);
+    move_to(&mut sim, actor, unit, plot);
+    sim.game.systems.diplomacy.treaties.clear();
+    let command = dig(unit, plot, city, 0);
+    assert!(!has_choice(&sim, actor, &command));
+    let before = serde_json::to_string(&sim.game).unwrap();
+    assert!(
+        sim.execute(
+            actor,
+            Command::System(c6_sim::systems::SystemCommand::Culture(command.clone()))
+        )
+        .is_err()
+    );
+    assert_eq!(before, serde_json::to_string(&sim.game).unwrap());
+    grant(&mut sim, PlayerId(1), actor);
+    let mut invalid = command;
+    if let Dig::Excavate { origin, .. } = &mut invalid {
+        *origin = PlayerId(999);
+    }
+    let before = serde_json::to_string(&sim.game).unwrap();
+    assert!(
+        sim.execute(
+            actor,
+            Command::System(c6_sim::systems::SystemCommand::Culture(invalid))
+        )
+        .is_err()
+    );
+    assert_eq!(before, serde_json::to_string(&sim.game).unwrap());
+}
+#[test]
+fn terracotta_is_owned_unit_permission_and_does_not_grant_other_civilians_access() {
+    let (mut sim, city, unit, actor, plot) = foreign();
+    sim.game
+        .world
+        .wonders
+        .insert("terracotta_army".into(), city);
+    let wonder_plot = sim.game.cities.get(city).unwrap().plot;
+    sim.game.board.get_mut(wonder_plot).unwrap().wonder = Some("terracotta_army".into());
+    let caps = c6_sim::query::movement_capabilities(&sim.rules, &sim.game, unit).unwrap();
+    assert!(caps.archaeologist_borders);
+    let sparse: c6_sim::query::MovementCapabilities =
+        serde_json::from_str(r#"{"domain":"Land","can_embark":false,"can_enter_ocean":false}"#)
+            .unwrap();
+    assert!(!sparse.archaeologist_borders);
+    let mut observation = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert!(observation.unit_movement[&unit].archaeologist_borders);
+    observation.domains.culture = None;
+    let encoded = serde_json::to_string(&observation).unwrap();
+    let decoded: visibility::Observation = serde_json::from_str(&encoded).unwrap();
+    assert!(decoded.unit_movement[&unit].archaeologist_borders);
+    assert!(!d::has_open_borders(
+        &sim.rules,
+        &sim.game,
+        PlayerId(1),
+        actor
+    ));
+    let old_kind = sim.game.units.get(unit).unwrap().kind.clone();
+    sim.game.units.get_mut(unit).unwrap().kind = "builder".into();
+    assert!(!c6_sim::query::can_enter(&sim.rules, &sim.game, unit, plot));
+    assert!(
+        !c6_sim::query::movement_capabilities(&sim.rules, &sim.game, unit)
+            .unwrap()
+            .archaeologist_borders
+    );
+    sim.game.units.get_mut(unit).unwrap().kind = old_kind;
+    move_to(&mut sim, actor, unit, plot);
+    excavation(&mut sim, city, unit, actor, plot, 0);
+    assert_eq!(sim.game.systems.diplomacy.incidents.len(), 1);
+}
+#[test]
+fn territorial_owner_awareness_is_not_contact_or_artifact_origin() {
+    let (mut sim, city, unit, actor, plot) = foreign();
+    grant(&mut sim, PlayerId(1), actor);
+    for who in [actor, PlayerId(1)] {
+        sim.game.players.get_mut(who).unwrap().met.clear();
+    }
+    move_to(&mut sim, actor, unit, plot);
+    sim.game.active_player = actor;
+    sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
+    let mut command = dig(unit, plot, city, 0);
+    if let Dig::Excavate { origin, .. } = &mut command {
+        *origin = actor;
+    }
+    sim.execute(
+        actor,
+        Command::System(c6_sim::systems::SystemCommand::Culture(command)),
+    )
+    .unwrap();
+    assert!(
+        !sim.game
+            .players
+            .get(PlayerId(1))
+            .unwrap()
+            .met
+            .contains(&actor)
+    );
+    let victim_view = d::observe(&sim.rules, &sim.game, PlayerId(1));
+    assert_eq!(victim_view.eligibility.incidents.len(), 1);
+    assert!(
+        d::observe(&sim.rules, &sim.game, actor)
+            .eligibility
+            .incidents
+            .is_empty()
+    );
+    assert!(
+        d::validate(
+            &sim.rules,
+            &sim.game,
+            PlayerId(1),
+            &d::Command::RequestPromise {
+                target: actor,
+                kind: PromiseKind::StopDigging
+            }
+        )
+        .is_err()
+    );
+}
+#[test]
+fn same_round_fresh_incidents_pending_and_resolved_supersession_share_all_kinds() {
+    for kind in [PromiseKind::StopDigging, PromiseKind::StopSettling] {
+        let (mut sim, _, _, actor, _) = foreign();
+        let victim = PlayerId(1);
+        d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
+        request(&mut sim, actor, victim, kind);
+        d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
+        assert_eq!(d::grievances(&sim.game, victim, actor), 0); // Pending has no undertaking.
+        respond(&mut sim, actor, 0, false);
+        assert_eq!(d::grievances(&sim.game, victim, actor), 25);
+        d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
+        assert_eq!(d::grievances(&sim.game, victim, actor), 50);
+        request(&mut sim, actor, victim, kind); // Same round; occurrence, not timestamp.
+        assert_eq!(sim.game.systems.diplomacy.promises[1].source_occurrence, 3);
+        d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
+        assert_eq!(d::grievances(&sim.game, victim, actor), 75); // Old refusal remains active.
+        respond(&mut sim, actor, 1, true);
+        d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
+        assert_eq!(d::grievances(&sim.game, victim, actor), 175); // Only new acceptance.
+        assert_eq!(sim.game.systems.diplomacy.promises[0].offenses, 2);
+        assert_eq!(sim.game.systems.diplomacy.promises[1].offenses, 1);
+        roundtrip(&mut sim);
+        sim.game.turn = sim.game.systems.diplomacy.promises[1].expires;
+        d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
+        assert_eq!(d::grievances(&sim.game, victim, actor), 175);
+    }
+}
+#[test]
+fn unanswered_expiry_refunds_once_and_required_binding_is_validated() {
+    let (mut sim, _, _, actor, _) = foreign();
+    d::record_diplomatic_incident(&mut sim.game, actor, PlayerId(1), PromiseKind::StopDigging);
+    request(&mut sim, actor, PlayerId(1), PromiseKind::StopDigging);
+    sim.game.turn = sim.game.systems.diplomacy.promises[0].expires;
+    let favor = sim.game.players.get(PlayerId(1)).unwrap().diplomatic_favor;
+    d::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(
+        sim.game.players.get(PlayerId(1)).unwrap().diplomatic_favor,
+        favor + 30
+    );
+    d::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(
+        sim.game.players.get(PlayerId(1)).unwrap().diplomatic_favor,
+        favor + 30
+    );
+    let mut bad = sim.game.clone();
+    bad.systems.diplomacy.promises[0].source_occurrence = 0;
+    assert!(d::validate_state(&sim.rules, &bad).is_err());
+    let mut value = serde_json::to_value(&sim.game.systems.diplomacy.promises[0]).unwrap();
+    value.as_object_mut().unwrap().remove("source_occurrence");
+    assert!(serde_json::from_value::<d::Promise>(value).is_err());
+}
+
+#[test]
+fn existing_permission_policy_applies_to_entry_and_dig_with_documented_incident_exclusions() {
+    for (case, allowed, incident) in [
+        ("closed", false, false),
+        ("pre_early_empire", true, true),
+        ("alliance", true, true),
+        ("war", true, false),
+        ("city_state_pre", true, false),
+        ("city_state_closed", false, false),
+        ("dead", true, false),
+        ("own", true, false),
+        ("unowned", true, false),
+    ] {
+        let (mut sim, city, unit, actor, plot) = foreign();
+        match case {
+            "pre_early_empire" => {
+                sim.game
+                    .players
+                    .get_mut(PlayerId(1))
+                    .unwrap()
+                    .civics
+                    .remove("early_empire");
+            }
+            "alliance" => {
+                sim.game.diplomacy.relation_mut(actor, PlayerId(1)).alliance = true;
+            }
+            "war" => {
+                sim.game.diplomacy.relation_mut(actor, PlayerId(1)).at_war = true;
+            }
+            "city_state_pre" | "city_state_closed" => {
+                sim.game.players.get_mut(PlayerId(1)).unwrap().kind = PlayerKind::CityState;
+                if case == "city_state_pre" {
+                    sim.game
+                        .players
+                        .get_mut(actor)
+                        .unwrap()
+                        .civics
+                        .remove("early_empire");
+                }
+            }
+            "dead" => {
+                sim.game.players.get_mut(PlayerId(1)).unwrap().alive = false;
+                grant(&mut sim, PlayerId(1), actor);
+            }
+            "own" => {
+                sim.game.board.get_mut(plot).unwrap().owner = Some(actor);
+            }
+            "unowned" => {
+                sim.game.board.get_mut(plot).unwrap().owner = None;
+            }
+            _ => {}
+        }
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let order = Command::MoveUnit { unit, to: plot };
+        assert_eq!(
+            sim.validate(actor, &order).is_ok(),
+            allowed,
+            "{case}: {:?}",
+            sim.validate(actor, &order)
+        );
+        assert_eq!(
+            sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(&order),
+            allowed,
+            "observed {case}"
+        );
+        if allowed {
+            move_to(&mut sim, actor, unit, plot);
+            excavation(&mut sim, city, unit, actor, plot, 0);
+            assert_eq!(
+                !sim.game.systems.diplomacy.incidents.is_empty(),
+                incident,
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn terracotta_escort_checks_each_member_and_stale_border_observations_remain_conditional() {
+    let (mut sim, city, unit, actor, plot) = foreign();
+    sim.game
+        .world
+        .wonders
+        .insert("terracotta_army".into(), city);
+    let from = sim.game.units.get(unit).unwrap().plot;
+    let military = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "warrior".into(),
+        hp: 100,
+        plot: from,
+        movement: c6_sim::MovementPoints::from_whole(10),
+        ..Default::default()
+    });
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .units
+        .push(military);
+    sim.execute(
+        actor,
+        Command::System(c6_sim::systems::SystemCommand::Tactics(
+            c6_sim::tactics::Command::LinkEscort {
+                military,
+                civilian: unit,
+            },
+        )),
+    )
+    .unwrap();
+    let order = Command::MoveUnit { unit, to: plot };
+    assert!(c6_sim::query::can_enter(&sim.rules, &sim.game, unit, plot));
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&order)
+    );
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(actor, order.clone()).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    let mut o = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    o.visible.remove(&plot);
+    assert!(c6_sim::action_space::from_observation(&sim.rules, &o).contains(&order));
+    o.known_tiles.remove(&plot);
+    assert!(c6_sim::action_space::from_observation(&sim.rules, &o).contains(&order));
+    grant(&mut sim, PlayerId(1), actor);
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&order)
+    );
+    move_to(&mut sim, actor, unit, plot);
+    assert_eq!(sim.game.units.get(military).unwrap().plot, plot);
+}
+
+#[test]
+fn actual_refused_digs_allow_later_same_round_requests_without_stacking() {
+    let (mut sim, city, unit, actor, plot) = foreign();
+    let victim = PlayerId(1);
+    grant(&mut sim, victim, actor);
+    move_to(&mut sim, actor, unit, plot);
+    excavation(&mut sim, city, unit, actor, plot, 0);
+    request(&mut sim, actor, victim, PromiseKind::StopDigging);
+    respond(&mut sim, actor, 0, false);
+    roundtrip(&mut sim);
+    let next = next_site(&sim);
+    fresh(&mut sim, unit, next);
+    excavation(&mut sim, city, unit, actor, next, 1);
+    assert_eq!(d::grievances(&sim.game, victim, actor), 50);
+    let observation = visibility::observe_with_rules(&sim.rules, &sim.game, victim).unwrap();
+    let req = Command::System(c6_sim::systems::SystemCommand::Diplomacy(
+        d::Command::RequestPromise {
+            target: actor,
+            kind: PromiseKind::StopDigging,
+        },
+    ));
+    assert!(c6_sim::action_space::from_observation(&sim.rules, &observation).contains(&req));
+    request(&mut sim, actor, victim, PromiseKind::StopDigging);
+    respond(&mut sim, actor, 1, false);
+    let next = next_site(&sim);
+    fresh(&mut sim, unit, next);
+    excavation(&mut sim, city, unit, actor, next, 2);
+    assert_eq!(d::grievances(&sim.game, victim, actor), 100);
+    assert_eq!(sim.game.systems.diplomacy.promises[0].offenses, 1);
+    assert_eq!(sim.game.systems.diplomacy.promises[1].offenses, 1);
+    roundtrip(&mut sim);
+}
+
+#[test]
+fn excavation_prerequisite_failures_preserve_full_game_and_rng() {
+    for failure in ["slot", "home", "charge", "movement", "site"] {
+        let (mut sim, city, unit, actor, plot) = foreign();
+        grant(&mut sim, PlayerId(1), actor);
+        move_to(&mut sim, actor, unit, plot);
+        sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
+        let mut cmd = dig(unit, plot, city, 0);
+        match failure {
+            "slot" => {
+                if let Dig::Excavate { to, .. } = &mut cmd {
+                    to.index = 99;
+                }
+            }
+            "home" => {
+                sim.game.systems.culture.archaeologist_museum.remove(&unit);
+            }
+            "charge" => {
+                sim.game.units.get_mut(unit).unwrap().charges = 0;
+            }
+            "movement" => {
+                sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::ZERO;
+            }
+            "site" => {
+                sim.game.systems.culture.sites.remove(&plot);
+            }
+            _ => unreachable!(),
+        }
+        let before = serde_json::to_string(&sim.game).unwrap();
+        assert!(
+            sim.execute(
+                actor,
+                Command::System(c6_sim::systems::SystemCommand::Culture(cmd))
+            )
+            .is_err(),
+            "{failure}"
+        );
+        assert_eq!(
+            serde_json::to_string(&sim.game).unwrap(),
+            before,
+            "{failure}"
+        );
+    }
+}
+
+#[test]
+fn expired_newer_resolution_never_reactivates_old_history_or_move_troops_callbacks() {
+    let (mut sim, _, _, actor, plot) = foreign();
+    let victim = PlayerId(1);
+    let kind = PromiseKind::MoveTroops;
+    d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
+    request(&mut sim, actor, victim, kind);
+    respond(&mut sim, actor, 0, true);
+    d::record_promise_offense(&mut sim.game, actor, victim, kind);
+    assert_eq!(sim.game.systems.diplomacy.promises[0].offenses, 0);
+    sim.game.turn = sim.game.systems.diplomacy.promises[0]
+        .accepted_turn
+        .unwrap()
+        + 10;
+    d::record_promise_offense(&mut sim.game, actor, victim, kind);
+    assert_eq!(d::grievances(&sim.game, victim, actor), 100);
+    sim.game.turn = sim.game.systems.diplomacy.promises[0].expires;
+    d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
+    request(&mut sim, actor, victim, kind);
+    respond(&mut sim, actor, 1, false);
+    // Admit older overlapping history while retaining its genuine source occurrence.
+    sim.game.systems.diplomacy.promises[0].expires = 100;
+    sim.game.systems.diplomacy.promises[0].broken = None;
+    roundtrip(&mut sim);
+    d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
+    assert_eq!(d::grievances(&sim.game, victim, actor), 150);
+    assert_eq!(sim.game.systems.diplomacy.promises[0].offenses, 1);
+    sim.game.turn = sim.game.systems.diplomacy.promises[1].expires;
+    d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
+    assert_eq!(d::grievances(&sim.game, victim, actor), 150);
+    // Request eligibility must also ignore the superseded accepted row.
+    request(&mut sim, actor, victim, kind);
+    assert_eq!(sim.game.systems.diplomacy.promises.len(), 3);
+    respond(&mut sim, actor, 2, true);
+    let military = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "warrior".into(),
+        hp: 100,
+        plot,
+        ..Default::default()
+    });
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .units
+        .push(military);
+    sim.game
+        .players
+        .get_mut(victim)
+        .unwrap()
+        .visible
+        .insert(plot);
+    sim.game.turn = sim.game.systems.diplomacy.promises[2]
+        .accepted_turn
+        .unwrap()
+        + 10;
+    d::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.systems.diplomacy.promises[0].offenses, 1);
+    assert_eq!(sim.game.systems.diplomacy.promises[2].offenses, 1);
+    assert_eq!(
+        sim.game.systems.diplomacy.promises[2].broken,
+        Some(sim.game.turn)
+    );
+}
+
+fn finish_activation(sim: &mut Simulator) {
+    let actor = sim.game.active_player;
+    for _ in 0..12 {
+        if sim.validate(actor, &Command::EndTurn).is_ok() {
+            sim.execute(actor, Command::EndTurn).unwrap();
+            return;
+        }
+        let decision = sim.decision();
+        let choice = decision
+            .legal_commands
+            .into_iter()
+            .find(|c| {
+                decision.mandatory.iter().any(|need| {
+                    matches!(
+                        (need, c),
+                        (
+                            c6_sim::engine::Obligation::Research,
+                            Command::ChooseResearch { .. }
+                        ) | (
+                            c6_sim::engine::Obligation::Civic,
+                            Command::ChooseCivic { .. }
+                        ) | (
+                            c6_sim::engine::Obligation::Production(_),
+                            Command::SetProduction { .. }
+                        ) | (
+                            c6_sim::engine::Obligation::PolicyLoadout,
+                            Command::SetPolicies { .. }
+                        )
+                    )
+                })
+            })
+            .expect("fixture only needs ordinary external upkeep choices");
+        sim.execute(actor, choice).unwrap();
+    }
+    panic!("fixture failed to finish activation");
+}
+#[test]
+fn dig_pending_request_resume_and_real_end_turn_do_not_choose_a_response() {
+    let (mut sim, city, unit, actor, plot) = foreign();
+    grant(&mut sim, PlayerId(1), actor);
+    move_to(&mut sim, actor, unit, plot);
+    excavation(&mut sim, city, unit, actor, plot, 0);
+    roundtrip(&mut sim); // Extracted state before request.
+    request(&mut sim, actor, PlayerId(1), PromiseKind::StopDigging);
+    roundtrip(&mut sim);
+    finish_activation(&mut sim);
+    finish_activation(&mut sim);
+    assert_eq!(sim.game.systems.diplomacy.promises[0].accepted, None);
+    assert_eq!(sim.game.systems.diplomacy.incidents.len(), 1);
+    assert_eq!(d::grievances(&sim.game, PlayerId(1), actor), 0);
+    roundtrip(&mut sim);
+}

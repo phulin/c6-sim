@@ -525,22 +525,15 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
             }
             if o.player.diplomatic_favor >= 30 {
                 for kind in PromiseKind::ALL {
-                    if view
-                        .eligibility
-                        .incidents
-                        .iter()
-                        .filter(|i| i.offender == target && i.kind == kind)
-                        .map(|i| i.turn)
-                        .max()
-                        .is_some_and(|last| {
-                            !view.promises.values().any(|p| {
-                                p.by == target
-                                    && p.to == actor
-                                    && p.kind == kind
-                                    && (p.requested >= last
-                                        || p.expires > o.turn && p.accepted != Some(false))
-                            })
-                        })
+                    if assess_promise_request(
+                        o.turn,
+                        actor,
+                        target,
+                        kind,
+                        &view.eligibility.incidents,
+                        view.promises.values(),
+                    )
+                    .is_ok()
                     {
                         finite(
                             &mut out,

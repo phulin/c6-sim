@@ -579,10 +579,9 @@ pub fn validate(
                         && !u.movement.is_empty()
                         && u.plot == *site
                 })
-                && game
-                    .board
-                    .get(*site)
-                    .is_some_and(|t| t.owner.is_none_or(|o| o == actor))
+                && game.board.get(*site).is_some_and(|t| {
+                    crate::query::movement::territorial_entry_allowed(rules, game, *unit, t.owner)
+                })
         }
         Command::FoundPark { unit, city, plots } => {
             park_valid(rules, game, actor, *unit, *city, plots)
@@ -792,6 +791,15 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             origin,
             to,
         } => {
+            // Territory, not chosen artifact origin, determines the affected civilization.
+            let victim = game.board.get(site).and_then(|p| p.owner).filter(|&owner| {
+                owner != actor
+                    && game
+                        .players
+                        .get(owner)
+                        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+                    && !crate::systems::is_at_war(game, actor, owner)
+            });
             let s = exhaust_site(game, site).unwrap();
             if s.kind == SiteKind::Shipwreck {
                 crate::environment::historic_moment(
@@ -816,6 +824,14 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 location: to,
             });
             consume_unit(rules, game, unit);
+            if let Some(victim) = victim {
+                crate::diplomacy::record_diplomatic_incident(
+                    game,
+                    actor,
+                    victim,
+                    crate::diplomacy::PromiseKind::StopDigging,
+                );
+            }
             crate::research_boosts::record(
                 game,
                 actor,
