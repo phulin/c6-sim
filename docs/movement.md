@@ -95,3 +95,11 @@ remain maritime. Cliff memory retains both presence and absence without exposing
 unseen changes. [Gitarja religious shore transitions](gitarja-shore.md) cost
 zero in either direction, while preserving the existing positive-budget gate
 and ordinary technology, cliff, ocean and occupancy restrictions.
+
+
+[Conditional readiness](start-movement.md) grants Maryannu +2 on qualifying
+open land and Berserker +2 in qualifying enemy territory when assigning a fresh
+allowance. These installed definition capabilities do not modify continuous
+`unit_stats` or grant extra movement after entering a qualifying tile mid-turn.
+The recorded budget survives leaving it. Ordinary movement, escorts and policy
+grants consume the same assigned allowance.

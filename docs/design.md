@@ -426,3 +426,17 @@ Loaded-carrier Disband removes based aircraft through normal entity lifecycle
 operations before checking terminal player state. It invokes no combat rewards
 or evacuation policy. The documented cargo-loss profile and remaining public
 source uncertainty belong to [unit orders](unit-orders.md).
+
+
+Conditional starting movement belongs to readiness, rather than continuous unit
+statistics. Installed unit definitions declare the local condition and bonus.
+Activation and fresh deployment share the calculation; recorded movement and
+`movement_start` retain the result after leaving the qualifying tile. Entering
+that terrain does not refund movement. The calculation combines each member’s
+start-dependent grants before resolving escort sharing. [Readiness](start-movement.md)
+records its open-terrain, embarkation and acquisition profiles.
+
+Qin’s [Masonry Canal route](qin-canals.md) is a scoped alternative in shared
+district prerequisites. It preserves ordinary Steam Power eligibility and
+unrelated custom requirements without changing the immutable Canal definition
+for other players.

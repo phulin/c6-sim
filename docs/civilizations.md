@@ -95,7 +95,7 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Basil II | byzantium | Registered | Porphyrogennetos: cavalry wall damage and Tagma; unsupported. |
 | Theodora | byzantium | Registered | Metanoia: Holy Site culture, farms and Hippodrome/Holy Site faith adjacency; unsupported. |
 | Wilfrid Laurier | canada | Partial | Tundra improvement food/production bonuses. Snow effects, farm placement, resource accumulation and tile discounts remain unsupported. |
-| Qin Shi Huang (Mandate of Heaven) | china | Partial | Builders +1 charge; wonder rush unsupported. |
+| Qin Shi Huang (Mandate of Heaven) | china | Partial | Builders +1 charge, existing ancient/classical wonder rushing, and [Canals at Masonry](qin-canals.md). Shared construction and custom prerequisites retain documented profiles. |
 | Qin Shi Huang (Unifier) | china | Registered | Thirty-Six Stratagems: convert adjacent barbarians by sacrificing melee units; unsupported. |
 | Kublai Khan | china, mongolia | Partial | Economic policy slot; trading-post boosts remain unsupported. |
 | Yongle | china | Partial | Population 10+ city yields and externally selected continuous Food/Faith/Gold Lijia projects; shared economy remains approximate. |
@@ -162,3 +162,9 @@ Leader “Registered” rows still use their civilization’s available mechanic
 ## Validation
 
 `tests/catalog_roster.rs` verifies official identity/variant counts, compatible defaults, concrete unique definitions, scoped replacement availability, generated-only construction rejection and fixed-point representative traits. `tests/civilization.rs` exercises the runtime trait hooks and Trajan founding; contextual trait tests cover the additional public-Civilopedia-based rules. The stock content closure test verifies every research, building, district, resource and upgrade reference after assembling domain supplements. These tests establish simulator consistency, not native game parity.
+
+
+Maryannu and Berserker now use installed [conditional starting movement](start-movement.md)
+capabilities rather than permanent movement modifiers. Their open-terrain and
+enemy-territory grants, historical budgets and acquisition timing follow the
+documented simulator profile; this does not establish every unique-unit ability.
