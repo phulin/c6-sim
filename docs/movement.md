@@ -38,9 +38,13 @@ A legal land or water step normally requires its price. A unit at its full
 activation allowance can take an expensive step and finish at zero. An escort
 pair tests each member's budget against the larger step price and charges both.
 Zone of control can end a legal step after its cost check. Known facts govern
-admission. If hidden terrain or occupants obstruct an admitted attempt, the
-simulator spends the remaining budgets and reveals the attempted tile. Move
-reports expose remaining movement for the initiating unit when it survives.
+admission, and a rejection leaves the game and all RNG streams unchanged. An
+admitted order prepares either a step with its movement costs or a stopped
+attempt. Hidden terrain, occupants, or a rival's Music Censorship can stop an
+order. A stopped attempt spends the remaining budgets and reveals the
+attempted tile. Validation reports whether the order is admitted in both
+cases. Move reports expose the initiating unit's outcome and remaining
+movement after the transition settles.
 
 Water steps cost one point. Embarkation and disembarkation spend up to three
 points in this profile, or one with an eligible facility or modeled unit bonus.

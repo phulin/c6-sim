@@ -148,8 +148,7 @@ fn observed_member_can_enter(
             .cities
             .iter()
             .any(|(_, city)| city.plot == plot && city.owner != o.player_id)
-        && (def.class == UnitClass::Religious && unit.kind != "inquisitor"
-            || unit.kind == "rock_band"
+        && (crate::query::movement::ignores_closed_borders(&unit.kind, def.class)
             || tile.owner.is_none_or(|owner| {
                 owner == o.player_id
                     || o.known_players

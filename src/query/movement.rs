@@ -179,32 +179,71 @@ pub(super) fn truth_cost(
     id: UnitId,
     to: PlotId,
 ) -> Result<MovementPoints, String> {
-    let own = member_cost(rules, game, id, to, false)?;
+    let own = member_cost(rules, game, id, to, false)?.0;
     Ok(if let Some(peer) = crate::tactics::escort(game, id) {
-        own.with_peer(member_cost(rules, game, peer, to, false)?)
+        own.with_peer(member_cost(rules, game, peer, to, false)?.0)
             .price
     } else {
         own.price
     })
 }
 
-pub(crate) struct StepPlan {
-    pub remaining: MovementPoints,
-    pub escort: Option<(UnitId, MovementPoints)>,
+pub(crate) enum StepPlan {
+    Move {
+        remaining: MovementPoints,
+        escort: Option<(UnitId, MovementPoints)>,
+        embarked: bool,
+    },
+    Stop {
+        escort: Option<UnitId>,
+    },
 }
 
-pub(crate) fn step_plan(
+pub(crate) fn prepare_step(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
     to: PlotId,
-    observed: bool,
 ) -> Result<StepPlan, String> {
-    let own = member_cost(rules, game, id, to, observed)?;
-    let peer = crate::tactics::escort(game, id);
-    let cost = match peer {
-        Some(peer) => own.with_peer(member_cost(rules, game, peer, to, observed)?),
-        None => own,
+    let unit = game.units.get(id).ok_or("unknown unit")?;
+    let player = game.players.get(unit.owner).ok_or("unknown unit owner")?;
+    let visible = player.visible.contains(&to);
+    let escort = crate::tactics::escort(game, id);
+    if !visible {
+        for member in std::iter::once(id).chain(escort) {
+            let member_unit = game.units.get(member).ok_or("missing escort")?;
+            member_ready(member_unit, game.board.distance(member_unit.plot, to))?;
+            if let Some(tile) = player.known_plots.get(&to) {
+                let capabilities = super::movement_capabilities(rules, game, member)
+                    .ok_or("unknown movement capabilities")?;
+                if !super::terrain_entry_allowed(&capabilities, tile) {
+                    return Err("known terrain is impassable".into());
+                }
+            }
+        }
+    }
+    match resolve_step(rules, game, id, to, visible, escort) {
+        Ok(plan) => Ok(plan),
+        Err(_) if !visible => Ok(StepPlan::Stop { escort }),
+        Err(error) => Err(error),
+    }
+}
+
+fn resolve_step(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+    visible: bool,
+    escort: Option<UnitId>,
+) -> Result<StepPlan, String> {
+    let (own, hidden_block) = member_cost(rules, game, id, to, visible)?;
+    let (cost, hidden_block) = match escort {
+        Some(peer) => {
+            let (peer_cost, peer_block) = member_cost(rules, game, peer, to, visible)?;
+            (own.with_peer(peer_cost), hidden_block || peer_block)
+        }
+        None => (own, hidden_block),
     };
     let remaining = |id| {
         let unit = game.units.get(id).ok_or("missing movement participant")?;
@@ -216,12 +255,35 @@ pub(crate) fn step_plan(
         }
         Ok(cost.remaining(unit))
     };
-    Ok(StepPlan {
-        remaining: remaining(id)?,
-        escort: peer
-            .map(|peer| remaining(peer).map(|budget| (peer, budget)))
-            .transpose()?,
+    let own_remaining = remaining(id)?;
+    let escort_remaining = escort
+        .map(|peer| remaining(peer).map(|budget| (peer, budget)))
+        .transpose()?;
+    if hidden_block {
+        return Ok(StepPlan::Stop { escort });
+    }
+    let definition = &rules.units[&game.units.get(id).unwrap().kind];
+    Ok(StepPlan::Move {
+        remaining: own_remaining,
+        escort: escort_remaining,
+        embarked: definition.domain == Domain::Land
+            && definition.class != UnitClass::GiantDeathRobot
+            && game.board.get(to).is_some_and(super::is_water),
     })
+}
+
+fn member_ready(unit: &Unit, distance: Option<u32>) -> Result<(), &'static str> {
+    if unit.movement.is_empty() {
+        return Err("movement participant is exhausted");
+    }
+    if distance != Some(1) {
+        return Err("move must be adjacent");
+    }
+    Ok(())
+}
+
+pub(crate) fn ignores_closed_borders(kind: &str, class: UnitClass) -> bool {
+    kind == "rock_band" || class == UnitClass::Religious && kind != "inquisitor"
 }
 
 fn member_cost(
@@ -229,13 +291,14 @@ fn member_cost(
     game: &Game,
     id: UnitId,
     to: PlotId,
-    observed: bool,
-) -> Result<StepCost, String> {
+    classify_hidden: bool,
+) -> Result<(StepCost, bool), String> {
     let unit = game.units.get(id).ok_or("unknown unit")?;
     if game.board.distance(unit.plot, to) != Some(1) {
         return Err("destination is not adjacent".into());
     }
-    if !super::can_enter_with_knowledge(rules, game, id, to, observed) {
+    let entry = super::assess_entry(rules, game, id, to, classify_hidden);
+    if entry == super::Entry::KnownBlock {
         return Err("destination is impassable, closed, or occupied".into());
     }
     let profile = cost_profile(rules, game, id).ok_or("unknown movement capabilities")?;
@@ -248,9 +311,13 @@ fn member_cost(
         natural_wonder: crate::geography::natural_wonder_at(game, to).map(|(_, kind)| kind),
         embark_facility: embark_facility(game, from) || embark_facility(game, destination),
     };
-    let zone_of_control = profile.affected_by_zone_of_control
-        && super::zone_of_control_with_knowledge(rules, game, unit.owner, to, observed);
-    Ok(step_cost(unit, profile, &step, zone_of_control))
+    // Zone of control affects the actual remainder, never affordability.
+    let zone_of_control =
+        profile.affected_by_zone_of_control && super::zone_of_control(rules, game, unit.owner, to);
+    Ok((
+        step_cost(unit, profile, &step, zone_of_control),
+        entry == super::Entry::HiddenBlock,
+    ))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -378,7 +445,7 @@ pub fn observed_affordability(
     let Some(peer) = own_unit(escort) else {
         return own_affordability.and(Affordability::Unresolved);
     };
-    if peer.movement.is_empty() || geometry.distance(peer.plot, to) != Some(1) {
+    if member_ready(peer, geometry.distance(peer.plot, to)).is_err() {
         return Affordability::Unaffordable;
     }
     let combined = own

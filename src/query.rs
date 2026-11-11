@@ -157,17 +157,7 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 }
 
 pub fn zone_of_control(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> bool {
-    zone_of_control_with_knowledge(rules, game, owner, plot, false)
-}
-
-fn zone_of_control_with_knowledge(
-    rules: &Ruleset,
-    game: &Game,
-    owner: PlayerId,
-    plot: PlotId,
-    observed: bool,
-) -> bool {
-    game.units.iter().any(|(id, u)| {
+    game.units.iter().any(|(_, u)| {
         at_war(game, owner, u.owner)
             && game.board.distance(u.plot, plot) == Some(1)
             && !game.board.is_river_crossing(u.plot, plot)
@@ -175,7 +165,6 @@ fn zone_of_control_with_knowledge(
                 .units
                 .get(&u.kind)
                 .is_some_and(movement::projects_zone_of_control)
-            && (!observed || crate::visibility::unit_visible(rules, game, owner, id))
     })
 }
 pub fn at_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {
@@ -630,56 +619,58 @@ pub fn entry_blocks(
 }
 
 pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
-    can_enter_with_knowledge(rules, game, id, to, false)
+    assess_entry(rules, game, id, to, false) == Entry::Open
 }
 
-fn can_enter_with_knowledge(
+#[derive(PartialEq, Eq)]
+enum Entry {
+    Open,
+    KnownBlock,
+    HiddenBlock,
+}
+
+/// Classify blockers against the same facts used to resolve the step. A known
+/// obstruction takes precedence even if there is also a hidden obstruction.
+fn assess_entry(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
     to: PlotId,
-    observed: bool,
-) -> bool {
+    classify_hidden: bool,
+) -> Entry {
     let Some(u) = game.units.get(id) else {
-        return false;
+        return Entry::KnownBlock;
     };
     let Some(d) = rules.units.get(&u.kind) else {
-        return false;
+        return Entry::KnownBlock;
     };
     let Some(p) = game.board.get(to) else {
-        return false;
+        return Entry::KnownBlock;
     };
     if !crate::geography::passable(game, to)
         || p.city
             .and_then(|id| game.cities.get(id))
             .is_some_and(|c| c.owner != u.owner)
+        || !movement_capabilities(rules, game, id)
+            .is_some_and(|capabilities| terrain_entry_allowed(&capabilities, p))
+        || !movement::ignores_closed_borders(&u.kind, d.class)
+            && p.owner.is_some_and(|owner| {
+                owner != u.owner
+                    && !at_war(game, u.owner, owner)
+                    && !crate::diplomacy::has_open_borders(game, owner, u.owner)
+            })
     {
-        return false;
+        return Entry::KnownBlock;
     }
-    let Some(capabilities) = movement_capabilities(rules, game, id) else {
-        return false;
-    };
-    if !terrain_entry_allowed(&capabilities, p) {
-        return false;
+    // Music Censorship is a foreign policy absent from the actor's view.
+    let mut hidden =
+        u.kind == "rock_band" && crate::rock_bands::may_enter(game, id, to) == Some(false);
+    if hidden && !classify_hidden {
+        return Entry::KnownBlock;
     }
-    let free_borders = d.class == UnitClass::Religious && u.kind != "inquisitor"
-        || crate::rock_bands::may_enter(game, id, to) == Some(true);
-    if crate::rock_bands::may_enter(game, id, to) == Some(false) {
-        return false;
-    }
-    if !free_borders
-        && p.owner.is_some_and(|owner| {
-            owner != u.owner
-                && !at_war(game, u.owner, owner)
-                && !crate::diplomacy::has_open_borders(game, owner, u.owner)
-        })
-    {
-        return false;
-    }
-    !game.units.iter().any(|(other, v)| {
-        other != id
+    for (other, v) in game.units.iter() {
+        if other != id
             && v.plot == to
-            && (!observed || crate::visibility::unit_visible(rules, game, u.owner, other))
             && !crate::tactics::hostile_entry_allowed(rules, game, id, other)
             && entry_blocks(
                 d.class,
@@ -688,8 +679,20 @@ fn can_enter_with_knowledge(
                 crate::trade::is_active_trader(game, other),
                 v.kind == "spy",
             )
-    })
+        {
+            if !classify_hidden || crate::visibility::unit_visible(rules, game, u.owner, other) {
+                return Entry::KnownBlock;
+            }
+            hidden = true;
+        }
+    }
+    if hidden {
+        Entry::HiddenBlock
+    } else {
+        Entry::Open
+    }
 }
+
 pub fn movement_cost(
     rules: &Ruleset,
     game: &Game,

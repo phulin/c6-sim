@@ -522,3 +522,101 @@ fn hattusa_grants_once_in_owner_settlement_for_revealed_unconnected_deposits() {
     sim.execute(actor, Command::EndTurn).unwrap();
     assert_eq!(stock(&sim, actor), 2);
 }
+
+#[test]
+fn mixed_frame_orders_consume_their_prepared_operation_only() {
+    let (mut sim, actor, city) = fixture();
+    set_funds(&mut sim, actor, 100_000, 20);
+    let player = sim.game.players.get(actor).unwrap();
+    let warrior = player
+        .units
+        .iter()
+        .copied()
+        .find(|id| sim.game.units.get(*id).unwrap().kind == "warrior")
+        .unwrap();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    sim.game.units.get_mut(warrior).unwrap().plot = center;
+    refresh_visibility(&sim.rules, &mut sim.game);
+
+    let item = Production::Unit("swordsman".into());
+    let frame = sim.decision_frame().unwrap();
+    let step = frame
+        .action_space()
+        .representative_commands()
+        .into_iter()
+        .find(|command| {
+            matches!(command, Command::MoveUnit { unit, to }
+                if *unit == warrior && frame.observation().visible.contains(to))
+        })
+        .unwrap();
+    let selection = Command::SetProduction {
+        city,
+        production: item.clone(),
+    };
+    let purchase = Command::Purchase {
+        city,
+        item: item.clone(),
+        currency: Currency::Gold,
+    };
+    let upgrade = Command::UpgradeUnit { unit: warrior };
+    let origin = sim.snapshot_json().unwrap();
+    let rng = sim.game.rng.clone();
+
+    for command in [step, selection, purchase, upgrade] {
+        assert!(frame.action_space().contains(&command), "{command:?}");
+        sim.validate(actor, &command).unwrap();
+        assert_eq!(sim.snapshot_json().unwrap(), origin);
+
+        let mut branch = Simulator::from_snapshot_json(sim.rules.clone(), &origin).unwrap();
+        let report = branch.execute(actor, command.clone()).unwrap();
+        assert_eq!(branch.game.rng, rng);
+        let city_data = branch.game.cities.get(city).unwrap();
+        let player = branch.game.players.get(actor).unwrap();
+        let original_unit = branch.game.units.get(warrior).unwrap();
+        match command {
+            Command::MoveUnit { to, .. } => {
+                assert_eq!(
+                    report.movement.as_ref().unwrap().result,
+                    c6_sim::engine::MovementResult::Moved { to }
+                );
+                assert_eq!(original_unit.plot, to);
+                assert_eq!((player.gold, stock(&branch, actor)), (100_000, 20));
+                assert!(city_data.production.is_none());
+            }
+            Command::SetProduction { .. } => {
+                assert_eq!(city_data.production.as_ref(), Some(&item));
+                assert_eq!(
+                    city_data
+                        .production_bank
+                        .investment(&item)
+                        .unwrap()
+                        .upfront_resources["iron"],
+                    20
+                );
+                assert_eq!((player.gold, stock(&branch, actor)), (100_000, 0));
+                assert_eq!(original_unit.kind, "warrior");
+            }
+            Command::Purchase { .. } => {
+                assert_eq!((player.gold, stock(&branch, actor)), (64_000, 0));
+                assert!(city_data.production.is_none());
+                assert_eq!(original_unit.kind, "warrior");
+                assert!(player.units.iter().any(|id| {
+                    *id != warrior && branch.game.units.get(*id).unwrap().kind == "swordsman"
+                }));
+            }
+            Command::UpgradeUnit { .. } => {
+                assert_eq!((player.gold, stock(&branch, actor)), (89_000, 0));
+                assert_eq!(original_unit.kind, "swordsman");
+                assert!(city_data.production.is_none());
+            }
+            _ => unreachable!(),
+        }
+        if !matches!(command, Command::MoveUnit { .. }) {
+            assert!(report.movement.is_none());
+            let spent = branch.snapshot_json().unwrap();
+            assert!(branch.validate(actor, &command).is_err());
+            assert!(branch.execute(actor, command).is_err());
+            assert_eq!(branch.snapshot_json().unwrap(), spent);
+        }
+    }
+}

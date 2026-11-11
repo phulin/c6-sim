@@ -6,7 +6,7 @@ use crate::{
     research_boosts::{self, Event as BoostEvent, Historical},
     rules::{Domain, Requirements, Ruleset},
 };
-use std::collections::BTreeSet;
+use std::{borrow::Borrow, collections::BTreeSet};
 
 pub(super) fn requirements(game: &Game, actor: PlayerId, r: &Requirements) -> bool {
     let p = game.players.get(actor).unwrap();
@@ -77,15 +77,57 @@ fn target_data(game: &Game, target: &AttackTarget) -> Result<(PlayerId, PlotId, 
     }
     .ok_or("target does not exist".into())
 }
-/// Quotes prepared by the three acquisition commands and consumed by execution.
-pub(super) enum Acquisition<'r> {
-    Selection(crate::production::SelectionPlan),
+/// A single-use operation prepared against the current game. Plans carry their
+/// own validated payloads, while legacy commands retain the original input.
+#[allow(clippy::large_enum_variant)]
+pub(super) enum PreparedAction<'r, C> {
+    Move {
+        attempt: MovementAttempt,
+        plan: query::movement::StepPlan,
+    },
+    SelectProduction(crate::production::SelectionPlan),
     Purchase {
+        city: CityId,
+        item: Production,
+        currency: Currency,
         currency_cost: i32,
         resource_payment: Option<crate::unit_economy::ResourcePayment>,
         placement: CompletionPlacement,
     },
-    Upgrade(crate::unit_economy::UpgradePlan<'r>),
+    Upgrade {
+        unit: UnitId,
+        plan: crate::unit_economy::UpgradePlan<'r>,
+    },
+    Legacy(C),
+}
+
+pub(super) struct MovementAttempt {
+    unit: UnitId,
+    from: PlotId,
+    to: PlotId,
+}
+
+impl MovementAttempt {
+    // Transition callbacks can remove or relocate the initiating unit.
+    pub(super) fn finish(self, game: &Game) -> MovementOutcome {
+        let unit = game.units.get(self.unit);
+        MovementOutcome {
+            unit: self.unit,
+            from: self.from,
+            attempted: self.to,
+            remaining: unit.map(|u| u.movement),
+            result: match unit {
+                Some(u) if u.plot != self.from => MovementResult::Moved { to: u.plot },
+                Some(_) => MovementResult::Stopped,
+                None => MovementResult::UnitRemoved,
+            },
+        }
+    }
+}
+
+pub(super) struct AppliedAction {
+    pub events: Vec<String>,
+    pub movement: Option<MovementAttempt>,
 }
 
 pub(super) enum CompletionPlacement {
@@ -103,12 +145,13 @@ pub(super) fn validate(
     prepare(rules, game, actor, cmd).map(|_| ())
 }
 
-pub(super) fn prepare<'r>(
+pub(super) fn prepare<'r, C: Borrow<Command>>(
     rules: &'r Ruleset,
     game: &Game,
     actor: PlayerId,
-    cmd: &Command,
-) -> Result<Option<Acquisition<'r>>, String> {
+    command: C,
+) -> Result<PreparedAction<'r, C>, String> {
+    let cmd = command.borrow();
     let p = game.players.get(actor).ok_or("player does not exist")?;
     let captures = game
         .systems
@@ -152,31 +195,15 @@ pub(super) fn prepare<'r>(
                 game.board.neighbors(u.plot).contains(to),
                 "move must be adjacent",
             )?;
-            if !p.visible.contains(to) {
-                for member in std::iter::once(*unit).chain(crate::tactics::escort(game, *unit)) {
-                    let member_unit = game.units.get(member).ok_or("missing escort")?;
-                    require(
-                        !member_unit.movement.is_empty(),
-                        "movement participant is exhausted",
-                    )?;
-                    require(
-                        game.board.distance(member_unit.plot, *to) == Some(1),
-                        "move must be adjacent",
-                    )?;
-                    if let Some(known) = p.known_plots.get(to) {
-                        let capabilities = query::movement_capabilities(rules, game, member)
-                            .ok_or("unknown movement capabilities")?;
-                        require(
-                            query::terrain_entry_allowed(&capabilities, known),
-                            "known terrain is impassable",
-                        )?;
-                    }
-                }
-                // A hidden destination is an order, not an omniscient legality probe.
-                // Actual occupancy and cost resolve atomically during execution.
-                return Ok(None);
-            }
-            query::movement::step_plan(rules, game, *unit, *to, true).map(|_| ())
+            let plan = query::movement::prepare_step(rules, game, *unit, *to)?;
+            return Ok(PreparedAction::Move {
+                attempt: MovementAttempt {
+                    unit: *unit,
+                    from: u.plot,
+                    to: *to,
+                },
+                plan,
+            });
         }
         Command::Attack { attacker, target } => {
             let u = own_unit(game, actor, *attacker)?;
@@ -303,7 +330,7 @@ pub(super) fn prepare<'r>(
                 .is_some_and(|tile| tile.owner == Some(actor));
             let facts = crate::unit_economy::adapter::upgrade_facts(game, *unit);
             return crate::unit_economy::plan_upgrade(rules, u, p, friendly, facts)
-                .map(|plan| Some(Acquisition::Upgrade(plan)));
+                .map(|plan| PreparedAction::Upgrade { unit: *unit, plan });
         }
         Command::ImproveTile {
             builder: id,
@@ -384,7 +411,7 @@ pub(super) fn prepare<'r>(
             own_city(game, actor, *city)?;
             query::construction::confirm_spatial_acquisition(rules, game, *city, production, None)?;
             return crate::production::plan_start_or_resume(rules, game, *city, production.clone())
-                .map(|plan| Some(Acquisition::Selection(plan)));
+                .map(PreparedAction::SelectProduction);
         }
         Command::Purchase {
             city,
@@ -433,11 +460,14 @@ pub(super) fn prepare<'r>(
                 } >= currency_cost,
                 "insufficient currency",
             )?;
-            return Ok(Some(Acquisition::Purchase {
+            return Ok(PreparedAction::Purchase {
+                city: *city,
+                item: item.clone(),
+                currency: *currency,
                 currency_cost,
                 resource_payment: assessment.resource_payment,
                 placement,
-            }));
+            });
         }
         Command::ChooseResearch { technology } => require(
             ResearchKind::Technology.can_select(rules, p, technology),
@@ -488,7 +518,7 @@ pub(super) fn prepare<'r>(
             "mandatory decisions remain",
         ),
     }
-    .map(|_| None)
+    .map(|_| PreparedAction::Legacy(command))
 }
 pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Obligation> {
     if game.phase == Phase::Finished {
@@ -557,40 +587,82 @@ pub(super) fn apply(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    cmd: Command,
-    acquisition: Option<Acquisition<'_>>,
-) -> Vec<String> {
+    action: PreparedAction<'_, Command>,
+) -> AppliedAction {
     let mut events = Vec::new();
-    match cmd {
-        Command::MoveUnit { unit, to } => {
-            let from = game.units.get(unit).unwrap().plot;
-            let Ok(plan) = query::movement::step_plan(rules, game, unit, to, false) else {
-                // Failed exploration spends the activation's remaining movement;
-                // it never returns a free unchanged-state hidden-occupancy oracle.
-                game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
-                if let Some(other) = crate::tactics::escort(game, unit)
-                    && let Some(escort) = game.units.get_mut(other)
-                {
-                    escort.movement = crate::MovementPoints::ZERO;
-                }
-                crate::visibility::reveal_attempted_plot(rules, game, actor, to);
-                events.push(format!("Unit {} movement stopped at {}", unit.0, to.0));
-                return events;
-            };
-            let water = matches!(
-                game.board.get(to).unwrap().terrain,
-                Terrain::Ocean | Terrain::Coast
+    let mut movement = None;
+    match action {
+        PreparedAction::Move { attempt, plan } => {
+            apply_move(rules, game, actor, &attempt, plan, &mut events);
+            movement = Some(attempt);
+        }
+        PreparedAction::SelectProduction(plan) => {
+            crate::production::apply_selection(rules, game, plan);
+        }
+        PreparedAction::Purchase {
+            city,
+            item,
+            currency,
+            currency_cost,
+            resource_payment,
+            placement,
+        } => {
+            let p = game.players.get_mut(actor).unwrap();
+            crate::unit_economy::pay_resource(&mut p.resources, resource_payment.as_ref())
+                .expect("purchase quote is still funded");
+            match currency {
+                Currency::Gold => p.gold -= currency_cost,
+                Currency::Faith => p.faith -= currency_cost,
+            }
+            complete_production(
+                rules,
+                game,
+                city,
+                item,
+                ProductionSource::Purchase,
+                placement,
+                &mut events,
             );
+        }
+        PreparedAction::Upgrade { unit, plan } => {
+            let player = game.players.get_mut(actor).unwrap();
+            crate::unit_economy::pay_upgrade(&mut player.gold, &mut player.resources, &plan.quote)
+                .expect("upgrade quote is still funded");
+            let u = game.units.get_mut(unit).unwrap();
+            u.kind = plan.target.into();
+            u.movement = crate::MovementPoints::ZERO;
+            u.attacks_remaining = 0;
+            crate::tactics::on_unit_created(rules, game, unit);
+            events.push(format!("Unit {} upgraded", unit.0));
+        }
+        PreparedAction::Legacy(command) => apply_legacy(rules, game, actor, command, &mut events),
+    }
+    AppliedAction { events, movement }
+}
+
+fn apply_move(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    attempt: &MovementAttempt,
+    plan: query::movement::StepPlan,
+    events: &mut Vec<String>,
+) {
+    let MovementAttempt { unit, from, to } = *attempt;
+    match plan {
+        query::movement::StepPlan::Move {
+            remaining,
+            escort,
+            embarked,
+        } => {
             let u = game.units.get_mut(unit).unwrap();
             u.plot = to;
-            u.movement = plan.remaining;
+            u.movement = remaining;
             u.fortified = false;
             u.fortified_turns = 0;
             u.asleep = false;
-            u.embarked = water
-                && rules.units[&u.kind].domain == Domain::Land
-                && rules.units[&u.kind].class != crate::rules::UnitClass::GiantDeathRobot;
-            if let Some((other, remaining)) = plan.escort {
+            u.embarked = embarked;
+            if let Some((other, remaining)) = escort {
                 crate::tactics::move_escort(rules, game, other, to, remaining);
             }
             events.extend(crate::tactics::on_unit_enter(rules, game, unit));
@@ -608,7 +680,28 @@ pub(super) fn apply(
             );
             events.push(format!("Unit {} moved to {}", unit.0, to.0));
         }
-        Command::Attack { attacker, target } => combat(rules, game, attacker, target, &mut events),
+        query::movement::StepPlan::Stop { escort } => {
+            game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
+            if let Some(other) = escort
+                && let Some(peer) = game.units.get_mut(other)
+            {
+                peer.movement = crate::MovementPoints::ZERO;
+            }
+            crate::visibility::reveal_attempted_plot(rules, game, actor, to);
+            events.push(format!("Unit {} movement stopped at {}", unit.0, to.0));
+        }
+    }
+}
+
+fn apply_legacy(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    cmd: Command,
+    events: &mut Vec<String>,
+) {
+    match cmd {
+        Command::Attack { attacker, target } => combat(rules, game, attacker, target, events),
         Command::FoundCity { settler, name } => {
             let plot = game.units.get(settler).unwrap().plot;
             let first_city = game.players.get(actor).unwrap().capital_identity.is_none();
@@ -701,20 +794,6 @@ pub(super) fn apply(
             u.movement = crate::MovementPoints::ZERO;
             events.push(format!("Unit {} promoted", unit.0));
         }
-        Command::UpgradeUnit { unit } => {
-            let Some(Acquisition::Upgrade(plan)) = acquisition else {
-                unreachable!("upgrade preflight")
-            };
-            let player = game.players.get_mut(actor).unwrap();
-            crate::unit_economy::pay_upgrade(&mut player.gold, &mut player.resources, &plan.quote)
-                .expect("upgrade quote is still funded");
-            let u = game.units.get_mut(unit).unwrap();
-            u.kind = plan.target.into();
-            u.movement = crate::MovementPoints::ZERO;
-            u.attacks_remaining = 0;
-            crate::tactics::on_unit_created(rules, game, unit);
-            events.push(format!("Unit {} upgraded", unit.0));
-        }
         Command::ImproveTile {
             builder,
             improvement,
@@ -789,42 +868,6 @@ pub(super) fn apply(
             consume_charge(game, builder);
             events.push("Removed feature".into());
         }
-        Command::SetProduction { .. } => {
-            let Some(Acquisition::Selection(plan)) = acquisition else {
-                unreachable!("selection preflight")
-            };
-            crate::production::apply_selection(rules, game, plan);
-        }
-        Command::Purchase {
-            city,
-            item,
-            currency,
-        } => {
-            let Some(Acquisition::Purchase {
-                currency_cost,
-                resource_payment,
-                placement,
-            }) = acquisition
-            else {
-                unreachable!("purchase preflight")
-            };
-            let p = game.players.get_mut(actor).unwrap();
-            crate::unit_economy::pay_resource(&mut p.resources, resource_payment.as_ref())
-                .expect("purchase quote is still funded");
-            match currency {
-                Currency::Gold => p.gold -= currency_cost,
-                Currency::Faith => p.faith -= currency_cost,
-            }
-            complete_production(
-                rules,
-                game,
-                city,
-                item,
-                ProductionSource::Purchase,
-                placement,
-                &mut events,
-            );
-        }
         Command::ChooseResearch { technology } => {
             research::select(rules, game, actor, ResearchKind::Technology, technology)
                 .expect("validated technology selection");
@@ -865,9 +908,12 @@ pub(super) fn apply(
         Command::System(command) => {
             events.extend(crate::systems::apply(rules, game, actor, command))
         }
-        Command::EndTurn => super::turn::end_turn(rules, game, actor, &mut events),
+        Command::EndTurn => super::turn::end_turn(rules, game, actor, events),
+        Command::MoveUnit { .. }
+        | Command::SetProduction { .. }
+        | Command::Purchase { .. }
+        | Command::UpgradeUnit { .. } => unreachable!("operation has its own prepared action"),
     }
-    events
 }
 fn consume_charge(game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();

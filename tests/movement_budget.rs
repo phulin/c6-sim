@@ -378,3 +378,123 @@ fn whole_point_snapshot_continues_without_a_recorded_grant() {
     assert!(partial.execute(ACTOR, step).is_err());
     assert_eq!(partial.game.units.get(id).unwrap().movement, Mp::ONE);
 }
+
+#[test]
+fn identical_navigation_admission_can_resolve_to_move_or_exhausted_escort() {
+    let mut clear = fixture();
+    let full = Mp::from_whole(2);
+    let soldier = unit(&mut clear, "warrior", FROM, ACTOR, full);
+    let civilian = unit(&mut clear, "builder", FROM, ACTOR, full);
+    tactics::apply(
+        &clear.rules,
+        &mut clear.game,
+        ACTOR,
+        tactics::Command::LinkEscort {
+            military: soldier,
+            civilian,
+        },
+    );
+    visibility::refresh_visibility(&clear.rules, &mut clear.game);
+    let player = clear.game.players.get_mut(ACTOR).unwrap();
+    player.visible.remove(&TO);
+    let mut obstructed = Simulator::new(clear.rules.clone(), clear.game.clone()).unwrap();
+    obstructed.game.board.get_mut(TO).unwrap().terrain = Terrain::Mountain;
+
+    let command = Command::MoveUnit {
+        unit: soldier,
+        to: TO,
+    };
+    let clear_view = clear.decision_frame().unwrap();
+    let obstructed_view = obstructed.decision_frame().unwrap();
+    assert_eq!(
+        serde_json::to_value(clear_view.observation()).unwrap(),
+        serde_json::to_value(obstructed_view.observation()).unwrap()
+    );
+    for (sim, frame, result, plot, movement) in [
+        (
+            &mut clear,
+            clear_view,
+            MovementResult::Moved { to: TO },
+            TO,
+            Mp::ONE,
+        ),
+        (
+            &mut obstructed,
+            obstructed_view,
+            MovementResult::Stopped,
+            FROM,
+            Mp::ZERO,
+        ),
+    ] {
+        assert!(frame.action_space().contains(&command));
+        let before = sim.snapshot_json().unwrap();
+        let rng = sim.game.rng.clone();
+        sim.validate(ACTOR, &command).unwrap();
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+
+        let outcome = sim
+            .execute(ACTOR, command.clone())
+            .unwrap()
+            .movement
+            .unwrap();
+        assert_eq!(outcome.result, result);
+        assert_eq!(outcome.remaining, Some(movement));
+        assert_eq!(sim.game.rng, rng);
+        assert!(sim.game.players.get(ACTOR).unwrap().visible.contains(&TO));
+        for unit in [soldier, civilian] {
+            let unit = sim.game.units.get(unit).unwrap();
+            assert_eq!((unit.plot, unit.movement), (plot, movement));
+        }
+    }
+
+    let rejected = obstructed.snapshot_json().unwrap();
+    assert!(obstructed.validate(ACTOR, &command).is_err());
+    assert!(obstructed.execute(ACTOR, command).is_err());
+    assert_eq!(obstructed.snapshot_json().unwrap(), rejected);
+}
+
+#[test]
+fn private_music_censorship_stops_an_admitted_rock_band() {
+    let mut clear = fixture();
+    let band = unit(&mut clear, "rock_band", FROM, ACTOR, Mp::from_whole(2));
+    clear.game.board.get_mut(TO).unwrap().owner = Some(RIVAL);
+    visibility::refresh_visibility(&clear.rules, &mut clear.game);
+    let mut censored = Simulator::new(clear.rules.clone(), clear.game.clone()).unwrap();
+    censored
+        .game
+        .players
+        .get_mut(RIVAL)
+        .unwrap()
+        .policies
+        .insert("music_censorship".into());
+
+    let command = Command::MoveUnit { unit: band, to: TO };
+    assert!(clear.game.players.get(ACTOR).unwrap().visible.contains(&TO));
+    assert_eq!(
+        serde_json::to_value(clear.decision_frame().unwrap().observation()).unwrap(),
+        serde_json::to_value(censored.decision_frame().unwrap().observation()).unwrap(),
+    );
+    let rng = clear.game.rng.clone();
+    for (sim, result) in [
+        (&mut clear, MovementResult::Moved { to: TO }),
+        (&mut censored, MovementResult::Stopped),
+    ] {
+        assert!(
+            sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(&command)
+        );
+        sim.validate(ACTOR, &command).unwrap();
+        assert_eq!(
+            sim.execute(ACTOR, command.clone())
+                .unwrap()
+                .movement
+                .unwrap()
+                .result,
+            result
+        );
+        assert_eq!(sim.game.rng, rng);
+    }
+    assert_eq!(censored.game.units.get(band).unwrap().movement, Mp::ZERO);
+}

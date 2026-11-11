@@ -88,15 +88,12 @@ impl Simulator {
     }
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
         self.validate_actor(actor)?;
-        let acquisition =
-            actions::prepare(&self.rules, &self.game, actor, &command).map_err(Error::Invalid)?;
-        let attempted_move = match &command {
-            Command::MoveUnit { unit, to } => {
-                Some((*unit, self.game.units.get(*unit).unwrap().plot, *to))
-            }
-            _ => None,
-        };
-        let mut events = actions::apply(&self.rules, &mut self.game, actor, command, acquisition);
+        let action =
+            actions::prepare(&self.rules, &self.game, actor, command).map_err(Error::Invalid)?;
+        let actions::AppliedAction {
+            mut events,
+            movement,
+        } = actions::apply(&self.rules, &mut self.game, actor, action);
         if !self
             .game
             .players
@@ -108,19 +105,8 @@ impl Simulator {
             events.push("Game finished without a winner: no surviving major civilizations".into());
         }
         events::publish_decisions(&self.rules, &mut self.game, &mut events);
-        let movement = attempted_move.map(|(unit, from, attempted)| MovementOutcome {
-            unit,
-            from,
-            attempted,
-            remaining: self.game.units.get(unit).map(|u| u.movement),
-            result: match self.game.units.get(unit) {
-                Some(u) if u.plot != from => MovementResult::Moved { to: u.plot },
-                Some(_) => MovementResult::Stopped,
-                None => MovementResult::UnitRemoved,
-            },
-        });
         Ok(Report {
-            movement,
+            movement: movement.map(|attempt| attempt.finish(&self.game)),
             events,
             next_player: (self.game.phase != Phase::Finished).then_some(self.game.active_player),
             round: self.game.turn,
