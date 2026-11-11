@@ -493,7 +493,7 @@ fn friendship_and_alliance_expire_without_allowing_early_war() {
 }
 
 #[test]
-fn envoy_tiers_and_supported_suzerain_bonus_change_city_yields() {
+fn envoy_tiers_are_local_and_geneva_modifies_recurring_empire_science() {
     let (rules, mut game) = fixture();
     let a = PlayerId(0);
     let cs = PlayerId(2);
@@ -517,22 +517,47 @@ fn envoy_tiers_and_supported_suzerain_bonus_change_city_yields() {
     game.players.get_mut(a).unwrap().envoys.insert(cs, 1);
     assert_eq!(d::city_yields(&rules, &game, capital).science, 200);
     // Ethiopia-pack tiers attach +1/+2/+3 to the corresponding buildings.
-    // Geneva adds its peaceful +15% once suzerainty begins at three envoys.
+    // These flat envoy tiers remain city-local. Geneva's peaceful +15%
+    // composes once at the recurring empire Science boundary after suzerainty.
     game.districts
         .get_mut(campus)
         .unwrap()
         .buildings
         .install("university".into());
     game.players.get_mut(a).unwrap().envoys.insert(cs, 3);
-    assert_eq!(d::city_yields(&rules, &game, capital).science, 460);
+    assert_eq!(d::city_yields(&rules, &game, capital).science, 400);
+    assert_eq!(
+        c6_sim::query::recurring_science_percent(&rules, &game, a),
+        15
+    );
+    assert_eq!(
+        c6_sim::query::player_recurring_science(&rules, &game, a),
+        c6_sim::query::city_yields(&rules, &game, capital).science * 115 / 100
+    );
     game.districts
         .get_mut(campus)
         .unwrap()
         .buildings
         .install("research_lab".into());
     game.players.get_mut(a).unwrap().envoys.insert(cs, 6);
-    assert_eq!(d::city_yields(&rules, &game, capital).science, 805);
+    assert_eq!(d::city_yields(&rules, &game, capital).science, 700);
+    assert_eq!(
+        c6_sim::query::player_recurring_science(&rules, &game, a),
+        c6_sim::query::city_yields(&rules, &game, capital).science * 115 / 100
+    );
+    game.diplomacy.relation_mut(a, PlayerId(1)).at_war = true;
+    assert_eq!(d::city_yields(&rules, &game, capital).science, 700);
+    assert_eq!(
+        c6_sim::query::recurring_science_percent(&rules, &game, a),
+        0
+    );
+    assert_eq!(
+        c6_sim::query::player_recurring_science(&rules, &game, a),
+        c6_sim::query::city_yields(&rules, &game, capital).science
+    );
 }
+
+
 #[test]
 fn training_and_harvest_hooks_follow_establishment_and_promotions() {
     let (rules, mut game) = fixture();
@@ -632,4 +657,101 @@ fn history_count(game: &Game, actor: PlayerId, event: c6_sim::research_boosts::H
         .and_then(|h| h.counters.get(&event))
         .copied()
         .unwrap_or(0)
+}
+
+
+#[test]
+fn geneva_recurring_science_credits_the_preview_once_on_actual_turn_and_resume() {
+    use c6_sim::{
+        engine::{Command as EngineCommand, Simulator},
+        query,
+    };
+    use std::sync::Arc;
+    let mut rules = stock_ruleset();
+    rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
+    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 1,
+            city_states: 1,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let actor = PlayerId(0);
+    let cs = PlayerId(1);
+    let state = game.systems.diplomacy.city_states.get_mut(&cs).unwrap();
+    state.identity = d::CityStateIdentity::Geneva;
+    state.category = d::CityStateCategory::Scientific;
+    game.players.get_mut(cs).unwrap().civilization = "geneva".into();
+    game.players.get_mut(cs).unwrap().name = "Geneva".into();
+    let mut s = Simulator::new(Arc::new(rules), game).unwrap();
+    let found = s
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, EngineCommand::FoundCity { .. }))
+        .unwrap();
+    s.execute(actor, found).unwrap();
+    let city = s.game.players.get(actor).unwrap().cities[0];
+    s.execute(
+        actor,
+        EngineCommand::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        actor,
+        EngineCommand::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        actor,
+        EngineCommand::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    s.game.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
+    s.game.players.get_mut(actor).unwrap().met.insert(cs);
+    s.game.players.get_mut(cs).unwrap().met.insert(actor);
+    let local = query::city_yields(&s.rules, &s.game, city).science;
+    let rng = s.game.rng.clone();
+    let expected = query::player_recurring_science(&s.rules, &s.game, actor);
+    assert_eq!(expected, local * 115 / 100);
+    assert!(expected > local);
+    assert_eq!(s.game.rng, rng);
+    let before = s
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .research
+        .invested("pottery");
+    let mut resumed =
+        Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
+    let report = s.execute(actor, EngineCommand::EndTurn).unwrap();
+    let replay = resumed.execute(actor, EngineCommand::EndTurn).unwrap();
+    assert_eq!(
+        s.game
+            .players
+            .get(actor)
+            .unwrap()
+            .research
+            .invested("pottery")
+            - before,
+        expected
+    );
+    assert_eq!(report.events, replay.events);
+    assert_eq!(s.game.rng, resumed.game.rng);
+    assert_eq!(s.snapshot_json().unwrap(), resumed.snapshot_json().unwrap());
 }
