@@ -268,6 +268,8 @@ fn district_purchase_uses_the_advertised_placed_site_and_locked_cost() {
     player
         .technologies
         .extend(rules.technologies.keys().cloned());
+    // Directly completing this track also consumes any setup boost investments.
+    player.research = Default::default();
     let charge = locked_cost * 4;
     player.gold = charge + 7;
     assert!(

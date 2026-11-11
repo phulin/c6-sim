@@ -396,6 +396,9 @@ fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
     player.visible.remove(&to);
     player.discovered.remove(&to);
     player.known_plots.remove(&to);
+    player
+        .known_cliff_edges
+        .retain(|&(a, b), _| a != to && b != to);
     let free = Simulator::new(rules.clone(), game.clone()).unwrap();
     let enemy = game
         .units
