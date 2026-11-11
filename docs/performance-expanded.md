@@ -322,6 +322,12 @@ After the ruleset, housing, and decision priority refactors at
 and unit counts. These single runs record workload completion and observed
 throughput.
 
+The same named-roster binary ran to a 150-round limit with `--turns 150`.
+It accepted 25,370 actions in 147.16 seconds (172.40 actions/s) and exited
+successfully. Player 1 won by Score with six cities and 110 units at the end.
+The run overlapped the debug test suite. The release binary SHA-256 was
+`475e29ba9f548aeb48b906aeef12dcf956b202dc8548571c1b189f5e4a24a506`.
+
 ## Late-game power queries
 
 The `late_power_bench` example builds twelve cities in four power-plant regions
