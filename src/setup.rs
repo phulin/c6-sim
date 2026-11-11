@@ -1,5 +1,6 @@
 //! Deterministic approximate world generation. Only the map RNG stream is consumed.
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, VecDeque};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameConfig {
@@ -67,6 +68,100 @@ fn land_mask(width: u32, height: u32, rng: &mut crate::rng::Rng) -> Vec<bool> {
 }
 
 use crate::{hex::Board, ids::*, model::*, rng::RngStreams, rules::Ruleset, store::Store};
+
+fn place_ocean_starts(rules: &Ruleset, game: &mut Game, land_starts: &[PlotId]) {
+    use crate::civilization::traits::{Trait, has};
+    let ocean_players: Vec<_> = game
+        .players
+        .iter()
+        .filter(|(_, p)| p.kind == PlayerKind::Major && has(rules, p, Trait::Kupe))
+        .map(|(id, p)| (land_starts[id.0 as usize], p.units.clone()))
+        .collect();
+    if ocean_players.is_empty() {
+        return;
+    }
+
+    let blocked: BTreeSet<_> = game
+        .units
+        .iter()
+        .map(|(_, u)| u.plot)
+        .chain(game.world.camps.keys().copied())
+        .chain(game.systems.npc.villages.iter().copied())
+        .chain(
+            game.systems
+                .geography
+                .wonders
+                .values()
+                .flat_map(|w| w.tiles.iter().copied()),
+        )
+        .collect();
+    let board = &game.board;
+    let open = |p| board.get(p).unwrap().owner.is_none() && !blocked.contains(&p);
+    // Flood seaward from valid landing plots. An isolated Ocean tile surrounded
+    // by mountains, foreign territory or blocked water cannot strand a Settler.
+    let mut steps = vec![u32::MAX; board.plots.len()];
+    let mut frontier = VecDeque::new();
+    for p in board.ids().filter(|&p| open(p)) {
+        if crate::query::is_passable_land(board.get(p).unwrap())
+            && game
+                .cities
+                .iter()
+                .all(|(_, c)| board.distance(p, c.plot).unwrap() >= 4)
+        {
+            steps[p.0 as usize] = 0;
+            frontier.push_back(p);
+        }
+    }
+    while let Some(p) = frontier.pop_front() {
+        for n in board.neighbors(p) {
+            if steps[n.0 as usize] == u32::MAX
+                && crate::query::is_water(board.get(n).unwrap())
+                && open(n)
+            {
+                steps[n.0 as usize] = steps[p.0 as usize] + 1;
+                frontier.push_back(n);
+            }
+        }
+    }
+
+    let mut ocean_starts = Vec::new();
+    for (anchor, units) in ocean_players {
+        if !units.iter().all(|&id| {
+            crate::query::movement_capabilities(rules, game, id).is_some_and(|cap| {
+                cap.domain == crate::rules::Domain::Land && cap.can_embark && cap.can_enter_ocean
+            })
+        }) {
+            continue;
+        }
+        let start = board
+            .ids()
+            .filter(|&p| {
+                steps[p.0 as usize] != u32::MAX
+                    && board.get(p).unwrap().terrain == Terrain::Ocean
+                    && land_starts
+                        .iter()
+                        .chain(&ocean_starts)
+                        .all(|&s| s == anchor || board.distance(p, s).unwrap() >= 4)
+            })
+            // Prefer a short voyage, with the land anchor breaking ties to
+            // keep starts distributed by the existing map placement.
+            .min_by_key(|&p| {
+                (
+                    steps[p.0 as usize].abs_diff(3),
+                    board.distance(anchor, p),
+                    p,
+                )
+            });
+        if let Some(start) = start {
+            ocean_starts.push(start);
+            for id in units {
+                let unit = game.units.get_mut(id).unwrap();
+                unit.plot = start;
+                unit.embarked = true;
+            }
+        }
+    }
+}
 
 pub fn new_game(rules: &Ruleset, config: GameConfig) -> Result<Game, String> {
     let roster: Vec<_> = rules
@@ -405,6 +500,7 @@ pub fn new_game_with_roster(
         config.major_players as usize,
         config.tribal_villages,
     );
+    place_ocean_starts(rules, &mut game, &starts);
     let movement: Vec<_> = game
         .units
         .iter()
@@ -421,4 +517,61 @@ pub fn new_game_with_roster(
     crate::diplomacy::ensure_city_states(&mut game);
     crate::engine::initialize_first_activation(rules, &mut game);
     Ok(game)
+}
+
+#[cfg(test)]
+mod ocean_tests {
+    use super::*;
+    use crate::civilization::CivilizationSelection;
+
+    #[test]
+    fn unavailable_or_landlocked_ocean_keeps_the_land_start() {
+        let rules = Ruleset::stock();
+        let roster = [CivilizationSelection {
+            civilization: "maori".into(),
+            leader: "kupe".into(),
+        }];
+        let game = new_game_with_roster(
+            &rules,
+            GameConfig {
+                major_players: 1,
+                city_states: 0,
+                barbarians: false,
+                tribal_villages: false,
+                ..GameConfig::default()
+            },
+            &roster,
+        )
+        .unwrap();
+        for terrain in [Terrain::Grassland, Terrain::Ocean, Terrain::Mountain] {
+            let mut custom = game.clone();
+            custom.board = Board::new(
+                12,
+                12,
+                true,
+                Plot {
+                    terrain,
+                    ..Plot::default()
+                },
+            );
+            let anchor = PlotId(0);
+            custom.board.get_mut(anchor).unwrap().terrain = Terrain::Grassland;
+            // One valid Ocean tile behind an impassable mountain ring.
+            if terrain == Terrain::Mountain {
+                custom.board.get_mut(PlotId(65)).unwrap().terrain = Terrain::Ocean;
+            }
+            custom.systems.geography.wonders.clear();
+            custom.world.camps.clear();
+            custom.systems.npc.villages.clear();
+            for (_, unit) in custom.units.iter_mut() {
+                unit.plot = anchor;
+                unit.embarked = false;
+            }
+            // On an all-water map the only land is the occupied anchor, so it
+            // cannot provide an unoccupied legal destination for the voyage.
+            let before = serde_json::to_string(&custom).unwrap();
+            place_ocean_starts(&rules, &mut custom, &[anchor]);
+            assert_eq!(serde_json::to_string(&custom).unwrap(), before);
+        }
+    }
 }

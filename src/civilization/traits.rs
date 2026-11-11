@@ -282,7 +282,7 @@ pub fn install(r: &mut Ruleset) {
         ),
         (
             "kupe",
-            "Kupe's Voyage: sea start, pre-settlement science/culture and free first Builder unsupported",
+            "Kupe's Voyage: ocean placement and balanced-land fallback approximate the official start placement",
         ),
         (
             "gitarja",

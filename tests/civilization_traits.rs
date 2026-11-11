@@ -349,6 +349,49 @@ fn kupe_first_city_population_housing_and_snapshot_roundtrip_are_live_actions() 
         .find(|id| game.units.get(*id).unwrap().kind == "settler")
         .unwrap();
     let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    assert!(sim.game.units.get(settler).unwrap().embarked);
+    assert_eq!(
+        sim.game
+            .board
+            .get(sim.game.units.get(settler).unwrap().plot)
+            .unwrap()
+            .terrain,
+        Terrain::Ocean
+    );
+    let at_sea = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(rules.clone(), &at_sea).unwrap();
+    assert_eq!(sim.snapshot_json().unwrap(), at_sea);
+    let start = sim.game.units.get(settler).unwrap().plot;
+    let warrior = sim
+        .game
+        .players
+        .get(p)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|&id| sim.game.units.get(id).unwrap().kind == "warrior")
+        .unwrap();
+    let to = sim
+        .game
+        .board
+        .neighbors(start)
+        .into_iter()
+        .find(|&n| {
+            query::is_water(sim.game.board.get(n).unwrap())
+                && query::can_enter(&rules, &sim.game, warrior, n)
+        })
+        .unwrap();
+    sim.execute(p, Command::MoveUnit { unit: warrior, to })
+        .unwrap();
+    assert_eq!(sim.game.units.get(warrior).unwrap().plot, to);
+    assert!(sim.game.units.get(warrior).unwrap().embarked);
+    assert_eq!(sim.game.units.get(settler).unwrap().plot, start);
+    sail_to_land(&mut sim, settler);
+    assert!(!sim.game.units.get(settler).unwrap().embarked);
+    if sim.game.units.get(settler).unwrap().movement.is_empty() {
+        next_voyage_turn(&mut sim);
+    }
     sim.execute(
         p,
         Command::FoundCity {
@@ -361,6 +404,15 @@ fn kupe_first_city_population_housing_and_snapshot_roundtrip_are_live_actions() 
     assert_eq!(sim.game.cities.get(city).unwrap().population, 2);
     assert!(traits::housing(&rules, &sim.game, city) >= 3);
     assert_eq!(traits::amenities(&rules, &sim.game, city), 1);
+    assert!(
+        sim.game.players.get(p).unwrap().units.iter().any(|&id| sim
+            .game
+            .units
+            .get(id)
+            .unwrap()
+            .kind
+            == "builder")
+    );
     let json = sim.snapshot_json().unwrap();
     let restored = Simulator::from_snapshot_json(rules, &json).unwrap();
     assert_eq!(restored.snapshot_json().unwrap(), json);
@@ -492,4 +544,163 @@ fn typed_context_rules_survive_ruleset_serialization() {
             .iter()
             .any(|a| matches!(a, civilization::Ability::Rule(traits::Trait::SongsOfJeli)))
     );
+}
+
+fn next_voyage_turn(sim: &mut Simulator) {
+    let player = PlayerId(0);
+    if sim
+        .game
+        .players
+        .get(player)
+        .unwrap()
+        .research
+        .selected
+        .is_none()
+    {
+        let key = sim
+            .rules
+            .technologies
+            .keys()
+            .find(|k| {
+                query::can_research(&sim.rules, sim.game.players.get(player).unwrap(), k, false)
+            })
+            .unwrap()
+            .clone();
+        sim.execute(player, Command::ChooseResearch { technology: key })
+            .unwrap();
+    }
+    if sim
+        .game
+        .players
+        .get(player)
+        .unwrap()
+        .civic_research
+        .selected
+        .is_none()
+    {
+        let key = sim
+            .rules
+            .civics
+            .keys()
+            .find(|k| {
+                query::can_research(&sim.rules, sim.game.players.get(player).unwrap(), k, true)
+            })
+            .unwrap()
+            .clone();
+        sim.execute(player, Command::ChooseCivic { civic: key })
+            .unwrap();
+    }
+    sim.execute(player, Command::EndTurn).unwrap();
+}
+
+fn sail_to_land(sim: &mut Simulator, settler: UnitId) {
+    use std::collections::{BTreeMap, VecDeque};
+    let start = sim.game.units.get(settler).unwrap().plot;
+    let mut queue = VecDeque::from([start]);
+    let mut previous = BTreeMap::from([(start, start)]);
+    let land = loop {
+        let p = queue.pop_front().expect("ocean start must reach land");
+        if query::is_passable_land(sim.game.board.get(p).unwrap())
+            && c6_sim::geography::natural_wonder_at(&sim.game, p).is_none()
+            && sim
+                .game
+                .cities
+                .iter()
+                .all(|(_, c)| sim.game.board.distance(p, c.plot).unwrap() >= 4)
+        {
+            break p;
+        }
+        for n in sim.game.board.neighbors(p) {
+            if !previous.contains_key(&n) && query::can_enter(&sim.rules, &sim.game, settler, n) {
+                previous.insert(n, p);
+                queue.push_back(n);
+            }
+        }
+    };
+    let mut path = Vec::new();
+    let mut at = land;
+    while at != start {
+        path.push(at);
+        at = previous[&at];
+    }
+    for to in path.into_iter().rev() {
+        if sim.game.units.get(settler).unwrap().movement.is_empty() {
+            next_voyage_turn(sim);
+        }
+        sim.execute(PlayerId(0), Command::MoveUnit { unit: settler, to })
+            .unwrap();
+        assert_eq!(sim.game.units.get(settler).unwrap().plot, to);
+    }
+}
+
+#[test]
+fn kupe_ocean_rosters_preserve_map_rng_and_unrelated_starts() {
+    use civilization::{Ability, CivilizationSelection};
+    let rules = Ruleset::stock();
+    let roster: Vec<_> = [("maori", "kupe"), ("rome", "trajan"), ("maori", "kupe")]
+        .into_iter()
+        .map(|(civilization, leader)| CivilizationSelection {
+            civilization: civilization.into(),
+            leader: leader.into(),
+        })
+        .collect();
+    let mut land_rules = rules.clone();
+    land_rules
+        .leaders
+        .get_mut("kupe")
+        .unwrap()
+        .abilities
+        .retain(|a| !matches!(a, Ability::Rule(traits::Trait::Kupe)));
+    for seed in 1..=8 {
+        let config = GameConfig {
+            seed,
+            major_players: 3,
+            city_states: 2,
+            ..GameConfig::default()
+        };
+        let game = setup::new_game_with_roster(&rules, config.clone(), &roster).unwrap();
+        let baseline = setup::new_game_with_roster(&land_rules, config.clone(), &roster).unwrap();
+        let repeated = setup::new_game_with_roster(&rules, config, &roster).unwrap();
+        assert_eq!(
+            serde_json::to_string(&game).unwrap(),
+            serde_json::to_string(&repeated).unwrap()
+        );
+        assert_eq!(game.rng, baseline.rng);
+        assert_eq!(
+            serde_json::to_string(&game.board).unwrap(),
+            serde_json::to_string(&baseline.board).unwrap()
+        );
+        let mut oceans = Vec::new();
+        for player in [PlayerId(0), PlayerId(2)] {
+            let units = &game.players.get(player).unwrap().units;
+            let start = game.units.get(units[0]).unwrap().plot;
+            oceans.push(start);
+            assert_eq!(
+                game.board.get(start).unwrap().terrain,
+                Terrain::Ocean,
+                "seed {seed}"
+            );
+            for &id in units {
+                let unit = game.units.get(id).unwrap();
+                assert!(unit.embarked);
+                assert_eq!(unit.plot, start);
+                assert_eq!(
+                    unit.movement,
+                    query::unit_stats(&rules, &game, id).unwrap().movement
+                );
+                assert_eq!(unit.movement, c6_sim::MovementPoints::from_whole(4));
+            }
+            for (other, unit) in baseline.units.iter().filter(|(_, u)| u.owner != player) {
+                if unit.owner != PlayerId(0) && unit.owner != PlayerId(2) {
+                    assert!(game.board.distance(start, unit.plot).unwrap() >= 4);
+                    assert_eq!(
+                        serde_json::to_string(game.units.get(other).unwrap()).unwrap(),
+                        serde_json::to_string(unit).unwrap()
+                    );
+                }
+            }
+        }
+        assert!(game.board.distance(oceans[0], oceans[1]).unwrap() >= 4);
+        Simulator::new(Arc::new(rules.clone()), game).unwrap();
+    }
 }

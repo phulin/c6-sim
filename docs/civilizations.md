@@ -125,7 +125,7 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Alexander | macedon | Registered | To the World's End: no war weariness, military science and Hetairoi; unsupported. |
 | Mansa Musa | mali | Partial | International route gold per origin flat desert. Golden Age capacity remains unsupported. |
 | Sundiata Keita | mali | Registered | Sogolon: gold Great Person discounts and writing gold/production; unsupported. |
-| Kupe | maori | Partial | First city population 2; capital housing +3/amenity +1. Ocean start, pre-founding yields and free Builder remain unsupported. |
+| Kupe | maori | Partial | Deterministic embarked ocean start with reachable land, pre-founding science/culture, first-city population 2 and Builder, capital housing +3/amenity +1. Approximate setup falls back to the balanced land start when no eligible ocean is available. |
 | Lautaro | mapuche | Registered | Swift Hawk: combat-kill loyalty damage and free-city combat bonus; unsupported. |
 | Lady Six Sky | maya | Partial | Noncapital city yields +10% within six tiles, -15% farther away. Nearby Builder and combat bonuses remain unsupported. |
 | Genghis Khan | mongolia | Partial | Light/heavy cavalry +3 strength; Keshig cavalry bonus and capture unsupported. |
