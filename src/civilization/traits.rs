@@ -253,10 +253,6 @@ pub fn install(r: &mut Ruleset) {
             "Founding Fathers: diplomatic favor from wildcard slots unsupported",
         ),
         (
-            "poland",
-            "Golden Liberty: district/fort culture bombs unsupported",
-        ),
-        (
             "georgia",
             "Strength in Unity: era dedication effects unsupported",
         ),

@@ -27,14 +27,19 @@ pub fn district_culture_bomb(game: &Game, actor: PlayerId) -> bool {
     laws(game, Resolution::BorderControl)
         .any(|e| e.side == Side::A && e.target == Target::Player(actor))
 }
-pub fn on_district_completed(game: &mut Game, actor: PlayerId, district: DistrictId) {
+pub fn on_district_completed(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    district: DistrictId,
+) {
     if district_culture_bomb(game, actor)
         && let Some((city, plot)) = game.districts.get(district).map(|d| (d.city, d.plot))
     {
-        crate::civilization::complete::city_culture_bomb(game, actor, city, plot, true);
+        crate::civilization::complete::city_culture_bomb(rules, game, actor, city, plot, true);
     }
 }
-pub(crate) fn on_event(game: &mut Game, event: &crate::engine::GameEvent) {
+pub(crate) fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
     use crate::engine::GameEvent;
     super::emergency_on_event(game, event);
     if let GameEvent::ProductionCompleted {
@@ -45,7 +50,7 @@ pub(crate) fn on_event(game: &mut Game, event: &crate::engine::GameEvent) {
     } = event
         && district_culture_bomb(game, *actor)
     {
-        crate::civilization::complete::city_culture_bomb(game, *actor, *city, *plot, true);
+        crate::civilization::complete::city_culture_bomb(rules, game, *actor, *city, *plot, true);
     }
 }
 pub fn government_wildcard_delta(game: &Game, government: &str) -> i32 {

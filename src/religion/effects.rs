@@ -17,6 +17,13 @@ pub fn force_majority(game: &mut Game, city: CityId, religion: ReligionId) {
         );
     }
 }
+/// An active conversion also notifies diplomacy and holy-city emergencies.
+/// Passive pressure and initial founding continue to use `force_majority`.
+pub fn force_majority_by(game: &mut Game, actor: PlayerId, city: CityId, religion: ReligionId) {
+    let before = game.cities.get(city).and_then(majority);
+    force_majority(game, city, religion);
+    notify_conversion_by(game, actor, city, religion, before);
+}
 pub fn production_bonus(
     rules: &Ruleset,
     game: &Game,
@@ -277,7 +284,7 @@ pub fn loyalty_bonus(game: &Game, city: CityId) -> i32 {
     };
     if majority(c) == Some(r) { 3 } else { -3 }
 }
-/// Culture-bomb completed Holy Sites with Warrior Monks, preserving district/wonder plots.
+/// Culture-bomb completed Holy Sites with Warrior Monks through shared ownership rules.
 pub fn district_completed(rules: &Ruleset, game: &mut Game, city: CityId, district: DistrictId) {
     let Some(c) = game.cities.get(city) else {
         return;
@@ -298,19 +305,6 @@ pub fn district_completed(rules: &Ruleset, game: &mut Game, city: CityId, distri
         .neighbors(plot)
         .into_iter()
         .filter_map(|p| {
-            let tile = game.board.get(p)?;
-            if tile.city.is_some()
-                || tile.district.is_some()
-                || tile
-                    .wonder
-                    .as_ref()
-                    .is_some_and(|k| game.world.wonders.contains_key(k))
-                || tile.owner.is_some_and(|other| {
-                    other != owner && crate::diplomacy::alliance_no_pressure(game, owner, other)
-                })
-            {
-                return None;
-            }
             let destination = game
                 .cities
                 .iter()
@@ -320,17 +314,7 @@ pub fn district_completed(rules: &Ruleset, game: &mut Game, city: CityId, distri
             Some((p, destination))
         })
         .collect();
-    for (p, destination) in plots {
-        for (_, c) in game.cities.iter_mut() {
-            c.territory.remove(&p);
-        }
-        game.cities
-            .get_mut(destination)
-            .unwrap()
-            .territory
-            .insert(p);
-        crate::lifecycle::set_plot_owner(game, p, Some(owner));
-    }
+    crate::civilization::complete::culture_bomb_plots(rules, game, owner, plots, true);
 }
 /// Public pressure addition, used by civilization and city-state abilities.
 pub fn add_pressure(game: &mut Game, city: CityId, religion: ReligionId, amount: i32) {

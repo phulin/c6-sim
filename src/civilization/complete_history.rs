@@ -163,8 +163,11 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         );
                     }
                 }
-                Production::District { kind, .. } => {
+                Production::District { kind, plot } => {
                     let fam = family(r, kind).to_owned();
+                    if fam == "encampment" && owns(r, g, actor, Trait::GoldenLiberty) {
+                        city_culture_bomb(r, g, actor, city, *plot, true);
+                    }
                     if owns(r, g, actor, Trait::NinuIluSirum)
                         && g.systems
                             .civilization
@@ -599,10 +602,10 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 || kind == "mine" && owns(r, g, actor, Trait::Hallstatt)
                 || kind == "fishing_boats" && owns(r, g, actor, Trait::Mana);
             if bomb {
-                culture_bomb(g, actor, plot, false);
+                culture_bomb(r, g, actor, plot, false);
             }
             if kind == "fort" && owns(r, g, actor, Trait::GoldenLiberty) {
-                culture_bomb(g, actor, plot, true);
+                culture_bomb(r, g, actor, plot, true);
             }
         }
         Event::WarDeclared { actor: _, target } => {
@@ -647,50 +650,139 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
     log
 }
 
-pub fn culture_bomb(g: &mut Game, actor: PlayerId, plot: PlotId, foreign: bool) {
+/// Expand the city owning the trigger tile, falling back to the nearest eligible city
+/// for generated bomb sources. Completed districts and wonders are protected.
+pub fn culture_bomb(r: &Ruleset, g: &mut Game, actor: PlayerId, plot: PlotId, foreign: bool) {
+    if g.board.get(plot).is_none_or(|p| p.owner != Some(actor)) {
+        return;
+    }
     let city = g
         .cities
         .iter()
-        .filter(|(_, c)| c.owner == actor && g.board.distance(c.plot, plot).is_some_and(|d| d <= 3))
-        .min_by_key(|(id, c)| (g.board.distance(c.plot, plot), *id))
+        .filter(|(_, c)| {
+            c.owner == actor
+                && (c.territory.contains(&plot)
+                    || g.board.distance(c.plot, plot).is_some_and(|d| d <= 3))
+        })
+        .min_by_key(|(id, c)| {
+            (
+                !c.territory.contains(&plot),
+                g.board.distance(c.plot, plot),
+                *id,
+            )
+        })
         .map(|(id, _)| id);
     if let Some(city) = city {
-        city_culture_bomb(g, actor, city, plot, foreign);
+        city_culture_bomb(r, g, actor, city, plot, foreign);
     }
 }
 
 pub(crate) fn city_culture_bomb(
+    r: &Ruleset,
     g: &mut Game,
     actor: PlayerId,
     city: CityId,
     plot: PlotId,
     foreign: bool,
 ) {
-    let Some(center) = g
-        .cities
-        .get(city)
-        .filter(|c| c.owner == actor)
-        .map(|c| c.plot)
-    else {
-        return;
-    };
-    for id in g.board.neighbors(plot) {
+    let plots = g
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .map(|id| (id, city))
+        .collect::<Vec<_>>();
+    culture_bomb_plots(r, g, actor, plots, foreign);
+}
+
+/// Shared ownership transfer for bomb sources with different receiving-city rules.
+pub(crate) fn culture_bomb_plots(
+    r: &Ruleset,
+    g: &mut Game,
+    actor: PlayerId,
+    plots: impl IntoIterator<Item = (PlotId, CityId)>,
+    foreign: bool,
+) {
+    let mut lost_cities = BTreeSet::new();
+    for (id, city) in plots {
+        let Some(center) = g
+            .cities
+            .get(city)
+            .filter(|c| c.owner == actor)
+            .map(|c| c.plot)
+        else {
+            continue;
+        };
         if g.board.distance(center, id).is_none_or(|d| d > 3) {
             continue;
         }
-        if g.board.get(id).is_some_and(|p| {
-            p.city.is_none()
-                && p.district.is_none()
-                && p.wonder.is_none()
-                && p.owner != Some(actor)
-                && (foreign || p.owner.is_none())
-        }) {
-            for (_, c) in g.cities.iter_mut() {
-                c.territory.remove(&id);
-                c.worked_plots.remove(&id);
+        let Some(tile) = g.board.get(id) else {
+            continue;
+        };
+        if tile.city.is_some()
+            || tile.owner == Some(actor)
+            || (!foreign && tile.owner.is_some())
+            || tile
+                .owner
+                .is_some_and(|owner| crate::diplomacy::alliance_no_pressure(g, actor, owner))
+            || tile.district.is_some_and(|d| {
+                g.districts
+                    .get(d)
+                    .is_none_or(crate::production::district_completed)
+            })
+            || tile
+                .wonder
+                .as_ref()
+                .is_some_and(|key| g.world.wonders.contains_key(key))
+        {
+            continue;
+        }
+        // Collect the losing city before removing its territorial membership. A city
+        // losing several plots converts once, after all ownership changes are resolved.
+        for (loser, c) in g.cities.iter() {
+            if c.owner != actor && c.territory.contains(&id) {
+                lost_cities.insert(loser);
             }
-            crate::lifecycle::set_plot_owner(g, id, Some(actor));
-            g.cities.get_mut(city).unwrap().territory.insert(id);
+        }
+        if let Some(district) = tile.district {
+            let d = g.districts.get(district).unwrap().clone();
+            crate::production::district_removed(g, district, &d);
+            g.cities
+                .get_mut(d.city)
+                .unwrap()
+                .districts
+                .retain(|i| *i != district);
+            g.districts.remove(district);
+            g.board.get_mut(id).unwrap().district = None;
+        }
+        // Wonders under construction are production commitments, including paused
+        // alternatives. Losing the tile destroys only those commitments, without refunds.
+        for (_, c) in g.cities.iter_mut() {
+            let matches_plot =
+                |item: &Production| matches!(item, Production::Wonder { plot, .. } if *plot == id);
+            c.production_bank
+                .investments
+                .retain(|entry| !matches_plot(&entry.item));
+            if c.production.as_ref().is_some_and(matches_plot) {
+                c.production = None;
+            }
+            c.territory.remove(&id);
+            c.worked_plots.remove(&id);
+        }
+        g.board.get_mut(id).unwrap().wonder = None;
+        crate::lifecycle::set_plot_owner(g, id, Some(actor));
+        g.cities.get_mut(city).unwrap().territory.insert(id);
+    }
+    let religion = g
+        .world
+        .religions
+        .iter()
+        .find(|(_, religion)| religion.founder == actor)
+        .map(|(id, _)| id);
+    if owns(r, g, actor, Trait::LithuanianUnion)
+        && let Some(religion) = religion
+    {
+        for city in lost_cities {
+            crate::religion::force_majority_by(g, actor, city, religion);
         }
     }
 }

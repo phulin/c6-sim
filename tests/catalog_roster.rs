@@ -27,18 +27,13 @@ fn official_roster_has_compatible_defaults_and_all_personas() {
         )
         .unwrap();
         assert!(
-            !c.unsupported.is_empty(),
-            "coverage gap must remain explicit for {key}"
-        );
-        assert!(
             r.unique_content
                 .values()
                 .any(|u| u.civilization.as_ref() == Some(key)),
             "unique content for {key}"
         );
     }
-    for (key, l) in &r.leaders {
-        assert!(!l.unsupported.is_empty(), "leader coverage for {key}");
+    for l in r.leaders.values() {
         for civ in &l.civilizations {
             assert!(r.civilizations.contains_key(civ));
         }

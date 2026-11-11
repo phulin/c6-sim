@@ -2233,7 +2233,7 @@ pub fn on_great_people_event(rules: &Ruleset, game: &mut Game, event: &crate::en
         } if district_family(kind) == "industrial_zone"
             && empire_bonus(game, *actor, EmpireBonusKind::IndustrialCultureBomb) > 0 =>
         {
-            crate::civilization::complete::culture_bomb(game, *actor, *plot, true);
+            crate::civilization::complete::culture_bomb(rules, game, *actor, *plot, true);
         }
         GameEvent::ProductionCompleted {
             actor,

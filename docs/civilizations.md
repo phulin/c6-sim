@@ -61,7 +61,7 @@ All rows include their official unique content through the typed registry. “Pa
 | Ottoman | Partial | Siege-unit production +50%. Siege strength and conquest effects remain unsupported. |
 | Persia | Partial | Domestic routes gain +2 gold/+1 culture. Capacity and road changes remain unsupported. |
 | Phoenicia | Unique only | Mediterranean Colonies: Writing Eureka; coastal same-continent loyalty; Settler embarkation; civilization-wide trait unsupported. |
-| Poland | Partial | One military policy slot converts to wildcard. Culture bombs remain unsupported. |
+| Poland | Partial | Military-to-wildcard conversion and Encampment/Fort culture bombs use the approximate shared production/ownership model. |
 | Portugal | Unique only | Casa da India: enhanced international routes, coastal destination restrictions and trader embarkation; civilization-wide trait unsupported. |
 | Rome | Unique only | All Roads Lead to Rome: free roads/trading posts and domestic route gold; civilization-wide trait unsupported. |
 | Russia | Partial | Five extra founded tiles; tundra +1 production/+1 faith. Tile selection is deterministic simulator ordering; blizzard rules remain unsupported. |
@@ -142,7 +142,7 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Cyrus | persia | Registered | Fall of Babylon: surprise-war movement and occupation rules; unsupported. |
 | Nader Shah | persia | Registered | Sword of Persia: full-health combat and conquered-city domestic route yields; unsupported. |
 | Dido | phoenicia | Partial | [Move Capital](capital-identity.md) moves the Palace and an owned domination claim. The Government Plaza adds district production and some trade capacity. |
-| Jadwiga | poland | Registered | Lithuanian Union: culture-bomb conversion, Holy Site adjacency and relic yields; unsupported. |
+| Jadwiga | poland | Partial | Lithuanian Union: foreign cities losing territory to culture bombs adopt Poland’s founded faith; Holy Site district adjacency and relic yields. Religion/ownership remain approximate. |
 | Joao III | portugal | Registered | Porta do Cerco: sight, city-state open borders and meet-civilization trade capacity; unsupported. |
 | Trajan | rome | Partial | Free Monument in founded cities (ancient-start scope). |
 | Julius Caesar | rome | Registered | Veni, Vidi, Vici: city/outpost gold, barbarian experience and combat; unsupported. |

@@ -169,6 +169,14 @@ pub fn install(r: &mut Ruleset) {
             l.abilities.push(Ability::Rule(ability));
         }
     }
+    if let Some(c) = r.civilizations.get_mut("poland") {
+        c.unsupported
+            .retain(|gap| !gap.starts_with("Golden Liberty:"));
+    }
+    if let Some(l) = r.leaders.get_mut("jadwiga") {
+        l.unsupported
+            .retain(|gap| !gap.starts_with("Lithuanian Union:"));
+    }
 }
 
 fn reward(r: &Ruleset, g: &mut Game, actor: PlayerId, value: Yields) {

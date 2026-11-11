@@ -638,6 +638,29 @@ fn notify_majority_changed(game: &mut Game, city: CityId, before: Option<Religio
         }
     }
 }
+/// Active conversion consequences shared by unit spreads and forced ability conversions.
+fn notify_conversion_by(
+    game: &mut Game,
+    actor: PlayerId,
+    city: CityId,
+    religion: ReligionId,
+    before: Option<ReligionId>,
+) {
+    if before == Some(religion) || game.cities.get(city).and_then(majority) != Some(religion) {
+        return;
+    }
+    crate::diplomacy::record_conversion(game, actor, city);
+    let victims: Vec<_> = game
+        .world
+        .religions
+        .iter()
+        .filter(|(id, r)| *id != religion && r.holy_city == Some(city))
+        .map(|(_, r)| r.founder)
+        .collect();
+    for victim in victims {
+        crate::congress::holy_city_converted(game, city, victim, actor, religion);
+    }
+}
 fn wonder_founding_site(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> bool {
     game.board
         .get(plot)
@@ -792,19 +815,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             if majority(game.cities.get(city).unwrap()) == Some(id) {
                 game.systems.religion.converted.insert((id, city));
             }
-            if before != Some(id) && majority(game.cities.get(city).unwrap()) == Some(id) {
-                crate::diplomacy::record_conversion(game, actor, city);
-                let victims: Vec<_> = game
-                    .world
-                    .religions
-                    .iter()
-                    .filter(|(rid, r)| *rid != id && r.holy_city == Some(city))
-                    .map(|(_, r)| r.founder)
-                    .collect();
-                for victim in victims {
-                    crate::congress::holy_city_converted(game, city, victim, actor, id);
-                }
-            }
+            notify_conversion_by(game, actor, city, id, before);
             if before != Some(id)
                 && majority(game.cities.get(city).unwrap()) == Some(id)
                 && u.promotions.contains("indulgence_vendor")

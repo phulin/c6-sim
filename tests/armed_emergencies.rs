@@ -1192,7 +1192,7 @@ fn stationary_units_follow_capture_claim_and_raze_owner_changes_without_reviving
             expires: game.turn + 10,
         });
         let center = game.cities.get(capital).unwrap().districts[0];
-        c::on_district_completed(&mut game, PlayerId(0), center);
+        c::on_district_completed(&rules, &mut game, PlayerId(0), center);
         assert_eq!(game.board.get(PlotId(3)).unwrap().owner, Some(PlayerId(0)));
         assert_eq!(
             game.units.get(own).unwrap().movement,

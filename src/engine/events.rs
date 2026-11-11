@@ -161,7 +161,7 @@ pub(super) fn dispatch_event(
     event: GameEvent,
     trace: &mut Vec<String>,
 ) {
-    crate::congress::on_event(game, &event);
+    crate::congress::on_event(rules, game, &event);
     trace.extend(crate::ordinary_content::on_event(rules, game, &event));
     crate::culture::on_great_people_event(rules, game, &event);
     crate::geography::on_event(rules, game, &event);
