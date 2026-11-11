@@ -2682,3 +2682,98 @@ fixtures do not systematically exercise all Plaza loss/rebuild/work-slot cases;
 focused capture/completion/snapshot tests supply those checks. The next political
 configuration implementation remains off-tree and excluded. Full official game
 coverage remains incomplete.
+
+
+## Political configuration integration and initial full failures
+
+Production source: `941999b13b474557db9dd47e6d70fba85f1c002f`, schema 31,
+mechanics revision 41. [Political configuration](policy-configuration.md) adds
+one free-opportunity bit, command-specific quotes/debits, maximum-feasible
+complete loadouts, external repair and fresh eligible-card effects. Structural
+overcapacity suspends all card benefits until the policy repairs them. Pricing
+is deliberately provisional (100 Gold plus 5 per distinct completed civic,
+speed-scaled); no public official equation has been verified.
+
+The final selected candidate passed 97 distinct tests across nine suites and
+scoped strict Clippy. The broad selected run passed 96, followed by the final
+16-test policy target after two bounded matching/empty-repair assertions. Input
+manifest: `/tmp/c6sim-policy-configuration-input-hashes.json`, SHA-256
+`68023b52f8e2b1a2be1374d95c15908df2a29b11323f0c10c4645977dc35e089`;
+canonical compiled-input hash
+`2803fc29b59aff07dcd5c6e372da713f2e2523a00b507bbe2319ed12d94cca25`.
+Integration verified all 44 changed files, 182 source files, twelve selected
+fixture/test inputs and delivered Cargo manifest before root's 31/41 bump.
+Selected checks used base constants 30/40, shared target, jobs 2,
+incremental/dev/test debug 0, metadata `c6sim-policy-configuration-2c62679`,
+and temporary `autobins=false` only. Final logs:
+`/tmp/c6sim-policy-configuration-focused-final.log`,
+`/tmp/c6sim-policy-configuration-policy-final.log`,
+`/tmp/c6sim-policy-configuration-clippy-final.log`.
+
+The committed all-target run completed **1,335 passed and 161 failed tests
+across 160 targets**, zero ignored; 55 targets failed. Command:
+`cargo test --locked --all-targets --no-fail-fast`. Log:
+`/tmp/c6sim-final-check-q9_5de67/tests.log`; metadata
+`c6sim-final-941999b13b47`, selective committed export, shared target,
+incremental 0, dev debug 0. Docs/all-target Clippy were not executed after
+this failure. The raw log and frozen source remain; the temporary source was
+removed and only verified closed generated debug outputs were reclaimed.
+
+Many old fixtures had civic-unlocked empty/sparse loadouts, unearned card perks,
+Dark Age cards outside their era, or two Economic cards in Chiefdom. The same
+feature owner is migrating explicit preconditions/complete external choices
+while preserving each original movement, yield, privacy, snapshot and RNG test.
+The Babylon fixture's simultaneous Inquisition/Disinformation expectation is
+incompatible with their disjoint public eras; their scope/removal checks move
+to separately eligible contexts. No passing full run is claimed for this pin.
+The derived first-divergence summary is
+`/tmp/c6sim-policy-configuration-full-first-divergences.txt`; the full log is
+authoritative. Subsequent focused fixes will not overwrite this result.
+
+The release build and all seven unfiltered games passed at the same frozen
+source. Logs: `/tmp/c6sim-feature-replays-dcmqy1yv`, metadata
+`c6sim-release-941999b13b47`; unchanged build/profile and seven-case CLI flags.
+Executable SHA-256s:
+
+- CLI: `6b5e7d7925318abd961e076146b8b7b6a1b1d0c39461f17122a70096a52506f3`.
+- Army probe: `3a08b69b7ba69d93f00fd0b0bfc0eec69da853adc4b0ffb72cd1a2d3b1bf6fa8`.
+- Worker probe: `66e62ba7b798a1297bebe7edbfd1e84fc50086768923f50ace339894c63b7d0a`.
+
+All games finished with Score at their requested limits; no filtering or shortening.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,312 | 58 | 37.534 | 194.8 |
+| kupe50 | 50 | 7,318 | 52 | 37.322 | 196.1 |
+| named150 | 150 | 23,875 | 97 | 157.798 | 151.3 |
+| unique100 | 100 | 15,787 | 92 | 94.249 | 167.5 |
+| districts100 | 100 | 15,871 | 79 | 92.432 | 171.7 |
+| formations100 | 100 | 15,872 | 85 | 95.082 | 166.9 |
+| dual100 | 100 | 15,847 | 78 | 90.920 | 174.3 |
+
+The army probe passed its 200-iteration state/RNG assertions. Microseconds per
+operation:
+
+| Board | Added / total units | Frame | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 6366.1 | 47.7 | 211.9 | 3477.0 | 3766.3 |
+| 24×16 | 128 / 145 | 10069.9 | 69.6 | 1697.8 | 3716.1 | 3245.4 |
+| 36×24 | 0 / 17 | 6720.8 | 115.7 | 257.1 | 5835.3 | 4015.1 |
+| 36×24 | 128 / 145 | 10745.1 | 135.8 | 2329.1 | 6005.3 | 4014.9 |
+
+The worker probe **failed**, exit 101: after its zero-Builder row, the eight-Builder
+fixture had zero advertised work choices and expected eight workers with choices
+(`examples/worker_query_bench.rs:196`). Its all-research fixture now requires an
+external complete loadout. The owner is adding a deterministic stock-card choice
+before timing/snapshot setup; no worker case or assertion is removed. The complete
+release runner therefore failed despite seven passing games and the army probe.
+The failing worker log remains at the release directory above.
+
+Army frame costs were higher than the preceding checkpoint (about 6.4/10.1 ms
+on the 24×16 fixtures versus 3.4/5.5 ms). Changed semantics/work and overlapping
+compilation/shared-host activity prevent a controlled regression or speedup claim.
+A narrow empty-card short-circuit is being checked because an empty active-card
+iterator need not derive structural capacity. The initial army fixture remains
+unchanged; it will not be made artificially card-ready to hide the case. The next
+source/fixture benchmark must report its actual work and setup change. No native
+or complete-game coverage claim follows from any of these measurements.
