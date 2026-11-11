@@ -129,6 +129,13 @@ pub enum PlayerKind {
     FreeCities,
     Barbarian,
 }
+impl PlayerKind {
+    /// Simulator financial roles, not a verified native maintenance exemption.
+    /// Camp and Free City behavior does not model an ordinary sovereign budget.
+    pub const fn uses_gold_budget(self) -> bool {
+        matches!(self, Self::Major | Self::CityState)
+    }
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Player {
     pub name: String,

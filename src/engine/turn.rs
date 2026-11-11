@@ -185,10 +185,13 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
     }
     settle_fortification(rules, game, actor);
     let mut maintenance = crate::unit_economy::total_gold_maintenance(rules, game, actor);
-    for (_, d) in game.districts.iter() {
-        if game.cities.get(d.city).is_some_and(|c| c.owner == actor) {
-            for k in d.buildings.unpillaged() {
-                maintenance = maintenance.saturating_add(rules.buildings[k].maintenance);
+    let uses_gold_budget = game.players.get(actor).unwrap().kind.uses_gold_budget();
+    if uses_gold_budget {
+        for (_, d) in game.districts.iter() {
+            if game.cities.get(d.city).is_some_and(|c| c.owner == actor) {
+                for k in d.buildings.unpillaged() {
+                    maintenance = maintenance.saturating_add(rules.buildings[k].maintenance);
+                }
             }
         }
     }

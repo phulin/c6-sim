@@ -442,3 +442,252 @@ fn losing_last_cityless_major_unit_eliminates_before_next_activation() {
     assert!(!sim.game.players.get(OWNER).unwrap().alive);
     assert_ne!(sim.game.active_player, OWNER);
 }
+
+fn npc_owner(sim: &mut Simulator, kind: c6_sim::model::PlayerKind) -> PlayerId {
+    sim.game.players.insert(c6_sim::model::Player {
+        kind,
+        alive: true,
+        ..Default::default()
+    })
+}
+fn open_plot(sim: &Simulator) -> PlotId {
+    sim.game
+        .board
+        .ids()
+        .find(|id| {
+            let p = sim.game.board.get(*id).unwrap();
+            query::is_passable_land(p)
+                && p.owner.is_none()
+                && p.city.is_none()
+                && p.district.is_none()
+                && p.resource.is_none()
+                && p.improvement.is_none()
+                && p.wonder.is_none()
+                && c6_sim::geography::natural_wonder_at(&sim.game, *id).is_none()
+        })
+        .unwrap()
+}
+fn npc_city(sim: &mut Simulator, owner: PlayerId) -> c6_sim::ids::CityId {
+    let plot = open_plot(sim);
+    let city = sim.game.cities.insert(c6_sim::model::City {
+        owner,
+        founder: owner,
+        plot,
+        population: 1,
+        hp: 200,
+        loyalty: 100,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    let district = sim.game.districts.insert(c6_sim::model::District {
+        city,
+        plot,
+        kind: "city_center".into(),
+        buildings: ["monument".into()].into(),
+        ..Default::default()
+    });
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+    sim.game.players.get_mut(owner).unwrap().cities.push(city);
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.owner = Some(owner);
+    tile.city = Some(city);
+    tile.district = Some(district);
+    city
+}
+
+#[test]
+fn barbarian_camp_gold_budget_is_unmodeled_but_strategic_upkeep_still_pays() {
+    let mut sim = fixture();
+    let owner = npc_owner(&mut sim, c6_sim::model::PlayerKind::Barbarian);
+    let home = open_plot(&sim);
+    c6_sim::npc::place_camp(&mut sim.game, home).unwrap();
+    sim.game.world.camps.get_mut(&home).unwrap().next_spawn_turn = u32::MAX;
+    let unit = add(&mut sim, owner, "spearman", home);
+    sim.game.systems.npc.units.insert(
+        unit,
+        c6_sim::npc::CampUnit {
+            home,
+            role: c6_sim::npc::Role::Guardian,
+        },
+    );
+    set_cost(&mut sim, "spearman", 2000);
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("spearman")
+        .unwrap()
+        .resource_cost = Some(c6_sim::unit_economy::UnitResourceCost {
+        resource: "iron".into(),
+        acquisition: 0,
+        upkeep: 1,
+    });
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .resources
+        .insert("iron".into(), 5);
+    let mut control = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    set_cost(&mut control, "spearman", 0);
+    for turn in 1..=3 {
+        sim.game.active_player = owner;
+        sim.execute(owner, Command::EndTurn).unwrap();
+        control.game.active_player = owner;
+        control.execute(owner, Command::EndTurn).unwrap();
+        assert!(sim.game.units.contains(unit));
+        assert_eq!(sim.game.players.get(owner).unwrap().gold, 0);
+        assert_eq!(
+            sim.game.players.get(owner).unwrap().resources["iron"],
+            5 - turn
+        );
+        assert!(
+            sim.game.systems.unit_economy.upkeep[&owner]["iron"]
+                .consumers
+                .contains(&unit)
+        );
+        assert_eq!(
+            c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, owner),
+            0
+        );
+        assert!(
+            !sim.game
+                .systems
+                .bankruptcy
+                .last_shortfall
+                .contains_key(&owner)
+        );
+    }
+    assert_eq!(
+        serde_json::to_string(&sim.game.rng).unwrap(),
+        serde_json::to_string(&control.game.rng).unwrap()
+    );
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+}
+
+#[test]
+fn free_city_defenders_and_buildings_do_not_create_a_sovereign_gold_budget() {
+    let mut sim = fixture();
+    let owner = npc_owner(&mut sim, c6_sim::model::PlayerKind::FreeCities);
+    let city = npc_city(&mut sim, owner);
+    let plot = sim.game.cities.get(city).unwrap().plot;
+    let unit = add(&mut sim, owner, "archer", plot);
+    set_cost(&mut sim, "archer", 2000);
+    Arc::make_mut(&mut sim.rules)
+        .buildings
+        .get_mut("monument")
+        .unwrap()
+        .maintenance = 3000;
+    let income = query::city_yields(&sim.rules, &sim.game, city).gold;
+    let mut control = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    set_cost(&mut control, "archer", 0);
+    Arc::make_mut(&mut control.rules)
+        .buildings
+        .get_mut("monument")
+        .unwrap()
+        .maintenance = 0;
+    for _ in 0..3 {
+        let before = sim.game.players.get(owner).unwrap().gold;
+        sim.game.active_player = owner;
+        sim.execute(owner, Command::EndTurn).unwrap();
+        control.game.active_player = owner;
+        control.execute(owner, Command::EndTurn).unwrap();
+        assert_eq!(sim.game.players.get(owner).unwrap().gold, before + income);
+        assert!(sim.game.units.contains(unit));
+        assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, owner), 0);
+        assert!(
+            !sim.game
+                .systems
+                .bankruptcy
+                .last_shortfall
+                .contains_key(&owner)
+        );
+    }
+    assert_eq!(
+        serde_json::to_string(&sim.game.rng).unwrap(),
+        serde_json::to_string(&control.game.rng).unwrap()
+    );
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+}
+
+#[test]
+fn city_state_budget_still_charges_buildings_and_disbands_at_unfunded_threshold() {
+    for savings in [0, 2000] {
+        let mut sim = fixture();
+        let owner = npc_owner(&mut sim, c6_sim::model::PlayerKind::CityState);
+        let city = npc_city(&mut sim, owner);
+        let plot = sim.game.cities.get(city).unwrap().plot;
+        let unit = add(&mut sim, owner, "archer", plot);
+        set_cost(&mut sim, "archer", 400);
+        assert_eq!(
+            c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, owner),
+            400
+        );
+        let income = query::city_yields(&sim.rules, &sim.game, city).gold;
+        Arc::make_mut(&mut sim.rules)
+            .buildings
+            .get_mut("monument")
+            .unwrap()
+            .maintenance = income + 600;
+        sim.game.players.get_mut(owner).unwrap().gold = savings;
+        sim.game.active_player = owner;
+        sim.execute(owner, Command::EndTurn).unwrap();
+        assert_eq!(sim.game.players.get(owner).unwrap().gold, savings - 1000);
+        assert_eq!(sim.game.units.contains(unit), savings > 0);
+        assert_eq!(
+            c6_sim::bankruptcy::amenity_penalty(&sim.game, owner),
+            i32::from(savings == 0)
+        );
+    }
+}
+
+#[test]
+fn nonbudgeted_history_is_rejected_without_rejecting_major_history() {
+    let mut sim = fixture();
+    let owner = npc_owner(&mut sim, c6_sim::model::PlayerKind::Barbarian);
+    sim.game
+        .systems
+        .bankruptcy
+        .last_shortfall
+        .insert(owner, 1000);
+    assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, owner), 0);
+    let snapshot = sim.snapshot_json().unwrap();
+    assert!(
+        Simulator::from_snapshot_json(sim.rules.clone(), &snapshot)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("bankruptcy")
+    );
+    sim.game.systems.bankruptcy.last_shortfall.remove(&owner);
+    sim.game
+        .systems
+        .bankruptcy
+        .pending_installments
+        .insert(owner, -1000);
+    assert!(
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("bankruptcy")
+    );
+    sim.game.systems.bankruptcy.pending_installments.clear();
+    sim.game
+        .systems
+        .bankruptcy
+        .last_shortfall
+        .insert(OWNER, 1000);
+    sim.game.players.get_mut(OWNER).unwrap().gold = 1;
+    assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 0);
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+}

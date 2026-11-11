@@ -19,7 +19,11 @@ pub struct State {
 /// One amenity per complete ten Gold, identically in every owned city.
 /// Gold uses hundredths. Reads per-player settlement history without scanning units or cities.
 pub fn amenity_penalty(game: &Game, actor: PlayerId) -> i32 {
-    if game.players.get(actor).is_none_or(|player| player.gold > 0) {
+    if game
+        .players
+        .get(actor)
+        .is_none_or(|player| !player.kind.uses_gold_budget() || player.gold > 0)
+    {
         return 0;
     }
     (game
@@ -34,6 +38,13 @@ pub fn amenity_penalty(game: &Game, actor: PlayerId) -> i32 {
 
 /// Record a transfer already applied to treasury, not another charge or credit.
 pub(crate) fn record_installment(game: &mut Game, actor: PlayerId, amount: i64) {
+    if game
+        .players
+        .get(actor)
+        .is_none_or(|player| !player.kind.uses_gold_budget())
+    {
+        return;
+    }
     let net = game
         .systems
         .bankruptcy
@@ -53,6 +64,9 @@ pub(crate) fn settle(
     let Some(player) = game.players.get(actor) else {
         return Vec::new();
     };
+    if !player.kind.uses_gold_budget() {
+        return Vec::new();
+    }
     let closing = i64::from(player.gold);
     let installments = game
         .systems
@@ -121,13 +135,22 @@ pub(crate) fn validate_state(game: &Game) -> Result<(), String> {
         .bankruptcy
         .last_shortfall
         .iter()
-        .any(|(id, shortfall)| !game.players.contains(*id) || *shortfall > 2_147_483_648)
+        .any(|(id, shortfall)| {
+            game.players
+                .get(*id)
+                .is_none_or(|player| !player.kind.uses_gold_budget())
+                || *shortfall > 2_147_483_648
+        })
         || game
             .systems
             .bankruptcy
             .pending_installments
             .keys()
-            .any(|id| !game.players.contains(*id))
+            .any(|id| {
+                game.players
+                    .get(*id)
+                    .is_none_or(|player| !player.kind.uses_gold_budget())
+            })
     {
         return Err("invalid bankruptcy settlement history".into());
     }

@@ -48,6 +48,9 @@ pub fn total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
     let Some(player) = game.players.get(actor) else {
         return 0;
     };
+    if !player.kind.uses_gold_budget() {
+        return 0;
+    }
     let mut discount = crate::civilization::complete::maintenance_discount(rules, player);
     let mut surcharge: i32 = 0;
     for effect in ordinary_content::active_policy_effects(rules, game, actor) {
