@@ -97,10 +97,46 @@ pub fn validate(
         Command::Establish { trader, .. } | Command::ChangeOrigin { trader, .. } => trader,
     };
     let from = origin(game, actor, trader)?;
+    let player = game.players.get(actor).ok_or("unknown owner")?;
+    let destinations = known_destination_ids(player);
+    assess_order(
+        rules,
+        game,
+        actor,
+        cmd,
+        from,
+        &destinations,
+        has_capacity(rules, game, actor),
+    )
+}
+fn has_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    game.trade_routes
+        .iter()
+        .filter(|(_, route)| route.owner == actor)
+        .count()
+        < crate::query::trade_capacity(rules, game, actor)
+}
+/// Shared read-only order assessment. Menu discovery resolves actor knowledge,
+/// current capacity and each Trader's origin once before checking candidates.
+fn assess_order(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+    from: CityId,
+    destinations: &BTreeSet<CityId>,
+    capacity_available: bool,
+) -> Result<(), String> {
     match *cmd {
         Command::Establish { destination, .. } => {
             let p = game.players.get(actor).ok_or("unknown owner")?;
-            let to = game.cities.get(destination).ok_or("unknown destination")?;
+            if !destinations.contains(&destination) {
+                return Err("trade destination unavailable".into());
+            }
+            let to = game
+                .cities
+                .get(destination)
+                .ok_or("trade destination unavailable")?;
             if p.kind != PlayerKind::Major
                 || from == destination
                 || crate::systems::is_at_war(game, actor, to.owner)
@@ -124,13 +160,7 @@ pub fn validate(
             {
                 return Err("this origin already trades with destination".into());
             }
-            if game
-                .trade_routes
-                .iter()
-                .filter(|(_, r)| r.owner == actor)
-                .count()
-                >= crate::query::trade_capacity(rules, game, actor)
-            {
+            if !capacity_available {
                 return Err("trade capacity reached".into());
             }
             crate::civilization::complete::trade_allowed(rules, game, from, destination)?;
@@ -619,12 +649,18 @@ pub struct Observation {
     /// Own currently usable route capacity; None means this view was imported without the fact.
     #[serde(default)]
     pub capacity: Option<usize>,
+    /// Current route-selection permissions for owned, idle Traders. No hidden
+    /// destination records, itinerary, yields or denial reasons are disclosed.
+    /// Missing imported permission context is distinct from an empty menu.
+    #[serde(default)]
+    pub available_orders: Option<Vec<Command>>,
     pub routes: Vec<RouteView>,
     pub trading_posts: Vec<CityId>,
 }
 pub fn observe(rules: &Ruleset, game: &Game, viewer: PlayerId) -> Observation {
     Observation {
         capacity: Some(crate::query::trade_capacity(rules, game, viewer)),
+        available_orders: Some(available_orders(rules, game, viewer)),
         routes: visible_routes(rules, game, viewer),
         trading_posts: game
             .systems
@@ -634,6 +670,76 @@ pub fn observe(rules: &Ruleset, game: &Game, viewer: PlayerId) -> Observation {
             .filter_map(|(city, owners)| owners.contains(&viewer).then_some(*city))
             .collect(),
     }
+}
+/// Actor-bounded endpoint identity, checked before consulting a live city record.
+fn known_destination_ids(player: &Player) -> BTreeSet<CityId> {
+    player
+        .known_plots
+        .values()
+        .filter_map(|tile| tile.city)
+        .chain(player.cities.iter().copied())
+        .collect()
+}
+/// The public trade-selection menu is a bounded permission query, not a
+/// remote-city query. Only remembered endpoints and owned cities are candidates;
+/// admission's domain rules supply current permission without rewriting memory.
+fn available_orders(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
+    let Some(player) = game.players.get(actor) else {
+        return Vec::new();
+    };
+    let destinations = known_destination_ids(player);
+    let capacity_available = has_capacity(rules, game, actor);
+    let mut orders = Vec::new();
+    for trader in player.units.iter().copied() {
+        let Some(unit) = game.units.get(trader) else {
+            continue;
+        };
+        if unit.owner != actor || unit.kind != "trader" {
+            continue;
+        }
+        let Ok(from) = origin(game, actor, trader) else {
+            continue;
+        };
+        for destination in &destinations {
+            let order = Command::Establish {
+                trader,
+                destination: *destination,
+            };
+            if assess_order(
+                rules,
+                game,
+                actor,
+                &order,
+                from,
+                &destinations,
+                capacity_available,
+            )
+            .is_ok()
+            {
+                orders.push(order);
+            }
+        }
+        for city in &player.cities {
+            let order = Command::ChangeOrigin {
+                trader,
+                city: *city,
+            };
+            if assess_order(
+                rules,
+                game,
+                actor,
+                &order,
+                from,
+                &destinations,
+                capacity_available,
+            )
+            .is_ok()
+            {
+                orders.push(order);
+            }
+        }
+    }
+    orders
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Preview {
