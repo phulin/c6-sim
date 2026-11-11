@@ -131,13 +131,35 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 }
 
 pub fn zone_of_control(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> bool {
+    zone_of_control_for_domain(
+        rules,
+        game,
+        owner,
+        plot,
+        if game.board.get(plot).is_some_and(is_water) {
+            Domain::Sea
+        } else {
+            Domain::Land
+        },
+    )
+}
+
+pub fn zone_of_control_for_domain(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    plot: PlotId,
+    domain: Domain,
+) -> bool {
     game.units.iter().any(|(_, u)| {
         at_war(game, owner, u.owner)
             && game.board.distance(u.plot, plot) == Some(1)
-            && !game.board.is_river_crossing(u.plot, plot)
-            && rules.units.get(&u.kind).is_some_and(|def| {
-                movement::projects_zone_of_control(def, game.board.get(plot).is_some_and(is_water))
-            })
+            && (domain == Domain::Sea || !game.board.is_river_crossing(u.plot, plot))
+            && (domain != Domain::Sea || crate::canals::naval_edge(rules, game, u.plot, plot))
+            && rules
+                .units
+                .get(&u.kind)
+                .is_some_and(|def| movement::projects_zone_of_control(def, domain == Domain::Sea))
     })
 }
 pub fn at_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {

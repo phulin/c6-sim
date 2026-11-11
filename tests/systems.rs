@@ -592,6 +592,7 @@ fn returning_trade_fixture(
     });
     game.players.get_mut(actor).unwrap().units.push(trader);
     let route = game.trade_routes.insert(TradeRoute {
+        path_domains: Vec::new(),
         owner: actor,
         origin,
         destination,

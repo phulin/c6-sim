@@ -252,6 +252,7 @@ fn secular_pressure_births_deaths_trade_and_holy_city_sources() {
     let mut without = g.clone();
     let trader = add_unit(&mut g, PlayerId(0), PlotId(10), "trader", None, 0);
     g.trade_routes.insert(TradeRoute {
+        path_domains: Vec::new(),
         owner: PlayerId(0),
         origin: a,
         destination: b,

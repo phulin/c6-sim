@@ -432,6 +432,7 @@ fn religious_community_routes_replace_historical_housing() {
     assert_eq!(religion::housing(&r, &g, a), 0);
     let trader = add_unit(&mut g, PlayerId(0), PlotId(10), "trader", None, 0);
     g.trade_routes.insert(TradeRoute {
+        path_domains: Vec::new(),
         owner: PlayerId(0),
         origin: a,
         destination: b,

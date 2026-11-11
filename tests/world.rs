@@ -302,6 +302,7 @@ fn completed_trade_routes_stop_income_and_keep_the_live_trader() {
     });
     game.players.get_mut(owner).unwrap().units.push(trader);
     let route = game.trade_routes.insert(TradeRoute {
+        path_domains: Vec::new(),
         owner,
         origin: cities[0],
         destination: cities[1],

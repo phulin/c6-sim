@@ -151,21 +151,18 @@ pub(super) fn route_yields_for_viewer(
         let score: usize = route
             .path
             .iter()
+            .enumerate()
             .skip(1)
-            .filter_map(|id| game.board.get(*id))
-            .map(|t| {
+            .filter_map(|(index, id)| game.board.get(*id).map(|tile| (index, *id, tile)))
+            .map(|(index, plot, t)| {
                 if t.improvement.as_ref().is_some_and(|i| {
                     !i.pillaged && matches!(i.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
                 }) {
                     15
                 } else if matches!(t.terrain, Terrain::Coast | Terrain::Ocean)
                     || t.road == crate::RouteTier::Railroad
-                    || t.district
-                        .and_then(|id| game.districts.get(id))
-                        .is_some_and(|d| {
-                            crate::production::district_operational(d)
-                                && family(rules, &d.kind, "canal")
-                        })
+                    || route.domain_at(game, index) == RouteDomain::Sea
+                        && crate::canals::naval_passage(rules, game, plot)
                 {
                     2
                 } else {

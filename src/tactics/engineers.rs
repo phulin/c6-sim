@@ -50,13 +50,15 @@ pub(super) fn validate(
                         })
                         && c.production.as_ref().is_some_and(|p| match p {
                             Production::District { kind, plot, .. } => {
-                                ["aqueduct", "canal", "dam"].contains(
-                                    &rules
-                                        .unique_content
-                                        .get(kind)
-                                        .and_then(|d| d.replaces.as_deref())
-                                        .unwrap_or(kind),
-                                ) && game.board.distance(u.plot, *plot).is_some_and(|d| d <= 1)
+                                (crate::canals::is_canal(rules, kind)
+                                    || ["aqueduct", "dam"].contains(
+                                        &rules
+                                            .unique_content
+                                            .get(kind)
+                                            .and_then(|d| d.replaces.as_deref())
+                                            .unwrap_or(kind),
+                                    ))
+                                    && game.board.distance(u.plot, *plot).is_some_and(|d| d <= 1)
                             }
                             Production::Building(k) => k == "flood_barrier",
                             _ => false,

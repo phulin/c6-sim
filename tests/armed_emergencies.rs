@@ -752,6 +752,7 @@ fn route(
     let plot = game.cities.get(origin).unwrap().plot;
     let trader = unit(game, owner, "trader", plot.0);
     c6_sim::trade::TradeRoute {
+        path_domains: Vec::new(),
         owner: PlayerId(owner),
         origin,
         destination,

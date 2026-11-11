@@ -418,7 +418,13 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                     && o.known_tiles.get(&enemy.plot).is_some_and(|t| {
                         t.city.is_none()
                             && t.terrain != Terrain::Mountain
-                            && (d.domain == Domain::Sea) == water(t)
+                            && if d.domain == Domain::Sea {
+                                (water(t)
+                                    || crate::canals::observed_naval_passage(rules, o, enemy.plot))
+                                    && crate::canals::observed_naval_edge(o, u.plot, enemy.plot)
+                            } else {
+                                d.domain == Domain::Land && !water(t)
+                            }
                     })
                 {
                     uncertain.push(Command::CaptureCivilian {
@@ -627,13 +633,15 @@ fn engineer_options(
                         c.territory.contains(&u.plot)
                             && c.production.as_ref().is_some_and(|p| match p {
                                 Production::District { kind, plot, .. } => {
-                                    ["aqueduct", "canal", "dam"].contains(
-                                        &rules
-                                            .unique_content
-                                            .get(kind)
-                                            .and_then(|d| d.replaces.as_deref())
-                                            .unwrap_or(kind),
-                                    ) && distance(o, u.plot, *plot).is_some_and(|d| d <= 1)
+                                    (crate::canals::is_canal(rules, kind)
+                                        || ["aqueduct", "dam"].contains(
+                                            &rules
+                                                .unique_content
+                                                .get(kind)
+                                                .and_then(|d| d.replaces.as_deref())
+                                                .unwrap_or(kind),
+                                        ))
+                                        && distance(o, u.plot, *plot).is_some_and(|d| d <= 1)
                                 }
                                 Production::Building(k) => k == "flood_barrier",
                                 _ => false,

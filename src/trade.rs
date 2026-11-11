@@ -6,7 +6,7 @@ use crate::{
     model::*,
     rules::{Ruleset, UnitClass},
 };
-pub use path::find_path;
+pub use path::{find_itinerary, find_path};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub use yields::{incoming_yields, route_yields};
@@ -49,6 +49,21 @@ pub fn establish_post(rules: &Ruleset, game: &mut Game, city: CityId, actor: Pla
     }
     first
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RouteDomain {
+    Land,
+    Sea,
+}
+impl RouteDomain {
+    pub fn from_sea(sea: bool) -> Self {
+        if sea { Self::Sea } else { Self::Land }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Itinerary {
+    pub path: Vec<PlotId>,
+    pub domains: Vec<RouteDomain>,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TradeRoute {
     pub owner: PlayerId,
@@ -56,9 +71,22 @@ pub struct TradeRoute {
     pub destination: CityId,
     pub trader: UnitId,
     pub path: Vec<PlotId>,
+    #[serde(default)]
+    pub path_domains: Vec<RouteDomain>,
     pub path_index: usize,
     pub returning: bool,
     pub elapsed_turns: u32,
+}
+impl TradeRoute {
+    pub fn domain_at(&self, game: &Game, index: usize) -> RouteDomain {
+        self.path_domains.get(index).copied().unwrap_or_else(|| {
+            RouteDomain::from_sea(
+                game.board
+                    .get(self.path[index])
+                    .is_some_and(crate::query::is_water),
+            )
+        })
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
@@ -223,7 +251,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             destination,
         } => {
             let from = origin(game, actor, trader).unwrap();
-            let path = find_path(rules, game, actor, from, destination).unwrap();
+            let itinerary = find_itinerary(rules, game, actor, from, destination).unwrap();
             crate::tactics::detach_unit(rules, game, trader);
             game.units.get_mut(trader).unwrap().mark_activity();
             game.units.get_mut(trader).unwrap().movement = crate::MovementPoints::ZERO;
@@ -232,7 +260,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 origin: from,
                 destination,
                 trader,
-                path,
+                path: itinerary.path,
+                path_domains: itinerary.domains,
                 path_index: 0,
                 returning: false,
                 elapsed_turns: 0,
@@ -350,8 +379,14 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
             actor,
             r.origin,
             r.destination,
-            r.path[r.path_index],
-            r.path[next_index],
+            (
+                r.path[r.path_index],
+                r.domain_at(game, r.path_index) == RouteDomain::Sea,
+            ),
+            (
+                r.path[next_index],
+                r.domain_at(game, next_index) == RouteDomain::Sea,
+            ),
         ) {
             cancel(game, id);
             events.push("Trade route interrupted by an impassable route segment".into());
@@ -365,10 +400,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         }
         let previous = game.units.get(r.trader).unwrap().plot;
         let plot = r.path[r.path_index];
-        let water = game
-            .board
-            .get(plot)
-            .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean));
+        let water = r.domain_at(game, r.path_index) == RouteDomain::Sea;
         let u = game.units.get_mut(r.trader).unwrap();
         u.mark_activity();
         u.plot = plot;
@@ -480,6 +512,24 @@ pub fn validate_state(game: &Game) -> Result<(), String> {
         if r.path.len() < 2 || r.path_index >= r.path.len() {
             return Err("invalid trade route path/progress".into());
         }
+        if !r.path_domains.is_empty() && r.path_domains.len() != r.path.len() {
+            return Err("trade itinerary domain length mismatch".into());
+        }
+        if r.path_domains.is_empty()
+            && r.path.iter().any(|plot| {
+                game.board
+                    .get(*plot)
+                    .and_then(|p| p.district)
+                    .and_then(|id| game.districts.get(id))
+                    .is_some_and(|d| matches!(d.layout, DistrictLayout::NavalPassage { .. }))
+                    || matches!(
+                        crate::production::wonder_layout(game, *plot),
+                        Some(WonderLayout::Canal(_))
+                    )
+            })
+        {
+            return Err("channel route lacks its chosen leg domains".into());
+        }
         let length = r.path.len() - 1;
         let progress = if r.returning {
             2 * length - r.path_index.min(2 * length)
@@ -530,19 +580,13 @@ pub fn validate_plunder(
         || crate::ordinary_content::active_policy_effects(rules, game, r.owner)
             .any(|e| e == &crate::ordinary_content::PolicyEffect::TraderImmune)
         || crate::environment::trader_plunder_immune(game, r.owner)
-        || (game
-            .board
-            .get(trader.plot)
-            .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
+        || (r.domain_at(game, r.path_index) == RouteDomain::Sea
             && crate::diplomacy::citystate_trade_pillage_immune(game, r.owner))
     {
         return Err("cannot plunder this route".into());
     }
     let same = u.plot == trader.plot;
-    let coastal = !game
-        .board
-        .get(trader.plot)
-        .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
+    let coastal = r.domain_at(game, r.path_index) != RouteDomain::Sea
         && (d.class == UnitClass::NavalRaider
             || crate::civilization::complete::can_coastal_raid(rules, game, unit))
         && game.board.neighbors(u.plot).contains(&trader.plot);
@@ -559,11 +603,7 @@ pub fn plunder(
     route: TradeRouteId,
 ) -> Vec<String> {
     let r = game.trade_routes.remove(route).unwrap();
-    let sea = game.units.get(r.trader).is_some_and(|u| {
-        game.board
-            .get(u.plot)
-            .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
-    });
+    let sea = r.domain_at(game, r.path_index) == RouteDomain::Sea;
     let mut percent = if sea {
         crate::culture::empire_bonus(game, actor, crate::culture::EmpireBonusKind::SeaPlunder)
     } else {
@@ -617,6 +657,8 @@ pub struct OwnedRouteView {
     pub origin: CityId,
     pub destination: CityId,
     pub path: Vec<PlotId>,
+    #[serde(default)]
+    pub path_domains: Vec<RouteDomain>,
     pub returning: bool,
     pub remaining_turns: u32,
     pub yields: crate::yields::Yields,
@@ -641,6 +683,7 @@ pub fn visible_routes(rules: &Ruleset, game: &Game, viewer: PlayerId) -> Vec<Rou
                     origin: r.origin,
                     destination: r.destination,
                     path: r.path.clone(),
+                    path_domains: r.path_domains.clone(),
                     returning: r.returning,
                     remaining_turns: remaining_turns(game, r),
                     yields: route_yields(rules, game, r),
@@ -751,6 +794,8 @@ pub struct Preview {
     pub origin: CityId,
     pub destination: CityId,
     pub path: Vec<PlotId>,
+    #[serde(default)]
+    pub path_domains: Vec<RouteDomain>,
     pub duration: u32,
     pub yields: crate::yields::Yields,
     /// Whether the new infrastructure trait estimate omitted no hidden facts.
@@ -777,12 +822,14 @@ pub fn preview(
         },
     )?;
     let origin = origin(game, actor, trader)?;
+    let itinerary = find_itinerary(rules, game, actor, origin, destination).unwrap();
     let route = TradeRoute {
         owner: actor,
         origin,
         destination,
         trader,
-        path: find_path(rules, game, actor, origin, destination).unwrap(),
+        path: itinerary.path,
+        path_domains: itinerary.domains,
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
@@ -793,6 +840,7 @@ pub fn preview(
         origin,
         destination,
         path: route.path.clone(),
+        path_domains: route.path_domains.clone(),
         duration: remaining_turns(game, &route),
         yields: route_yields,
         yields_complete,

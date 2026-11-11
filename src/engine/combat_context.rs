@@ -48,7 +48,8 @@ fn contributor(
         && u.hp > 0
         && !u.embarked
         && game.board.neighbors(target).contains(&u.plot)
-        && !game.board.is_river_crossing(u.plot, target)
+        && (naval || !game.board.is_river_crossing(u.plot, target))
+        && (!naval || crate::canals::naval_edge(rules, game, u.plot, target))
         && rules.units.get(&u.kind).is_some_and(|d| {
             d.melee > 0
                 && d.ranged == 0

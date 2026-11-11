@@ -208,10 +208,15 @@ fn rejects_hills_junctions_adjacent_openings_and_chains() {
     assert!(production::select(&rules, &mut game, city, order.clone()).is_err());
     game.board.get_mut(plot).unwrap().hills = false;
     let third = at(&game, plot, 2);
-    water(&mut game, third);
+    for neighbor in game.board.neighbors(plot) {
+        water(&mut game, neighbor);
+    }
     assert!(production::select(&rules, &mut game, city, order).is_err());
-    game.board.get_mut(third).unwrap().terrain = Terrain::Grassland;
-    game.board.get_mut(a).unwrap().terrain = Terrain::Grassland;
+    for neighbor in game.board.neighbors(plot) {
+        game.board.get_mut(neighbor).unwrap().terrain = Terrain::Grassland;
+    }
+    water(&mut game, b);
+    let _ = third;
     let adjacent_canal = game.districts.insert(District {
         city,
         kind: "canal".into(),
@@ -282,6 +287,13 @@ fn panama_reserves_completes_real_side_canals_and_rejects_forged_axis() {
     finish(&rules, &mut game, city);
     assert!(canals::naval_passage(&rules, &game, side));
     assert!(canals::naval_passage(&rules, &game, plot));
+    assert_eq!(game.flow.pending_events.iter().filter(|event|matches!(event,c6_sim::engine::GameEvent::ProductionCompleted{item:Production::District{kind,..},source:c6_sim::engine::ProductionSource::Grant,..} if kind=="canal")).count(),1);
+    assert!(!engine::complete_city_production(
+        &rules,
+        &mut game,
+        city,
+        &mut vec![]
+    ));
 }
 
 #[test]
@@ -412,4 +424,366 @@ fn installed_capability_and_effect_follow_custom_keys() {
     finish(&rules, &mut game, city);
     assert!(canals::naval_passage(&rules, &game, plot));
     assert!(canals::naval_passage(&rules, &game, side));
+    game.board.get_mut(plot).unwrap().pillaged = true; // Road damage does not pillage a wonder.
+    assert!(canals::naval_passage(&rules, &game, plot));
+    assert!(
+        c6_sim::tactics::pillage_reward(&rules, &game, game.active_player, "custom_lock", true)
+            .is_some()
+    );
+}
+
+#[test]
+fn ambiguous_ordinary_lots_enumerate_only_two_port_connections() {
+    let (rules, mut game, actor, city) = fixture();
+    let plot = at(&game, at(&game, game.cities.get(city).unwrap().plot, 0), 0);
+    let openings = [at(&game, plot, 1), at(&game, plot, 2), at(&game, plot, 4)];
+    for p in openings {
+        water(&mut game, p);
+    }
+    let pairs = canals::ordinary_port_pairs(game.board.geometry(), plot, None, |id| {
+        game.board.get(id).cloned()
+    })
+    .unwrap();
+    assert_eq!(pairs.len(), 2);
+    visibility::refresh_visibility(&rules, &mut game);
+    let sim = Simulator::new(Arc::new(rules.clone()), game.clone()).unwrap();
+    for ports in pairs {
+        let item = Production::District {
+            kind: "canal".into(),
+            plot,
+            layout: DistrictLayout::NavalPassage { ports },
+        };
+        assert!(sim.decision().legal_commands.iter().any(|c|matches!(c,Command::SetProduction{city:c,production} if *c==city && *production==item)));
+        let mut candidate = game.clone();
+        production::select(&rules, &mut candidate, city, item).unwrap();
+        finish(&rules, &mut candidate, city);
+        let omitted = *openings.iter().find(|p| !ports.contains(p)).unwrap();
+        assert!(!canals::naval_edge(&rules, &candidate, omitted, plot));
+        assert!(
+            ports
+                .iter()
+                .all(|p| canals::naval_edge(&rules, &candidate, *p, plot))
+        );
+    }
+    assert_eq!(game.players.get(actor).unwrap().cities[0], city);
+}
+
+fn trade_arena(length: u32) -> (Ruleset, Game, PlayerId, CityId, CityId, UnitId, Vec<PlotId>) {
+    let (rules, mut game, actor, _) = fixture();
+    game.board = Board::new(
+        length,
+        5,
+        false,
+        Plot {
+            terrain: Terrain::Mountain,
+            ..Default::default()
+        },
+    );
+    game.cities = Default::default();
+    game.districts = Default::default();
+    game.units = Default::default();
+    game.trade_routes = Default::default();
+    game.systems.trade = Default::default();
+    game.world.wonders.clear();
+    game.world.wonder_sites.clear();
+    let line: Vec<_> = (0..length).map(|col| PlotId(2 * length + col)).collect();
+    for p in &line {
+        game.board.get_mut(*p).unwrap().terrain = Terrain::Coast;
+    }
+    for (_, p) in game.players.iter_mut() {
+        p.cities.clear();
+        p.units.clear();
+        p.capital = None;
+        p.capital_identity = None;
+        p.discovered = game.board.ids().collect();
+        p.visible = p.discovered.clone();
+        p.known_plots.clear();
+    }
+    let other = game.players.iter().find(|(id, _)| *id != actor).unwrap().0;
+    let mut cities = Vec::new();
+    for (owner, plot) in [(actor, line[0]), (other, *line.last().unwrap())] {
+        let city = game.cities.insert(City {
+            owner,
+            founder: owner,
+            plot,
+            population: 1,
+            hp: 200,
+            loyalty: 100,
+            territory: [plot].into(),
+            ..Default::default()
+        });
+        let district = game.districts.insert(District {
+            city,
+            kind: "city_center".into(),
+            plot,
+            ..Default::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        *game.board.get_mut(plot).unwrap() = Plot {
+            terrain: Terrain::Grassland,
+            city: Some(city),
+            district: Some(district),
+            owner: Some(owner),
+            ..Default::default()
+        };
+        let p = game.players.get_mut(owner).unwrap();
+        p.cities.push(city);
+        p.capital = Some(city);
+        cities.push(city);
+    }
+    let trader = game.units.insert(Unit {
+        owner: actor,
+        kind: "trader".into(),
+        plot: line[0],
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(trader);
+    let known = game
+        .board
+        .ids()
+        .map(|p| (p, game.board.get(p).unwrap().clone()))
+        .collect();
+    let p = game.players.get_mut(actor).unwrap();
+    p.met.insert(other);
+    p.known_plots = known;
+    (rules, game, actor, cities[0], cities[1], trader, line)
+}
+fn installed_panama(
+    game: &mut Game,
+    city: CityId,
+    line: &[PlotId],
+    index: usize,
+) -> (PlotId, Vec<DistrictId>) {
+    let plot = line[index];
+    let sides = [line[index - 1], line[index + 1]];
+    let plans = [
+        (sides[0], [line[index - 2], plot]),
+        (sides[1], [plot, line[index + 2]]),
+    ];
+    let mut districts = Vec::new();
+    let mut ids = Vec::new();
+    for (side, mut ports) in plans {
+        ports.sort();
+        let id = game.districts.insert(District {
+            city,
+            kind: "canal".into(),
+            plot: side,
+            layout: DistrictLayout::NavalPassage { ports },
+            ..Default::default()
+        });
+        game.board.get_mut(side).unwrap().terrain = Terrain::Grassland;
+        game.board.get_mut(side).unwrap().district = Some(id);
+        game.cities.get_mut(city).unwrap().districts.push(id);
+        ids.push(id);
+        districts.push(canals::CanalDistrictPlan {
+            plot: side,
+            kind: "canal".into(),
+            ports,
+        });
+    }
+    districts.sort_by_key(|d| d.plot);
+    game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+    game.board.get_mut(plot).unwrap().wonder = Some("panama_canal".into());
+    game.world.wonders.insert("panama_canal".into(), city);
+    game.world.wonder_sites.insert(
+        plot,
+        WonderSite {
+            city,
+            kind: "panama_canal".into(),
+            layout: WonderLayout::Canal(canals::CanalPlan {
+                axis: 0,
+                sides,
+                districts,
+            }),
+            status: production::ConstructionStatus::Complete,
+            admitted_feature: None,
+        },
+    );
+    (plot, ids)
+}
+#[test]
+fn maritime_trade_uses_channel_domains_yields_progression_and_no_range_reset() {
+    use c6_sim::trade::{self, RouteDomain};
+    let (rules, mut game, actor, from, to, trader, line) = trade_arena(25);
+    for p in &line[1..12] {
+        game.board.get_mut(*p).unwrap().terrain = Terrain::Grassland;
+    }
+    let relay = game.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot: line[12],
+        population: 1,
+        hp: 200,
+        territory: [line[12]].into(),
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().cities.push(relay);
+    *game.board.get_mut(line[12]).unwrap() = Plot {
+        terrain: Terrain::Grassland,
+        city: Some(relay),
+        owner: Some(actor),
+        ..Default::default()
+    };
+    game.systems
+        .trade
+        .trading_posts
+        .insert(relay, [actor].into());
+    let (plot, sides) = installed_panama(&mut game, from, &line, 18);
+    let itinerary = trade::find_itinerary(&rules, &game, actor, from, to).unwrap();
+    assert_eq!(itinerary.path, line);
+    assert!(
+        itinerary.domains[17..=19]
+            .iter()
+            .all(|d| *d == RouteDomain::Sea)
+    );
+    let preview = trade::preview(&rules, &game, actor, trader, to).unwrap();
+    trade::apply(
+        &rules,
+        &mut game,
+        actor,
+        trade::Command::Establish {
+            trader,
+            destination: to,
+        },
+    );
+    let route_id = game.trade_routes.iter().next().unwrap().0;
+    let route = game.trade_routes.get(route_id).unwrap().clone();
+    assert_eq!(route.path_domains, preview.path_domains);
+    trade::validate_state(&game).unwrap();
+    let restored: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+    assert_eq!(
+        restored.trade_routes.get(route_id).unwrap().path_domains,
+        route.path_domains
+    );
+    let enabled = trade::route_yields(&rules, &game, &route).gold;
+    game.districts.get_mut(sides[0]).unwrap().pillaged = true;
+    let disabled = trade::route_yields(&rules, &game, &route).gold;
+    assert!(enabled > disabled);
+    game.districts.get_mut(sides[0]).unwrap().pillaged = false;
+    for _ in 0..18 {
+        trade::on_player_turn(&rules, &mut game, actor);
+    }
+    assert_eq!(game.units.get(trader).unwrap().plot, plot);
+    assert!(game.units.get(trader).unwrap().embarked);
+    game.districts.get_mut(sides[1]).unwrap().pillaged = true;
+    trade::on_player_turn(&rules, &mut game, actor);
+    assert!(!game.trade_routes.contains(route_id));
+    assert_eq!(game.units.get(trader).unwrap().plot, line[0]);
+    let (rules, mut game, actor, from, to, _, line) = trade_arena(40);
+    installed_panama(&mut game, from, &line, 20);
+    assert!(trade::find_itinerary(&rules, &game, actor, from, to).is_none());
+}
+
+#[test]
+fn land_trade_crosses_canal_banks_without_becoming_a_maritime_leg() {
+    use c6_sim::trade::{self, RouteDomain};
+    let (rules, mut game, actor, from, to, _, line) = trade_arena(7);
+    for p in &line[1..6] {
+        game.board.get_mut(*p).unwrap().terrain = Terrain::Grassland;
+    }
+    let plot = line[3];
+    let mut ports = [at(&game, plot, 2), at(&game, plot, 5)];
+    ports.sort();
+    for p in ports {
+        water(&mut game, p);
+    }
+    let district = game.districts.insert(District {
+        city: from,
+        kind: "canal".into(),
+        plot,
+        layout: DistrictLayout::NavalPassage { ports },
+        ..Default::default()
+    });
+    game.board.get_mut(plot).unwrap().district = Some(district);
+    game.cities.get_mut(from).unwrap().districts.push(district);
+    let itinerary = trade::find_itinerary(&rules, &game, actor, from, to).unwrap();
+    assert_eq!(itinerary.path, line);
+    assert!(itinerary.domains.iter().all(|d| *d == RouteDomain::Land));
+    assert!(!canals::naval_edge(&rules, &game, line[2], plot));
+}
+
+#[test]
+fn ships_on_canals_keep_naval_movement_costs_and_zones_of_control() {
+    use c6_sim::rules::Domain;
+    let (rules, mut game, actor, city) = fixture();
+    let plot = at(&game, at(&game, game.cities.get(city).unwrap().plot, 0), 0);
+    let a = at(&game, plot, 1);
+    let b = at(&game, plot, 4);
+    water(&mut game, a);
+    water(&mut game, b);
+    let order = ordinary(&game, plot);
+    production::select(&rules, &mut game, city, order).unwrap();
+    finish(&rules, &mut game, city);
+    game.board.get_mut(plot).unwrap().road = c6_sim::RouteTier::Railroad;
+    game.board.get_mut(a).unwrap().road = c6_sim::RouteTier::Railroad;
+    let other = game.players.iter().find(|(p, _)| *p != actor).unwrap().0;
+    game.diplomacy
+        .relations
+        .entry(Diplomacy::key(actor, other))
+        .or_default()
+        .at_war = true;
+    let bank = at(&game, plot, 0);
+    let enemy = game.units.insert(Unit {
+        owner: other,
+        kind: "warrior".into(),
+        plot: bank,
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    game.players.get_mut(other).unwrap().units.push(enemy);
+    assert!(query::zone_of_control_for_domain(
+        &rules,
+        &game,
+        actor,
+        plot,
+        Domain::Land
+    ));
+    assert!(!query::zone_of_control_for_domain(
+        &rules,
+        &game,
+        actor,
+        plot,
+        Domain::Sea
+    ));
+    let ship = game.units.insert(Unit {
+        owner: actor,
+        kind: "galley".into(),
+        plot: a,
+        hp: 100,
+        movement: MovementPoints::from_whole(3),
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(ship);
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
+    sim.execute(
+        actor,
+        Command::MoveUnit {
+            unit: ship,
+            to: plot,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sim.game.units.get(ship).unwrap().movement,
+        MovementPoints::from_whole(2)
+    );
+    let enemy = sim.game.units.insert(Unit {
+        owner: other,
+        kind: "galley".into(),
+        plot: b,
+        hp: 100,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(other).unwrap().units.push(enemy);
+    assert!(query::zone_of_control_for_domain(
+        &rules,
+        &sim.game,
+        actor,
+        plot,
+        Domain::Sea
+    ));
 }

@@ -314,12 +314,14 @@ pub fn validate(
                         && game.board.get(v.plot).is_some_and(|t| {
                             t.city.is_none()
                                 && t.terrain != Terrain::Mountain
-                                && rules.units[&u.kind].domain
-                                    == if matches!(t.terrain, Terrain::Coast | Terrain::Ocean) {
-                                        Domain::Sea
-                                    } else {
-                                        Domain::Land
-                                    }
+                                && if rules.units[&u.kind].domain == Domain::Sea {
+                                    (crate::query::is_water(t)
+                                        || crate::canals::naval_passage(rules, game, v.plot))
+                                        && crate::canals::naval_edge(rules, game, u.plot, v.plot)
+                                } else {
+                                    rules.units[&u.kind].domain == Domain::Land
+                                        && !crate::query::is_water(t)
+                                }
                         })
                 })
         }),

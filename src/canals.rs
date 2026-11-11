@@ -20,57 +20,70 @@ pub struct CanalDistrictPlan {
     pub ports: [PlotId; 2],
 }
 
-/// None means the local terrain is undisclosed; it must remain conditional.
+/// All geometrically valid two-port connections, with a full land bank on
+/// each arc between them. Extra possible openings never create a junction:
+/// the selected pair alone is part of the physical district.
+/// None means some local terrain is undisclosed.
+pub fn ordinary_port_pairs(
+    geometry: HexGeometry,
+    plot: PlotId,
+    virtual_water: Option<PlotId>,
+    tile: impl Fn(PlotId) -> Option<Plot>,
+) -> Option<Vec<[PlotId; 2]>> {
+    let center = tile(plot)?;
+    if center.hills || crate::query::is_water(&center) || center.terrain == Terrain::Mountain {
+        return Some(vec![]);
+    }
+    let h = geometry.hex(plot)?;
+    let mut neighbors = Vec::new();
+    for direction in 0..6 {
+        let Some(id) = geometry.id_at(h.neighbor(direction)) else {
+            return Some(vec![]);
+        };
+        let p = tile(id)?;
+        let water = Some(id) == virtual_water || crate::query::is_water(&p);
+        let opening = water || p.city.is_some();
+        neighbors.push((id, water, opening));
+    }
+    let mut out = Vec::new();
+    for a in 0..6 {
+        for b in a + 1..6 {
+            if !neighbors[a].2 || !neighbors[b].2 || !(neighbors[a].1 || neighbors[b].1) {
+                continue;
+            }
+            if !(a + 1..b).any(|d| !neighbors[d].2) || !(b + 1..a + 6).any(|d| !neighbors[d % 6].2)
+            {
+                continue;
+            }
+            let mut ports = [neighbors[a].0, neighbors[b].0];
+            ports.sort();
+            if ports_valid(geometry, plot, ports) && !out.contains(&ports) {
+                out.push(ports);
+            }
+        }
+    }
+    out.sort();
+    Some(out)
+}
+
 pub fn ordinary_topology(
     geometry: HexGeometry,
     plot: PlotId,
     virtual_water: Option<PlotId>,
     tile: impl Fn(PlotId) -> Option<Plot>,
 ) -> Option<bool> {
-    let center = tile(plot)?;
-    if center.hills || crate::query::is_water(&center) || center.terrain == Terrain::Mountain {
-        return Some(false);
-    }
-    let h = geometry.hex(plot)?;
-    let mut openings = Vec::new();
-    let mut water = false;
-    for direction in 0..6 {
-        let Some(id) = geometry.id_at(h.neighbor(direction)) else {
-            return Some(false);
-        };
-        let p = tile(id)?;
-        if Some(id) == virtual_water || crate::query::is_water(&p) || p.city.is_some() {
-            openings.push(direction);
-            water |= Some(id) == virtual_water || crate::query::is_water(&p);
-        }
-    }
-    Some(
-        water && openings.len() == 2 && {
-            let delta = openings[1] - openings[0];
-            (2..=4).contains(&delta)
-        },
-    )
+    ordinary_port_pairs(geometry, plot, virtual_water, tile).map(|pairs| !pairs.is_empty())
 }
 
+/// Convenience only for callers whose fixture has exactly one connection.
 pub fn ordinary_ports(
     geometry: HexGeometry,
     plot: PlotId,
     virtual_water: Option<PlotId>,
     tile: impl Fn(PlotId) -> Option<Plot>,
 ) -> Option<[PlotId; 2]> {
-    if ordinary_topology(geometry, plot, virtual_water, &tile) != Some(true) {
-        return None;
-    }
-    let mut ports: Vec<_> = geometry
-        .neighbors(plot)
-        .into_iter()
-        .filter(|id| {
-            Some(*id) == virtual_water
-                || tile(*id).is_some_and(|p| crate::query::is_water(&p) || p.city.is_some())
-        })
-        .collect();
-    ports.sort();
-    (ports.len() == 2).then(|| [ports[0], ports[1]])
+    let pairs = ordinary_port_pairs(geometry, plot, virtual_water, tile)?;
+    (pairs.len() == 1).then(|| pairs[0])
 }
 
 pub fn ports_valid(geometry: HexGeometry, plot: PlotId, ports: [PlotId; 2]) -> bool {
@@ -109,9 +122,9 @@ pub fn naval_passage(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
         .is_some_and(|d| {
             d.plot == plot && is_canal(rules, &d.kind) && crate::production::district_operational(d)
         })
-        || p.wonder.as_ref().is_some_and(|kind| {
-            !p.pillaged && is_panama(rules, kind) && game.world.wonders.contains_key(kind)
-        })
+        || p.wonder
+            .as_ref()
+            .is_some_and(|kind| is_panama(rules, kind) && game.world.wonders.contains_key(kind))
 }
 
 pub fn observed_naval_passage(rules: &Ruleset, o: &Observation, plot: PlotId) -> bool {
@@ -136,10 +149,7 @@ pub fn observed_naval_passage(rules: &Ruleset, o: &Observation, plot: PlotId) ->
                     && d.construction == crate::production::ConstructionStatus::Complete
                     && !d.pillaged
             })
-    }) || p
-        .wonder
-        .as_ref()
-        .is_some_and(|kind| !p.pillaged && is_panama(rules, kind))
+    }) || p.wonder.as_ref().is_some_and(|kind| is_panama(rules, kind))
 }
 
 /// Install the already validated side footprint atomically with the wonder order.
@@ -168,6 +178,7 @@ pub(crate) fn place_sides(rules: &Ruleset, game: &mut Game, city: CityId, plan: 
             tile.resource = None;
         }
     }
+    crate::city_economy::assign_citizens(rules, game, city);
 }
 
 pub(crate) fn complete_sides(rules: &Ruleset, game: &mut Game, city: CityId, plan: &CanalPlan) {
@@ -180,6 +191,22 @@ pub(crate) fn complete_sides(rules: &Ruleset, game: &mut Game, city: CityId, pla
         game.districts.get_mut(id).unwrap().construction =
             crate::production::ConstructionStatus::Complete;
         crate::religion::district_completed(rules, game, city, id);
+        let item = Production::District {
+            kind: side.kind.clone(),
+            plot: side.plot,
+            layout: DistrictLayout::NavalPassage { ports: side.ports },
+        };
+        crate::production::acquisition_completed(game, city, &item);
+        let actor = game.cities.get(city).unwrap().owner;
+        crate::engine::emit_game_event(
+            game,
+            crate::engine::GameEvent::ProductionCompleted {
+                actor,
+                city,
+                item,
+                source: crate::engine::ProductionSource::Grant,
+            },
+        );
     }
 }
 

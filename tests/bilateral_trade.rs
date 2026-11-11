@@ -119,6 +119,7 @@ fn route(g: &mut Game, a: CityId, b: CityId, trader: UnitId) -> TradeRouteId {
         destination: b,
         trader,
         path: (0..5).map(PlotId).collect(),
+        path_domains: Vec::new(),
         path_index: 0,
         returning: false,
         elapsed_turns: 0,

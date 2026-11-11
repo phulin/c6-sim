@@ -1050,12 +1050,11 @@ fn canal_plans(
         if a == b || a == plot || b == plot {
             continue;
         }
-        let mut districts = Vec::new();
-        let mut valid = true;
+        let mut combinations: Vec<Vec<CanalDistrictPlan>> = vec![vec![]];
         for side in [a, b] {
             let Some(tile) = map.tile(side) else {
                 unknown = true;
-                valid = false;
+                combinations.clear();
                 break;
             };
             if super::is_water(tile) || tile.city.is_some() {
@@ -1065,31 +1064,48 @@ fn canal_plans(
             if district_placement_inner(context, side, kind, &mut uncertain, Some(plot), true)
                 .is_err()
             {
-                valid = false;
+                combinations.clear();
                 break;
             }
             if uncertain.is_some() {
                 unknown = true;
-                valid = false;
+                combinations.clear();
                 break;
             }
-            let Some(ports) = crate::canals::ordinary_ports(map.geometry, side, Some(plot), |id| {
-                map.tile(id).cloned()
-            }) else {
-                unknown |= crate::canals::ordinary_topology(map.geometry, side, Some(plot), |id| {
+            let pairs = if let Some(id) = tile.district {
+                match map.districts.get(&id).map(|d| d.layout) {
+                    Some(DistrictLayout::NavalPassage { ports }) => Some(vec![*ports]),
+                    _ => Some(vec![]),
+                }
+            } else {
+                crate::canals::ordinary_port_pairs(map.geometry, side, Some(plot), |id| {
                     map.tile(id).cloned()
                 })
-                .is_none();
-                valid = false;
+            };
+            let Some(pairs) = pairs else {
+                unknown = true;
+                combinations.clear();
                 break;
             };
-            districts.push(CanalDistrictPlan {
-                plot: side,
-                kind: kind.clone(),
-                ports,
-            });
+            combinations = combinations
+                .into_iter()
+                .flat_map(|combination| {
+                    pairs
+                        .iter()
+                        .filter(|ports| ports.contains(&plot))
+                        .map(move |ports| {
+                            let mut next = combination.clone();
+                            next.push(CanalDistrictPlan {
+                                plot: side,
+                                kind: kind.clone(),
+                                ports: *ports,
+                            });
+                            next
+                        })
+                })
+                .collect();
         }
-        if valid && !districts.is_empty() {
+        for mut districts in combinations.into_iter().filter(|d| !d.is_empty()) {
             districts.sort_by_key(|d| d.plot);
             plans.push(CanalPlan {
                 axis: axis as u8,
@@ -1512,17 +1528,25 @@ fn eligibility(
             }
             let expected = if rules.districts[kind].naval_passage {
                 placed
-                    .and_then(|id| map.districts.get(&id).map(|d| d.layout.clone()))
+                    .and_then(|id| map.districts.get(&id).map(|d| vec![d.layout.clone()]))
                     .or_else(|| {
-                        crate::canals::ordinary_ports(map.geometry, *plot, None, |id| {
+                        crate::canals::ordinary_port_pairs(map.geometry, *plot, None, |id| {
                             map.tile(id).cloned()
                         })
-                        .map(|ports| DistrictLayout::NavalPassage { ports })
+                        .map(|pairs| {
+                            pairs
+                                .into_iter()
+                                .map(|ports| DistrictLayout::NavalPassage { ports })
+                                .collect()
+                        })
                     })
             } else {
-                Some(DistrictLayout::SinglePlot)
+                Some(vec![DistrictLayout::SinglePlot])
             };
-            if expected.as_ref().is_some_and(|expected| expected != layout) {
+            if expected
+                .as_ref()
+                .is_some_and(|expected| !expected.contains(layout))
+            {
                 return Err("district layout does not match its legal connection".into());
             }
             if let AcquisitionMethod::Purchase { faith } = method {
@@ -2029,20 +2053,30 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             .into_iter()
             .flat_map(|item| match item {
                 Production::District { kind, plot, .. } if rules.districts[&kind].naval_passage => {
-                    let layout = map
+                    let layouts = map
                         .districts
                         .values()
                         .find(|d| d.plot == plot && d.city == *city && d.kind == kind)
-                        .map(|d| d.layout.clone())
+                        .map(|d| vec![d.layout.clone()])
                         .or_else(|| {
-                            crate::canals::ordinary_ports(map.geometry, plot, None, |id| {
+                            crate::canals::ordinary_port_pairs(map.geometry, plot, None, |id| {
                                 map.tile(id).cloned()
                             })
-                            .map(|ports| DistrictLayout::NavalPassage { ports })
-                        });
-                    layout
-                        .map(|layout| Production::District { kind, plot, layout })
+                            .map(|pairs| {
+                                pairs
+                                    .into_iter()
+                                    .map(|ports| DistrictLayout::NavalPassage { ports })
+                                    .collect()
+                            })
+                        })
+                        .unwrap_or_default();
+                    layouts
                         .into_iter()
+                        .map(|layout| Production::District {
+                            kind: kind.clone(),
+                            plot,
+                            layout,
+                        })
                         .collect::<Vec<_>>()
                 }
                 Production::Wonder { kind, plot, .. } if crate::canals::is_panama(rules, &kind) => {

@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 /// Cost rules known to the unit's owner, independent of destination state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MovementCostProfile {
+    #[serde(default)]
+    naval: bool,
     embark_cost: Option<MovementPoints>,
     disembark_cost: Option<MovementPoints>,
     #[serde(default)]
@@ -33,6 +35,7 @@ pub fn cost_profile(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Movement
                 .then_some(MovementPoints::ONE)
         });
     Some(MovementCostProfile {
+        naval: definition.domain == Domain::Sea,
         embark_cost: transition_cost,
         disembark_cost: if definition.free_disembark {
             Some(MovementPoints::ZERO)
@@ -142,7 +145,9 @@ fn step_cost(
     let from_water = super::is_water(step.from);
     let to_water = super::is_water(step.to);
     let transition = profile.land_transition && from_water != to_water;
-    let price = if transition {
+    let price = if profile.naval {
+        MovementPoints::ONE
+    } else if transition {
         let directional_cost = if to_water {
             profile.embark_cost
         } else {
@@ -362,8 +367,18 @@ fn member_cost(
         embark_facility: embark_facility(game, from) || embark_facility(game, destination),
     };
     // Zone of control affects the actual remainder, never affordability.
-    let zone_of_control =
-        profile.affected_by_zone_of_control && super::zone_of_control(rules, game, unit.owner, to);
+    let zone_of_control = profile.affected_by_zone_of_control
+        && super::zone_of_control_for_domain(
+            rules,
+            game,
+            unit.owner,
+            to,
+            if game.board.get(to).is_some_and(super::is_water) {
+                Domain::Sea
+            } else {
+                definition.domain
+            },
+        );
     Ok((
         {
             let ordinary = step_cost(unit, profile, &step, zone_of_control);
@@ -459,6 +474,14 @@ pub fn observed_affordability(
     else {
         return Affordability::Unresolved;
     };
+    let naval_target = observation
+        .unit_movement
+        .get(&id)
+        .is_some_and(|caps| caps.domain == Domain::Sea)
+        || observation
+            .known_tiles
+            .get(&to)
+            .is_some_and(super::is_water);
     let zone_of_control = observation.units.iter().any(|(_, view)| {
         view.owner != observation.player_id
             && observation
@@ -467,14 +490,16 @@ pub fn observed_affordability(
                 .is_some_and(|player| player.at_war)
             && observation.visible.contains(&view.plot)
             && geometry.distance(view.plot, to) == Some(1)
-            && !observation
-                .known_river_edges
-                .contains(&(view.plot.min(to), view.plot.max(to)))
+            && (naval_target
+                || !observation
+                    .known_river_edges
+                    .contains(&(view.plot.min(to), view.plot.max(to))))
             && rules.units.get(&view.kind).is_some_and(|definition| {
-                observation
-                    .known_tiles
-                    .get(&to)
-                    .is_some_and(|tile| projects_zone_of_control(definition, super::is_water(tile)))
+                observation.known_tiles.get(&to).is_some_and(|_tile| {
+                    projects_zone_of_control(definition, naval_target)
+                        && (!naval_target
+                            || crate::canals::observed_naval_edge(observation, view.plot, to))
+                })
             })
     });
     let wonder = observation

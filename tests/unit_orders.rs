@@ -543,6 +543,7 @@ fn active_trader_pending_civilian_and_pending_apostle_choice_cannot_be_disbanded
     let origin = sim.game.players.get(OWNER).unwrap().cities[0];
     let destination = sim.game.players.get(PlayerId(1)).unwrap().cities[0];
     sim.game.trade_routes.insert(c6_sim::trade::TradeRoute {
+        path_domains: Vec::new(),
         owner: OWNER,
         origin,
         destination,

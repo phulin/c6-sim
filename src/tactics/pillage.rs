@@ -99,7 +99,12 @@ pub fn pillage_reward(
 ) -> Option<(Yields, i32)> {
     let mut yields = Yields::ZERO;
     let mut healing = 0;
-    match plunder(kind, district)? {
+    let reward_kind = if district && crate::canals::is_canal(rules, kind) {
+        "canal"
+    } else {
+        kind
+    };
+    match plunder(reward_kind, district)? {
         Plunder::Gold(n) => yields.gold = scaled_pillage_amount(rules, game, actor, n),
         Plunder::Faith(n) => yields.faith = scaled_pillage_amount(rules, game, actor, n),
         Plunder::Science(n) => yields.science = scaled_pillage_amount(rules, game, actor, n),
@@ -143,7 +148,7 @@ fn district_can_be_pillaged(
     construction == crate::production::ConstructionStatus::Complete
         && !pillaged
         && kind != "oppidum"
-        && plunder(base_kind(rules, kind), true).is_some()
+        && (crate::canals::is_canal(rules, kind) || plunder(base_kind(rules, kind), true).is_some())
 }
 
 pub(super) fn building_is_exposed<'a>(

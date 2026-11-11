@@ -542,6 +542,7 @@ fn treaty_favor_and_sovereignty_affect_real_upkeep_routes_and_unique_bonuses() {
     let dest = city(&mut game, cs, PlotId(5));
     district(&mut game, dest, PlotId(6), "campus", &[]);
     let route = TradeRoute {
+        path_domains: Vec::new(),
         owner: ACTOR,
         origin,
         destination: dest,

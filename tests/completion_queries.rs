@@ -128,6 +128,7 @@ fn current_alliance_changes_both_route_endpoints_and_expires() {
     let path = c6_sim::trade::find_path(&rules, &game, a, origin, destination)
         .expect("revealed land route within range");
     let route = c6_sim::trade::TradeRoute {
+        path_domains: Vec::new(),
         owner: a,
         origin,
         destination,
