@@ -1,5 +1,7 @@
 //! Typed, deterministic, approximate culture simulation. No native parity claim.
 mod corporations;
+mod dominance;
+pub use dominance::{DominanceFacts, culturally_dominates};
 mod options;
 mod people;
 pub use corporations::*;

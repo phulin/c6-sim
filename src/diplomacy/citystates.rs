@@ -2177,12 +2177,14 @@ pub fn observe_governors_citystates(
     GovernorCitystateObservation {
         governors: p.governors.clone(),
         city_states,
-        loyalty: p
-            .cities
-            .iter()
-            .filter(|&&id| game.cities.get(id).is_some_and(|c| c.owner == actor))
-            .map(|&id| (id, loyalty_breakdown(rules, game, id)))
-            .collect(),
+        loyalty: loyalty_breakdowns(
+            rules,
+            game,
+            p.cities
+                .iter()
+                .copied()
+                .filter(|&id| game.cities.get(id).is_some_and(|c| c.owner == actor)),
+        ),
         levies: game
             .systems
             .diplomacy

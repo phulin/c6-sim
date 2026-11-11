@@ -437,7 +437,7 @@ pub(crate) fn prepare(
         } => {
             let (city, owner) =
                 assessment::Assessment::truth(game, actor, id).start(*mission, *district)?;
-            let duration = mission_duration(rules, game, s.unwrap(), *mission);
+            let duration = mission_duration(rules, game, s.unwrap(), *mission, owner);
             return Ok(Plan::Start {
                 spy: id,
                 city,
@@ -689,9 +689,47 @@ pub struct Observation {
     pub prohibited_missions: BTreeSet<Mission>,
     #[serde(default)]
     pub barred_hosts: BTreeSet<PlayerId>,
+    /// Current start-time estimates for established owned agents, by mission.
+    /// Active due dates remain authoritative and are never recomputed.
+    #[serde(default)]
+    pub mission_turns: BTreeMap<UnitId, BTreeMap<Mission, u32>>,
 }
 pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
     Observation {
+        mission_turns: game
+            .systems
+            .espionage
+            .spies
+            .iter()
+            .filter(|(_, spy)| spy.owner == actor)
+            .filter_map(|(&id, spy)| {
+                let MissionState::Ready { owner, .. } = spy.status else {
+                    return None;
+                };
+                Some((
+                    id,
+                    MISSIONS
+                        .into_iter()
+                        .filter(|d| {
+                            host_allows_mission(
+                                actor,
+                                owner,
+                                game.players
+                                    .get(owner)
+                                    .map_or(PlayerKind::Major, |p| p.kind),
+                                d.mission,
+                            )
+                        })
+                        .map(|d| {
+                            (
+                                d.mission,
+                                mission_duration(rules, game, spy, d.mission, owner),
+                            )
+                        })
+                        .collect(),
+                ))
+            })
+            .collect(),
         agents: game
             .systems
             .espionage

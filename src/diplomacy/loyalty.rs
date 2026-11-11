@@ -39,13 +39,14 @@ pub fn loyalty_change(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 }
 pub fn loyalty_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> LoyaltyBreakdown {
     let counts = crate::civilization::court_love::work_counts(game);
-    loyalty_breakdown_with_works(rules, game, city, &counts)
+    loyalty_breakdown_with_works(rules, game, city, &counts, &citizen_pressure(game, city))
 }
 fn loyalty_breakdown_with_works(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     counts: &BTreeMap<CityId, i32>,
+    pressures: &BTreeMap<PlayerId, i64>,
 ) -> LoyaltyBreakdown {
     let Some(c) = game.cities.get(city) else {
         return LoyaltyBreakdown::default();
@@ -53,7 +54,6 @@ fn loyalty_breakdown_with_works(
     let Some(p) = game.players.get(c.owner) else {
         return LoyaltyBreakdown::default();
     };
-    let pressures = citizen_pressure(game, city);
     let own = pressures.get(&c.owner).copied().unwrap_or(0);
     let foreign = pressures
         .iter()
@@ -165,6 +165,13 @@ fn loyalty_breakdown_with_works(
 }
 /// Pressure scaled by twenty, preserving half-age factors without float arithmetic.
 pub fn citizen_pressure(game: &Game, city: CityId) -> BTreeMap<PlayerId, i64> {
+    citizen_pressure_with_facts(game, city, &crate::culture::DominanceFacts::new(game))
+}
+fn citizen_pressure_with_facts(
+    game: &Game,
+    city: CityId,
+    dominance: &crate::culture::DominanceFacts,
+) -> BTreeMap<PlayerId, i64> {
     let Some(c) = game.cities.get(city) else {
         return BTreeMap::new();
     };
@@ -224,6 +231,11 @@ pub fn citizen_pressure(game: &Game, city: CityId) -> BTreeMap<PlayerId, i64> {
                 .max(0),
             )
             * i64::from(project);
+        let value = if dominance.dominates(source.owner, c.owner) {
+            value * 125 / 100
+        } else {
+            value
+        };
         *pressure.entry(source.owner).or_default() += value;
     }
     pressure
@@ -354,16 +366,17 @@ fn reconcile_defections(
 pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let (mut events, transferred) = reconcile_defections(rules, game);
     let counts = crate::civilization::court_love::work_counts(game);
+    let dominance = crate::culture::DominanceFacts::new(game);
     let changes: Vec<_> = game
         .cities
         .iter()
         .map(|(id, c)| {
-            let pressure = citizen_pressure(game, id);
+            let pressure = citizen_pressure_with_facts(game, id, &dominance);
             let direct = crate::civilization::court_love::recipient(rules, game, id, &pressure);
             (
                 id,
                 c.owner,
-                loyalty_breakdown_with_works(rules, game, id, &counts).total()
+                loyalty_breakdown_with_works(rules, game, id, &counts, &pressure).total()
                     + crate::civilization::traits::city_loyalty(rules, game, id),
                 pressure,
                 direct,
@@ -463,4 +476,23 @@ pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         }
     }
     events
+}
+
+/// One immutable tourist scan per observation, rather than one per city.
+pub(super) fn loyalty_breakdowns(
+    rules: &Ruleset,
+    game: &Game,
+    cities: impl Iterator<Item = CityId>,
+) -> BTreeMap<CityId, LoyaltyBreakdown> {
+    let counts = crate::civilization::court_love::work_counts(game);
+    let dominance = crate::culture::DominanceFacts::new(game);
+    cities
+        .map(|id| {
+            let pressure = citizen_pressure_with_facts(game, id, &dominance);
+            (
+                id,
+                loyalty_breakdown_with_works(rules, game, id, &counts, &pressure),
+            )
+        })
+        .collect()
 }

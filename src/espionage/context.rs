@@ -39,11 +39,20 @@ pub(super) fn offensive_context(
     }
 }
 
-pub(super) fn mission_duration(rules: &Ruleset, game: &Game, spy: &Spy, mission: Mission) -> u32 {
+pub(super) fn mission_duration(
+    rules: &Ruleset,
+    game: &Game,
+    spy: &Spy,
+    mission: Mission,
+    target: PlayerId,
+) -> u32 {
     let offensive = mission != Mission::Counterspy;
     let percent = crate::environment::spy_time_percent(game, spy.owner, offensive) as i32
         + crate::ordinary_content::spy_duration_percent(rules, game, spy.owner)
-        - 25 * i32::from(spy.promotions.contains(&Promotion::Linguist));
+        - 25 * i32::from(spy.promotions.contains(&Promotion::Linguist))
+        - 50 * i32::from(
+            offensive && crate::culture::culturally_dominates(game, spy.owner, target),
+        );
     duration(
         mission_def(mission).duration,
         crate::environment::speed_percent(game),

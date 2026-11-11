@@ -355,6 +355,9 @@ pub(super) fn route_yields_for_viewer(
     {
         out.food += 200;
     }
+    if crate::culture::culturally_dominates(game, route.owner, b.owner) {
+        out.gold += 400;
+    }
     let policy_percent: i32 =
         crate::ordinary_content::active_policy_effects(rules, game, route.owner)
             .filter_map(|effect| {
