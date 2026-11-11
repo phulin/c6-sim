@@ -138,3 +138,63 @@ fn unknown_blockers_do_not_turn_validation_into_a_truth_oracle() {
         Sight::Unconfirmed
     );
 }
+
+#[test]
+fn city_bombardment_uses_clear_blocked_and_unknown_actor_rays() {
+    let (mut s, attacker, target, mid) = fixture();
+    let from = s.game.units.get(attacker).unwrap().plot;
+    let city = s.game.cities.insert(City {
+        owner: PlayerId(0),
+        plot: from,
+        hp: 200,
+        walls: 100,
+        ..Default::default()
+    });
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .cities
+        .push(city);
+    let command = c6_sim::tactics::Command::CityRangedAttack { city, target };
+    let offered = |s: &Simulator| {
+        let o = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
+        c6_sim::tactics::action_options(&s.rules, &o)
+            .into_iter()
+            .filter_map(|f| match f.choices {
+                ActionFamily::Tactics(c) if c.contains(&command) => Some(f.availability),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(!offered(&s).is_empty());
+    c6_sim::tactics::validate(&s.rules, &s.game, PlayerId(0), &command).unwrap();
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .known_plots
+        .get_mut(&mid)
+        .unwrap()
+        .feature = Some(Feature::Woods);
+    assert!(offered(&s).is_empty());
+    assert!(c6_sim::tactics::validate(&s.rules, &s.game, PlayerId(0), &command).is_err());
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .visible
+        .remove(&mid);
+    assert!(matches!(
+        offered(&s).as_slice(),
+        [Availability::Unconfirmed { .. }]
+    ));
+    let cmd = Command::System(c6_sim::systems::SystemCommand::Tactics(command));
+    let before = s.snapshot_json().unwrap();
+    assert!(s.execute(PlayerId(0), cmd.clone()).is_err());
+    assert_eq!(before, s.snapshot_json().unwrap());
+    s.game.board.get_mut(mid).unwrap().terrain = Terrain::Mountain;
+    let before = s.snapshot_json().unwrap();
+    assert!(s.execute(PlayerId(0), cmd).is_err());
+    assert_eq!(before, s.snapshot_json().unwrap());
+}
