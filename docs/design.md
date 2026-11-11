@@ -623,3 +623,23 @@ owns independent holy and wartime moments; only genuine transitions request
 those moments after the first-faith dedication hook. Schema 29/mechanics 38
 reject older pending-event/history contracts. Public-source choices and tests
 are documented in [shared conversion rules](shared-conversion-rules.md).
+
+
+## Ordinary government clauses
+
+Installed `GovernmentAbilities` provide bounded facts to the existing city,
+housing, production, combat/experience, trade, diplomacy and purchase owners.
+Active government resolution suppresses these facts during anarchy; legacy
+cards remain earned/slotted policies with their own membership and eligibility.
+Local building/wall/district predicates are shared where the clauses mean the
+same thing. A government never synthesizes a policy deck, rewrites stored city
+yields or introduces a second income ledger.
+
+The production contribution evaluator owns unit rates, while wonder/district
+production matches the actual order. Existing currency pricing owners apply the
+installed discount to both observed affordability and actual debit. One Favor
+settlement owns government base/walls and slotted-card income; the old global
+flat grant is removed. Inactive clauses skip local scans, and unit queries add no
+empire scan. Schema 29 remains, with mechanics revision 39 rejecting older rules
+fingerprints. See [ordinary governments](ordinary-governments.md) for the
+specific active clauses and remaining legacy-award/policy-economy gaps.

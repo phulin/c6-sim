@@ -49,11 +49,16 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
                 homes.into_iter()
                     .filter(|(_, city)| vacancies.get(city).is_some_and(|n| *n > 0))
                     .map(|(id, city)| {
-                        (id, (0..3).map(|index| Slot {
-                            city,
-                            building: "archaeological_museum".into(),
-                            index,
-                        }).collect())
+                        (
+                            id,
+                            (0..3)
+                                .map(|index| Slot {
+                                    city,
+                                    building: "archaeological_museum".into(),
+                                    index,
+                                })
+                                .collect(),
+                        )
                     })
                     .collect()
             }
@@ -77,7 +82,7 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
             })
             .collect(),
         naturalist_price: naturalist_cost(rules, game, actor),
-        rock_band_price: crate::rock_bands::purchase_cost(game, actor),
+        rock_band_price: crate::rock_bands::purchase_cost(rules, game, actor),
         remaining_prophets: remaining_prophets(game),
         religions_founded: game.world.religions.len(),
         religion_limit: crate::religion::religion_limit(game),

@@ -451,6 +451,10 @@ fn nobel_peace_counts_income_and_awards_existing_class_people() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     start(&rules, &mut game, ScoredKind::NobelPeace);
+    // Chiefdom has no tier Favor; use an actual recurring producer rather than
+    // the removed unconditional system-upkeep placeholder.
+    let city = game.players.get(actor).unwrap().cities[0];
+    district(&mut game, city, "holy_site", &["pagoda"]);
     c6_sim::systems::on_player_turn(&rules, &mut game, actor);
     assert!(game.systems.congress.scored[0].scores[&actor] > 0);
     let score = game.systems.congress.scored[0].scores[&actor];
@@ -511,11 +515,11 @@ fn nobel_physics_resources_and_literature_prices_apply_to_real_domains() {
     );
 
     start(&rules, &mut game, ScoredKind::NobelLiterature);
-    let price = c6_sim::rock_bands::purchase_cost(&game, actor);
+    let price = c6_sim::rock_bands::purchase_cost(&rules, &game, actor);
     c::on_gp_points(&mut game, actor, Class::Writer, 100);
     finish(&rules, &mut game);
     assert_eq!(
-        c6_sim::rock_bands::purchase_cost(&game, actor),
+        c6_sim::rock_bands::purchase_cost(&rules, &game, actor),
         price * 80 / 100
     );
     assert_eq!(c::rock_album_sales(&game, actor), 125);

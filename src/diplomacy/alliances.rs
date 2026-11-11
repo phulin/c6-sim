@@ -227,13 +227,7 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                     / 100;
             }
             xp += crate::ordinary_content::alliance_points_per_turn(rules, game, from);
-            if game
-                .players
-                .get(from)
-                .is_some_and(|p| p.active_government() == Some("democracy"))
-            {
-                xp += 25;
-            }
+            xp += crate::government::abilities(rules, game, from).map_or(0, |a| a.alliance_points);
         }
         xp += crate::civilization::complete::alliance_common_war_experience(rules, game, a.a, a.b)
             as i32;

@@ -215,6 +215,16 @@ fn policy_selector_matches(selector: &ProductionSelector, key: &str, unit: &Unit
 /// once, and clamp only the final output to i32 (the simulator's existing math).
 pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
     let mut contributions = Vec::new();
+    if let Some(key) = context.player.active_government()
+        && let Some(def) = context.rules.governments.get(key)
+        && def.abilities.unit_production_percent != 0
+    {
+        contributions.push(ProductionContribution {
+            rule: format!("government:{key}:units"),
+            source: ProductionRuleSource::Government(key.into()),
+            percent: def.abilities.unit_production_percent,
+        });
+    }
     for key in &context.player.policies {
         if let Some(policy) = context.rules.policies.get(key) {
             for (index, effect) in policy.effects.iter().enumerate() {

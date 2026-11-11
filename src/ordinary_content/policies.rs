@@ -1054,10 +1054,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                Housing(SpecialtyDistricts(1), 1),
-                Amenities(SpecialtyDistricts(1), 1),
-            ],
+            effects: vec![Housing(DistrictPresent, 1), Amenities(DistrictPresent, 1)],
         },
         PolicyRule {
             key: "gov_communism",
@@ -1144,7 +1141,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![WallHousing(1)],
+            effects: vec![
+                WallHousing(1),
+                FavorPerBuilding("renaissance_walls".into(), 2),
+            ],
         },
         PolicyRule {
             key: "gov_oligarchy",

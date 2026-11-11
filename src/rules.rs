@@ -533,12 +533,35 @@ pub struct GovernmentDef {
     pub requirements: Requirements,
     pub modifiers: Vec<Modifier>,
 }
-/// Bounded city/project/resource abilities supplied by the installed government.
+/// Bounded active clauses supplied by the installed government to domain owners.
 /// Percentages add to their existing yield category before its integer rounding.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GovernmentAbilities {
     pub unit_combat: Option<GovernmentUnitCombat>,
+    /// Local clauses are independent of policy-card membership.
+    /// Hundredths per operating local government building (including the Palace).
+    pub government_building_yields: Yields,
+    /// Hundredths per citizen with an assigned Governor, before establishment.
+    pub governor_citizen_yields: Yields,
+    pub established_governor_gold_percent: i32,
+    pub district_housing: i32,
+    pub district_amenities: i32,
+    pub wall_housing: i32,
+    /// Whole Favor per owner settlement, replacing the old global flat grant.
+    pub favor_per_turn: i32,
+    pub renaissance_walls_favor: i32,
+    pub experience_percent: i32,
+    pub great_people_percent: i32,
+    pub influence_percent: i32,
+    pub friendly_trade_yields: Yields,
+    pub alliance_points: i32,
+    pub war_weariness_percent: i32,
+    pub gold_purchase_discount: i32,
+    pub faith_purchase_discount: i32,
+    pub wonder_production_percent: i32,
+    pub district_production_percent: i32,
+    pub unit_production_percent: i32,
     pub power_per_city: u32,
     pub project_production_percent: i32,
     pub tourism_percent: i32,

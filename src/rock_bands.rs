@@ -72,7 +72,7 @@ fn state(game: &Game) -> &State {
 fn state_mut(game: &mut Game) -> &mut State {
     &mut game.systems.culture.rock_bands
 }
-pub fn purchase_cost(game: &Game, actor: PlayerId) -> i32 {
+pub fn purchase_cost(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     let n = state(game)
         .purchased
         .get(&actor)
@@ -83,17 +83,10 @@ pub fn purchase_cost(game: &Game, actor: PlayerId) -> i32 {
     let base = base
         .saturating_mul(crate::environment::speed_percent(game).min(i32::MAX as u32) as i32)
         / 100;
-    let base = base.saturating_mul(
-        if game
-            .players
-            .get(actor)
-            .is_some_and(|p| p.active_government() == Some("theocracy"))
-        {
-            85
-        } else {
-            100
-        },
-    ) / 100;
+    let base = (i64::from(base)
+        * i64::from((100 - crate::government::purchase_discount(rules, game, actor, true)).max(0))
+        / 100)
+        .clamp(0, i64::from(i32::MAX)) as i32;
     (i64::from(base) * i64::from(100 - crate::congress::rock_purchase_discount(game, actor)) / 100)
         as i32
 }
@@ -271,7 +264,7 @@ pub fn validate(
         Command::Purchase { city, name } => {
             valid_name(name)
                 && p.civics.contains("cold_war")
-                && p.faith >= purchase_cost(game, actor)
+                && p.faith >= purchase_cost(rules, game, actor)
                 && game.cities.get(*city).is_some_and(|c| c.owner == actor)
                 && crate::query::deployment_plot(rules, game, *city, "rock_band").is_some()
         }
@@ -376,7 +369,7 @@ pub fn performance_stars(rng: &mut crate::rng::Rng, level: u8) -> u8 {
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     match cmd {
         Command::Purchase { city, name } => {
-            let cost = purchase_cost(game, actor);
+            let cost = purchase_cost(rules, game, actor);
             let plot = crate::query::deployment_plot(rules, game, city, "rock_band").unwrap();
             let unit = crate::lifecycle::insert_unit(
                 game,

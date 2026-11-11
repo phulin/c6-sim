@@ -39,7 +39,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 29, matching installed definitions
-and mechanics revision 38. Older contracts reject explicitly. These JSON
+and mechanics revision 39. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -260,3 +260,14 @@ reconstructing an event's cause or first-conversion history. Mechanics revision
 with repeat wartime moments and separate holy/war identities. See
 [shared conversions](shared-conversion-rules.md) for the explicit source,
 recurrence and Taj profiles.
+
+
+Mechanics revision 39 adds bounded Tier 1–3 government clauses to
+`GovernmentDef.abilities`; active-government resolution remains the suppression
+boundary. Contextual city/housing, unit production, XP, Great Person points,
+trade/alliance/influence/weariness, Favor and purchase calculations consume
+installed facts without stock-name fallbacks. Currency discounts use the
+existing advertised-price/admission/debit paths. `rock_bands::purchase_cost`
+now takes `&Ruleset` before `&Game` and actor. No authoritative Game fields were
+added. See [ordinary governments](ordinary-governments.md) for supported price
+scope, explicit rounding/operationality profiles and deferred lifecycle rules.

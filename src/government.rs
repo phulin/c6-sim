@@ -192,6 +192,37 @@ pub(crate) fn city_production_percent(rules: &Ruleset, game: &Game, city: CityId
         .count() as i32;
     a.production_percent_per_district.saturating_mul(count)
 }
+pub(crate) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> crate::yields::Yields {
+    let Some(c) = game.cities.get(city) else {
+        return crate::yields::Yields::ZERO;
+    };
+    let Some(a) = abilities(rules, game, c.owner) else {
+        return crate::yields::Yields::ZERO;
+    };
+    let mut y = if a.government_building_yields == crate::yields::Yields::ZERO {
+        crate::yields::Yields::ZERO
+    } else {
+        a.government_building_yields.scale_percent(
+            crate::ordinary_content::government_building_count(rules, game, city)
+                .saturating_mul(100),
+        )
+    };
+    if c.governor.is_some() {
+        y += a
+            .governor_citizen_yields
+            .scale_percent((c.population as i32).saturating_mul(100));
+    }
+    y
+}
+pub(crate) fn purchase_discount(rules: &Ruleset, game: &Game, actor: PlayerId, faith: bool) -> i32 {
+    abilities(rules, game, actor).map_or(0, |a| {
+        if faith {
+            a.faith_purchase_discount
+        } else {
+            a.gold_purchase_discount
+        }
+    })
+}
 pub(crate) fn tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     abilities(rules, game, actor).map_or(0, |a| a.tourism_percent)
 }

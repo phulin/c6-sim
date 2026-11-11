@@ -342,6 +342,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     y += crate::religion::city_yields(rules, game, id);
     y += crate::ordinary_content::city_yields(rules, game, id);
     y.culture += crate::government::city_culture(rules, game, id);
+    y += crate::government::city_yields(rules, game, id);
     y += crate::civilization::traits::city_yields(rules, game, id);
     y += crate::culture::city_yields(rules, game, id);
     y += crate::environment::city_yield_adjustment(rules, game, id);
@@ -349,6 +350,15 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     let mut percent = crate::civilization::traits::city_yield_percent_by_type(rules, game, id)
         + crate::ordinary_content::city_yield_percent(rules, game, id);
     percent.production += crate::government::city_production_percent(rules, game, id);
+    percent.gold += crate::government::abilities(rules, game, c.owner).map_or(0, |a| {
+        if a.established_governor_gold_percent != 0
+            && crate::diplomacy::established_governor(game, id).is_some()
+        {
+            a.established_governor_gold_percent
+        } else {
+            0
+        }
+    });
     percent.science +=
         crate::culture::corporation_city_bonus(game, id, crate::culture::IndustryBonus::Science);
     percent.culture +=
@@ -1281,6 +1291,11 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
             + crate::religion::production_bonus(rules, game, city, p)
             + crate::culture::production_percent(rules, game, city, p)
             + crate::ordinary_content::production_percent(rules, game, city, p)
+            + crate::government::abilities(rules, game, c.owner).map_or(0, |a| match p {
+                Production::District { .. } => a.district_production_percent,
+                Production::Wonder { .. } => a.wonder_production_percent,
+                _ => 0,
+            })
             + match p {
                 Production::Building(_) => crate::culture::corporation_city_bonus(
                     game,
@@ -1451,7 +1466,10 @@ pub fn purchase_percent(
     let ordinary = owner.map_or(0, |actor| {
         crate::ordinary_content::purchase_percent(rules, game, actor, item)
     });
-    let percent = (base - discount + ordinary).max(0);
+    let government = owner.map_or(0, |actor| {
+        crate::government::purchase_discount(rules, game, actor, faith)
+    });
+    let percent = (base - discount + ordinary - government).max(0);
     let policy_cost = match (owner, item) {
         (Some(actor), Production::Unit(key)) => {
             crate::ordinary_content::unit_production_cost_percent(rules, game, actor, key.as_str())
@@ -1486,7 +1504,7 @@ pub fn purchase_cost(
     if faith && let Production::Unit(kind) = item {
         match kind.as_str() {
             "naturalist" => return Some(crate::culture::naturalist_cost(rules, game, actor)),
-            "rock_band" => return Some(crate::rock_bands::purchase_cost(game, actor)),
+            "rock_band" => return Some(crate::rock_bands::purchase_cost(rules, game, actor)),
             _ => {}
         }
     }

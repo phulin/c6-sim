@@ -280,7 +280,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     };
     rock_bands::validate(&r, &g, actor, &purchase).unwrap();
     rock_bands::apply(&r, &mut g, actor, purchase);
-    assert_eq!(rock_bands::purchase_cost(&g, actor), 70000);
+    assert_eq!(rock_bands::purchase_cost(&r, &g, actor), 70000);
     let unit = *g.systems.culture.rock_bands.bands.keys().next().unwrap();
     let sampled = g.systems.culture.rock_bands.bands[&unit].offered.clone();
     assert_eq!(sampled.len(), 3);
@@ -384,8 +384,8 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         2 * culture::naturalist_cost(&r, &g, actor)
     );
     assert_eq!(
-        rock_bands::purchase_cost(&flower.game, actor),
-        rock_bands::purchase_cost(&g, actor)
+        rock_bands::purchase_cost(&r, &flower.game, actor),
+        rock_bands::purchase_cost(&r, &g, actor)
     );
     let mut wartime = flower.game.clone();
     wartime.diplomacy.relation_mut(actor, other).at_war = true;

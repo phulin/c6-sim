@@ -413,7 +413,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
     }
     trace
 }
-pub(crate) fn settle_policy_favor(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+pub(crate) fn settle_favor(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let favor = active_policy_effects(rules, game, actor)
         .map(|e| match e {
             PolicyEffect::Favor(n) => *n,
@@ -427,7 +427,22 @@ pub(crate) fn settle_policy_favor(rules: &Ruleset, game: &mut Game, actor: Playe
             _ => 0,
         })
         .sum::<i32>();
-    crate::congress::add_favor(game, actor, favor);
+    let government = crate::government::abilities(rules, game, actor).map_or(0, |a| {
+        a.favor_per_turn
+            + if a.renaissance_walls_favor == 0 {
+                0
+            } else {
+                a.renaissance_walls_favor
+                    * game
+                        .cities
+                        .iter()
+                        .filter(|(id, c)| {
+                            c.owner == actor && has_building(rules, game, *id, "renaissance_walls")
+                        })
+                        .count() as i32
+            }
+    });
+    crate::congress::add_favor(game, actor, favor + government);
 }
 
 /// Pending automatic rewards are exposed semantically and remain in snapshots when deployment is full.

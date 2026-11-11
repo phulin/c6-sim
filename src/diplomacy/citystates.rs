@@ -1035,9 +1035,11 @@ pub fn advance_envoy_influence(rules: &Ruleset, game: &mut Game) {
                 .sum();
             let base = if p.in_anarchy() { 0 } else { base };
             let mut rate = (base + buildings + alliance_envoy_points(game, id)) * 100 + policy;
-            if p.active_government() == Some("monarchy") {
-                rate = rate * 150 / 100;
-            }
+            rate = rate
+                * (100
+                    + crate::government::abilities(rules, game, id)
+                        .map_or(0, |a| a.influence_percent))
+                / 100;
             Some((id, rate, threshold * 100, envoys))
         })
         .collect();

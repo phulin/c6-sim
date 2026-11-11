@@ -2004,35 +2004,26 @@ fn add_improvements_resources(r: &mut Ruleset) {
 
 fn add_governments(r: &mut Ruleset) {
     for (id, name, civic, military, economic, diplomatic, wildcard, effect) in [
-        (
-            "chiefdom",
-            "Chiefdom",
-            "",
-            1,
-            1,
-            0,
-            0,
-            Effect::FlatYields(Yields::ZERO),
-        ),
+        ("chiefdom", "Chiefdom", "", 1, 1, 0, 0, None),
         (
             "autocracy",
             "Autocracy",
             "political_philosophy",
-            2,
             1,
-            0,
             1,
-            Effect::ProductionPercent(10),
+            1,
+            1,
+            None,
         ),
         (
             "oligarchy",
             "Oligarchy",
             "political_philosophy",
+            2,
             1,
+            0,
             1,
-            1,
-            1,
-            Effect::CombatStrength(4),
+            None,
         ),
         (
             "classical_republic",
@@ -2042,27 +2033,18 @@ fn add_governments(r: &mut Ruleset) {
             2,
             1,
             1,
-            Effect::Amenities(1),
+            None,
         ),
-        (
-            "monarchy",
-            "Monarchy",
-            "divine_right",
-            3,
-            1,
-            1,
-            1,
-            Effect::Housing(2),
-        ),
+        ("monarchy", "Monarchy", "divine_right", 2, 1, 1, 2, None),
         (
             "merchant_republic",
             "Merchant Republic",
             "exploration",
             1,
             2,
-            1,
             2,
-            Effect::TradeCapacity(2),
+            1,
+            None,
         ),
         (
             "theocracy",
@@ -2072,21 +2054,9 @@ fn add_governments(r: &mut Ruleset) {
             2,
             1,
             1,
-            Effect::ReligiousStrength(5),
+            Some(Effect::ReligiousStrength(5)),
         ),
-        (
-            "democracy",
-            "Democracy",
-            "democracy",
-            1,
-            3,
-            2,
-            2,
-            Effect::YieldPercent(Yields {
-                gold: 15,
-                ..Yields::ZERO
-            }),
-        ),
+        ("democracy", "Democracy", "democracy", 1, 3, 2, 2, None),
         (
             "fascism",
             "Fascism",
@@ -2095,18 +2065,9 @@ fn add_governments(r: &mut Ruleset) {
             1,
             1,
             2,
-            Effect::CombatStrength(5),
+            Some(Effect::CombatStrength(5)),
         ),
-        (
-            "communism",
-            "Communism",
-            "communism",
-            3,
-            3,
-            1,
-            1,
-            Effect::ProductionPercent(15),
-        ),
+        ("communism", "Communism", "communism", 3, 3, 1, 1, None),
         (
             "digital_democracy",
             "Digital Democracy",
@@ -2115,7 +2076,7 @@ fn add_governments(r: &mut Ruleset) {
             1,
             3,
             5,
-            Effect::Amenities(2),
+            Some(Effect::Amenities(2)),
         ),
         (
             "synthetic_technocracy",
@@ -2125,7 +2086,7 @@ fn add_governments(r: &mut Ruleset) {
             3,
             1,
             5,
-            Effect::FlatYields(Yields::ZERO),
+            None,
         ),
         (
             "corporate_libertarianism",
@@ -2135,16 +2096,16 @@ fn add_governments(r: &mut Ruleset) {
             1,
             1,
             5,
-            Effect::YieldPercent(Yields {
+            Some(Effect::YieldPercent(Yields {
                 science: -10,
                 ..Yields::ZERO
-            }),
+            })),
         ),
     ] {
         let target = match effect {
-            Effect::CombatStrength(_) | Effect::ReligiousStrength(_) => Target::Unit,
-            Effect::TradeCapacity(_) => Target::Player,
-            Effect::YieldPercent(_) if id == "corporate_libertarianism" => Target::Player,
+            Some(Effect::CombatStrength(_) | Effect::ReligiousStrength(_)) => Target::Unit,
+            Some(Effect::TradeCapacity(_)) => Target::Player,
+            Some(Effect::YieldPercent(_)) if id == "corporate_libertarianism" => Target::Player,
             _ => Target::City,
         };
         r.governments.insert(
@@ -2157,7 +2118,10 @@ fn add_governments(r: &mut Ruleset) {
                 wildcard_slots: wildcard,
                 requirements: requirements("", civic, ""),
                 modifiers: {
-                    let mut modifiers = vec![modifier(target, effect)];
+                    let mut modifiers: Vec<_> = effect
+                        .into_iter()
+                        .map(|effect| modifier(target, effect))
+                        .collect();
                     if id == "communism" {
                         modifiers.push(modifier(
                             Target::Player,
@@ -2170,13 +2134,85 @@ fn add_governments(r: &mut Ruleset) {
                     modifiers
                 },
                 abilities: match id {
+                    "autocracy" => GovernmentAbilities {
+                        government_building_yields: yields(1, 1, 1, 1, 1, 1),
+                        wonder_production_percent: 10,
+                        favor_per_turn: 1,
+                        ..Default::default()
+                    },
+                    "oligarchy" => GovernmentAbilities {
+                        unit_combat: Some(GovernmentUnitCombat {
+                            strength: 4,
+                            classes: vec![
+                                UnitClass::Melee,
+                                UnitClass::AntiCavalry,
+                                UnitClass::NavalMelee,
+                            ],
+                            excluded_units: vec![],
+                        }),
+                        experience_percent: 20,
+                        favor_per_turn: 1,
+                        ..Default::default()
+                    },
+                    "classical_republic" => GovernmentAbilities {
+                        district_housing: 1,
+                        district_amenities: 1,
+                        great_people_percent: 15,
+                        favor_per_turn: 1,
+                        ..Default::default()
+                    },
+                    "monarchy" => GovernmentAbilities {
+                        wall_housing: 1,
+                        renaissance_walls_favor: 2,
+                        influence_percent: 50,
+                        favor_per_turn: 2,
+                        ..Default::default()
+                    },
+                    "merchant_republic" => GovernmentAbilities {
+                        established_governor_gold_percent: 10,
+                        district_production_percent: 15,
+                        favor_per_turn: 2,
+                        ..Default::default()
+                    },
+                    "theocracy" => GovernmentAbilities {
+                        governor_citizen_yields: Yields {
+                            faith: 50,
+                            ..Yields::ZERO
+                        },
+                        faith_purchase_discount: 15,
+                        favor_per_turn: 2,
+                        ..Default::default()
+                    },
+                    "democracy" => GovernmentAbilities {
+                        friendly_trade_yields: yields(4, 4, 0, 0, 0, 0),
+                        alliance_points: 25,
+                        gold_purchase_discount: 15,
+                        favor_per_turn: 3,
+                        ..Default::default()
+                    },
+                    "fascism" => GovernmentAbilities {
+                        war_weariness_percent: -15,
+                        unit_production_percent: 50,
+                        favor_per_turn: 3,
+                        ..Default::default()
+                    },
+                    "communism" => GovernmentAbilities {
+                        governor_citizen_yields: Yields {
+                            production: 60,
+                            ..Yields::ZERO
+                        },
+                        favor_per_turn: 3,
+                        ..Default::default()
+                    },
                     "synthetic_technocracy" => GovernmentAbilities {
+                        favor_per_turn: 4,
                         power_per_city: 3,
                         project_production_percent: 30,
                         tourism_percent: -10,
                         ..Default::default()
                     },
                     "digital_democracy" => GovernmentAbilities {
+                        favor_per_turn: 4,
                         culture_per_specialty_district: 200,
                         unit_combat: Some(GovernmentUnitCombat {
                             strength: -3,
@@ -2199,6 +2235,7 @@ fn add_governments(r: &mut Ruleset) {
                         ..Default::default()
                     },
                     "corporate_libertarianism" => GovernmentAbilities {
+                        favor_per_turn: 4,
                         production_districts: vec!["commercial_hub".into(), "encampment".into()],
                         production_percent_per_district: 10,
                         strategic_accumulation_per_improved_deposit: 1,

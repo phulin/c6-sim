@@ -99,15 +99,9 @@ fn shared_policy_yields(
             out += if incoming { *target } else { *origin };
         }
     }
-    if owner != destination
-        && friendly_trade(game, owner, destination)
-        && game
-            .players
-            .get(owner)
-            .is_some_and(|p| p.active_government() == Some("democracy"))
-    {
-        out.food += 400;
-        out.production += 400;
+    if owner != destination && friendly_trade(game, owner, destination) {
+        out += crate::government::abilities(rules, game, owner)
+            .map_or(Yields::ZERO, |a| a.friendly_trade_yields);
     }
     out
 }

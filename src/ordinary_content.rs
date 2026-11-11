@@ -27,6 +27,8 @@ pub enum TradeScope {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CityCondition<K = Key> {
+    /// Any operational placed district except the City Center; includes non-specialty districts.
+    DistrictPresent,
     All,
     Capital,
     SpecialtyDistricts(u32),

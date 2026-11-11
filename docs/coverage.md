@@ -95,8 +95,12 @@ specialty Culture, unit strength, power, strategic income and Tourism settlement
 suppresses government/card benefits and generated national income, preserves
 asset-transfer accounting, and expires at the next own activation after its
 complete owner-settlement interval. Repeat/speed timing and grant distinctions
-follow an explicit approximate profile. Earlier-government clauses and legacy
-details still need work; this is not complete government coverage.
+follow an explicit approximate profile. [Ordinary Tier 1–3 governments](ordinary-governments.md)
+now have their bounded active city, production, combat/experience, trade,
+diplomacy and purchase clauses, plus current slots. Installed definitions replace
+broad placeholders and stock-name fallbacks. Government/card Favor settles once;
+tier-four governments use the same base-Favor owner. Government Plaza legacy
+award lifecycle and paid policy changes remain incomplete.
 
 [Basil's cavalry city damage](basil-city-damage.md) now reaches ordinary melee
 combat: matching-current-majority cities take normal wall and HP damage from
@@ -145,6 +149,6 @@ and founded-faith quests remain independent of Fez actor history; explicit
 Spread alone invokes the documented promise/emergency profile. Wartime moments
 recur on genuine transitions and stack with a separate first-only holy moment.
 Fez source/history, passive base moments, holy recurrence and component-wise
-Taj eligibility retain explicit public-source interpretations. Ordinary Tier
-1–3 government effects are the next shared-content priority; this does not
-certify complete religion or government coverage.
+Taj eligibility retain explicit public-source interpretations. Shared government
+content is documented above; these additions do not certify complete religion
+or government coverage.

@@ -739,6 +739,23 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         )?;
     }
     for d in rules.governments.values() {
+        let a = &d.abilities;
+        require(
+            (0..=100).contains(&a.gold_purchase_discount)
+                && (0..=100).contains(&a.faith_purchase_discount)
+                && a.favor_per_turn >= 0
+                && a.renaissance_walls_favor >= 0
+                && a.production_districts
+                    .iter()
+                    .all(|k| rules.districts.contains_key(k))
+                && a.unit_combat.as_ref().is_none_or(|combat| {
+                    combat
+                        .excluded_units
+                        .iter()
+                        .all(|k| rules.units.contains_key(k))
+                }),
+            "invalid government abilities",
+        )?;
         validate_requirements(rules, &d.requirements)?;
         validate_modifiers(rules, &d.modifiers)?;
     }

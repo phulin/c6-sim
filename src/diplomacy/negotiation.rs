@@ -519,12 +519,8 @@ pub fn record_combat(
     if !foreign && home_immune {
         return;
     }
-    let government_modifier = -15
-        * i32::from(
-            game.players
-                .get(actor)
-                .is_some_and(|p| p.active_government() == Some("fascism")),
-        );
+    let government_modifier =
+        crate::government::abilities(rules, game, actor).map_or(0, |a| a.war_weariness_percent);
     let era = (game.world.era as usize).min(4);
     let surprise = game
         .systems

@@ -76,6 +76,7 @@ pub fn city_condition<K: AsRef<str>>(
     };
     match condition {
         CityCondition::All => true,
+        CityCondition::DistrictPresent => has_district(game, city),
         CityCondition::Capital => game
             .players
             .get(c.owner)
@@ -111,6 +112,39 @@ pub fn city_condition<K: AsRef<str>>(
             .zip(crate::geography::current_capital_continent(game, c.owner))
             .is_some_and(|(a, b)| a != b),
     }
+}
+/// The City Center itself does not qualify; completed non-specialty districts do.
+pub fn has_district(game: &Game, city: CityId) -> bool {
+    game.cities
+        .get(city)
+        .into_iter()
+        .flat_map(|c| &c.districts)
+        .filter_map(|id| game.districts.get(*id))
+        .any(|d| crate::production::district_operational(d) && d.kind != "city_center")
+}
+pub fn government_building_count(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    c.districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .filter(|d| {
+            crate::production::district_operational(d)
+                && ["government_plaza", "diplomatic_quarter"]
+                    .iter()
+                    .any(|kind| {
+                        crate::civilization::is_kind(
+                            rules,
+                            crate::civilization::ContentKind::District,
+                            &d.kind,
+                            kind,
+                        )
+                    })
+        })
+        .map(|d| d.operating_buildings().count() as i32)
+        .sum::<i32>()
+        + i32::from(crate::capital::has_palace(game, city))
 }
 fn suzerains(game: &Game, actor: PlayerId) -> i32 {
     game.players
@@ -165,21 +199,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                 out += times(*y, c.population as i32)
             }
             PolicyEffect::GovernmentBuildingYields(y) => {
-                let n = c
-                    .districts
-                    .iter()
-                    .filter_map(|d| game.districts.get(*d))
-                    .filter(|d| {
-                        crate::production::district_operational(d)
-                            && matches!(d.kind.as_str(), "government_plaza" | "diplomatic_quarter")
-                    })
-                    .map(|d| d.operating_buildings().count() as i32)
-                    .sum::<i32>()
-                    + i32::from(
-                        game.players
-                            .get(c.owner)
-                            .is_some_and(|p| p.capital == Some(city)),
-                    );
+                let n = government_building_count(rules, game, city);
                 out += times(*y, n)
             }
             PolicyEffect::WonderCulture(n) => {
@@ -365,6 +385,33 @@ pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEva
             }
         }
     }
+    if let Some(player) = evaluation.game.players.get(evaluation.city.owner)
+        && let Some(key) = player.active_government()
+        && let Some(def) = evaluation.rules.governments.get(key)
+    {
+        if def.abilities.district_housing != 0 && has_district(evaluation.game, evaluation.city_id)
+        {
+            evaluation.add(
+                HousingSource::Government(key),
+                HousingEffect::Flat(def.abilities.district_housing),
+            );
+        }
+        for wall in ["ancient_walls", "medieval_walls", "renaissance_walls"]
+            .into_iter()
+            .filter(|_| def.abilities.wall_housing != 0)
+        {
+            evaluation.add(
+                HousingSource::GovernmentWall {
+                    government: key,
+                    wall,
+                },
+                HousingEffect::PolicyWall {
+                    amount: def.abilities.wall_housing,
+                    wall,
+                },
+            );
+        }
+    }
     infrastructure_housing_sources(evaluation);
     ordinary_building_housing_sources(evaluation);
 }
@@ -375,12 +422,20 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let mut n = active_policy_effects(rules, game, c.owner)
-        .map(|e| match e {
-            PolicyEffect::Amenities(cond, n) if city_condition(rules, game, city, cond) => *n,
-            _ => 0,
-        })
-        .sum::<i32>();
+    let government = crate::government::abilities(rules, game, c.owner).map_or(0, |a| {
+        if a.district_amenities != 0 && has_district(game, city) {
+            a.district_amenities
+        } else {
+            0
+        }
+    });
+    let mut n = government
+        + active_policy_effects(rules, game, c.owner)
+            .map(|e| match e {
+                PolicyEffect::Amenities(cond, n) if city_condition(rules, game, city, cond) => *n,
+                _ => 0,
+            })
+            .sum::<i32>();
     for (key, source, e) in wonder_effects(rules, game, c.owner) {
         n += match *e {
             WonderEffect::EmpireAmenities(n) => n,

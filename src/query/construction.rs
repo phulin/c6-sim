@@ -65,7 +65,11 @@ pub(crate) struct DistrictPurchasePlan {
     pub(crate) site: DistrictPurchaseSite,
 }
 
-fn district_purchase_terms(game: &Game, city: CityId) -> Option<DistrictPurchaseTerms> {
+fn district_purchase_terms(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+) -> Option<DistrictPurchaseTerms> {
     use crate::diplomacy::GovernorPurchaseCurrency;
     let currency = match crate::diplomacy::district_purchase_currency(game, city)? {
         GovernorPurchaseCurrency::Gold => Currency::Gold,
@@ -74,7 +78,14 @@ fn district_purchase_terms(game: &Game, city: CityId) -> Option<DistrictPurchase
     Some(DistrictPurchaseTerms {
         currency,
         governor_percent: crate::diplomacy::district_purchase_cost_percent(game, city),
-        city_percent: crate::civilization::complete::city_purchase_percent(game, city),
+        city_percent: (crate::civilization::complete::city_purchase_percent(game, city)
+            - crate::government::purchase_discount(
+                rules,
+                game,
+                game.cities.get(city)?.owner,
+                currency == Currency::Faith,
+            ))
+        .max(0),
     })
 }
 
@@ -85,7 +96,7 @@ pub(super) fn truth_district_purchase_cost(
     item: &Production,
     currency: Currency,
 ) -> Option<i32> {
-    district_purchase_terms(game, city)?.cost(
+    district_purchase_terms(rules, game, city)?.cost(
         super::production_cost_in_city(rules, game, city, item)?,
         currency,
     )
@@ -351,7 +362,7 @@ pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Construct
             .chain(rules.projects.keys().cloned().map(Production::Project))
             .collect();
         if let Some(mut city) = city_facts(rules, game, id, &items) {
-            city.district_purchase = district_purchase_terms(game, id);
+            city.district_purchase = district_purchase_terms(rules, game, id);
             facts.cities.insert(id, city);
         }
         facts.protected_plots.extend(
@@ -743,7 +754,7 @@ pub(crate) fn confirm_spatial_acquisition(
     }
     let city_facts = CityConstructionFacts {
         extra_specialty_districts: extra_specialty_districts(game, city),
-        district_purchase: currency.and_then(|_| district_purchase_terms(game, city)),
+        district_purchase: currency.and_then(|_| district_purchase_terms(rules, game, city)),
         ..Default::default()
     };
     let context = ConstructionContext {
@@ -1837,7 +1848,7 @@ fn truth_acquisition_assessment(
     if matches!(item, Production::District { .. })
         && matches!(method, AcquisitionMethod::Purchase { .. })
     {
-        cf.district_purchase = district_purchase_terms(game, city);
+        cf.district_purchase = district_purchase_terms(rules, game, city);
     }
     let mut facts = placement_facts(game, c.owner);
     facts.protected_plots.extend(

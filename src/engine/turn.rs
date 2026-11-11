@@ -114,7 +114,7 @@ fn settle_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: 
 }
 
 fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
-    crate::ordinary_content::settle_policy_favor(rules, game, actor);
+    crate::ordinary_content::settle_favor(rules, game, actor);
     crate::civilization::complete::settle_recurring_yields(rules, game, actor);
     crate::unit_economy::settle_resources(rules, game, actor);
     events.extend(crate::environment::on_player_turn(rules, game, actor));

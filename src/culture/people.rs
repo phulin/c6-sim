@@ -2745,11 +2745,8 @@ pub fn great_people_points_per_turn(
             *points.entry(class).or_default() += n;
         }
     }
-    let mut percent = if p.active_government() == Some("classical_republic") {
-        115
-    } else {
-        100
-    };
+    let mut percent = 100
+        + crate::government::abilities(rules, game, actor).map_or(0, |a| a.great_people_percent);
     for effect in crate::ordinary_content::active_policy_effects(rules, game, actor) {
         match effect {
             crate::ordinary_content::PolicyEffect::GreatPeople {

@@ -275,13 +275,9 @@ pub fn purchase_cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> 
         } else {
             count * 500
         };
-    if game
-        .players
-        .get(actor)
-        .is_some_and(|p| p.active_government() == Some("theocracy"))
-    {
-        cost = cost * 85 / 100;
-    }
+    cost = cost
+        * i64::from((100 - crate::government::purchase_discount(rules, game, actor, true)).max(0))
+        / 100;
     let wonder_discount: i32 = crate::ordinary_content::wonder_effects(rules, game, actor)
         .filter_map(|(_, _, effect)| match effect {
             crate::ordinary_content::WonderEffect::ReligiousUnitPurchaseDiscount(key, percent)
@@ -1668,16 +1664,6 @@ fn strength_bonus(rules: &Ruleset, game: &Game, u: &Unit) -> i32 {
         .map(|(id, _)| crate::diplomacy::religious_strength_bonus(game, id))
         .max()
         .unwrap_or(0);
-    let fallback_government = if p.active_government() == Some("theocracy")
-        && !rules.governments.get(&p.government).is_some_and(|g| {
-            g.modifiers
-                .iter()
-                .any(|m| matches!(m.effect, Effect::ReligiousStrength(_)))
-        }) {
-        5
-    } else {
-        0
-    };
     use crate::ordinary_content::{CombatCondition, PolicyEffect};
     let friendly = game
         .board
@@ -1709,5 +1695,5 @@ fn strength_bonus(rules: &Ruleset, game: &Game, u: &Unit) -> i32 {
             })
         })
         .sum();
-    modifier_bonus + governor + fallback_government + typed
+    modifier_bonus + governor + typed
 }

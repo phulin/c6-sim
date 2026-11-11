@@ -1,0 +1,1250 @@
+//! Independent approximate public-reference government profile; no native parity claim.
+use c6_sim::{
+    Command, MovementPoints, Simulator, culture, diplomacy,
+    ids::*,
+    model::*,
+    ordinary_content, query,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    yields::Yields,
+};
+use std::sync::Arc;
+fn fixture(mut rules: Ruleset) -> (Simulator, CityId, Vec<PlotId>) {
+    rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
+    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    // A control with no inherent yield, happiness, military or slot bonus.
+    rules.governments.insert(
+        "neutral".into(),
+        c6_sim::rules::GovernmentDef {
+            economic_slots: 1,
+            ..Default::default()
+        },
+    );
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut s = Simulator::new(Arc::new(rules), game).unwrap();
+    let actor = s.game.active_player;
+    let found = s
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    s.execute(actor, found).unwrap();
+    let c = s.game.players.get(actor).unwrap().cities[0];
+    let center = s.game.cities.get(c).unwrap().plot;
+    let plots = s.game.board.neighbors(center);
+    s.game.cities.get_mut(c).unwrap().amenities_bonus = -2;
+    for &id in &plots {
+        s.game.cities.get_mut(c).unwrap().territory.insert(id);
+        let tile = s.game.board.get_mut(id).unwrap();
+        tile.owner = Some(actor);
+        tile.terrain = Terrain::Grassland;
+        tile.hills = false;
+        tile.feature = None;
+        tile.resource = None;
+        tile.improvement = None;
+    }
+    // Stabilize ordinary production and food while testing actual turn settlement.
+    s.game.board.get_mut(center).unwrap().terrain = Terrain::Plains;
+    s.game.board.get_mut(center).unwrap().resource = None;
+    s.game.board.get_mut(center).unwrap().feature = None;
+    for (_, p) in s.game.players.iter_mut() {
+        p.met.extend([PlayerId(0), PlayerId(1)]);
+        p.research.selected = Some("pottery".into());
+        p.civic_research.selected = Some("code_of_laws".into());
+        p.gold = 100_000;
+        p.civilization = "rome".into();
+        p.leader = "trajan".into();
+    }
+    (s, c, plots)
+}
+fn adopt(s: &mut Simulator, key: &str) {
+    let actor = s.game.active_player;
+    let civic = s.rules.governments[key].requirements.civic.clone();
+    if let Some(civic) = civic {
+        s.game.players.get_mut(actor).unwrap().civics.insert(civic);
+    }
+    s.execute(
+        actor,
+        Command::SetGovernment {
+            government: key.into(),
+        },
+    )
+    .unwrap();
+}
+fn district(s: &mut Simulator, city: CityId, plot: PlotId, key: &str) -> DistrictId {
+    let id = s.game.districts.insert(District {
+        city,
+        plot,
+        kind: key.into(),
+        ..Default::default()
+    });
+    s.game.cities.get_mut(city).unwrap().districts.push(id);
+    s.game.board.get_mut(plot).unwrap().district = Some(id);
+    id
+}
+fn order(s: &mut Simulator, city: CityId, item: Production) {
+    s.execute(
+        s.game.active_player,
+        Command::SetProduction {
+            city,
+            production: item,
+        },
+    )
+    .unwrap();
+}
+fn end(s: &mut Simulator) {
+    let actor = s.game.active_player;
+    let cities = s.game.players.get(actor).unwrap().cities.clone();
+    for city in cities {
+        if s.game.cities.get(city).unwrap().production.is_none() {
+            order(s, city, Production::Unit("scout".into()));
+        }
+    }
+    s.execute(s.game.active_player, Command::EndTurn).unwrap();
+}
+fn neutral(s: &mut Simulator) {
+    // Benefit comparisons install a fresh control fixture, not a historical return.
+    let p = s.game.players.get_mut(s.game.active_player).unwrap();
+    p.government = "neutral".into();
+    p.government_history = c6_sim::government::initial_history("neutral");
+    p.government_phase = c6_sim::government::GovernmentPhase::Stable;
+    p.policies.clear();
+}
+fn paired(s: &Simulator) -> Simulator {
+    Simulator {
+        rules: s.rules.clone(),
+        game: s.game.clone(),
+    }
+}
+
+fn add_unit(s: &mut Simulator, owner: PlayerId, plot: PlotId, key: &str) -> UnitId {
+    let id = s.game.units.insert(Unit {
+        owner,
+        plot,
+        kind: key.into(),
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    s.game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+#[test]
+fn adoption_current_slots_and_removed_placeholders() {
+    for (key, slots) in [
+        ("autocracy", [1, 1, 1, 1]),
+        ("oligarchy", [2, 1, 0, 1]),
+        ("classical_republic", [0, 2, 1, 1]),
+        ("monarchy", [2, 1, 1, 2]),
+        ("merchant_republic", [1, 2, 2, 1]),
+        ("theocracy", [2, 2, 1, 1]),
+        ("democracy", [1, 3, 2, 2]),
+        ("fascism", [4, 1, 1, 2]),
+        ("communism", [3, 3, 1, 1]),
+    ] {
+        let (mut s, c, _) = fixture(Ruleset::stock());
+        let cmd = Command::SetGovernment {
+            government: key.into(),
+        };
+        let before = s.snapshot_json().unwrap();
+        assert!(s.execute(PlayerId(0), cmd).is_err());
+        assert_eq!(s.snapshot_json().unwrap(), before);
+        neutral(&mut s);
+        let base = query::city_yields(&s.rules, &s.game, c);
+        let housing = query::housing(&s.rules, &s.game, c);
+        let amenities = query::amenities(&s.rules, &s.game, c);
+        let capacity = query::trade_capacity(&s.rules, &s.game, PlayerId(0));
+        adopt(&mut s, key);
+        assert_eq!(
+            ordinary_content::policy_slots(&s.rules, &s.game, PlayerId(0)).unwrap(),
+            slots,
+            "{key}"
+        );
+        assert!(
+            s.execute(
+                PlayerId(0),
+                Command::SetGovernment {
+                    government: key.into()
+                }
+            )
+            .is_err()
+        );
+        if !matches!(key, "autocracy" | "communism") {
+            assert_eq!(query::city_yields(&s.rules, &s.game, c), base, "{key}");
+        }
+        assert_eq!(
+            query::trade_capacity(&s.rules, &s.game, PlayerId(0)),
+            capacity,
+            "{key}"
+        );
+        assert_eq!(query::housing(&s.rules, &s.game, c), housing, "{key}");
+        assert_eq!(query::amenities(&s.rules, &s.game, c), amenities, "{key}");
+        if !matches!(key, "fascism" | "theocracy") {
+            assert!(s.rules.governments[key].modifiers.is_empty() || key == "communism");
+        }
+    }
+}
+#[test]
+fn autocracy_counted_buildings_and_target_only_production() {
+    let (mut s, c, plots) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    let plaza = district(&mut s, c, plots[0], "government_plaza");
+    let quarter = district(&mut s, c, plots[1], "diplomatic_quarter");
+    s.game
+        .districts
+        .get_mut(plaza)
+        .unwrap()
+        .buildings
+        .install("ancestral_hall".into());
+    s.game
+        .districts
+        .get_mut(quarter)
+        .unwrap()
+        .buildings
+        .install("consulate".into());
+    let baseline = query::city_yields(&s.rules, &s.game, c);
+    adopt(&mut s, "autocracy");
+    assert_eq!(
+        query::city_yields(&s.rules, &s.game, c) - baseline,
+        Yields {
+            food: 300,
+            production: 300,
+            gold: 300,
+            science: 300,
+            culture: 300,
+            faith: 300
+        }
+    );
+    let unit = Production::Unit("warrior".into());
+    s.game.cities.get_mut(c).unwrap().production = Some(unit);
+    assert_eq!(query::production_yield(&s.rules, &s.game, c, 10000), 10000);
+    s.game.cities.get_mut(c).unwrap().production = Some(Production::Building("monument".into()));
+    assert_eq!(query::production_yield(&s.rules, &s.game, c, 10000), 10000);
+    s.game.cities.get_mut(c).unwrap().production = Some(Production::Wonder {
+        kind: "pyramids".into(),
+        plot: plots[2],
+        layout: Default::default(),
+    });
+    assert_eq!(query::production_yield(&s.rules, &s.game, c, 10000), 11000);
+    s.game.districts.get_mut(plaza).unwrap().pillaged = true;
+    let mut control = paired(&s);
+    neutral(&mut control);
+    assert_eq!(
+        (query::city_yields(&s.rules, &s.game, c)
+            - query::city_yields(&control.rules, &control.game, c))
+        .faith,
+        200
+    );
+    s.game.players.get_mut(PlayerId(0)).unwrap().capital = None;
+    assert_eq!(
+        ordinary_content::government_building_count(&s.rules, &s.game, c),
+        1
+    );
+}
+#[test]
+fn republican_non_specialty_district_and_monarchic_operating_wall_families() {
+    let (mut s, c, p) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    let h = query::housing(&s.rules, &s.game, c);
+    let a = query::amenities(&s.rules, &s.game, c);
+    adopt(&mut s, "classical_republic");
+    assert_eq!(query::housing(&s.rules, &s.game, c), h);
+    let d = district(&mut s, c, p[0], "aqueduct");
+    let mut control = paired(&s);
+    neutral(&mut control);
+    assert_eq!(
+        query::housing(&s.rules, &s.game, c),
+        query::housing(&control.rules, &control.game, c) + 1
+    );
+    assert_eq!(query::amenities(&s.rules, &s.game, c), a + 1);
+    s.game.districts.get_mut(d).unwrap().pillaged = true;
+    assert_eq!(query::housing(&s.rules, &s.game, c), h);
+    adopt(&mut s, "monarchy");
+    let center = district(&mut s, c, p[1], "city_center");
+    for (i, wall) in ["ancient_walls", "medieval_walls", "renaissance_walls"]
+        .into_iter()
+        .enumerate()
+    {
+        s.game
+            .districts
+            .get_mut(center)
+            .unwrap()
+            .buildings
+            .install(wall.into());
+        let mut control = paired(&s);
+        neutral(&mut control);
+        assert_eq!(
+            query::housing(&s.rules, &s.game, c),
+            query::housing(&control.rules, &control.game, c) + i as i32 + 1
+        );
+    }
+    s.game.districts.get_mut(center).unwrap().pillaged = true;
+    assert_eq!(query::housing(&s.rules, &s.game, c), h);
+}
+#[test]
+fn assigned_vs_established_governor_and_population_clauses() {
+    for (key, expected) in [
+        (
+            "theocracy",
+            Yields {
+                faith: 150,
+                ..Yields::ZERO
+            },
+        ),
+        (
+            "communism",
+            Yields {
+                production: 180,
+                ..Yields::ZERO
+            },
+        ),
+    ] {
+        let (mut s, c, _) = fixture(Ruleset::stock());
+        neutral(&mut s);
+        s.game.cities.get_mut(c).unwrap().population = 3;
+        s.game.cities.get_mut(c).unwrap().amenities_bonus = -1;
+        // Compare inherent clauses independently of Communism's separate empire Science modifier.
+        Arc::make_mut(&mut s.rules)
+            .governments
+            .get_mut(key)
+            .unwrap()
+            .modifiers
+            .clear();
+        adopt(&mut s, key);
+        let base = query::city_yields(&s.rules, &s.game, c);
+        s.game.cities.get_mut(c).unwrap().governor = Some("reyna".into());
+        assert_eq!(query::city_yields(&s.rules, &s.game, c) - base, expected);
+        s.game.cities.get_mut(c).unwrap().governor = None;
+        assert_eq!(query::city_yields(&s.rules, &s.game, c), base);
+    }
+    let (mut s, c, _) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    adopt(&mut s, "merchant_republic");
+    s.game.cities.get_mut(c).unwrap().governor = Some("reyna".into());
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "reyna".into(),
+            city: Some(c),
+            established_turn: s.game.turn + 5,
+            promotions: Default::default(),
+        });
+    let base = query::city_yields(&s.rules, &s.game, c).gold;
+    s.game.players.get_mut(PlayerId(0)).unwrap().governors[0].established_turn = s.game.turn;
+    // Reyna's existing owner effects apply in both fixtures; remove only the installed government clause.
+    let mut control = paired(&s);
+    Arc::make_mut(&mut control.rules)
+        .governments
+        .get_mut("merchant_republic")
+        .unwrap()
+        .abilities
+        .established_governor_gold_percent = 0;
+    let gold = query::city_yields(&control.rules, &control.game, c).gold;
+    assert!(gold >= base);
+    assert_eq!(
+        query::city_yields(&s.rules, &s.game, c).gold,
+        gold * 110 / 100
+    );
+}
+#[test]
+fn fascism_production_one_contribution_for_all_supported_unit_orders_and_no_price_effect() {
+    let (mut s, c, _) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    let price = query::purchase_cost(
+        &s.rules,
+        &s.game,
+        PlayerId(0),
+        c,
+        &Production::Unit("warrior".into()),
+        false,
+    );
+    adopt(&mut s, "fascism");
+    assert_eq!(
+        query::purchase_cost(
+            &s.rules,
+            &s.game,
+            PlayerId(0),
+            c,
+            &Production::Unit("warrior".into()),
+            false
+        ),
+        price
+    );
+    for key in [
+        "warrior",
+        "builder",
+        "battering_ram",
+        "missionary",
+        "galley",
+    ] {
+        for order in c6_sim::formation_production::orders(key) {
+            let rate = c6_sim::production_rules::adapter::unit_order_production_breakdown(
+                &s.rules, &s.game, c, &order, 10000,
+            )
+            .unwrap();
+            assert_eq!(rate.amount, 15000, "{order:?}");
+            assert_eq!(
+                rate.contributions
+                    .iter()
+                    .filter(|x| matches!(
+                        x.source,
+                        c6_sim::production_rules::ProductionRuleSource::Government(_)
+                    ))
+                    .count(),
+                1
+            );
+        }
+    }
+    let mut alias = s.rules.governments["fascism"].clone();
+    alias.name = "Installed Custom Government".into();
+    alias.requirements = Default::default();
+    Arc::make_mut(&mut s.rules)
+        .governments
+        .insert("custom".into(), alias);
+    adopt(&mut s, "custom");
+    assert_eq!(
+        c6_sim::production_rules::adapter::unit_production_rate(
+            &s.rules, &s.game, c, "warrior", 10000
+        ),
+        15000
+    );
+    Arc::make_mut(&mut s.rules)
+        .governments
+        .get_mut("custom")
+        .unwrap()
+        .abilities
+        .unit_production_percent = 0;
+    assert_eq!(
+        c6_sim::production_rules::adapter::unit_production_rate(
+            &s.rules, &s.game, c, "warrior", 10000
+        ),
+        10000
+    );
+}
+#[test]
+fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_special_prices() {
+    use c6_sim::engine::Currency;
+    let (mut s, c, _) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    s.game.units = Default::default();
+    for (_, p) in s.game.players.iter_mut() {
+        p.units.clear();
+    }
+    let item = Production::Unit("builder".into());
+    let base = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, false).unwrap();
+    adopt(&mut s, "democracy");
+    let cost = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, false).unwrap();
+    assert_eq!(cost, base * 85 / 100);
+    let command = Command::Purchase {
+        city: c,
+        item: item.clone(),
+        currency: Currency::Gold,
+    };
+    s.game.players.get_mut(PlayerId(0)).unwrap().gold = cost - 1;
+    let before = s.snapshot_json().unwrap();
+    assert!(s.execute(PlayerId(0), command.clone()).is_err());
+    assert_eq!(before, s.snapshot_json().unwrap());
+    s.game.players.get_mut(PlayerId(0)).unwrap().gold = cost;
+    let obs = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
+    assert!(
+        serde_json::to_string(&obs)
+            .unwrap()
+            .contains(&cost.to_string())
+    );
+    s.execute(PlayerId(0), command).unwrap();
+    assert_eq!(s.game.players.get(PlayerId(0)).unwrap().gold, 0);
+    assert!(
+        s.game
+            .units
+            .iter()
+            .any(|(_, u)| u.owner == PlayerId(0) && u.kind == "builder")
+    );
+    neutral(&mut s);
+    let naturalist = culture::naturalist_cost(&s.rules, &s.game, PlayerId(0));
+    let rock = c6_sim::rock_bands::purchase_cost(&s.rules, &s.game, PlayerId(0));
+    adopt(&mut s, "theocracy");
+    assert_eq!(
+        culture::naturalist_cost(&s.rules, &s.game, PlayerId(0)),
+        naturalist * 85 / 100
+    );
+    assert_eq!(
+        c6_sim::rock_bands::purchase_cost(&s.rules, &s.game, PlayerId(0)),
+        rock * 85 / 100
+    );
+    assert!(!query::faith_purchase_allowed(
+        &s.rules,
+        &s.game,
+        PlayerId(0),
+        &Production::Unit("warrior".into())
+    ));
+    let center = s.game.cities.get(c).unwrap().plot;
+    let chapel = district(&mut s, c, center, "government_plaza");
+    s.game
+        .districts
+        .get_mut(chapel)
+        .unwrap()
+        .buildings
+        .install("grand_masters_chapel".into());
+    assert!(query::faith_purchase_allowed(
+        &s.rules,
+        &s.game,
+        PlayerId(0),
+        &Production::Unit("warrior".into())
+    ));
+    let mut control = paired(&s);
+    Arc::make_mut(&mut control.rules)
+        .governments
+        .get_mut("theocracy")
+        .unwrap()
+        .abilities
+        .faith_purchase_discount = 0;
+    let warrior = Production::Unit("warrior".into());
+    let normal = query::purchase_cost(
+        &control.rules,
+        &control.game,
+        PlayerId(0),
+        c,
+        &warrior,
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &warrior, true).unwrap(),
+        normal * 85 / 100
+    );
+}
+#[test]
+fn oligarchy_class_strength_installed_xp_and_real_attack() {
+    let (mut s, c, p) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    s.game.units = Default::default();
+    for (_, player) in s.game.players.iter_mut() {
+        player.units.clear();
+    }
+    let from = p[0];
+    let to = s
+        .game
+        .board
+        .neighbors(from)
+        .into_iter()
+        .find(|id| *id != s.game.cities.get(c).unwrap().plot)
+        .unwrap();
+    {
+        let tile = s.game.board.get_mut(to).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.hills = false;
+        tile.feature = None;
+    }
+    s.game
+        .diplomacy
+        .relation_mut(PlayerId(0), PlayerId(1))
+        .at_war = true;
+    let attacker = add_unit(&mut s, PlayerId(0), from, "warrior");
+    let defender = add_unit(&mut s, PlayerId(1), to, "warrior");
+    let strength = query::unit_stats(&s.rules, &s.game, attacker)
+        .unwrap()
+        .melee;
+    let mut control = paired(&s);
+    adopt(&mut s, "oligarchy");
+    assert_eq!(
+        query::unit_stats(&s.rules, &s.game, attacker)
+            .unwrap()
+            .melee,
+        strength + 4
+    );
+    for (key, bonus) in [
+        ("spearman", 4),
+        ("galley", 4),
+        ("archer", 0),
+        ("horseman", 0),
+    ] {
+        let id = add_unit(&mut s, PlayerId(0), p[1], key);
+        let stats = query::unit_stats(&s.rules, &s.game, id).unwrap().melee;
+        let mut removed = paired(&s);
+        Arc::make_mut(&mut removed.rules)
+            .governments
+            .get_mut("oligarchy")
+            .unwrap()
+            .abilities
+            .unit_combat = None;
+        assert_eq!(
+            stats
+                - query::unit_stats(&removed.rules, &removed.game, id)
+                    .unwrap()
+                    .melee,
+            bonus
+        );
+        s.game.units.remove(id);
+        s.game
+            .players
+            .get_mut(PlayerId(0))
+            .unwrap()
+            .units
+            .retain(|u| *u != id);
+    }
+    // A 10 XP city encounter makes the 20% clause visible without floating-point rounding ambiguity.
+    assert_eq!(
+        c6_sim::tactics::experience_gain(
+            &s.rules,
+            &s.game,
+            attacker,
+            c6_sim::tactics::Experience::CityAttack {
+                reduced_to_zero: true,
+                already_zero: false
+            }
+        ),
+        12
+    );
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    c6_sim::visibility::refresh_visibility(&control.rules, &mut control.game);
+    let command = Command::Attack {
+        mode: c6_sim::rules::AttackMode::Melee,
+        attacker,
+        target: c6_sim::engine::AttackTarget::Unit(defender),
+    };
+    s.execute(PlayerId(0), command.clone()).unwrap();
+    control.execute(PlayerId(0), command).unwrap();
+    assert!(s.game.units.get(defender).unwrap().hp < control.game.units.get(defender).unwrap().hp);
+    Arc::make_mut(&mut s.rules)
+        .governments
+        .get_mut("oligarchy")
+        .unwrap()
+        .abilities
+        .experience_percent = 0;
+    assert_eq!(
+        c6_sim::tactics::experience_gain(
+            &s.rules,
+            &s.game,
+            attacker,
+            c6_sim::tactics::Experience::CityAttack {
+                reduced_to_zero: true,
+                already_zero: false
+            }
+        ),
+        10
+    );
+}
+#[test]
+fn owner_settlement_favor_legacy_and_anarchy_snapshot_restore() {
+    let (mut s, c, p) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    let walls = district(&mut s, c, p[0], "city_center");
+    s.game
+        .districts
+        .get_mut(walls)
+        .unwrap()
+        .buildings
+        .install("renaissance_walls".into());
+    adopt(&mut s, "monarchy");
+    let initial = s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor;
+    end(&mut s);
+    assert_eq!(
+        s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor,
+        initial + 4
+    );
+    end(&mut s);
+    assert_eq!(
+        s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor,
+        initial + 4
+    );
+    // Legacy card preserves only wall clauses under a different government.
+    adopt(&mut s, "democracy");
+    s.game
+        .systems
+        .ordinary_content
+        .legacy_cards
+        .entry(PlayerId(0))
+        .or_default()
+        .insert("gov_monarchy".into());
+    s.execute(
+        PlayerId(0),
+        Command::SetPolicies {
+            policies: vec!["gov_monarchy".into()],
+        },
+    )
+    .unwrap();
+    let prior = s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor;
+    end(&mut s);
+    assert_eq!(
+        s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor,
+        prior + 5
+    );
+    end(&mut s);
+    adopt(&mut s, "monarchy");
+    assert!(s.game.players.get(PlayerId(0)).unwrap().in_anarchy());
+    let before = s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor;
+    let json = s.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
+    for _ in 0..6 {
+        end(&mut s);
+        end(&mut restored);
+        assert_eq!(
+            s.snapshot_json().unwrap(),
+            restored.snapshot_json().unwrap()
+        );
+    }
+    assert_eq!(
+        s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor,
+        before
+    );
+    assert!(!s.game.players.get(PlayerId(0)).unwrap().in_anarchy());
+    end(&mut s);
+    assert_eq!(
+        s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor,
+        before + 4
+    );
+    let mut changed = (*s.rules).clone();
+    changed
+        .governments
+        .get_mut("monarchy")
+        .unwrap()
+        .abilities
+        .favor_per_turn = 99;
+    assert!(Simulator::from_snapshot_json(Arc::new(changed), &json).is_err());
+}
+#[test]
+fn installed_trade_alliance_influence_and_gpp_clauses_remove_without_fallback() {
+    let (mut s, c, p) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    adopt(&mut s, "democracy");
+    let foreign = s.game.cities.insert(City {
+        owner: PlayerId(1),
+        plot: p[2],
+        population: 1,
+        ..Default::default()
+    });
+    let trader = add_unit(&mut s, PlayerId(0), p[0], "trader");
+    let route = c6_sim::trade::TradeRoute {
+        owner: PlayerId(0),
+        origin: c,
+        destination: foreign,
+        trader,
+        path: vec![],
+        path_domains: vec![],
+        path_index: 0,
+        returning: false,
+        elapsed_turns: 0,
+    };
+    s.game.trade_routes.insert(route.clone());
+    let ordinary = c6_sim::trade::route_yields(&s.rules, &s.game, &route);
+    s.game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(PlayerId(0), PlayerId(1)),
+        diplomacy::Alliance {
+            a: PlayerId(0),
+            b: PlayerId(1),
+            kind: diplomacy::AllianceKind::Military,
+            experience: 0,
+            until: 100,
+            boost_elapsed: 0,
+        },
+    );
+    let mut removed = paired(&s);
+    Arc::make_mut(&mut removed.rules)
+        .governments
+        .get_mut("democracy")
+        .unwrap()
+        .abilities
+        .friendly_trade_yields = Yields::ZERO;
+    assert_eq!(
+        c6_sim::trade::route_yields(&s.rules, &s.game, &route)
+            - c6_sim::trade::route_yields(&removed.rules, &removed.game, &route),
+        Yields {
+            food: 400,
+            production: 400,
+            ..Yields::ZERO
+        }
+    );
+    assert_eq!(
+        c6_sim::trade::incoming_yields(&s.rules, &s.game, foreign)
+            - c6_sim::trade::incoming_yields(&removed.rules, &removed.game, foreign),
+        Yields {
+            food: 400,
+            production: 400,
+            ..Yields::ZERO
+        }
+    );
+    assert!(c6_sim::trade::route_yields(&s.rules, &s.game, &route).food >= ordinary.food + 400);
+    Arc::make_mut(&mut removed.rules)
+        .governments
+        .get_mut("democracy")
+        .unwrap()
+        .abilities
+        .alliance_points = 0;
+    diplomacy::on_round(&s.rules, &mut s.game);
+    diplomacy::on_round(&removed.rules, &mut removed.game);
+    let key = Diplomacy::key(PlayerId(0), PlayerId(1));
+    assert_eq!(
+        s.game.systems.diplomacy.alliances[&key].experience
+            - removed.game.systems.diplomacy.alliances[&key].experience,
+        25
+    );
+    let (mut s, _, _) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    adopt(&mut s, "monarchy");
+    let mut removed = paired(&s);
+    Arc::make_mut(&mut removed.rules)
+        .governments
+        .get_mut("monarchy")
+        .unwrap()
+        .abilities
+        .influence_percent = 0;
+    diplomacy::advance_envoy_influence(&s.rules, &mut s.game);
+    diplomacy::advance_envoy_influence(&removed.rules, &mut removed.game);
+    assert_eq!(s.game.systems.diplomacy.envoy_influence[&PlayerId(0)], 750);
+    assert_eq!(
+        removed.game.systems.diplomacy.envoy_influence[&PlayerId(0)],
+        500
+    );
+    let (mut s, c, p) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    let campus = district(&mut s, c, p[0], "campus");
+    s.game
+        .districts
+        .get_mut(campus)
+        .unwrap()
+        .buildings
+        .install("library".into());
+    adopt(&mut s, "classical_republic");
+    let points = culture::great_people_points_per_turn(&s.rules, &s.game, PlayerId(0));
+    let mut removed = paired(&s);
+    Arc::make_mut(&mut removed.rules)
+        .governments
+        .get_mut("classical_republic")
+        .unwrap()
+        .abilities
+        .great_people_percent = 0;
+    let base = culture::great_people_points_per_turn(&removed.rules, &removed.game, PlayerId(0));
+    assert_eq!(
+        points[&culture::Class::Scientist],
+        base[&culture::Class::Scientist] * 115 / 100
+    );
+}
+#[test]
+fn government_and_legacy_membership_stay_distinct() {
+    let (mut s, c, p) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    adopt(&mut s, "monarchy");
+    let plaza = district(&mut s, c, p[0], "government_plaza");
+    s.game
+        .districts
+        .get_mut(plaza)
+        .unwrap()
+        .buildings
+        .install("ancestral_hall".into());
+    {
+        let player = s.game.players.get_mut(PlayerId(0)).unwrap();
+        player.civics.insert("state_workforce".into());
+        player.civics.insert("diplomatic_service".into());
+    }
+    Arc::make_mut(&mut s.rules)
+        .buildings
+        .get_mut("intelligence_agency")
+        .unwrap()
+        .cost = 1;
+    order(
+        &mut s,
+        c,
+        Production::Building("intelligence_agency".into()),
+    );
+    end(&mut s);
+    assert!(s.game.systems.ordinary_content.legacy_cards[&PlayerId(0)].contains("gov_monarchy"));
+    end(&mut s);
+    assert!(
+        s.execute(
+            PlayerId(0),
+            Command::SetPolicies {
+                policies: vec!["gov_monarchy".into()]
+            }
+        )
+        .is_err()
+    );
+    adopt(&mut s, "democracy");
+    s.execute(
+        PlayerId(0),
+        Command::SetPolicies {
+            policies: vec!["gov_monarchy".into()],
+        },
+    )
+    .unwrap();
+    assert!(
+        s.execute(
+            PlayerId(0),
+            Command::SetPolicies {
+                policies: vec!["gov_communism".into()]
+            }
+        )
+        .is_err()
+    );
+    // A legacy definition contains no active-secondary purchase/rate clauses.
+    for key in [
+        "gov_theocracy",
+        "gov_democracy",
+        "gov_oligarchy",
+        "gov_communism",
+    ] {
+        assert!(!s.rules.policies[key].effects.iter().any(|effect| matches!(
+            effect,
+            ordinary_content::PolicyEffect::BuilderPurchaseDiscount(_)
+                | ordinary_content::PolicyEffect::Experience { .. }
+        )));
+    }
+}
+#[test]
+fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
+    use c6_sim::engine::Currency;
+    for (government, governor, promotions, currency) in [
+        (
+            "democracy",
+            "reyna",
+            vec!["harbormaster", "tax_collector", "contractor"],
+            Currency::Gold,
+        ),
+        (
+            "theocracy",
+            "moksha",
+            vec!["grand_inquisitor", "laying_on_of_hands", "divine_architect"],
+            Currency::Faith,
+        ),
+    ] {
+        let (mut s, c, p) = fixture(Ruleset::stock());
+        neutral(&mut s);
+        adopt(&mut s, government);
+        s.game.cities.get_mut(c).unwrap().population = 7;
+        s.game
+            .players
+            .get_mut(PlayerId(0))
+            .unwrap()
+            .technologies
+            .insert("writing".into());
+        s.game.cities.get_mut(c).unwrap().governor = Some(governor.into());
+        s.game
+            .players
+            .get_mut(PlayerId(0))
+            .unwrap()
+            .governors
+            .push(Governor {
+                kind: governor.into(),
+                city: Some(c),
+                established_turn: s.game.turn,
+                promotions: promotions.into_iter().map(Into::into).collect(),
+            });
+        district(&mut s, c, p[0], "suguba");
+        let plot = p
+            .into_iter()
+            .find(|plot| query::can_place_district(&s.rules, &s.game, c, *plot, "campus").is_ok())
+            .unwrap();
+        let item = Production::District {
+            kind: "campus".into(),
+            plot,
+            layout: Default::default(),
+        };
+        let cost = query::purchase_cost(
+            &s.rules,
+            &s.game,
+            PlayerId(0),
+            c,
+            &item,
+            currency == Currency::Faith,
+        )
+        .unwrap();
+        let construction = query::production_cost_in_city(&s.rules, &s.game, c, &item).unwrap();
+        assert_eq!(
+            cost,
+            construction * if currency == Currency::Gold { 4 } else { 2 } * 65 / 100
+        );
+        {
+            let player = s.game.players.get_mut(PlayerId(0)).unwrap();
+            player.gold = cost;
+            player.faith = cost;
+        }
+        s.execute(
+            PlayerId(0),
+            Command::Purchase {
+                city: c,
+                item,
+                currency,
+            },
+        )
+        .unwrap();
+        let player = s.game.players.get(PlayerId(0)).unwrap();
+        assert_eq!(
+            if currency == Currency::Gold {
+                player.gold
+            } else {
+                player.faith
+            },
+            0
+        );
+        assert_eq!(
+            s.game
+                .districts
+                .get(s.game.board.get(plot).unwrap().district.unwrap())
+                .unwrap()
+                .kind,
+            "campus"
+        );
+    }
+}
+#[test]
+fn congress_and_city_purchase_percent_stack_in_documented_stages() {
+    use c6_sim::congress::{Enactment, Resolution, Side, Target};
+    let (mut s, c, p) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    district(&mut s, c, p[0], "suguba");
+    let item = Production::Unit("warrior".into());
+    let stock = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, false).unwrap();
+    adopt(&mut s, "democracy");
+    s.game.systems.congress.active.push(Enactment {
+        resolution: Resolution::MercenaryCompanies,
+        side: Side::B,
+        target: Target::Currency("gold".into()),
+        expires: s.game.turn + 100,
+    });
+    let actual = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, false).unwrap();
+    // Existing Suguba 80%, then the government adds -15 percentage points;
+    // Congress halves the unit base before that combined 65% stage.
+    assert_eq!(actual, (stock * 100 / 80) * 50 / 100 * 65 / 100);
+    let mut removed = paired(&s);
+    Arc::make_mut(&mut removed.rules)
+        .governments
+        .get_mut("democracy")
+        .unwrap()
+        .abilities
+        .gold_purchase_discount = 0;
+    assert_eq!(
+        query::purchase_cost(&removed.rules, &removed.game, PlayerId(0), c, &item, false).unwrap(),
+        stock / 2
+    );
+}
+#[test]
+fn tier_favor_replaces_flat_upkeep_placeholder_including_chiefdom_and_tier_four() {
+    for (key, favor) in [
+        ("chiefdom", 0),
+        ("digital_democracy", 4),
+        ("synthetic_technocracy", 4),
+        ("corporate_libertarianism", 4),
+    ] {
+        let (mut s, _, _) = fixture(Ruleset::stock());
+        if key != "chiefdom" {
+            neutral(&mut s);
+            adopt(&mut s, key);
+        }
+        let before = s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor;
+        end(&mut s);
+        assert_eq!(
+            s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor,
+            before + favor,
+            "{key}"
+        );
+    }
+}
+#[test]
+fn theological_modifier_removal_has_no_named_fallback_and_fascist_weariness_is_installed() {
+    let (mut s, c, p) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    adopt(&mut s, "theocracy");
+    s.game.units = Default::default();
+    for (_, player) in s.game.players.iter_mut() {
+        player.units.clear();
+    }
+    let from = p[0];
+    let to = s
+        .game
+        .board
+        .neighbors(from)
+        .into_iter()
+        .find(|id| *id != s.game.cities.get(c).unwrap().plot)
+        .unwrap();
+    {
+        let tile = s.game.board.get_mut(to).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.feature = None;
+        tile.hills = false;
+    }
+    let own = s.game.world.religions.insert(Religion {
+        founder: PlayerId(0),
+        name: "One".into(),
+        ..Default::default()
+    });
+    let other = s.game.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        name: "Two".into(),
+        ..Default::default()
+    });
+    let attacker = add_unit(&mut s, PlayerId(0), from, "apostle");
+    let defender = add_unit(&mut s, PlayerId(1), to, "apostle");
+    for (id, faith) in [(attacker, own), (defender, other)] {
+        let u = s.game.units.get_mut(id).unwrap();
+        u.religion = Some(faith);
+        u.religious_strength = 110;
+        u.charges = 3;
+    }
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    let mut removed = paired(&s);
+    Arc::make_mut(&mut removed.rules)
+        .governments
+        .get_mut("theocracy")
+        .unwrap()
+        .modifiers
+        .clear();
+    let mut neutral_control = paired(&removed);
+    neutral(&mut neutral_control);
+    let command = Command::System(c6_sim::systems::SystemCommand::Religion(
+        c6_sim::religion::Command::TheologicalCombat { attacker, defender },
+    ));
+    for sim in [&mut s, &mut removed, &mut neutral_control] {
+        sim.execute(PlayerId(0), command.clone()).unwrap();
+    }
+    assert!(s.game.units.get(defender).unwrap().hp < removed.game.units.get(defender).unwrap().hp);
+    assert_eq!(
+        removed.game.units.get(defender).unwrap().hp,
+        neutral_control.game.units.get(defender).unwrap().hp
+    );
+    assert_eq!(s.game.rng, removed.game.rng);
+    let (mut s, _, _) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    adopt(&mut s, "fascism");
+    s.game
+        .diplomacy
+        .relation_mut(PlayerId(0), PlayerId(1))
+        .at_war = true;
+    let mut removed = paired(&s);
+    Arc::make_mut(&mut removed.rules)
+        .governments
+        .get_mut("fascism")
+        .unwrap()
+        .abilities
+        .war_weariness_percent = 0;
+    diplomacy::record_combat(&s.rules, &mut s.game, PlayerId(0), PlayerId(1), true, false);
+    diplomacy::record_combat(
+        &removed.rules,
+        &mut removed.game,
+        PlayerId(0),
+        PlayerId(1),
+        true,
+        false,
+    );
+    let actual: i32 = s.game.systems.diplomacy.weariness_by_war.values().sum();
+    let base: i32 = removed
+        .game
+        .systems
+        .diplomacy
+        .weariness_by_war
+        .values()
+        .sum();
+    assert_eq!(actual, base * 85 / 100);
+    assert!(actual < base);
+}
+#[test]
+fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_rejected_rng() {
+    use c6_sim::systems::SystemCommand;
+    let (mut s, c, p) = fixture(Ruleset::stock());
+    neutral(&mut s);
+    adopt(&mut s, "theocracy");
+    s.game.units = Default::default();
+    for (_, player) in s.game.players.iter_mut() {
+        player.units.clear();
+    }
+    let faith = s.game.world.religions.insert(Religion {
+        founder: PlayerId(0),
+        name: "Faith".into(),
+        ..Default::default()
+    });
+    s.game
+        .cities
+        .get_mut(c)
+        .unwrap()
+        .religion_followers
+        .insert(faith, 1);
+    s.game.players.get_mut(PlayerId(0)).unwrap().religion = Some(faith);
+    let holy = district(&mut s, c, p[0], "holy_site");
+    s.game
+        .districts
+        .get_mut(holy)
+        .unwrap()
+        .buildings
+        .install("shrine".into());
+    let item = Production::Unit("missionary".into());
+    let cost = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, true).unwrap();
+    assert_eq!(cost, s.rules.units["missionary"].faith_cost * 85 / 100);
+    s.game.players.get_mut(PlayerId(0)).unwrap().faith = cost;
+    s.execute(
+        PlayerId(0),
+        Command::System(SystemCommand::Religion(
+            c6_sim::religion::Command::Purchase {
+                city: c,
+                kind: "missionary".into(),
+            },
+        )),
+    )
+    .unwrap();
+    assert_eq!(s.game.players.get(PlayerId(0)).unwrap().faith, 0);
+    assert!(s.game.units.iter().any(|(_, u)| u.kind == "missionary"));
+    assert_eq!(
+        s.game.systems.religion.purchase_counts[&PlayerId(0)]["missionary"],
+        1
+    );
+    assert_eq!(
+        c6_sim::religion::purchase_cost(&s.rules, &s.game, c, "missionary").unwrap(),
+        (s.rules.units["missionary"].faith_cost + 500) * 85 / 100
+    );
+    s.game.units = Default::default();
+    s.game.players.get_mut(PlayerId(0)).unwrap().units.clear();
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .civics
+        .extend(["conservation".into(), "cold_war".into()]);
+    for rock in [false, true] {
+        let cost = if rock {
+            c6_sim::rock_bands::purchase_cost(&s.rules, &s.game, PlayerId(0))
+        } else {
+            culture::naturalist_cost(&s.rules, &s.game, PlayerId(0))
+        };
+        let command = if rock {
+            Command::System(SystemCommand::RockBand(
+                c6_sim::rock_bands::Command::Purchase {
+                    city: c,
+                    name: "Discounted".into(),
+                },
+            ))
+        } else {
+            Command::System(SystemCommand::Culture(
+                culture::Command::PurchaseNaturalist { city: c },
+            ))
+        };
+        s.game.players.get_mut(PlayerId(0)).unwrap().faith = cost - 1;
+        let before = s.snapshot_json().unwrap();
+        assert!(s.execute(PlayerId(0), command.clone()).is_err());
+        assert_eq!(s.snapshot_json().unwrap(), before);
+        s.game.players.get_mut(PlayerId(0)).unwrap().faith = cost;
+        s.execute(PlayerId(0), command).unwrap();
+        assert_eq!(s.game.players.get(PlayerId(0)).unwrap().faith, 0);
+        assert!(
+            s.game
+                .units
+                .iter()
+                .any(|(_, u)| u.kind == if rock { "rock_band" } else { "naturalist" })
+        );
+        s.game.units = Default::default();
+        s.game.players.get_mut(PlayerId(0)).unwrap().units.clear();
+    }
+}

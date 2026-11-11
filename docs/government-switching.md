@@ -20,3 +20,8 @@ During anarchy:
 - Eureka/Inspiration credits and outright free technology/civic discoveries remain non-yield grants. Selected research may consume existing banked overflow at zero new income. Project Great Person points and completion callbacks remain; government-building completion associates earned legacy cards with the chosen destination even during anarchy. These are explicit simulator boundary choices where public descriptions leave details unresolved.
 
 Income suppression never skips a reward producer, action cost, callback or random draw. Rewards can be zero while the action still removes a resource, pillages an improvement, clears an outpost, retires a Great Person or completes a project. Generated Gold/Faith credit helpers preserve each caller’s existing additive or saturating arithmetic; transfer paths retain their original accounting.
+
+[Ordinary government effects](ordinary-governments.md) now use installed active definitions,
+including tier Favor, wall Favor and supported purchase discounts. These benefits
+stop throughout anarchy. Government Plaza tier/last-adoption legacy awards and
+paid policy-change/free-window state remain separate unimplemented lifecycle rules.

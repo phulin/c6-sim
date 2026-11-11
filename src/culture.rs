@@ -887,6 +887,10 @@ pub fn naturalist_cost(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
             * 10000,
     );
     let percent = 100 + crate::ordinary_content::land_unit_cost_increase(rules, game, actor);
+    let base = (i64::from(base)
+        * i64::from((100 - crate::government::purchase_discount(rules, game, actor, true)).max(0))
+        / 100)
+        .clamp(0, i64::from(i32::MAX)) as i32;
     (i64::from(base) * i64::from(percent) / 100).clamp(0, i64::from(i32::MAX)) as i32
 }
 pub fn unit_available(game: &Game, city: CityId, kind: &str) -> bool {

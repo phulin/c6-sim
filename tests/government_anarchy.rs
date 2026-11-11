@@ -538,15 +538,12 @@ fn founding_fathers_favor_uses_effective_slots_during_anarchy() {
     end(&mut s);
     assert_eq!(
         s.game.players.get(actor).unwrap().diplomatic_favor - before,
-        1 + (slots[2] + slots[3]) as i32
+        (slots[2] + slots[3]) as i32
     );
     end(&mut s);
     adopt(&mut s, "test_b");
     adopt(&mut s, "test_a");
     let before = s.game.players.get(actor).unwrap().diplomatic_favor;
     end(&mut s);
-    assert_eq!(
-        s.game.players.get(actor).unwrap().diplomatic_favor,
-        before + 1
-    );
+    assert_eq!(s.game.players.get(actor).unwrap().diplomatic_favor, before);
 }

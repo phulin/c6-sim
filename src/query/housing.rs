@@ -43,6 +43,11 @@ pub enum HousingSource<'a> {
         belief: &'static str,
         building: &'static str,
     },
+    Government(&'a str),
+    GovernmentWall {
+        government: &'a str,
+        wall: &'static str,
+    },
     Policy(&'a str),
     PolicyWall {
         policy: &'a str,

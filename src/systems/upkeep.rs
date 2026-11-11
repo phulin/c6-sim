@@ -26,7 +26,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         })
         .sum::<i32>();
     let occupied_capitals = crate::capital::occupied_foreign_major_claims(game, actor);
-    crate::congress::add_favor(game, actor, 1 + suzerain_favor - 5 * occupied_capitals);
+    crate::congress::add_favor(game, actor, suzerain_favor - 5 * occupied_capitals);
     let mut events = crate::trade::on_player_turn(rules, game, actor);
     crate::geography::turn(rules, game, actor);
     events.extend(crate::culture::on_player_turn(rules, game, actor));
