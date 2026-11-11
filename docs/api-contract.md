@@ -2,6 +2,16 @@
 
 Canonical schemas are public Rust fields in `src/model.rs` and `src/rules.rs`; all state derives Clone/Debug/Serialize/Deserialize. Definition records and most entities also implement Default. Engine owns command validation. Root owns exports after foundation handoff.
 
+`Simulator` is the supported checked runtime interface. Submit player commands
+through `Simulator::execute`; it checks the actor and command before mutation,
+settles semantic consequences, and publishes the next decision. Use
+`Simulator::validate` for admission without execution and `decision_frame` for
+policy input. Public domain `apply` functions and mutable model fields are
+trusted implementation/setup hooks: they require their callers to establish
+preconditions and do not promise atomic rejection or settled decisions. Calling
+them directly bypasses the runtime contract. This distinction does not add
+whole-state validation to every command.
+
 * IDs: tuple structs `PlayerId`, `CityId`, `UnitId`, `DistrictId`, `TradeRouteId`, `ReligionId`, `PlotId` each wrapping `u32`; `Id::index/from_index`.
 * `Store<I,T>`: `new`, `insert(T)->I`, checked `get/get_mut/remove`, `contains`, `iter/iter_mut` yielding `(I,&T)`, `ids`, `len/is_empty`. Removed IDs are never recycled. ID zero is valid.
 * `Yields { food,production,gold,science,culture,faith: i32 }`: **hundredths**, ZERO, saturating `+`, `+=`, `-`, `scale_percent(i32)`.
@@ -28,8 +38,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 17, matching installed definitions
-and mechanics revision 16. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 18, matching installed definitions
+and mechanics revision 17. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 

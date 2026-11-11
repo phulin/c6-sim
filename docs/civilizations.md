@@ -98,7 +98,7 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Qin Shi Huang (Mandate of Heaven) | china | Partial | Builders +1 charge; wonder rush unsupported. |
 | Qin Shi Huang (Unifier) | china | Registered | Thirty-Six Stratagems: convert adjacent barbarians by sacrificing melee units; unsupported. |
 | Kublai Khan | china, mongolia | Partial | Economic policy slot; trading-post boosts remain unsupported. |
-| Yongle | china | Partial | Population 10+ cities gain per-population science/culture/gold. Lijia projects remain unsupported. |
+| Yongle | china | Partial | Population 10+ city yields and externally selected continuous Food/Faith/Gold Lijia projects; shared economy remains approximate. |
 | Wu Zetian | china | Registered | Manual of Entrapment: spy level, free spy and successful-mission science/culture; unsupported. |
 | Poundmaker | cree | Registered | Favorable Terms: alliance visibility and trade yields from camps/pastures; unsupported. |
 | Cleopatra (Egyptian) | egypt | Partial | Outgoing international routes +4 gold; incoming food/gold/alliance effects unsupported. |
@@ -107,7 +107,7 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Victoria (Age of Empire) | england | Registered | Pax Britannica: off-continent first-city units/capacity and Royal Navy Dockyard units; unsupported. |
 | Victoria (Age of Steam) | england | Partial | Strategic-resource tile production +2 and city production per Industrial Zone building. Other production interactions follow the simulator economy. |
 | Elizabeth I | england | Registered | Drake's Legacy: Admiral route capacity, city-state trade gold and privateer pillage yields; unsupported. |
-| Eleanor of Aquitaine | england, france | Registered | Court of Love: Great Work loyalty pressure and peaceful city transfers; unsupported. |
+| Eleanor of Aquitaine | england, france | Partial | [Court of Love](eleanor.md): live Great Work loyalty pressure and typed external peaceful accession. Pressure ties, alliances and response timing follow the documented profile. |
 | Menelik II | ethiopia | Registered | Council of Ministers: hills city faith conversion to science/culture and hills combat; unsupported. |
 | Catherine de Medici (Black Queen) | france | Registered | Catherine's Flying Squadron: diplomatic visibility and spy bonuses; unsupported. |
 | Catherine de Medici (Magnificence) | france | Registered | Catherine's Magnificences: luxury culture and Court Festival project; unsupported. |
@@ -154,7 +154,7 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Robert the Bruce | scotland | Registered | Bannockburn: liberation-war timing and temporary production/movement; unsupported. |
 | Tomyris | scythia | Registered | Killer of Cyrus: combat against wounded units and kill healing; unsupported. |
 | Philip II | spain | Registered | El Escorial: Inquisitor charges, inquisition strength and combat against other religions; unsupported. |
-| Gilgamesh | sumeria | Partial | Common-war alliance progress implemented. Shared combat experience/plunder and the allied-war declaration exception remain unsupported. |
+| Gilgamesh | sumeria | Partial | [Enkidu](enkidu.md): common-war alliance progress, recipient-specific combat XP/plunder, allied-enemy strength and declaration exception. Source ambiguities and modifier layering follow the documented profile. |
 | Kristina | sweden | Registered | Minerva of the North: automatic theming and Queen's Bibliotheque; unsupported. |
 | Ba Trieu | vietnam | Registered | Drive Out the Aggressors: feature combat/movement doubled in own territory; unsupported. |
 | Shaka | zulu | Registered | Amabutho: earlier corps/armies and stronger formations; unsupported. |

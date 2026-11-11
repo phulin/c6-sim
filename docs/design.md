@@ -6,6 +6,16 @@ This project is a clean-slate Civilization VI-inspired strategy simulation. Its 
 
 `Simulator` owns a mutable `Game` and an `Arc<Ruleset>`. `Game` owns all authoritative state without references: board, players, cities, districts, units, routes, diplomacy, religions, world progress, turn flow and PRNG streams. `Ruleset` is immutable declarative content indexed by stable string keys. Keys support readable snapshots and rapid content extension; resolved numeric registries can replace repeated lookup on measured hot paths later.
 
+The current entity/domain model remains the architectural baseline. Lifecycle
+operations own identity and reference cleanup; bounded typed plans carry prepared
+transitions; pure queries derive current permissions and effects. Recent feature
+work has not established a need for ECS or a general scripting/event framework.
+When changing a legacy domain, move duplicated option/admission predicates into
+one borrowed assessment and prepare the operation from it. Espionage mission
+eligibility is a remaining example. This is incremental domain work rather than
+a prerequisite rewrite of every command. The checked runtime boundary and the
+preconditions on low-level mutators are stated in [the API contract](api-contract.md).
+
 Typed integer IDs distinguish players, cities, districts, units, routes, religions and plots. Entity stores are dense vectors with tombstones: IDs increase monotonically, never reuse a deleted identity, and iterate in numeric order. Districts have their own store and cities reference district IDs. Districts own installed building keys and their individual pillage statuses. Improvements live on plots. Wonders have a separate plot-local optional definition key; World.wonders indexes each unique wonder to its owning city. Units derive capabilities and baseline combat/movement from their definitions, while mutable damage, movement, promotions, charges and religion belong to the unit instance.
 
 The rectangular board uses odd-row offset storage with axial coordinate operations and optional east-west wrap. Plot IDs are row-major. Terrain, feature, resource, hills, road and ownership are explicit. Rivers are canonical shared plot edges, with a synchronized plot freshwater flag for convenient queries. A board yields unique neighbors in fixed direction order even on tiny wrapped maps.
@@ -106,9 +116,24 @@ owner and category. Patrol status is public for visible aircraft, while home-bas
 state remains private. Automatic interception readiness follows patrol status
 and surviving combat strength.
 
-Schema 17 snapshots also require the current mechanics fingerprint, revision 16.
+Schema 18 snapshots also require the current mechanics fingerprint, revision 17.
 An older revision is rejected even when its schema number matches, because its
 installed definitions or transition semantics differ.
+
+Schema 18 replaces the defection map's bare recipient with `DefectionIntent`,
+which owns recipient, previous owner and acquisition kind. Court of Love and
+ordinary Free City offers share that single decision authority. Loyalty derives
+work counts from surviving works and freezes round consequences before transfers;
+it does not maintain parallel work-owner counters. Capture and invalidation use
+the same ownership lifecycle and pending-decision cleanup.
+
+An encounter's nominal XP award is distinct from its credited amount. Shared
+combat XP passes the nominal award through the recipient's own modifiers once;
+economic plunder shares the actual event reward. Recipient identity is captured
+before damage, removal or transfer, with no reselection or recursive sharing.
+Enkidu eligibility comes from installed traits and current war relations, and
+filters the small player roster before scanning unit positions. These are
+domain-owned calculations, not a generic reward engine or stored eligibility cache.
 
 Infrastructure damage is shared by ground pillaging and strategic bombing;
 each encounter owns its admission, movement spending and rewards. Capacity loss

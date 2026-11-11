@@ -244,7 +244,7 @@ and [forestry](forestry.md). `1c71f70` also implements Mvemba's district Apostle
 grant through source-neutral religious unit commitments; remaining religion/leader
 coverage is explicit in [Mvemba](mvemba.md).
 
-## Next confirmed ordinary features
+## Eleanor and Gilgamesh baseline findings
 
 Read-only actual-consumer review at `c38e4df` confirms two substantial leader
 gaps. Neither registration nor a `Rule` entry establishes an executed ability.
@@ -258,5 +258,11 @@ Public sources: [Eleanor Civilopedia](https://www.civilopedia.net/en-US/gatherin
 [official Gathering Storm manual](https://cdn.2kgames.com/manuals/civilization-vi/gathering_storm/2KGMKT_CIV6_Gathering_Storm_PC_Online_Manual_V7_US.pdf),
 [Gilgamesh reference](https://civilization.fandom.com/wiki/Gilgamesh_%28Civ6%29)
 and [GS Sumeria guide](https://steamcommunity.com/sharedfiles/filedetails/?id=1905022232).
-These are implementation targets, not a claim that all other standard rules,
-civilizations or optional modes are complete.
+These baseline targets were subsequently implemented: Court of Love in
+`398d528` and Enkidu in `7e816cb`. [Court of Love](eleanor.md) records its typed
+external acquisition and loyalty profile; [Enkidu](enkidu.md) records co-belligerent
+sharing, recipient credit and declaration semantics. Formal alliance is required
+for its strength/declaration benefits, but not XP/plunder sharing.
+This does not establish completion of other standard rules, civilizations or
+optional modes. Lijia already had installed projects and executable conversion;
+`68ec655` corrects stale gap descriptions rather than adding duplicate mechanics.
