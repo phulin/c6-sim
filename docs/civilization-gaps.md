@@ -144,10 +144,10 @@ landed in `14e38fd`, and Ski Resorts in `304b0ff`. These add the missing choices
 [marine limits](seasteads.md) remain explicit. They do not close general activity,
 foreign work, technology-gated clearing or all terrain/placement behavior.
 
-## Next confirmed ordinary features
+## Activity and territory findings
 
-The next source-backed tasks use actual consumers at `1f43aac` and remain open
-after this worker batch:
+The following source-backed tasks used actual consumers at `1f43aac` and were
+open after that worker batch:
 
 | Feature | Concrete missing behavior and complete scope |
 |---|---|
@@ -158,3 +158,30 @@ after this worker batch:
 Voluntary unit disband is also absent, but current eligibility/refund rules need
 stronger public confirmation before implementation. These tasks are not a claim
 that the remaining standard game or optional modes are complete.
+
+
+These activity and territory findings have subsequent implementations:
+`9bd4baa` shares territory classification, upgrades and recovery;
+`dfec072` supplies usable neutral infrastructure, rebase permissions and Bath
+assistance; `1e85c52` records activity independently from budgets and enforces
+ordinary fortification capability. Automatic fortification also reaches
+religious defenders. Their public-reference interpretations and remaining limits
+are in [activity](activity.md), [friendly territory](friendly-territory.md) and
+[neutral infrastructure](neutral-infrastructure.md). Known identity, diplomatic
+contact, ownership, friendly classification and base access remain separate facts.
+
+## Next confirmed ordinary features
+
+Read-only review at `b18bc85` inspected current work and construction consumers;
+this batch does not implement the missing development choices below.
+
+| Feature | Actual missing behavior and whole implementation scope |
+|---|---|
+| Feature-specific clearing and destructive placement prerequisites | Worker clearing always credits 20 Production and has no technology gates. [The manual](https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf?t=1740607040) establishes Mining/Woods, Bronze Working/Rainforest and Irrigation/Marsh. [Marsh](https://civilization.fandom.com/wiki/Marsh_%28Civ6%29) yields Food and [Rainforest](https://civilization.fandom.com/wiki/Rainforest_%28Civ6%29) yields Food plus Production. Share feature-removal assessment and typed credits with harvest consumers, including progression/speed/governor/Congress effects, growth/completion callbacks and overflow. Apply removal prerequisites to destructive district/wonder placement without free chop rewards; retain Vietnam's feature preservation and special placement exceptions. Numeric scaling needs a documented public-reference profile. |
+| Military Engineer resource harvesting | `engine/harvest.rs` explicitly accepts only Builder identity/ordinary construction capability. [Military Engineer abilities](https://civilization.fandom.com/wiki/Military_Engineer_%28Civ6%29) include bonus-resource harvesting separately from its specialized construction. Declare harvesting capability independently, reuse existing resource/visibility/beneficiary rules and all credits, and test exhaustion and persistence. Ordinary Engineer farm/mine construction is already correctly denied and must remain so. |
+| Rainforest Lumber Mills | The worker assessment unconditionally requires Woods. [GS Lumber Mill](https://www.civilopedia.net/es/gathering-storm/improvements/improvement_lumber_mill/) permits Rainforest after Mercantilism while retaining Construction. Implement that conditional placement, preserve the feature and its other effects, and cover keep-and-improve versus chop, prerequisites, observed choices, charges, pillage/repair and snapshots. |
+
+Voluntary disband remains a confirmed missing decision with unresolved current
+eligibility/refund details. Sleep and Alert also need explicit standing-order
+contracts. These findings do not certify all remaining standard rules, civs or
+optional modes.

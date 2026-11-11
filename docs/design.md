@@ -54,7 +54,7 @@ The unit production multiplier previously depended on a chain of policy, civiliz
 
 Eligibility and cost are domain rules. An observation supplies the facts a player is allowed to use. An assessment evaluates those facts and can produce a quote or a prepared operation. Execution evaluates against authoritative facts and applies the resulting operation, including payments and identity changes. Unit upgrades and district purchases share the calculation across both paths. A district purchase assessment uses the actual site and its historical price if construction has begun. Levy offers project the payable price only for a player who can order the levy. The same assessment enumerates the units that execution transfers. When a rule deliberately accepts an order based on incomplete knowledge, resolution defines what gets spent, revealed or changed if hidden state prevents it from succeeding.
 
-The turn lifecycle separates outgoing settlement, round advancement and incoming activation. Economic completion effects settle before dependent domain upkeep, and outgoing effects settle before round advancement. Round effects settle before the victory check and the next living player activates. Incoming grants resolve before units recover and movement, attack and city bombardment budgets refresh. Recovery can compare remaining movement with the saved activation grant. Whole-point snapshots without that grant use the current allowance. Assigned Traders remain under route control. The simulator resolves consequences and refreshes knowledge before publishing the next decision frame. Typed events carry facts whose consequences cross domains. A direct domain transition owns local mutations and their invariants.
+The turn lifecycle separates outgoing settlement, round advancement and incoming activation. Economic completion effects settle before dependent domain upkeep, and outgoing effects settle before round advancement. Round effects settle before the victory check and the next living player activates. Incoming grants resolve before units recover and movement, attack and city bombardment budgets refresh. Recovery consumes the previous activation's recorded activity before that history resets. The saved movement grant still supports allowance comparisons, but remaining budget no longer stands in for actions performed. Assigned Traders remain under route control. The simulator resolves consequences and refreshes knowledge before publishing the next decision frame. Typed events carry facts whose consequences cross domains. A direct domain transition owns local mutations and their invariants.
 
 Economic settlement credits recurring strategic income to player stockpiles, pays unit upkeep, and spends remaining fuel for power. The stockpile owns the balance. Unit upkeep records the funded amounts and roster from the last settlement. Power dispatch records the generation already paid for and its source. The engine computes all cities' yields and production rates before applying growth and completions, so a new facility cannot make the same paid power serve two cities' income in one settlement. Current power queries combine live demand and renewable output with eligible paid generation. A separate forecast estimates what current stock could buy.
 
@@ -106,7 +106,7 @@ owner and category. Patrol status is public for visible aircraft, while home-bas
 state remains private. Automatic interception readiness follows patrol status
 and surviving combat strength.
 
-Schema 15 snapshots also require the current mechanics fingerprint, revision 11.
+Schema 16 snapshots also require the current mechanics fingerprint, revision 13.
 An older revision is rejected even when its schema number matches, because its
 installed definitions or transition semantics differ.
 
@@ -219,3 +219,37 @@ the same assessment as admission, including existing wars that arose without
 map contact. Submission checks the proposer; consent rechecks both parties and
 coupled justification. The projection publishes no recipient-private treaty or
 civic state and does not infer diplomatic permission from `KnownPlayerView`.
+
+
+Schema 16 records `UnitActivity::{Idle, Active, Attacked}`. It is monotone within
+an activation and resets only after incoming recovery. Movement and other
+rest-breaking work make a unit active; initiating combat retains the attacked
+fact. Skip, defensive stance and repair do not themselves break rest. Budget
+grants and carried-aircraft synchronization do not imply activity. Generic
+recovery requires Idle; religious effects can separately test whether an attack
+occurred. This preserves the narrower Monastery rule without an event journal.
+Installed `can_fortify` controls ordinary defensive stance, while automatic
+fortification from infrastructure remains a distinct derived effect.
+
+Territory ownership, friendly territory and basing permission are separate
+questions. One classification kernel supplies Home/Friendly/Neutral/Rival/Hostile
+from ownership, active alliances, suzerainty and war. Upgrade assessment and
+ordinary recovery share it; home-only policy and district effects keep their
+own predicates. Neutral land is unowned, rather than all peaceful foreign land.
+No diplomatic classification is stored back onto plots or units.
+
+An air base can exist without a territorial owner. Neutral Airstrips retain their
+stable plot identity, shared capacity and derived actor access; territorial bases
+retain owner-only access. Known base identities and current rebase permission
+are separate observation facts. Bounded grants can account for concealed
+blockers without exposing those units or undiscovered airfields. No ready
+owned aircraft means no base-permission traversal. Territory changes, pillage
+and access loss reconcile aircraft through the existing lifecycle boundary.
+
+Tile purchase uses the same separation between knowledge and current permission.
+The city-economy domain prepares ownership, connection, range, price and available
+gold together. Observation projects that assessment only for known local lots
+adjacent to owned city territory; discovery consumes it instead of reconstructing
+admission from stale ownership. A denied permission exposes no hidden identity or
+reason. The projection neither refreshes map memory nor scans arbitrary unknown
+sites, and order validation borrows authoritative inputs directly.

@@ -28,8 +28,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 15, matching installed definitions
-and mechanics revision 11. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 16, matching installed definitions
+and mechanics revision 13. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 
@@ -41,3 +41,18 @@ assessment. Base `tourism` and `adjacency_effects` use hundredths.
 preserves earned capabilities after upgrades. Observation's optional `worker`
 field contains public `visibility::WorkerFacts`, including bounded local
 construction permission. These are derived facts, not authoritative game state.
+
+
+`Unit.activity` records Idle/Active/Attacked independently of movement and attack
+budgets. `UnitDef.can_fortify` governs ordinary stance eligibility.
+`territory::Territory` classifies the relation used by upgrades and recovery;
+it does not change plot ownership. `air::base_info` now returns an optional
+territorial owner as its tuple's first field, so an unowned Airstrip is a valid
+base. Rules-aware observations publish optional `domains.air_rebase` permissions
+for known bases and ready owned aircraft. Missing permission context grants no
+rebase command.
+
+`domains.tile_purchases` supplies current purchase permission and price for
+known local lots adjacent to owned city territory. It is separate from remembered
+tile records and exposes no hidden owner or blocking reason. Missing permission
+facts omit purchase commands and mark the CityEconomy action domain incomplete.

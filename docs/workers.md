@@ -8,7 +8,7 @@ Ordinary construction uses `Command::ImproveTile { builder, plot, improvement }`
 
 Worker preparation borrows the acting unit, player, target and bounded placement context. The same assessment consumes actor observations for menus, without cloning Game or filtering menus through authoritative validation. Observation projection exposes current constructibility permission for reachable targets, analogous to founding permission. A hidden spacing obstruction can deny permission without exposing its identity or plot record. Strategic resources remain redacted and cannot grant hidden resource placement exceptions. No worker validation consumes RNG.
 
-The public references establish the broad abilities, while rewards and restrictions remain this simulator's profile. Clearing retains the existing flat 20 production (in hundredths internally), diplomacy modifier and Congress gold/ban hooks. Feature-specific food/production scaling, technology gates, repair-first healing/fortification interactions, neutral/city-state work and foreign Feitoria repair are not certified. Work remains restricted to owned, undeveloped, unprotected visible targets; fallout cleanup retains its prior owned-plot rule. The broad public “clear terrain/features” descriptions are represented by the three removable feature types already supported here. Resource harvesting remains Builder-only and is not inferred from those descriptions. Upgrade inheritance is directly documented for Legion; applying earned maintenance retention to Toa/Nau is a deliberate analogous simulator rule rather than a separate native-parity claim.
+The public references establish the broad abilities, while rewards and restrictions remain this simulator's profile. Clearing retains the existing flat 20 production (in hundredths internally), diplomacy modifier and Congress gold/ban hooks. Feature-specific food/production scaling, technology gates, neutral/city-state work and foreign Feitoria repair are not certified. Work remains restricted to owned, undeveloped, unprotected visible targets; fallout cleanup retains its prior owned-plot rule. The broad public “clear terrain/features” descriptions are represented by the three removable feature types already supported here. Resource harvesting remains Builder-only and is not inferred from those descriptions. Upgrade inheritance is directly documented for Legion; applying earned maintenance retention to Toa/Nau is a deliberate analogous simulator rule rather than a separate native-parity claim.
 
 Public sources consulted:
 
@@ -16,3 +16,9 @@ Public sources consulted:
 - [Toa](https://civilization.fandom.com/wiki/Toa_%28Civ6%29): free repair/removal and charged feature/fallout clearing.
 - [Nau](https://civilization.fandom.com/wiki/Nau_%28Civ6%29): repair while charges remain and charged fallout clearing.
 - [Zigzagzigal's Rome guide](https://steamsolo.com/guide/zigzagzigal-s-guides-rome-gs-sid-meier-s-civilization-vi/): Woods/Rainforest clearing, repair and retained charge on upgrade.
+
+
+Repair preserves the activation activity fact. A worker repairing before
+rest-breaking actions can recover on its next activation; repairing after moving
+or attacking does not restore rest eligibility. Ordinary recovery and defensive
+stance use the shared [activity model](activity.md).
