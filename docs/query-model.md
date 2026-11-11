@@ -18,6 +18,13 @@ Purchase and production eligibility share one implementation with an explicit ac
 
 Coverage remains bounded by implemented definitions and domain helpers. Public rule approximations and unsupported commands remain documented by their owning domains; this query layer does not establish complete game coverage.
 
+Installed government abilities add scoped current contributions. Project rate
+bonuses apply only to selected projects, including continuous processes; city
+production and specialty Culture use the existing district facts. Unit combat
+uses an explicit class/key selector. Own-government Tourism joins the ordinary
+global-source percentage for normal and adjacency sources. Power and strategic
+income retain their respective source and settlement owners.
+
 Construction choices use the same placement/acquisition predicates as execution, with an explicit map knowledge boundary. Current visible facts can rule out a target; stale or unknown required map facts retain a conditional order. Own recruitment restrictions, prices, specialty capacity and aircraft capacity are projected separately from spatial legality. The observer builder does not construct a partial `Game` or call its truth-state construction validators.
 
 This visibility profile treats completed wonder claim keys as global public completion broadcasts. It exposes neither their builder identities nor locations through that fact. Historical claims continue preventing rebuilding after razing. Placement reads remembered/visible resource information and does not use unrevealed strategic resources to prune advertised choices.

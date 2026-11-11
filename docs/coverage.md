@@ -86,3 +86,10 @@ neutral submergence cleanup. [Foreign excavation](foreign-archaeology.md) now us
 current directional border access, Terracotta's Archaeologist permission and
 territorial StopDigging incidents with external request/response choices.
 Historical site generation and political detector/timing profiles remain approximate.
+
+[Tier-four governments](tier4-governments.md) now have their three ordinary
+ability/penalty sets, corrected civic requirements and policy slots, including
+Corporate Libertarianism. Installed definitions drive project completion,
+specialty Culture, unit strength, power, strategic income and Tourism settlement.
+Earlier-government clauses, legacy details and government-return anarchy still
+need work; this is not complete government coverage.

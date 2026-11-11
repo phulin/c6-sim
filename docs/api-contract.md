@@ -39,7 +39,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 27, matching installed definitions
-and mechanics revision 29. Older contracts reject explicitly. These JSON
+and mechanics revision 30. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -79,6 +79,13 @@ reject on loading. The latest resolved undertaking enforces offenses without
 reviving older rows after expiry. `MovementCapabilities.archaeologist_borders`
 is a derived owned permission, defaulting false for sparse observations; it grants
 neither a treaty nor friendly territory. See [foreign archaeology](foreign-archaeology.md).
+
+`GovernmentDef.abilities` holds bounded immutable project, culture, power,
+production, strategic-income, Tourism and unit-combat declarations. Missing
+abilities default to none; queries never infer perks from a stock key. Generic
+amenity and yield modifiers retain their existing owner. The derived power
+breakdown field formerly named `synthetic_technocracy` is now `government`.
+See [tier-four governments](tier4-governments.md).
 
 
 `Command::ImproveTile {builder,plot,improvement}` requires an explicit target.

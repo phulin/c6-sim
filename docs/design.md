@@ -540,3 +540,13 @@ movement facts batch and shared with excavation; it grants no unrelated treaty
 or healing classification. Extraction snapshots the territorial victim before
 retiring its unit and records a success-only political incident. Existing external
 policies choose requests and responses. See [foreign archaeology](foreign-archaeology.md).
+
+Installed government definitions own scoped abilities alongside generic modifiers.
+The small government query module supplies current project, city, resource,
+Tourism and bounded unit-class contributions to their existing calculations.
+Specialty counting is shared with policy conditions; project bonuses stay outside
+the unit-only rate evaluator. Generated government power has its own source field,
+so a custom definition does not masquerade as a named stock government. No mutable
+bonus ledger or new RNG stream is added. [Tier-four governments](tier4-governments.md)
+records the current public-data and applicability profiles; government-return
+history and anarchy remain unimplemented.
