@@ -1814,23 +1814,108 @@ tests/142 targets, doctests and strict Clippy (`/tmp/c6sim-final-check-xn5xna02`
 These closed debug outputs were reclaimed for disk headroom; source commits and
 result logs remain intact.
 
-Release validation is **in progress**, not a passing result. The runner at this
-same production pin is `/tmp/c6sim-feature-replays-zpnevypc`: default release
-build of CLI, `expansion_bench` and `worker_query_bench`; metadata
-`c6sim-release-0fee69653d00`. It runs the existing seven unshortened seed-1,
-24×16, four-major/two-city-state/barbarian games (`--games 1 --benchmark --json`)
-followed by the army probe with 200 iterations and worker probe with 100.
-Case rosters/limits remain named50 (Rome/Russia/Korea/Japan, 50), kupe50
-(Maori/Russia/Korea/Japan, 50), named150 (Rome/Russia/Korea/Japan, 150),
-unique100 (Mongolia/Portugal/Ottoman/Poland, 100), districts100
-(Khmer/Phoenicia/Vietnam/Kongo, 100), formations100
-(England/Zulu/Poland/Mongolia, 100), and dual100
-(Persia/Byzantium/England/Rome, 100). Build and each actual result are retained
-in that directory; completion and executable hashes must be recorded after the
-runner finishes. No timing or replay success is inferred here.
+Release validation at the same production pin passed all seven games and both
+query probes. Build command was `cargo build --locked --release --bin c6-sim
+--example expansion_bench --example worker_query_bench`, Cargo default release
+profile, `CARGO_INCREMENTAL=0`, shared target and metadata
+`c6sim-release-0fee69653d00`. Logs: `/tmp/c6sim-feature-replays-zpnevypc`.
+CLI SHA-256: `f9c3741831c6a81e9f5ee4908a6e1ea7515ed9e648d568e4a78cf41ac78770a4`.
+Army probe SHA-256: `2420cb3fbc818f1ea9dc0ac7a9e5c355cad2c6e7535e45e257ce9057ea662b9a`.
+Worker probe SHA-256: `c25f598f6080e6f045832fea76fccda5b492c49c15a27092caaf7fca2552b9cd`.
+
+All seven cases finished with Score at their requested limits. Each used seed 1,
+24×16, four majors, two city-states, barbarians enabled, one game and
+`--benchmark --json`. Cases were not filtered or shortened. Rosters remain
+named50/named150: Rome/Russia/Korea/Japan; kupe50: Maori/Russia/Korea/Japan;
+unique100: Mongolia/Portugal/Ottoman/Poland; districts100:
+Khmer/Phoenicia/Vietnam/Kongo; formations100: England/Zulu/Poland/Mongolia;
+dual100: Persia/Byzantium/England/Rome.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,476 | 61 | 35.904 | 208.2 |
+| kupe50 | 50 | 7,364 | 53 | 35.378 | 208.2 |
+| named150 | 150 | 24,815 | 111 | 174.406 | 142.3 |
+| unique100 | 100 | 16,189 | 81 | 89.754 | 180.4 |
+| districts100 | 100 | 15,957 | 77 | 91.418 | 174.5 |
+| formations100 | 100 | 16,220 | 77 | 91.184 | 177.9 |
+| dual100 | 100 | 16,282 | 84 | 95.684 | 170.2 |
+
+The army probe passed state/RNG assertions with 200 iterations. Microseconds per
+operation:
+
+| Board | Added / total units | Frame | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3412.4 | 44.5 | 203.7 | 3408.1 | 3159.2 |
+| 24×16 | 128 / 145 | 5743.2 | 64.7 | 1635.6 | 3681.6 | 3234.5 |
+| 36×24 | 0 / 17 | 3756.9 | 104.4 | 242.3 | 5685.2 | 4068.1 |
+| 36×24 | 128 / 145 | 6044.8 | 135.5 | 2305.7 | 6097.6 | 4647.9 |
+
+The worker probe passed state/snapshot/RNG and choice/admission assertions with
+100 iterations. Microseconds per operation:
+
+| Builders | Total units | Builders with choices | Work choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 11434.824 | 2228.629 | NA |
+| 8 | 11 | 8 | 149 | 12507.327 | 3470.396 | 0.905 |
+| 24 | 27 | 24 | 448 | 14523.896 | 4904.540 | 0.898 |
+
+Later games and both probes overlapped the next museum feature's debug build/test
+work on the shared host; no controlled speedup is claimed. Random self-play and
+these army/worker fixtures do not systematically exercise late renewable power,
+cultural dominance, every city-state quest or every identity combination. Their
+actual reward, lifecycle and turn consequences use the focused command fixtures.
+The Archaeologist home feature is excluded from this release pin.
 
 These tests exercise internal rules, discovery/admission, state/RNG continuity
 and real turn effects; they do not certify every official civilization clause,
 source-conflicting profile, optional mode or full-game equivalence. Archaeologist
-home affiliation/capacity is a prepared off-tree next feature and is excluded
+home affiliation/capacity was separate off-tree work at this pin and is excluded
 from this production checkpoint. Full official gameplay coverage remains incomplete.
+
+
+## Archaeologist home collections checkpoint
+
+Validated production source: `edbb4bcb92b0fb66dec9967e0a410fd1a53ecb99`,
+following feature `68a6d7e` on `main`. Snapshots require schema 25 and mechanics
+revision 27. This checkpoint adds source-city museum affiliation, one active
+unit per ordinary museum, vacancy-sized charges, shared recruitment/completion
+admission, home-only artifact destinations, full-collection retirement and
+replacement, and city/unit/work-transfer lifecycle handling. England follows the
+ordinary Gathering Storm museum profile. Public-rule uncertainty for exceptional
+home loss, grants, pillage and transfers is explicit in [archaeology](archaeology.md).
+
+`cargo test --locked --all-targets --no-fail-fast` passed **1,306 tests across
+146 targets**, zero failed or ignored. `cargo test --locked --doc` passed with
+zero doctests; `cargo clippy --locked --all-targets -- -D warnings` passed.
+Logs: `/tmp/c6sim-final-check-wdammmcb`. All compiled source/Cargo inputs were
+committed before the check. The selective temporary export was removed after
+completion. Shared target environment: `CARGO_INCREMENTAL=0`,
+`CARGO_PROFILE_DEV_DEBUG=0`, `-C metadata=c6sim-final-edbb4bcb92b0`.
+Compiler/host match the preceding checkpoint.
+
+The 12 new command fixtures exercise actual production and purchase, capacity
+changes after selecting production, paused/resumed investment, adjacent deployment,
+private home facts, final extraction, external artifact fills through checked
+trade and successful heist, replacement, deletion, city transfer/raze/pillage,
+exceptional unit-transfer rejection, England, missing-home grants and snapshot
+continuation/rejection. Existing source-full artifact movement assertions remain.
+The broad 174-test feature-owner run preceded only the reviewed performance
+refinements; the final owner run passed 20 museum/culture tests and scoped Clippy,
+then this root full run validated the final integrated source.
+
+Single-city recruitment exits before scanning works for an ordinary city or
+already reserved museum. It computes only that city's occupancy with shared
+slot semantics. The factory carries prepared capacity through insertion.
+Reconciliation batches occupancy and skips empty bindings; action facts skip
+vacancy work when the actor has no binding. No second vacancy ledger, persistent
+query cache, whole-Game command clone or RNG algorithm was added. These are
+structural bounds, not a measured speedup claim.
+
+The seven release games and both query tables immediately above belong to
+`0fee696`, **not** this museum source. They cannot establish performance of the
+new lifecycle. New command fixtures and the full suite establish the behavior
+listed here; a populated museum-network benchmark has not been recorded.
+Shipwreck kind/reveal/rewards, foreign digging consequences and historical site
+generation remain incomplete or approximate. Typed shipwreck work is in progress
+off-tree and excluded from this checkpoint. Full official gameplay remains incomplete.
