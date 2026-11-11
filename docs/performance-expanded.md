@@ -422,3 +422,70 @@ completed with zero doctests, and `cargo clippy --locked --all-targets -- -D
 warnings` passed. Each check used an explicit temporary export of the committed
 build inputs and the shared Cargo target directory. Temporary exported sources
 were removed on completion.
+
+
+## Resource, movement and emergency integration
+
+Measured source `0eacfb62cf004b79c7f20e1a3003edcf3ef33cf9` includes ordinary
+resource additions and placement constraints, shared luxury availability and
+agreement identity, mountain tunnels, typed attack methods, shared military
+defeats and all ordinary armed emergencies. Snapshots use schema 13.
+The isolated optimized binary SHA-256 was
+`2ff4446300d56c14cda60cc0ea15de229d2750c098320d4a145b34dcd90c67b8`.
+
+The preceding integration at `3c8fffc501182491b6f824b1617e61c0d7b32004`
+passed 683 tests and failed one start-preservation test. Seed 9 generated Lake
+Retba on a balanced starting ring. Its 150-round replay stopped after 56.21
+seconds. The first rejection was Trader 107 moving from plot 157 to plot 180
+on turn 71, after 11,557 accepted commands. The tile was visible, while its
+owner's border-access facts were absent from the observation. The final source
+reserves balanced start footprints during wonder generation and projects access
+facts for owners of currently visible territory.
+
+At `3520b9e12a2a4c6cedfe91bc7debd37fa8e18510`, all 687 tests and strict
+Clippy passed. The longer replay then stopped after 58.45 seconds. A diagnostic
+found city-state actor 4 issuing a conversion quest to player 3, who had no
+religion, on turn 73 after 11,947 accepted actions. Final quest observations
+publish issuer-owned eligible offers using the same prerequisites as execution.
+Pending quests and completion records retain their existing lifecycle.
+
+The final source passed `cargo test --locked --all-targets` with **692 tests
+across 72 targets**, zero failures, and `cargo clippy --locked --all-targets --
+-D warnings`. The doc-test command completed with zero doctests. Builds used
+explicit temporary exports of committed inputs and the shared Cargo target,
+with incremental compilation disabled. Exported sources were removed afterward.
+
+```sh
+cargo build --locked --release --bin c6-sim --example expansion_bench
+target/release/c6-sim --seed 1 --turns 50 --width 24 --height 16 --players 4 --civilizations rome,russia,korea,japan --city-states 2 --barbarians true --games 1 --benchmark --json
+target/release/c6-sim --seed 1 --turns 50 --width 24 --height 16 --players 4 --civilizations maori,russia,korea,japan --city-states 2 --barbarians true --games 1 --benchmark --json
+target/release/c6-sim --seed 1 --turns 150 --width 24 --height 16 --players 4 --civilizations rome,russia,korea,japan --city-states 2 --barbarians true --games 1 --benchmark --json
+target/release/examples/expansion_bench 200
+```
+
+| Roster | Rounds | Actions | Seconds | Actions/s | Score winner | Cities | Units |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rome, Russia, Korea, Japan | 50 | 7,641 | 32.65 | 234.03 | 1 | 6 | 64 |
+| Māori, Russia, Korea, Japan | 50 | 7,804 | 33.83 | 230.70 | 0 | 6 | 71 |
+| Rome, Russia, Korea, Japan | 150 | 26,087 | 167.69 | 155.57 | 0 | 6 | 110 |
+
+All three exited successfully. Timings include setup, policy selection,
+observations, action discovery and simulation. They shared the host with debug
+checks. Resource generation and legal-choice changes alter the match trajectories,
+so these single runs measure the resulting workloads. Focused tests exercise
+late-game air, emergency and resource-lease mechanics beyond these match states.
+
+The query probe preserved serialized state and RNG for its read-only operations.
+Values are microseconds per operation, with 200 iterations per case.
+
+| Board | Added / total units | Frame | Compatibility decision plus rules-aware observation | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 2,688.7 | 3,960.5 | 41.4 | 141.6 | 3,017.8 | 3,395.9 |
+| 24×16 | 128 / 145 | 3,406.8 | 5,278.0 | 47.9 | 1,099.1 | 3,150.9 | 2,337.7 |
+| 36×24 | 0 / 17 | 2,782.0 | 4,463.4 | 96.1 | 165.8 | 5,185.5 | 3,036.9 |
+| 36×24 | 128 / 145 | 3,782.6 | 5,945.5 | 106.8 | 1,571.6 | 5,298.4 | 3,030.3 |
+
+The frame avoids the compatibility pair's extra observation work. Whole-player
+visibility refresh remains sensitive to army size. Snapshot/reload use fewer
+timed calls inside the probe. These fixtures provide neither complete-gameplay
+coverage nor a late-game throughput estimate.
