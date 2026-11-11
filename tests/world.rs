@@ -192,6 +192,36 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
     );
     game.players.get_mut(owner).unwrap().government = "monarchy".into();
     game.players.get_mut(owner).unwrap().government_history = c6_sim::government::initial_history(&game.players.get_mut(owner).unwrap().government);
+    // Monarchy has no flat Housing grant in a city without operational walls.
+    assert_eq!(query::housing(&rules, &game, city), housing);
+    let center = game
+        .cities
+        .get(city)
+        .unwrap()
+        .districts
+        .iter()
+        .copied()
+        .find(|id| game.districts.get(*id).unwrap().kind == "city_center")
+        .unwrap();
+    for (level, wall) in ["ancient_walls", "medieval_walls", "renaissance_walls"]
+        .into_iter()
+        .enumerate()
+    {
+        game.districts
+            .get_mut(center)
+            .unwrap()
+            .buildings
+            .install(wall.into());
+        assert_eq!(
+            query::housing(&rules, &game, city),
+            housing + level as i32 + 1
+        );
+    }
+    game.districts
+        .get_mut(center)
+        .unwrap()
+        .buildings
+        .set_pillaged("renaissance_walls", true);
     assert_eq!(query::housing(&rules, &game, city), housing + 2);
     assert!(query::can_research(&rules, &game, owner, "pottery", false));
     assert!(!query::can_research(&rules, &game, owner, "writing", false));

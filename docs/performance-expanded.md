@@ -2438,3 +2438,128 @@ shared target, temporary `autobins=false`. All 182 production source files were
 verified unchanged from `a4cf8f2`. This closes the three focused contracts;
 a full test/Clippy rerun is deferred to the next combined government checkpoint.
 The earlier full failure remains recorded above.
+
+
+## Ordinary government integration
+
+Production source: `e9cbe9efb30210707380998225ae559ef4c9da56`, snapshot
+schema 29 and mechanics revision 39. [Ordinary governments](ordinary-governments.md)
+replace broad placeholders and stock-name fallbacks with bounded installed clauses
+consumed by existing city, housing, production, experience, culture, trade,
+diplomacy and purchase owners. One Favor settlement owns government base/wall and
+slotted-card income; the old global +1 is removed. There are no new authoritative
+Game fields, government caches or RNG streams. This source includes the preceding
+shared conversion rules and their test-only contract corrections.
+
+The final focused candidate passed **151 tests across twelve suites** plus strict
+Clippy for the library and those targets. Counts: ordinary governments 15, anarchy
+8, tier-four governments 15, policy effects 8, formations 11, housing 4, Babylon
+26, tourism 8, Congress 13, religion 26, production 13 and combat XP 4. A final
+15-test run aligned the literal source after removing unrelated formatting hunks.
+The selective source export used shared target, jobs 2, incremental 0,
+dev/test debug 0, temporary `autobins=false`, metadata
+`c6sim-ordinary-governments-a4cf8f2`; root subsequently advanced only its owned
+mechanics constant to 39. The CLI-dependent `policy_expansion` suite was excluded
+from these focused checks because it requires the Cargo binary; no focused pass
+is claimed for it. The full committed build includes it.
+
+Focused report: `/tmp/c6sim-ordinary-governments.report.md`; final test log:
+`/tmp/c6sim-ordinary-governments.final-tests.log`. Exact changed-file and complete
+build-input manifests share that prefix. Build-input manifest SHA-256:
+`ac35083bd543d52d0dcd901832d6b35284afaa25e2f896003b909cc5679e2599`.
+Integration verified all 31 changed paths and 339 build-input files, excluding
+only the temporary manifest and the two separately committed conversion test
+corrections. Temporary sources were removed after terminal focused checks;
+closed generated debug outputs were reclaimed after process completion.
+
+Tests caught incorrect whole-unit/hundredth declaration inputs and duplicate
+Favor before integration. Two older focused expectations depended on the removed
+global +1; the American slot/anarchy contract now checks slot-derived Favor,
+while the Nobel Peace fixture uses an actual Pagoda producer. Real purchases
+check advertisement, affordability, debit and rejected-state/RNG continuity;
+religious purchases retain their separate action. Clause-specific tests include
+owner queries as well as actual adoption, combat, acquisition, completion,
+anarchy and snapshot continuation; every possible combination is not covered.
+
+Government Plaza legacy-award history and paid policy changes remain separate
+unsupported lifecycle/economy work. District operationality, price stacking,
+rounding and exceptional purchase scope follow the documented approximate
+profile. No full official-government or native-equivalence claim is made.
+
+
+The first committed full run at `e9cbe9e` completed **1,464 passed and two
+failed tests across 158 targets**, zero ignored. Command:
+`cargo test --locked --all-targets --no-fail-fast`; log:
+`/tmp/c6sim-final-check-o35md96z/tests.log`, metadata
+`c6sim-final-e9cbe9efb302`, shared target, incremental 0 and dev debug 0.
+`capital_identity::relocation_completes_in_live_settlement_and_transfers_protection_and_palace`
+expected the removed flat +1 Favor grant (21 versus actual 20).
+`world::derived_economy_obeys_catalog_and_active_modifiers` expected Monarchy's
+removed flat +2 Housing (7 versus actual 5 without walls). These are recorded
+failures; no full-suite pass is claimed. Docs and all-target Clippy did not run
+after the failed test command. The temporary source was removed and only closed
+generated debug outputs were reclaimed; committed source and logs remain.
+
+The same feature owner delivered a test-only correction. Capital tests preserve
+all relocation, Palace, work-slot, protection, snapshot and domination assertions;
+Favor checks now isolate unchanged balance versus the existing -5 occupation
+penalty. World tests retain Urban Planning/research checks, assert no wall-less
+Monarchy Housing, +1/+2/+3 for installed walls and +2 after Renaissance pillage.
+All 26 selected tests (capital 2, world 9, ordinary governments 15) and scoped
+strict Clippy passed. Logs:
+`/tmp/c6sim-ordinary-governments-contract.tests.log`,
+`/tmp/c6sim-ordinary-governments-contract.clippy.log`; metadata
+`c6sim-government-contract-e9cbe9e`, jobs 2, incremental/dev/test debug 0,
+shared target and temporary `autobins=false`. All production inputs remain
+unchanged from `e9cbe9e`. The passing focused correction does not replace the
+recorded full-run result; the next combined full run will include these tests.
+
+Release build, all seven unfiltered games and both probes passed at the original
+`e9cbe9e` production pin. Logs: `/tmp/c6sim-feature-replays-1chuxc3h`, metadata
+`c6sim-release-e9cbe9efb302`; build command/profile/environment match preceding
+release checkpoints. CLI SHA-256:
+`9fdb1857b0fe4d6317cdf661a4e98b6ca63c62ee64f0d49612baab525186c8a4`.
+Army probe SHA-256:
+`9fb3778341277d5c0d9f65180957104b5d8924ae434a68bcb57fc4ae71f4e64d`.
+Worker probe SHA-256:
+`a230fdd4344a868a0e97f931bc597b106aff35b1373d8ec8e2e77a0086c2a5ab`.
+
+All games finished with Score at their requested limits, using unchanged seed,
+map, rosters, NPC settings and flags. No filtering or shortening was applied.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,476 | 61 | 35.774 | 209.0 |
+| kupe50 | 50 | 7,364 | 53 | 34.682 | 212.3 |
+| named150 | 150 | 24,706 | 100 | 169.659 | 145.6 |
+| unique100 | 100 | 16,189 | 81 | 88.875 | 182.2 |
+| districts100 | 100 | 15,957 | 77 | 87.734 | 181.9 |
+| formations100 | 100 | 16,220 | 77 | 88.717 | 182.8 |
+| dual100 | 100 | 16,282 | 84 | 94.178 | 172.9 |
+
+The army probe passed state/RNG assertions with 200 iterations. Microseconds per
+operation:
+
+| Board | Added / total units | Frame | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3366.2 | 47.7 | 200.2 | 3532.6 | 3217.5 |
+| 24×16 | 128 / 145 | 5340.6 | 65.6 | 1578.4 | 3854.2 | 3204.2 |
+| 36×24 | 0 / 17 | 4099.7 | 107.4 | 253.1 | 5806.6 | 4151.2 |
+| 36×24 | 128 / 145 | 6014.6 | 143.9 | 2170.1 | 6021.7 | 4148.3 |
+
+The worker probe passed state/snapshot/RNG and choice/admission assertions with
+100 iterations. Microseconds per operation:
+
+| Builders | Total units | Builders with choices | Work choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 11775.698 | 2218.105 | NA |
+| 8 | 11 | 8 | 149 | 12590.376 | 3291.409 | 1.295 |
+| 24 | 27 | 24 | 448 | 15118.947 | 4874.217 | 1.222 |
+
+The named150 result changed from the preceding 24,735 commands/105 units to
+24,706/100 under the new mechanics. Different work and overlapping debug/shared
+host activity prevent a controlled speedup claim. Fixed rosters and synthetic
+query fixtures do not systematically cover all nine government clauses or
+religious conversion edge cases; focused action/turn tests supply those checks.
+Government Plaza lifecycle work remains off-tree and excluded from this pin.
+Full official gameplay remains incomplete.
