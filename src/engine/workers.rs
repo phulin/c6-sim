@@ -359,8 +359,12 @@ fn assess_core(rules: &Ruleset, input: Input<'_>, command: &Command) -> Result<P
             {
                 return Err("improvement forbids this feature".into());
             }
-            if improvement == "lumber_mill" && tile.feature != Some(Feature::Woods) {
-                return Err("lumber mill requires woods".into());
+            if improvement == "lumber_mill"
+                && !(tile.feature == Some(Feature::Woods)
+                    || (tile.feature == Some(Feature::Rainforest)
+                        && player.civics.contains("mercantilism")))
+            {
+                return Err("lumber mill requires woods or rainforest with Mercantilism".into());
             }
             if d.requires_hills
                 && !tile.hills
