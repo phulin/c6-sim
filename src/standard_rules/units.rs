@@ -117,6 +117,10 @@ pub(super) fn install(rules: &mut Ruleset) {
             .get(technology)
             .or_else(|| rules.civics.get(civic))
             .map_or(Era::Ancient, |r| r.era);
+        assert!(
+            !rules.units.contains_key(id),
+            "ordinary unit already defined before standard installation: {id}"
+        );
         rules.units.insert(
             id.into(),
             UnitDef {

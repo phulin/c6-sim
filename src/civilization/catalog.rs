@@ -28,6 +28,13 @@ fn req(tech: &str, civic: &str) -> Requirements {
     }
 }
 /// Install all 50 official civilizations, leaders/personas and their unique content.
+///
+/// Required ordinary unit templates must already be installed. Unique readiness
+/// is explicitly set or cleared; other cloned fields keep their existing rules.
+/// Call this stock assembly operation before customizing final definitions.
+///
+/// # Panics
+/// Panics if a required unique-unit template is missing.
 pub fn register(r: &mut Ruleset) {
     for (id, name, leader, unsupported) in [
         (
@@ -1099,8 +1106,46 @@ fn unique(r: &mut Ruleset, id: &str, kind: ContentKind, civ: &str, leader: &str,
     );
 }
 
-// Explicit base stats use the Gathering Storm-era unit roster. Specialized unit
-// abilities (capture, healing, auras, extra attacks, etc.) remain unsupported.
+// Readiness is deliberately excluded from the stats-template inheritance contract.
+// Preserve the existing explicit unique bonuses and suppression for every other
+// unique, including when register() receives customized ordinary templates.
+// Other UnitDef fields retain their existing clone/override behavior below.
+enum UniqueReadiness {
+    Set(StartMovementBonus),
+    Clear,
+}
+impl UniqueReadiness {
+    fn resolve(self) -> Option<StartMovementBonus> {
+        match self {
+            Self::Set(bonus) => Some(bonus),
+            Self::Clear => None,
+        }
+    }
+}
+fn unique_readiness(id: &str) -> UniqueReadiness {
+    match id {
+        "maryannu_chariot_archer" => UniqueReadiness::Set(StartMovementBonus {
+            condition: crate::rules::StartMovementCondition::OpenTerrain,
+            amount: 2,
+        }),
+        "viking_longship" => UniqueReadiness::Set(StartMovementBonus {
+            condition: crate::rules::StartMovementCondition::CoastalWaters,
+            amount: 1,
+        }),
+        "war_cart" => UniqueReadiness::Set(StartMovementBonus {
+            condition: crate::rules::StartMovementCondition::OpenTerrain,
+            amount: 1,
+        }),
+        "berserker" => UniqueReadiness::Set(StartMovementBonus {
+            condition: crate::rules::StartMovementCondition::EnemyTerritory,
+            amount: 2,
+        }),
+        _ => UniqueReadiness::Clear,
+    }
+}
+
+// Explicit base stats use the Gathering Storm-era unit roster. Installed
+// capabilities and domain hooks supply the supported specialized abilities.
 fn install_units(r: &mut Ruleset) {
     // id,name,civilization,leader,replacement/template,cost,moves,melee,ranged,range,tech,civic
     for (id, name, civ, leader, base, cost, moves, melee, ranged, range, tech, civic) in [
@@ -1872,31 +1917,17 @@ fn install_units(r: &mut Ruleset) {
     ] {
         // Non-replacement uniques retain the nearest class template only. The
         // replacement relationship itself is recorded separately below.
-        let mut d = r.units.get(base).cloned().unwrap_or_default();
+        let mut d = r
+            .units
+            .get(base)
+            .unwrap_or_else(|| panic!("unique unit {id} requires template {base}"))
+            .clone();
         d.name = name.into();
         d.knockback = id == "winged_hussar";
         d.cost = cost * 100;
         d.gold_cost = cost * 400;
         d.movement = moves;
-        d.start_movement_bonus = match id {
-            "maryannu_chariot_archer" => Some(crate::rules::StartMovementBonus {
-                condition: crate::rules::StartMovementCondition::OpenTerrain,
-                amount: 2,
-            }),
-            "viking_longship" => Some(crate::rules::StartMovementBonus {
-                condition: crate::rules::StartMovementCondition::CoastalWaters,
-                amount: 1,
-            }),
-            "war_cart" => Some(crate::rules::StartMovementBonus {
-                condition: crate::rules::StartMovementCondition::OpenTerrain,
-                amount: 1,
-            }),
-            "berserker" => Some(crate::rules::StartMovementBonus {
-                condition: crate::rules::StartMovementCondition::EnemyTerritory,
-                amount: 2,
-            }),
-            _ => None,
-        };
+        d.start_movement_bonus = unique_readiness(id).resolve();
         d.melee = melee;
         d.naval_prize_capture = id == "sea_dog";
         d.ranged = ranged;

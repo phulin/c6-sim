@@ -13,7 +13,12 @@ use crate::rules::Ruleset;
 pub use improvements::yield_bonus as improvement_yield_bonus;
 
 /// Install after the compact baseline and before civilization/domain supplements.
-/// Research tables replace the baseline; ordinary content is updated by stable ID.
+/// Research tables replace the baseline. This module constructs ordinary units;
+/// religious and other domain units are constructed by their later supplements.
+///
+/// # Panics
+/// Panics if an ordinary unit ID is already defined. Install once before editing
+/// custom definitions; this is a stock assembly operation, not normalization.
 pub fn install(rules: &mut Ruleset) {
     research::install(rules);
     units::install(rules);
