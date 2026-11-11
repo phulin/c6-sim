@@ -236,7 +236,9 @@ fn spy_escape_is_a_mandatory_external_decision() {
     p.technologies = s.rules.technologies.keys().cloned().collect();
     p.civics = s.rules.civics.keys().cloned().collect();
     p.research = Default::default();
+    p.research.selected = Some("future_tech".into());
     p.civic_research = Default::default();
+    p.civic_research.selected = Some("future_civic".into());
     let home = p.cities[0];
     s.execute(
         actor,

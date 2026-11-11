@@ -76,10 +76,14 @@ pub fn victories(game: &Game) -> Vec<Victory> {
                 .filter(|(_, c)| c.owner == id)
                 .map(|(_, c)| c.population)
                 .sum::<u32>();
+            use crate::research::ResearchKind::Civic;
+            let ordinary_civics =
+                p.civics.len() as u64 - u64::from(Civic.completed(p, Civic.repeatable_key()));
             p.cities.len() as u64 * 10
                 + population as u64
-                + p.technologies.len() as u64 * 2
-                + p.civics.len() as u64 * 2
+                + (p.technologies.len() as u64 + u64::from(p.research.additional_completions)) * 2
+                + ordinary_civics * 2
+                + Civic.repeatable_completions(p) * 3
                 + p.era_score.max(0) as u64
         };
         if let Some((id, _)) = majors

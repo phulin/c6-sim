@@ -91,8 +91,7 @@ pub(super) fn grant_stolen_eureka(
         .iter()
         .filter(|key| {
             rules.technologies.contains_key(*key)
-                && !attacker.technologies.contains(*key)
-                && !attacker.boosted_techs.contains(*key)
+                && ResearchKind::Technology.can_receive_boost(attacker, key)
         })
         .cloned()
         .collect();

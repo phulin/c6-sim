@@ -78,9 +78,7 @@ fn boost_keys(rules: &Ruleset, game: &Game, actor: PlayerId, kind: ResearchKind)
     let p = game.players.get(actor).expect("validated reward recipient");
     kind.definitions(rules)
         .iter()
-        .filter(|(key, d)| {
-            !kind.completed(p, key) && !kind.boosted(p, key) && d.era <= p.era.max(game.world.era)
-        })
+        .filter(|(key, d)| kind.can_receive_boost(p, key) && d.era <= p.era.max(game.world.era))
         .map(|(key, _)| key.clone())
         .collect()
 }
@@ -90,7 +88,10 @@ fn free_technologies(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Key> 
     rules
         .technologies
         .keys()
-        .filter(|k| ResearchKind::Technology.available(rules, p, k))
+        .filter(|k| {
+            !ResearchKind::Technology.completed(p, k)
+                && ResearchKind::Technology.available(rules, p, k)
+        })
         .cloned()
         .collect()
 }

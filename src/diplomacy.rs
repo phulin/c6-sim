@@ -227,15 +227,14 @@ pub fn validate(
             Quest::BoostTechnology(k) => {
                 rules.technologies.contains_key(k)
                     && game.players.get(*target).is_some_and(|p| {
-                        !p.technologies.contains(k) && !p.boosted_techs.contains(k)
+                        crate::research::ResearchKind::Technology.can_receive_boost(p, k)
                     })
             }
             Quest::BoostCivic(k) => {
                 rules.civics.contains_key(k)
-                    && game
-                        .players
-                        .get(*target)
-                        .is_some_and(|p| !p.civics.contains(k) && !p.boosted_civics.contains(k))
+                    && game.players.get(*target).is_some_and(|p| {
+                        crate::research::ResearchKind::Civic.can_receive_boost(p, k)
+                    })
             }
             Quest::RecruitGreatPerson(_) => true,
             Quest::TrainUnit(k) => rules.units.contains_key(k),

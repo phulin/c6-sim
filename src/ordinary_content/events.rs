@@ -105,26 +105,16 @@ fn random_research(
 ) {
     for _ in 0..count {
         let p = game.players.get(actor).unwrap();
-        let tree = if civic {
-            &rules.civics
-        } else {
-            &rules.technologies
-        };
-        let researched = if civic { &p.civics } else { &p.technologies };
-        let boosted = if civic {
-            &p.boosted_civics
-        } else {
-            &p.boosted_techs
-        };
-        let choices: Vec<_> = tree
+        let kind = crate::research::ResearchKind::from_civic(civic);
+        let choices: Vec<_> = kind
+            .definitions(rules)
             .iter()
             .filter(|(key, d)| {
-                !researched.contains(*key)
-                    && if let Some(era) = boost_era {
-                        d.era == era && !boosted.contains(*key)
-                    } else {
-                        d.prerequisites.iter().all(|k| researched.contains(k))
-                    }
+                if let Some(era) = boost_era {
+                    d.era == era && kind.can_receive_boost(p, key)
+                } else {
+                    !kind.completed(p, key) && d.prerequisites.iter().all(|k| kind.completed(p, k))
+                }
             })
             .map(|(k, _)| k.clone())
             .collect();
@@ -295,7 +285,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
                 let choices: Vec<_> = rules
                     .technologies
                     .keys()
-                    .filter(|k| !p.technologies.contains(*k) && !p.boosted_techs.contains(*k))
+                    .filter(|k| crate::research::ResearchKind::Technology.can_receive_boost(p, k))
                     .cloned()
                     .collect();
                 if let Some(n) = game.rng.gameplay.below(choices.len() as u32) {

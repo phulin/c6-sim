@@ -235,7 +235,7 @@ fn award_prizes(
             .technologies
             .iter()
             .filter(|(key, _)| {
-                !player.technologies.contains(*key) && !player.boosted_techs.contains(*key)
+                crate::research::ResearchKind::Technology.can_receive_boost(player, key)
             })
             .collect();
         // Independent public profile: prefer researchable boosts, then any unearned boost.

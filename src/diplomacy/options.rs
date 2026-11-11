@@ -549,7 +549,16 @@ fn city_state_options(
                     .into_iter()
                     .map(Quest::RecruitGreatPerson),
             )
-            .chain([Quest::TradeRoute, Quest::ConvertReligion]);
+            .chain([Quest::TradeRoute, Quest::ConvertReligion])
+            .filter(|quest| match quest {
+                Quest::BoostTechnology(key) => {
+                    key != crate::research::ResearchKind::Technology.repeatable_key()
+                }
+                Quest::BoostCivic(key) => {
+                    key != crate::research::ResearchKind::Civic.repeatable_key()
+                }
+                _ => true,
+            });
         for quest in choices {
             finite(
                 out,

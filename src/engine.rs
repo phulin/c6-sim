@@ -7,7 +7,7 @@ pub(crate) use knowledge::observed_primitive_choices;
 mod events;
 pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event};
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
-pub const SNAPSHOT_VERSION: u32 = 8;
+pub const SNAPSHOT_VERSION: u32 = 9;
 mod commands;
 mod turn;
 use crate::{
@@ -255,7 +255,8 @@ fn resolve_city_production(
     ProductionResolution::Completed
 }
 
-/// Grant research once, keeping completion facts and the selected commitment coherent.
+/// Complete one research cycle, preserving first discovery and repeat history.
+/// Ordinary grants are idempotent. Each explicit repeatable grant advances a cycle.
 pub fn grant_research(
     rules: &Ruleset,
     game: &mut Game,
@@ -270,18 +271,29 @@ pub fn grant_research(
     }
     .ok_or("unknown research")?;
     let p = game.players.get_mut(actor).ok_or("unknown player")?;
+    let kind = crate::research::ResearchKind::from_civic(civic);
+    let repeatable = key == kind.repeatable_key();
     let changed = if civic {
         p.civics.insert(key.into())
     } else {
         p.technologies.insert(key.into())
     };
+    let track = kind.track_mut(p);
     if !changed {
-        return Ok(false);
+        if !repeatable {
+            return Ok(false);
+        }
+        track.additional_completions = track
+            .additional_completions
+            .checked_add(1)
+            .ok_or("too many repeat research completions")?;
     }
-    crate::research::ResearchKind::from_civic(civic)
-        .track_mut(p)
-        .clear_completed(key);
+    track.clear_completed(key);
     p.era = p.era.max(definition.era);
+    if repeatable && civic {
+        p.governor_titles = p.governor_titles.saturating_add(1);
+        crate::congress::add_favor(game, actor, 50);
+    }
     emit_game_event(
         game,
         GameEvent::ResearchCompleted {

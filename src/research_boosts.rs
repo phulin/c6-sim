@@ -187,13 +187,7 @@ pub fn eligible(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Boost> {
     definitions(rules)
         .into_iter()
         .filter(|d| {
-            let (complete, boosted) = if d.civic {
-                (&p.civics, &p.boosted_civics)
-            } else {
-                (&p.technologies, &p.boosted_techs)
-            };
-            !complete.contains(&d.key)
-                && !boosted.contains(&d.key)
+            crate::research::ResearchKind::from_civic(d.civic).can_receive_boost(p, &d.key)
                 && evaluate::matches(rules, game, actor, &d.condition)
         })
         .map(|d| Boost {

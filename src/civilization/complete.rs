@@ -183,16 +183,11 @@ fn random_boost(r: &Ruleset, g: &mut Game, actor: PlayerId, civic: bool, era: Op
     let Some(p) = g.players.get(actor) else {
         return;
     };
-    let options: Vec<_> = (if civic { &r.civics } else { &r.technologies })
+    let kind = crate::research::ResearchKind::from_civic(civic);
+    let options: Vec<_> = kind
+        .definitions(r)
         .iter()
-        .filter(|(key, d)| {
-            era.is_none_or(|e| d.era == e)
-                && if civic {
-                    !p.civics.contains(*key) && !p.boosted_civics.contains(*key)
-                } else {
-                    !p.technologies.contains(*key) && !p.boosted_techs.contains(*key)
-                }
-        })
+        .filter(|(key, d)| era.is_none_or(|e| d.era == e) && kind.can_receive_boost(p, key))
         .map(|(key, _)| key.clone())
         .collect();
     if let Some(index) = g.rng.gameplay.below(options.len() as u32) {

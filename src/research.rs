@@ -61,8 +61,32 @@ impl ResearchKind {
         }
     }
 
-    pub fn available(self, rules: &Ruleset, player: &Player, key: &str) -> bool {
+    pub const fn repeatable_key(self) -> &'static str {
+        match self {
+            Self::Technology => "future_tech",
+            Self::Civic => "future_civic",
+        }
+    }
+
+    /// Count all completions of this track's repeatable item, including the first.
+    pub fn repeatable_completions(self, player: &Player) -> u64 {
+        u64::from(self.completed(player, self.repeatable_key()))
+            + u64::from(self.track(player).additional_completions)
+    }
+
+    /// Eligibility for a one-time credit on a key already checked against the rules.
+    pub fn can_receive_boost(self, player: &Player, key: &str) -> bool {
+        key != self.repeatable_key() && !self.completed(player, key) && !self.boosted(player, key)
+    }
+
+    fn can_invest(self, player: &Player, key: &str) -> bool {
         !self.completed(player, key)
+            || (key == self.repeatable_key()
+                && self.track(player).additional_completions < u32::MAX)
+    }
+
+    pub fn available(self, rules: &Ruleset, player: &Player, key: &str) -> bool {
+        self.can_invest(player, key)
             && self.definitions(rules).get(key).is_some_and(|definition| {
                 definition
                     .prerequisites
@@ -82,6 +106,8 @@ pub struct ResearchTrack {
     pub selected: Option<Key>,
     pub investments: BTreeMap<Key, i32>,
     pub overflow: i32,
+    /// Completions after the first discovery of this track's repeatable item.
+    pub additional_completions: u32,
 }
 
 impl ResearchTrack {
@@ -118,13 +144,22 @@ pub fn remaining_cost(
 ) -> Option<i32> {
     let price = full_cost(rules, game, kind, key)?;
     let player = game.players.get(actor)?;
-    Some(if kind.completed(player, key) {
-        0
-    } else {
+    Some(remaining_at_price(player, kind, key, price))
+}
+
+pub(crate) fn remaining_at_price(
+    player: &Player,
+    kind: ResearchKind,
+    key: &str,
+    price: i32,
+) -> i32 {
+    if kind.can_invest(player, key) {
         price
             .saturating_sub(kind.track(player).invested(key))
             .max(0)
-    })
+    } else {
+        0
+    }
 }
 
 /// Choose the destination of future income and apply any banked ordinary income.
@@ -208,7 +243,7 @@ pub fn grant_boost(
 ) -> Result<bool, String> {
     let price = full_cost(rules, game, kind, key).ok_or("unknown research")?;
     let player = game.players.get(actor).ok_or("unknown player")?;
-    if kind.completed(player, key) || kind.boosted(player, key) {
+    if !kind.can_receive_boost(player, key) {
         return Ok(false);
     }
     let civic = kind.is_civic();
@@ -257,6 +292,12 @@ pub(crate) fn validate_player(rules: &Ruleset, player: &Player) -> Result<(), St
         if track.overflow < 0 {
             return Err("negative research overflow".into());
         }
+        if track.additional_completions > 0 && !kind.completed(player, kind.repeatable_key()) {
+            return Err("repeat completions require a first discovery".into());
+        }
+        if kind.boosted(player, kind.repeatable_key()) {
+            return Err("repeatable research cannot be boosted".into());
+        }
         if let Some(key) = &track.selected
             && !kind.available(rules, player, key)
         {
@@ -265,7 +306,7 @@ pub(crate) fn validate_player(rules: &Ruleset, player: &Player) -> Result<(), St
         for (key, amount) in &track.investments {
             if *amount <= 0
                 || !kind.definitions(rules).contains_key(key)
-                || kind.completed(player, key)
+                || !kind.can_invest(player, key)
             {
                 return Err(format!("invalid research investment: {key}"));
             }

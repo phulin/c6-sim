@@ -675,14 +675,12 @@ pub fn requirements_met(player: &Player, r: &Requirements) -> bool {
 pub fn research_cost(rules: &Ruleset, player: &Player, key: &str, civic: bool) -> Option<i32> {
     let kind = crate::research::ResearchKind::from_civic(civic);
     let definition = kind.definitions(rules).get(key)?;
-    Some(if kind.completed(player, key) {
-        0
-    } else {
-        definition
-            .cost
-            .saturating_sub(kind.track(player).invested(key))
-            .max(0)
-    })
+    Some(crate::research::remaining_at_price(
+        player,
+        kind,
+        key,
+        definition.cost,
+    ))
 }
 pub fn can_research(rules: &Ruleset, player: &Player, key: &str, civic: bool) -> bool {
     crate::research::ResearchKind::from_civic(civic).available(rules, player, key)
@@ -1145,6 +1143,11 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
         {
             percent += v;
         }
+    }
+    if matches!(p, Production::Project(_)) {
+        let completions = crate::research::ResearchKind::Technology.repeatable_completions(player);
+        let bonus = (5 * completions).min(i32::MAX as u64) as i32;
+        percent = percent.saturating_add(bonus);
     }
     apply_percent(base, percent)
 }

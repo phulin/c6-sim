@@ -265,7 +265,8 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                         .filter(|t| {
                             rules.technologies.contains_key(*t)
                                 && game.players.get(to).is_some_and(|p| {
-                                    !p.technologies.contains(*t) && !p.boosted_techs.contains(*t)
+                                    crate::research::ResearchKind::Technology
+                                        .can_receive_boost(p, t)
                                 })
                         })
                         .cloned()

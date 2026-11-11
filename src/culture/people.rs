@@ -685,30 +685,18 @@ pub(super) fn activate(
                     complete,
                 } => {
                     let p = game.players.get(actor).unwrap();
-                    let defs = if civic {
-                        &rules.civics
-                    } else {
-                        &rules.technologies
-                    };
-                    let mut eligible: Vec<_> = defs
+                    let kind = crate::research::ResearchKind::from_civic(civic);
+                    let mut eligible: Vec<_> = kind
+                        .definitions(rules)
                         .iter()
                         .filter(|(k, d)| {
                             d.era >= first
                                 && d.era <= last
-                                && (!complete
-                                    || d.prerequisites.iter().all(|k| {
-                                        if civic {
-                                            p.civics.contains(k)
-                                        } else {
-                                            p.technologies.contains(k)
-                                        }
-                                    }))
-                                && if civic {
-                                    !p.civics.contains(*k)
-                                        && (complete || !p.boosted_civics.contains(*k))
+                                && if complete {
+                                    !kind.completed(p, k)
+                                        && d.prerequisites.iter().all(|k| kind.completed(p, k))
                                 } else {
-                                    !p.technologies.contains(*k)
-                                        && (complete || !p.boosted_techs.contains(*k))
+                                    kind.can_receive_boost(p, k)
                                 }
                         })
                         .map(|(k, _)| k.clone())

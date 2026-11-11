@@ -75,6 +75,10 @@ fn malformed_membership_and_dangling_references_rejected() {
     reject(|v| v["game"]["players"]["slots"][0]["research"]["selected"] = "unknown".into());
     reject(|v| v["game"]["players"]["slots"][0]["research"]["selected"] = "writing".into());
     reject(|v| v["game"]["players"]["slots"][0]["research"]["overflow"] = (-1).into());
+    reject(|v| v["game"]["players"]["slots"][0]["research"]["additional_completions"] = 1.into());
+    reject(|v| {
+        v["game"]["players"]["slots"][0]["boosted_civics"] = serde_json::json!(["future_civic"])
+    });
     reject(|v| {
         v["game"]["players"]["slots"][0]["research"]["investments"] =
             serde_json::json!({"pottery": 0})
@@ -84,7 +88,7 @@ fn malformed_membership_and_dangling_references_rejected() {
         player["technologies"] = serde_json::json!(["pottery"]);
         player["research"]["investments"] = serde_json::json!({"pottery": 1});
     });
-    reject(|v| v["version"] = 5.into());
+    reject(|v| v["version"] = 8.into());
     reject(|v| v["game"]["players"]["slots"][0]["religion"] = 999.into());
     reject(|v| v["game"]["players"]["slots"][0]["visible"] = serde_json::json!([999999]));
     reject(|v| v["game"]["phase"] = "Finished".into());
