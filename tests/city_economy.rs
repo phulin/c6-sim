@@ -140,6 +140,7 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
     economy::assign_citizens(&rules, &mut game, city);
     assert!(game.cities.get(city).unwrap().worked_plots.contains(&tile));
     let district = game.districts.insert(District {
+        layout: Default::default(),
         city,
         kind: "campus".into(),
         plot: center,

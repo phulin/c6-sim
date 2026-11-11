@@ -69,6 +69,7 @@ fn building(rules: &Ruleset, game: &mut Game, city: CityId, key: &str) -> Distri
         return id;
     }
     let id = game.districts.insert(District {
+        layout: Default::default(),
         city,
         kind: kind.into(),
         plot: PlotId(1),
