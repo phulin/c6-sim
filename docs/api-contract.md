@@ -38,8 +38,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 24, matching installed definitions
-and mechanics revision 26. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 25, matching installed definitions
+and mechanics revision 27. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -56,6 +56,14 @@ estimates. Started missions retain their recorded due dates.
 `environment::renewable_generation` reports source-specific current generation
 before demand clipping. Power and Biosphère Tourism share installation eligibility;
 conversion consumes the installed wonder capability and city-local generation.
+
+Schema 25 requires every ordinary Archaeologist to have one valid, unique
+source-city entry in `culture::State.archaeologist_museum`. Current operational
+museum vacancies determine its charges. Unbound older/manual states reject;
+loading never infers a recruiting city from present position. Checked acquisition
+and source-city grants preflight capacity before the trusted unit factory.
+Owned `CultureActionFacts.archaeologist_homes` restrict excavation destinations.
+See [museum lifecycle](archaeology.md) for loss and pending-grant profiles.
 
 
 `Command::ImproveTile {builder,plot,improvement}` requires an explicit target.

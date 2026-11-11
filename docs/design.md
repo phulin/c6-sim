@@ -506,3 +506,13 @@ is a directed derived relation used by trade, spy clocks and loyalty pressure.
 Bulk loyalty borrows one temporary set of tourist facts and reuses each city's
 pressure for its breakdown and revolt choice. No award ledger or stored status
 is added; existing active mission commitments retain their deadlines.
+
+Schema 25 makes an Archaeologist's recruiting museum a retained commitment,
+independent of current unit location. Work locations remain the authoritative
+occupancy; charges derive from its home vacancies. City-local recruitment prepares
+capacity before insertion, while reconciliation batches occupancy for existing
+deployments. No vacancy ledger is stored. Culture mutations, checked treaty
+transactions, spy mission batches and the engine checkpoint reconcile collection
+fills; city lifecycle retires deployments before removing their home reference.
+The [archaeology profile](archaeology.md) documents exceptional loss and grant
+policies and remaining site/diplomacy gaps.

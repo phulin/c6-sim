@@ -78,4 +78,7 @@ disclosure and other uncertain public-rule details follow the linked profiles.
 city-level sources, into city-local Tourism. [Cultural dominance](cultural-dominance.md)
 now changes outgoing route Gold, offensive spy clocks and foreign citizen loyalty
 pressure. Threshold, stacking and community-reported edge cases follow explicit
-profiles; archaeological home-museum binding remains a confirmed standard-game gap.
+profiles. [Archaeologist home collections](archaeology.md) now cover acquisition,
+vacancy charges, home-only excavation, external fills and retirement/replacement.
+Distinct shipwreck reveals/rewards and foreign excavation consequences remain
+confirmed standard-game gaps; historical site generation remains approximate.
