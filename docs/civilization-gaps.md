@@ -170,10 +170,10 @@ are in [activity](activity.md), [friendly territory](friendly-territory.md) and
 [neutral infrastructure](neutral-infrastructure.md). Known identity, diplomatic
 contact, ownership, friendly classification and base access remain separate facts.
 
-## Next confirmed ordinary features
+## Worker development findings
 
-Read-only review at `b18bc85` inspected current work and construction consumers;
-this batch does not implement the missing development choices below.
+Read-only review at `b18bc85` identified the following development gaps before
+their subsequent implementations.
 
 | Feature | Actual missing behavior and whole implementation scope |
 |---|---|
@@ -185,3 +185,40 @@ Voluntary disband remains a confirmed missing decision with unresolved current
 eligibility/refund details. Sleep and Alert also need explicit standing-order
 contracts. These findings do not certify all remaining standard rules, civs or
 optional modes.
+
+
+These worker development findings have implementations: `64a76fd` adds retained
+Rainforest Lumber Mills; `55a8cef` declares Engineer harvesting separately from
+ordinary construction; `329f531` shares feature-removal gates and typed credits
+with harvest callbacks and destructive placement. Their exact source-backed
+scope and approximate numerical/lifecycle profiles are in
+[lumber mills](lumber-mills.md), [harvesting](resource-harvesting.md) and
+[feature removal](feature-removal.md). Registered civs, modes and all standard
+rules remain incomplete.
+
+## Next confirmed ordinary features
+
+Read-only review at `2b6b645` confirms the policy-facing unit-order gap. Sleep,
+Alert, Wake and Disband commands are absent; `Unit.asleep` is cleared in a few
+paths but never drives readiness. Fortify currently spends this activation's
+budget without representing a persistent waiting order. A small standing-order
+domain should own serialized intent and derived readiness, keeping budgets,
+activation activity and defensive accumulation separate. Alert must use the
+unit's permitted sight and concealment facts and yield to the external policy;
+it must not choose combat actions or end turns.
+
+The [official Winter 2016 update](https://store.steampowered.com/news/posts/?appids=289070&enddate=1484862490&feed=steam_community_announcements)
+establishes Alert waking on enemy sighting. The
+[official Fall 2016 update](https://store.steampowered.com/news/posts/?appids=289070&enddate=1481727726&feed=steam_community_announcements)
+removed damaged-unit deletion and gold refunds. Public descriptions also prohibit
+levied-unit deletion and report active Traders cannot be deleted. Voluntary
+Disband must use the shared removal lifecycle without defeat, religious-loss,
+Great Person expenditure or plunder rewards. Exact current movement/wake timing,
+Alert class eligibility (including based aircraft), loaded-carrier deletion and
+cargo consequences still need explicit public-source contracts before claiming
+complete unit-order coverage.
+
+Forestry still lacks second-growth versus original Woods, and the existing
+wonder completion path retains resource objects while clearing its feature.
+Those are concrete remaining development boundaries, not evidence that this
+batch completes construction, optional modes or all civilizations.

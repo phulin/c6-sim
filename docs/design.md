@@ -106,7 +106,7 @@ owner and category. Patrol status is public for visible aircraft, while home-bas
 state remains private. Automatic interception readiness follows patrol status
 and surviving combat strength.
 
-Schema 16 snapshots also require the current mechanics fingerprint, revision 13.
+Schema 16 snapshots also require the current mechanics fingerprint, revision 14.
 An older revision is rejected even when its schema number matches, because its
 installed definitions or transition semantics differ.
 
@@ -262,3 +262,29 @@ Rebase projection batches occupancy and destination access within its query.
 Repeated access checks during global reconciliation remain a candidate for a
 representative neutral-airfield benchmark, rather than a reason to introduce
 persistent indexes or another state-management framework.
+
+
+Resource harvesting is an installed unit capability, independent of ordinary
+construction and earned military maintenance. `UnitDef.can_harvest_resources`
+permits stock Builders and Military Engineers to use the same local harvest
+assessment. Upgrades do not copy this definition-owned permission into unit
+history. No serialized capability is added merely to be ignored at execution.
+
+Feature removal owns its feature-to-prerequisite and typed Food/Production
+profile. Worker choices and destructive construction consult that assessment;
+Vietnam's preserved district feature requires no destruction permission. A
+feature-required wonder still requires its placement feature and the ordinary
+removal gate under the documented profile. District resource destruction checks
+its installed harvest prerequisite; the existing wonder resource-retention gap
+remains explicit. Lumber Mill placement preserves Rainforest after Construction
+and Mercantilism, so keeping and improving a feature is a different commitment
+from clearing it.
+
+Chopping and resource harvesting share yield scaling, production overflow limits
+and credit callbacks. Quote rewards before mutation; spend the charge and retire
+an exhausted worker before growth or completion can grant new capabilities.
+Then credit Food through population/religion effects and Production through its
+bank and completion transition. The last-charge Pyramids regression tests this
+ordering directly. Automatic construction destruction records its physical
+clearing effect without granting chop rewards. These are local transitions and
+pure shared calculations, with no new persistent derived cache.

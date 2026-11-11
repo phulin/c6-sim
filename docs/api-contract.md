@@ -29,7 +29,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 16, matching installed definitions
-and mechanics revision 13. Older contracts reject explicitly. These JSON
+and mechanics revision 14. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 
@@ -56,3 +56,10 @@ rebase command.
 known local lots adjacent to owned city territory. It is separate from remembered
 tile records and exposes no hidden owner or blocking reason. Missing permission
 facts omit purchase commands and mark the CityEconomy action domain incomplete.
+
+
+`UnitDef.can_harvest_resources` declares current bonus-resource harvesting
+permission independently of ordinary construction. Stock Builders and Military
+Engineers enable it. It defaults to false when omitted from serialized definitions
+and is not earned military-maintenance state. These changes add no Game field;
+schema 16 remains current, while the rules/mechanics fingerprint changes.
