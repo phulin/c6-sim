@@ -26,6 +26,10 @@ pub struct DiplomacyEligibility {
     pub pending_dispositions: BTreeSet<CityId>,
     pub issued_quests: BTreeMap<PlayerId, Quest>,
     pub quest_completed: BTreeSet<PlayerId>,
+    /// Issuer-owned grant: available requests, without recipient private inventories.
+    /// Missing historical observation context yields no confirmed issuance choices.
+    #[serde(default)]
+    pub quest_offers: BTreeMap<PlayerId, Vec<Quest>>,
     /// Only overrides caused by this actor's own public identity.
     pub early_civics: Vec<(CasusBelli, String)>,
     pub budget: Knowledge<TermsBudget>,
@@ -106,6 +110,7 @@ pub(super) fn observe_eligibility(
             .filter(|(cs, _, era)| *cs == actor && *era == game.world.era)
             .map(|(_, p, _)| *p)
             .collect(),
+        quest_offers: observe_quest_offers(rules, game, actor),
         early_civics: CAUSES
             .iter()
             .filter_map(|&c| {
@@ -518,61 +523,85 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
     }
     out
 }
-fn city_state_options(
+/// A city-state is entitled to know which requests it can issue. This domain
+/// grant is published only to that issuer, not to a major or another city-state.
+fn observe_quest_offers(
     rules: &Ruleset,
-    o: &PlayerObservation,
+    game: &Game,
+    actor: PlayerId,
+) -> BTreeMap<PlayerId, Vec<Quest>> {
+    let Some(issuer) = quest_issuer(game, actor) else {
+        return BTreeMap::new();
+    };
+    let targets: Vec<_> = issuer
+        .met
+        .iter()
+        .copied()
+        .filter(|target| validate_quest_recipient(game, actor, target).is_ok())
+        .collect();
+    if targets.is_empty() {
+        return BTreeMap::new();
+    }
+    let choices: Vec<_> = rules
+        .technologies
+        .keys()
+        .flat_map(|k| {
+            [
+                Quest::Research(k.clone()),
+                Quest::BoostTechnology(k.clone()),
+            ]
+        })
+        .chain(rules.civics.keys().cloned().map(Quest::BoostCivic))
+        .chain(
+            rules
+                .districts
+                .keys()
+                .cloned()
+                .map(Quest::ConstructDistrict),
+        )
+        .chain(rules.units.keys().cloned().map(Quest::TrainUnit))
+        .chain(
+            crate::culture::Class::ALL
+                .into_iter()
+                .map(Quest::RecruitGreatPerson),
+        )
+        .chain([Quest::TradeRoute, Quest::ConvertReligion])
+        .filter(|quest| match quest {
+            Quest::BoostTechnology(key) => {
+                key != crate::research::ResearchKind::Technology.repeatable_key()
+            }
+            Quest::BoostCivic(key) => key != crate::research::ResearchKind::Civic.repeatable_key(),
+            _ => true,
+        })
+        .collect();
+
+    targets
+        .into_iter()
+        .filter_map(|target| {
+            let offers: Vec<_> = choices
+                .iter()
+                .filter(|quest| eligible_quest_kind(rules, game, actor, &target, quest))
+                .cloned()
+                .collect();
+            (!offers.is_empty()).then_some((target, offers))
+        })
+        .collect()
+}
+fn city_state_options(
+    _rules: &Ruleset,
+    _o: &PlayerObservation,
     v: &Observation,
     out: &mut Vec<Family>,
 ) {
-    for (&target, p) in &o.known_players {
-        if !p.alive
-            || p.kind != PlayerKind::Major
-            || p.at_war
-            || v.eligibility.issued_quests.contains_key(&target)
-            || v.eligibility.quest_completed.contains(&target)
-        {
-            continue;
-        }
-        let choices = rules
-            .technologies
-            .keys()
-            .flat_map(|k| {
-                [
-                    Quest::Research(k.clone()),
-                    Quest::BoostTechnology(k.clone()),
-                ]
-            })
-            .chain(rules.civics.keys().cloned().map(Quest::BoostCivic))
-            .chain(
-                rules
-                    .districts
-                    .keys()
-                    .cloned()
-                    .map(Quest::ConstructDistrict),
-            )
-            .chain(rules.units.keys().cloned().map(Quest::TrainUnit))
-            .chain(
-                crate::culture::Class::ALL
-                    .into_iter()
-                    .map(Quest::RecruitGreatPerson),
-            )
-            .chain([Quest::TradeRoute, Quest::ConvertReligion])
-            .filter(|quest| match quest {
-                Quest::BoostTechnology(key) => {
-                    key != crate::research::ResearchKind::Technology.repeatable_key()
-                }
-                Quest::BoostCivic(key) => {
-                    key != crate::research::ResearchKind::Civic.repeatable_key()
-                }
-                _ => true,
-            });
-        for quest in choices {
+    for (&target, offers) in &v.eligibility.quest_offers {
+        for quest in offers {
             finite(
                 out,
-                Command::IssueQuest { target, quest },
-                conditional(
-                    "The quest recipient's research, religion and completion history may be undisclosed",
-                ),
+                Command::IssueQuest {
+                    target,
+                    quest: quest.clone(),
+                },
+                Availability::Known,
             );
         }
     }

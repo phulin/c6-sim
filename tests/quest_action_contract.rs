@@ -1,0 +1,214 @@
+use c6_sim::{
+    Command, Simulator, action_space,
+    action_space::Availability,
+    content::stock_ruleset,
+    diplomacy::{self as d, Quest},
+    ids::PlayerId,
+    model::Era,
+    setup::{GameConfig, new_game},
+    systems::SystemCommand,
+    visibility,
+};
+
+const MAJOR: PlayerId = PlayerId(0);
+const OTHER: PlayerId = PlayerId(1);
+const ISSUER: PlayerId = PlayerId(2);
+
+fn fixture() -> Simulator {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 1,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for a in [MAJOR, OTHER, ISSUER] {
+        for b in [MAJOR, OTHER, ISSUER] {
+            if a != b {
+                game.players.get_mut(a).unwrap().met.insert(b);
+            }
+        }
+    }
+    game.active_player = ISSUER;
+    Simulator {
+        rules: rules.into(),
+        game,
+    }
+}
+
+fn issue(target: PlayerId, quest: Quest) -> Command {
+    Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest {
+        target,
+        quest,
+    }))
+}
+fn space(sim: &Simulator) -> action_space::ActionSpace {
+    action_space::from_observation(
+        &sim.rules,
+        &visibility::observe_with_rules(&sim.rules, &sim.game, ISSUER).unwrap(),
+    )
+}
+fn offers(sim: &Simulator) -> Vec<Command> {
+    d::observe(&sim.rules, &sim.game, ISSUER)
+        .eligibility
+        .quest_offers
+        .into_iter()
+        .flat_map(|(target, quests)| quests.into_iter().map(move |q| issue(target, q)))
+        .collect()
+}
+
+#[test]
+fn normal_city_state_frame_advertises_only_executable_owned_quest_offers() {
+    let mut sim = fixture();
+    // Actual replay failure: a religion conversion request for a recipient with no religion.
+    assert!(sim.game.players.get(MAJOR).unwrap().religion.is_none());
+    let impossible = issue(MAJOR, Quest::ConvertReligion);
+    let frame = sim.decision_frame().unwrap();
+    assert!(!frame.action_space().contains(&impossible));
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(ISSUER, impossible).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    let choices = offers(&sim);
+    assert!(!choices.is_empty());
+    let available = space(&sim);
+    for command in choices {
+        assert_eq!(available.availability(&command), Some(&Availability::Known));
+        if let Command::System(SystemCommand::Diplomacy(ref q)) = command {
+            d::validate(&sim.rules, &sim.game, ISSUER, q).unwrap();
+        }
+    }
+    let command = issue(MAJOR, Quest::TrainUnit("warrior".into()));
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    sim.execute(ISSUER, command).unwrap();
+    assert!(!offers(&sim).iter().any(|command| matches!(command,
+        Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest { target, .. })) if *target == MAJOR)));
+}
+
+#[test]
+fn researched_and_boosted_targets_are_absent_and_stale_orders_reject_atomically() {
+    let mut sim = fixture();
+    let key = "pottery";
+    let stale = issue(MAJOR, Quest::BoostTechnology(key.into()));
+    assert!(space(&sim).contains(&stale));
+    sim.game
+        .players
+        .get_mut(MAJOR)
+        .unwrap()
+        .technologies
+        .insert(key.into());
+    assert!(!space(&sim).contains(&stale));
+    assert!(!space(&sim).contains(&issue(MAJOR, Quest::Research(key.into()))));
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(ISSUER, stale).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    sim.game
+        .players
+        .get_mut(MAJOR)
+        .unwrap()
+        .boosted_civics
+        .insert("craftsmanship".into());
+    assert!(!space(&sim).contains(&issue(MAJOR, Quest::BoostCivic("craftsmanship".into()))));
+}
+
+#[test]
+fn pending_quest_survives_old_game_snapshot_and_completes_once() {
+    let mut sim = fixture();
+    let quest = Quest::Research("pottery".into());
+    sim.game
+        .systems
+        .diplomacy
+        .city_states
+        .get_mut(&ISSUER)
+        .unwrap()
+        .quests
+        .insert(MAJOR, quest);
+    // The new field belongs to observations only; no new field is required in a persisted Game.
+    let old = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &old).unwrap();
+    assert!(!offers(&sim).iter().any(|command| matches!(command,
+        Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest { target, .. })) if *target == MAJOR)));
+    let before = d::effective_envoys(&sim.game, MAJOR, ISSUER);
+    sim.game
+        .players
+        .get_mut(MAJOR)
+        .unwrap()
+        .technologies
+        .insert("pottery".into());
+    d::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(d::effective_envoys(&sim.game, MAJOR, ISSUER), before + 1);
+    d::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(d::effective_envoys(&sim.game, MAJOR, ISSUER), before + 1);
+    assert!(sim.game.systems.diplomacy.quest_completed_era.contains(&(
+        ISSUER,
+        MAJOR,
+        sim.game.world.era
+    )));
+}
+
+#[test]
+fn same_kind_can_be_reissued_next_era_but_not_after_completion_in_current_era() {
+    let mut sim = fixture();
+    let command = d::Command::IssueQuest {
+        target: MAJOR,
+        quest: Quest::TrainUnit("warrior".into()),
+    };
+    let rng = serde_json::to_string(&sim.game.rng).unwrap();
+    for era in [Era::Ancient, Era::Classical] {
+        sim.game.world.era = era;
+        assert!(space(&sim).contains(&issue(MAJOR, Quest::TrainUnit("warrior".into()))));
+        d::apply_checked(&sim.rules, &mut sim.game, ISSUER, command.clone()).unwrap();
+        d::on_unit_acquired(&sim.rules, &mut sim.game, MAJOR, "warrior");
+        let expected = if era == Era::Ancient { 1 } else { 2 };
+        assert_eq!(d::effective_envoys(&sim.game, MAJOR, ISSUER), expected);
+        d::on_unit_acquired(&sim.rules, &mut sim.game, MAJOR, "warrior");
+        assert_eq!(d::effective_envoys(&sim.game, MAJOR, ISSUER), expected);
+        assert!(d::validate(&sim.rules, &sim.game, ISSUER, &command).is_err());
+        assert!(!space(&sim).contains(&issue(MAJOR, Quest::TrainUnit("warrior".into()))));
+    }
+    assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
+}
+
+#[test]
+fn major_observations_do_not_receive_issuer_grants_or_other_recipients_quests() {
+    let mut sim = fixture();
+    sim.game
+        .systems
+        .diplomacy
+        .city_states
+        .get_mut(&ISSUER)
+        .unwrap()
+        .quests
+        .insert(OTHER, Quest::Research("private_recipient_quest".into()));
+    sim.game
+        .players
+        .get_mut(OTHER)
+        .unwrap()
+        .technologies
+        .insert("private_recipient_research".into());
+    let major = d::observe(&sim.rules, &sim.game, MAJOR);
+    assert!(major.eligibility.quest_offers.is_empty());
+    let json = serde_json::to_string(&major).unwrap();
+    assert!(!json.contains("private_recipient_quest"));
+    assert!(!json.contains("private_recipient_research"));
+    let mut observation = visibility::observe_with_rules(&sim.rules, &sim.game, ISSUER).unwrap();
+    let mut historical =
+        serde_json::to_value(observation.domains.diplomacy.as_ref().unwrap()).unwrap();
+    historical["eligibility"]
+        .as_object_mut()
+        .unwrap()
+        .remove("quest_offers");
+    observation.domains.diplomacy = Some(serde_json::from_value(historical).unwrap());
+    assert!(
+        !action_space::from_observation(&sim.rules, &observation)
+            .contains(&issue(MAJOR, Quest::TrainUnit("warrior".into())))
+    );
+}

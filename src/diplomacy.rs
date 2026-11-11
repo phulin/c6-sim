@@ -191,6 +191,95 @@ fn contact(game: &Game, actor: PlayerId, target: PlayerId) -> bool {
             .get(target)
             .is_some_and(|p| p.alive && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
 }
+/// The issuer owns the resulting quest-offer grant; recipient private state is
+/// used here only to establish that grant, never exposed as a foreign inventory.
+fn quest_issuer(game: &Game, actor: PlayerId) -> Option<&Player> {
+    game.players
+        .get(actor)
+        .filter(|p| p.alive && p.kind == PlayerKind::CityState)
+}
+
+fn validate_quest_recipient(game: &Game, actor: PlayerId, target: &PlayerId) -> Result<(), String> {
+    quest_issuer(game, actor).ok_or("city-state quest prerequisites unmet")?;
+    if game
+        .systems
+        .diplomacy
+        .quest_completed_era
+        .contains(&(actor, *target, game.world.era))
+        || !contact(game, actor, *target)
+        || game
+            .players
+            .get(*target)
+            .is_none_or(|q| q.kind != PlayerKind::Major)
+        || crate::systems::is_at_war(game, actor, *target)
+        || game
+            .systems
+            .diplomacy
+            .city_states
+            .get(&actor)
+            .is_some_and(|s| s.quests.contains_key(target))
+    {
+        return Err("city-state quest prerequisites unmet".into());
+    }
+    Ok(())
+}
+
+fn eligible_quest_kind(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    target: &PlayerId,
+    quest: &Quest,
+) -> bool {
+    match quest {
+        Quest::BoostTechnology(k) => {
+            rules.technologies.contains_key(k)
+                && game.players.get(*target).is_some_and(|p| {
+                    crate::research::ResearchKind::Technology.can_receive_boost(p, k)
+                })
+        }
+        Quest::BoostCivic(k) => {
+            rules.civics.contains_key(k)
+                && game
+                    .players
+                    .get(*target)
+                    .is_some_and(|p| crate::research::ResearchKind::Civic.can_receive_boost(p, k))
+        }
+        Quest::RecruitGreatPerson(_) => true,
+        Quest::TrainUnit(k) => rules.units.contains_key(k),
+        Quest::ConvertReligion => game
+            .players
+            .get(*target)
+            .is_some_and(|p| p.religion.is_some()),
+        Quest::Research(k) => {
+            rules.technologies.contains_key(k)
+                && game
+                    .players
+                    .get(*target)
+                    .is_some_and(|p| !p.technologies.contains(k))
+        }
+        Quest::ConstructDistrict(k) => {
+            rules.districts.contains_key(k) && !has_district(game, *target, k)
+        }
+        Quest::TradeRoute => !has_route(game, *target, actor),
+    }
+}
+
+fn validate_quest_offer(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    target: &PlayerId,
+    quest: &Quest,
+) -> Result<(), String> {
+    validate_quest_recipient(game, actor, target)?;
+    if eligible_quest_kind(rules, game, actor, target, quest) {
+        Ok(())
+    } else {
+        Err("quest is unknown or already completed".into())
+    }
+}
+
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
@@ -202,60 +291,7 @@ pub fn validate(
         return Err("eliminated diplomatic actor".into());
     }
     if let Command::IssueQuest { target, quest } = cmd {
-        if game
-            .systems
-            .diplomacy
-            .quest_completed_era
-            .contains(&(actor, *target, game.world.era))
-            || p.kind != PlayerKind::CityState
-            || !contact(game, actor, *target)
-            || game
-                .players
-                .get(*target)
-                .is_none_or(|q| q.kind != PlayerKind::Major)
-            || crate::systems::is_at_war(game, actor, *target)
-            || game
-                .systems
-                .diplomacy
-                .city_states
-                .get(&actor)
-                .is_some_and(|s| s.quests.contains_key(target))
-        {
-            return Err("city-state quest prerequisites unmet".into());
-        }
-        let valid = match quest {
-            Quest::BoostTechnology(k) => {
-                rules.technologies.contains_key(k)
-                    && game.players.get(*target).is_some_and(|p| {
-                        crate::research::ResearchKind::Technology.can_receive_boost(p, k)
-                    })
-            }
-            Quest::BoostCivic(k) => {
-                rules.civics.contains_key(k)
-                    && game.players.get(*target).is_some_and(|p| {
-                        crate::research::ResearchKind::Civic.can_receive_boost(p, k)
-                    })
-            }
-            Quest::RecruitGreatPerson(_) => true,
-            Quest::TrainUnit(k) => rules.units.contains_key(k),
-            Quest::ConvertReligion => game
-                .players
-                .get(*target)
-                .is_some_and(|p| p.religion.is_some()),
-            Quest::Research(k) => {
-                rules.technologies.contains_key(k)
-                    && !game.players.get(*target).unwrap().technologies.contains(k)
-            }
-            Quest::ConstructDistrict(k) => {
-                rules.districts.contains_key(k) && !has_district(game, *target, k)
-            }
-            Quest::TradeRoute => !has_route(game, *target, actor),
-        };
-        return if valid {
-            Ok(())
-        } else {
-            Err("quest is unknown or already completed".into())
-        };
+        return validate_quest_offer(rules, game, actor, target, quest);
     }
     if p.kind != PlayerKind::Major
         && !(p.kind == PlayerKind::CityState && matches!(cmd, Command::Respond { .. }))
