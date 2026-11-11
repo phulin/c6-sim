@@ -374,3 +374,51 @@ The same 20,000-iteration release check at
 expedition speeds, serialized state and RNG. It measured 5.782 µs for the
 full-supply expedition query and 4.983 µs for partial supply. The synthetic
 fixture measures queries over a 12-city power network.
+
+
+## Expanded rules integration
+
+At `408aa178a0bdfa2d699c7e6cfbd4c2b558f89f78`, the named-roster fifty-round
+release workload completed 7,845 actions in 30.42 seconds (257.91 actions/s).
+Changing the first civilization to Māori exposed an offered ranged attack that
+execution rejected after 6,649 accepted actions, on turn 43. Barbarian Archer
+93 targeted City 5 across an obscured ray. That run exited with status 2 after
+24.55 seconds and produced no completed-match summary.
+
+At `e2cb9d18a105aef25b3fddd727f6b60ecd72347b`, discovery and execution use the
+same actor-known line-of-sight evaluation. Known blocked rays are excluded,
+and unresolved rays carry Unconfirmed availability. The captured attack is
+excluded from selectable choices, while an explicit rejected submission
+preserves the full serialized state and RNG. The diagnostic used the captured
+Game with current rules because newer definitions change the snapshot rules
+digest. It checks this action boundary only.
+
+The isolated release build at that pin also includes prepared Airport airlifts,
+bonus-resource harvesting and improvement removal, Kupe ocean placement,
+ordinary Congress resolutions and seven scored competitions. Its binary SHA-256
+was `939caa72135dbab5bb3a5a9aac0524d0f8832da94a9c2272a35634be160398e7`.
+
+```sh
+cargo build --locked --release --bin c6-sim
+target/release/c6-sim --seed 1 --turns 50 --width 24 --height 16 --players 4 --civilizations rome,russia,korea,japan --city-states 2 --barbarians true --games 1 --benchmark --json
+target/release/c6-sim --seed 1 --turns 50 --width 24 --height 16 --players 4 --civilizations maori,russia,korea,japan --city-states 2 --barbarians true --games 1 --benchmark --json
+```
+
+| Roster | Accepted actions | Seconds | Actions/s | Final cities | Final units |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rome, Russia, Korea, Japan | 7,845 | 30.92 | 253.71 | 6 | 58 |
+| Māori, Russia, Korea, Japan | 7,704 | 29.88 | 257.83 | 6 | 54 |
+
+Both completed fifty rounds with Player 1 winning by Score and exit status 0.
+These single runs overlapped debug tests. They include setup, policies,
+observations, action queries and simulation. Focused integration tests exercise
+Congress and late-game airlift mechanics. These early-game replay timings
+measure their actual match trajectories and establish no late-game throughput.
+
+
+The same committed source passed `cargo test --locked --all-targets` with
+616 tests across 64 targets and zero failures. `cargo test --locked --doc`
+completed with zero doctests, and `cargo clippy --locked --all-targets -- -D
+warnings` passed. Each check used an explicit temporary export of the committed
+build inputs and the shared Cargo target directory. Temporary exported sources
+were removed on completion.
