@@ -70,6 +70,9 @@ pub enum UnitAcquisition {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
+    /// Chance to claim an adjacent naval unit defeated by an initiated attack.
+    #[serde(default)]
+    pub naval_prize_capture: bool,
     /// Melee victories in damage force surviving land defenders to retreat.
     #[serde(default)]
     pub knockback: bool,

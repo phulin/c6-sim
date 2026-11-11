@@ -1013,7 +1013,7 @@ fn combat(
     // Retain the original relationship and budget before any encounter effects.
     let advancing_escort = crate::tactics::reciprocal_escort(rules, game, id)
         .map(|peer| (peer, game.units.get(peer).unwrap().movement));
-    let attacking_killer = super::defeat::Killer::unit(game, id);
+    let attacking_killer = super::defeat::Killer::attack(game, id);
     let defending_killer = match target {
         AttackTarget::Unit(t) => super::defeat::Killer::unit(game, t),
         _ => super::defeat::Killer::city(target_data(game, &target).unwrap().0),

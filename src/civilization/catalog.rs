@@ -1879,6 +1879,7 @@ fn install_units(r: &mut Ruleset) {
         d.gold_cost = cost * 400;
         d.movement = moves;
         d.melee = melee;
+        d.naval_prize_capture = id == "sea_dog";
         d.ranged = ranged;
         d.range = range;
         d.charges = match id {
