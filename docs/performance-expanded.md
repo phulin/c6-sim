@@ -2575,3 +2575,58 @@ This includes CLI-dependent target compilation. Temporary sources were removed
 on terminal success. The earlier full test result remains 1,464/2, with the two
 corrected contracts verified by the 26-test focused run; a passing repeated full
 suite is not claimed. The next Government Plaza checkpoint will rerun it.
+
+
+## Government Plaza lifecycle integration
+
+Validated production source: `2c6267992671b616152b3fe56e9918b061308e28`,
+snapshot schema 30 and mechanics revision 40. [Government Plaza lifecycle](government-plaza-lifecycle.md)
+adds installed government tiers, latest successful adoption by tier and independent
+player/slot title eligibility. Legacy cards remain the sole earned-card ledger.
+Physical uniqueness and teardown derive from existing district facts; culture
+retains lost Work records in existing tombstones. Installed tier also replaces
+stock-name classification in envoy influence, with unchanged numerical rates.
+
+`cargo test --locked --all-targets --no-fail-fast` passed **1,480 tests across
+159 targets**, zero failed or ignored. `cargo test --locked --doc` passed with
+zero doctests; `cargo clippy --locked --all-targets -- -D warnings` passed.
+Logs: `/tmp/c6sim-final-check-u7sazigi`. Selective committed Cargo/source/example/test
+export, shared target, incremental 0, dev debug 0 and metadata
+`c6sim-final-2c6267992671`; host/compiler match preceding checkpoints. Temporary
+sources were removed after terminal success. Only verified closed generated
+debug outputs were subsequently reclaimed. Commits and logs remain reachable.
+This passing full run includes the prior government and conversion contract
+corrections; their historical failed pins/results remain recorded above.
+
+Focused checks had passed 201 tests across 19 targets before the final influence
+change. The final affected government/lifecycle/city-state run passed 54 tests
+across four targets, followed by the final exact-source 13-test lifecycle rerun
+and scoped strict Clippy. The report preserves sequencing rather than claiming
+the earlier broad run checked later source. Report:
+`/tmp/c6sim-government-plaza-lifecycle-report.md`; final logs:
+`/tmp/c6sim-plaza-tier-recheck.log`, `/tmp/c6sim-plaza-final-lifecycle.log`,
+`/tmp/c6sim-plaza-final-clippy.log`. Source/build-input manifest:
+`/tmp/c6sim-government-plaza-lifecycle-build-inputs.json`, SHA-256
+`703bdebe5da6534a42fae5744caba724d6f4129bb8f82fc019b0d9756bbb3864`.
+Integration verified all 45 changed paths and 342 exported source/build inputs
+plus the original Cargo manifest before applying the root-owned schema/mechanics
+constants. Focused checks used base constants 29/39, temporary `autobins=false`,
+shared target, jobs 2, incremental/dev/test debug 0 and metadata
+`c6sim-government-plaza-e9cbe9e`; the committed full run checks final 30/40.
+
+Actual production/government-switch ordering, lower-tier continuation rejection,
+queued original actors, Keep/Liberate/Raze decisions, rebuild identities, blocked
+Agency deployment, import no-reward, uniqueness/resume, replacement families,
+work loss, dependent commitments, malformed snapshots and RNG continuation are
+covered. Initial lifetime/private-helper/fixture selection/knowledge-refresh
+failures were corrected and retained in iteration logs. Dido's former captured
+Plaza retention profile is deliberately replaced by shared transfer teardown.
+
+Permanent cards/one identity per tier, lifetime title slots, rebuilt Agency spy
+rewards and Plaza Work tombstones are explicit approximate choices where public
+rebuild/loss evidence is weak or conflicting. Trusted grant/production helpers
+may defer callbacks and use dispatch-time government selection; standard checked
+commands settle before the next decision. Neither this full run nor focused
+checks prove complete official-game equivalence. Political configuration pricing,
+free windows and complete-loadout repair are the next separate shared feature;
+they remain excluded from this source pin.
