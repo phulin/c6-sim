@@ -228,10 +228,13 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             )?;
             let ranged = d.ranged.max(d.bombard) > 0;
             if ranged && query::unit_stats(rules, game, *attacker).unwrap().range <= 2 {
-                require(
-                    crate::geography::line_of_sight(game, u.plot, plot),
-                    "ranged target obscured",
-                )?;
+                match crate::geography::actor_line_of_sight(game, actor, u.plot, plot) {
+                    crate::geography::Sight::Clear => {}
+                    crate::geography::Sight::Blocked => return Err("ranged target obscured".into()),
+                    crate::geography::Sight::Unconfirmed => {
+                        return Err("ranged line of sight unconfirmed".into());
+                    }
+                }
             }
             require(
                 crate::tactics::can_attack_after_moving(rules, game, *attacker),
