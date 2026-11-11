@@ -25,15 +25,7 @@ pub(super) fn control_count(rules: &Ruleset, game: &Game, actor: PlayerId, key: 
                 && t.owner.is_some_and(|o| {
                     o == actor || crate::diplomacy::suzerain(game, o) == Some(actor)
                 })
-                && t.improvement.as_ref().is_some_and(|i| {
-                    !i.pillaged
-                        && (i.kind == "industry"
-                            || i.kind == "corporation"
-                            || rules
-                                .resources
-                                .get(key)
-                                .is_some_and(|r| r.improvement == i.kind))
-                })
+                && crate::resources::connected_deposit(rules, t) == Some(key)
         })
         .count()
 }

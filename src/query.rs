@@ -1365,9 +1365,6 @@ pub fn luxury_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let Some(player) = game.players.get(c.owner) else {
-        return 0;
-    };
     let mut cities: Vec<_> = game
         .cities
         .iter()
@@ -1378,18 +1375,7 @@ pub fn luxury_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(rank) = cities.iter().position(|(_, id)| *id == city) else {
         return 0;
     };
-    let mut resources: std::collections::BTreeMap<String, i32> = player
-        .resources
-        .iter()
-        .filter(|(key, count)| {
-            **count > 0
-                && rules
-                    .resources
-                    .get(*key)
-                    .is_some_and(|d| d.class == ResourceClass::Luxury)
-        })
-        .map(|(key, count)| (key.clone(), *count))
-        .collect();
+    let mut resources = crate::resources::luxury_availability(rules, game, c.owner);
     for key in crate::diplomacy::amenity_resource_keys(rules, game, c.owner) {
         resources.entry(key).or_insert(1);
     }

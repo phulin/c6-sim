@@ -842,10 +842,11 @@ pub(crate) fn citystate_resource_income(
                 let Some(tile) = game.board.get(plot).filter(|tile| tile.owner == Some(cs)) else {
                     continue;
                 };
-                let Some(key) = crate::unit_economy::connected_deposit(rules, tile) else {
+                let Some(key) = crate::resources::connected_deposit(rules, tile) else {
                     continue;
                 };
-                if crate::unit_economy::resource_revealed(rules, game, actor, key) && seen.insert(plot) {
+                if rules.resources[key].class == crate::rules::ResourceClass::Strategic
+                    && crate::resources::resource_revealed(rules, game, actor, key) && seen.insert(plot) {
                     *additions.entry(key.into()).or_default() += if sovereign && investor { 4 } else { 2 };
                 }
             }
@@ -857,7 +858,7 @@ pub(crate) fn citystate_resource_income(
         {
             for key in rules.resources.keys() {
                 if !domestic_deposits.contains_key(key)
-                    && crate::unit_economy::resource_revealed(rules, game, actor, key)
+                    && crate::resources::resource_revealed(rules, game, actor, key)
                 {
                     *additions.entry(key.clone()).or_default() += 2;
                 }
@@ -1755,26 +1756,12 @@ pub fn amenity_resource_keys(
         {
             continue;
         }
-        if let Some(q) = game.players.get(cs) {
-            for &id in &q.cities {
-                if let Some(c) = game.cities.get(id) {
-                    for &plot in &c.territory {
-                        if let Some(tile) = game.board.get(plot)
-                            && !tile.pillaged
-                            && (tile.city.is_some()
-                                || tile.improvement.as_ref().is_some_and(|i| !i.pillaged))
-                            && let Some(key) = &tile.resource
-                            && rules
-                                .resources
-                                .get(key)
-                                .is_some_and(|r| r.class == crate::rules::ResourceClass::Luxury)
-                        {
-                            resources.insert(key.clone());
-                        }
-                    }
-                }
-            }
-        }
+        resources.extend(
+            crate::resources::domestic_luxuries(rules, game, cs)
+                .into_iter()
+                .filter(|(_, n)| *n > 0)
+                .map(|(key, _)| key),
+        );
     }
     if has_suzerain_ability(game, actor, SuzerainAbility::Zanzibar) {
         resources.extend(["cinnamon".into(), "cloves".into()]);
@@ -1794,9 +1781,8 @@ pub fn amenity_resource_keys(
             if let Some(c) = game.cities.get(id) {
                 for &plot in &c.territory {
                     if let Some(tile) = game.board.get(plot)
-                        && !tile.pillaged
-                        && (tile.city.is_some()
-                            || tile.improvement.as_ref().is_some_and(|i| !i.pillaged))
+                        && crate::resources::connected_deposit(rules, tile).is_some()
+                        && tile.owner == Some(actor)
                         && let Some(key) = &tile.resource
                         && rules
                             .resources

@@ -29,6 +29,7 @@ pub mod culture;
 pub mod diplomacy;
 pub mod environment;
 pub mod religion;
+pub mod resources;
 
 pub mod tactics;
 

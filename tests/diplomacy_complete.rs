@@ -118,8 +118,14 @@ fn luxury_lease_returns_and_cannot_be_resold() {
         Terms::default(),
         10,
     );
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().resources["silk"], 1);
-    assert_eq!(g.players.get(PlayerId(1)).unwrap().resources["silk"], 1);
+    assert_eq!(
+        c6_sim::resources::luxury_availability(&r, &g, PlayerId(0))["silk"],
+        1
+    );
+    assert_eq!(
+        c6_sim::resources::luxury_availability(&r, &g, PlayerId(1))["silk"],
+        1
+    );
     assert!(
         d::validate(
             &r,
@@ -140,7 +146,7 @@ fn luxury_lease_returns_and_cannot_be_resold() {
     g.turn = 10;
     d::on_round(&r, &mut g);
     assert_eq!(g.players.get(PlayerId(0)).unwrap().resources["silk"], 2);
-    assert_eq!(g.players.get(PlayerId(1)).unwrap().resources["silk"], 0);
+    assert!(!c6_sim::resources::luxury_availability(&r, &g, PlayerId(1)).contains_key("silk"));
 }
 #[test]
 fn acceptance_of_multiple_items_is_atomic_and_rechecks() {

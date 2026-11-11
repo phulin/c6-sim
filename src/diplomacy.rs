@@ -449,7 +449,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             game.systems.diplomacy.offers[index].resolved = true;
             game.systems.diplomacy.offers[index].outcome = Some(outcome);
             if executable {
-                accept_offer(game, offer);
+                accept_offer(game, index as u32, offer);
             } else if accept {
                 return vec!["Offer resolved unavailable; no assets transferred".into()];
             }
@@ -735,7 +735,8 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .map(|(&city, &player)| (city, player))
         .collect();
     game.systems.diplomacy.defections = valid_defections.into_iter().collect();
-    let mut events = expire_and_pay(game);
+    let mut events = reconcile_luxury_leases(rules, game);
+    events.extend(expire_and_pay(game));
     advance_alliances(rules, game);
     advance_negotiation(rules, game);
     advance_levies(rules, game);
@@ -942,6 +943,38 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("invalid city defection invitation".into());
         }
     }
+    let mut agreement_directions = std::collections::BTreeSet::new();
+    for treaty in &game.systems.diplomacy.treaties {
+        if !agreement_directions.insert((treaty.agreement, treaty.from, treaty.to))
+            || !game.systems.diplomacy.treaties.iter().any(|other| {
+                other.agreement == treaty.agreement
+                    && other.from == treaty.to
+                    && other.to == treaty.from
+                    && other.until == treaty.until
+            })
+        {
+            return Err("invalid paired treaty agreement".into());
+        }
+        let offer = game
+            .systems
+            .diplomacy
+            .offers
+            .get(treaty.agreement as usize)
+            .ok_or("treaty references unknown agreement")?;
+        if offer.outcome != Some(OfferOutcome::Accepted)
+            || !offer.resolved
+            || Diplomacy::key(offer.proposer, offer.target)
+                != Diplomacy::key(treaty.from, treaty.to)
+            || treaty.terms
+                != if treaty.from == offer.proposer {
+                    offer.give.clone()
+                } else {
+                    offer.receive.clone()
+                }
+        {
+            return Err("invalid treaty agreement identity".into());
+        }
+    }
     validate_negotiation_state(game)?;
     validate_citystate_state(_rules, game)?;
     Ok(())
@@ -980,7 +1013,9 @@ pub fn apply_checked(
     command: Command,
 ) -> Result<Vec<String>, String> {
     validate(rules, game, actor, &command)?;
-    Ok(apply(rules, game, actor, command))
+    let mut events = apply(rules, game, actor, command);
+    events.extend(reconcile_luxury_leases(rules, game));
+    Ok(events)
 }
 /// Add actual envoy presence and dispatch religion effects through one boundary.
 /// Costs in the caller's unassigned pool are handled by the initiating action.

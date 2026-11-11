@@ -94,6 +94,8 @@ pub struct Offer {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Treaty {
+    /// Stable accepted offer index; both directional baskets share this identity.
+    pub agreement: u32,
     pub from: PlayerId,
     pub to: PlayerId,
     pub terms: Terms,
@@ -128,7 +130,11 @@ fn affordable(rules: &Ruleset, game: &Game, who: PlayerId, t: &Terms) -> bool {
         && p.diplomatic_favor >= t.diplomatic_favor
         && t.luxuries.iter().all(|(k, &n)| {
             n > 0
-                && p.resources.get(k).copied().unwrap_or(0) >= n
+                && crate::resources::luxury_export_capacity(rules, game, who)
+                    .get(k)
+                    .copied()
+                    .unwrap_or(0)
+                    >= n
                 && rules
                     .resources
                     .get(k)
@@ -212,7 +218,7 @@ fn validate_offer_mode(
                 .diplomatic_favor
                 .checked_add(t.diplomatic_favor)
                 .is_none()
-            || t.resources.iter().chain(&t.luxuries).any(|(k, n)| {
+            || t.resources.iter().any(|(k, n)| {
                 recipient
                     .resources
                     .get(k)
@@ -442,7 +448,7 @@ pub fn has_open_borders(rules: &Ruleset, game: &Game, owner: PlayerId, visitor: 
             t.from == owner && t.to == visitor && t.until > game.turn && t.terms.open_borders
         })
 }
-pub(super) fn accept_offer(game: &mut Game, offer: Offer) {
+pub(super) fn accept_offer(game: &mut Game, agreement: u32, offer: Offer) {
     let partners = [offer.proposer, offer.target];
     if offer.give.peace {
         settle_occupations(game, &offer);
@@ -470,20 +476,8 @@ pub(super) fn accept_offer(game: &mut Game, offer: Offer) {
         for (k, n) in &terms.resources {
             *p.resources.entry(k.clone()).or_default() -= n;
         }
-        for (k, n) in &terms.luxuries {
-            *game
-                .players
-                .get_mut(from)
-                .unwrap()
-                .resources
-                .entry(k.clone())
-                .or_default() -= n;
-        }
         crate::congress::add_favor(game, to, terms.diplomatic_favor);
         let p = game.players.get_mut(to).unwrap();
-        for (k, n) in &terms.luxuries {
-            *p.resources.entry(k.clone()).or_default() += n;
-        }
         p.gold = p.gold.saturating_add(terms.gold);
         for (k, n) in &terms.resources {
             let v = p.resources.entry(k.clone()).or_default();
@@ -508,6 +502,7 @@ pub(super) fn accept_offer(game: &mut Game, offer: Offer) {
             r.alliance = true;
         }
         game.systems.diplomacy.treaties.push(Treaty {
+            agreement,
             from,
             to,
             terms,
@@ -723,14 +718,11 @@ fn begin_war(
     }
 }
 fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
-    let treaties = std::mem::take(&mut game.systems.diplomacy.treaties);
-    for t in treaties {
-        if Diplomacy::key(t.from, t.to) == Diplomacy::key(a, b) {
-            return_luxuries(game, &t);
-        } else {
-            game.systems.diplomacy.treaties.push(t);
-        }
-    }
+    // Dropping commitments ends resource leases; stored grants never move.
+    game.systems
+        .diplomacy
+        .treaties
+        .retain(|t| Diplomacy::key(t.from, t.to) != Diplomacy::key(a, b));
     game.systems.diplomacy.missions.remove(&directed_key(a, b));
     game.systems.diplomacy.missions.remove(&directed_key(b, a));
     if let Some(alliance) = game
@@ -775,11 +767,11 @@ pub(super) fn expire_and_pay(game: &mut Game) -> Vec<String> {
             if treaty.until > game.turn {
                 game.systems.diplomacy.treaties.push(treaty);
             } else {
-                return_luxuries(game, &treaty);
+                // Lease availability follows the active commitment.
                 events.push("Diplomatic agreement expired".into());
             }
         } else {
-            return_luxuries(game, &treaty);
+            // Lease availability follows the active commitment.
             events.push("Diplomatic agreement expired".into());
         }
     }
@@ -905,29 +897,6 @@ fn validate_extended_terms(
     }
     if !unique(&t.cities) || !unique(&t.prisoners) || !unique(&t.joint_wars) {
         return Err("duplicate deal item".into());
-    }
-    for (key, n) in &t.luxuries {
-        let imported: i32 = game
-            .systems
-            .diplomacy
-            .treaties
-            .iter()
-            .filter(|t| t.to == from && t.until > game.turn)
-            .map(|t| t.terms.luxuries.get(key).copied().unwrap_or(0))
-            .sum();
-        if game
-            .players
-            .get(from)
-            .unwrap()
-            .resources
-            .get(key)
-            .copied()
-            .unwrap_or(0)
-            - imported
-            < *n
-        {
-            return Err("imported luxury copies cannot be re-exported".into());
-        }
     }
     for city in &t.cities {
         if game.cities.get(*city).is_none_or(|c| {
@@ -1095,16 +1064,45 @@ fn apply_extended_terms(game: &mut Game, from: PlayerId, to: PlayerId, t: &Terms
         a.until = until;
     }
 }
-fn return_luxuries(game: &mut Game, t: &Treaty) {
-    for (key, n) in &t.terms.luxuries {
-        // A lease is a provenance obligation, even if the recipient spent/lost stock.
-        if let Some(p) = game.players.get_mut(t.to) {
-            *p.resources.entry(key.clone()).or_default() -= n;
+/// Cancel both ongoing baskets when a promised domestic luxury source is lost.
+/// Completed immediate payments are retained; unrelated agreements remain active.
+pub fn reconcile_luxury_leases(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let interrupted = crate::resources::interrupted_luxury_agreements(rules, game);
+    if interrupted.is_empty() {
+        return vec![];
+    }
+    let affected: std::collections::BTreeSet<_> = game
+        .systems
+        .diplomacy
+        .treaties
+        .iter()
+        .filter(|t| interrupted.contains(&t.agreement))
+        .map(|t| Diplomacy::key(t.from, t.to))
+        .collect();
+    game.systems
+        .diplomacy
+        .treaties
+        .retain(|t| !interrupted.contains(&t.agreement));
+    for (&key, r) in &mut game.diplomacy.relations {
+        if !affected.contains(&key) {
+            continue;
         }
-        if let Some(p) = game.players.get_mut(t.from) {
-            *p.resources.entry(key.clone()).or_default() += n;
+        let active: Vec<_> = game
+            .systems
+            .diplomacy
+            .treaties
+            .iter()
+            .filter(|t| t.until > game.turn && Diplomacy::key(t.from, t.to) == key)
+            .collect();
+        r.friendship = active.iter().any(|t| t.terms.friendship);
+        r.alliance = active.iter().any(|t| t.terms.alliance.is_some());
+        if !r.alliance
+            && let Some(alliance) = game.systems.diplomacy.alliances.get_mut(&key)
+        {
+            alliance.until = alliance.until.min(game.turn);
         }
     }
+    vec!["Diplomatic agreement cancelled: luxury source unavailable".into()]
 }
 pub fn war_declaration_grievances(casus: CasusBelli) -> i32 {
     match casus {

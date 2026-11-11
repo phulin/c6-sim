@@ -60,21 +60,10 @@ pub fn validate_project(r: &Ruleset, g: &Game, city: CityId, kind: &str) -> Resu
 pub fn project_completed(r: &Ruleset, g: &mut Game, actor: PlayerId, _city: CityId, kind: &str) {
     match kind {
         "court_festival" => {
-            let copies = g
-                .players
-                .get(actor)
-                .map(|p| {
-                    p.resources
-                        .iter()
-                        .filter(|(key, _)| {
-                            r.resources
-                                .get(*key)
-                                .is_some_and(|d| d.class == ResourceClass::Luxury)
-                        })
-                        .map(|(_, count)| count.saturating_sub(1))
-                        .sum::<i32>()
-                })
-                .unwrap_or(0);
+            let copies = crate::resources::luxury_availability(r, g, actor)
+                .values()
+                .map(|count| count.saturating_sub(1))
+                .sum::<i32>();
             let amount = copies.saturating_mul(5000);
             reward(
                 r,

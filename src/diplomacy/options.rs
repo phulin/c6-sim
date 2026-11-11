@@ -29,8 +29,14 @@ pub struct DiplomacyEligibility {
     /// Only overrides caused by this actor's own public identity.
     pub early_civics: Vec<(CasusBelli, String)>,
     pub budget: Knowledge<TermsBudget>,
+    /// Only this actor's uncommitted domestic copies; imports cannot be re-exported.
+    pub luxury_exports: BTreeMap<String, i32>,
 }
-pub(super) fn observe_eligibility(game: &Game, actor: PlayerId) -> DiplomacyEligibility {
+pub(super) fn observe_eligibility(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> DiplomacyEligibility {
     let state = &game.systems.diplomacy;
     let peers = game
         .players
@@ -107,6 +113,7 @@ pub(super) fn observe_eligibility(game: &Game, actor: PlayerId) -> DiplomacyElig
             })
             .collect(),
         budget: Knowledge::Unknown,
+        luxury_exports: crate::resources::luxury_export_capacity(rules, game, actor),
     }
 }
 /// Rules-aware projection publishes the observer's economy and payable levy quotes.
@@ -744,13 +751,10 @@ fn deal_options(
                 );
             }
             crate::rules::ResourceClass::Luxury => {
-                let imported: i32 = v
-                    .treaties
-                    .iter()
-                    .filter(|t| t.to == o.player_id && t.until > o.turn)
-                    .map(|t| t.terms.luxuries.get(key).copied().unwrap_or(0))
-                    .sum();
-                give.luxuries.insert(key.clone(), amount(own - imported));
+                give.luxuries.insert(
+                    key.clone(),
+                    amount(v.eligibility.luxury_exports.get(key).copied().unwrap_or(0)),
+                );
                 receive.luxuries.insert(
                     key.clone(),
                     Amount {

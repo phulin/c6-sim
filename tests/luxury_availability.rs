@@ -1,0 +1,649 @@
+//! Approximate public-rule luxury connections and commitments; no native parity claim.
+use c6_sim::{
+    Command as EngineCommand, MovementPoints, Simulator,
+    diplomacy::{self as d, Command, Terms},
+    ids::*,
+    model::*,
+    query,
+    resources::{domestic_luxuries, luxury_availability, luxury_export_capacity},
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    visibility,
+};
+use std::sync::Arc;
+
+fn fixture() -> (Simulator, CityId, UnitId, PlotId) {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 3,
+            city_states: 1,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    assert_eq!(actor, PlayerId(0));
+    let command = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, EngineCommand::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, command).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let plot = sim
+        .game
+        .board
+        .neighbors(center)
+        .into_iter()
+        .find(|p| sim.game.board.get(*p).unwrap().city.is_none())
+        .unwrap();
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .insert(plot);
+    let river = sim.game.board.get(plot).unwrap().river;
+    *sim.game.board.get_mut(plot).unwrap() = Plot {
+        river,
+        owner: Some(actor),
+        terrain: Terrain::Grassland,
+        resource: Some("honey".into()),
+        ..Default::default()
+    };
+    let builder = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "builder".into(),
+        plot,
+        hp: 100,
+        charges: 3,
+        movement: MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().units.push(builder);
+    for (_, p) in sim.game.players.iter_mut() {
+        p.gold = 100_000;
+        p.technologies
+            .extend(["animal_husbandry", "mining", "sailing", "irrigation"].map(String::from));
+        p.civics.insert("early_empire".into());
+    }
+    for id in 0..4 {
+        sim.game.players.get_mut(PlayerId(id)).unwrap().met =
+            (0..4).filter(|j| *j != id).map(PlayerId).collect();
+    }
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    (sim, city, builder, plot)
+}
+fn copies(sim: &Simulator, actor: u32, key: &str) -> i32 {
+    luxury_availability(&sim.rules, &sim.game, PlayerId(actor))
+        .get(key)
+        .copied()
+        .unwrap_or(0)
+}
+fn lease(key: &str) -> Terms {
+    Terms {
+        luxuries: [(key.into(), 1)].into(),
+        ..Default::default()
+    }
+}
+fn propose(sim: &mut Simulator, target: u32, give: Terms, receive: Terms) -> u32 {
+    let id = sim.game.systems.diplomacy.offers.len() as u32;
+    d::apply_checked(
+        &sim.rules,
+        &mut sim.game,
+        PlayerId(0),
+        Command::Propose {
+            target: PlayerId(target),
+            give,
+            receive,
+            duration: 10,
+        },
+    )
+    .unwrap();
+    id
+}
+fn accept(sim: &mut Simulator, target: u32, id: u32) {
+    d::apply_checked(
+        &sim.rules,
+        &mut sim.game,
+        PlayerId(target),
+        Command::Respond {
+            offer: id,
+            accept: true,
+        },
+    )
+    .unwrap();
+}
+fn improve(sim: &mut Simulator, builder: UnitId) {
+    sim.execute(
+        PlayerId(0),
+        EngineCommand::ImproveTile {
+            builder,
+            improvement: "camp".into(),
+        },
+    )
+    .unwrap();
+}
+#[test]
+fn honey_build_connects_amenity_observation_trade_and_expiry_without_accumulation() {
+    let (mut sim, city, builder, _) = fixture();
+    assert_eq!(copies(&sim, 0, "honey"), 0);
+    improve(&mut sim, builder);
+    assert_eq!(copies(&sim, 0, "honey"), 1);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 1);
+    assert!(
+        !sim.game
+            .players
+            .get(PlayerId(0))
+            .unwrap()
+            .resources
+            .contains_key("honey")
+    );
+    let observed = visibility::observe_with_rules(&sim.rules, &sim.game, PlayerId(0)).unwrap();
+    assert_eq!(observed.player.resources["honey"], 1);
+    let families = d::action_options(&sim.rules, &observed);
+    let options = families
+        .iter()
+        .find_map(|f| match &f.choices {
+            c6_sim::action_space::ActionFamily::NegotiatedDeal(deal)
+                if deal.target == PlayerId(1) =>
+            {
+                Some(deal)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(matches!(
+        options.give.luxuries["honey"].maximum,
+        c6_sim::action_space::Knowledge::Known(1)
+    ));
+    assert!(matches!(
+        options.receive.luxuries["honey"].maximum,
+        c6_sim::action_space::Knowledge::Unknown
+    ));
+    let id = propose(&mut sim, 1, lease("honey"), Terms::default());
+    assert_eq!(
+        luxury_export_capacity(&sim.rules, &sim.game, PlayerId(0))["honey"],
+        1
+    );
+    accept(&mut sim, 1, id);
+    assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (0, 1));
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 0);
+    assert!(
+        !sim.game
+            .players
+            .get(PlayerId(1))
+            .unwrap()
+            .resources
+            .contains_key("honey")
+    );
+    assert!(
+        d::validate(
+            &sim.rules,
+            &sim.game,
+            PlayerId(1),
+            &Command::Propose {
+                target: PlayerId(2),
+                give: lease("honey"),
+                receive: Terms::default(),
+                duration: 10
+            }
+        )
+        .is_err()
+    );
+    sim.game.turn += 10;
+    d::on_round(&sim.rules, &mut sim.game);
+    assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (1, 0));
+}
+#[test]
+fn overlapping_pending_offers_recheck_supply_on_acceptance_without_double_spending() {
+    let (mut sim, _, builder, _) = fixture();
+    improve(&mut sim, builder);
+    let first = propose(&mut sim, 1, lease("honey"), Terms::default());
+    let second = propose(&mut sim, 2, lease("honey"), Terms::default());
+    assert_eq!(
+        luxury_export_capacity(&sim.rules, &sim.game, PlayerId(0))["honey"],
+        1
+    );
+    accept(&mut sim, 1, first);
+    accept(&mut sim, 2, second);
+    assert_eq!(
+        sim.game.systems.diplomacy.offers[second as usize].outcome,
+        Some(d::OfferOutcome::Unavailable)
+    );
+    assert_eq!(
+        (
+            copies(&sim, 0, "honey"),
+            copies(&sim, 1, "honey"),
+            copies(&sim, 2, "honey")
+        ),
+        (0, 1, 0)
+    );
+}
+#[test]
+fn stale_acceptance_and_whole_agreement_cancellation_keep_completed_transfers_and_unrelated_deals()
+{
+    let (mut sim, _, builder, plot) = fixture();
+    improve(&mut sim, builder);
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .resources
+        .insert("silk".into(), 1);
+    let honey = propose(
+        &mut sim,
+        1,
+        lease("honey"),
+        Terms {
+            gold: 100,
+            gold_per_turn: 10,
+            ..Default::default()
+        },
+    );
+    accept(&mut sim, 1, honey);
+    let silk = propose(&mut sim, 1, lease("silk"), Terms::default());
+    accept(&mut sim, 1, silk);
+    assert_ne!(honey, silk);
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut aliased: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    aliased["game"]["systems"]["diplomacy"]["treaties"][2]["agreement"] = honey.into();
+    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &aliased.to_string()).is_err());
+    assert!(
+        sim.game
+            .systems
+            .diplomacy
+            .treaties
+            .iter()
+            .all(|t| t.until == sim.game.turn + 10)
+    );
+    let gold = sim.game.players.get(PlayerId(0)).unwrap().gold;
+    sim.game
+        .board
+        .get_mut(plot)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert_eq!(copies(&sim, 1, "honey"), 0); // immutable reads immediately see interruption
+    assert_eq!(copies(&sim, 1, "silk"), 1);
+    assert!(!d::reconcile_luxury_leases(&sim.rules, &mut sim.game).is_empty());
+    assert_eq!(sim.game.systems.diplomacy.treaties.len(), 2);
+    assert!(
+        sim.game
+            .systems
+            .diplomacy
+            .treaties
+            .iter()
+            .all(|t| t.agreement == silk)
+    );
+    assert_eq!(sim.game.players.get(PlayerId(0)).unwrap().gold, gold);
+    sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::from_whole(2);
+    sim.execute(PlayerId(0), EngineCommand::RepairTile { builder })
+        .unwrap();
+    assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (1, 0));
+    let stale = propose(
+        &mut sim,
+        2,
+        lease("honey"),
+        Terms {
+            gold: 500,
+            ..Default::default()
+        },
+    );
+    sim.game
+        .board
+        .get_mut(plot)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    let before = sim.game.players.get(PlayerId(2)).unwrap().gold;
+    accept(&mut sim, 2, stale);
+    assert_eq!(
+        sim.game.systems.diplomacy.offers[stale as usize].outcome,
+        Some(d::OfferOutcome::Unavailable)
+    );
+    assert_eq!(sim.game.players.get(PlayerId(2)).unwrap().gold, before);
+    assert!(
+        sim.game
+            .players
+            .iter()
+            .all(|(_, p)| p.resources.values().all(|n| *n >= 0))
+    );
+}
+#[test]
+fn metadata_terrain_pillage_capture_reveal_and_covered_sources() {
+    let (mut sim, city, _, plot) = fixture();
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    assert_eq!(copies(&sim, 0, "honey"), 0);
+    tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = "camp".into();
+    assert_eq!(copies(&sim, 0, "honey"), 1);
+    tile_mut(&mut sim, plot).pillaged = true;
+    assert_eq!(copies(&sim, 0, "honey"), 0);
+    tile_mut(&mut sim, plot).pillaged = false;
+    tile_mut(&mut sim, plot).owner = Some(PlayerId(1));
+    assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (0, 1));
+    tile_mut(&mut sim, plot).resource = Some("amber".into());
+    tile_mut(&mut sim, plot).terrain = Terrain::Coast;
+    tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = "mine".into();
+    assert_eq!(copies(&sim, 1, "amber"), 0);
+    tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = "fishing_boats".into();
+    assert_eq!(copies(&sim, 1, "amber"), 1);
+    tile_mut(&mut sim, plot).improvement = None;
+    tile_mut(&mut sim, plot).city = Some(city);
+    assert_eq!(copies(&sim, 1, "amber"), 1);
+    Arc::make_mut(&mut sim.rules)
+        .resources
+        .get_mut("amber")
+        .unwrap()
+        .reveal_technology = Some("radio".into());
+    assert_eq!(copies(&sim, 1, "amber"), 0);
+    sim.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .technologies
+        .insert("radio".into());
+    assert_eq!(copies(&sim, 1, "amber"), 1);
+}
+fn tile_mut(sim: &mut Simulator, plot: PlotId) -> &mut Plot {
+    sim.game.board.get_mut(plot).unwrap()
+}
+#[test]
+fn snapshot_roundtrip_and_queries_preserve_grants_contracts_and_rng() {
+    let (mut sim, _, builder, _) = fixture();
+    improve(&mut sim, builder);
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .resources
+        .insert("cosmetics".into(), 2);
+    let id = propose(&mut sim, 1, lease("cosmetics"), Terms::default());
+    accept(&mut sim, 1, id);
+    let before = sim.snapshot_json().unwrap();
+    let loaded = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
+    assert_eq!(loaded.snapshot_json().unwrap(), before);
+    assert_eq!(copies(&loaded, 0, "cosmetics"), 1);
+    assert_eq!(copies(&loaded, 1, "cosmetics"), 1);
+    for actor in [PlayerId(0), PlayerId(1)] {
+        let _ = luxury_availability(&sim.rules, &sim.game, actor);
+        let _ = domestic_luxuries(&sim.rules, &sim.game, actor);
+        let _ = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+        let _ = d::observe_with_rules(&sim.rules, &sim.game, actor);
+    }
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    let mut bad: serde_json::Value = serde_json::from_str(&before).unwrap();
+    bad["game"]["systems"]["diplomacy"]["treaties"][0]["agreement"] = 999.into();
+    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &bad.to_string()).is_err());
+}
+#[test]
+fn war_ends_imports_without_restoring_or_debiting_stored_copies() {
+    let (mut sim, _, builder, _) = fixture();
+    improve(&mut sim, builder);
+    let id = propose(&mut sim, 1, lease("honey"), Terms::default());
+    accept(&mut sim, 1, id);
+    d::enact_war_obligation(&mut sim.game, PlayerId(0), PlayerId(1)).unwrap();
+    assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (1, 0));
+    assert!(
+        sim.game
+            .players
+            .iter()
+            .all(|(_, p)| !p.resources.contains_key("honey"))
+    );
+}
+
+#[test]
+fn manufactured_great_person_grant_is_independent_and_lease_safe() {
+    use c6_sim::culture::{self, Person, PersonLocation, Target};
+    let (mut sim, city, _, _) = fixture();
+    let plot = sim.game.cities.get(city).unwrap().plot;
+    let district = sim.game.districts.insert(District {
+        city,
+        plot,
+        kind: "commercial_hub".into(),
+        ..Default::default()
+    });
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+    let def = culture::roster()
+        .iter()
+        .find(|d| d.id == "helena_rubinstein")
+        .unwrap();
+    let id = sim.game.systems.culture.people.len() as u32;
+    sim.game.systems.culture.people.push(Person {
+        definition: def.id.clone(),
+        owner: PlayerId(0),
+        charges: culture::definition_charges(def),
+        location: PersonLocation::OnMap {
+            plot,
+            movement: MovementPoints::from_whole(4),
+        },
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    let command = culture::Command::Activate {
+        person: id,
+        target: Target::City(city),
+    };
+    culture::validate(&sim.rules, &sim.game, PlayerId(0), &command).unwrap();
+    culture::apply(&sim.rules, &mut sim.game, PlayerId(0), command);
+    assert_eq!(copies(&sim, 0, "cosmetics"), 2);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 1);
+    let id = propose(&mut sim, 1, lease("cosmetics"), Terms::default());
+    accept(&mut sim, 1, id);
+    assert_eq!(copies(&sim, 0, "cosmetics"), 1);
+    assert_eq!(
+        sim.game.players.get(PlayerId(0)).unwrap().resources["cosmetics"],
+        2
+    );
+    sim.game.turn += 10;
+    d::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(copies(&sim, 0, "cosmetics"), 2);
+}
+
+#[test]
+fn city_state_amenities_require_real_connection_and_do_not_create_export_stock() {
+    let (mut sim, city, _, plot) = fixture();
+    let cs = PlayerId(3);
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .envoys
+        .insert(cs, 3);
+    tile_mut(&mut sim, plot).owner = Some(cs);
+    tile_mut(&mut sim, plot).improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    assert!(!d::amenity_resource_keys(&sim.rules, &sim.game, PlayerId(0)).contains("honey"));
+    tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = "camp".into();
+    assert!(d::amenity_resource_keys(&sim.rules, &sim.game, PlayerId(0)).contains("honey"));
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 1);
+    assert_eq!(
+        luxury_export_capacity(&sim.rules, &sim.game, PlayerId(0)).get("honey"),
+        None
+    );
+    tile_mut(&mut sim, plot)
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert!(!d::amenity_resource_keys(&sim.rules, &sim.game, PlayerId(0)).contains("honey"));
+}
+
+#[test]
+fn own_projection_never_discloses_foreign_inventory_or_changes_from_hidden_stock() {
+    let (mut sim, _, builder, _) = fixture();
+    improve(&mut sim, builder);
+    let before = serde_json::to_value(
+        visibility::observe_with_rules(&sim.rules, &sim.game, PlayerId(0)).unwrap(),
+    )
+    .unwrap();
+    sim.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .resources
+        .insert("cosmetics".into(), 99);
+    let after = serde_json::to_value(
+        visibility::observe_with_rules(&sim.rules, &sim.game, PlayerId(0)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn engine_source_removal_cancels_bilateral_installments_before_next_decision() {
+    let (mut sim, _, builder, _) = fixture();
+    improve(&mut sim, builder);
+    let agreement = propose(
+        &mut sim,
+        1,
+        lease("honey"),
+        Terms {
+            gold_per_turn: 10,
+            ..Default::default()
+        },
+    );
+    accept(&mut sim, 1, agreement);
+    sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::from_whole(2);
+    sim.execute(PlayerId(0), EngineCommand::RemoveImprovement { builder })
+        .unwrap();
+    assert!(
+        !sim.game
+            .systems
+            .diplomacy
+            .treaties
+            .iter()
+            .any(|t| t.agreement == agreement)
+    );
+    assert_eq!(copies(&sim, 1, "honey"), 0);
+    let gold = sim.game.players.get(PlayerId(0)).unwrap().gold;
+    sim.game.turn += 1;
+    d::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.players.get(PlayerId(0)).unwrap().gold, gold);
+}
+
+#[test]
+fn aztec_combat_uses_domestic_physical_types_independently_of_exports_and_grants() {
+    let (mut sim, _, builder, plot) = fixture();
+    improve(&mut sim, builder);
+    let player = sim.game.players.get_mut(PlayerId(0)).unwrap();
+    player.civilization = "aztec".into();
+    player.leader = "montezuma".into();
+    let unit = sim.game.units.insert(Unit {
+        owner: PlayerId(0),
+        plot,
+        kind: "warrior".into(),
+        hp: 100,
+        ..Default::default()
+    });
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .units
+        .push(unit);
+    let strength = |sim: &Simulator| {
+        c6_sim::civilization::complete::strength(&sim.rules, &sim.game, unit, None, true, plot)
+    };
+    let connected = strength(&sim);
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .resources
+        .insert("cosmetics".into(), 2);
+    assert_eq!(strength(&sim), connected);
+    let id = propose(&mut sim, 1, lease("honey"), Terms::default());
+    accept(&mut sim, 1, id);
+    assert_eq!(strength(&sim), connected);
+    tile_mut(&mut sim, plot)
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert_eq!(strength(&sim), connected - 1);
+}
+
+#[test]
+fn interrupted_leases_keep_actual_acceptance_order_when_proposals_are_reversed() {
+    let (mut sim, city, builder, plot) = fixture();
+    improve(&mut sim, builder);
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let second = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|&id| {
+            id != plot
+                && id != center
+                && sim
+                    .game
+                    .board
+                    .get(id)
+                    .is_some_and(|t| t.owner == Some(PlayerId(0)) && t.district.is_none())
+        })
+        .unwrap();
+    let tile = tile_mut(&mut sim, second);
+    tile.terrain = Terrain::Grassland;
+    tile.feature = None;
+    tile.resource = Some("honey".into());
+    tile.improvement = Some(Improvement {
+        kind: "camp".into(),
+        pillaged: false,
+    });
+    assert_eq!(copies(&sim, 0, "honey"), 2);
+    let proposed_first = propose(&mut sim, 1, lease("honey"), Terms::default());
+    let proposed_second = propose(&mut sim, 2, lease("honey"), Terms::default());
+    accept(&mut sim, 2, proposed_second);
+    accept(&mut sim, 1, proposed_first);
+    assert_eq!(
+        sim.game.systems.diplomacy.treaties[0].agreement,
+        proposed_second
+    );
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    tile_mut(&mut sim, plot)
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert_eq!((copies(&sim, 1, "honey"), copies(&sim, 2, "honey")), (0, 1));
+    d::reconcile_luxury_leases(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.systems.diplomacy.treaties.len(), 2);
+    assert!(
+        sim.game
+            .systems
+            .diplomacy
+            .treaties
+            .iter()
+            .all(|t| t.agreement == proposed_second)
+    );
+}

@@ -16,7 +16,6 @@ mod resources;
 mod upkeep;
 pub use observation::observed_upgrades;
 pub use resources::resource_income;
-pub(crate) use resources::{connected_deposit, resource_revealed};
 pub use upkeep::{
     State, UpkeepFact, can_heal, gold_maintenance, settle_resources, shortage_strength,
     total_gold_maintenance, validate,

@@ -1,42 +1,12 @@
 //! Recurring strategic income from connected deposits and active sources.
 use crate::{
     ids::PlayerId,
-    model::{Game, Key, Plot},
+    model::{Game, Key},
     ordinary_content::{self, PolicyEffect, WonderEffect},
+    resources::{connected_deposit, resource_revealed},
     rules::{ResourceClass, Ruleset},
 };
 use std::collections::{BTreeMap, BTreeSet};
-
-pub(crate) fn resource_revealed(rules: &Ruleset, game: &Game, actor: PlayerId, key: &str) -> bool {
-    rules.resources.get(key).is_some_and(|def| {
-        def.class == ResourceClass::Strategic
-            && (def.reveal_technology.as_ref().is_none_or(|tech| {
-                game.players
-                    .get(actor)
-                    .is_some_and(|player| player.technologies.contains(tech))
-            }) || crate::culture::resource_revealed(game, actor, key))
-    })
-}
-
-/// An occupied deposit connects after revelation even if there is no improvement.
-/// A partially built district already occupies the tile and reserves the deposit.
-pub(crate) fn connected_deposit<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<&'p str> {
-    let key = tile.resource.as_deref()?;
-    let def = rules.resources.get(key)?;
-    if def.class != ResourceClass::Strategic || tile.pillaged {
-        return None;
-    }
-    let covered = tile.city.is_some() || tile.district.is_some() || tile.wonder.is_some();
-    let improved = tile.improvement.as_ref().is_some_and(|improvement| {
-        !improvement.pillaged
-            && if key == "oil" && crate::query::is_water(tile) {
-                improvement.kind == "offshore_oil_rig"
-            } else {
-                improvement.kind == def.improvement
-            }
-    });
-    (covered || improved).then_some(key)
-}
 
 fn add(income: &mut BTreeMap<Key, i32>, key: &str, amount: i32) {
     if amount > 0 {
@@ -76,7 +46,10 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
             let Some(key) = connected_deposit(rules, tile) else {
                 continue;
             };
-            if !resource_revealed(rules, game, actor, key) || !seen_deposits.insert(plot) {
+            if rules.resources[key].class != ResourceClass::Strategic
+                || !resource_revealed(rules, game, actor, key)
+                || !seen_deposits.insert(plot)
+            {
                 continue;
             }
             let base = if matches!(key, "coal" | "oil" | "uranium") {

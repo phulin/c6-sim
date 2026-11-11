@@ -377,6 +377,18 @@ fn observe_base(
     player_id: PlayerId,
 ) -> Result<Observation, String> {
     let mut player = game.players.get(player_id).ok_or("unknown player")?.clone();
+    for key in rules
+        .resources
+        .keys()
+        .filter(|key| rules.resources[*key].class == crate::rules::ResourceClass::Luxury)
+    {
+        player.resources.remove(key);
+    }
+    player
+        .resources
+        .extend(crate::resources::luxury_availability(
+            rules, game, player_id,
+        ));
     let cities = game
         .cities
         .iter()

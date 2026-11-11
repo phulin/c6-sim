@@ -33,21 +33,7 @@ pub fn strength(
         bonus += 5;
     }
     if attacking && has(r, p, Trait::GiftsTlatoani) {
-        bonus += g
-            .board
-            .plots
-            .iter()
-            .filter(|t| {
-                t.owner == Some(u.owner) && t.improvement.as_ref().is_some_and(|i| !i.pillaged)
-            })
-            .filter_map(|t| t.resource.as_deref())
-            .filter(|key| {
-                r.resources
-                    .get(*key)
-                    .is_some_and(|d| d.class == ResourceClass::Luxury)
-            })
-            .collect::<BTreeSet<_>>()
-            .len() as i32;
+        bonus += crate::resources::connected_luxuries(r, g, u.owner).len() as i32;
     }
     if attacking
         && has(r, p, Trait::Barbarossa)

@@ -677,7 +677,7 @@ pub struct Observation {
 pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
     let s = &game.systems.diplomacy;
     Observation {
-        eligibility:observe_eligibility(game,actor),
+        eligibility:observe_eligibility(rules,game,actor),
         governors_citystates: observe_governors_citystates(rules, game, actor),
         conquests: s
             .conquests

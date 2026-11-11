@@ -246,8 +246,8 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
                         .iter()
                         .filter_map(|id| game.board.get(*id))
                         .filter(|t| {
-                            !t.pillaged
-                                && t.improvement.as_ref().is_some_and(|i| !i.pillaged)
+                            t.owner == Some(b.owner)
+                                && crate::resources::connected_deposit(rules, t).is_some()
                                 && t.resource
                                     .as_ref()
                                     .and_then(|key| rules.resources.get(key))
@@ -299,7 +299,8 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
                         .iter()
                         .filter_map(|id| game.board.get(*id))
                         .filter(|t| {
-                            t.improvement.as_ref().is_some_and(|i| !i.pillaged)
+                            t.owner == Some(b.owner)
+                                && crate::resources::connected_deposit(rules, t).is_some()
                                 && t.resource
                                     .as_ref()
                                     .and_then(|key| rules.resources.get(key))
