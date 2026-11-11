@@ -271,5 +271,34 @@ completed with status 0. It accepted 7,387 actions in 50 rounds in 26.11 seconds
 After the space race and city-wide power refactors at
 `ae9ec405c4abcd1ad6f0e0444f609eff54183851`, the same release workload completed
 with status 0. It accepted 7,387 actions in 50 rounds in 26.90 seconds
-(274.62 actions/s), with Player 0 winning by Score. The early-game fixture
-still leaves late-game laser and fuel performance unmeasured.
+(274.62 actions/s), with Player 0 winning by Score. This fixture exercises
+early-game self-play.
+
+## Late-game power queries
+
+The `late_power_bench` example builds twelve cities in four power-plant regions
+and settles real fuel payments for 180 units of demand. Its full dispatch covers
+all twelve cities and gives an expedition speed of 30. Its partial dispatch
+covers five cities with 81 units of power and gives a speed of 14. The example
+checks the expected results and compares serialized state and RNG before and
+after the read-only probes.
+
+Measured runtime `ae9ec405c4abcd1ad6f0e0444f609eff54183851` with the example
+from `cbb0289ab2d93c067cd0d494549901ba01fe4dd0` on an AMD EPYC 7642 and Rust
+1.98.1. The following are medians of three optimized release runs with 20,000
+iterations each. Setup and fuel settlement are outside the timed queries.
+
+```sh
+CARGO_INCREMENTAL=0 cargo build --locked --release --example late_power_bench
+target/release/examples/late_power_bench 20000
+```
+
+| Dispatch | Expedition speed (µs) | Actor environment observation (µs) | Per-city power sweep (µs) |
+| --- | ---: | ---: | ---: |
+| Full | 5.116 | 9.945 | 8.535 |
+| Partial | 27.153 | 10.283 | 33.685 |
+
+With partial supply, seven cities miss the original-delivery fast path and each
+query recalculates the actor's allocation. The batched actor observation does
+that calculation once. The fixture isolates that cost from whole-match
+throughput.
