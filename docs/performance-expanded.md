@@ -1475,3 +1475,93 @@ change trajectories, and concurrent development affects timings; no controlled
 speedup is claimed. Full standard/mode coverage remains incomplete, including
 Golden Gate transport, randomized Future Era graphs and loaded-carrier voluntary
 deletion. These results are not original-engine comparisons or native parity.
+
+
+## Directional bridge, generated Future research and ordinary boost consumers
+
+Production source `4ba8401820f0b75ff57627de3f300ce5a3c12707` contains Golden Gate
+Unit/trade surfaces (`3cf2299`), generated Future research (`3a92249`), three
+ordinary boost consumers (`0fbfb24`) and schema **21** / mechanics **20**.
+Final full checks use `d701a5c5c173c42e26fe827ed2a187a08aafb2e9`, adding only a
+power-benchmark fixture migration (`5240b30`) and a declaration-versus-generated
+edge assertion (`d701a5c`). Production, Cargo inputs and the two release probe
+sources are identical between those pins. This equivalence was checked directly.
+
+Final `cargo test --locked --all-targets --no-fail-fast` passed **1,146 tests
+across 127 targets**, zero failed or ignored. `cargo test --locked --doc` passed
+with zero doctests; `cargo clippy --locked --all-targets -- -D warnings` passed.
+Logs: `/tmp/c6sim-final-check-_vpgxr7x`. Temporary selective committed exports
+were removed after checks; shared output used `CARGO_INCREMENTAL=0`, debug
+`CARGO_PROFILE_DEV_DEBUG=0`, and `-C metadata=c6sim-final-d701a5c5c173`.
+
+Initial all-target compilation at `4ba8401` found the direct Game constructor in
+`examples/late_power_bench.rs` missing required generated research facts.
+`5240b30` generates them from the fixture's rules and gameplay RNG outside timing;
+the debug example, seven feature tests and example Clippy passed. Its full
+diagnostic ran **1,145 passed, one failed, zero ignored across 127 targets**.
+The failing catalog test still expected Future Tech's static prerequisite. The
+corrected test preserves the exact Offworld Mission edge assertion on generated
+facts and checks declarations separately; all 12 focused tests and their Clippy
+passed. No production validator or admission rule was relaxed. Initial logs:
+`/tmp/c6sim-final-check-88hce1vg` and `/tmp/c6sim-final-check-r90tt74s`.
+
+Release CLI and probes were built at production pin `4ba8401` with
+`-C metadata=c6sim-release-4ba8401820f0` and `CARGO_INCREMENTAL=0`:
+
+```sh
+cargo build --locked --release --bin c6-sim --example expansion_bench --example worker_query_bench
+```
+
+CLI SHA-256: `d384fcddb12b3f32882c8365e948cd0d788aabe1bc35729e1506087360dddbed`.
+All seven cases finished with Score at their requested round limits. Common
+configuration/rosters/command are in the preceding sections: seed1, 24×16, four
+majors, two city-states, barbarians, one game, benchmark+JSON. No case was filtered
+or shortened. Both release catalog count/disclaimer checks passed afterward;
+registration still does not establish execution coverage. Release logs/probes:
+`/tmp/c6sim-feature-replays-_qhk8sa6`.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,525 | 59 | 34.060 | 220.9 |
+| kupe50 | 50 | 6,792 | 41 | 27.250 | 249.3 |
+| named150 | 150 | 24,440 | 98 | 150.435 | 162.5 |
+| unique100 | 100 | 16,169 | 61 | 80.216 | 201.6 |
+| districts100 | 100 | 16,201 | 73 | 80.932 | 200.2 |
+| formations100 | 100 | 16,074 | 63 | 79.791 | 201.5 |
+| dual100 | 100 | 16,247 | 62 | 81.196 | 200.1 |
+
+Both probes passed state/RNG assertions: army200 iterations, worker100.
+Army-query microseconds per operation:
+
+| Board | Added / total units | Frame | Decision plus rules-aware observation | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3,322.1 | 4,660.5 | 42.8 | 144.5 | 3,537.4 | 3,585.9 |
+| 24×16 | 128 / 145 | 4,802.8 | 6,395.2 | 53.2 | 1,132.8 | 3,520.8 | 3,111.4 |
+| 36×24 | 0 / 17 | 3,611.0 | 5,283.0 | 125.1 | 188.6 | 5,820.5 | 3,906.3 |
+| 36×24 | 128 / 145 | 5,258.7 | 7,146.1 | 113.0 | 1,512.7 | 5,812.5 | 3,837.9 |
+
+Worker-query microseconds per operation:
+
+| Builders | Total units | Builders with choices | Construction choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 11,397.568 | 2,394.227 | — |
+| 8 | 11 | 8 | 149 | 12,730.273 | 3,851.397 | 0.906 |
+| 24 | 27 | 24 | 448 | 14,345.991 | 4,664.666 | 0.852 |
+
+These ordinary-roster and synthetic query workloads are not dense bridge or
+late-Future research simulations. Separate command fixtures cover actual bridge
+roads/crossing/underpass/capture/destruction, hidden movement permissions,
+generated DAG/cost/reveal/selection/boost/snapshot behavior and real alliance,
+casus-belli and Rock Band boost consumers. Layout generation intentionally adds
+explicit gameplay-stream draws after prior setup; map/policy streams and existing
+setup precede those draws. New RNG/graph semantics change self-play trajectories.
+Concurrent development affects timing, and no controlled speedup is claimed.
+
+The bridge profile's standalone on-map Great Person surface gap remains pending
+at this pin, as documented in [Golden Gate](golden-gate.md). [Future layout](future-layout.md)
+records the unpublished sampling/reveal choices, unresolved Smart Materials
+constraint and exceptional external-credit uncertainty. Cliff geometry and its
+retained Great Person surface extension, Dutch Harbor/Flood Barrier outcomes,
+Dido capacity and Gitarja shore costs are isolated next-batch work, excluded from
+these results. Full standard/mode gameplay remains incomplete; this is independent
+public-description regression evidence, not native parity.
