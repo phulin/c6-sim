@@ -1,14 +1,15 @@
 use std::sync::Arc;
 
 use c6_sim::{
-    Command, Simulator,
+    Command, MovementPoints, Simulator,
     culture::{Person, PersonLocation},
     ids::{CityId, PlayerId, PlotId},
-    model::{City, District, Game, Phase, Player, PlayerKind, Religion, VictoryKind},
+    model::{City, District, Game, Phase, Player, PlayerKind, Religion, Unit, VictoryKind},
     production::ConstructionStatus,
     rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::{ScoreBreakdown, score_breakdown, victories},
+    tactics::{self, PillageTarget},
 };
 
 const A: PlayerId = PlayerId(0);
@@ -86,22 +87,15 @@ fn score_counts_completed_assets_and_historical_recruitment() {
     player.research.additional_completions = 2;
     player.civic_research.additional_completions = 1;
     player.era_score = 11;
-    for (kind, plot, buildings, pillaged, construction) in [
+    for (kind, plot, buildings, construction) in [
         (
             "city_center",
             0,
             &["monument"][..],
-            false,
             ConstructionStatus::Complete,
         ),
-        (
-            "lavra",
-            1,
-            &["shrine"][..],
-            true,
-            ConstructionStatus::Complete,
-        ),
-        ("campus", 2, &[][..], false, ConstructionStatus::Placed),
+        ("lavra", 1, &["shrine"][..], ConstructionStatus::Complete),
+        ("campus", 2, &[][..], ConstructionStatus::Placed),
     ] {
         let plot = PlotId(plot);
         let district = game.districts.insert(District {
@@ -109,7 +103,6 @@ fn score_counts_completed_assets_and_historical_recruitment() {
             plot,
             city: capital,
             buildings: buildings.iter().map(|key| (*key).into()).collect(),
-            pillaged,
             construction,
             ..District::default()
         });
@@ -165,6 +158,34 @@ fn score_counts_completed_assets_and_historical_recruitment() {
     assert_eq!(score.empire_points(), 25);
     assert_eq!(score.religion_points(), 12);
     assert_eq!(score.total(), 85);
+
+    let plot = PlotId(1);
+    let district = game.board.get(plot).unwrap().district.unwrap();
+    game.diplomacy.relation_mut(A, B).at_war = true;
+    let raider = game.units.insert(Unit {
+        owner: B,
+        kind: "warrior".into(),
+        plot,
+        movement: MovementPoints::from_whole(6),
+        hp: 100,
+        ..Unit::default()
+    });
+    game.players.get_mut(B).unwrap().units.push(raider);
+    for target in [
+        PillageTarget::Building("shrine".into()),
+        PillageTarget::District,
+    ] {
+        let command = tactics::Command::Pillage {
+            unit: raider,
+            target,
+        };
+        tactics::validate(&rules, &game, B, &command).unwrap();
+        tactics::apply(&rules, &mut game, B, command);
+    }
+    assert!(game.districts.get(district).unwrap().buildings.is_empty());
+    assert!(game.districts.get(district).unwrap().pillaged);
+    assert!(game.systems.tactics.pillaged_buildings[&district].contains("shrine"));
+    assert_eq!(score_breakdown(&rules, &game, A), Some(score));
 
     // Resolve the retained inventory according to current ownership. The Palace
     // is now in A's replacement seat, and B already has its own Palace.

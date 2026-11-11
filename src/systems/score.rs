@@ -117,10 +117,10 @@ pub fn score_breakdown(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<
             score.cities += 1;
             score.population += u64::from(city.population);
             score.buildings += u64::from(crate::capital::has_palace(game, id));
-            for district in city
+            for (district_id, district) in city
                 .districts
                 .iter()
-                .filter_map(|&id| game.districts.get(id))
+                .filter_map(|&id| game.districts.get(id).map(|district| (id, district)))
             {
                 if !crate::production::district_completed(district) {
                     continue;
@@ -135,6 +135,14 @@ pub fn score_breakdown(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<
                 score.buildings += district
                     .buildings
                     .iter()
+                    .chain(
+                        game.systems
+                            .tactics
+                            .pillaged_buildings
+                            .get(&district_id)
+                            .into_iter()
+                            .flatten(),
+                    )
                     .filter(|building| building.as_str() != "palace")
                     .count() as u64;
             }
