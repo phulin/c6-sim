@@ -276,7 +276,7 @@ pub struct Religion {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct World {
-    pub camps: BTreeMap<PlotId, u32>,
+    pub camps: BTreeMap<PlotId, crate::npc::Camp>,
     pub era: Era,
     pub wonders: BTreeMap<Key, CityId>,
     pub religions: Store<ReligionId, Religion>,

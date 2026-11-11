@@ -1,8 +1,12 @@
 use super::*;
+use crate::ids::PlayerId;
 use crate::{
     model::{Game, PlayerKind, Terrain},
     rules::{Domain, Ruleset, UnitClass},
 };
+
+const PEACEFUL_INTERVAL: u32 = 15;
+const RECOVERY_TURNS: u32 = 10;
 
 fn barbarian(game: &Game) -> Option<PlayerId> {
     game.players
@@ -10,14 +14,22 @@ fn barbarian(game: &Game) -> Option<PlayerId> {
         .find(|(_, p)| p.alive && p.kind == PlayerKind::Barbarian)
         .map(|(id, _)| id)
 }
-fn land(game: &Game, plot: PlotId) -> bool {
+
+pub(super) fn open_land(game: &Game, plot: PlotId) -> bool {
     game.board.get(plot).is_some_and(|p| {
-        !matches!(
-            p.terrain,
-            Terrain::Coast | Terrain::Ocean | Terrain::Mountain
-        )
+        crate::query::is_passable_land(p)
+            && p.owner.is_none()
+            && p.resource.is_none()
+            && p.city.is_none()
+            && p.district.is_none()
+            && p.improvement.is_none()
+            && p.wonder.is_none()
+            && crate::geography::natural_wonder_at(game, plot).is_none()
+            && !game.world.camps.contains_key(&plot)
+            && !game.systems.npc.villages.contains(&plot)
     })
 }
+
 fn classify(game: &Game, plot: PlotId) -> CampKind {
     if game.board.neighbors(plot).iter().any(|p| {
         game.board
@@ -25,67 +37,35 @@ fn classify(game: &Game, plot: PlotId) -> CampKind {
             .is_some_and(|t| t.terrain == Terrain::Coast)
     }) {
         CampKind::Naval
-    } else if game.board.plots.iter().enumerate().any(|(i, p)| {
-        p.resource.as_deref() == Some("horses")
-            && game
-                .board
-                .distance(plot, PlotId(i as u32))
-                .is_some_and(|d| d <= 6)
+    } else if game.board.ids().any(|p| {
+        game.board.get(p).unwrap().resource.as_deref() == Some("horses")
+            && game.board.distance(plot, p).is_some_and(|d| d <= 6)
     }) {
         CampKind::Horse
     } else {
         CampKind::Land
     }
 }
-/// Explicit fixture/setup construction; live respawn adds fog/distance constraints.
+
+/// Insert the outpost. Initial defenders and scouts use the shared round spawner.
 pub fn place_camp(game: &mut Game, plot: PlotId) -> Result<(), String> {
     if barbarian(game).is_none()
-        || !land(game, plot)
-        || game.board.get(plot).is_none_or(|p| {
-            p.owner.is_some() || p.resource.is_some() || p.city.is_some() || p.improvement.is_some()
-        })
-        || game.world.camps.contains_key(&plot)
-        || game.systems.npc.villages.contains(&plot)
+        || !open_land(game, plot)
+        || game.units.iter().any(|(_, u)| u.plot == plot)
     {
         return Err("invalid barbarian outpost location".into());
     }
-    let camp = Camp {
-        kind: classify(game, plot),
-        next_spawn_turn: game.turn,
-        ..Camp::default()
-    };
-    game.world.camps.insert(plot, camp);
+    game.world.camps.insert(
+        plot,
+        Camp {
+            kind: classify(game, plot),
+            next_spawn_turn: game.turn.saturating_add(PEACEFUL_INTERVAL),
+            ..Camp::default()
+        },
+    );
     Ok(())
 }
-fn unlocked(rules: &Ruleset, game: &Game, key: &str) -> bool {
-    let d = &rules.units[key];
-    if rules.unique_content.contains_key(key) || d.domain == Domain::Air {
-        return false;
-    }
-    let majors: Vec<_> = game
-        .players
-        .iter()
-        .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
-        .map(|(_, p)| p)
-        .collect();
-    d.requirements.technology.as_ref().is_none_or(|technology| {
-        !majors.is_empty()
-            && majors
-                .iter()
-                .filter(|p| p.technologies.contains(technology))
-                .count()
-                * 2
-                >= majors.len()
-    }) && d.requirements.civic.as_ref().is_none_or(|civic| {
-        !majors.is_empty()
-            && majors.iter().filter(|p| p.civics.contains(civic)).count() * 2 >= majors.len()
-    }) && d.requirements.resource.as_ref().is_none_or(|resource| {
-        game.board
-            .plots
-            .iter()
-            .any(|p| p.resource.as_ref() == Some(resource))
-    })
-}
+
 fn unit_for(
     rules: &Ruleset,
     game: &Game,
@@ -93,25 +73,67 @@ fn unit_for(
     role: Role,
     ranged: bool,
 ) -> Option<String> {
-    let classes: &[UnitClass] = match (kind, role, ranged) {
-        (_, Role::Guardian, _) => &[UnitClass::AntiCavalry, UnitClass::Melee],
-        (CampKind::Naval, Role::Scout, _) => &[UnitClass::NavalMelee],
-        (_, Role::Scout, _) => &[UnitClass::Recon],
-        (CampKind::Naval, Role::Raider, true) => &[UnitClass::NavalRanged],
-        (CampKind::Naval, Role::Raider, false) => &[UnitClass::NavalMelee, UnitClass::NavalRaider],
-        (CampKind::Horse, Role::Raider, false) => {
-            &[UnitClass::LightCavalry, UnitClass::HeavyCavalry]
+    use UnitClass::*;
+    let (classes, baseline, fallback): (&[_], &str, Option<&str>) = match (kind, role, ranged) {
+        (_, Role::Guardian, _) => (&[AntiCavalry], "spearman", Some("warrior")),
+        (CampKind::Naval, Role::Scout { .. }, _) => (&[NavalMelee], "galley", None),
+        (_, Role::Scout { .. }, _) => (&[Recon], "scout", None),
+        (CampKind::Naval, Role::Raider { .. }, true) => (&[NavalRanged], "", Some("galley")),
+        (CampKind::Naval, Role::Raider { .. }, false) => {
+            (&[NavalMelee, NavalRaider], "galley", None)
         }
-        (_, Role::Raider, true) => &[UnitClass::Ranged],
-        (_, Role::Raider, false) => &[UnitClass::Melee, UnitClass::AntiCavalry],
+        (CampKind::Horse, Role::Raider { .. }, false) => (
+            &[LightCavalry, HeavyCavalry],
+            "heavy_chariot",
+            Some("warrior"),
+        ),
+        (_, Role::Raider { .. }, true) => (&[Ranged], "slinger", None),
+        (_, Role::Raider { .. }, false) => (&[Melee], "warrior", None),
+    };
+    let majors: Vec<_> = game
+        .players
+        .iter()
+        .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
+        .map(|(_, p)| p)
+        .collect();
+    // Public references give different tech thresholds. Use any living major for
+    // naval designs and at least half of living majors for other designs.
+    let required = if kind == CampKind::Naval {
+        1
+    } else {
+        majors.len().div_ceil(2).max(1)
     };
     rules
         .units
         .iter()
-        .filter(|(key, d)| classes.contains(&d.class) && unlocked(rules, game, key))
+        .filter(|(key, d)| {
+            classes.contains(&d.class)
+                && !rules.unique_content.contains_key(*key)
+                && (key.as_str() == baseline
+                    || (d.requirements.technology.as_ref().is_none_or(|tech| {
+                        majors
+                            .iter()
+                            .filter(|p| p.technologies.contains(tech))
+                            .count()
+                            >= required
+                    }) && d.requirements.civic.as_ref().is_none_or(|civic| {
+                        majors.iter().filter(|p| p.civics.contains(civic)).count() >= required
+                    }) && d.requirements.resource.as_ref().is_none_or(|resource| {
+                        game.board
+                            .plots
+                            .iter()
+                            .any(|p| p.resource.as_ref() == Some(resource))
+                    })))
+        })
         .max_by_key(|(key, d)| (d.era, d.melee.max(d.ranged), std::cmp::Reverse(*key)))
         .map(|(key, _)| key.clone())
+        .or_else(|| {
+            fallback
+                .filter(|key| rules.units.contains_key(*key))
+                .map(str::to_owned)
+        })
 }
+
 fn spawn(
     rules: &Ruleset,
     game: &mut Game,
@@ -122,219 +144,213 @@ fn spawn(
     ranged: bool,
 ) -> Option<UnitId> {
     let key = unit_for(rules, game, kind, role, ranged)?;
-    let d = &rules.units[&key];
+    let domain = rules.units[&key].domain;
     let plot = std::iter::once(home)
         .chain(game.board.neighbors(home))
         .find(|p| {
-            let domain_ok = match d.domain {
-                Domain::Land => land(game, *p),
-                Domain::Sea => game
-                    .board
-                    .get(*p)
-                    .is_some_and(|t| matches!(t.terrain, Terrain::Coast | Terrain::Ocean)),
-                Domain::Air => false,
-            };
-            domain_ok
-                && game
-                    .board
-                    .get(*p)
-                    .is_some_and(|t| t.owner.is_none() && t.city.is_none())
-                && !game.units.iter().any(|(_, u)| u.plot == *p)
-                && (role != Role::Guardian || *p == home)
+            (if role == Role::Guardian {
+                *p == home
+            } else {
+                *p != home
+            }) && game.board.get(*p).is_some_and(|t| {
+                t.owner.is_none()
+                    && t.city.is_none()
+                    && crate::geography::natural_wonder_at(game, *p).is_none()
+                    && match domain {
+                        Domain::Land => crate::query::is_passable_land(t),
+                        Domain::Sea => t.terrain == Terrain::Coast,
+                        Domain::Air => false,
+                    }
+            }) && !game.units.iter().any(|(_, u)| u.plot == *p)
         })?;
     let id = crate::engine::create_unit(rules, game, owner, &key, plot);
     if role == Role::Guardian {
         game.units.get_mut(id).unwrap().fortified = true;
     }
-    game.systems.npc.units.insert(
-        id,
-        CampUnit {
-            home,
-            role,
-            report: None,
-            orphaned: false,
-        },
-    );
+    game.systems.npc.units.insert(id, CampUnit { home, role });
     Some(id)
 }
-/// Called after a successful move and visibility refresh; scouting is gameplay,
-/// whereas choosing a route home is an observation-driven NPC policy decision.
-pub fn on_unit_moved(rules: &Ruleset, game: &mut Game, id: UnitId) {
-    let Some(mission) = game.systems.npc.units.get(&id).cloned() else {
+
+fn maintain_camp(rules: &Ruleset, game: &mut Game, owner: PlayerId, home: PlotId, kind: CampKind) {
+    for role in [Role::Guardian, Role::Scout { report: None }] {
+        if !game.systems.npc.units.values().any(|m| {
+            m.home == home && std::mem::discriminant(&m.role) == std::mem::discriminant(&role)
+        }) {
+            spawn(rules, game, home, owner, kind, role, false);
+        }
+    }
+}
+
+/// A scout's own line of sight records the city. The scout must return to its home
+/// neighborhood after scouting, including when the outpost is guarded or on land.
+pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) {
+    let Some(CampUnit {
+        home,
+        role: Role::Scout { report },
+    }) = game.systems.npc.units.get(&id).cloned()
+    else {
         return;
     };
-    if mission.orphaned
-        || mission.role != Role::Scout
-        || !game.world.camps.contains_key(&mission.home)
-    {
-        return;
-    }
     let Some(unit) = game.units.get(id) else {
         return;
     };
-    if game
-        .players
-        .get(unit.owner)
-        .is_none_or(|p| p.kind != PlayerKind::Barbarian)
-    {
+    let Some(camp) = game.world.camps.get(&home) else {
+        return;
+    };
+    if !matches!(camp.phase, CampPhase::Scouting) {
         return;
     }
-    let position = unit.plot;
-    let sight = crate::query::unit_stats(rules, game, id).map_or(2, |s| s.sight);
-    let target = mission.report.or_else(|| {
+    let (owner, position) = (unit.owner, unit.plot);
+    let Some(distance) = game.board.distance(position, home) else {
+        return;
+    };
+    let report = report.filter(|city| game.cities.get(city.city).is_some_and(|c| c.owner != owner));
+    if distance <= 1 {
+        if let Some(target) = report {
+            let remaining = 3 + game.rng.gameplay.below(4).unwrap() as u8;
+            let camp = game.world.camps.get_mut(&home).unwrap();
+            camp.phase = CampPhase::Raiding { target, remaining };
+            camp.next_spawn_turn = game.turn.saturating_add(1);
+        }
+        game.systems.npc.units.get_mut(&id).unwrap().role = Role::Scout { report: None };
+        return;
+    }
+    let Some(stats) = crate::query::unit_stats(rules, game, id) else {
+        return;
+    };
+    let ignore_woods = crate::tactics::has(game, id, "sentry");
+    let target = report.or_else(|| {
         game.cities
             .iter()
-            .filter(|(_, c)| {
-                c.owner != unit.owner
-                    && game
-                        .board
-                        .distance(position, c.plot)
-                        .is_some_and(|d| d <= sight)
-                    && crate::geography::line_of_sight_with_woods(game, position, c.plot, false)
+            .filter(|(_, c)| c.owner != owner)
+            .filter_map(|(id, c)| {
+                let distance = game.board.distance(position, c.plot)?;
+                (distance <= stats.sight
+                    && crate::geography::line_of_sight_with_woods(
+                        game,
+                        position,
+                        c.plot,
+                        ignore_woods,
+                    ))
+                .then_some((distance, id, c.plot))
             })
-            .min_by_key(|(city, c)| (game.board.distance(position, c.plot), *city))
-            .map(|(_, c)| c.plot)
+            .min()
+            .map(|(_, city, plot)| RaidTarget { city, plot })
     });
-    let Some(target) = target else { return };
-    game.systems.npc.units.get_mut(&id).unwrap().report = Some(target);
-    // Scouts can report from adjacent land; naval scouts cannot enter the camp.
-    if game
-        .board
-        .distance(position, mission.home)
-        .is_some_and(|d| d <= 1)
-        && matches!(game.world.camps[&mission.home].phase, CampPhase::Scouting)
-    {
-        let remaining = 3 + game.rng.gameplay.below(4).unwrap() as u8;
-        let camp = game.world.camps.get_mut(&mission.home).unwrap();
-        camp.phase = CampPhase::Raiding { target, remaining };
-        camp.next_spawn_turn = game.turn;
-        game.systems.npc.units.get_mut(&id).unwrap().report = None;
-    }
+    game.systems.npc.units.get_mut(&id).unwrap().role = Role::Scout { report: target };
 }
-/// Canonical OutpostCleared event listener; never grants a second camp reward.
-pub fn outpost_cleared(game: &mut Game, plot: PlotId) {
-    for mission in game
-        .systems
-        .npc
-        .units
-        .values_mut()
-        .filter(|m| m.home == plot)
-    {
-        mission.orphaned = true;
-        mission.report = None;
+
+/// Dispersal and neutral removal both stop spawns and release surviving units
+/// from camp assignments. The caller owns any dispersal reward.
+pub fn remove_camp(game: &mut Game, plot: PlotId) -> bool {
+    if game.world.camps.remove(&plot).is_none() {
+        return false;
     }
+    game.systems.npc.units.retain(|_, m| m.home != plot);
+    true
 }
-/// Approximate standard-mode schedules, independent of NPC action selection.
-pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    let Some(owner) = barbarian(game) else {
-        return vec![];
-    };
-    let mut events = vec![];
-    game.systems
-        .npc
-        .units
-        .retain(|id, _| game.units.contains(*id));
-    let missing: Vec<_> = game
-        .systems
-        .npc
-        .units
-        .values()
-        .filter(|m| !m.orphaned && !game.world.camps.contains_key(&m.home))
-        .map(|m| m.home)
-        .collect();
-    for plot in missing {
-        outpost_cleared(game, plot);
+
+fn advance_camp(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    plot: PlotId,
+    events: &mut Vec<String>,
+) {
+    let mut camp = game.world.camps[&plot].clone();
+    maintain_camp(rules, game, owner, plot, camp.kind);
+    if let CampPhase::Recovering { until } = camp.phase
+        && game.turn >= until
+    {
+        camp.phase = CampPhase::Scouting;
+        camp.next_spawn_turn = game.turn.saturating_add(PEACEFUL_INTERVAL);
     }
-    let scouts: Vec<_> = game.systems.npc.units.keys().copied().collect();
-    for id in scouts {
-        on_unit_moved(rules, game, id);
-    }
-    let camps: Vec<_> = game.world.camps.keys().copied().collect();
-    for plot in camps {
-        if game
-            .board
-            .get(plot)
-            .is_none_or(|p| p.owner.is_some() || p.city.is_some())
-        {
-            game.world.camps.remove(&plot);
-            outpost_cleared(game, plot);
-            continue;
-        }
-        let mut camp = game.world.camps[&plot].clone();
-        if !camp.initialized {
-            camp.kind = classify(game, plot);
-        }
-        for role in [Role::Guardian, Role::Scout] {
-            if !game
-                .systems
-                .npc
-                .units
-                .values()
-                .any(|m| m.home == plot && m.role == role && !m.orphaned)
-            {
-                spawn(rules, game, plot, owner, camp.kind, role, false);
+    if game.turn >= camp.next_spawn_turn {
+        let recover = CampPhase::Recovering {
+            until: game.turn.saturating_add(RECOVERY_TURNS),
+        };
+        match camp.phase {
+            CampPhase::Raiding { target, remaining } => {
+                if game
+                    .cities
+                    .get(target.city)
+                    .is_none_or(|c| c.owner == owner)
+                {
+                    camp.phase = recover;
+                } else if spawn(
+                    rules,
+                    game,
+                    plot,
+                    owner,
+                    camp.kind,
+                    Role::Raider {
+                        target: Some(target),
+                    },
+                    remaining % 2 == 0,
+                )
+                .is_some()
+                {
+                    camp.phase = if remaining <= 1 {
+                        recover
+                    } else {
+                        CampPhase::Raiding {
+                            target,
+                            remaining: remaining - 1,
+                        }
+                    };
+                    camp.next_spawn_turn = game.turn.saturating_add(1);
+                    events.push("A barbarian outpost raised a raider".into());
+                }
             }
-        }
-        camp.initialized = true;
-        if let CampPhase::Recovering { until } = camp.phase
-            && game.turn >= until
-        {
-            camp.phase = CampPhase::Scouting;
-        }
-        if game.turn >= camp.next_spawn_turn {
-            match camp.phase.clone() {
-                CampPhase::Raiding { target, remaining } => {
-                    if !game
-                        .cities
-                        .iter()
-                        .any(|(_, c)| c.plot == target && c.owner != owner)
-                    {
-                        camp.phase = CampPhase::Recovering {
-                            until: game.turn.saturating_add(10),
-                        };
-                    } else if spawn(
+            CampPhase::Scouting => {
+                let roaming_unit_exists = game.systems.npc.units.values().any(|mission| {
+                    mission.home == plot && mission.role == (Role::Raider { target: None })
+                });
+                if !roaming_unit_exists
+                    && spawn(
                         rules,
                         game,
                         plot,
                         owner,
                         camp.kind,
-                        Role::Raider,
-                        remaining % 2 == 0,
+                        Role::Raider { target: None },
+                        false,
                     )
                     .is_some()
-                    {
-                        camp.phase = if remaining <= 1 {
-                            CampPhase::Recovering {
-                                until: game.turn.saturating_add(10),
-                            }
-                        } else {
-                            CampPhase::Raiding {
-                                target,
-                                remaining: remaining - 1,
-                            }
-                        };
-                        camp.next_spawn_turn = game.turn.saturating_add(1);
-                        events.push("A reported barbarian outpost raised a raider".into());
-                    }
+                {
+                    events.push("A barbarian outpost raised a roaming unit".into());
                 }
-                CampPhase::Scouting if camp.initialized => {
-                    // Low-rate roaming defenders remain distinct from reported raids.
-                    if spawn(rules, game, plot, owner, camp.kind, Role::Raider, false).is_some() {
-                        events.push("A barbarian outpost raised a roaming unit".into());
-                    }
-                    camp.next_spawn_turn = game.turn.saturating_add(15);
-                }
-                _ => {}
+                camp.next_spawn_turn = game.turn.saturating_add(PEACEFUL_INTERVAL);
             }
+            CampPhase::Recovering { .. } => {}
         }
-        game.world.camps.insert(plot, camp);
+    }
+    game.world.camps.insert(plot, camp);
+}
+
+/// Approximate standard-mode schedules, independent of NPC action selection.
+pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    super::reconcile(game);
+    let Some(owner) = barbarian(game) else {
+        return vec![];
+    };
+    let mut events = vec![];
+    let camps: Vec<_> = game.world.camps.keys().copied().collect();
+    for plot in camps {
+        advance_camp(rules, game, owner, plot, &mut events);
+    }
+    // Stationary scouts can discover newly founded cities without issuing a move.
+    let units: Vec<_> = game.systems.npc.units.keys().copied().collect();
+    for id in units {
+        on_unit_enter(rules, game, id);
     }
     if game.systems.npc.spawn_new_camps {
-        respawn(game);
+        respawn(rules, game, owner);
     }
     events
 }
-fn respawn(game: &mut Game) {
+
+fn respawn(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
     let limit = game
         .players
         .iter()
@@ -344,18 +360,13 @@ fn respawn(game: &mut Game) {
     if game.world.camps.len() >= limit {
         return;
     }
-    let candidates: Vec<_> = (0..game.board.plots.len())
-        .map(|i| PlotId(i as u32))
+    let occupied: BTreeSet<_> = game.units.iter().map(|(_, u)| u.plot).collect();
+    let candidates: Vec<_> = game
+        .board
+        .ids()
         .filter(|plot| {
-            land(game, *plot)
-                && game.board.get(*plot).is_some_and(|p| {
-                    p.owner.is_none()
-                        && p.city.is_none()
-                        && p.resource.is_none()
-                        && p.improvement.is_none()
-                })
-                && !game.systems.npc.villages.contains(plot)
-                && !game.units.iter().any(|(_, u)| u.plot == *plot)
+            open_land(game, *plot)
+                && !occupied.contains(plot)
                 && !game
                     .players
                     .iter()
@@ -375,5 +386,69 @@ fn respawn(game: &mut Game) {
         return;
     }
     let index = game.rng.gameplay.below(candidates.len() as u32).unwrap() as usize;
-    place_camp(game, candidates[index]).expect("preflighted camp respawn");
+    let plot = candidates[index];
+    place_camp(game, plot).expect("preflighted outpost");
+    maintain_camp(rules, game, owner, plot, game.world.camps[&plot].kind);
+}
+
+/// Seed both map features using the map RNG. Later outposts use gameplay RNG.
+pub fn seed_map(
+    rules: &Ruleset,
+    game: &mut Game,
+    starts: &[PlotId],
+    majors: usize,
+    villages: bool,
+) {
+    if !villages && barbarian(game).is_none() {
+        return;
+    }
+    let mut plots: Vec<_> = game
+        .board
+        .ids()
+        .filter(|plot| {
+            open_land(game, *plot)
+                && starts
+                    .iter()
+                    .all(|s| game.board.distance(*s, *plot).is_some_and(|d| d >= 3))
+        })
+        .collect();
+    for last in (1..plots.len()).rev() {
+        let next = game.rng.map.below(last as u32 + 1).unwrap() as usize;
+        plots.swap(last, next);
+    }
+    if villages {
+        for &plot in &plots {
+            if game.systems.npc.villages.len() >= majors * 2 {
+                break;
+            }
+            if game
+                .systems
+                .npc
+                .villages
+                .iter()
+                .all(|v| game.board.distance(*v, plot).is_some_and(|d| d >= 4))
+            {
+                super::place_village(game, plot).expect("preflighted tribal village");
+            }
+        }
+    }
+    let Some(owner) = barbarian(game) else { return };
+    game.systems.npc.spawn_new_camps = true;
+    for plot in plots {
+        if game.world.camps.len() >= majors {
+            break;
+        }
+        if starts
+            .iter()
+            .all(|s| game.board.distance(*s, plot).is_some_and(|d| d >= 5))
+            && game
+                .world
+                .camps
+                .keys()
+                .all(|camp| game.board.distance(*camp, plot).is_some_and(|d| d >= 6))
+            && place_camp(game, plot).is_ok()
+        {
+            maintain_camp(rules, game, owner, plot, game.world.camps[&plot].kind);
+        }
+    }
 }

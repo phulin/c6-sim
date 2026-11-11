@@ -675,8 +675,11 @@ pub fn has_culture_victory(game: &Game, actor: PlayerId) -> bool {
             .filter(|(id, q)| *id != actor && q.alive && q.kind == PlayerKind::Major)
             .all(|(id, _)| visiting_tourists(game, actor) > domestic_tourists(game, id))
 }
-/// Creation consumes no RNG and creates no work when storage is full.
-pub fn create_relic(game: &mut Game, owner: PlayerId, city: Option<CityId>) -> bool {
+fn relic_destination(
+    game: &Game,
+    owner: PlayerId,
+    city: Option<CityId>,
+) -> Option<(&'static str, Slot)> {
     const RELICS: [&str; 24] = [
         "Ark of the Covenant",
         "Beard of the Evangelist",
@@ -703,30 +706,36 @@ pub fn create_relic(game: &mut Game, owner: PlayerId, city: Option<CityId>) -> b
         "Stone of Scone",
         "Tooth of the Prophet",
     ];
-    let Some(p) = game.players.get(owner) else {
-        return false;
-    };
-    let name = RELICS.iter().find(|&&name| {
+    let p = game.players.get(owner)?;
+    let &name = RELICS.iter().find(|&&name| {
         !game
             .systems
             .culture
             .works
             .iter()
             .any(|w| w.kind == WorkKind::Relic && w.name == name)
-    });
-    let Some(name) = name else { return false };
+    })?;
     let mut cities = p.cities.clone();
     cities.sort_by_key(|&c| (Some(c) != city, c));
     let location = cities
         .into_iter()
         .flat_map(|c| slots(game, c))
-        .find(|s| accepts(s, WorkKind::Relic) && free(game, s));
-    let Some(location) = location else {
+        .find(|s| accepts(s, WorkKind::Relic) && free(game, s))?;
+    Some((name, location))
+}
+
+pub fn can_create_relic(game: &Game, owner: PlayerId, city: Option<CityId>) -> bool {
+    relic_destination(game, owner, city).is_some()
+}
+
+/// Creation consumes no RNG and creates no work when storage is full.
+pub fn create_relic(game: &mut Game, owner: PlayerId, city: Option<CityId>) -> bool {
+    let Some((name, location)) = relic_destination(game, owner, city) else {
         return false;
     };
-    let era = p.era;
+    let era = game.players.get(owner).unwrap().era;
     game.systems.culture.works.push(Work {
-        name: (*name).into(),
+        name: name.into(),
         creator: "religious_relic".into(),
         kind: WorkKind::Relic,
         era,

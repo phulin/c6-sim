@@ -43,6 +43,7 @@ impl Default for UnitTactics {
 pub enum PillageTarget {
     Civilian(UnitId),
     Outpost,
+    TribalVillage,
     Improvement,
     Route,
     District,
@@ -198,6 +199,7 @@ pub fn validate(
                         PillageTarget::District
                             | PillageTarget::Building(_)
                             | PillageTarget::Outpost
+                            | PillageTarget::TribalVillage
                     ) || !rules.units.get(&u.kind).is_some_and(|d| d.can_improve)
                         || u.charges == 0
                         || tile.owner != Some(actor)
@@ -231,7 +233,9 @@ pub fn validate(
                                 .map(|d| d.kind.as_str()),
                             true,
                         ),
-                        PillageTarget::Outpost | PillageTarget::Civilian(_) => (None, false),
+                        PillageTarget::Outpost
+                        | PillageTarget::TribalVillage
+                        | PillageTarget::Civilian(_) => (None, false),
                     };
                     if kind
                         .and_then(|k| {
@@ -250,7 +254,9 @@ pub fn validate(
                     }
                 }
                 match target {
-                    PillageTarget::Outpost | PillageTarget::Civilian(_) => false,
+                    PillageTarget::Outpost
+                    | PillageTarget::TribalVillage
+                    | PillageTarget::Civilian(_) => false,
                     PillageTarget::Improvement => tile
                         .improvement
                         .as_ref()
@@ -396,7 +402,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
         Command::Engineer { unit, work } => engineers::apply(rules, game, actor, unit, work),
         Command::CoastalRaid { unit, plot, target } => {
-            coastal::apply(rules, game, actor, unit, plot, target)
+            events.extend(coastal::apply(rules, game, actor, unit, plot, target));
         }
         Command::ResolveCivilian { unit, liberate } => {
             let original = game.systems.tactics.liberation.remove(&unit).unwrap();
@@ -549,7 +555,7 @@ fn apply_pillage(
         crate::religion::on_military_district_pillaged(game, district.unwrap());
     }
     let kind = match &target {
-        PillageTarget::Outpost | PillageTarget::Civilian(_) => {
+        PillageTarget::Outpost | PillageTarget::TribalVillage | PillageTarget::Civilian(_) => {
             unreachable!("non-infrastructure coastal target")
         }
         PillageTarget::Improvement => game
@@ -573,7 +579,7 @@ fn apply_pillage(
         .unwrap_or(&kind)
         .to_owned();
     match target {
-        PillageTarget::Outpost | PillageTarget::Civilian(_) => {
+        PillageTarget::Outpost | PillageTarget::TribalVillage | PillageTarget::Civilian(_) => {
             unreachable!("non-infrastructure coastal target")
         }
         PillageTarget::Improvement => {
@@ -659,8 +665,14 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
         u.embarked,
     );
     let mut events = vec![];
-    if land && !embarked && clear_outpost(rules, game, id, plot) {
-        events.push("barbarian camp cleared".into());
+    crate::npc::on_unit_enter(rules, game, id);
+    if land && !embarked {
+        if clear_outpost(rules, game, id, plot) {
+            events.push("barbarian camp cleared".into());
+        }
+        if let Some(reward) = crate::npc::collect_village(rules, game, id, plot) {
+            events.push(format!("Tribal village reward: {reward:?}"));
+        }
     }
     if !is_military || embarked {
         return events;
@@ -1371,11 +1383,10 @@ pub fn clear_outpost(rules: &Ruleset, game: &mut Game, id: UnitId, plot: PlotId)
         .players
         .get(actor)
         .is_none_or(|p| p.kind == PlayerKind::Barbarian)
-        || !game.world.camps.contains_key(&plot)
+        || !crate::npc::remove_camp(game, plot)
     {
         return false;
     }
-    game.world.camps.remove(&plot);
     let gold = 50 * crate::environment::speed_percent(game) as i32;
     game.players.get_mut(actor).unwrap().gold += gold;
     game.units.get_mut(id).unwrap().movement = 0;
@@ -1387,7 +1398,11 @@ pub fn clear_outpost(rules: &Ruleset, game: &mut Game, id: UnitId, plot: PlotId)
     );
     crate::engine::emit_game_event(
         game,
-        crate::engine::GameEvent::OutpostCleared { actor, plot },
+        crate::engine::GameEvent::OutpostCleared {
+            actor,
+            plot,
+            unit: id,
+        },
     );
     let _ = rules;
     true

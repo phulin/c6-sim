@@ -6,6 +6,7 @@ pub mod hex;
 pub mod ids;
 pub mod model;
 pub mod modifier;
+pub mod npc;
 pub mod policy;
 pub mod query;
 pub mod rng;

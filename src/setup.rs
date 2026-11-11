@@ -13,8 +13,14 @@ pub struct GameConfig {
     pub major_players: u32,
     pub city_states: u32,
     pub barbarians: bool,
+    #[serde(default = "default_tribal_villages")]
+    pub tribal_villages: bool,
     pub turn_limit: u32,
 }
+const fn default_tribal_villages() -> bool {
+    true
+}
+
 impl Default for GameConfig {
     fn default() -> Self {
         Self {
@@ -26,6 +32,7 @@ impl Default for GameConfig {
             major_players: 4,
             city_states: 3,
             barbarians: true,
+            tribal_villages: default_tribal_villages(),
             turn_limit: 500,
         }
     }
@@ -390,45 +397,22 @@ pub fn new_game_with_roster(
         }
     }
     if config.barbarians {
-        let owner = game.players.insert(Player {
+        game.players.insert(Player {
             name: "Barbarians".into(),
             civilization: "barbarian".into(),
             kind: PlayerKind::Barbarian,
             alive: true,
             ..Player::default()
         });
-        let mut camps = Vec::new();
-        for p in game.board.ids().collect::<Vec<_>>() {
-            if camps.len() >= (config.major_players as usize).max(1) {
-                break;
-            }
-            if crate::query::is_passable_land(game.board.get(p).unwrap())
-                && starts
-                    .iter()
-                    .all(|s| game.board.distance(*s, p).unwrap() >= 5)
-                && camps
-                    .iter()
-                    .all(|s| game.board.distance(*s, p).unwrap() >= 6)
-            {
-                game.board.get_mut(p).unwrap().improvement = Some(Improvement {
-                    kind: "barbarian_camp".into(),
-                    pillaged: false,
-                });
-                game.world.camps.insert(p, 5);
-                let id = game.units.insert(Unit {
-                    owner,
-                    kind: "warrior".into(),
-                    plot: p,
-                    hp: 100,
-                    movement: warrior.movement,
-                    attacks_remaining: 1,
-                    ..Unit::default()
-                });
-                game.players.get_mut(owner).unwrap().units.push(id);
-                camps.push(p);
-            }
-        }
     }
+    crate::geography::initialize(rules, &mut game);
+    crate::npc::seed_map(
+        rules,
+        &mut game,
+        &starts,
+        config.major_players as usize,
+        config.tribal_villages,
+    );
     let movement: Vec<_> = game
         .units
         .iter()
@@ -441,7 +425,6 @@ pub fn new_game_with_roster(
     }
     game.systems.culture.initial_major_count = Some(config.major_players);
     crate::culture::initialize_people_races(&mut game);
-    crate::geography::initialize(rules, &mut game);
     crate::environment::init_game(&mut game);
     crate::diplomacy::ensure_city_states(&mut game);
     crate::engine::initialize_first_activation(rules, &mut game);

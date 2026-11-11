@@ -1,0 +1,566 @@
+use c6_sim::{
+    engine::{AttackTarget, Command, Simulator},
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{Game, Player, PlayerKind, Terrain, Unit},
+    npc::{self, CampKind, CampPhase, Role},
+    policy::{NpcPolicy, Policy},
+    rng::{Rng, RngStreams},
+    rules::{Domain, Ruleset},
+    setup::{GameConfig, new_game},
+    systems::SystemCommand,
+    tactics::{Command as Tactical, PillageTarget},
+    visibility::{observe_with_rules, refresh_visibility},
+};
+use std::sync::Arc;
+
+fn blank() -> Simulator {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            width: 24,
+            height: 16,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    game.units = Default::default();
+    game.systems.geography = Default::default();
+    game.systems.environment.hazards.clear();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+        player.visible.clear();
+        player.discovered.clear();
+        player.known_plots.clear();
+    }
+    for tile in &mut game.board.plots {
+        tile.terrain = Terrain::Grassland;
+        tile.hills = false;
+        tile.feature = None;
+        tile.resource = None;
+    }
+    unit(&mut game, PlayerId(1), "warrior", PlotId(359));
+    Simulator { rules, game }
+}
+
+fn unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    let id = game.units.insert(Unit {
+        owner,
+        kind: kind.into(),
+        plot,
+        hp: 100,
+        movement: 3,
+        attacks_remaining: 1,
+        ..Unit::default()
+    });
+    game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+fn barbarian(game: &mut Game) -> PlayerId {
+    game.players.insert(Player {
+        kind: PlayerKind::Barbarian,
+        alive: true,
+        civilization: "barbarian".into(),
+        ..Default::default()
+    })
+}
+
+fn found(sim: &mut Simulator, plot: PlotId) -> CityId {
+    let actor = PlayerId(0);
+    let settler = unit(&mut sim.game, actor, "settler", plot);
+    sim.game.active_player = actor;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: format!("Test {}", plot.0),
+        },
+    )
+    .unwrap();
+    sim.game.board.get(plot).unwrap().city.unwrap()
+}
+
+#[test]
+fn ordinary_setup_seeds_villages_and_camps_with_only_map_rng() {
+    let rules = Ruleset::stock();
+    let cfg = GameConfig::default();
+    let game = new_game(&rules, cfg.clone()).unwrap();
+    let replay = new_game(&rules, cfg.clone()).unwrap();
+    assert!(!game.systems.npc.villages.is_empty());
+    assert!(!game.world.camps.is_empty());
+    assert_eq!(game.systems.npc.villages, replay.systems.npc.villages);
+    assert_eq!(game.world.camps, replay.world.camps);
+    assert_eq!(game.rng, replay.rng);
+    assert_eq!(game.rng.gameplay, RngStreams::new(cfg.seed).gameplay);
+    assert_eq!(game.rng.policy, RngStreams::new(cfg.seed).policy);
+    for plot in game.world.camps.keys() {
+        assert!(game.board.get(*plot).unwrap().improvement.is_none());
+        assert!(!game.systems.npc.villages.contains(plot));
+        assert!(
+            game.systems
+                .npc
+                .units
+                .values()
+                .any(|m| m.home == *plot && m.role == Role::Guardian)
+        );
+    }
+
+    let without = new_game(
+        &rules,
+        GameConfig {
+            tribal_villages: false,
+            ..cfg
+        },
+    )
+    .unwrap();
+    assert!(without.systems.npc.villages.is_empty());
+    assert!(!without.world.camps.is_empty());
+}
+
+#[test]
+fn movement_claims_village_once_and_decision_frame_respects_fog() {
+    let mut sim = blank();
+    let actor = PlayerId(0);
+    let scout = unit(&mut sim.game, actor, "scout", PlotId(100));
+    let plot = sim.game.board.neighbors(PlotId(100))[0];
+    let distant = PlotId(310);
+    npc::place_village(&mut sim.game, plot).unwrap();
+    npc::place_village(&mut sim.game, distant).unwrap();
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let remembered = sim.game.board.get(distant).unwrap().clone();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.discovered.insert(distant);
+    player.known_plots.insert(distant, remembered);
+
+    let frame = sim.decision_frame().unwrap();
+    let view = frame.observation().domains.npc.as_ref().unwrap();
+    assert!(view.visible_villages.contains(&plot));
+    assert!(!view.visible_villages.contains(&distant));
+
+    let before = sim.game.rng.clone();
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let cmd = Command::MoveUnit {
+        unit: scout,
+        to: plot,
+    };
+    assert!(frame.action_space().contains(&cmd));
+    let report = sim.execute(actor, cmd.clone()).unwrap();
+    replay.execute(actor, cmd).unwrap();
+
+    assert!(!sim.game.systems.npc.villages.contains(&plot));
+    assert!(sim.game.units.get(scout).unwrap().experience >= 5);
+    assert_ne!(sim.game.rng.gameplay, before.gameplay);
+    assert_eq!(sim.game.rng.map, before.map);
+    assert_eq!(sim.game.rng.policy, before.policy);
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|line| line.contains("Tribal village"))
+    );
+    let after = sim.game.rng.clone();
+    assert_eq!(
+        npc::collect_village(&sim.rules, &mut sim.game, scout, plot),
+        None
+    );
+    assert_eq!(sim.game.rng, after);
+}
+
+#[test]
+fn coastal_collection_is_an_observed_command_with_no_repeat_or_movement() {
+    let mut sim = blank();
+    let actor = PlayerId(0);
+    let water = PlotId(100);
+    sim.game.board.get_mut(water).unwrap().terrain = Terrain::Coast;
+    let village = sim.game.board.neighbors(water)[0];
+    npc::place_village(&mut sim.game, village).unwrap();
+    let ship = unit(&mut sim.game, actor, "privateer", water);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let command = Command::System(SystemCommand::Tactics(Tactical::CoastalRaid {
+        unit: ship,
+        plot: village,
+        target: PillageTarget::TribalVillage,
+    }));
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    sim.execute(actor, command.clone()).unwrap();
+    assert_eq!(sim.game.units.get(ship).unwrap().plot, water);
+    assert_eq!(sim.game.units.get(ship).unwrap().movement, 0);
+    assert!(!sim.game.systems.npc.villages.contains(&village));
+
+    sim.game.units.get_mut(ship).unwrap().movement = 3;
+    let before = sim.snapshot_json().unwrap();
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    assert!(sim.execute(actor, command).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+}
+
+#[test]
+fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
+    let mut sim = blank();
+    let owner = barbarian(&mut sim.game);
+    let home = PlotId(100);
+    let water = sim.game.board.neighbors(home)[0];
+    let approach = sim
+        .game
+        .board
+        .neighbors(water)
+        .into_iter()
+        .find(|p| sim.game.board.distance(home, *p) == Some(2))
+        .unwrap();
+    let other_water = sim
+        .game
+        .board
+        .neighbors(home)
+        .into_iter()
+        .find(|p| *p != water && sim.game.board.distance(approach, *p).is_some_and(|d| d > 1))
+        .unwrap();
+    for plot in [water, other_water, approach] {
+        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    let city_plot = sim
+        .game
+        .board
+        .neighbors(approach)
+        .into_iter()
+        .find(|p| sim.game.board.distance(home, *p) == Some(3))
+        .unwrap();
+    let city = found(&mut sim, city_plot);
+    // Founding claims some shores; keep camp approaches neutral for this fixture.
+    for plot in [water, other_water] {
+        sim.game.board.get_mut(plot).unwrap().owner = None;
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .territory
+            .remove(&plot);
+    }
+    npc::place_camp(&mut sim.game, home).unwrap();
+    assert_eq!(sim.game.world.camps[&home].kind, CampKind::Naval);
+    npc::on_round(&sim.rules, &mut sim.game);
+    let scout = sim
+        .game
+        .systems
+        .npc
+        .units
+        .iter()
+        .find_map(|(&id, m)| matches!(m.role, Role::Scout { .. }).then_some(id))
+        .unwrap();
+    assert_eq!(
+        sim.rules.units[&sim.game.units.get(scout).unwrap().kind].domain,
+        Domain::Sea
+    );
+    sim.game.active_player = owner;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        owner,
+        Command::MoveUnit {
+            unit: scout,
+            to: approach,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        sim.game.world.camps[&home].phase,
+        CampPhase::Scouting
+    ));
+    assert!(
+        matches!(sim.game.systems.npc.units[&scout].role, Role::Scout { report: Some(target) } if target.city == city)
+    );
+
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let major = observe_with_rules(&sim.rules, &sim.game, PlayerId(0)).unwrap();
+    assert!(major.domains.npc.unwrap().missions.is_empty());
+    let frame = sim.decision_frame().unwrap();
+    let mut policy = NpcPolicy::new(3);
+    assert_eq!(
+        policy.choose_frame(&frame),
+        Some(Command::MoveUnit {
+            unit: scout,
+            to: water
+        })
+    );
+
+    let mut expected = sim.game.rng.gameplay.clone();
+    let size = 3 + expected.below(4).unwrap() as u8;
+    sim.execute(
+        owner,
+        Command::MoveUnit {
+            unit: scout,
+            to: water,
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.rng.gameplay, expected);
+    assert!(
+        matches!(sim.game.world.camps[&home].phase, CampPhase::Raiding { target, remaining } if target.city == city && remaining == size)
+    );
+
+    if let CampPhase::Raiding { remaining, .. } =
+        &mut sim.game.world.camps.get_mut(&home).unwrap().phase
+    {
+        *remaining = 1;
+    }
+    sim.game.turn += 1;
+    npc::on_round(&sim.rules, &mut sim.game);
+    assert!(matches!(
+        sim.game.world.camps[&home].phase,
+        CampPhase::Recovering { .. }
+    ));
+    let raider = sim
+        .game
+        .systems
+        .npc
+        .units
+        .iter()
+        .find_map(|(&id, m)| {
+            matches!(m.role, Role::Raider { target: Some(target) } if target.city == city)
+                .then_some(id)
+        })
+        .unwrap();
+    assert_eq!(sim.game.units.get(raider).unwrap().plot, other_water);
+    assert!(npc::remove_camp(&mut sim.game, home));
+    assert!(!sim.game.systems.npc.units.contains_key(&raider));
+    assert!(sim.game.units.contains(raider));
+}
+
+#[test]
+fn sumerian_dispersal_uses_the_identical_village_pool_and_clears_once() {
+    let mut sim = blank();
+    let actor = PlayerId(0);
+    let settler_plot = PlotId(130);
+    found(&mut sim, settler_plot);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civilization = "sumeria".into();
+    player.leader = "gilgamesh".into();
+    barbarian(&mut sim.game);
+    let from = PlotId(100);
+    let target = sim.game.board.neighbors(from)[0];
+    let unit = unit(&mut sim.game, actor, "scout", from);
+    npc::place_camp(&mut sim.game, target).unwrap();
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let mut expected = sim.game.clone();
+    expected.units.get_mut(unit).unwrap().plot = target;
+    let reward = npc::grant_reward(&sim.rules, &mut expected, unit, target).unwrap();
+
+    let report = sim
+        .execute(actor, Command::MoveUnit { unit, to: target })
+        .unwrap();
+    assert!(!sim.game.world.camps.contains_key(&target));
+    assert_eq!(sim.game.rng, expected.rng);
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|line| line.contains(&format!("{reward:?}")))
+    );
+    assert!(!c6_sim::tactics::clear_outpost(
+        &sim.rules,
+        &mut sim.game,
+        unit,
+        target
+    ));
+    assert_eq!(sim.game.rng, expected.rng);
+}
+
+#[test]
+fn barbarian_auto_razes_nonoriginal_even_if_it_is_the_current_seat() {
+    let mut sim = blank();
+    let original = found(&mut sim, PlotId(100));
+    let target = found(&mut sim, PlotId(110));
+    let actor = PlayerId(0);
+    sim.game.players.get_mut(actor).unwrap().capital = Some(target);
+    assert!(sim.game.cities.get(original).unwrap().capital);
+    assert!(!sim.game.cities.get(target).unwrap().capital);
+    let barb = barbarian(&mut sim.game);
+    let from = sim.game.board.neighbors(PlotId(110))[0];
+    let attacker = unit(&mut sim.game, barb, "warrior", from);
+    sim.game.cities.get_mut(target).unwrap().hp = 1;
+    sim.game.active_player = barb;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        barb,
+        Command::Attack {
+            attacker,
+            target: AttackTarget::City(target),
+        },
+    )
+    .unwrap();
+    assert!(!sim.game.cities.contains(target));
+    assert!(sim.game.cities.contains(original));
+    assert!(!sim.game.systems.pending_captures.contains_key(&target));
+    assert_eq!(sim.game.players.get(actor).unwrap().capital, Some(original));
+}
+
+#[test]
+fn naval_barbarian_auto_raze_leaves_the_ship_on_water() {
+    let mut sim = blank();
+    found(&mut sim, PlotId(100));
+    let target_plot = PlotId(110);
+    let target = found(&mut sim, target_plot);
+    let barb = barbarian(&mut sim.game);
+    let water = sim.game.board.neighbors(target_plot)[0];
+    sim.game.board.get_mut(water).unwrap().terrain = Terrain::Coast;
+    let attacker = unit(&mut sim.game, barb, "galley", water);
+    sim.game.cities.get_mut(target).unwrap().hp = 1;
+    sim.game.active_player = barb;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        barb,
+        Command::Attack {
+            attacker,
+            target: AttackTarget::City(target),
+        },
+    )
+    .unwrap();
+    assert!(!sim.game.cities.contains(target));
+    assert_eq!(sim.game.units.get(attacker).unwrap().plot, water);
+    assert!(!sim.game.systems.pending_captures.contains_key(&target));
+}
+
+#[test]
+fn sites_and_wonder_footprints_exclude_each_other() {
+    use c6_sim::geography::{NaturalWonder, place_wonder};
+
+    let mut sim = blank();
+    barbarian(&mut sim.game);
+    let village = PlotId(100);
+    let camp = PlotId(101);
+    let wonder = PlotId(102);
+    for plot in [village, camp, wonder] {
+        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Desert;
+    }
+    npc::place_village(&mut sim.game, village).unwrap();
+    npc::place_camp(&mut sim.game, camp).unwrap();
+    for plot in [village, camp] {
+        assert!(place_wonder(&mut sim.game, NaturalWonder::DelicateArch, [plot].into()).is_err());
+    }
+    place_wonder(&mut sim.game, NaturalWonder::DelicateArch, [wonder].into()).unwrap();
+    assert!(npc::place_camp(&mut sim.game, wonder).is_err());
+    assert!(npc::place_village(&mut sim.game, wonder).is_err());
+}
+
+#[test]
+fn sea_rise_removes_sites_and_releases_camp_units_without_a_reward() {
+    let mut sim = blank();
+    barbarian(&mut sim.game);
+    let camp = PlotId(100);
+    let village = PlotId(101);
+    npc::place_camp(&mut sim.game, camp).unwrap();
+    npc::place_village(&mut sim.game, village).unwrap();
+    npc::on_round(&sim.rules, &mut sim.game);
+    assert!(sim.game.systems.npc.units.values().any(|m| m.home == camp));
+    let actor = PlayerId(0);
+    let gold = sim.game.players.get(actor).unwrap().gold;
+    sim.game.systems.environment.co2_per_point = 250_000;
+    sim.game.systems.environment.initial_removable_features = 100;
+    sim.game.systems.environment.cleared_features = 10;
+    for plot in [camp, village] {
+        sim.game
+            .systems
+            .environment
+            .hazards
+            .entry(plot)
+            .or_default()
+            .lowland = Some(1);
+    }
+    sim.game.world.co2 = 1_250_000;
+    c6_sim::environment::on_round(&sim.rules, &mut sim.game);
+    assert!(!sim.game.world.camps.contains_key(&camp));
+    assert!(!sim.game.systems.npc.villages.contains(&village));
+    assert!(!sim.game.systems.npc.units.values().any(|m| m.home == camp));
+    assert_eq!(sim.game.players.get(actor).unwrap().gold, gold);
+    assert!(sim.game.flow.pending_events.is_empty());
+}
+
+#[test]
+fn only_unseen_sites_are_eligible_for_round_respawn() {
+    let mut sim = blank();
+    barbarian(&mut sim.game);
+    sim.game.systems.npc.spawn_new_camps = true;
+    let actor = PlayerId(0);
+    sim.game.players.get_mut(actor).unwrap().visible = sim.game.board.ids().collect();
+    let before = sim.game.rng.clone();
+    npc::on_round(&sim.rules, &mut sim.game);
+    assert!(sim.game.world.camps.is_empty());
+    assert_eq!(sim.game.rng, before);
+
+    let site = PlotId(100);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&site);
+    sim.game.rng.gameplay = (0..)
+        .map(Rng::new)
+        .find(|rng| rng.clone().below(2) == Some(0))
+        .unwrap();
+    let mut expected = sim.game.rng.clone();
+    assert_eq!(expected.gameplay.below(2), Some(0));
+    assert_eq!(expected.gameplay.below(1), Some(0));
+    npc::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(
+        sim.game.world.camps.keys().copied().collect::<Vec<_>>(),
+        [site]
+    );
+    assert_eq!(sim.game.rng, expected);
+}
+
+#[test]
+fn early_village_pool_filters_unavailable_effects_and_credits_named_boosts() {
+    use npc::Reward;
+    let mut sim = blank();
+    found(&mut sim, PlotId(110));
+    sim.game.turn = 39;
+    sim.game.systems.environment.speed_percent = 200;
+    let actor = PlayerId(0);
+    let plot = PlotId(100);
+    let warrior = unit(&mut sim.game, actor, "warrior", plot);
+    let mut saw_gold = false;
+    let mut saw_eureka = false;
+    for seed in 0..64 {
+        let mut game = sim.game.clone();
+        game.rng.gameplay = Rng::new(seed);
+        match npc::grant_reward(&sim.rules, &mut game, warrior, plot).unwrap() {
+            Reward::Gold(amount) => {
+                saw_gold = true;
+                assert_eq!(amount, 8000);
+            }
+            Reward::Eurekas(keys) => {
+                saw_eureka = true;
+                assert_eq!(keys.len(), 1);
+                let player = game.players.get(actor).unwrap();
+                assert!(player.boosted_techs.contains(&keys[0]));
+                assert!(player.research.invested(&keys[0]) > 0);
+            }
+            Reward::Faith(_) | Reward::Technology(_) | Reward::Heal { .. } => {
+                panic!("reward requires a later turn or a wounded visitor");
+            }
+            Reward::Unit { kind, .. } => assert_ne!(kind, "trader"),
+            _ => {}
+        }
+    }
+    assert!(saw_gold && saw_eureka);
+}

@@ -153,6 +153,11 @@ impl NpcPolicy {
         }
     }
     fn score(o: &Observation, c: &Command) -> i64 {
+        if let Some(npc) = &o.domains.npc
+            && let Some(score) = crate::npc::policy_score(o, npc, c)
+        {
+            return score;
+        }
         let separation = |a, b| {
             crate::action_space::distance(o, a, b)
                 .map(i64::from)

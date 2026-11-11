@@ -602,17 +602,14 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             }
         }
         Event::UnitMoved { .. } => {}
-        Event::OutpostCleared { actor, plot: _ } => {
+        Event::OutpostCleared { actor, plot, unit } => {
             if owns(r, g, actor, Trait::VeniVidiVici) {
                 reward(r, g, actor, y(0, 0, caesar_gold(g, actor), 0, 0, 0));
             }
-            if owns(r, g, actor, Trait::EpicQuest) {
-                match g.rng.gameplay.below(4).unwrap() {
-                    0 => reward(r, g, actor, y(0, 0, 40, 0, 0, 0)),
-                    1 => reward(r, g, actor, y(0, 0, 0, 0, 0, 20)),
-                    2 => random_boost(r, g, actor, false, None),
-                    _ => random_boost(r, g, actor, true, None),
-                }
+            if owns(r, g, actor, Trait::EpicQuest)
+                && let Some(reward) = crate::npc::grant_reward(r, g, unit, plot)
+            {
+                log.push(format!("Epic Quest reward: {reward:?}"));
             }
         }
         Event::GreatPersonRecruited { .. }

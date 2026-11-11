@@ -41,59 +41,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     events.extend(crate::culture::on_round(rules, game));
     events.extend(crate::diplomacy::on_round(rules, game));
     events.extend(crate::environment::on_round(rules, game));
-    let barbarian = game
-        .players
-        .iter()
-        .find(|(_, p)| p.kind == PlayerKind::Barbarian)
-        .map(|(id, _)| id);
-    if let Some(owner) = barbarian {
-        let camps: Vec<_> = game
-            .world
-            .camps
-            .iter()
-            .map(|(&plot, &next)| (plot, next))
-            .collect();
-        for (plot, next) in camps {
-            if game.board.get(plot).is_some_and(|p| p.owner.is_some()) {
-                game.world.camps.remove(&plot);
-                continue;
-            }
-            if next > game.turn {
-                continue;
-            }
-            game.world.camps.insert(plot, game.turn + 8);
-            let tile = std::iter::once(plot)
-                .chain(game.board.neighbors(plot))
-                .find(|tile| {
-                    game.board.get(*tile).is_some_and(|p| {
-                        !matches!(
-                            p.terrain,
-                            Terrain::Mountain | Terrain::Coast | Terrain::Ocean
-                        )
-                    }) && !game.units.iter().any(|(_, u)| u.plot == *tile)
-                });
-            if let Some(plot) = tile {
-                let kind = if game.turn > 80 && rules.units.contains_key("swordsman") {
-                    "swordsman"
-                } else {
-                    "warrior"
-                };
-                if let Some(def) = rules.units.get(kind) {
-                    let id = game.units.insert(Unit {
-                        owner,
-                        kind: kind.into(),
-                        plot,
-                        hp: 100,
-                        movement: def.movement,
-                        attacks_remaining: 1,
-                        ..Unit::default()
-                    });
-                    game.players.get_mut(owner).unwrap().units.push(id);
-                    events.push("Barbarian camp raised a raider".into());
-                }
-            }
-        }
-    }
+    events.extend(crate::npc::on_round(rules, game));
     events
 }
 pub fn can_start_project(game: &Game, actor: PlayerId, key: &str) -> bool {

@@ -104,6 +104,7 @@ pub enum GameEvent {
     OutpostCleared {
         actor: PlayerId,
         plot: PlotId,
+        unit: UnitId,
     },
     CityLiberated {
         actor: PlayerId,
@@ -161,6 +162,7 @@ pub(super) fn resolve_transition(rules: &Ruleset, game: &mut Game, trace: &mut V
     trace.extend(crate::city_economy::reconcile(rules, game));
     crate::espionage::reconcile(rules, game);
     crate::tactics::cleanup(game);
+    crate::npc::reconcile(game);
     crate::religion::reconcile(game);
     crate::civilization::complete::reconcile(game);
     crate::culture::reconcile_people(game);

@@ -31,6 +31,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     validate_players(rules, game)?;
     validate_entities(rules, game)?;
     validate_world(rules, game)?;
+    crate::npc::validate_state(game)?;
     crate::production::validate_state(rules, game)?;
     crate::unit_economy::adapter::validate_stocks(rules, game)?;
     crate::unit_economy::validate(rules, game)?;
@@ -160,7 +161,7 @@ fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
     }
     if let Some(i) = &plot.improvement {
         require(
-            rules.improvements.contains_key(&i.kind) || i.kind == "barbarian_camp",
+            rules.improvements.contains_key(&i.kind),
             format!("unknown improvement {}", i.kind),
         )?;
     }
@@ -491,9 +492,6 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
         for k in &r.beliefs {
             require(rules.beliefs.contains_key(k), "unknown religion belief")?;
         }
-    }
-    for &plot in game.world.camps.keys() {
-        require(game.board.get(plot).is_some(), "invalid camp plot")?;
     }
     for (k, &city) in &game.world.wonders {
         require(

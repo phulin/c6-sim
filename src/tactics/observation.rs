@@ -365,8 +365,16 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                     continue;
                 };
                 let mut targets = Vec::new();
-                if s.visible_outposts.contains(plot) {
+                if o.player.kind != PlayerKind::Barbarian && s.visible_outposts.contains(plot) {
                     targets.push(PillageTarget::Outpost);
+                }
+                if o.player.kind == PlayerKind::Major
+                    && o.domains
+                        .npc
+                        .as_ref()
+                        .is_some_and(|npc| npc.visible_villages.contains(plot))
+                {
+                    targets.push(PillageTarget::TribalVillage);
                 }
                 if t.owner.is_some_and(|p| at_war(o, p)) {
                     if t.improvement.as_ref().is_some_and(|i| !i.pillaged) {

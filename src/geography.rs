@@ -78,7 +78,7 @@ fn water(t: Terrain) -> bool {
 pub fn continent(game: &Game, plot: PlotId) -> Option<ContinentId> {
     game.systems.geography.continents.get(&plot).copied()
 }
-/// Explicit footprint placement never destroys units, settlements, resources or improvements.
+/// Explicit footprint placement preserves existing map sites and development.
 pub fn place_wonder(
     game: &mut Game,
     kind: NaturalWonder,
@@ -110,6 +110,8 @@ pub fn place_wonder(
             || t.owner.is_some()
             || game.units.iter().any(|(_, u)| u.plot == *p)
             || natural_wonder_at(game, *p).is_some()
+            || game.world.camps.contains_key(p)
+            || game.systems.npc.villages.contains(p)
         {
             return Err("natural wonder footprint occupied".into());
         }

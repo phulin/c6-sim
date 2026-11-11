@@ -1152,7 +1152,7 @@ fn combat(
     u.fortified = false;
     u.fortified_turns = 0;
     u.experience = u.experience.saturating_add(attacker_xp);
-    let mut won = false;
+    let mut advance = false;
     match target {
         AttackTarget::Unit(t) => {
             let u = game.units.get_mut(t).unwrap();
@@ -1206,7 +1206,7 @@ fn combat(
                     },
                 );
                 remove_unit(game, t);
-                won = true;
+                advance = true;
             }
         }
         AttackTarget::City(c) => {
@@ -1246,7 +1246,8 @@ fn combat(
                 if barbarian {
                     if !game.cities.get(c).unwrap().capital {
                         super::capture::raze(rules, game, c).expect("non-capital city");
-                        won = true;
+                        // The ruined plot no longer provides a city tile for a ship.
+                        advance = rules.units[&attacker.kind].domain != Domain::Sea;
                         events.push(format!("Barbarians razed city {}", c.0));
                     }
                 } else {
@@ -1270,7 +1271,7 @@ fn combat(
                     }
                     assign_citizens(rules, game, c);
                     normalize_followers(game, c);
-                    won = true;
+                    advance = true;
                     crate::congress::city_captured(game, c, owner, attacker.owner);
                     emit_game_event(
                         game,
@@ -1287,7 +1288,7 @@ fn combat(
     }
     if game.units.get(id).unwrap().hp <= 0 {
         remove_unit(game, id);
-    } else if won && !ranged {
+    } else if advance && !ranged {
         game.units.get_mut(id).unwrap().plot = plot;
         events.extend(crate::tactics::on_unit_enter(rules, game, id));
     }

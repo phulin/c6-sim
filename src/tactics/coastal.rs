@@ -18,9 +18,12 @@ pub(super) fn validate(
             .get(actor)
             .is_some_and(|p| p.visible.contains(&plot))
         || matches!(t.terrain, Terrain::Coast | Terrain::Ocean)
-        || (!matches!(target, PillageTarget::Outpost | PillageTarget::Civilian(_))
-            && t.owner
-                .is_none_or(|o| !crate::systems::is_at_war(game, actor, o)))
+        || (!matches!(
+            target,
+            PillageTarget::Outpost | PillageTarget::TribalVillage | PillageTarget::Civilian(_)
+        ) && t
+            .owner
+            .is_none_or(|o| !crate::systems::is_at_war(game, actor, o)))
     {
         return Err("invalid coastal raid".into());
     }
@@ -36,7 +39,14 @@ pub(super) fn validate(
                 .iter()
                 .any(|(_, v)| v.plot == plot && v.owner == actor && civilian(rules, v))
         }
-        PillageTarget::Outpost => game.world.camps.contains_key(&plot),
+        PillageTarget::Outpost => {
+            game.world.camps.contains_key(&plot)
+                && game
+                    .players
+                    .get(actor)
+                    .is_some_and(|p| p.kind != PlayerKind::Barbarian)
+        }
+        PillageTarget::TribalVillage => crate::npc::village_available(game, id, plot),
         PillageTarget::Improvement => t.improvement.as_ref().is_some_and(|i| !i.pillaged),
         PillageTarget::District => {
             t.district
@@ -54,7 +64,7 @@ pub(super) fn validate(
         PillageTarget::Route => false,
     };
     let reward_known = match target {
-        PillageTarget::Outpost | PillageTarget::Civilian(_) => true,
+        PillageTarget::Outpost | PillageTarget::TribalVillage | PillageTarget::Civilian(_) => true,
         PillageTarget::Improvement => t.improvement.as_ref().is_some_and(|i| {
             plunder(
                 rules
@@ -98,8 +108,14 @@ pub(super) fn apply(
     id: UnitId,
     plot: PlotId,
     target: PillageTarget,
-) {
+) -> Vec<String> {
     match target {
+        PillageTarget::TribalVillage => {
+            let reward = crate::npc::collect_village(rules, game, id, plot)
+                .expect("validated coastal village collection");
+            game.units.get_mut(id).unwrap().movement = 0;
+            return vec![format!("Tribal village reward: {reward:?}")];
+        }
         PillageTarget::Outpost => {
             clear_outpost(rules, game, id, plot);
         }
@@ -112,4 +128,5 @@ pub(super) fn apply(
     if has(game, id, "loot") {
         game.players.get_mut(actor).unwrap().gold += 5000;
     }
+    vec![]
 }

@@ -189,7 +189,7 @@ fn claim(game: &mut Game, city: CityId, plot: PlotId) {
     let c = game.cities.get_mut(city).unwrap();
     c.territory.insert(plot);
     game.board.get_mut(plot).unwrap().owner = Some(c.owner);
-    game.world.camps.remove(&plot);
+    crate::npc::remove_camp(game, plot);
 }
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
     let mut out = vec![];

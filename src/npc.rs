@@ -1,28 +1,24 @@
-//! Standard hostile outposts and one-shot tribal rewards in the public-spec simulator.
-//! Scheduling and probabilities are explicit approximations; NPC choices live in policies.
+//! Approximate standard-mode outposts and one-shot tribal villages.
 mod camps;
 mod rewards;
 mod view;
 
-use crate::ids::{PlayerId, PlotId, UnitId};
+use crate::ids::{CityId, PlotId, UnitId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use camps::{on_round, on_unit_moved, outpost_cleared, place_camp};
-pub use rewards::{
-    Reward, RewardCategory, collect_village, eligible_rewards, grant_reward, place_village,
-    village_available,
-};
+pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
+pub use rewards::{Reward, collect_village, grant_reward, place_village, village_available};
 pub use view::{Observation, UnitMission, observe, policy_score};
 
-/// One canonical camp record; `World::camps` owns existence and scheduling.
+/// One canonical outpost record. Plot improvements are independent.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Camp {
     pub kind: CampKind,
     pub phase: CampPhase,
     pub next_spawn_turn: u32,
-    pub initialized: bool,
 }
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CampKind {
     #[default]
@@ -30,45 +26,110 @@ pub enum CampKind {
     Horse,
     Naval,
 }
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CampPhase {
     #[default]
     Scouting,
     Raiding {
-        target: PlotId,
+        target: RaidTarget,
         remaining: u8,
     },
     Recovering {
         until: u32,
     },
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RaidTarget {
+    pub city: CityId,
+    pub plot: PlotId,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CampUnit {
     pub home: PlotId,
     pub role: Role,
-    /// A report becomes intelligence only when this scout reaches its home.
-    pub report: Option<PlotId>,
-    /// Surviving units become aggressive after their home is dispersed.
-    pub orphaned: bool,
 }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Role {
     Guardian,
-    Scout,
-    Raider,
+    Scout { report: Option<RaidTarget> },
+    Raider { target: Option<RaidTarget> },
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Collection {
-    pub actor: PlayerId,
-    pub plot: PlotId,
-    pub turn: u32,
-    pub reward: Reward,
-}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub units: BTreeMap<UnitId, CampUnit>,
     pub villages: BTreeSet<PlotId>,
-    pub collections: Vec<Collection>,
-    /// Enables creation of further unseen outposts. Existing camps always run.
+    /// Standard setup enables unseen outpost placement at later round boundaries.
     pub spawn_new_camps: bool,
+}
+
+pub(crate) fn reconcile(game: &mut crate::model::Game) {
+    game.world.camps.retain(|plot, _| {
+        game.board
+            .get(*plot)
+            .is_some_and(|tile| tile.owner.is_none() && tile.city.is_none())
+    });
+    game.systems.npc.units.retain(|id, mission| {
+        game.world.camps.contains_key(&mission.home)
+            && game.units.get(*id).is_some_and(|unit| {
+                game.players
+                    .get(unit.owner)
+                    .is_some_and(|p| p.kind == crate::model::PlayerKind::Barbarian)
+            })
+    });
+}
+
+pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
+    let land = |plot| {
+        game.board
+            .get(plot)
+            .is_some_and(crate::query::is_passable_land)
+    };
+    let valid_target = |target: RaidTarget| {
+        game.board.get(target.plot).is_some()
+            && game
+                .cities
+                .get(target.city)
+                .is_none_or(|city| city.plot == target.plot)
+    };
+    if game.world.camps.iter().any(|(&plot, camp)| {
+        !land(plot)
+            || crate::geography::natural_wonder_at(game, plot).is_some()
+            || game.board.get(plot).unwrap().owner.is_some()
+            || match camp.phase {
+                CampPhase::Raiding { target, remaining } => {
+                    !(1..=6).contains(&remaining) || !valid_target(target)
+                }
+                _ => false,
+            }
+    }) {
+        return Err("invalid barbarian outpost".into());
+    }
+    if game.systems.npc.villages.iter().any(|plot| {
+        !land(*plot)
+            || game.world.camps.contains_key(plot)
+            || crate::geography::natural_wonder_at(game, *plot).is_some()
+    }) {
+        return Err("invalid tribal village".into());
+    }
+    if game.systems.npc.units.iter().any(|(id, mission)| {
+        !game.world.camps.contains_key(&mission.home)
+            || game
+                .units
+                .get(*id)
+                .and_then(|unit| game.players.get(unit.owner))
+                .is_none_or(|p| p.kind != crate::model::PlayerKind::Barbarian)
+            || match mission.role {
+                Role::Scout { report } => report.is_some_and(|target| !valid_target(target)),
+                Role::Raider { target } => target.is_some_and(|target| !valid_target(target)),
+                Role::Guardian => false,
+            }
+    }) {
+        return Err("invalid barbarian unit assignment".into());
+    }
+    Ok(())
 }

@@ -764,7 +764,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                 ));
             }
         },
-        E::OutpostCleared { actor, plot } => {
+        E::OutpostCleared { actor, plot, .. } => {
             let near = game.cities.iter().any(|(_, c)| {
                 c.owner == *actor && game.board.distance(c.plot, *plot).is_some_and(|n| n <= 6)
             });

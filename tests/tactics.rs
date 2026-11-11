@@ -232,7 +232,7 @@ fn captured_settler_preserves_kind_and_clears_camp_on_entry() {
     let warrior = unit(&mut g, 0, "warrior", 0);
     let to = g.board.neighbors(PlotId(0))[0];
     let settler = unit(&mut g, 1, "settler", to.0);
-    g.world.camps.insert(to, 0);
+    g.world.camps.insert(to, c6_sim::npc::Camp::default());
     let before = g.rng.clone();
     act(
         &r,
@@ -436,7 +436,9 @@ fn barbarian_camp_occupant_does_not_clear_own_camp() {
     let (r, mut g) = fixture();
     g.players.get_mut(PlayerId(1)).unwrap().kind = PlayerKind::Barbarian;
     let u = unit(&mut g, 1, "warrior", 0);
-    g.world.camps.insert(PlotId(0), 0);
+    g.world
+        .camps
+        .insert(PlotId(0), c6_sim::npc::Camp::default());
     let before = g.rng.clone();
     tactics::on_unit_enter(&r, &mut g, u);
     assert!(g.world.camps.contains_key(&PlotId(0)));

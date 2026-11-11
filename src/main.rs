@@ -11,7 +11,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 const HELP: &str = "c6-sim: approximate Civilization-inspired self-play\n\
 Usage: c6-sim [--seed N] [--turns N] [--width N] [--height N]\n\
               [--map-size duel|tiny|small|standard|large|huge] [--max-religions N]\n\
-              [--players N] [--city-states N] [--barbarians true|false]\n\
+              [--players N] [--city-states N] [--barbarians true|false] [--tribal-villages true|false]\n\
               [--civilizations KEYS] [--leaders KEYS] [--profile gs|standard]\n\
               [--list-civilizations] [--list-leaders]\n\
               [--games N] [--json] [--load FILE] [--save FILE] [--benchmark]\n\
@@ -85,7 +85,7 @@ fn parse() -> Result<Option<Args>, String> {
                 }
             }
             "--seed" | "--turns" | "--width" | "--height" | "--players" | "--city-states"
-            | "--games" | "--load" | "--save" | "--barbarians" => {
+            | "--games" | "--load" | "--save" | "--barbarians" | "--tribal-villages" => {
                 let v = args
                     .next()
                     .ok_or_else(|| format!("missing value for {arg}"))?;
@@ -97,12 +97,17 @@ fn parse() -> Result<Option<Args>, String> {
                     out.save = Some(v.into());
                     continue;
                 }
-                if arg == "--barbarians" {
-                    out.config.barbarians = match v.as_str() {
+                if matches!(arg.as_str(), "--barbarians" | "--tribal-villages") {
+                    let enabled = match v.as_str() {
                         "true" | "yes" | "1" => true,
                         "false" | "no" | "0" => false,
-                        _ => return Err("--barbarians requires true or false".into()),
+                        _ => return Err(format!("{arg} requires true or false")),
                     };
+                    if arg == "--barbarians" {
+                        out.config.barbarians = enabled;
+                    } else {
+                        out.config.tribal_villages = enabled;
+                    }
                     continue;
                 }
                 let number = v

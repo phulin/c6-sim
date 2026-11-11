@@ -1,41 +1,24 @@
 use super::*;
-use crate::{engine::Command, model::Game};
+use crate::{engine::Command, ids::PlayerId, model::Game};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Observation {
-    pub camps: BTreeMap<PlotId, Camp>,
-    pub villages: BTreeSet<PlotId>,
-    /// Only this observer's unit missions; foreign home associations are hidden.
+    pub visible_villages: BTreeSet<PlotId>,
+    /// Only this observer's own camp assignments.
     pub missions: BTreeMap<UnitId, UnitMission>,
-    pub collections: Vec<Collection>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct UnitMission {
-    pub role: Role,
-    pub home: PlotId,
-    pub destination: Option<PlotId>,
-    pub orphaned: bool,
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum UnitMission {
+    Guard,
+    Scout { return_to: Option<PlotId> },
+    Raid { destination: Option<PlotId> },
 }
+
 pub fn observe(game: &Game, actor: PlayerId) -> Observation {
     let Some(player) = game.players.get(actor) else {
         return Observation::default();
     };
-    let barbarian = player.kind == crate::model::PlayerKind::Barbarian;
-    let camps = game
-        .world
-        .camps
-        .iter()
-        .filter(|(plot, _)| barbarian || player.visible.contains(plot))
-        .map(|(plot, camp)| (*plot, camp.clone()))
-        .collect();
-    let villages = game
-        .systems
-        .npc
-        .villages
-        .iter()
-        .filter(|plot| player.discovered.contains(plot))
-        .copied()
-        .collect();
     let missions = game
         .systems
         .npc
@@ -43,70 +26,70 @@ pub fn observe(game: &Game, actor: PlayerId) -> Observation {
         .iter()
         .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
         .map(|(id, m)| {
-            let target = game
-                .world
-                .camps
-                .get(&m.home)
-                .and_then(|camp| match camp.phase {
-                    CampPhase::Raiding { target, .. } => Some(target),
-                    _ => None,
-                });
-            (
-                *id,
-                UnitMission {
-                    role: m.role,
-                    home: m.home,
-                    destination: if m.role == Role::Scout && m.report.is_some() {
-                        Some(m.home)
-                    } else {
-                        target
-                    },
-                    orphaned: m.orphaned,
+            let mission = match m.role {
+                Role::Guardian => UnitMission::Guard,
+                Role::Scout { report } => UnitMission::Scout {
+                    return_to: report.map(|_| m.home),
                 },
-            )
+                Role::Raider { target } => UnitMission::Raid {
+                    destination: target.map(|target| target.plot),
+                },
+            };
+            (*id, mission)
         })
         .collect();
     Observation {
-        camps,
-        villages,
-        missions,
-        collections: game
+        visible_villages: game
             .systems
             .npc
-            .collections
-            .iter()
-            .filter(|c| c.actor == actor)
-            .cloned()
+            .villages
+            .intersection(&player.visible)
+            .copied()
             .collect(),
+        missions,
     }
 }
-/// Optional score override; all inputs are already-redacted observation facts.
-/// The caller retains action-budget, legality and policy tie-breaking control.
+
+/// Camp policy priorities are based exclusively on actor-visible facts.
 pub fn policy_score(
     o: &crate::visibility::Observation,
     npc: &Observation,
     command: &Command,
 ) -> Option<i64> {
-    let Command::MoveUnit { unit, to } = command else {
-        return None;
+    let (unit, to) = match command {
+        Command::MoveUnit { unit, to } => (unit, to),
+        Command::Attack { attacker, .. } => {
+            return matches!(npc.missions.get(attacker), Some(UnitMission::Scout { .. }))
+                .then_some(0);
+        }
+        _ => return None,
     };
     let mission = npc.missions.get(unit)?;
-    if mission.orphaned {
-        return None;
-    }
-    let own = o.units.iter().find(|(id, _)| id == unit)?.1.clone();
-    let geometry = crate::hex::HexGeometry::new(o.width, o.height, o.wrap_x)?;
-    if mission.role == Role::Guardian {
-        return Some(-9000);
-    }
-    let target = mission.destination?;
-    let before = geometry.distance(own.plot, target)?;
-    let after = geometry.distance(*to, target)?;
-    Some(
-        if mission.role == Role::Scout {
-            7000
-        } else {
-            4000
-        } + 100 * (i64::from(before) - i64::from(after)),
-    )
+    let (target, priority) = match mission {
+        UnitMission::Guard => return Some(-9000),
+        UnitMission::Scout {
+            return_to: Some(home),
+        } => (*home, 7500),
+        UnitMission::Scout { return_to: None } => {
+            let frontier = crate::action_space::neighbors(o, *to)
+                .into_iter()
+                .filter(|plot| !o.known_tiles.contains_key(plot))
+                .count();
+            return Some(1500 + frontier as i64 * 100);
+        }
+        UnitMission::Raid {
+            destination: Some(plot),
+        } => (*plot, 4500),
+        _ => return None,
+    };
+    let (_, own) = o.units.iter().find(|(id, _)| id == unit)?;
+    let before = crate::action_space::distance(o, own.plot, target)?;
+    let after = crate::action_space::distance(o, *to, target)?;
+    Some(if after < before {
+        priority + 100 * i64::from(before - after)
+    } else if after == before {
+        900
+    } else {
+        200
+    })
 }

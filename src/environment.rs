@@ -949,6 +949,8 @@ fn sea_rise(game: &mut Game, phase: u8) {
                 }
                 crate::production::district_removed(game, did, &d);
             }
+            crate::npc::remove_camp(game, id);
+            game.systems.npc.villages.remove(&id);
         }
     }
     game.systems.environment.events.push(Event::SeaRise {
