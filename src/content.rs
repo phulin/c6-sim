@@ -1570,6 +1570,7 @@ fn add_districts(r: &mut Ruleset) {
         r.districts.insert(
             id.into(),
             DistrictDef {
+                naval_full_heal: false,
                 flight_culture_adjacency_tourism: false,
                 great_people_points: Vec::new(),
                 name: name.into(),

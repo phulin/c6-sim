@@ -249,6 +249,7 @@ fn recover_unit(
             || crate::geography::healing_bonus(game, id) >= 100
             || (crate::tactics::heals_neutral_sea(game, id)
                 || crate::civilization::complete::heals_neutral_sea(rules, game, id)));
+    let full_heal = sea && city_naval_full_heal(rules, game, actor, unit.plot);
     let active_heal = crate::tactics::heals_after_attack(game, id);
     let heal_bonus = crate::tactics::heal_bonus(rules, game, id)
         + crate::religion::healing_bonus(rules, game, unit)
@@ -258,6 +259,32 @@ fn recover_unit(
     let unit = game.units.get_mut(id).unwrap();
     let rested = unit.has_full_movement(movement) && unit.attacks_remaining == attacks;
     if can_heal && (rested || unit.fortified || active_heal) {
-        unit.hp = (unit.hp + heal_base + heal_bonus).min(100);
+        // The district changes recovery amount, not the need to spend a turn
+        // resting (or have an explicit capability that allows active healing).
+        unit.hp = if full_heal && (rested || active_heal) {
+            100
+        } else {
+            (unit.hp + heal_base + heal_bonus).min(100)
+        };
     }
+}
+
+fn city_naval_full_heal(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> bool {
+    game.board
+        .get(plot)
+        .is_some_and(|tile| tile.owner == Some(owner))
+        && game.cities.iter().any(|(city_id, city)| {
+            city.owner == owner
+                && city.territory.contains(&plot)
+                && city.districts.iter().any(|id| {
+                    game.districts.get(*id).is_some_and(|district| {
+                        district.city == city_id
+                            && crate::production::district_operational(district)
+                            && rules
+                                .districts
+                                .get(&district.kind)
+                                .is_some_and(|definition| definition.naval_full_heal)
+                    })
+                })
+        })
 }

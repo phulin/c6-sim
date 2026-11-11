@@ -2438,6 +2438,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         d.requirements = req(tech, civic);
         d.housing = housing;
         d.amenities = amenities;
+        d.naval_full_heal = id == "cothon";
         if id == "mbanza" {
             d.base_yields = y(2, 0, 4, 0, 0, 0);
         }

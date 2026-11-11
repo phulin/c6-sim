@@ -125,6 +125,9 @@ pub struct ResearchDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DistrictDef {
+    /// Resting naval units in the current owning city's territory recover fully.
+    #[serde(default)]
+    pub naval_full_heal: bool,
     /// Convert this district's current Culture adjacency to Tourism after Flight.
     #[serde(default)]
     pub flight_culture_adjacency_tourism: bool,
