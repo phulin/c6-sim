@@ -1,7 +1,7 @@
 //! Resource harvesting uses installed definitions and borrowed actor-known site facts.
 use super::*;
 use crate::{
-    civilization::{self, ContentKind},
+    civilization,
     model::{City, Player, Plot, Unit},
     rules::{HarvestYield, ResourceAcquisition, ResourceClass, ResourceHarvest},
     visibility::Observation,
@@ -39,11 +39,13 @@ fn assess<'r>(
         restricted,
     } = site;
     assess_work(actor, unit, tile, restricted, false)?;
-    if !civilization::is_kind(rules, ContentKind::Unit, &unit.kind, "builder")
-        || !rules.units.get(&unit.kind).is_some_and(|d| d.can_improve)
+    if !rules
+        .units
+        .get(&unit.kind)
+        .is_some_and(|d| d.can_harvest_resources)
         || unit.charges == 0
     {
-        return Err("harvesting needs an owned Builder with a charge and movement");
+        return Err("harvesting needs an owned capable worker with a charge and movement");
     }
     if !civilization::complete::can_harvest_resource(rules, player) {
         return Err("civilization cannot harvest resources");
@@ -188,7 +190,7 @@ pub(super) fn prepare<'r>(
         .units
         .get(builder)
         .filter(|u| u.owner == actor)
-        .ok_or("Builder is not owned")?;
+        .ok_or("harvesting worker is not owned")?;
     if !player.visible.contains(&unit.plot) {
         return Err("harvesting plot must be visible".into());
     }

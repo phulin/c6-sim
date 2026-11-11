@@ -377,7 +377,7 @@ fn rejected_commands_are_atomic_for_prerequisites_ownership_charges_and_restrict
                 sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::ZERO;
             }
             3 => {
-                sim.game.units.get_mut(builder).unwrap().kind = "military_engineer".into();
+                sim.game.units.get_mut(builder).unwrap().kind = "warrior".into();
             }
             4 => {
                 sim.game.units.get_mut(builder).unwrap().owner = PlayerId(1);

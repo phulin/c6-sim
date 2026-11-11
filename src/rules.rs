@@ -142,6 +142,9 @@ pub struct UnitDef {
     pub charges: u32,
     pub can_found: bool,
     pub can_improve: bool,
+    /// Current-definition bonus-resource harvesting permission, independent of construction.
+    #[serde(default)]
+    pub can_harvest_resources: bool,
     #[serde(default)]
     pub can_remove_improvements: bool,
     pub can_trade: bool,

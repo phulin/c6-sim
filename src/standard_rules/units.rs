@@ -171,6 +171,7 @@ pub(super) fn install(rules: &mut Ruleset) {
                 },
                 can_found: id == "settler",
                 can_improve: id == "builder",
+                can_harvest_resources: matches!(id, "builder" | "military_engineer"),
                 can_remove_improvements: matches!(id, "builder" | "military_engineer"),
                 can_trade: id == "trader",
                 upgrades_to: key(upgrade),

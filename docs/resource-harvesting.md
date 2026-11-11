@@ -1,13 +1,15 @@
 # Resource harvesting
 
 The independent approximate simulator accepts `Command::HarvestResource { builder, city }`.
-The Builder stands on the target plot and `city` explicitly selects its owned
+The capable worker stands on the target plot and `city` explicitly selects its owned
 territorial beneficiary. Validation requires movement, a charge, a visible,
 owned, unimproved plot, and a resource with installed `ResourceDef.harvest`
 metadata. City centers, districts, wonders, natural wonders, national parks,
 fallout, active route units and pending civilian decisions prohibit this work.
-Military Engineers cannot use this Builder operation. Māori owners cannot
-harvest resources.
+Stock Builders and Military Engineers have explicit installed
+`UnitDef.can_harvest_resources` permission, independent of ordinary
+`can_improve` construction permission. Military Engineers cannot construct ordinary
+Builder improvements. Māori owners cannot harvest resources.
 
 Intact and pillaged improvements both block harvesting. Policies first issue
 `Command::RemoveImprovement { builder }` to remove the improvement explicitly.
@@ -59,7 +61,7 @@ order, and saturates the final credit to the ledger range.
 ## Applying the result
 
 Harvesting consumes one charge and all remaining movement, removes the resource,
-and preserves the plot's feature. A Builder using its last charge goes through
+and preserves the plot's feature. A Builder or Military Engineer using its last charge goes through
 the shared unit-removal lifecycle.
 
 Food credits the canonical food bank without upkeep consumption or housing,
@@ -93,9 +95,12 @@ omits harvest choices. No harvest action is validated against hidden truth while
 building the action space.
 
 Harvest introduces no random draw. Ordinary completion callbacks retain their
-existing behavior. The Game structure and snapshot schema remain unchanged.
+existing behavior. Harvesting adds no Game state field.
 The existing rules fingerprint includes harvest metadata, so snapshots require
-matching definitions, including the new unit-removal capability.
+matching definitions, including harvest permission. The new permission defaults to false when absent
+from serialized definitions. The simulator takes it from the current installed unit definition;
+upgrading a unit does not inherit this permission from its predecessor. Existing
+military maintenance abilities and last-charge survival remain separate.
 Older serialized resource definitions deserialize without
 harvest metadata and have no harvest action until callers install it.
 
@@ -105,6 +110,9 @@ Resource-specific harvest technologies and base yields follow public Civilopedia
 entries. Magnus and Māori restrictions follow their public descriptions.
 The progression curve and item-overflow cap are independently authored simulator
 rules informed by public descriptions, with the timing limits stated above.
+Engineer harvesting and one-charge cost follow the public Military Engineer Wiki
+ability description; last-charge disappearance follows the Wiki tile-improvement
+summary. These are secondary public descriptions, not native parity evidence.
 
 - [Resources](https://www.civilopedia.net/en-US/gathering-storm/concepts/world_2/)
 - [Maize](https://www.civilopedia.net/en-US/standard-rules/resources/resource_maize/)
@@ -117,6 +125,7 @@ rules informed by public descriptions, with the timing limits stated above.
 - [List of resources](https://civilization.fandom.com/wiki/List_of_resources_in_Civ6)
 - [Groundbreaker](https://www.civilopedia.net/en-US/rise-and-fall/governors/governor_promotion_resource_manager_groundbreaker/)
 - [Māori](https://www.civilopedia.net/en-US/gathering-storm/civilizations/civilization_maori/)
+- [Military Engineer](https://civilization.fandom.com/wiki/Military_Engineer_%28Civ6%29)
 - [Builder](https://civilization.fandom.com/wiki/Builder_%28Civ6%29)
 - [Production overflow](https://civilization.fandom.com/wiki/Production_%28Civ6%29#Production_Overflow)
 
