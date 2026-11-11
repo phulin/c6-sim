@@ -499,6 +499,14 @@ pub fn observe_with_rules(
         .iter()
         .map(|(_, u)| u.owner)
         .chain(view.cities.iter().map(|(_, c)| c.owner))
+        // A visible border identifies its owner even when their units and cities
+        // are out of sight. Navigation needs the same current entry grant that
+        // execution checks; stale remembered territory grants no current facts.
+        .chain(
+            view.visible
+                .iter()
+                .filter_map(|plot| view.known_tiles.get(plot).and_then(|tile| tile.owner)),
+        )
         .filter(|id| *id != actor)
         .collect();
     for id in visible_owners {

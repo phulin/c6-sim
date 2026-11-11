@@ -127,7 +127,7 @@ fn empty_government_plaza_offers_direct_district_pillage() {
         target: PillageTarget::District,
     };
     let observation = observe(&sim);
-    assert!(!observation.known_players.contains_key(&ENEMY));
+    assert!(observation.known_players[&ENEMY].at_war);
     assert_eq!(
         district_choices(&sim, &observation),
         std::slice::from_ref(&present)
