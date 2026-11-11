@@ -13,22 +13,20 @@ pub enum AttackMethod {
     AirInterception,
     AntiAir,
 }
+impl From<crate::rules::AttackMode> for AttackMethod {
+    fn from(mode: crate::rules::AttackMode) -> Self {
+        match mode {
+            crate::rules::AttackMode::Melee => Self::Melee,
+            crate::rules::AttackMode::Ranged => Self::Ranged,
+            crate::rules::AttackMode::Bombard => Self::Bombard,
+        }
+    }
+}
 impl AttackMethod {
     /// Ranged-defense promotions protect against ordinary unit/city fire and fighter strikes,
     /// not siege/air bombardment, interception, or anti-air fire.
     pub fn is_ranged(self) -> bool {
         matches!(self, Self::Ranged | Self::CityRanged | Self::AirRanged)
-    }
-    /// Derive an ordinary unit order's method from its effective attack strengths.
-    /// Dedicated air orders provide their method explicitly.
-    pub fn unit_attack(ranged: i32, bombard: i32) -> Self {
-        if bombard > 0 && bombard >= ranged {
-            Self::Bombard
-        } else if ranged > 0 {
-            Self::Ranged
-        } else {
-            Self::Melee
-        }
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -65,6 +63,7 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
         let p = game.players.get(u.owner).unwrap();
         i32::from(
             ctx.attacking
+                && ctx.method == AttackMethod::Ranged
                 && ctx.target_city.is_some()
                 && p.technologies.contains("advanced_power_cells"),
         ) * 30
@@ -440,14 +439,20 @@ pub fn siege_strength_bonus(game: &Game, id: UnitId) -> i32 {
     }
 }
 /// Percentage of normal wall damage. Rams permit ancient-wall melee damage; towers bypass ancient/medieval walls.
-pub fn siege_wall_multiplier(rules: &Ruleset, game: &Game, id: UnitId, city: CityId) -> i32 {
+pub fn siege_wall_multiplier(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    city: CityId,
+    method: AttackMethod,
+) -> i32 {
     let Some(u) = game.units.get(id) else {
         return 15;
     };
     let Some(d) = rules.units.get(&u.kind) else {
         return 15;
     };
-    if gdr_upgrade(rules, game, id, "advanced_power_cells") {
+    if method == AttackMethod::Ranged && gdr_upgrade(rules, game, id, "advanced_power_cells") {
         return 100;
     }
     if !matches!(u.kind.as_str(), "nihang" | "warrior_monk")
@@ -455,10 +460,10 @@ pub fn siege_wall_multiplier(rules: &Ruleset, game: &Game, id: UnitId, city: Cit
     {
         return 100;
     }
-    if d.bombard > 0 {
+    if method == AttackMethod::Bombard {
         return 100;
     }
-    if d.ranged > 0 {
+    if method == AttackMethod::Ranged {
         return 50;
     }
     let wall = wall_level(game, city);
@@ -472,11 +477,19 @@ pub fn siege_wall_multiplier(rules: &Ruleset, game: &Game, id: UnitId, city: Cit
         15
     }
 }
-pub fn bypasses_walls(rules: &Ruleset, game: &Game, id: UnitId, city: CityId) -> bool {
-    game.units
-        .get(id)
-        .and_then(|u| rules.units.get(&u.kind))
-        .is_some_and(|d| matches!(d.class, UnitClass::Melee | UnitClass::AntiCavalry))
+pub fn bypasses_walls(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    city: CityId,
+    method: AttackMethod,
+) -> bool {
+    method == AttackMethod::Melee
+        && game
+            .units
+            .get(id)
+            .and_then(|u| rules.units.get(&u.kind))
+            .is_some_and(|d| matches!(d.class, UnitClass::Melee | UnitClass::AntiCavalry))
         && game
             .units
             .get(id)

@@ -120,6 +120,14 @@ pub(super) fn install(rules: &mut Ruleset) {
         rules.units.insert(
             id.into(),
             UnitDef {
+                attack_modes: {
+                    let mut modes =
+                        crate::rules::ordinary_attack_modes(class, melee, ranged, bombard);
+                    if id == "giant_death_robot" {
+                        modes.push(crate::rules::AttackMode::Melee);
+                    }
+                    modes
+                },
                 name: name.into(),
                 era,
                 class,

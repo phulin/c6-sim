@@ -65,6 +65,7 @@ fn battle(kind: &str) -> (Simulator, UnitId, Command) {
     let target = unit(&mut sim, "warrior", 3, RIVAL);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let attack = Command::Attack {
+        mode: c6_sim::engine::AttackMode::Bombard,
         attacker,
         target: AttackTarget::Unit(target),
     };

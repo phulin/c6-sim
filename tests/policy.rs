@@ -136,10 +136,12 @@ fn npc_attacks_visible_vulnerable_enemy() {
         ));
     }
     let strong = Command::Attack {
+        mode: c6_sim::engine::AttackMode::Melee,
         attacker: UnitId(0),
         target: AttackTarget::Unit(UnitId(1)),
     };
     let weak = Command::Attack {
+        mode: c6_sim::engine::AttackMode::Melee,
         attacker: UnitId(0),
         target: AttackTarget::Unit(UnitId(2)),
     };
@@ -180,6 +182,7 @@ fn city_state_does_not_conquer_other_cities() {
     let o = observation(PlayerKind::CityState);
     let d = decision(vec![
         Command::Attack {
+            mode: c6_sim::engine::AttackMode::Melee,
             attacker: UnitId(0),
             target: AttackTarget::City(CityId(1)),
         },

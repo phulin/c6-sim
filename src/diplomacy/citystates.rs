@@ -1201,6 +1201,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             });
     }
     rules.units.entry("nihang".into()).or_insert(UnitDef {
+        attack_modes: vec![crate::rules::AttackMode::Melee],
         name: "Nihang".into(),
         class: UnitClass::Melee,
         cost: 20000,

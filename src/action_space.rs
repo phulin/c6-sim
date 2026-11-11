@@ -119,6 +119,7 @@ pub struct NavigationOptions {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AttackOptions {
+    pub mode: crate::engine::AttackMode,
     pub attacker: UnitId,
     pub targets: Vec<crate::engine::AttackTarget>,
 }
@@ -397,6 +398,7 @@ impl ActionFamily {
                 .iter()
                 .cloned()
                 .map(|target| Command::Attack {
+                    mode: o.mode,
                     attacker: o.attacker,
                     target,
                 })
@@ -482,6 +484,7 @@ impl ActionFamily {
                 to: pick(rng, &o.destinations)?,
             },
             Self::Attack(o) => Command::Attack {
+                mode: o.mode,
                 attacker: o.attacker,
                 target: pick(rng, &o.targets)?,
             },
@@ -559,9 +562,14 @@ impl ActionFamily {
             (Self::Navigation(o), Command::MoveUnit { unit, to }) => {
                 o.unit == *unit && o.destinations.contains(to)
             }
-            (Self::Attack(o), Command::Attack { attacker, target }) => {
-                o.attacker == *attacker && o.targets.contains(target)
-            }
+            (
+                Self::Attack(o),
+                Command::Attack {
+                    attacker,
+                    target,
+                    mode,
+                },
+            ) => o.mode == *mode && o.attacker == *attacker && o.targets.contains(target),
             (Self::FoundCity(o), Command::FoundCity { settler, name }) => {
                 o.settler == *settler && o.name.contains(name)
             }

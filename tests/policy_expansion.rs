@@ -26,6 +26,7 @@ fn free_cities_defend_without_conquering_a_second_city() {
         mandatory: vec![],
         legal_commands: vec![
             Command::Attack {
+                mode: c6_sim::engine::AttackMode::Melee,
                 attacker: UnitId(0),
                 target: AttackTarget::City(CityId(99)),
             },

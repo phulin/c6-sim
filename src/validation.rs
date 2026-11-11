@@ -586,6 +586,13 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     }
     for (key, d) in &rules.units {
         require(
+            d.attack_modes
+                .iter()
+                .enumerate()
+                .all(|(index, mode)| !d.attack_modes[..index].contains(mode)),
+            format!("duplicate unit attack mode: {key}"),
+        )?;
+        require(
             d.cost >= 0
                 && (d.movement > 0 || key == "spy" && d.movement == 0)
                 && d.maintenance >= 0

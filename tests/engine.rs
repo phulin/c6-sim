@@ -209,6 +209,7 @@ fn combat_draws_only_gameplay_rng_and_replays() {
     let mut copy =
         Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
     let cmd = Command::Attack {
+        mode: c6_sim::engine::AttackMode::Melee,
         attacker,
         target: AttackTarget::Unit(target),
     };
@@ -358,6 +359,7 @@ fn barbarian_attack_preserves_last_original_capital() {
         .execute(
             barbarian,
             Command::Attack {
+                mode: c6_sim::engine::AttackMode::Melee,
                 attacker,
                 target: AttackTarget::City(city),
             },

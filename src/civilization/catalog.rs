@@ -1922,6 +1922,10 @@ fn install_units(r: &mut Ruleset) {
             d.bombard = ranged;
             d.ranged = 0;
         }
+        d.attack_modes = crate::rules::ordinary_attack_modes(d.class, d.melee, d.ranged, d.bombard);
+        if id == "immortal" {
+            d.attack_modes.push(crate::rules::AttackMode::Melee);
+        }
         let replacement = if matches!(
             id,
             "sabum_kibittum"

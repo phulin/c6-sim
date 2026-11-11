@@ -146,6 +146,7 @@ pub fn install_rules(rules: &mut Ruleset) {
     rules.units.insert(
         "warrior_monk".into(),
         UnitDef {
+            attack_modes: vec![crate::rules::AttackMode::Melee],
             name: "Warrior Monk".into(),
             class: UnitClass::Melee,
             era: Era::Medieval,

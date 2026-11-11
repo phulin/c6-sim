@@ -96,8 +96,13 @@ fn sim(r: Ruleset, g: Game) -> Simulator {
 fn gold(g: &Game, owner: u32) -> i32 {
     g.players.get(PlayerId(owner)).unwrap().gold
 }
-fn attack(a: UnitId, b: UnitId) -> Command {
+fn attack(s: &Simulator, a: UnitId, b: UnitId) -> Command {
     Command::Attack {
+        mode: s.rules.units[&s.game.units.get(a).unwrap().kind]
+            .attack_modes
+            .first()
+            .copied()
+            .unwrap_or(c6_sim::engine::AttackMode::Melee),
         attacker: a,
         target: AttackTarget::Unit(b),
     }
@@ -137,14 +142,17 @@ fn ordinary_melee_and_ranged_rewards_once_and_cleanup() {
         let before = gold(&g, 0);
         let moment = g.systems.environment.next_moment_event;
         let mut s = sim(r, g);
-        execute(&mut s, attack(a, b));
+        {
+            let command = attack(&s, a, b);
+            execute(&mut s, command);
+        }
         assert_clean(&s.game, b);
         assert_eq!(kill_count(&s.game, 0, kind), 1);
         assert_eq!(gold(&s.game, 0), before + 2000);
         assert_eq!(s.game.systems.environment.next_moment_event, moment + 1);
         assert!(s.game.units.get(a).unwrap().experience > 0);
         let state = serde_json::to_string(&s.game).unwrap();
-        assert!(s.execute(PlayerId(0), attack(a, b)).is_err());
+        assert!(s.execute(PlayerId(0), attack(&s, a, b)).is_err());
         assert_eq!(serde_json::to_string(&s.game).unwrap(), state);
     }
 }
@@ -161,7 +169,10 @@ fn retaliation_and_mutual_death_preserve_killer_facts_without_capture_rng() {
         expected.gameplay.below(13);
         expected.gameplay.below(13);
         let mut s = sim(r, g);
-        execute(&mut s, attack(a, b));
+        {
+            let command = attack(&s, a, b);
+            execute(&mut s, command);
+        }
         assert_clean(&s.game, a);
         assert_eq!(kill_count(&s.game, 1, "eagle_warrior"), 1);
         assert_eq!(gold(&s.game, 1), before[1] + 2800);
@@ -221,6 +232,7 @@ fn city_retaliation_uses_city_owner_and_no_unit_capture_policy() {
     execute(
         &mut s,
         Command::Attack {
+            mode: c6_sim::engine::AttackMode::Melee,
             attacker: a,
             target: AttackTarget::City(c),
         },
@@ -239,14 +251,12 @@ fn support_melee_is_nonretaliatory_and_movement_destruction_uses_same_event() {
         let moment = g.systems.environment.next_moment_event;
         let rng = g.rng.clone();
         let mut s = sim(r, g);
-        execute(
-            &mut s,
-            if movement {
-                Command::MoveUnit { unit: a, to }
-            } else {
-                attack(a, b)
-            },
-        );
+        let command = if movement {
+            Command::MoveUnit { unit: a, to }
+        } else {
+            attack(&s, a, b)
+        };
+        execute(&mut s, command);
         assert_clean(&s.game, b);
         assert_eq!(s.game.units.get(a).unwrap().hp, 100);
         assert_eq!(s.game.units.get(a).unwrap().plot, to);
@@ -394,7 +404,10 @@ fn mutual_death_preserves_mandekalu_owner_rewards_without_resurrection() {
     let before = [gold(&g, 0), gold(&g, 1)];
     let strength = r.units["mandekalu_cavalry"].melee;
     let mut s = sim(r, g);
-    execute(&mut s, attack(a, b));
+    {
+        let command = attack(&s, a, b);
+        execute(&mut s, command);
+    }
     assert_clean(&s.game, a);
     assert_clean(&s.game, b);
     for actor in 0..2 {
@@ -421,7 +434,10 @@ fn naval_and_religious_promotion_yields_use_shared_defeat_callbacks() {
     let before = gold(&g, 0);
     let strength = r.units["galley"].melee;
     let mut s = sim(r, g);
-    execute(&mut s, attack(a, b));
+    {
+        let command = attack(&s, a, b);
+        execute(&mut s, command);
+    }
     assert_clean(&s.game, b);
     assert_eq!(gold(&s.game, 0), before + strength * 200);
     let (r, mut g) = fixture();
@@ -435,7 +451,10 @@ fn naval_and_religious_promotion_yields_use_shared_defeat_callbacks() {
         .insert("trehsool_mukh".into());
     let faith = g.players.get(PlayerId(0)).unwrap().faith;
     let mut s = sim(r, g);
-    execute(&mut s, attack(a, b));
+    {
+        let command = attack(&s, a, b);
+        execute(&mut s, command);
+    }
     assert_clean(&s.game, b);
     assert_eq!(s.game.players.get(PlayerId(0)).unwrap().faith, faith + 1000);
 }
@@ -475,7 +494,10 @@ fn spec_ops_support_priority_is_fixed_damage_and_support_cannot_initiate() {
     r.units.get_mut("spec_ops").unwrap().ranged = 500;
     let rng = g.rng.clone();
     let mut s = sim(r, g);
-    execute(&mut s, attack(a, b));
+    {
+        let command = attack(&s, a, b);
+        execute(&mut s, command);
+    }
     assert_eq!(s.game.units.get(b).unwrap().hp, 35);
     assert_eq!(s.game.rng, rng);
     let (r, mut g) = fixture();
@@ -484,7 +506,7 @@ fn spec_ops_support_priority_is_fixed_damage_and_support_cannot_initiate() {
     let b = unit(&mut g, 1, "warrior", to, 100);
     let mut s = sim(r, g);
     let before = serde_json::to_string(&s.game).unwrap();
-    assert!(s.execute(PlayerId(0), attack(a, b)).is_err());
+    assert!(s.execute(PlayerId(0), attack(&s, a, b)).is_err());
     assert_eq!(serde_json::to_string(&s.game).unwrap(), before);
 }
 #[test]
@@ -509,7 +531,10 @@ fn surviving_killer_heals_once_and_defeated_escort_detaches() {
     tactics::validate(&r, &g, PlayerId(1), &link).unwrap();
     tactics::apply(&r, &mut g, PlayerId(1), link);
     let mut s = sim(r, g);
-    execute(&mut s, attack(a, b));
+    {
+        let command = attack(&s, a, b);
+        execute(&mut s, command);
+    }
     assert_clean(&s.game, b);
     assert_eq!(s.game.units.get(a).unwrap().hp, 80);
     assert_eq!(tactics::escort(&s.game, escort), None);
@@ -527,7 +552,10 @@ fn successful_eagle_capture_keeps_builder_and_has_one_capture_roll() {
     expected.gameplay.below(13);
     assert_eq!(expected.gameplay.below(200), Some(79)); // Below the 140/200 Eagle capture chance.
     let mut s = sim(r, g);
-    execute(&mut s, attack(a, b));
+    {
+        let command = attack(&s, a, b);
+        execute(&mut s, command);
+    }
     assert_clean(&s.game, b);
     let builders: Vec<_> = s
         .game
@@ -560,7 +588,10 @@ fn successful_mongol_capture_uses_freed_slot_and_holds_attacker_origin() {
     expected.gameplay.below(13);
     assert_eq!(expected.gameplay.below(100), Some(47));
     let mut s = sim(r, g);
-    execute(&mut s, attack(a, b));
+    {
+        let command = attack(&s, a, b);
+        execute(&mut s, command);
+    }
     assert_clean(&s.game, b);
     let captured: Vec<_> = s
         .game

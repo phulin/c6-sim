@@ -409,6 +409,7 @@ fn native_conquest_awards_gold_for_earlier_era_units_after_combat() {
             .execute(
                 actor,
                 Command::Attack {
+                    mode: c6_sim::engine::AttackMode::Melee,
                     attacker,
                     target: c6_sim::engine::AttackTarget::Unit(victim),
                 },

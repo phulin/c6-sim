@@ -68,6 +68,13 @@ pub enum UnitAcquisition {
     PurchaseOnly,
     GrantedOnly,
 }
+/// Explicit ordinary attack choices; defensive melee strength grants no attack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttackMode {
+    Melee,
+    Ranged,
+    Bombard,
+}
 /// Bounded same-owner support aura; overlapping sources use the strongest effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitSupportAura {
@@ -78,6 +85,8 @@ pub struct UnitSupportAura {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
+    /// Installed ordinary attack capabilities, independent of defensive strengths.
+    pub attack_modes: Vec<AttackMode>,
     /// Contextual support for other units, including a different unit on this hex.
     #[serde(default)]
     pub support_aura: Option<UnitSupportAura>,
@@ -134,6 +143,33 @@ pub struct UnitDef {
     pub can_spread_religion: bool,
     pub upgrades_to: Option<Key>,
     pub requirements: Requirements,
+}
+/// Install the conventional single attack of a stock unit. Hybrid declarations
+/// append their additional mode explicitly; combat never infers capabilities.
+pub(crate) fn ordinary_attack_modes(
+    class: UnitClass,
+    melee: i32,
+    ranged: i32,
+    bombard: i32,
+) -> Vec<AttackMode> {
+    if matches!(
+        class,
+        UnitClass::Support
+            | UnitClass::Civilian
+            | UnitClass::Religious
+            | UnitClass::AirFighter
+            | UnitClass::AirBomber
+    ) {
+        vec![]
+    } else if bombard > 0 {
+        vec![AttackMode::Bombard]
+    } else if ranged > 0 {
+        vec![AttackMode::Ranged]
+    } else if melee > 0 {
+        vec![AttackMode::Melee]
+    } else {
+        vec![]
+    }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ResearchDef {

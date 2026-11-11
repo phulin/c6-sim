@@ -76,6 +76,7 @@ fn battle() -> (Simulator, UnitId, UnitId) {
 }
 fn attack(a: UnitId, d: UnitId) -> Command {
     Command::Attack {
+        mode: c6_sim::engine::AttackMode::Melee,
         attacker: a,
         target: AttackTarget::Unit(d),
     }
@@ -358,10 +359,19 @@ fn ranged_method_never_triggers_installed_knockback() {
         .get_mut("winged_hussar")
         .unwrap();
     def.ranged = 55;
+    def.attack_modes = vec![c6_sim::engine::AttackMode::Ranged];
     def.range = 2;
     let dp = sim.game.units.get(d).unwrap().plot;
     let ap = sim.game.units.get(a).unwrap().plot;
-    sim.execute(ACTOR, attack(a, d)).unwrap();
+    sim.execute(
+        ACTOR,
+        Command::Attack {
+            attacker: a,
+            target: AttackTarget::Unit(d),
+            mode: c6_sim::engine::AttackMode::Ranged,
+        },
+    )
+    .unwrap();
     assert_eq!(sim.game.units.get(d).unwrap().plot, dp);
     assert_eq!(sim.game.units.get(a).unwrap().plot, ap);
 }

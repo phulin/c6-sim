@@ -416,6 +416,7 @@ fn engine_attack_replay_and_queries_preserve_independent_rng() {
     let _ = a.decision();
     assert_eq!(before, a.game.rng);
     let command = EngineCommand::Attack {
+        mode: c6_sim::engine::AttackMode::Ranged,
         attacker,
         target: c6_sim::engine::AttackTarget::Unit(defender),
     };
@@ -565,6 +566,7 @@ fn captured_city_raze_removes_entities_and_roundtrips_snapshot() {
     s.execute(
         PlayerId(0),
         EngineCommand::Attack {
+            mode: c6_sim::engine::AttackMode::Melee,
             attacker: id,
             target: c6_sim::engine::AttackTarget::City(city),
         },
@@ -922,6 +924,7 @@ fn protected_support_cannot_bypass_the_defending_military_unit() {
         s.execute(
             PlayerId(0),
             EngineCommand::Attack {
+                mode: c6_sim::engine::AttackMode::Melee,
                 attacker,
                 target: c6_sim::engine::AttackTarget::Unit(support)
             }

@@ -27,3 +27,5 @@ Pending city dispositions take priority over pending civilian dispositions for t
 `representative_commands` returns every bounded finite choice and one deterministic sample per compound family for compatibility. Neither it nor `Decision.legal_commands` is an exhaustive enumeration. Policies requiring arbitrary quantities, names, ballots or policy sets should use the structured family constraints.
 
 The observation constructor and each domain adapter must be reviewed separately from the representational coverage of `ActionFamily`. Having a typed variant for a domain does not establish complete discovery of its available commands. Native parity and complete Civilization VI coverage are not claimed.
+
+Ordinary attack families include a required `mode` alongside attacker and targets. Hybrid units yield separate melee and ranged families, so sampling, membership and representative commands preserve the external policy's exact choice. `Command::Attack` also requires `mode`; a defensive melee stat alone does not permit a melee attack. Unsupported modes reject without gameplay or RNG mutation.

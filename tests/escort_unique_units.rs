@@ -326,6 +326,7 @@ fn jong_bonus_changes_public_ranged_combat_damage() {
     };
     order(&mut unlinked_sim, Tactical::UnlinkEscort { unit: j });
     let command = Command::Attack {
+        mode: c6_sim::engine::AttackMode::Ranged,
         attacker: j,
         target: c6_sim::engine::AttackTarget::Unit(e),
     };

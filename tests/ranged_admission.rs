@@ -84,6 +84,7 @@ fn known_blockers_prune_the_same_attack_that_admission_rejects() {
     let (mut s, attacker, target, mid) = fixture();
     assert!(!advertised(&s, attacker, target).is_empty());
     let command = Command::Attack {
+        mode: c6_sim::engine::AttackMode::Ranged,
         attacker,
         target: AttackTarget::Unit(target),
     };
@@ -110,6 +111,7 @@ fn unknown_blockers_do_not_turn_validation_into_a_truth_oracle() {
         .visible
         .remove(&mid);
     let command = Command::Attack {
+        mode: c6_sim::engine::AttackMode::Ranged,
         attacker,
         target: AttackTarget::Unit(target),
     };

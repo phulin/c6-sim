@@ -124,6 +124,7 @@ fn capture(sim: &mut Simulator, city: CityId, unit: UnitId) {
     sim.execute(
         PlayerId(0),
         Command::Attack {
+            mode: c6_sim::engine::AttackMode::Melee,
             attacker: unit,
             target: AttackTarget::City(city),
         },

@@ -1312,6 +1312,12 @@ pub fn stock_ruleset() -> Ruleset {
         rules.units.insert(
             id.into(),
             UnitDef {
+                attack_modes: crate::rules::ordinary_attack_modes(
+                    class,
+                    melee,
+                    if class == UnitClass::Siege { 0 } else { ranged },
+                    if class == UnitClass::Siege { ranged } else { 0 },
+                ),
                 support_aura: None,
                 free_disembark: false,
                 naval_prize_capture: false,

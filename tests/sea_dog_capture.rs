@@ -73,6 +73,7 @@ fn attack(s: &mut Simulator, a: UnitId, b: UnitId) {
     s.execute(
         PlayerId(0),
         Command::Attack {
+            mode: s.rules.units[&s.game.units.get(a).unwrap().kind].attack_modes[0],
             attacker: a,
             target: AttackTarget::Unit(b),
         },
@@ -198,6 +199,8 @@ fn ineligible_kills_do_not_draw_prize_rng() {
             }
             _ => {
                 r.units.get_mut("sea_dog").unwrap().ranged = 0;
+                r.units.get_mut("sea_dog").unwrap().attack_modes =
+                    vec![c6_sim::engine::AttackMode::Melee];
                 g.units.get_mut(a).unwrap().hp = 1;
             }
         }
@@ -436,6 +439,7 @@ fn sealed_prize_ring_skips_capture_roll_and_birth_callbacks() {
             .execute(
                 PlayerId(0),
                 Command::Attack {
+                    mode: s.rules.units[&s.game.units.get(a).unwrap().kind].attack_modes[0],
                     attacker: a,
                     target: AttackTarget::Unit(b),
                 },

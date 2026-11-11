@@ -405,6 +405,7 @@ fn barbarian_auto_razes_nonoriginal_even_if_it_is_the_current_seat() {
     sim.execute(
         barb,
         Command::Attack {
+            mode: c6_sim::engine::AttackMode::Melee,
             attacker,
             target: AttackTarget::City(target),
         },
@@ -432,6 +433,7 @@ fn naval_barbarian_auto_raze_leaves_the_ship_on_water() {
     sim.execute(
         barb,
         Command::Attack {
+            mode: c6_sim::engine::AttackMode::Melee,
             attacker,
             target: AttackTarget::City(target),
         },

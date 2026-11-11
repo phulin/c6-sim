@@ -205,86 +205,113 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
             && (d.melee > 0 || d.ranged.max(d.bombard) > 0)
             && can_attack_after_moving_observed(rules, o, *id)
         {
-            let ranged = d.ranged.max(d.bombard) > 0;
-            let range = if ranged {
-                o.owned_unit_stats.get(id).map_or(d.range, |s| s.range)
-            } else {
-                1
-            };
-            let mut targets: Vec<_> = o
-                .units
-                .iter()
-                .filter(|(target, v)| {
-                    at_war(o, v.owner)
-                        && support_attack_allowed_observed(rules, o, *id, *target)
-                        && rules.units.get(&v.kind).is_some_and(|d| {
-                            (d.domain != Domain::Air
-                                || (ranged
-                                    && v.patrolling
-                                    && !crate::air::protected_patrol_observed(o, v.plot)))
-                                && !matches!(d.class, UnitClass::Civilian | UnitClass::Religious)
-                        })
-                        && distance(o, u.plot, v.plot).is_some_and(|n| n <= range)
-                })
-                .map(|(id, _)| crate::engine::AttackTarget::Unit(*id))
-                .collect();
-            targets.extend(
-                o.cities
-                    .iter()
-                    .filter(|(_, c)| {
-                        at_war(o, c.owner)
-                            && o.visible.contains(&c.plot)
-                            && (!ranged || c.hp > 1)
-                            && distance(o, u.plot, c.plot).is_some_and(|n| n <= range)
-                    })
-                    .map(|(id, _)| crate::engine::AttackTarget::City(*id)),
-            );
-            let mut unconfirmed = Vec::new();
-            targets.retain(|target| {
-                let plot = match target {
-                    crate::engine::AttackTarget::Unit(id) => {
-                        o.units.iter().find(|(i, _)| i == id).unwrap().1.plot
-                    }
-                    crate::engine::AttackTarget::City(id) => {
-                        o.cities.iter().find(|(i, _)| i == id).unwrap().1.plot
-                    }
-                };
-                match if ranged && range <= 2 {
-                    crate::geography::observed_line_of_sight(o, u.plot, plot)
-                } else {
-                    crate::geography::Sight::Clear
-                } {
-                    crate::geography::Sight::Clear => true,
-                    crate::geography::Sight::Blocked => false,
-                    crate::geography::Sight::Unconfirmed => {
-                        unconfirmed.push(target.clone());
-                        false
-                    }
+            for mode in &d.attack_modes {
+                let ranged = *mode != crate::engine::AttackMode::Melee;
+                let stats = o.owned_unit_stats.get(id);
+                if match mode {
+                    crate::engine::AttackMode::Melee => stats.map_or(d.melee, |s| s.melee),
+                    crate::engine::AttackMode::Ranged => stats.map_or(d.ranged, |s| s.ranged),
+                    crate::engine::AttackMode::Bombard => stats.map_or(d.bombard, |s| s.bombard),
+                } <= 0
+                {
+                    continue;
                 }
-            });
-            if !unconfirmed.is_empty() {
-                out.push(Family {
-                    availability: Availability::Unconfirmed {
-                        reason: "Ranged line of sight needs current tile knowledge".into(),
-                    },
-                    resolves: Vec::new(),
-                    choices: ActionFamily::Attack(crate::action_space::AttackOptions {
-                        attacker: *id,
-                        targets: unconfirmed,
-                    }),
+                let range = if ranged {
+                    o.owned_unit_stats.get(id).map_or(d.range, |s| s.range)
+                } else {
+                    1
+                };
+                let mut targets: Vec<_> = o
+                    .units
+                    .iter()
+                    .filter(|(target, v)| {
+                        at_war(o, v.owner)
+                            && support_attack_allowed_observed(rules, o, *id, *target)
+                            && rules.units.get(&v.kind).is_some_and(|d| {
+                                (d.domain != Domain::Air
+                                    || (ranged
+                                        && v.patrolling
+                                        && !crate::air::protected_patrol_observed(o, v.plot)))
+                                    && !matches!(
+                                        d.class,
+                                        UnitClass::Civilian | UnitClass::Religious
+                                    )
+                            })
+                            && distance(o, u.plot, v.plot).is_some_and(|n| n <= range)
+                    })
+                    .map(|(id, _)| crate::engine::AttackTarget::Unit(*id))
+                    .collect();
+                targets.extend(
+                    o.cities
+                        .iter()
+                        .filter(|(_, c)| {
+                            at_war(o, c.owner)
+                                && o.visible.contains(&c.plot)
+                                && (!ranged || c.hp > 1)
+                                && distance(o, u.plot, c.plot).is_some_and(|n| n <= range)
+                        })
+                        .map(|(id, _)| crate::engine::AttackTarget::City(*id)),
+                );
+                let mut unconfirmed = Vec::new();
+                targets.retain(|target| {
+                    let plot = match target {
+                        crate::engine::AttackTarget::Unit(id) => {
+                            o.units.iter().find(|(i, _)| i == id).unwrap().1.plot
+                        }
+                        crate::engine::AttackTarget::City(id) => {
+                            o.cities.iter().find(|(i, _)| i == id).unwrap().1.plot
+                        }
+                    };
+                    if !ranged
+                        && o.known_tiles
+                            .get(&plot)
+                            .zip(o.unit_movement.get(id))
+                            .is_some_and(|(tile, caps)| {
+                                !crate::query::terrain_entry_allowed(caps, tile)
+                            })
+                    {
+                        return false;
+                    }
+                    match if ranged && range <= 2 {
+                        crate::geography::observed_line_of_sight(o, u.plot, plot)
+                    } else {
+                        crate::geography::Sight::Clear
+                    } {
+                        crate::geography::Sight::Clear => true,
+                        crate::geography::Sight::Blocked => false,
+                        crate::geography::Sight::Unconfirmed => {
+                            unconfirmed.push(target.clone());
+                            false
+                        }
+                    }
                 });
-            }
-            if !targets.is_empty() {
-                out.push(Family {
-                    availability: Availability::Conditional {
-                        reason: "Target access or private abilities may prevent this order".into(),
-                    },
-                    resolves: Vec::new(),
-                    choices: ActionFamily::Attack(crate::action_space::AttackOptions {
-                        attacker: *id,
-                        targets,
-                    }),
-                });
+                if !unconfirmed.is_empty() {
+                    out.push(Family {
+                        availability: Availability::Unconfirmed {
+                            reason: "Ranged line of sight needs current tile knowledge".into(),
+                        },
+                        resolves: Vec::new(),
+                        choices: ActionFamily::Attack(crate::action_space::AttackOptions {
+                            mode: *mode,
+                            attacker: *id,
+                            targets: unconfirmed,
+                        }),
+                    });
+                }
+                if !targets.is_empty() {
+                    out.push(Family {
+                        availability: Availability::Conditional {
+                            reason: "Target access or private abilities may prevent this order"
+                                .into(),
+                        },
+                        resolves: Vec::new(),
+                        choices: ActionFamily::Attack(crate::action_space::AttackOptions {
+                            mode: *mode,
+                            attacker: *id,
+                            targets,
+                        }),
+                    });
+                }
             }
         }
         if let Some(tile) = o.known_tiles.get(&u.plot) {

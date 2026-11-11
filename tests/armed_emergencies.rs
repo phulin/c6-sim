@@ -160,6 +160,7 @@ fn normal_citystate_capture_enters_external_ballots_and_liberation_awards_once()
     sim.execute(
         PlayerId(0),
         Command::Attack {
+            mode: c6_sim::engine::AttackMode::Melee,
             attacker: conqueror,
             target: AttackTarget::City(captured),
         },
@@ -203,6 +204,7 @@ fn normal_citystate_capture_enters_external_ballots_and_liberation_awards_once()
     sim.execute(
         PlayerId(1),
         Command::Attack {
+            mode: c6_sim::engine::AttackMode::Melee,
             attacker: liberator,
             target: AttackTarget::City(captured),
         },
@@ -609,6 +611,7 @@ fn nuclear_capital_capture_requires_external_disposition_and_rewards_contributor
     sim.execute(
         PlayerId(1),
         Command::Attack {
+            mode: c6_sim::engine::AttackMode::Melee,
             attacker,
             target: AttackTarget::City(capital),
         },
@@ -890,6 +893,7 @@ fn actual_unit_kill_contributes_and_overlapping_coalition_borders_restore_origin
     sim.execute(
         PlayerId(1),
         Command::Attack {
+            mode: c6_sim::engine::AttackMode::Melee,
             attacker,
             target: AttackTarget::Unit(victim),
         },

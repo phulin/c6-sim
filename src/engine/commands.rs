@@ -13,6 +13,7 @@ pub enum Currency {
     Faith,
 }
 pub use crate::model::CitizenFocus;
+pub use crate::rules::AttackMode;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 // Direct command payloads preserve the allocation-free public action representation.
 #[allow(clippy::large_enum_variant)]
@@ -22,6 +23,7 @@ pub enum Command {
         to: PlotId,
     },
     Attack {
+        mode: AttackMode,
         attacker: UnitId,
         target: AttackTarget,
     },

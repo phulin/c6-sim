@@ -196,6 +196,7 @@ fn ordinary_kills_and_retaliation_keep_the_actual_opposing_kind() {
             s.execute(
                 PlayerId(owner),
                 Command::Attack {
+                    mode: c6_sim::engine::AttackMode::Melee,
                     attacker: a,
                     target: AttackTarget::Unit(b),
                 },

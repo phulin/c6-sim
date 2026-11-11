@@ -142,6 +142,7 @@ fn ground_ranged_attacks_exposed_patrol_but_melee_and_based_targets_reject() {
     air::reconcile(&r, &mut g);
     patrol(&mut g, d, 2);
     let cmd = c6_sim::engine::Command::Attack {
+        mode: c6_sim::engine::AttackMode::Ranged,
         attacker: a,
         target: c6_sim::engine::AttackTarget::Unit(d),
     };
@@ -152,6 +153,7 @@ fn ground_ranged_attacks_exposed_patrol_but_melee_and_based_targets_reject() {
     };
     let before = sim.game.rng.clone();
     let rejected = c6_sim::engine::Command::Attack {
+        mode: c6_sim::engine::AttackMode::Ranged,
         attacker: melee,
         target: c6_sim::engine::AttackTarget::Unit(d),
     };
@@ -342,6 +344,7 @@ fn naval_fire_targets_water_patrol_without_retaliation() {
     patrol(&mut g, d, 2);
     g.board.get_mut(PlotId(2)).unwrap().terrain = Terrain::Coast;
     let cmd = c6_sim::engine::Command::Attack {
+        mode: c6_sim::engine::AttackMode::Ranged,
         attacker: a,
         target: c6_sim::engine::AttackTarget::Unit(d),
     };

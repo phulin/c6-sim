@@ -365,6 +365,7 @@ fn movement_and_attack_commands_do_not_receive_recovery_on_immediate_activation(
     sim.execute(
         OWNER,
         Command::Attack {
+            mode: c6_sim::engine::AttackMode::Ranged,
             attacker: ship,
             target: c6_sim::engine::AttackTarget::Unit(target),
         },

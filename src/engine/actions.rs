@@ -81,6 +81,11 @@ fn target_data(game: &Game, target: &AttackTarget) -> Result<(PlayerId, PlotId, 
 /// own validated payloads, while legacy commands retain the original input.
 #[allow(clippy::large_enum_variant)]
 pub(super) enum PreparedAction<'r, C> {
+    Attack {
+        attacker: UnitId,
+        target: AttackTarget,
+        method: crate::tactics::AttackMethod,
+    },
     FoundCity {
         settler: UnitId,
         plot: PlotId,
@@ -194,7 +199,11 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 plan,
             });
         }
-        Command::Attack { attacker, target } => {
+        Command::Attack {
+            attacker,
+            target,
+            mode,
+        } => {
             let u = own_unit(game, actor, *attacker)?;
             let d = rules.units.get(&u.kind).ok_or("unknown attacker kind")?;
             require(u.kind != "spy", "use Espionage commands for spies")?;
@@ -215,7 +224,7 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                     "target unit is concealed",
                 )?;
                 require(
-                    crate::air::direct_target_allowed(rules, game, *attacker, *t),
+                    crate::air::direct_target_allowed(rules, game, *attacker, *t, *mode),
                     "aircraft require a ranged attack against an exposed patrol",
                 )?;
                 require(
@@ -230,7 +239,20 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 !u.movement.is_empty() && u.attacks_remaining > 0,
                 "unit cannot attack",
             )?;
-            let ranged = d.ranged.max(d.bombard) > 0;
+            require(
+                d.attack_modes.contains(mode),
+                "unit does not support attack mode",
+            )?;
+            let stats = query::unit_stats(rules, game, *attacker).unwrap();
+            require(
+                match mode {
+                    AttackMode::Melee => stats.melee,
+                    AttackMode::Ranged => stats.ranged,
+                    AttackMode::Bombard => stats.bombard,
+                } > 0,
+                "attack mode has no strength",
+            )?;
+            let ranged = *mode != AttackMode::Melee;
             if ranged && query::unit_stats(rules, game, *attacker).unwrap().range <= 2 {
                 match crate::geography::actor_line_of_sight(game, actor, u.plot, plot) {
                     crate::geography::Sight::Clear => {}
@@ -264,13 +286,27 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 }),
                 "target out of range",
             )?;
+            if !ranged {
+                let capabilities = query::movement_capabilities(rules, game, *attacker)
+                    .ok_or("unknown movement capabilities")?;
+                require(
+                    game.board
+                        .get(plot)
+                        .is_some_and(|tile| query::terrain_entry_allowed(&capabilities, tile)),
+                    "melee target terrain is impassable",
+                )?;
+            }
             if matches!(target, AttackTarget::City(_)) && ranged {
                 require(
                     target_data(game, target)?.2 > 1,
                     "ranged attacks cannot capture cities",
                 )?;
             }
-            Ok(())
+            return Ok(PreparedAction::Attack {
+                attacker: *attacker,
+                target: target.clone(),
+                method: (*mode).into(),
+            });
         }
         Command::FoundCity { settler, name } => {
             own_unit(game, actor, *settler)?;
@@ -612,6 +648,11 @@ pub(super) fn apply(
     let mut events = Vec::new();
     let mut movement = None;
     match action {
+        PreparedAction::Attack {
+            attacker,
+            target,
+            method,
+        } => combat(rules, game, attacker, target, method, &mut events),
         PreparedAction::FoundCity {
             settler,
             plot,
@@ -744,7 +785,7 @@ fn apply_legacy(
     events: &mut Vec<String>,
 ) {
     match cmd {
-        Command::Attack { attacker, target } => combat(rules, game, attacker, target, events),
+        Command::Attack { .. } => unreachable!("attacks carry a prepared method"),
         Command::SkipUnit { unit } => {
             game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
         }
@@ -1007,6 +1048,7 @@ fn combat(
     game: &mut Game,
     id: UnitId,
     target: AttackTarget,
+    method: crate::tactics::AttackMethod,
     events: &mut Vec<String>,
 ) {
     let attacker = game.units.get(id).unwrap().clone();
@@ -1020,7 +1062,6 @@ fn combat(
     };
     let defender = defending_killer.unit.as_ref().map(|(_, u)| u.clone());
     let def = query::unit_stats(rules, game, id).unwrap();
-    let method = crate::tactics::AttackMethod::unit_attack(def.ranged, def.bombard);
     let ranged = method != crate::tactics::AttackMethod::Melee;
     let (_, plot, _) = target_data(game, &target).unwrap();
     let opponent = match target {
@@ -1040,7 +1081,11 @@ fn combat(
         to: plot,
     };
     let mut attack = if ranged {
-        def.ranged.max(def.bombard)
+        if method == crate::tactics::AttackMethod::Bombard {
+            def.bombard
+        } else {
+            def.ranged
+        }
     } else {
         def.melee
     } + crate::tactics::combat_modifier(rules, game, id, &attack_ctx);
@@ -1055,7 +1100,9 @@ fn combat(
     if let Some(enemy) = opponent {
         attack += super::combat_context::class_modifier(rules, game, id, enemy);
     }
-    if target_city.is_some() && rules.units[&attacker.kind].class == crate::rules::UnitClass::Ranged
+    if target_city.is_some()
+        && method == crate::tactics::AttackMethod::Ranged
+        && rules.units[&attacker.kind].class == crate::rules::UnitClass::Ranged
     {
         attack -= 17;
     }
@@ -1218,8 +1265,8 @@ fn combat(
         }
         AttackTarget::City(c) => {
             let already_zero = game.cities.get(c).unwrap().hp <= 0;
-            let bypass = crate::tactics::bypasses_walls(rules, game, id, c);
-            let wall_percent = crate::tactics::siege_wall_multiplier(rules, game, id, c);
+            let bypass = crate::tactics::bypasses_walls(rules, game, id, c, method);
+            let wall_percent = crate::tactics::siege_wall_multiplier(rules, game, id, c, method);
             let city = game.cities.get_mut(c).unwrap();
             let absorbed = if bypass {
                 0

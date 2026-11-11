@@ -182,6 +182,7 @@ fn attack_and_defense_receive_contextual_military_strength() {
         let mut boosted = Simulator::new(Arc::new(r), g.clone()).unwrap();
         let mut baseline = Simulator::new(Arc::new(plain), g).unwrap();
         let cmd = Command::Attack {
+            mode: c6_sim::engine::AttackMode::Melee,
             attacker: a,
             target: AttackTarget::Unit(b),
         };

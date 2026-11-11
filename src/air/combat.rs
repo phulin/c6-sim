@@ -31,6 +31,7 @@ pub fn direct_target_allowed(
     game: &Game,
     attacker: UnitId,
     target: UnitId,
+    mode: crate::rules::AttackMode,
 ) -> bool {
     let Some(v) = game.units.get(target) else {
         return false;
@@ -43,7 +44,8 @@ pub fn direct_target_allowed(
     };
     let d = &rules.units[&u.kind];
     d.domain != Domain::Air
-        && d.ranged.max(d.bombard) > 0
+        && mode != crate::rules::AttackMode::Melee
+        && d.attack_modes.contains(&mode)
         && ranged_target_allowed(rules, game, target)
 }
 pub fn ranged_target_allowed(rules: &Ruleset, game: &Game, target: UnitId) -> bool {

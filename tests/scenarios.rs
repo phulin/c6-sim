@@ -279,6 +279,7 @@ fn melee_capture_updates_city_ownership_and_capital_references() {
     let before = sim.snapshot_json().unwrap();
     let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
     let command = Command::Attack {
+        mode: c6_sim::engine::AttackMode::Melee,
         attacker,
         target: AttackTarget::City(city),
     };

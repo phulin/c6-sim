@@ -87,6 +87,7 @@ fn naval_raider_stays_visible_to_opponent_until_its_next_activation() {
     sim.execute(
         actor,
         Command::Attack {
+            mode: c6_sim::engine::AttackMode::Ranged,
             attacker: raider,
             target: AttackTarget::Unit(frigate),
         },
@@ -108,6 +109,7 @@ fn naval_raider_stays_visible_to_opponent_until_its_next_activation() {
             .any(|(id, _)| *id == raider)
     );
     let counterattack = Command::Attack {
+        mode: c6_sim::engine::AttackMode::Ranged,
         attacker: frigate,
         target: AttackTarget::Unit(raider),
     };

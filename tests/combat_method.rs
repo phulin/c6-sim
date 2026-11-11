@@ -240,6 +240,7 @@ fn normal_unit_orders_distinguish_ranged_bombard_and_naval_ranged() {
         plain.decision();
         assert_eq!(before, plain.game.rng);
         let command = Command::Attack {
+            mode: plain.rules.units[attacker_kind].attack_modes[0],
             attacker,
             target: AttackTarget::Unit(defender),
         };
