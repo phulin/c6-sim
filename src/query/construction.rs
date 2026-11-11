@@ -778,6 +778,31 @@ struct ConstructionContext<'a> {
     map: &'a PlacementMap<'a>,
 }
 
+/// The installed Mandate ability adds an earlier ordinary Canal technology route.
+/// Custom technologies and all other installed requirements retain authority.
+fn district_requirements_met(rules: &Ruleset, player: &Player, kind: &str) -> bool {
+    let Some(def) = rules.districts.get(kind) else {
+        return false;
+    };
+    let requirements = &def.requirements;
+    if requirements.technology.as_deref() == Some("steam_power")
+        && civilization::is_kind(rules, civilization::ContentKind::District, kind, "canal")
+        && civilization::traits::has(rules, player, civilization::traits::Trait::MandateHeaven)
+    {
+        (player.technologies.contains("masonry") || player.technologies.contains("steam_power"))
+            && requirements
+                .civic
+                .as_ref()
+                .is_none_or(|key| player.civics.contains(key))
+            && requirements
+                .resource
+                .as_ref()
+                .is_none_or(|key| player.resources.get(key).is_some_and(|amount| *amount > 0))
+    } else {
+        super::requirements_met(player, requirements)
+    }
+}
+
 fn district_placement(
     context: &ConstructionContext<'_>,
     plot: PlotId,
@@ -808,7 +833,7 @@ fn district_placement_inner(
     if !civilization::content_available(rules, player, ContentKind::District, kind) {
         return Err("district unavailable to this civilization".into());
     }
-    if !super::requirements_met(player, &def.requirements) {
+    if !district_requirements_met(rules, player, kind) {
         return Err("district prerequisites unmet".into());
     }
     if kind == "city_center"
@@ -1670,7 +1695,11 @@ fn eligibility(
             return Ok(assessment);
         }
     };
-    if !super::requirements_met(player, requirements) {
+    let prerequisites_met = match item {
+        Production::District { kind, .. } => district_requirements_met(rules, player, kind),
+        _ => super::requirements_met(player, requirements),
+    };
+    if !prerequisites_met {
         return Err("acquisition prerequisites unmet".into());
     }
     if let AcquisitionMethod::Purchase { faith } = method

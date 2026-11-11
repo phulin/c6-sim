@@ -1,0 +1,453 @@
+//! Independent public-reference profile, without native parity claims.
+use c6_sim::{
+    MovementPoints, Simulator, canals,
+    engine::{self, Command},
+    ids::*,
+    model::*,
+    production, query,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    visibility,
+};
+use std::sync::Arc;
+
+fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
+    let rules = Ruleset::stock();
+    let mut sim = Simulator::new(
+        Arc::new(rules.clone()),
+        new_game(
+            &rules,
+            GameConfig {
+                width: 20,
+                height: 14,
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                tribal_villages: false,
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    // A controlled owned arena preserves entity identities but replaces geography.
+    let center = PlotId(6 * 20 + 8);
+    let old = sim.game.cities.get(city).unwrap().plot;
+    sim.game.board.get_mut(old).unwrap().city = None;
+    sim.game.cities.get_mut(city).unwrap().plot = center;
+    sim.game.board.river_edges.clear();
+    sim.game.board.cliff_edges.clear();
+    for (_, player) in sim.game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
+    for p in &mut sim.game.board.plots {
+        *p = Plot {
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        };
+    }
+    sim.game.board.get_mut(center).unwrap().city = Some(city);
+    let center_district = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .districts
+        .iter()
+        .copied()
+        .find(|id| sim.game.districts.get(*id).unwrap().kind == "city_center")
+        .unwrap();
+    sim.game.districts.get_mut(center_district).unwrap().plot = center;
+    sim.game.board.get_mut(center).unwrap().district = Some(center_district);
+    sim.game.cities.get_mut(city).unwrap().territory.clear();
+    for i in 0..sim.game.board.plots.len() {
+        let p = PlotId(i as u32);
+        if sim.game.board.distance(center, p).is_some_and(|d| d <= 3) {
+            sim.game.cities.get_mut(city).unwrap().territory.insert(p);
+            sim.game.board.get_mut(p).unwrap().owner = Some(actor);
+        }
+    }
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player
+        .technologies
+        .extend(rules.technologies.keys().cloned());
+    player.civics.extend(rules.civics.keys().cloned());
+    player.research = Default::default();
+    player.civic_research = Default::default();
+    c6_sim::city_economy::assign_citizens(&rules, &mut sim.game, city);
+    visibility::refresh_visibility(&rules, &mut sim.game);
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.civilization = "china".into();
+    p.leader = "qin_shi_huang".into();
+    p.technologies.remove("steam_power");
+    (rules, sim.game, actor, city)
+}
+fn at(game: &Game, plot: PlotId, direction: usize) -> PlotId {
+    game.board
+        .id_at(game.board.hex(plot).unwrap().neighbor(direction))
+        .unwrap()
+}
+fn water(game: &mut Game, plot: PlotId) {
+    game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+}
+fn finish(rules: &Ruleset, game: &mut Game, city: CityId) {
+    let item = game.cities.get(city).unwrap().production.clone().unwrap();
+    let cost = query::production_cost_in_city(rules, game, city, &item).unwrap();
+    production::add(rules, game, city, cost).unwrap();
+    assert!(engine::complete_city_production(
+        rules,
+        game,
+        city,
+        &mut vec![]
+    ));
+}
+fn ordinary(game: &Game, plot: PlotId) -> Production {
+    let ports = canals::ordinary_ports(game.board.geometry(), plot, None, |id| {
+        game.board.get(id).cloned()
+    })
+    .unwrap();
+    Production::District {
+        kind: "canal".into(),
+        plot,
+        layout: DistrictLayout::NavalPassage { ports },
+    }
+}
+
+fn arena() -> (Ruleset, Game, PlayerId, CityId, PlotId, Production) {
+    let (mut rules, mut game, actor, city) = fixture();
+    rules.technologies.insert(
+        "custom_technology".into(),
+        rules.technologies["writing"].clone(),
+    );
+    rules.technologies.insert(
+        "custom_unlock".into(),
+        rules.technologies["writing"].clone(),
+    );
+    rules
+        .civics
+        .insert("custom_civic".into(), rules.civics["code_of_laws"].clone());
+    rules
+        .resources
+        .insert("custom_resource".into(), rules.resources["iron"].clone());
+    let plot = at(&game, at(&game, game.cities.get(city).unwrap().plot, 0), 0);
+    for direction in [1, 4] {
+        let port = at(&game, plot, direction);
+        water(&mut game, port);
+    }
+    let item = ordinary(&game, plot);
+    visibility::refresh_visibility(&rules, &mut game);
+    (rules, game, actor, city, plot, item)
+}
+fn command(city: CityId, item: &Production) -> Command {
+    Command::SetProduction {
+        city,
+        production: item.clone(),
+    }
+}
+fn menu(sim: &Simulator, city: CityId, item: &Production) -> bool {
+    sim.decision_frame()
+        .unwrap()
+        .action_space()
+        .contains(&command(city, item))
+}
+#[test]
+fn early_canal_commands_pause_snapshot_complete_and_naval_traversal() {
+    let (rules, game, actor, city, plot, item) = arena();
+    let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
+    let before = sim.snapshot_json().unwrap();
+    assert!(menu(&sim, city, &item));
+    assert!(menu(&sim, city, &item));
+    assert_eq!(
+        before,
+        sim.snapshot_json().unwrap(),
+        "queries preserve RNG and state"
+    );
+    let definition = serde_json::to_string(&sim.rules.districts["canal"]).unwrap();
+    sim.execute(actor, command(city, &item)).unwrap();
+    production::add(&rules, &mut sim.game, city, 100).unwrap();
+    let invested = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .production_bank
+        .investment(&item)
+        .unwrap()
+        .clone();
+    sim.execute(actor, command(city, &Production::Unit("scout".into())))
+        .unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert!(menu(&sim, city, &item));
+    sim.execute(actor, command(city, &item)).unwrap();
+    assert_eq!(
+        serde_json::to_value(
+            sim.game
+                .cities
+                .get(city)
+                .unwrap()
+                .production_bank
+                .investment(&item)
+                .unwrap()
+        )
+        .unwrap(),
+        serde_json::to_value(&invested).unwrap()
+    );
+    finish(&rules, &mut sim.game, city);
+    assert!(canals::naval_passage(&rules, &sim.game, plot));
+    assert!(
+        !sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .technologies
+            .contains("steam_power")
+    );
+    let Production::District {
+        layout: DistrictLayout::NavalPassage { ports },
+        ..
+    } = item
+    else {
+        unreachable!()
+    };
+    let ship = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "galley".into(),
+        plot: ports[0],
+        hp: 100,
+        movement: MovementPoints::from_whole(8),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().units.push(ship);
+    visibility::refresh_visibility(&rules, &mut sim.game);
+    sim.execute(
+        actor,
+        Command::MoveUnit {
+            unit: ship,
+            to: plot,
+        },
+    )
+    .unwrap();
+    sim.execute(
+        actor,
+        Command::MoveUnit {
+            unit: ship,
+            to: ports[1],
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(ship).unwrap().plot, ports[1]);
+    assert_eq!(
+        definition,
+        serde_json::to_string(&sim.rules.districts["canal"]).unwrap()
+    );
+}
+#[test]
+fn missing_unlock_other_leaders_and_topology_reject_atomically() {
+    for control in ["masonry", "qin_unifier", "yongle", "victoria", "hills"] {
+        let (rules, mut game, actor, city, plot, item) = arena();
+        match control {
+            "masonry" => {
+                game.players
+                    .get_mut(actor)
+                    .unwrap()
+                    .technologies
+                    .remove("masonry");
+            }
+            "hills" => game.board.get_mut(plot).unwrap().hills = true,
+            "victoria" => {
+                let player = game.players.get_mut(actor).unwrap();
+                player.leader = "victoria".into();
+                player.civilization = "england".into();
+            }
+            leader => game.players.get_mut(actor).unwrap().leader = leader.into(),
+        }
+        visibility::refresh_visibility(&rules, &mut game);
+        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+        let before = sim.snapshot_json().unwrap();
+        assert!(!menu(&sim, city, &item), "{control}");
+        assert!(
+            sim.execute(actor, command(city, &item)).is_err(),
+            "{control}"
+        );
+        assert_eq!(before, sim.snapshot_json().unwrap(), "{control}");
+    }
+}
+#[test]
+fn installed_custom_prerequisites_and_ability_removal_remain_authoritative() {
+    for control in [
+        "civic",
+        "resource",
+        "technology",
+        "ability",
+        "unrelated_family",
+    ] {
+        let (mut rules, game, actor, city, _, item) = arena();
+        match control {
+            "civic" => {
+                rules.districts.get_mut("canal").unwrap().requirements.civic =
+                    Some("custom_civic".into())
+            }
+            "resource" => {
+                rules
+                    .districts
+                    .get_mut("canal")
+                    .unwrap()
+                    .requirements
+                    .resource = Some("custom_resource".into())
+            }
+            "technology" => {
+                rules
+                    .districts
+                    .get_mut("canal")
+                    .unwrap()
+                    .requirements
+                    .technology = Some("custom_technology".into())
+            }
+            "ability" => rules
+                .leaders
+                .get_mut("qin_shi_huang")
+                .unwrap()
+                .abilities
+                .clear(),
+            _ => {}
+        }
+        let item = if control == "unrelated_family" {
+            let def = rules.districts["canal"].clone();
+            rules.districts.insert("custom_lock".into(), def);
+            let Production::District { plot, layout, .. } = item else {
+                unreachable!()
+            };
+            Production::District {
+                kind: "custom_lock".into(),
+                plot,
+                layout,
+            }
+        } else {
+            item
+        };
+        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+        assert!(!menu(&sim, city, &item), "{control}");
+        assert!(
+            sim.execute(actor, command(city, &item)).is_err(),
+            "{control}"
+        );
+    }
+}
+
+#[test]
+fn original_unlock_custom_technology_and_district_replacement_follow_definitions() {
+    for control in ["original", "custom", "replacement", "no_technology"] {
+        let (mut rules, mut game, actor, city, _, mut item) = arena();
+        match control {
+            "original" => {
+                let player = game.players.get_mut(actor).unwrap();
+                player.technologies.remove("masonry");
+                player.technologies.insert("steam_power".into());
+                player.leader = "yongle".into();
+            }
+            "custom" => {
+                rules
+                    .districts
+                    .get_mut("canal")
+                    .unwrap()
+                    .requirements
+                    .technology = Some("custom_unlock".into());
+                game.players
+                    .get_mut(actor)
+                    .unwrap()
+                    .technologies
+                    .insert("custom_unlock".into());
+                game.players
+                    .get_mut(actor)
+                    .unwrap()
+                    .technologies
+                    .remove("masonry");
+            }
+            "replacement" => {
+                rules
+                    .districts
+                    .insert("qin_lock".into(), rules.districts["canal"].clone());
+                rules.unique_content.insert(
+                    "qin_lock".into(),
+                    c6_sim::civilization::UniqueContent {
+                        constructible: true,
+                        kind: c6_sim::civilization::ContentKind::District,
+                        civilization: Some("china".into()),
+                        leader: None,
+                        replaces: Some("canal".into()),
+                    },
+                );
+                let Production::District { kind, .. } = &mut item else {
+                    unreachable!()
+                };
+                *kind = "qin_lock".into();
+            }
+            _ => {
+                rules
+                    .districts
+                    .get_mut("canal")
+                    .unwrap()
+                    .requirements
+                    .technology = None;
+                game.players
+                    .get_mut(actor)
+                    .unwrap()
+                    .technologies
+                    .remove("masonry");
+            }
+        }
+        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+        assert!(menu(&sim, city, &item), "{control}");
+        sim.execute(actor, command(city, &item)).unwrap();
+    }
+    // The added route never removes the original route for Qin either.
+    let (rules, mut game, actor, city, _, item) = arena();
+    let player = game.players.get_mut(actor).unwrap();
+    player.technologies.remove("masonry");
+    player.technologies.insert("steam_power".into());
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    assert!(menu(&sim, city, &item));
+    sim.execute(actor, command(city, &item)).unwrap();
+}
+
+#[test]
+fn paused_site_rechecks_early_unlock_and_preserves_investment_on_rejection() {
+    let (rules, mut game, actor, city, _, item) = arena();
+    production::select(&rules, &mut game, city, item.clone()).unwrap();
+    production::add(&rules, &mut game, city, 100).unwrap();
+    production::select(&rules, &mut game, city, Production::Unit("scout".into())).unwrap();
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .remove("masonry");
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let before = sim.snapshot_json().unwrap();
+    assert!(!menu(&sim, city, &item));
+    assert!(sim.execute(actor, command(city, &item)).is_err());
+    assert_eq!(before, sim.snapshot_json().unwrap());
+}
+
+#[test]
+fn masonry_route_still_requires_and_accepts_custom_civic_and_resource() {
+    let (mut rules, mut game, actor, city, _, item) = arena();
+    let requirements = &mut rules.districts.get_mut("canal").unwrap().requirements;
+    requirements.civic = Some("custom_civic".into());
+    requirements.resource = Some("custom_resource".into());
+    let player = game.players.get_mut(actor).unwrap();
+    player.civics.insert("custom_civic".into());
+    player.resources.insert("custom_resource".into(), 1);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    assert!(menu(&sim, city, &item));
+    sim.execute(actor, command(city, &item)).unwrap();
+}
