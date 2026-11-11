@@ -14,7 +14,7 @@ pub(super) fn end_turn(
     if next <= actor {
         advance_round(rules, game, events);
     }
-    if let Some(victory) = crate::systems::victories(game).into_iter().next() {
+    if let Some(victory) = crate::systems::victories(rules, game).into_iter().next() {
         game.active_player = next;
         game.world.winner = Some(victory);
         game.phase = Phase::Finished;

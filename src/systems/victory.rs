@@ -1,6 +1,6 @@
 use super::*;
 /// All satisfied conditions in deterministic player/condition order.
-pub fn victories(game: &Game) -> Vec<Victory> {
+pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
     let majors: Vec<_> = game
         .players
         .iter()
@@ -66,35 +66,18 @@ pub fn victories(game: &Game) -> Vec<Victory> {
             });
         }
     }
-    if result.is_empty() && game.turn >= game.world.turn_limit {
-        let score = |id: PlayerId, p: &Player| {
-            let population = game
-                .cities
-                .iter()
-                .filter(|(_, c)| c.owner == id)
-                .map(|(_, c)| c.population)
-                .sum::<u32>();
-            use crate::research::ResearchKind::Civic;
-            let ordinary_civics =
-                p.civics.len() as u64 - u64::from(Civic.completed(p, Civic.repeatable_key()));
-            p.cities.len() as u64 * 10
-                + population as u64
-                + (p.technologies.len() as u64 + u64::from(p.research.additional_completions)) * 2
-                + ordinary_civics * 2
-                + Civic.repeatable_completions(p) * 3
-                + p.era_score.max(0) as u64
-        };
-        if let Some((id, _)) = majors
+    if result.is_empty()
+        && game.turn >= game.world.turn_limit
+        && let Some((id, _)) = majors
             .iter()
-            .filter(|(_, p)| p.alive)
-            .max_by(|(a, p), (b, q)| score(*a, p).cmp(&score(*b, q)).then_with(|| b.cmp(a)))
-        {
-            result.push(Victory {
-                player: *id,
-                kind: VictoryKind::Score,
-                turn: game.turn,
-            });
-        }
+            .filter_map(|(id, _)| score_breakdown(rules, game, *id).map(|score| (*id, score)))
+            .max_by_key(|(id, score)| (score.ranking_key(), std::cmp::Reverse(*id)))
+    {
+        result.push(Victory {
+            player: id,
+            kind: VictoryKind::Score,
+            turn: game.turn,
+        });
     }
     result
 }

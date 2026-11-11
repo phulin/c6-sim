@@ -210,7 +210,7 @@ fn palace_slots(sim: &Simulator, city: CityId) -> usize {
 }
 
 fn won(sim: &Simulator, actor: PlayerId) -> bool {
-    victories(&sim.game)
+    victories(&sim.rules, &sim.game)
         .iter()
         .any(|v| v.player == actor && v.kind == VictoryKind::Domination)
 }

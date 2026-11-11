@@ -400,34 +400,34 @@ fn add_city(
     tile.owner = Some(owner);
     id
 }
-fn won(game: &Game, player: PlayerId, kind: VictoryKind) -> bool {
-    systems::victories(game)
+fn won(rules: &c6_sim::rules::Ruleset, game: &Game, player: PlayerId, kind: VictoryKind) -> bool {
+    systems::victories(rules, game)
         .iter()
         .any(|v| v.player == player && v.kind == kind)
 }
 
 #[test]
 fn domination_needs_every_original_capital_including_unfounded_opponents() {
-    let (_, mut game) = empty_world();
+    let (rules, mut game) = empty_world();
     let a = PlayerId(0);
     let b = PlayerId(1);
     add_city(&mut game, a, a, PlotId(0), true);
     assert!(
-        !won(&game, a, VictoryKind::Domination),
+        !won(&rules, &game, a, VictoryKind::Domination),
         "an unfounded rival capital cannot be counted as conquered"
     );
     let rival = add_city(&mut game, b, b, PlotId(4), true);
-    assert!(!won(&game, a, VictoryKind::Domination));
+    assert!(!won(&rules, &game, a, VictoryKind::Domination));
     game.cities.get_mut(rival).unwrap().owner = a;
     game.board.get_mut(PlotId(4)).unwrap().owner = Some(a);
     game.players.get_mut(b).unwrap().cities.clear();
     game.players.get_mut(b).unwrap().capital = None;
     game.players.get_mut(a).unwrap().cities.push(rival);
-    assert!(won(&game, a, VictoryKind::Domination));
+    assert!(won(&rules, &game, a, VictoryKind::Domination));
 }
 #[test]
 fn religious_victory_requires_strict_majority_of_cities_in_each_major() {
-    let (_, mut game) = empty_world();
+    let (rules, mut game) = empty_world();
     let a = PlayerId(0);
     let b = PlayerId(1);
     let holy = add_city(&mut game, a, a, PlotId(0), true);
@@ -451,7 +451,7 @@ fn religious_victory_requires_strict_majority_of_cities_in_each_major() {
         .religion_followers
         .insert(religion, 2);
     assert!(
-        !won(&game, a, VictoryKind::Religion),
+        !won(&rules, &game, a, VictoryKind::Religion),
         "one of two rival cities is only half"
     );
     game.cities
@@ -460,7 +460,7 @@ fn religious_victory_requires_strict_majority_of_cities_in_each_major() {
         .religion_followers
         .insert(religion, 1);
     assert!(
-        !won(&game, a, VictoryKind::Religion),
+        !won(&rules, &game, a, VictoryKind::Religion),
         "one follower out of three is not a city majority"
     );
     game.cities
@@ -468,11 +468,11 @@ fn religious_victory_requires_strict_majority_of_cities_in_each_major() {
         .unwrap()
         .religion_followers
         .insert(religion, 2);
-    assert!(won(&game, a, VictoryKind::Religion));
+    assert!(won(&rules, &game, a, VictoryKind::Religion));
 }
 #[test]
 fn culture_victory_must_exceed_largest_opponent_domestic_total() {
-    let (_, mut game) = empty_world();
+    let (rules, mut game) = empty_world();
     let a = PlayerId(0);
     game.systems
         .culture
@@ -491,27 +491,27 @@ fn culture_victory_must_exceed_largest_opponent_domestic_total() {
         .entry(a)
         .or_default()
         .insert(PlayerId(1), 20 * threshold);
-    assert!(!won(&game, a, VictoryKind::Culture));
+    assert!(!won(&rules, &game, a, VictoryKind::Culture));
     game.systems
         .culture
         .tourism_by_target
         .entry(a)
         .or_default()
         .insert(PlayerId(1), 21 * threshold);
-    assert!(won(&game, a, VictoryKind::Culture));
+    assert!(won(&rules, &game, a, VictoryKind::Culture));
 }
 #[test]
 fn diplomatic_victory_requires_twenty_points() {
-    let (_, mut game) = empty_world();
+    let (rules, mut game) = empty_world();
     let a = PlayerId(0);
     game.players.get_mut(a).unwrap().diplomatic_victory_points = 19;
-    assert!(!won(&game, a, VictoryKind::Diplomacy));
+    assert!(!won(&rules, &game, a, VictoryKind::Diplomacy));
     game.players.get_mut(a).unwrap().diplomatic_victory_points = 20;
-    assert!(won(&game, a, VictoryKind::Diplomacy));
+    assert!(won(&rules, &game, a, VictoryKind::Diplomacy));
 }
 #[test]
 fn score_waits_for_limit_and_breaks_ties_by_player_id() {
-    let (_, mut game) = empty_world();
+    let (rules, mut game) = empty_world();
     let a = PlayerId(0);
     let b = PlayerId(1);
     game.players.get_mut(a).unwrap().era_score = 0;
@@ -519,14 +519,14 @@ fn score_waits_for_limit_and_breaks_ties_by_player_id() {
     add_city(&mut game, a, a, PlotId(0), true);
     add_city(&mut game, b, b, PlotId(4), true);
     game.turn = game.world.turn_limit - 1;
-    assert!(!won(&game, a, VictoryKind::Score));
-    assert!(!won(&game, b, VictoryKind::Score));
+    assert!(!won(&rules, &game, a, VictoryKind::Score));
+    assert!(!won(&rules, &game, b, VictoryKind::Score));
     game.turn += 1;
-    assert!(won(&game, a, VictoryKind::Score));
-    assert!(!won(&game, b, VictoryKind::Score));
+    assert!(won(&rules, &game, a, VictoryKind::Score));
+    assert!(!won(&rules, &game, b, VictoryKind::Score));
     game.players.get_mut(b).unwrap().era_score += 1;
-    assert!(won(&game, b, VictoryKind::Score));
-    assert!(!won(&game, a, VictoryKind::Score));
+    assert!(won(&rules, &game, b, VictoryKind::Score));
+    assert!(!won(&rules, &game, a, VictoryKind::Score));
 }
 fn ensure_trade_center(game: &mut Game, city: CityId) {
     let (owner, plot) = game.cities.get(city).map(|c| (c.owner, c.plot)).unwrap();
@@ -701,9 +701,9 @@ fn single_major_reaches_score_limit_without_trivial_competitive_victory() {
         .religion_followers
         .insert(religion, 3);
     game.turn = 9;
-    assert!(systems::victories(&game).is_empty());
+    assert!(systems::victories(&rules, &game).is_empty());
     game.turn = 10;
-    let victories = systems::victories(&game);
+    let victories = systems::victories(&rules, &game);
     assert_eq!(victories.len(), 1);
     assert_eq!(victories[0].player, actor);
     assert_eq!(victories[0].kind, VictoryKind::Score);
@@ -712,13 +712,13 @@ fn single_major_reaches_score_limit_without_trivial_competitive_victory() {
         light_years: EXPEDITION_DESTINATION,
         lagrange_stations: 0,
     });
-    assert!(won(&game, actor, VictoryKind::Science));
+    assert!(won(&rules, &game, actor, VictoryKind::Science));
     game.players.get_mut(actor).unwrap().space_race = SpaceRacePhase::BeforeLaunch;
     game.players
         .get_mut(actor)
         .unwrap()
         .diplomatic_victory_points = 20;
-    assert!(won(&game, actor, VictoryKind::Diplomacy));
+    assert!(won(&rules, &game, actor, VictoryKind::Diplomacy));
 }
 
 #[test]

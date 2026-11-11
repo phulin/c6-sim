@@ -362,10 +362,16 @@ fn each_future_civic_completion_grants_title_and_favor_and_contributes_score() {
     let rival = PlayerId(0);
     assert!(grant_research(&sim.rules, &mut sim.game, actor, "pottery", false).unwrap());
     assert!(grant_research(&sim.rules, &mut sim.game, actor, "code_of_laws", true).unwrap());
-    sim.game.players.get_mut(rival).unwrap().era_score = 3;
-    assert_eq!(c6_sim::systems::victories(&sim.game)[0].player, actor);
-    sim.game.players.get_mut(rival).unwrap().era_score = 4;
-    assert_eq!(c6_sim::systems::victories(&sim.game)[0].player, rival);
+    sim.game.players.get_mut(rival).unwrap().era_score = 5;
+    assert_eq!(
+        c6_sim::systems::victories(&sim.rules, &sim.game)[0].player,
+        actor
+    );
+    sim.game.players.get_mut(rival).unwrap().era_score = 6;
+    assert_eq!(
+        c6_sim::systems::victories(&sim.rules, &sim.game)[0].player,
+        rival
+    );
 
     for cycle in 1..=2 {
         assert!(grant_research(&sim.rules, &mut sim.game, actor, "future_civic", true).unwrap());
@@ -374,18 +380,30 @@ fn each_future_civic_completion_grants_title_and_favor_and_contributes_score() {
         assert_eq!(player.governor_titles, titles + cycle);
         assert_eq!(player.diplomatic_favor, favor + 50 * cycle as i32);
     }
-    sim.game.players.get_mut(rival).unwrap().era_score = 9;
-    assert_eq!(c6_sim::systems::victories(&sim.game)[0].player, actor);
-    sim.game.players.get_mut(rival).unwrap().era_score = 10;
-    assert_eq!(c6_sim::systems::victories(&sim.game)[0].player, rival);
+    sim.game.players.get_mut(rival).unwrap().era_score = 11;
+    assert_eq!(
+        c6_sim::systems::victories(&sim.rules, &sim.game)[0].player,
+        actor
+    );
+    sim.game.players.get_mut(rival).unwrap().era_score = 12;
+    assert_eq!(
+        c6_sim::systems::victories(&sim.rules, &sim.game)[0].player,
+        rival
+    );
 
     for _ in 0..2 {
         assert!(grant_research(&sim.rules, &mut sim.game, actor, "future_tech", false).unwrap());
     }
-    sim.game.players.get_mut(rival).unwrap().era_score = 13;
-    assert_eq!(c6_sim::systems::victories(&sim.game)[0].player, actor);
-    sim.game.players.get_mut(rival).unwrap().era_score = 14;
-    assert_eq!(c6_sim::systems::victories(&sim.game)[0].player, rival);
+    sim.game.players.get_mut(rival).unwrap().era_score = 15;
+    assert_eq!(
+        c6_sim::systems::victories(&sim.rules, &sim.game)[0].player,
+        actor
+    );
+    sim.game.players.get_mut(rival).unwrap().era_score = 16;
+    assert_eq!(
+        c6_sim::systems::victories(&sim.rules, &sim.game)[0].player,
+        rival
+    );
 }
 
 #[test]

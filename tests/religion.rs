@@ -219,7 +219,7 @@ fn conversion_persists_across_capture_growth_and_drives_victory() {
         .insert(faith, 2000);
     religion::on_round(&r, &mut g);
     assert!(
-        c6_sim::systems::victories(&g)
+        c6_sim::systems::victories(&r, &g)
             .iter()
             .any(|v| v.kind == VictoryKind::Religion)
     );

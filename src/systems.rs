@@ -1,9 +1,11 @@
 //! Approximate deterministic domain mechanics. All major-player selections are commands.
+mod score;
 mod state;
 mod upkeep;
 mod victory;
 use crate::{ids::*, model::*, rules::Ruleset};
 use serde::{Deserialize, Serialize};
+pub use score::{ScoreBreakdown, score_breakdown};
 pub use state::*;
 pub use upkeep::{on_player_turn, on_round};
 pub use victory::victories;

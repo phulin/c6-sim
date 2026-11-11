@@ -6,7 +6,7 @@ The simulator supports broad playable games with generated hex maps, city econom
 
 The stock profile registers 50 civilizations, 75 leader/persona definitions and 77 compatible selections; it includes 77 technologies, 61 civics, 202 named Great People and 45 selectable beliefs. Ability coverage remains partial. See [civilization/leader status](docs/civilizations.md), [contextual traits](docs/civilization-traits.md) and [standard rules](docs/standard-rules.md) for the distinction between selectable names, sourced catalog facts and implemented effects. Natural-wonder/continent identities, Rock Bands, full promotion trees, official scenarios and optional game modes remain unsupported.
 
-Mechanic details and limitations: [city economy](docs/city-economy.md), [research triggers](docs/research-boosts.md), [tactics](docs/tactics.md), [air/WMD](docs/air.md), [religion](docs/religion.md), [culture/Great People](docs/culture.md), [diplomacy/governors/loyalty](docs/diplomacy.md), [environment/eras](docs/environment.md), [espionage](docs/espionage.md), and [Congress](docs/congress.md).
+Mechanic details and limitations: [city economy](docs/city-economy.md), [research triggers](docs/research-boosts.md), [tactics](docs/tactics.md), [air/WMD](docs/air.md), [religion](docs/religion.md), [culture/Great People](docs/culture.md), [diplomacy/governors/loyalty](docs/diplomacy.md), [environment/eras](docs/environment.md), [espionage](docs/espionage.md), [Congress](docs/congress.md), and [score victory](docs/score-victory.md).
 
 ## Run
 
