@@ -38,8 +38,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 26, matching installed definitions
-and mechanics revision 28. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 27, matching installed definitions
+and mechanics revision 29. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -71,6 +71,14 @@ site identity from current terrain. `site_kind_revealed` supplies actor-local
 civic permission; visibility is separate. The culture-owned `exhaust_site`
 transition couples removal and depletion for excavation and neutral destruction.
 Only extraction grants rewards. See [shipwrecks](shipwrecks.md).
+
+Schema 27 requires each promise's `source_occurrence`, a one-based ordinal in
+its directed offender/victim/kind incident series. Incident history is append-only;
+round timestamps are not occurrence identities. Missing or inconsistent bindings
+reject on loading. The latest resolved undertaking enforces offenses without
+reviving older rows after expiry. `MovementCapabilities.archaeologist_borders`
+is a derived owned permission, defaulting false for sparse observations; it grants
+neither a treaty nor friendly territory. See [foreign archaeology](foreign-archaeology.md).
 
 
 `Command::ImproveTile {builder,plot,improvement}` requires an explicit target.

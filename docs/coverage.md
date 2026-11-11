@@ -82,5 +82,7 @@ profiles. [Archaeologist home collections](archaeology.md) now cover acquisition
 vacancy charges, home-only excavation, external fills and retirement/replacement.
 [Typed shipwrecks](shipwrecks.md) now have actor-specific civic reveal, ordinary
 museum extraction, first rewards and Aquarium/Stave Church consumers, including
-neutral submergence cleanup. Foreign excavation consequences remain a confirmed
-standard-game gap; historical site generation remains approximate.
+neutral submergence cleanup. [Foreign excavation](foreign-archaeology.md) now uses
+current directional border access, Terracotta's Archaeologist permission and
+territorial StopDigging incidents with external request/response choices.
+Historical site generation and political detector/timing profiles remain approximate.

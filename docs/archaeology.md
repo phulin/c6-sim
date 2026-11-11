@@ -45,9 +45,11 @@ unbound Archaeologists are rejected explicitly; present position never supplies 
 missing home. Owner-safe observations disclose bindings only for the observing
 player's units and owned operational homes.
 
-Shipwreck/ocean excavation, foreign digging consequences and Heroes mode remain
-outside this feature. Artifact placement never falls back to universal storage
-when its home becomes unusable.
+[Typed shipwrecks](shipwrecks.md) add civic revelation and extraction rewards;
+[foreign archaeology](foreign-archaeology.md) supplies current access, Terracotta
+and political consequences. Historical artifact generation and Heroes mode remain
+incomplete. Artifact placement never falls back to universal storage when its
+home becomes unusable.
 
 Public basis: [Archaeologist (Rise and Fall Civilopedia)](https://www.civilopedia.net/en-US/rise-and-fall/units/unit_archaeologist/)
 describes home-city storage; [GS Archaeological Museum](https://www.civilopedia.net/en-US/gathering-storm/buildings/building_museum_artifact/)

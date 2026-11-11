@@ -525,3 +525,18 @@ extraction and neutral destruction; extraction alone owns artifact, era-score an
 research rewards. This keeps permanent sea loss from generating a replacement
 site or pretending that an excavation occurred. [Shipwrecks](shipwrecks.md)
 documents the remaining generation and ocean-placement profiles.
+
+Schema 27 binds a promise request to an incident occurrence within its directed
+pair/kind series. Dates retain timing duties; they no longer identify an event.
+Truth and victim-redacted observations share borrowed request assessment. History
+is retained, while only the latest resolved undertaking enforces an offense;
+new pending requests do not erase an active refusal. The stationary troop detector
+batches latest rows and processes their original history order. No persistent
+incident index or second enforcement ledger is stored.
+
+Foreign excavation checks current border permission independently of artifact
+origin and museum affiliation. Owned Terracotta permission is computed for the
+movement facts batch and shared with excavation; it grants no unrelated treaty
+or healing classification. Extraction snapshots the territorial victim before
+retiring its unit and records a success-only political incident. Existing external
+policies choose requests and responses. See [foreign archaeology](foreign-archaeology.md).
