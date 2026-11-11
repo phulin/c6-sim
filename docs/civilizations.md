@@ -33,7 +33,7 @@ All rows include their official unique content through the typed registry. “Pa
 | Babylon | Unique only | Enuma Anu Enlil: Eurekas complete technologies; reduced science; civilization-wide trait unsupported. |
 | Brazil | Partial | Rainforest district adjacency. Rainforest appeal remains unsupported. |
 | Byzantium | Unique only | Taxis: holy-city combat bonuses, religion spread on kills, Prophet points; civilization-wide trait unsupported. |
-| Canada | Unique only | Four Faces of Peace: surprise-war restrictions; diplomatic favor and competition bonuses; civilization-wide trait unsupported. |
+| Canada | Partial | War restrictions, tourism favor and [completion reward favor](canada-rewards.md). Medal and defense eligibility follow the documented profile. |
 | China | Partial | Eureka/Inspirations cover 50% (GS baseline 40% + 10%). Wonder-triggered boosts remain unsupported. |
 | Cree | Unique only | Nihithaw: trade capacity and Trader at Pottery; trader tile acquisition; civilization-wide trait unsupported. |
 | Egypt | Partial | River-adjacent district/wonder production +15%. Flood immunity remains unsupported. |
@@ -62,7 +62,7 @@ All rows include their official unique content through the typed registry. “Pa
 | Netherlands | Partial | River district adjacency +2. Harbor culture bombs and flood-defense production remain unsupported. |
 | Norway | Unique only | Knarr: early ocean access, embarkation costs, neutral-territory naval healing; civilization-wide trait unsupported. |
 | Nubia | Partial | Ranged-unit production +30%. Ranged experience and resource-specific mine yields remain unsupported. |
-| Ottoman | Partial | Siege-unit production +50%. Siege strength and conquest effects remain unsupported. |
+| Ottoman | Partial | Siege production/strength, [conquest population preservation and recurring foreign-founded-city amenity/loyalty](ottoman-conquest.md). Shared combat, occupation and city models remain approximate. |
 | Persia | Partial | Domestic routes gain +2 gold/+1 culture. Capacity and road changes remain unsupported. |
 | Phoenicia | Unique only | Mediterranean Colonies: Writing Eureka; coastal same-continent loyalty; Settler embarkation; civilization-wide trait unsupported. |
 | Poland | Partial | Military-to-wildcard conversion and Encampment/Fort culture bombs use the approximate shared production/ownership model. |
@@ -75,7 +75,7 @@ All rows include their official unique content through the typed registry. “Pa
 | Sumeria | Unique only | Epic Quest: tribal-village rewards from outposts; discounted levies; civilization-wide trait unsupported. |
 | Sweden | Unique only | Nobel Prize: Great Person favor, university/factory points and Nobel competitions; civilization-wide trait unsupported. |
 | Vietnam | Partial | Building yields from district feature. District placement restrictions and early Woods planting remain unsupported. |
-| Zulu | Unique only | Isibongo: garrison loyalty and conquest corps/army upgrades; civilization-wide trait unsupported. |
+| Zulu | Partial | Garrison loyalty and [capture-triggered formation upgrades](zulu-capture.md), alongside direct Ikanda formation training. Formation/civic behavior follows the documented profile. |
 
 ## Leader and persona coverage
 
@@ -100,8 +100,8 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Kublai Khan | china, mongolia | Partial | Economic policy slot; trading-post boosts remain unsupported. |
 | Yongle | china | Partial | Population 10+ city yields and externally selected continuous Food/Faith/Gold Lijia projects; shared economy remains approximate. |
 | Wu Zetian | china | Registered | Manual of Entrapment: spy level, free spy and successful-mission science/culture; unsupported. |
-| Poundmaker | cree | Registered | Favorable Terms: alliance visibility and trade yields from camps/pastures; unsupported. |
-| Cleopatra (Egyptian) | egypt | Partial | Outgoing international routes +4 gold; incoming food/gold/alliance effects unsupported. |
+| Poundmaker | cree | Partial | [Bilateral Camp/Pasture trade yields](bilateral-trade.md); surrounding alliance and route mechanics use the simulator profile. |
+| Cleopatra (Egyptian) | egypt | Partial | Outgoing international +4 Gold and [incoming sender Food/recipient Gold](bilateral-trade.md); alliance behavior remains separately bounded. |
 | Cleopatra (Ptolemaic) | egypt | Registered | Arrival of Hapi: floodplain resource food/culture and appeal; unsupported. |
 | Ramses II | egypt | Registered | Abu Simbel: culture from completed buildings and wonders; unsupported. |
 | Victoria (Age of Empire) | england | Registered | Pax Britannica: off-continent first-city units/capacity and Royal Navy Dockyard units; unsupported. |
@@ -137,7 +137,7 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Lautaro | mapuche | Registered | Swift Hawk: combat-kill loyalty damage and free-city combat bonus; unsupported. |
 | Lady Six Sky | maya | Partial | Noncapital city yields +10% within six tiles, -15% farther away. Nearby Builder and combat bonuses remain unsupported. |
 | Genghis Khan | mongolia | Partial | Light/heavy cavalry +3 strength; Keshig cavalry bonus and capture unsupported. |
-| Wilhelmina | netherlands | Partial | Outgoing international routes +2 culture; incoming culture and domestic loyalty unsupported. |
+| Wilhelmina | netherlands | Partial | Outgoing and [incoming foreign-route Culture](bilateral-trade.md), plus existing domestic-route loyalty; shared route/loyalty models remain approximate. |
 | Harald Hardrada (Konge) | norway | Partial | Naval melee production +50%; raids and Longship special effects unsupported. |
 | Harald Hardrada (Varangian) | norway | Registered | Varangian Guard: discounted levies and levy-kill yields; unsupported. |
 | Amanitore | nubia | Partial | All district production +20%; adjacent Pyramid extra +20% unsupported. |

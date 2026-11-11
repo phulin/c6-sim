@@ -1,7 +1,7 @@
 # City production
 
 Each city has one selected order. The city bank keeps separate investments for
-finite targets, including the plot for a district or wonder and the target
+finite targets, including the plot and typed layout for a district or wonder and the target
 identity for a repair. Switching orders preserves work and any strategic
 resources already paid. Completing an item removes its investment, leaving
 excess production for the next finite order. Policies choose the next order,
@@ -64,3 +64,11 @@ explicit profile follows the City's purchase description and is not a parity
 claim. Completion and purchase deploy one stable unit carrying the selected
 formation, with ordinary training and creation effects. [City purchase rules](https://civilization.fandom.com/wiki/City_%28Civ6%29),
 [formation rules](https://civilization.fandom.com/wiki/Unit_%28Civ6%29).
+
+
+[Wonder sites](wonder-sites.md) now reserve physical plots at first selection.
+The site retains admitted placement facts and the complete layout, while the
+bank owns all invested work. Initial clearing yields no harvest; switch/resume
+preserves both authorities, and race/destruction cleanup removes only matching
+records. [Canals and Panama](canals.md) use typed ports and side-district
+footprints instead of changing land terrain into water.

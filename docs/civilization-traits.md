@@ -98,3 +98,13 @@ constructor and deferred deployment as other religious gifts. The source city's
 majority faith is captured on completion, while normal charges and external
 promotion offers initialize at deployment. This adds the missing acquisition
 branch without certifying every Religious Convert belief consumer.
+
+
+[Isibongo conquest upgrades](zulu-capture.md) identify the actual living military
+captor and use the shared formation grant once. [Ottoman conquest](ottoman-conquest.md)
+decides population before normalization; foreign-founded-city amenity and loyalty
+derive from current owner/founder instead of accumulating on capture.
+[Bilateral trade traits](bilateral-trade.md) assess both endpoint beneficiaries
+without copying sender multipliers onto the recipient. [Canadian completion favor](canada-rewards.md)
+uses an award-specific credit boundary and preserves generic favor accounting.
+Installed abilities control these consumers, including custom and removed traits.

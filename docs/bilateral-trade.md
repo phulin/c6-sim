@@ -13,8 +13,7 @@ than matching leader names. These are not original-game parity claims.
 - Wilhelmina: foreign incoming routes give the destination +2 Culture; existing
   outgoing +2 Culture stays in the catalog without another outgoing trait grant.
 
-The Poundmaker interpretation corrects the older task premise that a sender's
-ability always funds both cities. The public Civilopedia explicitly distinguishes
+The public Civilopedia distinguishes
 outgoing Food to Poundmaker from incoming Gold to Poundmaker. A route from Cree
 to Cleopatra combines Cree origin Food with Cleopatra's additional origin Food
 and Egyptian recipient Gold. A domestic Cree route funds both its cities.

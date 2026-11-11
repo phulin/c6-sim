@@ -75,3 +75,12 @@ required; zone of control may exhaust it, occupancy still blocks entry, and a
 hidden obstruction still stops and exhausts the attempt. Escorts use the larger
 member price and both budgets, so an ordinary companion can consume the pair's
 movement even when the Redcoat's own landing price is zero.
+
+
+[Canal and Panama connections](canals.md) permit naval passage through retained
+two-port layouts over unchanged land terrain. Admission, observed movement,
+maritime routes, naval movement cost, ZOC and relevant support/flanking checks
+consume those connections. Pillaged ordinary Canals block new naval entry; a
+ship already inside can leave through a retained usable connection. Normal land
+traversal remains available. Golden Gate land crossing still needs its separate
+transport implementation.

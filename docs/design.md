@@ -116,7 +116,7 @@ owner and category. Patrol status is public for visible aircraft, while home-bas
 state remains private. Automatic interception readiness follows patrol status
 and surviving combat strength.
 
-Schema 18 snapshots also require the current mechanics fingerprint, revision 17.
+Schema 20 snapshots also require the current mechanics fingerprint, revision 19.
 An older revision is rejected even when its schema number matches, because its
 installed definitions or transition semantics differ.
 
@@ -345,3 +345,30 @@ exactly-once completion delivery, so no second district-reward ledger is stored.
 The eventual unit uses the existing deployment, charge and external promotion
 paths. These explicit profiles and remaining source uncertainties are documented
 in [orders](unit-orders.md), [forestry](forestry.md) and [Mvemba](mvemba.md).
+
+
+Schema 19 carries typed `DistrictLayout` and `WonderLayout` in production
+commitments. A physical `WonderSite` retains admitted placement facts, layout
+and Placed/Complete status; the bank remains the sole work ledger. Districts
+retain their own completed connection. Pausing preserves the physical site and
+its commitment identity. Completion, capture, race loss and destruction use
+these same lifecycle records. Neither a side-plan queue nor fake water terrain
+is needed for Canal/Panama construction. Installed district passage capability
+and wonder effects control navigation and vegetation retention.
+
+Military conquest identifies its actual capturing unit for formation rewards.
+Population policy runs before follower/citizen normalization; recurring
+foreign-founded-city benefits derive from current ownership. Trade leader
+contributions explicitly distinguish the origin and destination beneficiary.
+Completion-specific favor credit owns its source multiplier and invokes generic
+favor accounting once. These stay within their existing domains and share
+semantic lifecycle events without a generic reward registry.
+
+
+Schema 20 adds the route's chosen `RouteDomain` for each itinerary tile. A Canal
+supports both land and maritime traversal; search carries that domain as part of
+its state and the selected route retains it. Maritime traversal follows retained
+ports without resetting its range at interior channel tiles. Land traversal can
+still cross the banks. Progression, embarked state and transport rewards consume
+the same itinerary. The underlying terrain remains unchanged; the retained
+itinerary supplies each route consumer with its chosen travel domain.

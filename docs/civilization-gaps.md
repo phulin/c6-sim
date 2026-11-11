@@ -266,3 +266,25 @@ for its strength/declaration benefits, but not XP/plunder sharing.
 This does not establish completion of other standard rules, civilizations or
 optional modes. Lijia already had installed projects and executable conversion;
 `68ec655` corrects stale gap descriptions rather than adding duplicate mechanics.
+
+
+## Subsequent conquest, trade and completion rewards
+
+Actual-consumer review at `51e5603` found the next clauses; they now have
+implementations and focused command-path tests:
+
+- `6f2d2d9`: [Zulu military captor formation upgrades](zulu-capture.md), using
+  installed Isibongo and the existing formation/civic transition.
+- `0d7f95d`: [Ottoman population and recurring city benefits](ottoman-conquest.md),
+  removing stored capture grants and unrelated occupation clearing.
+- `b96aac5`: [bilateral leader trade contributions](bilateral-trade.md) for
+  Cleopatra, Poundmaker and Wilhelmina, with explicit endpoint beneficiaries.
+- `43a2557`: [Canadian completion favor](canada-rewards.md), with source-specific
+  rewards and ordinary favor accounting preserved.
+
+`b84c126` introduces [physical wonder sites](wonder-sites.md) and typed Canal
+construction; `19996c1` closes ambiguous-port, route-domain and related naval
+consumers in [Canal/Panama transport](canals.md). These are feature outcomes, not
+a full-roster completion audit. Golden Gate transport, randomized Future Era
+graphs, loaded-carrier voluntary deletion and other standard/mode rules remain
+known work. The approximate formulas and source ambiguities stay documented.

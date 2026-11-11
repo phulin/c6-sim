@@ -17,3 +17,18 @@ Plunder targets the Trader's current visible position, requires war and a milita
 Public references consulted 2026-11-10: [Civilopedia introduction](https://www.civilopedia.net/en-US/gathering-storm/concepts/trade_1/), [range](https://www.civilopedia.net/en-US/gathering-storm/concepts/trade_3/), [posts](https://www.civilopedia.net/en-US/gathering-storm/concepts/trade_4/), and [Civilization Wiki trade routes](https://civilization.fandom.com/wiki/Trade_Route_(Civ6)). Those sources establish the relationships and values; tests check simulator behavior and consistency.
 
 The actor's trade observation carries a bounded current selection menu for owned idle Traders at owned origins. Only remembered destination IDs and owned cities are considered; the same domain validator checks establishment and origin transfers for discovery and execution, including live endpoint existence/control, diplomacy, Congress, civilization restrictions, route capacity and reachability. Direct establishment checks actor-owned or remembered endpoint identity before consulting live city state, so guessed unknown existing and nonexistent IDs receive the same rejection. These order permissions model the public [available Trade Route destinations](https://civilization.fandom.com/wiki/Trade_Route_(Civ6)) and [in-range route selection](https://www.civilopedia.net/en-US/gathering-storm/concepts/trade_1/); they expose no hidden city record, itinerary or yield. Remembered cities remain in fog knowledge after an unseen removal but no longer produce an invalid order. Missing imported permission context omits selectable trade orders. This is an explicit simulator information-boundary approximation, not a native parity claim.
+
+
+[Leader endpoint contributions](bilateral-trade.md) calculate Cleopatra, Poundmaker
+and Wilhelmina recipient benefits independently of sender multipliers. Established
+route owners see actual income aggregates. Unchosen-route previews mark
+`yields_complete = false` when relevant foreign Camp/Pasture facts were omitted.
+This flag concerns those traits; it does not certify every older preview rule.
+
+
+New route plans retain per-tile `RouteDomain::{Land,Sea}` alongside the path.
+[Canal/Panama](canals.md) tiles permit both domains. A maritime leg uses selected
+ports without a free range reset inside the channel; a land leg crosses the
+banks normally. Progression, boat state, plunder and transport income use the
+retained itinerary. Losing maritime access interrupts that route through the
+existing recall lifecycle; land crossings do not depend on a working channel.
