@@ -409,6 +409,7 @@ fn archaeology_creates_artifacts_with_external_origin_choice() {
     g.systems.culture.sites.insert(
         plot,
         culture::Site {
+            kind: culture::SiteKind::Antiquity,
             era: Era::Ancient,
             civilizations: vec![PlayerId(0), PlayerId(1)],
         },
@@ -440,7 +441,7 @@ fn archaeology_creates_artifacts_with_external_origin_choice() {
     );
     assert_eq!(g.systems.culture.works[0].kind, WorkKind::Artifact);
     assert_eq!(g.systems.culture.works[0].origin, PlayerId(1));
-    assert!(g.systems.culture.excavated.contains(&plot));
+    assert!(g.systems.culture.exhausted_sites.contains(&plot));
     assert!(!g.systems.culture.sites.contains_key(&plot));
     assert_eq!(g.units.get(unit).unwrap().charges, 2);
     assert_eq!(

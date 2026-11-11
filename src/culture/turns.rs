@@ -49,13 +49,17 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     }
     vec![]
 }
-/// Deterministic approximation: sites appear on eligible unbuilt tiles at Natural History.
+/// Deterministic approximation: kind-specific sites appear at civic unlock/round boundaries.
 pub fn on_round(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    if !game
+    let land = game
         .players
         .iter()
-        .any(|(_, p)| p.civics.contains("natural_history"))
-    {
+        .any(|(_, p)| p.civics.contains("natural_history"));
+    let water = game
+        .players
+        .iter()
+        .any(|(_, p)| p.civics.contains("cultural_heritage"));
+    if !land && !water {
         return vec![];
     }
     let origins: Vec<_> = game
@@ -66,18 +70,26 @@ pub fn on_round(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .collect();
     for (i, p) in game.board.plots.iter().enumerate() {
         let id = PlotId(i as u32);
-        if i % 37 == 11
-            && !game.systems.culture.excavated.contains(&id)
+        let Some(kind) = site_kind_for_plot(p) else {
+            continue;
+        };
+        if (if kind == SiteKind::Shipwreck {
+            water
+        } else {
+            land
+        }) && i % 37 == 11
+            && !game.systems.culture.exhausted_sites.contains(&id)
             && p.city.is_none()
             && p.district.is_none()
             && p.improvement.is_none()
-            && p.terrain != Terrain::Mountain
+            && crate::geography::passable(game, id)
         {
             game.systems
                 .culture
                 .sites
                 .entry(id)
                 .or_insert_with(|| Site {
+                    kind,
                     era: Era::Ancient,
                     civilizations: origins.clone(),
                 });
@@ -270,6 +282,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
             out.push(Command::BuildIndustry { unit, plot: u.plot });
         }
         if u.kind == "archaeologist"
+            && site_revealed(game, actor, u.plot)
             && let Some(site) = game.systems.culture.sites.get(&u.plot)
         {
             for &origin in &site.civilizations {
@@ -317,6 +330,28 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
 }
 pub fn validate_state(game: &Game) -> Vec<String> {
     let mut errors = validate_archaeologists(game);
+    for (plot, site) in &game.systems.culture.sites {
+        if game.board.get(*plot).and_then(site_kind_for_plot) != Some(site.kind)
+            || !crate::geography::passable(game, *plot)
+            || game.systems.culture.exhausted_sites.contains(plot)
+            || site.civilizations.is_empty()
+            || site
+                .civilizations
+                .iter()
+                .any(|id| !game.players.contains(*id))
+        {
+            errors.push("invalid archaeology site kind, terrain, exhaustion or origins".into());
+        }
+    }
+    if game
+        .systems
+        .culture
+        .exhausted_sites
+        .iter()
+        .any(|plot| game.board.get(*plot).is_none())
+    {
+        errors.push("invalid exhausted archaeology site plot".into());
+    }
     let mut used = BTreeSet::new();
     for (i, w) in game.systems.culture.works.iter().enumerate() {
         if game.systems.culture.destroyed_works.contains(&(i as u32)) {

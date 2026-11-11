@@ -13,6 +13,7 @@ pub enum BuildingEffect {
     CoastGold(i32),
     RainforestMarshScience(i32),
     CoastalResourceReefScience(i32),
+    CoastalResourceProduction(i32),
     RegionalAmenities { radius: u32, amount: i32 },
     TourismPopulation { population: u32, amount: i32 },
     CoastalWonderTourism(i32),
@@ -64,6 +65,10 @@ const BUILDING_ABILITIES: &[BuildingAbility] = &[
                 amount: 1,
             },
         ],
+    },
+    BuildingAbility {
+        key: "stave_church",
+        effects: &[CoastalResourceProduction(100)],
     },
     BuildingAbility {
         key: "aquarium",
@@ -320,8 +325,20 @@ pub fn ordinary_building_plot_yields(
         return Yields::ZERO;
     };
     let mut out = Yields::ZERO;
+    let revealed_shipwreck = game.cities.get(city).is_some_and(|c| {
+        p.owner == Some(c.owner)
+            && game.systems.culture.sites.get(&plot).is_some_and(|site| {
+                site.kind == crate::culture::SiteKind::Shipwreck
+                    && crate::culture::site_revealed(game, c.owner, plot)
+            })
+    });
     for e in building_effects(rules, game, city) {
         match e {
+            CoastalResourceProduction(n)
+                if (p.terrain == Terrain::Coast && p.resource.is_some()) || revealed_shipwreck =>
+            {
+                out.production += n;
+            }
             FarmBonusResourceFood(n)
                 if p.resource
                     .as_ref()
@@ -346,10 +363,9 @@ pub fn ordinary_building_plot_yields(
                 out.science += n
             }
             CoastalResourceReefScience(n)
-                if p.terrain == Terrain::Coast
-                    && (p.resource.is_some()
-                        || p.feature == Some(Feature::Reef)
-                        || game.systems.culture.sites.contains_key(&plot)) =>
+                if (p.terrain == Terrain::Coast && p.resource.is_some())
+                    || p.feature == Some(Feature::Reef)
+                    || revealed_shipwreck =>
             {
                 out.science += n
             }

@@ -113,7 +113,8 @@ pub struct State {
     pub people: Vec<Person>,
     pub works: Vec<Work>,
     pub sites: BTreeMap<PlotId, Site>,
-    pub excavated: BTreeSet<PlotId>,
+    /// Depleted by extraction or neutral destruction; never respawned.
+    pub exhausted_sites: BTreeSet<PlotId>,
     pub parks: Vec<Park>,
     pub lifetime_culture: BTreeMap<PlayerId, i64>,
     pub tourism_by_target: BTreeMap<PlayerId, BTreeMap<PlayerId, i64>>,
@@ -144,8 +145,14 @@ pub struct Work {
     pub origin: PlayerId,
     pub location: Slot,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SiteKind {
+    Antiquity,
+    Shipwreck,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Site {
+    pub kind: SiteKind,
     pub era: Era,
     pub civilizations: Vec<PlayerId>,
 }
@@ -554,7 +561,7 @@ pub fn validate(
             origin,
             to,
         } => {
-            p.civics.contains("natural_history")
+            site_revealed(game, actor, *site)
                 && archaeologist_destination(game, *unit, to)
                 && slot_valid(game, actor, to, WorkKind::Artifact)
                 && free(game, to)
@@ -785,8 +792,14 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             origin,
             to,
         } => {
-            let s = game.systems.culture.sites.remove(&site).unwrap();
-            game.systems.culture.excavated.insert(site);
+            let s = exhaust_site(game, site).unwrap();
+            if s.kind == SiteKind::Shipwreck {
+                crate::environment::historic_moment(
+                    game,
+                    actor,
+                    crate::environment::HistoricMoment::FirstShipwreck,
+                );
+            }
             crate::environment::historic_moment(
                 game,
                 actor,

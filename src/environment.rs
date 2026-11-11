@@ -944,6 +944,10 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             crate::production::wonder_site_removed(game, id);
             crate::npc::remove_camp(game, id);
             game.systems.npc.villages.remove(&id);
+            // Approximate neutral destruction: submerged land sites do not become
+            // shipwrecks or generate extraction rewards. Keep a depletion tombstone
+            // so the deterministic round generator cannot replace the lost site.
+            crate::culture::exhaust_site(game, id);
         }
     }
     crate::cliffs::reconcile(&mut game.board);

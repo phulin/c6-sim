@@ -217,6 +217,7 @@ fn final_dig_is_home_only_and_preserves_external_origin_and_snapshot() {
     sim.game.systems.culture.sites.insert(
         plot,
         culture::Site {
+            kind: culture::SiteKind::Antiquity,
             era: Era::Classical,
             civilizations: vec![PlayerId(1), actor],
         },
@@ -244,7 +245,7 @@ fn final_dig_is_home_only_and_preserves_external_origin_and_snapshot() {
     culture::apply(&sim.rules, &mut sim.game, actor, cmd);
     assert!(!sim.game.units.contains(id));
     assert!(sim.game.systems.culture.archaeologist_museum.is_empty());
-    assert!(sim.game.systems.culture.excavated.contains(&plot));
+    assert!(sim.game.systems.culture.exhausted_sites.contains(&plot));
     assert!(!sim.game.systems.culture.sites.contains_key(&plot));
     assert_eq!(sim.game.systems.culture.works[2].origin, PlayerId(1));
     assert_eq!(sim.game.systems.culture.works[2].era, Era::Classical);
@@ -391,6 +392,7 @@ fn choices_use_only_home_even_with_many_compatible_museums_and_no_truth_leak() {
     sim.game.systems.culture.sites.insert(
         plot,
         culture::Site {
+            kind: culture::SiteKind::Antiquity,
             era: Era::Ancient,
             civilizations: vec![actor, PlayerId(1)],
         },

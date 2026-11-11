@@ -222,6 +222,7 @@ pub enum HistoricMoment {
     SpyOperation {
         operation: u64,
     },
+    FirstShipwreck,
     Artifact {
         id: u64,
     },
@@ -412,6 +413,7 @@ impl HistoricMoment {
                 Some(Dedication::BodyguardOfLies),
                 1,
             ),
+            FirstShipwreck => ("first-shipwreck".into(), 2, None, 0),
             Artifact { id } => (
                 format!("artifact:{id}"),
                 0,
@@ -479,6 +481,7 @@ pub fn historic_moment(game: &mut Game, actor: PlayerId, moment: HistoricMoment)
         HistoricMoment::GovernmentTier { .. } | HistoricMoment::ReligionFounded => Some(3),
         HistoricMoment::ReligionCompleted | HistoricMoment::NationalPark { .. } => Some(4),
         HistoricMoment::PantheonFounded => Some(2),
+        HistoricMoment::FirstShipwreck => Some(3),
         HistoricMoment::MetAllCivilizations => Some(5),
         HistoricMoment::CityPopulation { population, .. }
             if [10, 15, 20, 25].contains(population) =>

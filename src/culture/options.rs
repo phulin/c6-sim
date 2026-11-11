@@ -134,7 +134,9 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
             .culture
             .sites
             .iter()
-            .filter(|(p, _)| player.is_some_and(|a| a.visible.contains(p)))
+            .filter(|(p, s)| {
+                player.is_some_and(|a| a.visible.contains(p) && site_kind_revealed(a, s.kind))
+            })
             .map(|(&p, s)| (p, s.clone()))
             .collect(),
         naval_ocean_access: empire_bonus(game, actor, EmpireBonusKind::NavalOcean) > 0,
@@ -702,12 +704,12 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             continue;
         }
         if u.kind == "archaeologist"
-            && o.player.civics.contains("natural_history")
             && o.known_tiles
                 .get(&u.plot)
                 .is_some_and(|t| t.owner.is_none_or(|p| p == o.player_id))
             && o.visible.contains(&u.plot)
             && let Some(site) = facts.sites.get(&u.plot)
+            && site_kind_revealed(&o.player, site.kind)
         {
             for &origin in &site.civilizations {
                 for to in facts.archaeologist_homes.get(&id).into_iter().flatten() {

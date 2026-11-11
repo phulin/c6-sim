@@ -155,3 +155,36 @@ pub(super) fn validate_archaeologists(game: &Game) -> Vec<String> {
     }
     errors
 }
+
+/// Civic revelation is actor-local; physical visibility remains a separate query gate.
+pub fn site_kind_revealed(player: &Player, kind: SiteKind) -> bool {
+    player.civics.contains(match kind {
+        SiteKind::Antiquity => "natural_history",
+        SiteKind::Shipwreck => "cultural_heritage",
+    })
+}
+
+pub fn site_revealed(game: &Game, actor: PlayerId, plot: PlotId) -> bool {
+    game.players
+        .get(actor)
+        .zip(game.systems.culture.sites.get(&plot))
+        .is_some_and(|(player, site)| site_kind_revealed(player, site.kind))
+}
+
+pub(super) fn site_kind_for_plot(plot: &Plot) -> Option<SiteKind> {
+    if crate::query::is_water(plot) {
+        Some(SiteKind::Shipwreck)
+    } else if plot.terrain != Terrain::Mountain {
+        Some(SiteKind::Antiquity)
+    } else {
+        None
+    }
+}
+
+/// Remove a canonical site and prevent its regeneration. Only an occupied site
+/// creates a depletion record; callers own extraction rewards or neutral loss.
+pub(crate) fn exhaust_site(game: &mut Game, plot: PlotId) -> Option<Site> {
+    let site = game.systems.culture.sites.remove(&plot)?;
+    game.systems.culture.exhausted_sites.insert(plot);
+    Some(site)
+}
