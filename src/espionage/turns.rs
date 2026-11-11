@@ -282,9 +282,12 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                     ));
                     if succeeded
                         && mission == Mission::FomentUnrest
-                        && crate::diplomacy::revolt_at_zero(game, city)
+                        && crate::diplomacy::revolt_at_zero(rules, game, city)
                     {
-                        events.push(format!("City {} rebelled and became a Free City", city.0));
+                        events.push(format!(
+                            "City {} rebelled at the loyalty decision boundary",
+                            city.0
+                        ));
                         reconcile(rules, game);
                         continue;
                     }

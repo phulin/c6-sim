@@ -109,6 +109,7 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Obligation {
     CapturedCity(CityId),
+    Defection(CityId),
     Civilian(UnitId),
     SpyEscape(UnitId),
     Congress,
@@ -160,6 +161,13 @@ impl Obligation {
             | (Self::Civic, Command::ChooseCivic { .. })
             | (Self::PolicyLoadout, Command::SetPolicies { .. }) => true,
             (Self::Production(a), Command::SetProduction { city, .. }) => a == city,
+            (
+                Self::Defection(a),
+                Command::System(S::Diplomacy(crate::diplomacy::Command::RespondDefection {
+                    city,
+                    ..
+                })),
+            ) => a == city,
             (Self::CapturedCity(a), Command::System(S::ResolveCapturedCity { city, .. })) => {
                 a == city
             }

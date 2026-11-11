@@ -32,6 +32,8 @@ pub struct DiplomacyEligibility {
     pub peers: BTreeMap<PlayerId, DiplomaticPeer>,
     pub incidents: Vec<DiplomaticIncident>,
     pub defections: BTreeSet<CityId>,
+    #[serde(default)]
+    pub defection_intents: BTreeMap<CityId, DefectionIntent>,
     pub pending_dispositions: BTreeSet<CityId>,
     pub issued_quests: BTreeMap<PlayerId, Quest>,
     pub quest_completed: BTreeSet<PlayerId>,
@@ -130,8 +132,18 @@ pub(super) fn observe_eligibility(
         defections: state
             .defections
             .iter()
-            .filter(|(_, p)| **p == actor)
+            .filter(|(city, intent)| {
+                intent.recipient == actor && valid_defection(rules, game, **city, intent)
+            })
             .map(|(&c, _)| c)
+            .collect(),
+        defection_intents: state
+            .defections
+            .iter()
+            .filter(|(city, intent)| {
+                intent.recipient == actor && valid_defection(rules, game, **city, intent)
+            })
+            .map(|(&city, &intent)| (city, intent))
             .collect(),
         pending_dispositions: game
             .systems

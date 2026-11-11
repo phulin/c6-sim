@@ -39,7 +39,7 @@ pub struct State {
     pub nalanda_technology_granted: std::collections::BTreeSet<PlayerId>,
     pub levies: Vec<ArmyLevy>,
     pub first_meet_envoys: BTreeMap<PlayerId, PlayerId>,
-    pub defections: BTreeMap<CityId, PlayerId>,
+    pub defections: BTreeMap<CityId, DefectionIntent>,
     pub defection_rejections: BTreeMap<CityId, std::collections::BTreeSet<PlayerId>>,
     pub free_city_pressure: BTreeMap<CityId, BTreeMap<PlayerId, i64>>,
     pub treaties: Vec<Treaty>,
@@ -48,6 +48,50 @@ pub struct State {
     pub aligned_wars: BTreeMap<u64, PlayerId>,
     pub city_states: BTreeMap<PlayerId, CityState>,
     pub quest_completed_era: std::collections::BTreeSet<(PlayerId, PlayerId, Era)>,
+}
+/// A single external acquisition decision; Court offers retain original ownership.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DefectionKind {
+    FreeCity,
+    CourtOfLove,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DefectionIntent {
+    pub recipient: PlayerId,
+    pub previous_owner: PlayerId,
+    pub kind: DefectionKind,
+}
+pub(crate) fn valid_defection(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    intent: &DefectionIntent,
+) -> bool {
+    let Some(c) = game.cities.get(city) else {
+        return false;
+    };
+    if c.owner != intent.previous_owner
+        || c.owner == intent.recipient
+        || !game
+            .players
+            .get(intent.recipient)
+            .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+    {
+        return false;
+    }
+    match intent.kind {
+        DefectionKind::FreeCity => game
+            .players
+            .get(c.owner)
+            .is_some_and(|p| p.kind == PlayerKind::FreeCities),
+        DefectionKind::CourtOfLove => {
+            c.loyalty == 0
+                && game.players.get(c.owner).is_some_and(|p| {
+                    p.alive && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState)
+                })
+                && crate::civilization::court_love::has(rules, game, intent.recipient)
+        }
+    }
 }
 // Preserve the public by-value Terms constructors; boxing proposal fields belongs
 // to a deliberate API migration rather than this mechanical lint cleanup.
@@ -328,11 +372,13 @@ pub fn validate(
         }
         Command::LevyArmy { city_state } => validate_levy(rules, game, actor, *city_state),
         Command::RespondDefection { city, .. } => {
-            if game.systems.diplomacy.defections.get(city) != Some(&actor)
-                || game.cities.get(*city).is_none_or(|c| {
-                    game.players
-                        .get(c.owner)
-                        .is_none_or(|p| p.kind != PlayerKind::FreeCities)
+            if !game
+                .systems
+                .diplomacy
+                .defections
+                .get(city)
+                .is_some_and(|intent| {
+                    intent.recipient == actor && valid_defection(rules, game, *city, intent)
                 })
             {
                 Err("no pending city defection".into())
@@ -423,21 +469,45 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             }
         }
         Command::RespondDefection { city, accept } => {
+            let Some(intent) = game.systems.diplomacy.defections.get(&city).copied() else {
+                return vec!["no pending city defection".into()];
+            };
+            if intent.recipient != actor || !valid_defection(_rules, game, city, &intent) {
+                return vec!["stale city defection".into()];
+            }
             game.systems.diplomacy.defections.remove(&city);
-            if !accept {
+            game.systems.diplomacy.free_city_pressure.remove(&city);
+            if accept {
+                crate::engine::transfer_city(game, city, actor).expect("validated city defection");
+                let c = game.cities.get_mut(city).unwrap();
+                c.loyalty = 100;
+                c.occupied = false;
+                if let Some(p) = game.players.get_mut(intent.previous_owner)
+                    && p.cities.is_empty()
+                    && p.units.is_empty()
+                {
+                    p.alive = false;
+                }
+            } else {
                 game.systems
                     .diplomacy
                     .defection_rejections
                     .entry(city)
                     .or_default()
                     .insert(actor);
-            }
-            if accept {
-                crate::engine::transfer_city(game, city, actor).expect("validated city defection");
-            }
-            if let Some(c) = game.cities.get_mut(city) {
-                c.loyalty = 100;
-                c.occupied = false;
+                if intent.kind == DefectionKind::CourtOfLove {
+                    ordinary_revolt(game, city);
+                    // Transfer clears ownership decisions; preserve the declined recipient.
+                    game.systems
+                        .diplomacy
+                        .defection_rejections
+                        .entry(city)
+                        .or_default()
+                        .insert(actor);
+                } else if let Some(c) = game.cities.get_mut(city) {
+                    c.loyalty = 100;
+                    c.occupied = false;
+                }
             }
         }
         Command::Propose {
@@ -711,8 +781,8 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
             }
         }
     }
-    for (&city, &target) in &game.systems.diplomacy.defections {
-        if target == actor {
+    for (&city, intent) in &game.systems.diplomacy.defections {
+        if intent.recipient == actor {
             for accept in [false, true] {
                 out.push(Command::RespondDefection { city, accept });
             }
@@ -752,21 +822,6 @@ pub fn on_player_turn(_rules: &Ruleset, _game: &mut Game, _actor: PlayerId) -> V
 }
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     ensure_city_states(game);
-    let valid_defections: Vec<_> = game
-        .systems
-        .diplomacy
-        .defections
-        .iter()
-        .filter(|(city, player)| {
-            game.cities.get(**city).is_some_and(|c| {
-                game.players
-                    .get(c.owner)
-                    .is_some_and(|p| p.kind == PlayerKind::FreeCities)
-            }) && game.players.get(**player).is_some_and(|p| p.alive)
-        })
-        .map(|(&city, &player)| (city, player))
-        .collect();
-    game.systems.diplomacy.defections = valid_defections.into_iter().collect();
     let mut events = reconcile_luxury_leases(rules, game);
     events.extend(expire_and_pay(game));
     advance_alliances(rules, game);
@@ -965,12 +1020,29 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("invalid war record".into());
         }
     }
-    for (&city, &player) in &game.systems.diplomacy.defections {
-        if game.cities.get(city).is_none()
+    for (&city, intent) in &game.systems.diplomacy.defections {
+        // Stale gameplay eligibility (e.g. a defeated recipient) may await round pruning;
+        // snapshots must still have coherent references and original ownership.
+        if game
+            .cities
+            .get(city)
+            .is_none_or(|c| c.owner != intent.previous_owner)
+            || game.players.get(intent.previous_owner).is_none()
             || game
                 .players
-                .get(player)
+                .get(intent.recipient)
                 .is_none_or(|p| p.kind != PlayerKind::Major)
+            || intent.previous_owner == intent.recipient
+            || game
+                .players
+                .get(intent.previous_owner)
+                .is_none_or(|owner| match intent.kind {
+                    DefectionKind::FreeCity => owner.kind != PlayerKind::FreeCities,
+                    DefectionKind::CourtOfLove => {
+                        !matches!(owner.kind, PlayerKind::Major | PlayerKind::CityState)
+                            || game.cities.get(city).is_none_or(|c| c.loyalty != 0)
+                    }
+                })
         {
             return Err("invalid city defection invitation".into());
         }

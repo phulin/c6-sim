@@ -1,0 +1,630 @@
+use c6_sim::{
+    content::stock_ruleset,
+    culture::{self, Class, Command as CultureCommand, Payment, Slot, Target},
+    diplomacy::{self as d, Command, DefectionKind},
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+};
+const E: PlayerId = PlayerId(0);
+const FOREIGN: PlayerId = PlayerId(1);
+const RIVAL: PlayerId = PlayerId(2);
+fn fixture(civilization: &str) -> (Ruleset, Game) {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 3,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Fixed public-rule synthetic cities; retain generated units for live actors.
+    for (_, p) in game.players.iter_mut() {
+        p.civilization = "rome".into();
+        p.leader = "trajan".into();
+    }
+    let p = game.players.get_mut(E).unwrap();
+    p.civilization = civilization.into();
+    p.leader = "eleanor".into();
+    (rules, game)
+}
+fn city(game: &mut Game, owner: PlayerId, plot: u32, population: u32) -> CityId {
+    let plot = PlotId(plot);
+    let city = game.cities.insert(City {
+        owner,
+        founder: owner,
+        plot,
+        population,
+        loyalty: 100,
+        territory: [plot].into(),
+        hp: 200,
+        ..Default::default()
+    });
+    game.players.get_mut(owner).unwrap().cities.push(city);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(owner);
+    tile.city = Some(city);
+    let district = game.districts.insert(District {
+        city,
+        kind: "theater_square".into(),
+        plot,
+        buildings: ["amphitheater".into()].into(),
+        ..Default::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(district);
+    city
+}
+fn create_work(rules: &Ruleset, game: &mut Game, city: CityId) {
+    game.players.get_mut(E).unwrap().capital = Some(city);
+    for definition in culture::roster()
+        .iter()
+        .filter(|d| d.class == Class::Writer && d.id != "homer")
+    {
+        game.systems.culture.claimed.insert(definition.id.clone());
+    }
+    game.players
+        .get_mut(E)
+        .unwrap()
+        .great_people_points
+        .insert("writer".into(), 6000);
+    for command in [
+        CultureCommand::Recruit {
+            class: Class::Writer,
+            payment: Payment::Points,
+        },
+        CultureCommand::Activate {
+            person: 0,
+            target: Target::Slot(Slot {
+                city,
+                building: "amphitheater".into(),
+                index: 0,
+            }),
+        },
+    ] {
+        culture::validate(rules, game, E, &command).unwrap();
+        culture::apply(rules, game, E, command);
+    }
+}
+fn respond(rules: &Ruleset, game: &mut Game, accept: bool, city: CityId) {
+    let command = Command::RespondDefection { city, accept };
+    d::validate(rules, game, E, &command).unwrap();
+    d::apply(rules, game, E, command);
+}
+fn accession_fixture() -> (Ruleset, Game, CityId, CityId) {
+    let (rules, mut game) = fixture("france");
+    let source = city(&mut game, E, 0, 30);
+    let target = city(&mut game, FOREIGN, 1, 1);
+    game.cities.get_mut(target).unwrap().loyalty = 1;
+    (rules, game, source, target)
+}
+#[test]
+fn actual_work_creation_move_distance_and_settlement_for_both_civilizations() {
+    for civilization in ["england", "france"] {
+        let (rules, mut game) = fixture(civilization);
+        let near = city(&mut game, E, 9, 2);
+        let far = city(&mut game, E, 10, 2);
+        let target = city(&mut game, FOREIGN, 0, 30);
+        assert_eq!(game.board.distance(PlotId(0), PlotId(9)), Some(9));
+        create_work(&rules, &mut game, near);
+        assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, -1);
+        game.cities.get_mut(target).unwrap().loyalty = 50;
+        let delta = d::loyalty_change(&rules, &game, target)
+            + c6_sim::civilization::traits::city_loyalty(&rules, &game, target);
+        let rng = game.rng.clone();
+        d::on_round(&rules, &mut game);
+        assert_eq!(
+            game.cities.get(target).unwrap().loyalty,
+            (50 + delta).clamp(0, 100)
+        );
+        assert_eq!(game.rng, rng);
+        let command = CultureCommand::MoveWork {
+            work: 0,
+            to: Slot {
+                city: far,
+                building: "amphitheater".into(),
+                index: 0,
+            },
+        };
+        culture::validate(&rules, &game, E, &command).unwrap();
+        culture::apply(&rules, &mut game, E, command);
+        assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, 0);
+        c6_sim::engine::transfer_city(&mut game, far, FOREIGN).unwrap();
+        assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, 0);
+        c6_sim::engine::transfer_city(&mut game, far, E).unwrap();
+        let command = CultureCommand::MoveWork {
+            work: 0,
+            to: Slot {
+                city: near,
+                building: "amphitheater".into(),
+                index: 0,
+            },
+        };
+        culture::validate(&rules, &game, E, &command).unwrap();
+        culture::apply(&rules, &mut game, E, command);
+        assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, -1);
+        c6_sim::engine::transfer_city(&mut game, near, FOREIGN).unwrap();
+        assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, 0);
+        c6_sim::engine::transfer_city(&mut game, near, E).unwrap();
+        assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, -1);
+        culture::on_city_removed(&mut game, near);
+        // The authoritative lifecycle hook destroys hosted works on razing.
+        assert!(game.systems.culture.destroyed_works.contains(&0));
+        assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, 0);
+    }
+}
+#[test]
+fn direct_accession_requires_external_response_and_survives_snapshot() {
+    let (rules, mut game, _, target) = accession_fixture();
+    let rng = game.rng.clone();
+    let before = serde_json::to_string(&game).unwrap();
+    d::on_round(&rules, &mut game);
+    let mut replay: Game = serde_json::from_str(&before).unwrap();
+    d::on_round(&rules, &mut replay);
+    assert_eq!(
+        serde_json::to_value(&game).unwrap(),
+        serde_json::to_value(&replay).unwrap()
+    );
+    assert_eq!(game.cities.get(target).unwrap().owner, FOREIGN);
+    assert_eq!(
+        game.systems.diplomacy.defections[&target].kind,
+        DefectionKind::CourtOfLove
+    );
+    assert!(
+        !game
+            .players
+            .iter()
+            .any(|(_, p)| p.kind == PlayerKind::FreeCities)
+    );
+    let mut game: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+    d::validate_state(&rules, &game).unwrap();
+    d::on_round(&rules, &mut game); // held at the decision boundary
+    assert_eq!(game.cities.get(target).unwrap().loyalty, 0);
+    let view = d::observe_with_rules(&rules, &game, E);
+    assert_eq!(
+        view.eligibility.defection_intents[&target].kind,
+        DefectionKind::CourtOfLove
+    );
+    assert!(
+        d::observe_with_rules(&rules, &game, FOREIGN)
+            .eligibility
+            .defection_intents
+            .is_empty()
+    );
+    let sim = c6_sim::Simulator {
+        rules: std::sync::Arc::new(rules.clone()),
+        game: game.clone(),
+    };
+    assert!(
+        sim.decision()
+            .mandatory
+            .contains(&c6_sim::engine::Obligation::Defection(target))
+    );
+    let old_gold = game.players.get(E).unwrap().gold;
+    let old_grievances = game.systems.diplomacy.grievances.len();
+    respond(&rules, &mut game, true, target);
+    assert_eq!(game.cities.get(target).unwrap().owner, E);
+    assert_eq!(game.cities.get(target).unwrap().loyalty, 100);
+    assert!(!game.cities.get(target).unwrap().occupied);
+    assert_eq!(game.players.get(E).unwrap().gold, old_gold);
+    assert_eq!(game.systems.diplomacy.grievances.len(), old_grievances);
+    assert!(
+        !game
+            .systems
+            .diplomacy
+            .free_city_pressure
+            .contains_key(&target)
+    );
+    assert_eq!(game.rng, rng);
+    assert!(
+        d::validate(
+            &rules,
+            &game,
+            E,
+            &Command::RespondDefection {
+                city: target,
+                accept: true
+            }
+        )
+        .is_err()
+    );
+}
+#[test]
+fn decline_creates_free_city_and_blocks_repeat_offer() {
+    let (rules, mut game, _, target) = accession_fixture();
+    d::on_round(&rules, &mut game);
+    respond(&rules, &mut game, false, target);
+    assert_eq!(
+        game.players
+            .get(game.cities.get(target).unwrap().owner)
+            .unwrap()
+            .kind,
+        PlayerKind::FreeCities
+    );
+    assert_eq!(game.cities.get(target).unwrap().loyalty, 50);
+    assert!(game.systems.diplomacy.defection_rejections[&target].contains(&E));
+    game.cities.get_mut(target).unwrap().loyalty = 0;
+    d::on_round(&rules, &mut game);
+    assert!(!game.systems.diplomacy.defections.contains_key(&target));
+}
+#[test]
+fn rival_strongest_tie_and_city_state_profile() {
+    for rival_population in [30, 40] {
+        let (rules, mut game, _, target) = accession_fixture();
+        city(&mut game, RIVAL, 2, rival_population);
+        // Source0 and source2 are equidistant from target1.
+        assert_eq!(
+            game.board.distance(PlotId(0), PlotId(1)),
+            game.board.distance(PlotId(2), PlotId(1))
+        );
+        d::on_round(&rules, &mut game);
+        assert!(!game.systems.diplomacy.defections.contains_key(&target));
+        assert_eq!(
+            game.players
+                .get(game.cities.get(target).unwrap().owner)
+                .unwrap()
+                .kind,
+            PlayerKind::FreeCities
+        );
+    }
+    let (rules, mut game, _, target) = accession_fixture();
+    game.players.get_mut(FOREIGN).unwrap().kind = PlayerKind::CityState;
+    // City-state +20 requires an additional negative source to reach zero.
+    game.cities.get_mut(target).unwrap().loyalty = 0;
+    // Direct helper is exercised by actual Foment Unrest below; round needs a negative total.
+    game.cities.get_mut(target).unwrap().amenities_bonus = -4;
+    d::on_round(&rules, &mut game);
+    assert_eq!(
+        game.systems.diplomacy.defections[&target].kind,
+        DefectionKind::CourtOfLove
+    );
+    respond(&rules, &mut game, true, target);
+}
+#[test]
+fn dead_recipient_and_captured_pending_city_invalidate_responses() {
+    let (rules, mut game, _, target) = accession_fixture();
+    d::on_round(&rules, &mut game);
+    game.players.get_mut(E).unwrap().alive = false;
+    assert!(
+        d::validate(
+            &rules,
+            &game,
+            E,
+            &Command::RespondDefection {
+                city: target,
+                accept: true
+            }
+        )
+        .is_err()
+    );
+    d::validate_state(&rules, &game).unwrap();
+    game.players.get_mut(E).unwrap().alive = true;
+    c6_sim::engine::transfer_city(&mut game, target, RIVAL).unwrap();
+    assert!(!game.systems.diplomacy.defections.contains_key(&target));
+    assert!(
+        d::validate(
+            &rules,
+            &game,
+            E,
+            &Command::RespondDefection {
+                city: target,
+                accept: true
+            }
+        )
+        .is_err()
+    );
+}
+#[test]
+fn simultaneous_rebellion_uses_frozen_pressure_sources() {
+    let (rules, mut game) = fixture("england");
+    let source = city(&mut game, E, 10, 30);
+    let target = city(&mut game, FOREIGN, 19, 1);
+    city(&mut game, RIVAL, 1, 1000);
+    for id in [source, target] {
+        game.cities.get_mut(id).unwrap().loyalty = 1;
+    }
+    assert!(d::loyalty_change(&rules, &game, source) < 0);
+    assert!(d::loyalty_change(&rules, &game, target) < 0);
+    d::on_round(&rules, &mut game);
+    assert_eq!(
+        game.players
+            .get(game.cities.get(source).unwrap().owner)
+            .unwrap()
+            .kind,
+        PlayerKind::FreeCities
+    );
+    assert_eq!(game.systems.diplomacy.defections[&target].recipient, E);
+}
+#[test]
+fn cultural_alliance_blocks_citizens_but_work_term_is_separate_profile() {
+    let (rules, mut game) = fixture("france");
+    let source = city(&mut game, E, 0, 30);
+    let target = city(&mut game, FOREIGN, 1, 1);
+    create_work(&rules, &mut game, source);
+    game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(E, FOREIGN),
+        d::Alliance {
+            a: E,
+            b: FOREIGN,
+            kind: d::AllianceKind::Cultural,
+            experience: 0,
+            until: game.turn + 10,
+            boost_elapsed: 0,
+        },
+    );
+    assert!(!d::citizen_pressure(&game, target).contains_key(&E));
+    assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, -1);
+    game.cities.get_mut(target).unwrap().loyalty = 1;
+    // No direct eligibility from Great Works alone when ordinary pressure is suppressed.
+    d::on_round(&rules, &mut game);
+    assert!(!game.systems.diplomacy.defections.contains_key(&target));
+}
+#[test]
+fn foment_unrest_uses_same_direct_acquisition_boundary() {
+    use c6_sim::espionage::{self, Command as SpyCommand, Mission};
+    let (rules, mut game, source, target) = accession_fixture();
+    game.cities.get_mut(target).unwrap().loyalty = 15;
+    let p = game.players.get_mut(E).unwrap();
+    p.civics.insert("diplomatic_service".into());
+    p.met.insert(FOREIGN);
+    p.known_plots
+        .insert(PlotId(1), game.board.get(PlotId(1)).unwrap().clone());
+    let spy = game.units.insert(Unit {
+        owner: E,
+        kind: "spy".into(),
+        plot: game.cities.get(source).unwrap().plot,
+        hp: 100,
+        ..Default::default()
+    });
+    game.players.get_mut(E).unwrap().units.push(spy);
+    for command in [
+        SpyCommand::Travel { spy, city: target },
+        SpyCommand::Start {
+            spy,
+            mission: Mission::FomentUnrest,
+            district: None,
+        },
+    ] {
+        espionage::validate(&rules, &game, E, &command).unwrap();
+        espionage::apply(&rules, &mut game, E, command);
+        game.turn += 3;
+        espionage::on_player_turn(&rules, &mut game, E);
+    }
+    let seed = (0..1000)
+        .find(|&seed| c6_sim::rng::Rng::new(seed).below(100).unwrap() < 5)
+        .unwrap();
+    game.rng.gameplay = c6_sim::rng::Rng::new(seed);
+    game.turn += 8;
+    espionage::on_player_turn(&rules, &mut game, E);
+    assert_eq!(game.cities.get(target).unwrap().owner, FOREIGN);
+    assert_eq!(
+        game.systems.diplomacy.defections[&target].kind,
+        DefectionKind::CourtOfLove
+    );
+    assert!(
+        !game
+            .players
+            .iter()
+            .any(|(_, p)| p.kind == PlayerKind::FreeCities)
+    );
+    respond(&rules, &mut game, true, target);
+    assert_eq!(game.cities.get(target).unwrap().owner, E);
+}
+#[test]
+fn trade_and_heist_resolve_current_home_owner_without_work_counters() {
+    use c6_sim::espionage::{self, Command as SpyCommand, Mission};
+    let (rules, mut game) = fixture("england");
+    let source = city(&mut game, E, 0, 30);
+    let target = city(&mut game, FOREIGN, 1, 1);
+    create_work(&rules, &mut game, source);
+    for (a, b) in [(E, FOREIGN), (FOREIGN, E)] {
+        game.players.get_mut(a).unwrap().met.insert(b);
+    }
+    let offer = Command::Propose {
+        target: FOREIGN,
+        give: d::Terms {
+            great_works: vec![d::WorkTransfer {
+                work: 0,
+                destination: Slot {
+                    city: target,
+                    building: "amphitheater".into(),
+                    index: 0,
+                },
+            }],
+            ..Default::default()
+        },
+        receive: Default::default(),
+        duration: 30,
+    };
+    d::validate(&rules, &game, E, &offer).unwrap();
+    d::apply(&rules, &mut game, E, offer);
+    let response = Command::Respond {
+        offer: 0,
+        accept: true,
+    };
+    d::validate(&rules, &game, FOREIGN, &response).unwrap();
+    d::apply(&rules, &mut game, FOREIGN, response);
+    assert_eq!(game.systems.culture.works[0].location.city, target);
+    assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, 0);
+    game.players
+        .get_mut(E)
+        .unwrap()
+        .civics
+        .insert("diplomatic_service".into());
+    game.players
+        .get_mut(E)
+        .unwrap()
+        .known_plots
+        .insert(PlotId(1), game.board.get(PlotId(1)).unwrap().clone());
+    let spy = game.units.insert(Unit {
+        owner: E,
+        kind: "spy".into(),
+        plot: PlotId(0),
+        hp: 100,
+        ..Default::default()
+    });
+    game.players.get_mut(E).unwrap().units.push(spy);
+    let district = game.cities.get(target).unwrap().districts[0];
+    for command in [
+        SpyCommand::Travel { spy, city: target },
+        SpyCommand::Start {
+            spy,
+            mission: Mission::GreatWorkHeist,
+            district: Some(district),
+        },
+    ] {
+        espionage::validate(&rules, &game, E, &command).unwrap();
+        espionage::apply(&rules, &mut game, E, command);
+        game.turn += 3;
+        espionage::on_player_turn(&rules, &mut game, E);
+    }
+    let seed = (0..1000)
+        .find(|&seed| c6_sim::rng::Rng::new(seed).below(100).unwrap() < 5)
+        .unwrap();
+    game.rng.gameplay = c6_sim::rng::Rng::new(seed);
+    game.turn += 8;
+    espionage::on_player_turn(&rules, &mut game, E);
+    assert_eq!(game.systems.culture.works[0].location.city, source);
+    assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, -1);
+    let district = game.cities.get(source).unwrap().districts[0];
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .pillage_all();
+    assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, -1);
+}
+#[test]
+fn invalid_direct_recipient_completes_revolt_even_if_new_loyalty_delta_is_positive() {
+    for death in [true, false] {
+        let (rules, mut game, source, target) = accession_fixture();
+        d::on_round(&rules, &mut game);
+        assert_eq!(
+            game.systems.diplomacy.defections[&target].kind,
+            DefectionKind::CourtOfLove
+        );
+        game.cities.get_mut(source).unwrap().population = 1;
+        game.cities.get_mut(target).unwrap().population = 30;
+        if death {
+            game.players.get_mut(E).unwrap().alive = false;
+        } else {
+            game.players.get_mut(E).unwrap().leader = "catherine_de_medici".into();
+        }
+        assert!(d::loyalty_change(&rules, &game, target) > 0);
+        assert!(
+            d::validate(
+                &rules,
+                &game,
+                E,
+                &Command::RespondDefection {
+                    city: target,
+                    accept: true
+                }
+            )
+            .is_err()
+        );
+        let events = d::on_round(&rules, &mut game);
+        let city = game.cities.get(target).unwrap();
+        assert_eq!(
+            game.players.get(city.owner).unwrap().kind,
+            PlayerKind::FreeCities
+        );
+        assert_eq!(city.loyalty, 50);
+        assert!(!game.systems.diplomacy.defections.contains_key(&target));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.contains("accession offer became invalid"))
+        );
+    }
+}
+#[test]
+fn resolved_or_replaced_pending_ownership_is_never_retampered_by_reconciliation() {
+    for accepted in [true, false] {
+        let (rules, mut game, source, target) = accession_fixture();
+        d::on_round(&rules, &mut game);
+        let owner = if accepted {
+            respond(&rules, &mut game, true, target);
+            E
+        } else {
+            c6_sim::engine::transfer_city(&mut game, target, RIVAL).unwrap();
+            RIVAL
+        };
+        assert!(!game.systems.diplomacy.defections.contains_key(&target));
+        game.cities.get_mut(source).unwrap().population = 1;
+        game.cities.get_mut(target).unwrap().population = 30;
+        game.cities.get_mut(target).unwrap().loyalty = 0;
+        // The former proposed recipient can lose its trait after actual transfer.
+        game.players.get_mut(E).unwrap().leader = "catherine_de_medici".into();
+        assert!(d::loyalty_change(&rules, &game, target) > 0);
+        d::on_round(&rules, &mut game);
+        assert_eq!(game.cities.get(target).unwrap().owner, owner);
+        assert!(game.cities.get(target).unwrap().loyalty > 0);
+        assert!(
+            !game
+                .players
+                .iter()
+                .any(|(_, p)| p.kind == PlayerKind::FreeCities)
+        );
+    }
+}
+#[test]
+fn court_decline_and_invalid_offer_reuse_inactive_free_city_identity_across_cycles() {
+    for decline in [true, false] {
+        let (rules, mut game, source, target) = accession_fixture();
+        let free = game.players.insert(Player {
+            name: "Free Cities".into(),
+            kind: PlayerKind::FreeCities,
+            alive: false,
+            ..Default::default()
+        });
+        for _ in 0..2 {
+            d::on_round(&rules, &mut game);
+            assert_eq!(
+                game.systems.diplomacy.defections[&target].kind,
+                DefectionKind::CourtOfLove
+            );
+            if decline {
+                respond(&rules, &mut game, false, target);
+            } else {
+                game.players.get_mut(E).unwrap().alive = false;
+                d::on_round(&rules, &mut game);
+            }
+            assert_eq!(game.cities.get(target).unwrap().owner, free);
+            assert_eq!(game.cities.get(target).unwrap().loyalty, 50);
+            assert!(game.players.get(free).unwrap().alive);
+            assert_eq!(game.players.get(free).unwrap().cities, vec![target]);
+            assert_eq!(
+                game.players
+                    .iter()
+                    .filter(|(_, p)| p.kind == PlayerKind::FreeCities)
+                    .count(),
+                1
+            );
+            // The revived ID joins the ordinary alive-player turn roster.
+            let mut roster_game = game.clone();
+            roster_game.active_player = RIVAL;
+            let rival = roster_game.players.get_mut(RIVAL).unwrap();
+            rival.research.selected = Some("pottery".into());
+            rival.civic_research.selected = Some("code_of_laws".into());
+            let mut sim = c6_sim::Simulator {
+                rules: std::sync::Arc::new(rules.clone()),
+                game: roster_game,
+            };
+            sim.execute(RIVAL, c6_sim::Command::EndTurn).unwrap();
+            assert_eq!(sim.game.active_player, free);
+            // Real ownership transfer empties the faction. Explicitly restore an
+            // inactive-faction fixture; capture does not mark Free Cities dead.
+            c6_sim::engine::transfer_city(&mut game, target, FOREIGN).unwrap();
+            assert!(game.players.get(free).unwrap().cities.is_empty());
+            game.players.get_mut(free).unwrap().alive = false;
+            game.players.get_mut(E).unwrap().alive = true;
+            game.cities.get_mut(source).unwrap().population = 30;
+            game.cities.get_mut(target).unwrap().population = 1;
+            game.cities.get_mut(target).unwrap().loyalty = 1;
+        }
+    }
+}

@@ -503,6 +503,17 @@ pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
     if p.kind != PlayerKind::Major {
         return out;
     }
+    out.extend(
+        game.systems
+            .diplomacy
+            .defections
+            .iter()
+            .filter(|(city, intent)| {
+                intent.recipient == actor
+                    && crate::diplomacy::valid_defection(rules, game, **city, intent)
+            })
+            .map(|(&city, _)| Obligation::Defection(city)),
+    );
     for (&id, spy) in &game.systems.espionage.spies {
         if spy.owner == actor
             && matches!(
