@@ -314,6 +314,14 @@ previous named-roster run. This checkpoint includes canonical building status,
 centralized entity lifecycles, the turn checkpoints, and prepared movement and
 acquisition. The single-run timings describe the workload as played.
 
+After the ruleset, housing, and decision priority refactors at
+`417ca6ce3e01764188966a09805d00a0ffa53c84`, both release replays completed
+50 rounds. The named roster accepted 7,845 actions in 31.17 seconds
+(251.70 actions/s). The default roster accepted 7,960 actions in 29.14 seconds
+(273.18 actions/s). Both retained their prior score winner and terminal city
+and unit counts. These single runs record workload completion and observed
+throughput.
+
 ## Late-game power queries
 
 The `late_power_bench` example builds twelve cities in four power-plant regions
@@ -354,3 +362,9 @@ A separate release check of the committed integration
 `8dc3af19f49c0b94e9c5518993fb9c888290254f` ran 20,000 iterations per case. It
 measured 4.426 µs for the full-supply expedition query and 5.272 µs for partial
 supply. The per-city sweep remains a separate query workload.
+
+The same 20,000-iteration release check at
+`417ca6ce3e01764188966a09805d00a0ffa53c84` retained the expected allocations,
+expedition speeds, serialized state and RNG. It measured 5.782 µs for the
+full-supply expedition query and 4.983 µs for partial supply. The synthetic
+fixture measures queries over a 12-city power network.
