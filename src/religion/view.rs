@@ -18,7 +18,7 @@ pub struct Observation {
     pub promotion_cycle: BTreeSet<String>,
     pub worship_construction_era: BTreeMap<CityId, Era>,
     pub surviving_dar_e_mehr: BTreeSet<CityId>,
-    pub pending_wonder_units: Vec<PendingReligiousUnit>,
+    pub pending_unit_grants: Vec<PendingReligiousUnit>,
     pub pantheon: Option<String>,
     pub founded_religion: Option<ReligionId>,
     /// Beliefs and founders are public; undiscovered holy-city locations are redacted.
@@ -65,10 +65,10 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<Observat
             .copied()
             .filter(|c| game.cities.get(*c).is_some_and(|c| c.owner == actor))
             .collect(),
-        pending_wonder_units: game
+        pending_unit_grants: game
             .systems
             .religion
-            .pending_wonder_units
+            .pending_unit_grants
             .iter()
             .filter(|r| r.owner == actor)
             .cloned()

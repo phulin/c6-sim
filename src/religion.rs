@@ -41,7 +41,7 @@ pub struct State {
     #[serde(default)]
     pub wonder_rewards: BTreeSet<String>,
     #[serde(default)]
-    pub pending_wonder_units: Vec<PendingReligiousUnit>,
+    pub pending_unit_grants: Vec<PendingReligiousUnit>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
@@ -996,7 +996,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     reconcile(game);
     promotions::refresh_pilgrims(rules, game);
-    grant_pending_wonder_units(rules, game);
+    grant_pending_units(rules, game);
     let sources: Vec<_> = game
         .cities
         .iter()
@@ -1269,7 +1269,7 @@ pub fn plot_yields(_rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId)
     beliefs::plot_yields(_rules, game, owner, plot)
 }
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-    grant_pending_wonder_units(rules, game);
+    grant_pending_units(rules, game);
     // Buildings and healing apply to owners regardless of whether they founded a faith.
     let alliance_faith = crate::diplomacy::alliance_religious_faith(game, actor);
     let favor = game
@@ -1376,6 +1376,19 @@ pub use beliefs::{
 
 /// Validate canonical cross references without inventing omitted beliefs or followers.
 pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
+    if game
+        .systems
+        .religion
+        .pending_unit_grants
+        .iter()
+        .any(|reward| {
+            reward
+                .religion
+                .is_some_and(|religion| !game.world.religions.contains(religion))
+        })
+    {
+        return Err("pending religious reward has missing religion".into());
+    }
     for (&id, choices) in &game.systems.religion.promotion_choices {
         if game.units.get(id).is_none_or(|u| u.kind != "apostle")
             || choices.is_empty()

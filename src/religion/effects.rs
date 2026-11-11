@@ -284,6 +284,7 @@ pub fn loyalty_bonus(game: &Game, city: CityId) -> i32 {
     };
     if majority(c) == Some(r) { 3 } else { -3 }
 }
+/// Completion rewards. The construction boundary owns exactly-once delivery.
 /// Culture-bomb completed Holy Sites with Warrior Monks through shared ownership rules.
 pub fn district_completed(rules: &Ruleset, game: &mut Game, city: CityId, district: DistrictId) {
     let Some(c) = game.cities.get(city) else {
@@ -293,7 +294,37 @@ pub fn district_completed(rules: &Ruleset, game: &mut Game, city: CityId, distri
     let Some(d) = game.districts.get(district) else {
         return;
     };
+    if d.city != city || !crate::production::district_completed(d) {
+        return;
+    }
     let plot = d.plot;
+    // This is a leader ability: Kongo under Nzinga Mbande receives no reward.
+    // Snapshot the local faith now; blocked deployment must not adopt a later faith.
+    if game.players.get(owner).is_some_and(|p| {
+        crate::civilization::traits::has(
+            rules,
+            p,
+            crate::civilization::traits::Trait::ReligiousConvert,
+        )
+    }) && (district_is(rules, &d.kind, "mbanza")
+        || district_is(rules, &d.kind, "theater_square"))
+        && let Some(religion) = majority(c).filter(|id| game.world.religions.contains(*id))
+    {
+        game.systems
+            .religion
+            .pending_unit_grants
+            .push(PendingReligiousUnit {
+                owner,
+                city,
+                kind: "apostle".into(),
+                count: 1,
+                religion: Some(religion),
+            });
+        grant_pending_units(rules, game);
+    }
+    let Some(d) = game.districts.get(district) else {
+        return;
+    };
     if !district_is(rules, &d.kind, "holy_site")
         || !(super::beliefs::follower_belief_active(game, city, "warrior_monks")
             || effective_religion(game, owner).is_some_and(|r| has(game, r, "warrior_monks")))
@@ -570,6 +601,9 @@ pub struct PendingReligiousUnit {
     pub city: CityId,
     pub kind: String,
     pub count: u32,
+    /// Completion-time faith for district gifts; None keeps wonder deployment semantics.
+    #[serde(default)]
+    pub religion: Option<ReligionId>,
 }
 pub fn wonder_completed(rules: &Ruleset, game: &mut Game, city: CityId, key: &str) {
     let Some(c) = game.cities.get(city) else {
@@ -597,6 +631,7 @@ pub fn wonder_completed(rules: &Ruleset, game: &mut Game, city: CityId, key: &st
                 city,
                 kind: kind.clone(),
                 count: *count,
+                religion: None,
             })
         } else {
             None
@@ -615,18 +650,18 @@ pub fn wonder_completed(rules: &Ruleset, game: &mut Game, city: CityId, key: &st
             u.charges = u.charges.saturating_add(spread_charges);
         }
     }
-    let pending = &mut game.systems.religion.pending_wonder_units;
+    let pending = &mut game.systems.religion.pending_unit_grants;
     let previous = pending.len();
     pending.extend(queued);
     if pending.len() != previous {
-        grant_pending_wonder_units(rules, game);
+        grant_pending_units(rules, game);
     }
     if refresh_martyr {
         super::promotions::refresh_pilgrims(rules, game);
     }
 }
-pub(super) fn grant_pending_wonder_units(rules: &Ruleset, game: &mut Game) {
-    let pending = std::mem::take(&mut game.systems.religion.pending_wonder_units);
+pub(super) fn grant_pending_units(rules: &Ruleset, game: &mut Game) {
+    let pending = std::mem::take(&mut game.systems.religion.pending_unit_grants);
     for mut reward in pending {
         if game
             .cities
@@ -647,7 +682,7 @@ pub(super) fn grant_pending_wonder_units(rules: &Ruleset, game: &mut Game) {
             {
                 reward.city = city;
             } else {
-                game.systems.religion.pending_wonder_units.push(reward);
+                game.systems.religion.pending_unit_grants.push(reward);
                 continue;
             }
         }
@@ -664,11 +699,16 @@ pub(super) fn grant_pending_wonder_units(rules: &Ruleset, game: &mut Game) {
                 plot,
                 reward.city,
             );
-            unit_created(rules, game, id, reward.city);
+            // The shared constructor initializes charges and offers promotion choices once.
+            // Those steps depend on owner/source city, not the unit's faith. Restore a
+            // district gift's captured faith before any subsequent gameplay can run.
+            if let Some(religion) = reward.religion {
+                game.units.get_mut(id).unwrap().religion = Some(religion);
+            }
             reward.count -= 1;
         }
         if reward.count > 0 {
-            game.systems.religion.pending_wonder_units.push(reward);
+            game.systems.religion.pending_unit_grants.push(reward);
         }
     }
 }

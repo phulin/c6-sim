@@ -622,7 +622,7 @@ fn religious_wonders_grant_units_charges_promotions_and_guru_auras_once() {
     let pending: u32 = g
         .systems
         .religion
-        .pending_wonder_units
+        .pending_unit_grants
         .iter()
         .map(|r| r.count)
         .sum();
