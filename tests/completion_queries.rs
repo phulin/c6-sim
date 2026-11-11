@@ -847,14 +847,30 @@ fn construction_commands(
 
 #[test]
 fn observed_construction_has_spatial_production_and_unit_purchases_with_known_matching() {
-    use c6_sim::Command;
+    use c6_sim::{Command, Simulator};
     let (rules, mut game, actor, city) = construction_fixture();
     let o = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
     let commands = construction_commands(&rules, &o);
+    let sim = Simulator {
+        rules: std::sync::Arc::new(rules.clone()),
+        game: game.clone(),
+    };
     assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::District{kind,..},..}if kind=="campus")));
     assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::Wonder{kind,..},..}if kind=="oracle")));
     assert!(commands.iter().any(|c|matches!(c,Command::Purchase{item:Production::Unit(kind),currency:c6_sim::engine::Currency::Gold,..}if kind=="warrior")));
     for command in &commands {
+        if matches!(
+            command,
+            Command::SetProduction {
+                production: Production::District { .. } | Production::Wonder { .. },
+                ..
+            } | Command::Purchase {
+                item: Production::District { .. },
+                ..
+            }
+        ) {
+            assert!(sim.validate(actor, command).is_ok(), "{command:?}");
+        }
         match command {
             Command::SetProduction { city, production } => assert!(
                 query::can_produce(&rules, &game, *city, production).is_ok(),
@@ -934,7 +950,7 @@ fn observed_construction_has_spatial_production_and_unit_purchases_with_known_ma
 }
 
 #[test]
-fn construction_is_hidden_state_equivalent_and_stale_placement_is_conditional() {
+fn construction_is_hidden_state_equivalent_and_stale_placement_is_unconfirmed() {
     let (rules, mut game, actor, city) = construction_fixture();
     let target = *game
         .cities
@@ -954,7 +970,7 @@ fn construction_is_hidden_state_equivalent_and_stale_placement_is_conditional() 
         serde_json::to_string(&construction_commands(&rules, &roundtrip)).unwrap()
     );
     let families = c6_sim::query::construction::observed_production_options(&rules, &before);
-    assert!(families.iter().any(|f|matches!(&f.availability,c6_sim::action_space::Availability::Conditional{..})&&matches!(&f.choices,c6_sim::action_space::ActionFamily::Base(commands)if commands.iter().any(|c|matches!(c,c6_sim::Command::SetProduction{production:Production::District{kind,plot},..}if kind=="campus"&&*plot==target)))));
+    assert!(families.iter().any(|f|matches!(&f.availability,c6_sim::action_space::Availability::Unconfirmed{..})&&matches!(&f.choices,c6_sim::action_space::ActionFamily::Base(commands)if commands.iter().any(|c|matches!(c,c6_sim::Command::SetProduction{production:Production::District{kind,plot},..}if kind=="campus"&&*plot==target)))));
     let foreign = game.players.ids().find(|id| *id != actor).unwrap();
     let tile = game.board.get_mut(target).unwrap();
     tile.owner = Some(foreign);
@@ -983,6 +999,130 @@ fn construction_is_hidden_state_equivalent_and_stale_placement_is_conditional() 
         .insert(target, game.board.get(target).unwrap().clone());
     let current = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
     assert!(!construction_commands(&rules,&current).iter().any(|c|matches!(c,c6_sim::Command::SetProduction{production:Production::District{plot,..}|Production::Wonder{plot,..},..}if *plot==target)));
+}
+
+#[test]
+fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
+    use c6_sim::{
+        Command, Simulator,
+        action_space::{ActionSpace, Availability},
+        engine::Error,
+        rng::Rng,
+    };
+    use std::sync::Arc;
+
+    let (rules, mut game, actor, city) = construction_fixture();
+    game.active_player = actor;
+    let site = game.board.neighbors(game.cities.get(city).unwrap().plot)[0];
+    let neighbors = game.board.neighbors(site);
+    let [resource_plot, still_hidden, ..] = neighbors.as_slice() else {
+        panic!("expected an interior construction site");
+    };
+    game.board.get_mut(site).unwrap().hills = false;
+    reveal_construction_fixture(&mut game, actor);
+    let actor_state = game.players.get_mut(actor).unwrap();
+    for plot in [resource_plot, still_hidden] {
+        actor_state.visible.remove(plot);
+        actor_state.discovered.remove(plot);
+        actor_state.known_plots.remove(plot);
+    }
+    let production = Production::Wonder {
+        kind: "stonehenge".into(),
+        plot: site,
+    };
+    let command = Command::SetProduction { city, production };
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let frame = sim.decision_frame().unwrap();
+    let availability = frame.action_space().availability(&command).cloned();
+    assert!(matches!(
+        availability,
+        Some(Availability::Unconfirmed { .. })
+    ));
+    assert!(!frame.action_space().contains(&command));
+    assert!(
+        !frame
+            .action_space()
+            .representative_commands()
+            .contains(&command)
+    );
+    let mut only_unconfirmed = ActionSpace {
+        families: frame
+            .action_space()
+            .families
+            .iter()
+            .filter(|family| family.choices.contains(&command))
+            .cloned()
+            .collect(),
+        obligations: frame.obligations().to_vec(),
+        ..Default::default()
+    };
+    assert_eq!(only_unconfirmed.sample(&mut Rng::new(1)), None);
+    let mut confirmed_family = only_unconfirmed.families[0].clone();
+    confirmed_family.availability = Availability::Known;
+    only_unconfirmed.families.push(confirmed_family);
+    assert_eq!(
+        only_unconfirmed.availability(&command),
+        Some(&Availability::Known)
+    );
+    assert!(only_unconfirmed.contains(&command));
+    assert_eq!(
+        only_unconfirmed.sample(&mut Rng::new(1)),
+        Some(command.clone())
+    );
+
+    let rejection = sim.validate(actor, &command);
+    assert!(
+        matches!(&rejection, Err(Error::Invalid(reason)) if reason.starts_with("construction placement unconfirmed:"))
+    );
+    for hidden_resource in [None, Some("stone".into())] {
+        sim.game.board.get_mut(*resource_plot).unwrap().resource = hidden_resource;
+        assert_eq!(
+            sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .availability(&command),
+            availability.as_ref()
+        );
+        let before = sim.snapshot_json().unwrap();
+        assert_eq!(sim.validate(actor, &command), rejection);
+        assert_eq!(
+            sim.execute(actor, command.clone()).unwrap_err(),
+            rejection.clone().unwrap_err()
+        );
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+    }
+
+    let plot = sim.game.board.get(*resource_plot).unwrap().clone();
+    let actor_state = sim.game.players.get_mut(actor).unwrap();
+    actor_state.visible.insert(*resource_plot);
+    actor_state.discovered.insert(*resource_plot);
+    actor_state.known_plots.insert(*resource_plot, plot);
+    let frame = sim.decision_frame().unwrap();
+    assert!(!frame.observation().visible.contains(still_hidden));
+    assert_eq!(
+        frame.action_space().availability(&command),
+        Some(&Availability::Known)
+    );
+    assert!(frame.action_space().contains(&command));
+    sim.validate(actor, &command).unwrap();
+    sim.execute(actor, command.clone()).unwrap();
+
+    sim.game.cities.get_mut(city).unwrap().production = None;
+    sim.game.board.get_mut(*resource_plot).unwrap().resource = None;
+    reveal_construction_fixture(&mut sim.game, actor);
+    assert_eq!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .availability(&command),
+        None
+    );
+    assert!(
+        matches!(sim.validate(actor, &command), Err(Error::Invalid(reason)) if reason.contains("AdjacentResource") && !reason.contains("unconfirmed"))
+    );
 }
 
 #[test]

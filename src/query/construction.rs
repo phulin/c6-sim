@@ -175,12 +175,7 @@ fn city_facts(
         resource_retained_percent: Some(unit_economy::adapter::acquisition_retained_percent(
             game, city,
         )),
-        extra_specialty_districts: crate::culture::city_bonus(
-            game,
-            city,
-            crate::culture::CityBonusKind::ExtraDistricts,
-        )
-        .max(0) as u32,
+        extra_specialty_districts: extra_specialty_districts(game, city),
         ..Default::default()
     };
     for id in &c.districts {
@@ -227,6 +222,10 @@ fn city_facts(
     }
     Some(facts)
 }
+fn extra_specialty_districts(game: &Game, city: CityId) -> u32 {
+    crate::culture::city_bonus(game, city, crate::culture::CityBonusKind::ExtraDistricts).max(0)
+        as u32
+}
 mod price_entries {
     use super::{PurchaseItem, PurchasePrices};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -245,22 +244,26 @@ mod price_entries {
     }
 }
 
-/// Projects only own restrictions/prices and globally public wonder completion claims.
-/// This never calls can_produce/can_purchase or validates a spatial target.
-pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> ConstructionFacts {
-    let mut facts = ConstructionFacts {
+fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
+    ConstructionFacts {
         completed_wonders: game
             .systems
             .ordinary_content
             .completed_wonder_grants
-            .clone(),
+            .iter()
+            .chain(game.world.wonders.keys())
+            .cloned()
+            .collect(),
         completed_wonders_known: true,
         original_capital_continent: crate::geography::original_capital_continent(game, actor),
         ..Default::default()
-    };
-    facts
-        .completed_wonders
-        .extend(game.world.wonders.keys().cloned());
+    }
+}
+
+/// Projects only own restrictions/prices and globally public wonder completion claims.
+/// This never calls can_produce/can_purchase or validates a spatial target.
+pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> ConstructionFacts {
+    let mut facts = placement_facts(game, actor);
     for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
         let items: Vec<_> = rules
             .units
@@ -364,7 +367,11 @@ fn gate(gate: Option<&Result<(), String>>, uncertain: &mut Option<String>) -> Re
 #[derive(Clone, Copy)]
 enum Tiles<'a> {
     Truth(&'a Board),
-    Known(&'a BTreeMap<PlotId, Plot>, &'a BTreeSet<PlotId>),
+    Known {
+        plots: &'a BTreeMap<PlotId, Plot>,
+        visible: &'a BTreeSet<PlotId>,
+        discovered: &'a BTreeSet<PlotId>,
+    },
 }
 struct DistrictFacts<'a> {
     construction: ConstructionStatus,
@@ -374,6 +381,19 @@ struct DistrictFacts<'a> {
     pillaged: bool,
     buildings: Option<&'a BTreeSet<Key>>,
     plot: PlotId,
+}
+impl<'a> DistrictFacts<'a> {
+    fn from_district(d: &'a District, owned: bool) -> Self {
+        Self {
+            construction: d.construction,
+            construction_cost: owned.then_some(d.construction_cost),
+            city: d.city,
+            kind: &d.kind,
+            pillaged: d.pillaged,
+            buildings: owned.then_some(&d.buildings),
+            plot: d.plot,
+        }
+    }
 }
 struct PlacementMap<'a> {
     geometry: HexGeometry,
@@ -387,8 +407,18 @@ impl<'a> PlacementMap<'a> {
     fn tile(&self, id: PlotId) -> Option<&Plot> {
         match self.tiles {
             Tiles::Truth(board) => board.get(id),
-            Tiles::Known(plots, visible) => visible.contains(&id).then(|| plots.get(&id)).flatten(),
+            Tiles::Known { plots, visible, .. } => {
+                visible.contains(&id).then(|| plots.get(&id)).flatten()
+            }
         }
+    }
+    fn continent(&self, id: PlotId) -> Option<&ContinentId> {
+        if let Tiles::Known { discovered, .. } = self.tiles
+            && !discovered.contains(&id)
+        {
+            return None;
+        }
+        self.continents.get(&id)
     }
     fn check(&self, id: PlotId, predicate: impl FnOnce(&Plot) -> bool) -> Check {
         self.tile(id)
@@ -467,6 +497,23 @@ impl<'a> PlacementMap<'a> {
         }
     }
 }
+fn active_fallout(game: &Game) -> impl Iterator<Item = PlotId> {
+    game.systems
+        .air
+        .fallout
+        .iter()
+        .filter(|(_, until)| **until > game.turn)
+        .map(|(id, _)| *id)
+        .chain(
+            game.systems
+                .environment
+                .hazards
+                .iter()
+                .filter(|(_, h)| h.fallout_until > game.turn)
+                .map(|(id, _)| *id),
+        )
+}
+
 fn truth_map(game: &Game) -> PlacementMap<'_> {
     PlacementMap {
         geometry: game.board.geometry(),
@@ -474,20 +521,7 @@ fn truth_map(game: &Game) -> PlacementMap<'_> {
         districts: game
             .districts
             .iter()
-            .map(|(id, d)| {
-                (
-                    id,
-                    DistrictFacts {
-                        construction: d.construction,
-                        construction_cost: Some(d.construction_cost),
-                        city: d.city,
-                        kind: &d.kind,
-                        pillaged: d.pillaged,
-                        buildings: Some(&d.buildings),
-                        plot: d.plot,
-                    },
-                )
-            })
+            .map(|(id, d)| (id, DistrictFacts::from_district(d, true)))
             .collect(),
         natural_wonders: game
             .systems
@@ -497,42 +531,14 @@ fn truth_map(game: &Game) -> PlacementMap<'_> {
             .flat_map(|w| w.tiles.iter().copied())
             .collect(),
         continents: &game.systems.geography.continents,
-        contaminated: game
-            .systems
-            .air
-            .fallout
-            .iter()
-            .filter(|(_, until)| **until > game.turn)
-            .map(|(id, _)| *id)
-            .chain(
-                game.systems
-                    .environment
-                    .hazards
-                    .iter()
-                    .filter(|(_, h)| h.fallout_until > game.turn)
-                    .map(|(id, _)| *id),
-            )
-            .collect(),
+        contaminated: active_fallout(game).collect(),
     }
 }
 fn observed_map(o: &Observation) -> Option<PlacementMap<'_>> {
     let mut districts: BTreeMap<_, _> = o
         .owned_districts
         .iter()
-        .map(|(id, d)| {
-            (
-                *id,
-                DistrictFacts {
-                    construction: d.construction,
-                    construction_cost: Some(d.construction_cost),
-                    city: d.city,
-                    kind: &d.kind,
-                    pillaged: d.pillaged,
-                    buildings: Some(&d.buildings),
-                    plot: d.plot,
-                },
-            )
-        })
+        .map(|(id, d)| (*id, DistrictFacts::from_district(d, true)))
         .collect();
     if let Some(tactics) = &o.domains.tactics {
         for (id, d) in &tactics.visible_districts {
@@ -564,7 +570,11 @@ fn observed_map(o: &Observation) -> Option<PlacementMap<'_>> {
     }
     Some(PlacementMap {
         geometry: HexGeometry::new(o.width, o.height, o.wrap_x)?,
-        tiles: Tiles::Known(&o.known_tiles, &o.visible),
+        tiles: Tiles::Known {
+            plots: &o.known_tiles,
+            visible: &o.visible,
+            discovered: &o.player.discovered,
+        },
         districts,
         natural_wonders: o
             .geography
@@ -575,6 +585,105 @@ fn observed_map(o: &Observation) -> Option<PlacementMap<'_>> {
         continents: &o.geography.continents,
         contaminated,
     })
+}
+
+fn spatial_site(item: &Production) -> Option<PlotId> {
+    match item {
+        Production::District { plot, .. } | Production::Wonder { plot, .. } => Some(*plot),
+        _ => None,
+    }
+}
+
+/// Confirm a player-issued placement using the same disclosed facts as discovery.
+/// Only this city's districts and the selected site's visible neighbors are needed.
+pub(crate) fn confirm_spatial_acquisition(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+    currency: Option<Currency>,
+) -> Result<(), String> {
+    let Some(site) = spatial_site(item) else {
+        return Ok(());
+    };
+    let c = game.cities.get(city).ok_or("unknown city")?;
+    let player = game.players.get(c.owner).ok_or("unknown owner")?;
+    let geometry = game.board.geometry();
+    let tiles = Tiles::Known {
+        plots: &player.known_plots,
+        visible: &player.visible,
+        discovered: &player.discovered,
+    };
+    let mut districts: BTreeMap<_, _> = c
+        .districts
+        .iter()
+        .filter_map(|id| {
+            game.districts
+                .get(*id)
+                .map(|d| (*id, DistrictFacts::from_district(d, true)))
+        })
+        .collect();
+    for plot in geometry.neighbors(site) {
+        if player.visible.contains(&plot)
+            && let Some(id) = player.known_plots.get(&plot).and_then(|p| p.district)
+            && let Some(d) = game.districts.get(id)
+        {
+            districts
+                .entry(id)
+                .or_insert_with(|| DistrictFacts::from_district(d, false));
+        }
+    }
+    let mut natural_wonders = BTreeSet::new();
+    let geography = &game.systems.geography;
+    if player.discovered.contains(&site)
+        && let Some(knowledge) = geography.knowledge.get(&c.owner)
+        && knowledge.wonders.iter().any(|id| {
+            geography
+                .wonders
+                .get(id)
+                .is_some_and(|w| w.tiles.contains(&site))
+        })
+    {
+        natural_wonders.insert(site);
+    }
+    let map = PlacementMap {
+        geometry,
+        tiles,
+        districts,
+        natural_wonders,
+        continents: &geography.continents,
+        contaminated: active_fallout(game)
+            .filter(|p| *p == site && player.visible.contains(p))
+            .collect(),
+    };
+    let mut facts = placement_facts(game, c.owner);
+    if crate::culture::protected_plot(game, site) {
+        facts.protected_plots.insert(site);
+    }
+    let city_facts = CityConstructionFacts {
+        extra_specialty_districts: extra_specialty_districts(game, city),
+        district_purchase: currency.and_then(|_| district_purchase_terms(game, city)),
+        ..Default::default()
+    };
+    let context = ConstructionContext {
+        rules,
+        player,
+        city_id: city,
+        city: c,
+        city_facts: &city_facts,
+        facts: &facts,
+        map: &map,
+    };
+    let method = currency.map_or(AcquisitionMethod::Selection, |currency| {
+        AcquisitionMethod::Purchase {
+            faith: currency == Currency::Faith,
+        }
+    });
+    let assessment = eligibility(&context, item, method)?;
+    match assessment.uncertain {
+        Some(reason) => Err(format!("construction placement unconfirmed: {reason}")),
+        None => Ok(()),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -918,18 +1027,18 @@ fn wonder_placement(
                     Check::from(player.capital == Some(city) && adjacent.contains(&c.plot))
                 }
                 AdjacentResource(k) => {
-                    if rules
-                        .resources
-                        .get(k)
-                        .and_then(|r| r.reveal_technology.as_ref())
-                        .is_some_and(|t| !player.technologies.contains(t))
-                    {
-                        Check::Unknown
-                    } else {
-                        map.any(adjacent.iter().copied(), |id| {
-                            map.check(id, |p| p.resource.as_deref() == Some(k))
-                        })
-                    }
+                    let may_be_masked = matches!(map.tiles, Tiles::Known { .. })
+                        && rules
+                            .resources
+                            .get(k)
+                            .and_then(|r| r.reveal_technology.as_ref())
+                            .is_some_and(|t| !player.technologies.contains(t));
+                    map.any(adjacent.iter().copied(), |id| match map.tile(id) {
+                        Some(p) if !may_be_masked || p.resource.is_some() => {
+                            Check::from(p.resource.as_deref() == Some(k))
+                        }
+                        _ => Check::Unknown,
+                    })
                 }
                 AdjacentImprovement(k) => map.any(adjacent.iter().copied(), |id| {
                     map.check(id, |p| {
@@ -953,7 +1062,7 @@ fn wonder_placement(
                     !matches!(p.terrain, TileTerrain::Tundra | TileTerrain::Snow)
                 }),
                 ContinentDifferent => {
-                    match (map.continents.get(&plot), facts.original_capital_continent) {
+                    match (map.continent(plot), facts.original_capital_continent) {
                         (Some(a), Some(b)) => Check::from(*a != b),
                         _ => Check::Unknown,
                     }
@@ -1383,25 +1492,13 @@ fn truth_acquisition_assessment(
     {
         cf.district_purchase = district_purchase_terms(game, city);
     }
-    let facts = ConstructionFacts {
-        completed_wonders: game
-            .systems
-            .ordinary_content
-            .completed_wonder_grants
-            .iter()
-            .cloned()
-            .chain(game.world.wonders.keys().cloned())
-            .collect(),
-        completed_wonders_known: true,
-        protected_plots: c
-            .territory
+    let mut facts = placement_facts(game, c.owner);
+    facts.protected_plots.extend(
+        c.territory
             .iter()
             .copied()
-            .filter(|p| crate::culture::protected_plot(game, *p))
-            .collect(),
-        original_capital_continent: crate::geography::original_capital_continent(game, c.owner),
-        ..Default::default()
-    };
+            .filter(|p| crate::culture::protected_plot(game, *p)),
+    );
     if !crate::congress::production_allowed(rules, game, item) {
         return Err("production blocked by world congress".into());
     }
@@ -1494,7 +1591,7 @@ pub(super) fn truth_deployment(
         .find(|plot| deployment_slot(rules, c, key, &cf, &map, &occupants, *plot) == Check::Yes)
 }
 
-/// Complete finite production and purchase commands from own facts and known map data.
+/// Finite production and purchase choices and unconfirmed placements from actor knowledge.
 pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
     let Some(facts) = o.construction.as_ref() else {
         return Vec::new();
@@ -1629,9 +1726,13 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                     Vec::new()
                 };
                 out.push(Family {
-                    availability: uncertain.map_or(Availability::Known, |reason| {
-                        Availability::Conditional { reason }
-                    }),
+                    availability: match uncertain {
+                        Some(reason) if spatial_site(&item).is_some() => {
+                            Availability::Unconfirmed { reason }
+                        }
+                        Some(reason) => Availability::Conditional { reason },
+                        None => Availability::Known,
+                    },
                     resolves,
                     choices: ActionFamily::Base(vec![command]),
                 });

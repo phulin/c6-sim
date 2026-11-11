@@ -248,6 +248,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
         .unwrap()
         .technologies
         .insert("masonry".into());
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     s.execute(
         actor,
         Command::SetProduction {

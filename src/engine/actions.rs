@@ -382,6 +382,7 @@ pub(super) fn prepare<'r>(
         }
         Command::SetProduction { city, production } => {
             own_city(game, actor, *city)?;
+            query::construction::confirm_spatial_acquisition(rules, game, *city, production, None)?;
             return crate::production::plan_start_or_resume(rules, game, *city, production.clone())
                 .map(|plan| Some(Acquisition::Selection(plan)));
         }
@@ -394,6 +395,13 @@ pub(super) fn prepare<'r>(
             require(
                 !matches!(item, Production::Repair(_)),
                 "repairs require city production",
+            )?;
+            query::construction::confirm_spatial_acquisition(
+                rules,
+                game,
+                *city,
+                item,
+                Some(*currency),
             )?;
             let faith = *currency == Currency::Faith;
             let assessment = query::purchase_assessment(rules, game, *city, item, faith)?;

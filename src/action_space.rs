@@ -20,11 +20,22 @@ pub enum Knowledge<T> {
     Known(T),
     Unknown,
 }
-/// `Conditional` describes an order whose result depends on undiscovered facts.
+/// Whether the observation establishes an order or leaves a prerequisite unresolved.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Availability {
     Known,
-    Conditional { reason: String },
+    Conditional {
+        reason: String,
+    },
+    /// A prerequisite must be confirmed before the order can be issued.
+    Unconfirmed {
+        reason: String,
+    },
+}
+impl Availability {
+    fn selectable(&self) -> bool {
+        !matches!(self, Self::Unconfirmed { .. })
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Family {
@@ -168,6 +179,7 @@ impl ActionSpace {
         obligations: &[Obligation],
         sample: impl Fn(&ActionFamily, &mut Rng) -> Option<Command>,
     ) -> Option<Command> {
+        let families = families.filter(|f| f.availability.selectable());
         let priority = obligations
             .iter()
             .chain(families.clone().flat_map(|f| &f.resolves))
@@ -186,11 +198,12 @@ impl ActionSpace {
         }
         None
     }
-    /// Observation-level membership, not an omniscient execution-success promise.
+    /// Membership among selectable orders, subject to mandatory resolution barriers.
     pub fn contains(&self, command: &Command) -> bool {
-        self.availability(command).is_some()
+        self.availability(command)
+            .is_some_and(Availability::selectable)
     }
-    /// Eligibility advertised to the observer, with mandatory resolution barriers.
+    /// The strongest availability advertised for this order, including unconfirmed placement.
     pub fn availability(&self, command: &Command) -> Option<&Availability> {
         let barrier = self
             .obligations
@@ -198,13 +211,24 @@ impl ActionSpace {
             .map(obligation_priority)
             .min()
             .filter(|p| *p < 2);
-        self.families
-            .iter()
-            .find(|f| {
-                barrier.is_none_or(|p| f.resolves.iter().any(|o| obligation_priority(o) == p))
-                    && f.choices.contains(command)
-            })
-            .map(|f| &f.availability)
+        let mut fallback = None;
+        for f in self.families.iter().filter(|f| {
+            barrier.is_none_or(|p| f.resolves.iter().any(|o| obligation_priority(o) == p))
+                && f.choices.contains(command)
+        }) {
+            match &f.availability {
+                Availability::Known => return Some(&f.availability),
+                Availability::Conditional { .. } => {
+                    if !fallback.is_some_and(Availability::selectable) {
+                        fallback = Some(&f.availability);
+                    }
+                }
+                Availability::Unconfirmed { .. } => {
+                    fallback.get_or_insert(&f.availability);
+                }
+            }
+        }
+        fallback
     }
     pub fn push(
         &mut self,
@@ -250,7 +274,9 @@ impl ActionSpace {
         self.families
             .iter()
             .filter(|f| {
-                barrier.is_none_or(|p| f.resolves.iter().any(|o| obligation_priority(o) == p))
+                f.availability.selectable()
+                    && barrier
+                        .is_none_or(|p| f.resolves.iter().any(|o| obligation_priority(o) == p))
             })
             .flat_map(|f| f.choices.representative_commands(&mut rng))
             .collect()
