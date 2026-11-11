@@ -509,6 +509,20 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
             "invalid world wonder",
         )?;
     }
+    for (key, units) in &game.systems.ordinary_content.builder_charged_units {
+        let source_exists = rules.wonders.get(key).is_some_and(|definition| {
+            definition.effects.iter().any(|effect| {
+                matches!(
+                    effect,
+                    crate::ordinary_content::WonderEffect::BuilderCharges(_)
+                )
+            })
+        });
+        require(
+            source_exists && units.iter().all(|&unit| game.units.contains(unit)),
+            "invalid wonder builder-charge record",
+        )?;
+    }
     Ok(())
 }
 fn validate_modifiers(rules: &Ruleset, modifiers: &[Modifier]) -> Result<(), String> {

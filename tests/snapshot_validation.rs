@@ -63,6 +63,14 @@ fn malformed_membership_and_dangling_references_rejected() {
     reject(|v| v["game"]["players"]["slots"][0]["units"] = serde_json::json!([0]));
     reject(|v| v["game"]["units"]["slots"][0]["plot"] = 999999.into());
     reject(|v| v["game"]["units"]["slots"][0]["owner"] = 999.into());
+    reject(|v| {
+        v["game"]["systems"]["ordinary_content"]["builder_charged_units"] =
+            serde_json::json!({"pyramids": [999999]});
+    });
+    reject(|v| {
+        v["game"]["systems"]["ordinary_content"]["builder_charged_units"] =
+            serde_json::json!({"stonehenge": [0]});
+    });
     reject(|v| v["game"]["units"]["slots"][0]["kind"] = "unknown".into());
     reject(|v| v["game"]["units"]["slots"][0]["hp"] = (-1).into());
     reject(|v| v["game"]["cities"]["slots"][0]["districts"] = serde_json::json!([]));
