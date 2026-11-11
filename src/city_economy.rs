@@ -398,26 +398,10 @@ pub fn growth_threshold(population: u32) -> i32 {
 }
 /// Half-housing improvements are counted together before rounding.
 pub fn improvement_housing_hundredths(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
-        return 0;
-    };
-    c.territory
-        .iter()
-        .filter_map(|id| game.board.get(*id))
-        .filter(|p| p.owner == Some(c.owner))
-        .filter_map(|p| p.improvement.as_ref())
-        .filter(|i| !i.pillaged)
-        .map(|i| {
-            rules
-                .improvements
-                .get(&i.kind)
-                .map_or(0, |d| d.housing_hundredths)
-        })
-        .sum()
+    crate::query::housing::improvement_hundredths(rules, game, city)
 }
 pub fn housing_hundredths(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let improvements = improvement_housing_hundredths(rules, game, city);
-    crate::query::housing(rules, game, city).saturating_mul(100) + improvements.rem_euclid(100)
+    crate::query::housing::hundredths(rules, game, city)
 }
 pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {

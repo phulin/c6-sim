@@ -458,14 +458,33 @@ pub fn citystate_production_percent(game: &Game, city: CityId, production: &Prod
         _ => 0,
     }
 }
+fn has_citystate_freshwater(game: &Game, city: CityId) -> bool {
+    game.cities
+        .get(city)
+        .is_some_and(|c| has_suzerain_ability(game, c.owner, SuzerainAbility::MohenjoDaro))
+}
 pub fn citystate_housing(game: &Game, city: CityId, base_water_housing: i32) -> i32 {
-    let Some(c) = game.cities.get(city) else {
-        return 0;
-    };
-    if has_suzerain_ability(game, c.owner, SuzerainAbility::MohenjoDaro) {
-        (5 - base_water_housing).max(0)
+    if has_citystate_freshwater(game, city) {
+        crate::query::housing::freshwater_bonus(base_water_housing)
     } else {
         0
+    }
+}
+pub(crate) fn citystate_housing_sources(
+    evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>,
+) {
+    use crate::query::housing::{HousingEffect, HousingSource};
+    if has_citystate_freshwater(evaluation.game, evaluation.city_id) {
+        evaluation.add(
+            HousingSource::CityState(SuzerainAbility::MohenjoDaro),
+            HousingEffect::FreshwaterMinimum,
+        );
+    }
+    for (plot, key) in special_improvement_housing_plots(evaluation.game, evaluation.city_id) {
+        evaluation.add(
+            HousingSource::CityStateImprovement(plot, key),
+            HousingEffect::Flat(1),
+        );
     }
 }
 pub fn citystate_amenities(game: &Game, city: CityId) -> i32 {
@@ -1477,23 +1496,30 @@ pub fn validate_special_improvement(
     }
     Ok(())
 }
-pub fn special_improvement_housing(game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
-        return 0;
-    };
-    let Some(p) = game.players.get(c.owner) else {
-        return 0;
-    };
-    c.territory
-        .iter()
-        .filter_map(|&id| game.board.get(id))
-        .filter_map(|p| p.improvement.as_ref())
-        .filter(|i| {
-            !i.pillaged
-                && ((i.kind == "cahokia_mounds" && p.civics.contains("cultural_heritage"))
-                    || (i.kind == "monastery" && p.civics.contains("colonialism")))
+fn special_improvement_housing_plots(
+    game: &Game,
+    city: CityId,
+) -> impl Iterator<Item = (PlotId, &str)> {
+    game.cities
+        .get(city)
+        .and_then(|city| Some((city, game.players.get(city.owner)?)))
+        .into_iter()
+        .flat_map(move |(city, player)| {
+            city.territory.iter().filter_map(move |&id| {
+                let improvement = game.board.get(id)?.improvement.as_ref()?;
+                (!improvement.pillaged
+                    && match improvement.kind.as_str() {
+                        "cahokia_mounds" => player.civics.contains("cultural_heritage"),
+                        "monastery" => player.civics.contains("colonialism"),
+                        _ => false,
+                    })
+                .then_some((id, improvement.kind.as_str()))
+            })
         })
-        .count() as i32
+}
+
+pub fn special_improvement_housing(game: &Game, city: CityId) -> i32 {
+    special_improvement_housing_plots(game, city).count() as i32
 }
 pub fn special_improvement_amenities(game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {

@@ -951,45 +951,49 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
     n
 }
 
-pub fn housing(r: &Ruleset, g: &Game, id: CityId) -> i32 {
-    let Some(c) = g.cities.get(id) else { return 0 };
+pub(crate) fn unique_housing_sources(
+    evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>,
+) {
+    use crate::query::housing::{HousingEffect, HousingSource};
+    let r = evaluation.rules;
+    let g = evaluation.game;
+    let c = evaluation.city;
     let Some(p) = g.players.get(c.owner) else {
-        return 0;
+        return;
     };
-    let mut n = 0;
-    if has(r, p, Trait::GrandBarays) || has(r, p, Trait::MonasteriesKing) {
-        for d in c
-            .districts
-            .iter()
-            .filter_map(|id| g.districts.get(*id))
-            .filter(|d| crate::production::district_operational(d))
-        {
-            if has(r, p, Trait::MonasteriesKing)
-                && family(r, &d.kind) == "holy_site"
-                && g.board.get(d.plot).is_some_and(|t| t.river)
-            {
-                n += 2;
+    if has(r, p, Trait::MonasteriesKing) {
+        for d in c.districts.iter().filter_map(|id| g.districts.get(*id)) {
+            if family(r, &d.kind) == "holy_site" && g.board.get(d.plot).is_some_and(|t| t.river) {
+                evaluation.add(
+                    HousingSource::TraitAtPlot(Trait::MonasteriesKing, d.plot),
+                    HousingEffect::District {
+                        amount: 2,
+                        district: d,
+                    },
+                );
             }
         }
     }
-    n += c
-        .territory
-        .iter()
-        .filter_map(|id| g.board.get(*id))
-        .filter_map(|t| t.improvement.as_ref())
-        .filter(|i| {
-            !i.pillaged
-                && match i.kind.as_str() {
-                    "stepwell" => p.technologies.contains("sanitation"),
-                    "mekewap" => p.civics.contains("civil_service"),
-                    "kampung" => p.technologies.contains("mass_production"),
-                    _ => false,
-                }
-        })
-        .count() as i32;
-    n
+    for &id in &c.territory {
+        if let Some(improvement) = g.board.get(id).and_then(|t| t.improvement.as_ref())
+            && !improvement.pillaged
+            && match improvement.kind.as_str() {
+                "stepwell" => p.technologies.contains("sanitation"),
+                "mekewap" => p.civics.contains("civil_service"),
+                "kampung" => p.technologies.contains("mass_production"),
+                _ => false,
+            }
+        {
+            evaluation.add(
+                HousingSource::UniqueImprovement(id, &improvement.kind),
+                HousingEffect::Flat(1),
+            );
+        }
+    }
 }
-
+pub fn housing(r: &Ruleset, g: &Game, id: CityId) -> i32 {
+    crate::query::housing::subset_whole(r, g, id, unique_housing_sources)
+}
 pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
     let Some(c) = g.cities.get(id) else { return 0 };
     let Some(p) = g.players.get(c.owner) else {

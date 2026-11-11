@@ -355,8 +355,25 @@ pub fn corporation_city_bonus(game: &Game, city: CityId, key: IndustryBonus) -> 
     }
     bonus
 }
+pub(crate) fn corporation_housing_sources(
+    evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>,
+) {
+    use crate::query::housing::{HousingEffect, HousingSource};
+    evaluation.add(
+        HousingSource::CorporationGrowth,
+        HousingEffect::GrowthIndustryPercent(corporation_city_bonus(
+            evaluation.game,
+            evaluation.city_id,
+            IndustryBonus::Growth,
+        )),
+    );
+}
 pub fn corporation_housing(game: &Game, city: CityId) -> i32 {
-    corporation_city_bonus(game, city, IndustryBonus::Growth) * 3 / 20
+    crate::query::housing::corporation_growth_housing(corporation_city_bonus(
+        game,
+        city,
+        IndustryBonus::Growth,
+    ))
 }
 pub fn product_yields(game: &Game, work: u32) -> Yields {
     let Some(key) = game

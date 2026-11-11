@@ -379,29 +379,45 @@ fn follower_yields(rules: &Ruleset, game: &Game, city: CityId, religion: Religio
     y
 }
 /// Auxiliary contextual effects used by the shared yield/economy layer.
-pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
-        return 0;
-    };
-    let river = pantheon(game, c.owner, "river_goddess")
+pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>) {
+    use crate::query::housing::{HousingEffect, HousingSource};
+    let rules = evaluation.rules;
+    let game = evaluation.game;
+    let city = evaluation.city_id;
+    let c = evaluation.city;
+    if pantheon(game, c.owner, "river_goddess")
         && c.districts.iter().any(|id| {
             game.districts.get(*id).is_some_and(|d| {
                 crate::production::district_operational(d)
                     && district_is(rules, &d.kind, "holy_site")
                     && game.board.get(d.plot).is_some_and(|p| p.river)
             })
-        });
-    i32::from(river) * 2
-        + if follower_religions(game, city)
-            .iter()
-            .any(|&r| has(game, r, "feed_the_world"))
-        {
-            (i32::from(building(rules, game, city, "shrine"))
-                + i32::from(building(rules, game, city, "temple")))
-                * 2
-        } else {
-            0
+        })
+    {
+        evaluation.add(
+            HousingSource::Pantheon("river_goddess"),
+            HousingEffect::Flat(2),
+        );
+    }
+    if follower_religions(game, city)
+        .iter()
+        .any(|&r| has(game, r, "feed_the_world"))
+    {
+        for key in ["shrine", "temple"] {
+            if building(rules, game, city, key) {
+                evaluation.add(
+                    HousingSource::FollowerBelief {
+                        belief: "feed_the_world",
+                        building: key,
+                    },
+                    HousingEffect::Flat(2),
+                );
+            }
         }
+    }
+}
+pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    crate::query::housing::subset_whole(rules, game, city, housing_sources)
 }
 pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {

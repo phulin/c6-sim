@@ -503,11 +503,25 @@ pub fn production_percent(game: &Game, city: CityId, production: &Production) ->
         0
     }
 }
-pub fn city_housing(_rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    if !governor_has(game, city, GovernorKind::Liang, Some(Promotion::WaterWorks)) {
-        return 0;
+pub(crate) fn governor_housing_sources(
+    evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>,
+) {
+    use crate::query::housing::{HousingEffect, HousingSource};
+    let game = evaluation.game;
+    let city = evaluation.city_id;
+    if governor_has(game, city, GovernorKind::Liang, Some(Promotion::WaterWorks)) {
+        evaluation.add(
+            HousingSource::Governor(Promotion::WaterWorks),
+            HousingEffect::WaterWorksDistricts(district_count(
+                game,
+                city,
+                &["neighborhood", "aqueduct", "bath", "mbanza"],
+            )),
+        );
     }
-    district_count(game, city, &["neighborhood", "aqueduct", "bath", "mbanza"]) * 2
+}
+pub fn city_housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    crate::query::housing::subset_whole(rules, game, city, governor_housing_sources)
 }
 pub fn city_amenities(_rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     if !governor_has(game, city, GovernorKind::Liang, Some(Promotion::WaterWorks)) {

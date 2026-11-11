@@ -637,38 +637,48 @@ pub fn city_yield_percent(r: &Ruleset, g: &Game, id: CityId) -> i32 {
     }
     0
 }
-pub fn housing(r: &Ruleset, g: &Game, id: CityId) -> i32 {
-    let Some(c) = g.cities.get(id) else { return 0 };
+pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>) {
+    use crate::query::housing::{HousingEffect, HousingSource};
+    let r = evaluation.rules;
+    let g = evaluation.game;
+    let c = evaluation.city;
     let Some(p) = g.players.get(c.owner) else {
-        return 0;
+        return;
     };
-    let mut out = super::complete::housing(r, g, id);
-    if has(r, p, Trait::LandDownUnder) && coastal(g, c.plot) {
-        out += 3;
+    super::complete::unique_housing_sources(evaluation);
+    if has(r, p, Trait::LandDownUnder) {
+        evaluation.add(
+            HousingSource::CivilizationTrait(Trait::LandDownUnder),
+            HousingEffect::CoastalTrait(3),
+        );
     }
     if has(r, p, Trait::Mayab) {
-        // Cancel the ordinary freshwater/coast premium; farms supply +1 each.
-        if g.board.get(c.plot).is_some_and(|p| p.river) {
-            out -= 3;
-        } else if coastal(g, c.plot) {
-            out -= 1;
+        evaluation.add(
+            HousingSource::CivilizationTrait(Trait::Mayab),
+            HousingEffect::MayabWaterAdjustment,
+        );
+        for &id in &c.territory {
+            if g.board
+                .get(id)
+                .and_then(|p| p.improvement.as_ref())
+                .is_some_and(|i| i.kind == "farm" && !i.pillaged)
+            {
+                evaluation.add(
+                    HousingSource::TraitAtPlot(Trait::Mayab, id),
+                    HousingEffect::Flat(1),
+                );
+            }
         }
-        out += c
-            .territory
-            .iter()
-            .filter(|id| {
-                g.board.get(**id).is_some_and(|p| {
-                    p.improvement
-                        .as_ref()
-                        .is_some_and(|i| i.kind == "farm" && !i.pillaged)
-                })
-            })
-            .count() as i32;
     }
-    if has(r, p, Trait::Kupe) && crate::capital::has_palace(g, id) {
-        out += 3;
+    if has(r, p, Trait::Kupe) && crate::capital::has_palace(g, evaluation.city_id) {
+        evaluation.add(
+            HousingSource::CivilizationTrait(Trait::Kupe),
+            HousingEffect::Flat(3),
+        );
     }
-    out
+}
+pub fn housing(r: &Ruleset, g: &Game, id: CityId) -> i32 {
+    crate::query::housing::subset_whole(r, g, id, housing_sources)
 }
 pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
     let Some(c) = g.cities.get(id) else { return 0 };

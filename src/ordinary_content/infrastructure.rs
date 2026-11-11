@@ -357,22 +357,38 @@ pub fn infrastructure_effects<'a>(
                 .flat_map(move |d| d.effects.iter().copied().map(move |e| (id, e)))
         })
 }
-pub fn infrastructure_housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
-        return 0;
-    };
-    if c.governor.is_none() {
-        return 0;
+pub(crate) fn infrastructure_housing_sources(
+    evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>,
+) {
+    use crate::query::housing::{HousingEffect, HousingSource};
+    if evaluation.city.governor.is_none() {
+        return;
     }
-    infrastructure_effects(rules, game, c.owner)
-        .filter_map(|(_, e)| {
-            if let GovernorHousing(n) = e {
-                Some(n)
-            } else {
-                None
+    let game = evaluation.game;
+    let owner = evaluation.city.owner;
+    for definition in INFRASTRUCTURE {
+        for &effect in definition.effects {
+            let GovernorHousing(amount) = effect else {
+                continue;
+            };
+            for (city, _) in game.cities.iter().filter(|(_, city)| city.owner == owner) {
+                evaluation.add(
+                    HousingSource::GovernmentInfrastructure {
+                        city,
+                        building: definition.key,
+                    },
+                    HousingEffect::GovernmentInfrastructure {
+                        amount,
+                        source: city,
+                        building: definition.key,
+                    },
+                );
             }
-        })
-        .sum()
+        }
+    }
+}
+pub fn infrastructure_housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    crate::query::housing::subset_whole(rules, game, city, infrastructure_housing_sources)
 }
 pub fn infrastructure_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {

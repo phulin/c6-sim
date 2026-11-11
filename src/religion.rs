@@ -5,6 +5,7 @@ mod promotions;
 mod view;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use crate::lifecycle::remove_unit;
+pub(crate) use beliefs::housing_sources;
 pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
 pub use effects::*;
 pub use promotions::{apostle_promotions, promotion_choices};

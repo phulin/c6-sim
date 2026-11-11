@@ -206,27 +206,26 @@ pub fn ordinary_building_plot_yields(
     }
     out
 }
-pub fn ordinary_building_housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
-        return 0;
-    };
-    let coastal = game.board.neighbors(c.plot).iter().any(|p| {
-        game.board
-            .get(*p)
-            .is_some_and(|p| p.terrain == Terrain::Coast)
-    });
-    if !coastal {
-        return 0;
-    }
-    building_effects(rules, game, city)
-        .filter_map(|e| {
-            if let CoastalCityHousing(n) = e {
-                Some(n)
-            } else {
-                None
+pub(crate) fn ordinary_building_housing_sources(
+    evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>,
+) {
+    use crate::query::housing::{HousingEffect, HousingSource};
+    for definition in BUILDING_ABILITIES {
+        for &effect in definition.effects {
+            if let CoastalCityHousing(amount) = effect {
+                evaluation.add(
+                    HousingSource::BuildingAbility(definition.key),
+                    HousingEffect::CoastalBuilding {
+                        amount,
+                        building: definition.key,
+                    },
+                );
             }
-        })
-        .sum()
+        }
+    }
+}
+pub fn ordinary_building_housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    crate::query::housing::subset_whole(rules, game, city, ordinary_building_housing_sources)
 }
 pub fn ordinary_building_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {

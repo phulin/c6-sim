@@ -330,25 +330,43 @@ pub fn city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
     }
     out + kilwa_city_yield_percent(game, city)
 }
-pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
-        return 0;
-    };
-    active_policy_effects(rules, game, c.owner)
-        .map(|e| match e {
-            PolicyEffect::Housing(cond, n) if city_condition(rules, game, city, cond) => *n,
-            PolicyEffect::WallHousing(n) => {
-                ["ancient_walls", "medieval_walls", "renaissance_walls"]
-                    .iter()
-                    .filter(|k| has_building(rules, game, city, k))
-                    .count() as i32
-                    * n
+pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>) {
+    use crate::query::housing::{HousingEffect, HousingSource};
+    if let Some(player) = evaluation.game.players.get(evaluation.city.owner) {
+        for key in &player.policies {
+            let Some(policy) = evaluation.rules.policies.get(key) else {
+                continue;
+            };
+            for effect in &policy.effects {
+                match effect {
+                    PolicyEffect::Housing(condition, amount) => evaluation.add(
+                        HousingSource::Policy(key),
+                        HousingEffect::PolicyCity {
+                            amount: *amount,
+                            condition,
+                        },
+                    ),
+                    PolicyEffect::WallHousing(amount) => {
+                        for wall in ["ancient_walls", "medieval_walls", "renaissance_walls"] {
+                            evaluation.add(
+                                HousingSource::PolicyWall { policy: key, wall },
+                                HousingEffect::PolicyWall {
+                                    amount: *amount,
+                                    wall,
+                                },
+                            );
+                        }
+                    }
+                    _ => {}
+                }
             }
-            _ => 0,
-        })
-        .sum::<i32>()
-        + infrastructure_housing(rules, game, city)
-        + ordinary_building_housing(rules, game, city)
+        }
+    }
+    infrastructure_housing_sources(evaluation);
+    ordinary_building_housing_sources(evaluation);
+}
+pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    crate::query::housing::subset_whole(rules, game, city, housing_sources)
 }
 pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {

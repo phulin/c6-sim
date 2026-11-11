@@ -1,5 +1,6 @@
 //! Derived gameplay values. All queries are pure and consume no RNG.
 pub mod construction;
+pub mod housing;
 pub mod movement;
 use crate::civilization::{self, ContentKind};
 use crate::modifier::{Context, Effect, Modifier, Target};
@@ -51,59 +52,7 @@ pub fn workable_plot_from_facts(owner: PlayerId, plot: &Plot, can_work_mountains
 }
 
 pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let city_id = city;
-    let Some(city) = game.cities.get(city) else {
-        return 0;
-    };
-    let Some(plot) = game.board.get(city.plot) else {
-        return 0;
-    };
-    let coastal = game
-        .board
-        .neighbors(city.plot)
-        .iter()
-        .any(|p| game.board.get(*p).is_some_and(is_water));
-    let mut total = if plot.river || crate::geography::freshwater(game, city.plot) {
-        5
-    } else if coastal {
-        3
-    } else {
-        2
-    };
-    total += crate::diplomacy::citystate_housing(game, city_id, total);
-    total += crate::diplomacy::special_improvement_housing(game, city_id);
-    total += crate::culture::corporation_housing(game, city_id);
-    total += city.housing_bonus + i32::from(crate::capital::has_palace(game, city_id));
-    total += crate::city_economy::improvement_housing_hundredths(rules, game, city_id) / 100;
-    for id in &city.districts {
-        if let Some(d) = game.districts.get(*id)
-            && crate::production::district_operational(d)
-        {
-            total += rules.districts.get(&d.kind).map_or(0, |d| d.housing);
-            for b in d.operating_buildings() {
-                total += rules.buildings.get(b).map_or(0, |b| b.housing);
-            }
-        }
-    }
-    for (kind, id) in &game.world.wonders {
-        if game.cities.get(*id).is_some_and(|c| c.plot == city.plot) {
-            total += rules.wonders.get(kind).map_or(0, |d| d.housing);
-        }
-    }
-    let context = city_context(game, city);
-    for m in modifiers(rules, game, city.owner, Some(city)) {
-        if m.target == Target::City
-            && m.condition.matches(&context)
-            && let Effect::Housing(v) = m.effect
-        {
-            total += v;
-        }
-    }
-    total
-        + crate::civilization::traits::housing(rules, game, city_id)
-        + crate::diplomacy::city_housing(rules, game, city_id)
-        + crate::religion::housing(rules, game, city_id)
-        + crate::ordinary_content::housing(rules, game, city_id)
+    housing::whole(rules, game, city)
 }
 pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let city_id = city;
