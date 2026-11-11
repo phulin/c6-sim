@@ -12,7 +12,7 @@ pub(crate) use knowledge::observed_primitive_choices;
 mod events;
 pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event};
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
-pub const SNAPSHOT_VERSION: u32 = 12;
+pub const SNAPSHOT_VERSION: u32 = 13;
 mod commands;
 mod turn;
 use crate::{
@@ -135,8 +135,8 @@ impl Simulator {
 fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
     let bytes = serde_json::to_vec(rules).map_err(|e| Error::Snapshot(e.to_string()))?;
     let mut hash = 0xcbf29ce484222325u64;
-    // Domain-separate snapshots from the former stock-key policy mechanics.
-    for b in b"c6-sim/rules/policy-definitions/v1\0"
+    // Bind snapshots to the mechanics revision as well as installed definitions.
+    for b in b"c6-sim/rules/mechanics/v2\0"
         .iter()
         .copied()
         .chain(bytes)
