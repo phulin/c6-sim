@@ -139,7 +139,7 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Amanitore | nubia | Partial | All district production +20%; adjacent Pyramid extra +20% unsupported. |
 | Suleiman (Kanuni) | ottoman | Registered | Grand Vizier: Ibrahim Governor and Janissary; unsupported. |
 | Suleiman (Muhtesem) | ottoman | Registered | The Magnificent: Golden Age science/culture and non-Golden combat bonus; unsupported. |
-| Cyrus | persia | Registered | Fall of Babylon: surprise-war movement and occupation rules; unsupported. |
+| Cyrus | persia | Partial | Surprise War movement trigger, Formal War declaration/conquest penalty interpretation and occupied-city loyalty. Shared occupation, grievances and timing remain approximate. |
 | Nader Shah | persia | Registered | Sword of Persia: full-health combat and conquered-city domestic route yields; unsupported. |
 | Dido | phoenicia | Partial | [Move Capital](capital-identity.md) moves the Palace and an owned domination claim. The Government Plaza adds district production and some trade capacity. |
 | Jadwiga | poland | Partial | Lithuanian Union: foreign cities losing territory to culture bombs adopt Poland’s founded faith; Holy Site district adjacency and relic yields. Religion/ownership remain approximate. |

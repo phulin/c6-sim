@@ -49,3 +49,15 @@ Do not reopen entire relic or natural-wonder systems as if they were missing. Ja
 If a smaller culture feature is preferred after Domrey, Thanh Flight tourism is a concrete alternative to the broader Lavra trigger work. Reconcile the stale coverage rows as each feature lands; a separate documentation or admission framework is unnecessary.
 
 This report changes documentation only. It records source inspection and public-rule comparison; no gameplay tests were run and no new behavior is certified.
+
+## Subsequent implementation
+
+The table above records the reviewed baseline. Cyrus's penalty consumers were
+connected in `6dd5004`; Surprise remains the recorded declaration and trigger.
+Keshig/Jong escort capabilities, movement sharing and Jong formation strength
+were implemented in `1109a42`, retaining the two-member escort representation.
+Polish culture bombs and conversion callbacks landed in `e3b7c86`.
+Marae's installed effects and live ordinary building tourism landed in
+`9f1c0b5`; natural-wonder bonuses already existed before that integration.
+Each feature has focused regression tests. Full official gameplay remains
+incomplete, including the other concrete unit/district clauses listed above.

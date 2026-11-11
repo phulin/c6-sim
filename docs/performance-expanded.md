@@ -545,3 +545,54 @@ Snapshot and reload use fewer timed calls inside the probe. These measurements
 support keeping shared decision-frame work and avoiding persistent query caches
 without a measured need. Whole-player visibility refresh remains sensitive to
 army size.
+
+## Strategic bombing, escort and civilization integration
+
+Measured source `bc14cbe34f0bbfabe4fd7f829ef9505d32d5b52b` includes prepared
+strategic pillage and aircraft evacuation, Keshig/Jong escort capabilities,
+Polish culture bombs and conversion consequences, Cyrus penalty interpretation,
+and live installed Marae/ordinary building tourism. Schema 13 requires mechanics
+revision 4. The optimized binary SHA-256 was
+`c2b012a02c9a5f6c7fa2e88b0fad3d3c1a0e874e66bd37b03bab2cb0223c57dc`.
+
+`cargo test --locked --all-targets` passed **788 tests across 85 targets**, with
+zero failures or ignored tests. `cargo test --locked --doc` passed with zero
+doctests. `cargo clippy --locked --all-targets -- -D warnings` passed. Checks
+used temporary exports of explicit committed inputs and the shared Cargo target,
+with `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0` and
+`RUSTFLAGS='-C metadata=c6sim-final-bc14cbe34f0b'`. The distinct crate metadata
+prevents Cargo from reusing another off-tree candidate's package artifacts.
+Temporary sources were removed after the checks.
+
+The build and four replay commands match the preceding section, followed by
+`target/release/examples/expansion_bench 200`. Release compilation used
+`CARGO_INCREMENTAL=0` and
+`RUSTFLAGS='-C metadata=c6sim-release-bc14cbe34f0b'` with the same shared target.
+
+| Roster | Rounds | Actions | Seconds | Actions/s | Score winner | Cities | Units |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rome, Russia, Korea, Japan | 50 | 7,641 | 31.48 | 242.70 | 1 | 6 | 64 |
+| Māori, Russia, Korea, Japan | 50 | 7,804 | 31.89 | 244.70 | 0 | 6 | 71 |
+| Rome, Russia, Korea, Japan | 150 | 26,047 | 154.87 | 168.18 | 0 | 6 | 110 |
+| Mongolia, Portugal, Ottomans, Poland | 100 | 16,506 | 81.46 | 202.64 | 0 | 6 | 102 |
+
+All four exited successfully. The longer Rome roster has a different action
+count from the preceding revision; these samples measure their actual match
+trajectories. Timings include setup, policies, observations, action discovery
+and simulation, and overlap debug checks. They do not establish a controlled
+performance change or late-game air throughput. Focused tests exercise the new
+air, feature tourism, religious conversion and escort transitions directly.
+
+The query probe preserved serialized state and RNG. Values are microseconds
+per operation, with 200 iterations per case; snapshot/reload use fewer calls.
+
+| Board | Added / total units | Frame | Compatibility decision plus rules-aware observation | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 2,700.5 | 3,936.6 | 41.2 | 138.3 | 3,004.4 | 3,229.3 |
+| 24×16 | 128 / 145 | 3,601.0 | 5,340.6 | 49.5 | 1,102.6 | 3,092.0 | 2,426.5 |
+| 36×24 | 0 / 17 | 2,973.5 | 4,425.5 | 98.4 | 159.9 | 5,199.4 | 3,188.6 |
+| 36×24 | 128 / 145 | 3,883.2 | 6,018.1 | 111.1 | 1,521.1 | 5,327.4 | 3,400.8 |
+
+Escort changes reconcile only affected participants, without persistent bonus
+caches or a global per-command scan. These fixtures support the existing shared
+decision frame; visibility refresh remains sensitive to army size.

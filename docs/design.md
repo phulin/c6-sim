@@ -106,6 +106,19 @@ owner and category. Patrol status is public for visible aircraft, while home-bas
 state remains private. Automatic interception readiness follows patrol status
 and surviving combat strength.
 
-Schema 13 snapshots also require the current mechanics fingerprint, revision 3.
+Schema 13 snapshots also require the current mechanics fingerprint, revision 4.
 An older revision is rejected even when its schema number matches, because its
 installed definitions or transition semantics differ.
+
+Infrastructure damage is shared by ground pillaging and strategic bombing;
+each encounter owns its admission, movement spending and rewards. Capacity loss
+evacuates excess aircraft before reconciliation can remove invalid base links.
+Bombing plans retain typed infrastructure targets and resolve concealed blockers
+after admission.
+
+Escort capabilities live in unit definitions. A reciprocal link derives the
+formation's movement and combat benefits. Link changes, upgrades, removals and
+ownership transfers reconcile only the affected participants' movement grants.
+Rules-aware lifecycle operations maintain these consequences without a scan of
+all units after every command or additional stored copies of the escort bonus.
+The current representation supports two members per escort formation.
