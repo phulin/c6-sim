@@ -161,7 +161,7 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
         .push(PendingUnitGrant {
             actor: city_state,
             city: npc_city,
-            kind: "builder".into(),
+            order: "builder".into(),
             remaining: 1,
         });
     select_research(&mut sim, actor);
