@@ -1458,15 +1458,6 @@ pub(super) fn complete_production(
             events.push(format!("Completed wonder {kind}"));
         }
         Production::Project(k) => {
-            let history = match k.as_str() {
-                "launch_earth_satellite" => Some(Historical::SatelliteLaunched),
-                "launch_moon_landing" => Some(Historical::MoonLanding),
-                "launch_mars_colony" => Some(Historical::MarsColony),
-                _ => None,
-            };
-            if let Some(h) = history {
-                research_boosts::record(game, actor, BoostEvent::Occurred(h));
-            }
             crate::air::on_project_completed(game, actor, &k);
             if k == "create_product" {
                 crate::culture::product_project_completed(game, city);
@@ -1495,9 +1486,9 @@ pub(super) fn complete_production(
             game.cities.get_mut(city).unwrap().food += d.completion_yields.food;
             crate::production::add(rules, game, city, d.completion_yields.production)
                 .expect("valid production bank");
-            events.extend(crate::systems::project_completed(
-                rules, game, actor, city, &k,
-            ));
+            if let Some(project) = crate::space_race::SpaceProject::from_key(&k) {
+                crate::space_race::complete_project(rules, game, actor, project);
+            }
             events.push(format!("Completed project {k}"));
         }
     }

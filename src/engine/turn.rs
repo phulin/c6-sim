@@ -93,9 +93,13 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
     crate::civilization::complete::settle_recurring_yields(rules, game, actor);
     crate::unit_economy::settle_resources(rules, game, actor);
     events.extend(crate::environment::on_player_turn(rules, game, actor));
+    let expedition_speed = crate::space_race::expedition_speed(game, actor);
     let cities = game.players.get(actor).unwrap().cities.clone();
     for &id in &cities {
-        if game.cities.contains(id)
+        if crate::production::blocked_space_order(rules, game, id) {
+            game.cities.get_mut(id).unwrap().production = None;
+            events.push(format!("City {} production became unavailable", id.0));
+        } else if game.cities.contains(id)
             && crate::production::refresh_obsolete(rules, game, id)
                 .expect("valid production investment")
         {
@@ -172,6 +176,7 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
         .saturating_sub(maintenance);
     p.faith = p.faith.saturating_add(total.faith);
     crate::research::credit_yields(rules, game, actor, total.science, total.culture);
+    crate::space_race::settle_expedition(game, actor, expedition_speed);
 }
 
 fn settle_fortification(game: &mut Game, actor: PlayerId) {

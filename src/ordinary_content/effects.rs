@@ -527,7 +527,7 @@ fn non_unit_production_matches(
         }
         Projects => matches!(item, Production::Project(_)),
         SpaceProjectsWithInfrastructure => {
-            matches!(item,Production::Project(k)if rules.projects.get(k).is_some_and(|d|d.science_victory_step.is_some()||k.contains("laser_station")))
+            matches!(item,Production::Project(k)if crate::space_race::SpaceProject::from_key(k).is_some())
                 && (has_building(rules, game, city, "military_academy")
                     || has_building(rules, game, city, "seaport"))
         }

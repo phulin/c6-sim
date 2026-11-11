@@ -1943,19 +1943,14 @@ pub fn grant_person(
     Ok(())
 }
 pub(super) fn space_project(key: &str) -> bool {
-    matches!(
-        key,
-        "launch_earth_satellite"
-            | "launch_moon_landing"
-            | "launch_mars_colony"
-            | "launch_mars_habitation"
-            | "launch_mars_hydroponics"
-            | "launch_mars_reactor"
-            | "exoplanet_expedition"
-            | "launch_exoplanet_expedition"
-            | "terrestrial_laser_station"
-            | "lagrange_laser_station"
-    )
+    crate::space_race::SpaceProject::from_key(key).is_some()
+        || matches!(
+            key,
+            "launch_mars_habitation"
+                | "launch_mars_hydroponics"
+                | "launch_mars_reactor"
+                | "exoplanet_expedition"
+        )
 }
 pub(super) fn district_family(key: &str) -> &str {
     match key {

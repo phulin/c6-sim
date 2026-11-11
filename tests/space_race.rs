@@ -1,0 +1,547 @@
+use c6_sim::{
+    Command, Simulator,
+    engine::{Obligation, complete_city_production, transfer_city},
+    environment,
+    ids::{CityId, DistrictId, PlayerId},
+    model::{District, Phase, Production, Terrain, Unit, VictoryKind},
+    production, query,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    space_race::{EXPEDITION_DESTINATION, Expedition, SPACEPORT, SpaceProject, SpaceRacePhase},
+    visibility,
+};
+use std::sync::Arc;
+
+fn fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|command| matches!(command, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.technologies.extend(
+        [
+            "rocketry",
+            "satellites",
+            "nanotechnology",
+            "smart_materials",
+            "offworld_mission",
+        ]
+        .map(str::to_owned),
+    );
+    let city = player.cities[0];
+    let c = sim.game.cities.get(city).unwrap();
+    let plot = c.territory.iter().copied().find(|p| *p != c.plot).unwrap();
+    let site = sim.game.board.get_mut(plot).unwrap();
+    site.terrain = Terrain::Grassland;
+    site.resource = None;
+    site.feature = None;
+    site.hills = true;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let item = Production::District {
+        kind: SPACEPORT.into(),
+        plot,
+    };
+    let command = Command::SetProduction {
+        city,
+        production: item.clone(),
+    };
+    assert!(!sim.decision().action_space.contains(&command));
+    assert!(sim.execute(actor, command.clone()).is_err());
+    sim.game.board.get_mut(plot).unwrap().hills = false;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(sim.decision().action_space.contains(&command));
+    sim.execute(actor, command).unwrap();
+    assert!(query::can_produce(&sim.rules, &sim.game, city, &item).is_ok());
+    assert!(
+        sim.execute(actor, project_order(city, SpaceProject::EarthSatellite))
+            .is_err()
+    );
+    complete(&mut sim, city);
+    let spaceport = sim.game.board.get(plot).unwrap().district.unwrap();
+    (sim, actor, city, spaceport)
+}
+
+fn project_order(city: CityId, project: SpaceProject) -> Command {
+    Command::SetProduction {
+        city,
+        production: Production::Project(project.key().into()),
+    }
+}
+
+fn complete(sim: &mut Simulator, city: CityId) {
+    let item = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .production
+        .clone()
+        .unwrap();
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+    let remaining = cost - production::progress(&sim.game, city);
+    production::add(&sim.rules, &mut sim.game, city, remaining.max(0)).unwrap();
+    assert!(complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut Vec::new()
+    ));
+}
+
+fn launch_to_mars(sim: &mut Simulator, actor: PlayerId, city: CityId) {
+    for project in [
+        SpaceProject::EarthSatellite,
+        SpaceProject::MoonLanding,
+        SpaceProject::MarsColony,
+    ] {
+        sim.execute(actor, project_order(city, project)).unwrap();
+        complete(sim, city);
+    }
+}
+
+fn end_turn(sim: &mut Simulator, actor: PlayerId) {
+    loop {
+        let decision = sim.decision();
+        let Some(obligation) = decision.mandatory.first() else {
+            break;
+        };
+        let command = decision
+            .legal_commands
+            .into_iter()
+            .find(|command| match (obligation, command) {
+                (Obligation::Research, Command::ChooseResearch { .. })
+                | (Obligation::Civic, Command::ChooseCivic { .. }) => true,
+                (
+                    Obligation::Production(owed),
+                    Command::SetProduction {
+                        city,
+                        production: Production::Unit(key),
+                    },
+                ) => owed == city && key == "scout",
+                _ => false,
+            })
+            .unwrap_or_else(|| panic!("missing test choice for {obligation:?}"));
+        sim.execute(actor, command).unwrap();
+    }
+    sim.execute(actor, Command::EndTurn).unwrap();
+}
+
+fn found_additional_city(sim: &mut Simulator, actor: PlayerId) -> CityId {
+    let game = &mut sim.game;
+    let plot = game
+        .board
+        .ids()
+        .find(|&plot| {
+            let tile = game.board.get(plot).unwrap();
+            query::is_passable_land(tile)
+                && tile.owner.is_none()
+                && c6_sim::geography::natural_wonder_at(game, plot).is_none()
+                && !game.units.iter().any(|(_, unit)| unit.plot == plot)
+                && game
+                    .cities
+                    .iter()
+                    .all(|(_, city)| game.board.distance(city.plot, plot).unwrap() >= 4)
+        })
+        .unwrap();
+    let settler = game.units.insert(Unit {
+        owner: actor,
+        kind: "settler".into(),
+        plot,
+        hp: 100,
+        movement: 2,
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(settler);
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: "Second city".into(),
+        },
+    )
+    .unwrap();
+    sim.game.board.get(plot).unwrap().city.unwrap()
+}
+
+#[test]
+fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
+    let (mut sim, actor, city, _) = fixture();
+    let moon = project_order(city, SpaceProject::MoonLanding);
+    assert!(!sim.decision().action_space.contains(&moon));
+    assert!(sim.execute(actor, moon.clone()).is_err());
+    let laser = project_order(city, SpaceProject::TerrestrialLaser);
+    assert!(!sim.decision().action_space.contains(&laser));
+
+    let before = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    let unseen = sim
+        .game
+        .board
+        .ids()
+        .find(|p| !before.known_tiles.contains_key(p))
+        .unwrap();
+    sim.game.board.get_mut(unseen).unwrap().resource = Some("aluminum".into());
+    sim.execute(actor, project_order(city, SpaceProject::EarthSatellite))
+        .unwrap();
+    complete(&mut sim, city);
+    let after = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert_eq!(after.known_tiles.len(), sim.game.board.plots.len());
+    assert_eq!(after.visible, before.visible);
+    assert_eq!(after.player.met, before.player.met);
+    assert_eq!(after.known_tiles[&unseen].resource, None);
+    assert_eq!(
+        after.units.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        before.units.iter().map(|(id, _)| *id).collect::<Vec<_>>()
+    );
+    assert!(
+        !sim.decision()
+            .action_space
+            .contains(&project_order(city, SpaceProject::EarthSatellite))
+    );
+
+    let other_city = found_additional_city(&mut sim, actor);
+    assert!(sim.decision().action_space.contains(&moon));
+    sim.execute(actor, moon).unwrap();
+    let other_science = query::city_yields(&sim.rules, &sim.game, other_city).science;
+    assert!(other_science > 0);
+    let science = query::city_yields(&sim.rules, &sim.game, city).science + other_science;
+    let culture = sim.game.players.get(actor).unwrap().civic_research.overflow;
+    complete(&mut sim, city);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().civic_research.overflow,
+        culture + 10 * science
+    );
+    sim.execute(actor, project_order(city, SpaceProject::MarsColony))
+        .unwrap();
+    complete(&mut sim, city);
+    let launch = project_order(city, SpaceProject::ExoplanetExpedition);
+    sim.execute(actor, launch).unwrap();
+    let item = Production::Project(SpaceProject::ExoplanetExpedition.key().into());
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+    end_turn(&mut sim, actor);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().space_race,
+        SpaceRacePhase::Expedition(Expedition::default())
+    );
+    let other = sim.game.active_player;
+    assert_eq!(
+        visibility::observe(&sim.game, other)
+            .unwrap()
+            .expedition_speed,
+        None
+    );
+    end_turn(&mut sim, other);
+    sim.game.players.get_mut(actor).unwrap().space_race = SpaceRacePhase::Expedition(Expedition {
+        light_years: EXPEDITION_DESTINATION - 1,
+        lagrange_stations: 0,
+    });
+    end_turn(&mut sim, actor);
+    assert_eq!(sim.game.phase, Phase::Finished);
+    let winner = sim.game.world.winner.as_ref().unwrap();
+    assert_eq!(winner.player, actor);
+    assert_eq!(winner.kind, VictoryKind::Science);
+}
+
+#[test]
+fn lagrange_payment_is_atomic_and_receipts_round_trip_and_resume() {
+    let (mut sim, actor, city, _) = fixture();
+    launch_to_mars(&mut sim, actor, city);
+    sim.execute(
+        actor,
+        project_order(city, SpaceProject::ExoplanetExpedition),
+    )
+    .unwrap();
+    complete(&mut sim, city);
+    let laser = project_order(city, SpaceProject::LagrangeLaser);
+    let item = Production::Project(SpaceProject::LagrangeLaser.key().into());
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("aluminum".into(), 29);
+    let before = sim.snapshot_json().unwrap();
+    assert!(!sim.decision().action_space.contains(&laser));
+    assert!(sim.execute(actor, laser.clone()).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("aluminum".into(), 30);
+    assert!(sim.decision().action_space.contains(&laser));
+    sim.execute(actor, laser.clone()).unwrap();
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().resources["aluminum"],
+        0
+    );
+    let investment = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .production_bank
+        .investment(&item)
+        .unwrap();
+    assert_eq!(investment.upfront_resources["aluminum"], 30);
+
+    let mut invalid = sim.game.clone();
+    invalid
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .investments
+        .iter_mut()
+        .find(|investment| investment.item == item)
+        .unwrap()
+        .upfront_resources
+        .insert("aluminum".into(), 29);
+    assert!(Simulator::new(sim.rules.clone(), invalid).is_err());
+
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("scout".into()),
+        },
+    )
+    .unwrap();
+    assert!(sim.decision().action_space.contains(&laser));
+    sim.execute(actor, laser.clone()).unwrap();
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().resources["aluminum"],
+        0
+    );
+    complete(&mut sim, city);
+    assert_eq!(
+        visibility::observe(&sim.game, actor)
+            .unwrap()
+            .expedition_speed,
+        Some(2)
+    );
+    assert!(!sim.decision().action_space.contains(&laser));
+    assert!(sim.execute(actor, laser.clone()).is_err());
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("aluminum".into(), 30);
+    sim.execute(actor, laser).unwrap();
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().resources["aluminum"],
+        0
+    );
+    complete(&mut sim, city);
+    assert_eq!(
+        visibility::observe(&sim.game, actor)
+            .unwrap()
+            .expedition_speed,
+        Some(3)
+    );
+}
+
+#[test]
+fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
+    let (mut sim, actor, city, spaceport) = fixture();
+    launch_to_mars(&mut sim, actor, city);
+    sim.execute(
+        actor,
+        project_order(city, SpaceProject::ExoplanetExpedition),
+    )
+    .unwrap();
+    complete(&mut sim, city);
+    let order = project_order(city, SpaceProject::TerrestrialLaser);
+    for _ in 0..2 {
+        sim.execute(actor, order.clone()).unwrap();
+        complete(&mut sim, city);
+    }
+    let bonus = sim.game.systems.congress.bonuses.entry(actor).or_default();
+    bonus.expedition_speed = 3;
+    bonus.space_production_percent = 40;
+    assert_eq!(
+        visibility::observe(&sim.game, actor)
+            .unwrap()
+            .expedition_speed,
+        Some(4)
+    );
+    let power = environment::effective_power(&sim.game, city);
+    assert_eq!(power.demand, 10);
+    assert!(!power.is_powered());
+    sim.execute(actor, order.clone()).unwrap();
+    assert_eq!(
+        query::production_yield(&sim.rules, &sim.game, city, 100),
+        140
+    );
+    let c = sim.game.cities.get(city).unwrap();
+    let plant_plot = c
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| plot != c.plot && sim.game.board.get(plot).unwrap().district.is_none())
+        .unwrap();
+    let plant = sim.game.districts.insert(District {
+        city,
+        plot: plant_plot,
+        kind: "industrial_zone".into(),
+        buildings: ["factory".into(), "coal_power_plant".into()].into(),
+        ..Default::default()
+    });
+    sim.game.cities.get_mut(city).unwrap().districts.push(plant);
+    sim.game.board.get_mut(plant_plot).unwrap().district = Some(plant);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("apprenticeship".into());
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Project("industrial_zone_logistics".into()),
+        },
+    )
+    .unwrap();
+    let logistics = environment::power_breakdown(&sim.game, city);
+    assert_eq!(
+        (
+            logistics.project_power,
+            logistics.fuel_power,
+            logistics.renewable
+        ),
+        (12, 0, 0)
+    );
+    assert_eq!(
+        visibility::observe(&sim.game, actor)
+            .unwrap()
+            .expedition_speed,
+        Some(6)
+    );
+    sim.execute(actor, order).unwrap();
+    assert_eq!(
+        environment::power_breakdown(&sim.game, city).project_power,
+        0
+    );
+
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("coal".into(), 2);
+    environment::on_player_turn(&sim.rules, &mut sim.game, actor);
+    let power = environment::effective_power(&sim.game, city);
+    assert_eq!((power.demand, power.supplied), (12, 8));
+    assert!(!power.is_powered());
+    assert!(
+        environment::power_breakdown(&sim.game, city)
+            .unpowered_buildings
+            .contains("factory")
+    );
+    assert_eq!(
+        visibility::observe(&sim.game, actor)
+            .unwrap()
+            .expedition_speed,
+        Some(4)
+    );
+
+    end_turn(&mut sim, actor);
+    let next = sim.game.active_player;
+    end_turn(&mut sim, next);
+    assert!(matches!(
+        sim.game.players.get(actor).unwrap().space_race,
+        SpaceRacePhase::Expedition(Expedition { light_years: 4, .. })
+    ));
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("coal".into(), 3);
+    environment::on_player_turn(&sim.rules, &mut sim.game, actor);
+    assert!(environment::effective_power(&sim.game, city).is_powered());
+    assert!(
+        environment::power_breakdown(&sim.game, city)
+            .powered_buildings
+            .contains("factory")
+    );
+    assert_eq!(
+        visibility::observe(&sim.game, actor)
+            .unwrap()
+            .expedition_speed,
+        Some(6)
+    );
+
+    sim.game.districts.get_mut(spaceport).unwrap().pillaged = true;
+    assert_eq!(environment::effective_power(&sim.game, city).demand, 2);
+    assert_eq!(
+        visibility::observe(&sim.game, actor)
+            .unwrap()
+            .expedition_speed,
+        Some(4)
+    );
+    let laser = Production::Project(SpaceProject::TerrestrialLaser.key().into());
+    let progress = production::progress(&sim.game, city);
+    assert!(
+        progress < query::production_cost_in_city(&sim.rules, &sim.game, city, &laser).unwrap()
+    );
+    production::add(&sim.rules, &mut sim.game, city, 111).unwrap();
+    assert_eq!(production::progress(&sim.game, city), progress);
+    end_turn(&mut sim, actor);
+    let c = sim.game.cities.get(city).unwrap();
+    assert!(c.production.is_none());
+    assert_eq!(c.production_bank.invested(&laser), progress);
+    assert_eq!(c.production_bank.overflow, 111);
+
+    let next = sim.game.active_player;
+    end_turn(&mut sim, next);
+    let repair = Command::SetProduction {
+        city,
+        production: Production::Repair(c6_sim::tactics::RepairTarget::District(spaceport)),
+    };
+    sim.execute(actor, repair).unwrap();
+    complete(&mut sim, city);
+    sim.execute(actor, project_order(city, SpaceProject::TerrestrialLaser))
+        .unwrap();
+    assert_eq!(production::progress(&sim.game, city), progress);
+
+    let other = sim.game.players.ids().find(|p| *p != actor).unwrap();
+    transfer_city(&mut sim.game, city, other).unwrap();
+    assert_eq!(environment::effective_power(&sim.game, city).demand, 12);
+    assert_eq!(
+        visibility::observe(&sim.game, actor)
+            .unwrap()
+            .expedition_speed,
+        Some(4)
+    );
+    assert_eq!(
+        visibility::observe(&sim.game, other)
+            .unwrap()
+            .expedition_speed,
+        None
+    );
+}

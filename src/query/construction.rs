@@ -707,6 +707,18 @@ fn district_placement(
             uncertain,
         )?;
     }
+    if civilization::is_kind(
+        rules,
+        ContentKind::District,
+        kind,
+        crate::space_race::SPACEPORT,
+    ) {
+        require(
+            map.check(plot, |p| !p.hills),
+            "Spaceport requires flat land",
+            uncertain,
+        )?;
+    }
     if matches!(kind, "seowon" | "acropolis") {
         require(
             map.check(plot, |p| p.hills),
@@ -1209,10 +1221,18 @@ fn eligibility(
             }) {
                 return Err("project district missing".into());
             }
-            if d.science_victory_step
-                .is_some_and(|s| s != player.science_victory_steps + 1)
+            if crate::space_race::SpaceProject::from_key(k)
+                .is_some_and(|project| !project.allows(player))
             {
                 return Err("space project sequence unmet".into());
+            }
+            if matches!(method, AcquisitionMethod::Selection)
+                && c.production_bank.investment(item).is_none()
+            {
+                assessment.resource_payment = d.start_resource.clone();
+                if !unit_economy::can_pay(&player.resources, assessment.resource_payment.as_ref()) {
+                    return Err("insufficient strategic stock".into());
+                }
             }
             &d.requirements
         }

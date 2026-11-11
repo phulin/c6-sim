@@ -29,6 +29,7 @@ fn observation(kind: PlayerKind) -> Observation {
             kind,
             ..Player::default()
         },
+        expedition_speed: None,
         turn: 1,
         width: 12,
         height: 8,

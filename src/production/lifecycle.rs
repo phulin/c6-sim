@@ -204,13 +204,23 @@ pub fn select(
     Ok(apply_selection(rules, game, plan))
 }
 
+pub(crate) fn blocked_space_order(rules: &Ruleset, game: &Game, city: CityId) -> bool {
+    game.cities.get(city).is_some_and(|c| {
+        c.production.as_ref().is_some_and(|item| {
+            matches!(item, Production::Project(key) if crate::space_race::SpaceProject::from_key(key).is_some())
+                && crate::query::can_continue_production(rules, game, city, item).is_err()
+        })
+    })
+}
+
 /// Shared entry point for turn production, chops, engineers and project grants.
 pub fn add(rules: &Ruleset, game: &mut Game, city: CityId, amount: i32) -> Result<(), String> {
+    let blocked = blocked_space_order(rules, game, city);
     let c = game.cities.get_mut(city).ok_or("unknown production city")?;
     let selected = c
         .production
         .as_ref()
-        .filter(|item| !continuous(rules, item));
+        .filter(|item| !blocked && !continuous(rules, item));
     c.production_bank.credit(selected, amount)
 }
 
@@ -411,6 +421,19 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 return Err(
                     "production investment references unknown content or construction".into(),
                 );
+            }
+            if let Production::Project(key) = &entry.item {
+                let receipt = &entry.upfront_resources;
+                let valid_receipt = match &rules.projects[key].start_resource {
+                    Some(payment) => {
+                        receipt.len() == 1
+                            && receipt.get(&payment.resource) == Some(&payment.amount)
+                    }
+                    None => receipt.is_empty(),
+                };
+                if !valid_receipt {
+                    return Err("invalid project strategic acquisition receipt".into());
+                }
             }
             if continuous(rules, &entry.item) {
                 return Err("continuous process cannot bank completion progress".into());

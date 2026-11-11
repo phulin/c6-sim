@@ -5,7 +5,7 @@ mod victory;
 use crate::{ids::*, model::*, rules::Ruleset};
 use serde::{Deserialize, Serialize};
 pub use state::*;
-pub use upkeep::{can_start_project, on_player_turn, on_round, project_completed};
+pub use upkeep::{on_player_turn, on_round};
 pub use victory::victories;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaptureDisposition {

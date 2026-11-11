@@ -27,12 +27,6 @@ pub struct SystemsState {
     pub culture: crate::culture::State,
     pub diplomacy: crate::diplomacy::State,
     pub environment: crate::environment::State,
-    pub science: BTreeMap<PlayerId, ScienceProgress>,
-}
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct ScienceProgress {
-    pub expedition_distance: u32,
-    pub expedition_speed: u32,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PendingCapture {

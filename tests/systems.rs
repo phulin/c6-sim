@@ -3,6 +3,7 @@ use c6_sim::{
     ids::*,
     model::*,
     setup::{GameConfig, new_game},
+    space_race::{EXPEDITION_DESTINATION, Expedition, SpaceRacePhase},
     systems::{self, SystemCommand},
 };
 fn fixture() -> (c6_sim::rules::Ruleset, Game) {
@@ -83,56 +84,16 @@ fn suzerainty_requires_unique_three_envoys() {
     assert_eq!(systems::suzerain(&game, state), None);
 }
 #[test]
-fn science_projects_ordered_and_expedition_requires_travel() {
-    let (rules, mut game) = fixture();
-    let actor = PlayerId(0);
-    let city = CityId(0);
-    assert!(!systems::can_start_project(
-        &game,
-        actor,
-        "launch_mars_colony"
-    ));
-    for key in [
-        "launch_earth_satellite",
-        "launch_moon_landing",
-        "launch_mars_colony",
-        "launch_exoplanet_expedition",
-    ] {
-        assert!(systems::can_start_project(&game, actor, key));
-        systems::project_completed(&rules, &mut game, actor, city, key);
-    }
-    assert!(
-        !systems::victories(&game)
-            .iter()
-            .any(|v| v.kind == VictoryKind::Science)
-    );
-    for _ in 0..49 {
-        systems::on_player_turn(&rules, &mut game, actor);
-    }
-    assert!(!won(&game, actor, VictoryKind::Science));
-    systems::on_player_turn(&rules, &mut game, actor);
-    assert!(
-        systems::victories(&game)
-            .iter()
-            .any(|v| v.kind == VictoryKind::Science)
-    );
-}
-#[test]
 fn persisted_advanced_state_is_json_safe() {
-    let (rules, mut game) = fixture();
-    game.systems
-        .science
-        .entry(PlayerId(0))
-        .or_default()
-        .expedition_speed = 3;
-    systems::on_player_turn(&rules, &mut game, PlayerId(0));
+    let (_, mut game) = fixture();
+    let phase = SpaceRacePhase::Expedition(Expedition {
+        light_years: 3,
+        lagrange_stations: 2,
+    });
+    game.players.get_mut(PlayerId(0)).unwrap().space_race = phase;
     let encoded = serde_json::to_string(&game).unwrap();
     let restored: Game = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(
-        restored.systems.science[&PlayerId(0)].expedition_distance,
-        game.systems.science[&PlayerId(0)].expedition_distance
-    );
-    assert_eq!(restored.systems.science[&PlayerId(0)].expedition_speed, 3);
+    assert_eq!(restored.players.get(PlayerId(0)).unwrap().space_race, phase);
 }
 
 #[test]
@@ -734,17 +695,12 @@ fn single_major_reaches_score_limit_without_trivial_competitive_victory() {
     assert_eq!(victories[0].player, actor);
     assert_eq!(victories[0].kind, VictoryKind::Score);
     game.turn = 9;
-    game.systems
-        .science
-        .entry(actor)
-        .or_default()
-        .expedition_distance = 50;
+    game.players.get_mut(actor).unwrap().space_race = SpaceRacePhase::Expedition(Expedition {
+        light_years: EXPEDITION_DESTINATION,
+        lagrange_stations: 0,
+    });
     assert!(won(&game, actor, VictoryKind::Science));
-    game.systems
-        .science
-        .get_mut(&actor)
-        .unwrap()
-        .expedition_distance = 0;
+    game.players.get_mut(actor).unwrap().space_race = SpaceRacePhase::BeforeLaunch;
     game.players
         .get_mut(actor)
         .unwrap()

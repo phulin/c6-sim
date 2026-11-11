@@ -5,6 +5,8 @@ pub struct PowerBreakdown {
     pub demand: u32,
     pub renewable: u32,
     pub fuel_power: u32,
+    #[serde(default)]
+    pub project_power: u32,
     pub supplied: u32,
     pub powered_buildings: BTreeSet<String>,
     pub unpowered_buildings: BTreeSet<String>,
@@ -291,13 +293,37 @@ fn supply(load: &mut Power, available: u32) -> u32 {
 }
 
 fn local_power(game: &Game, city: CityId) -> Power {
-    let demand = buildings(game, city).map(|b| power_building(b).0).sum();
+    let demand = buildings(game, city)
+        .map(|b| power_building(b).0)
+        .sum::<u32>()
+        .saturating_add(crate::space_race::terrestrial_power_demand(game, city));
     if demand == 0 {
         return Power::default();
     }
     Power {
         demand,
-        supplied: renewable_power(game, city).min(demand),
+        supplied: industrial_logistics_power(game, city, demand)
+            .max(renewable_power(game, city).min(demand)),
+    }
+}
+
+fn industrial_logistics_power(game: &Game, city: CityId, demand: u32) -> u32 {
+    let Some(city) = game.cities.get(city) else {
+        return 0;
+    };
+    if matches!(&city.production, Some(Production::Project(key)) if key == "industrial_zone_logistics")
+        && city.districts.iter().any(|&id| {
+            game.districts.get(id).is_some_and(|district| {
+                matches!(
+                    district.kind.as_str(),
+                    "industrial_zone" | "hansa" | "oppidum"
+                ) && crate::production::district_operational(district)
+            })
+        })
+    {
+        demand
+    } else {
+        0
     }
 }
 
@@ -403,22 +429,22 @@ fn describe_power(game: &Game, city: CityId, power: Power) -> PowerBreakdown {
     if power.demand == 0 {
         return PowerBreakdown::default();
     }
-    let renewable = renewable_power(game, city).min(power.supplied);
+    let project_power = industrial_logistics_power(game, city, power.demand);
+    let renewable = renewable_power(game, city).min(power.supplied - project_power);
     let mut result = PowerBreakdown {
         demand: power.demand,
         supplied: power.supplied,
         renewable,
-        fuel_power: power.supplied - renewable,
+        project_power,
+        fuel_power: power.supplied - renewable - project_power,
         ..Default::default()
     };
-    let mut left = power.supplied;
+    let powered = power.is_powered();
     for b in buildings(game, city) {
-        let need = power_building(b).0;
-        if need == 0 {
+        if power_building(b).0 == 0 {
             continue;
         }
-        if left >= need {
-            left -= need;
+        if powered {
             result.powered_buildings.insert(b.into());
         } else {
             result.unpowered_buildings.insert(b.into());

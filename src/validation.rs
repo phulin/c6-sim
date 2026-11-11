@@ -225,6 +225,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
             "unknown player government",
         )?;
         crate::research::validate_player(rules, p)?;
+        crate::space_race::validate_player(p)?;
         for k in p.technologies.iter().chain(&p.boosted_techs) {
             require(
                 rules.technologies.contains_key(k),
@@ -499,12 +500,6 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
             "invalid world wonder",
         )?;
     }
-    for &player in game.systems.science.keys() {
-        require(
-            game.players.contains(player),
-            "invalid science progress player",
-        )?;
-    }
     Ok(())
 }
 fn validate_modifiers(rules: &Ruleset, modifiers: &[Modifier]) -> Result<(), String> {
@@ -634,7 +629,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         validate_requirements(rules, &d.requirements)?;
         validate_modifiers(rules, &d.modifiers)?;
     }
-    for d in rules.projects.values() {
+    for (key, d) in &rules.projects {
         require(
             (if d.process.is_some() {
                 d.cost == 0
@@ -646,6 +641,23 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 .is_none_or(|k| rules.districts.contains_key(k)),
             "invalid project cost or district",
         )?;
+        if crate::space_race::SpaceProject::from_key(key).is_some() {
+            require(
+                d.process.is_none() && d.district.as_deref() == Some(crate::space_race::SPACEPORT),
+                "invalid Space Race project definition",
+            )?;
+        }
+        if let Some(payment) = &d.start_resource {
+            require(
+                d.process.is_none()
+                    && payment.amount > 0
+                    && rules
+                        .resources
+                        .get(&payment.resource)
+                        .is_some_and(|def| def.class == crate::rules::ResourceClass::Strategic),
+                "invalid project strategic start payment",
+            )?;
+        }
         validate_requirements(rules, &d.requirements)?;
     }
     for d in rules.beliefs.values() {

@@ -91,6 +91,9 @@ pub struct Observation {
     pub player_id: PlayerId,
     /// Own private state; knowledge maps are moved into the top-level fields below.
     pub player: Player,
+    /// Own active expedition's rate under the currently delivered city power.
+    #[serde(default)]
+    pub expedition_speed: Option<u32>,
     pub turn: u32,
     pub width: u32,
     pub height: u32,
@@ -155,6 +158,22 @@ pub(crate) fn reveal_attempted_plot(
     player.discovered.insert(plot);
     player.visible.insert(plot);
     player.known_plots.insert(plot, known);
+}
+
+/// Add satellite terrain without granting line of sight or updating stale intelligence.
+pub(crate) fn reveal_explored_map(game: &mut Game, actor: PlayerId) {
+    let player = game.players.get_mut(actor).expect("known satellite owner");
+    for (index, plot) in game.board.plots.iter().enumerate() {
+        let id = PlotId(index as u32);
+        player.discovered.insert(id);
+        player.known_plots.entry(id).or_insert_with(|| Plot {
+            terrain: plot.terrain,
+            hills: plot.hills,
+            feature: plot.feature,
+            river: plot.river,
+            ..Plot::default()
+        });
+    }
 }
 
 /// Canonical foreign-unit visibility, shared by observations and target legality.
@@ -398,6 +417,7 @@ pub fn observe(game: &Game, player_id: PlayerId) -> Result<Observation, String> 
         known_tiles: std::mem::take(&mut player.known_plots),
         visible: std::mem::take(&mut player.visible),
         player,
+        expedition_speed: crate::space_race::expedition_speed(game, player_id),
         cities,
         units,
         city_economy,

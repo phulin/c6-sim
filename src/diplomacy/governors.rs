@@ -480,20 +480,13 @@ pub fn production_percent(game: &Game, city: CityId, production: &Production) ->
             city,
             GovernorKind::Victor,
             Some(Promotion::ArmsRaceProponent),
-        )) || (matches!(
-            key.as_str(),
-            "launch_earth_satellite"
-                | "launch_moon_landing"
-                | "launch_mars_colony"
-                | "launch_exoplanet_expedition"
-                | "terrestrial_laser_station"
-                | "lagrange_laser_station"
-        ) && governor_has(
-            game,
-            city,
-            GovernorKind::Pingala,
-            Some(Promotion::SpaceInitiative),
-        )))
+        )) || (crate::space_race::SpaceProject::from_key(key).is_some()
+            && governor_has(
+                game,
+                city,
+                GovernorKind::Pingala,
+                Some(Promotion::SpaceInitiative),
+            )))
     {
         return 30;
     }

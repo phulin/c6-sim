@@ -150,7 +150,7 @@ pub struct Player {
     pub governor_titles: u32,
     pub diplomatic_favor: i32,
     pub diplomatic_victory_points: u32,
-    pub science_victory_steps: u32,
+    pub space_race: crate::space_race::SpaceRacePhase,
     pub modifiers: Vec<Modifier>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

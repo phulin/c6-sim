@@ -3279,7 +3279,7 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             },
         );
     }
-    for (id, name, cost, district, tech, civic, output, great_person, points, step) in [
+    for (id, name, cost, district, tech, civic, output, great_person, points) in [
         (
             "campus_research_grants",
             "Campus Research Grants",
@@ -3290,7 +3290,6 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             yields(0, 0, 0, 50, 0, 0),
             "scientist",
             5,
-            None,
         ),
         (
             "holy_site_prayers",
@@ -3302,7 +3301,6 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             yields(0, 0, 0, 0, 0, 50),
             "prophet",
             5,
-            None,
         ),
         (
             "theater_square_festival",
@@ -3314,7 +3312,6 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             yields(0, 0, 0, 0, 50, 0),
             "writer",
             5,
-            None,
         ),
         (
             "commercial_hub_investment",
@@ -3326,7 +3323,6 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             yields(0, 0, 100, 0, 0, 0),
             "merchant",
             5,
-            None,
         ),
         (
             "industrial_zone_logistics",
@@ -3338,7 +3334,6 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             yields(0, 0, 50, 0, 0, 0),
             "engineer",
             5,
-            None,
         ),
         (
             "encampment_training",
@@ -3350,7 +3345,6 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             yields(0, 0, 50, 0, 0, 0),
             "general",
             5,
-            None,
         ),
         (
             "harbor_shipping",
@@ -3362,7 +3356,6 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             yields(0, 0, 100, 0, 0, 0),
             "admiral",
             5,
-            None,
         ),
         (
             "launch_earth_satellite",
@@ -3374,7 +3367,6 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             Yields::ZERO,
             "",
             0,
-            Some(1),
         ),
         (
             "launch_moon_landing",
@@ -3383,10 +3375,9 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             "spaceport",
             "satellites",
             "",
-            yields(0, 0, 0, 0, 500, 0),
+            Yields::ZERO,
             "",
             0,
-            Some(2),
         ),
         (
             "launch_mars_colony",
@@ -3398,7 +3389,6 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             Yields::ZERO,
             "",
             0,
-            Some(3),
         ),
         (
             "launch_exoplanet_expedition",
@@ -3410,7 +3400,6 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             Yields::ZERO,
             "",
             0,
-            Some(4),
         ),
         (
             "terrestrial_laser_station",
@@ -3422,7 +3411,6 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             Yields::ZERO,
             "",
             0,
-            None,
         ),
         (
             "lagrange_laser_station",
@@ -3434,7 +3422,6 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             Yields::ZERO,
             "",
             0,
-            None,
         ),
         (
             "manhattan_project",
@@ -3446,7 +3433,6 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
             Yields::ZERO,
             "",
             0,
-            None,
         ),
     ] {
         r.projects.insert(
@@ -3460,7 +3446,12 @@ fn add_wonders_projects_beliefs(r: &mut Ruleset) {
                 completion_yields: output,
                 great_person_class: key(great_person),
                 great_person_points: points * 100,
-                science_victory_step: step,
+                start_resource: (id == crate::space_race::SpaceProject::LagrangeLaser.key()).then(
+                    || crate::unit_economy::ResourcePayment {
+                        resource: "aluminum".into(),
+                        amount: 30,
+                    },
+                ),
             },
         );
     }
@@ -3714,12 +3705,12 @@ mod tests {
     fn endgame_and_unit_roles_are_present() {
         let r = stock_ruleset();
         assert_eq!(r.technologies["future_tech"].era, Era::Future);
-        let steps: BTreeSet<_> = r
-            .projects
-            .values()
-            .filter_map(|d| d.science_victory_step)
-            .collect();
-        assert_eq!(steps, BTreeSet::from([1, 2, 3, 4]));
+        for project in crate::space_race::SpaceProject::ALL {
+            assert_eq!(
+                r.projects[project.key()].district.as_deref(),
+                Some(crate::space_race::SPACEPORT)
+            );
+        }
         assert!(r.units["settler"].can_found);
         assert!(r.units["builder"].can_improve);
         assert!(r.units["trader"].can_trade);

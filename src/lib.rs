@@ -12,6 +12,7 @@ pub mod query;
 pub mod rng;
 pub mod rules;
 pub mod setup;
+pub mod space_race;
 pub mod store;
 pub mod systems;
 pub mod validation;

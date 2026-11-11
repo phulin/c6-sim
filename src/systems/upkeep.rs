@@ -7,10 +7,6 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     if !p.alive || p.kind != PlayerKind::Major {
         return vec![];
     }
-    let s = game.systems.science.entry(actor).or_default();
-    if s.expedition_speed > 0 {
-        s.expedition_distance = s.expedition_distance.saturating_add(s.expedition_speed);
-    }
     let suzerains = game
         .players
         .iter()
@@ -43,52 +39,4 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     events.extend(crate::environment::on_round(rules, game));
     events.extend(crate::npc::on_round(rules, game));
     events
-}
-pub fn can_start_project(game: &Game, actor: PlayerId, key: &str) -> bool {
-    let p = match game.players.get(actor) {
-        Some(p) => p,
-        None => return false,
-    };
-    match key {
-        "launch_earth_satellite" => p.science_victory_steps == 0,
-        "launch_moon_landing" => p.science_victory_steps == 1,
-        "launch_mars_colony" => p.science_victory_steps == 2,
-        "launch_exoplanet_expedition" => p.science_victory_steps == 3,
-        "terrestrial_laser_station" => p.science_victory_steps >= 4,
-        _ => true,
-    }
-}
-pub fn project_completed(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    _city: CityId,
-    key: &str,
-) -> Vec<String> {
-    let p = game.players.get_mut(actor).unwrap();
-    match key {
-        "launch_earth_satellite" if p.science_victory_steps == 0 => p.science_victory_steps = 1,
-        "launch_moon_landing" if p.science_victory_steps == 1 => {
-            p.science_victory_steps = 2;
-            crate::research::credit_yields(rules, game, actor, 0, 10_000);
-        }
-        "launch_mars_colony" if p.science_victory_steps == 2 => p.science_victory_steps = 3,
-        "launch_exoplanet_expedition" if p.science_victory_steps == 3 => {
-            p.science_victory_steps = 4;
-            game.systems
-                .science
-                .entry(actor)
-                .or_default()
-                .expedition_speed = 1;
-        }
-        "terrestrial_laser_station" if p.science_victory_steps >= 4 => {
-            game.systems
-                .science
-                .entry(actor)
-                .or_default()
-                .expedition_speed += 1
-        }
-        _ => {}
-    }
-    vec![format!("Project completed: {key}")]
 }

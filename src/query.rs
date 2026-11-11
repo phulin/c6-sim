@@ -1108,6 +1108,14 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
     let mut percent =
         crate::civilization::traits::contextual_production_percent(rules, game, city, p)
             + crate::congress::production_percent(rules, game, p)
+            + match p {
+                Production::Project(key)
+                    if crate::space_race::SpaceProject::from_key(key).is_some() =>
+                {
+                    crate::congress::space_production_bonus(game, c.owner)
+                }
+                _ => 0,
+            }
             + civilization::production_percent(rules, player, p)
             + crate::diplomacy::production_percent(game, city, p)
             + crate::religion::production_bonus(rules, game, city, p)

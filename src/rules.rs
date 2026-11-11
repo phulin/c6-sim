@@ -253,7 +253,9 @@ pub struct ProjectDef {
     pub completion_yields: Yields,
     pub great_person_class: Option<Key>,
     pub great_person_points: i32,
-    pub science_victory_step: Option<u32>,
+    /// Strategic payment for a new production investment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_resource: Option<crate::unit_economy::ResourcePayment>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BeliefDef {

@@ -117,8 +117,10 @@ impl ProductionBank {
             {
                 return Err("duplicate production investment".into());
             }
-            if !matches!(entry.item, Production::Unit(_)) && !entry.upfront_resources.is_empty() {
-                return Err("non-unit production has strategic acquisition payment".into());
+            if !matches!(entry.item, Production::Unit(_) | Production::Project(_))
+                && !entry.upfront_resources.is_empty()
+            {
+                return Err("unexpected strategic acquisition payment".into());
             }
         }
         Ok(())

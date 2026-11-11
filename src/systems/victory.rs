@@ -29,12 +29,7 @@ pub fn victories(game: &Game) -> Vec<Victory> {
         {
             won.push(VictoryKind::Domination);
         }
-        if game
-            .systems
-            .science
-            .get(&id)
-            .is_some_and(|s| s.expedition_distance >= 50)
-        {
+        if p.space_race.has_arrived() {
             won.push(VictoryKind::Science);
         }
         if competing && crate::culture::has_culture_victory(game, id) {

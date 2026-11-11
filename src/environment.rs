@@ -75,6 +75,11 @@ pub struct Power {
     pub demand: u32,
     pub supplied: u32,
 }
+impl Power {
+    pub fn is_powered(&self) -> bool {
+        self.supplied >= self.demand
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DisasterKind {
     Flood,
@@ -285,13 +290,11 @@ pub fn city_yield_adjustment(_rules: &Ruleset, game: &Game, city: CityId) -> Yie
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
-    let power = effective_power(game, city);
-    let mut remaining = power.supplied;
+    let powered = effective_power(game, city).is_powered();
     let mut result = Yields::ZERO;
     for b in buildings(game, city) {
         let (need, mut extra) = power_building(b);
-        if remaining >= need {
-            remaining -= need;
+        if need == 0 || powered {
             if need > 0
                 && game
                     .players
