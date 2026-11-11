@@ -32,6 +32,7 @@ updating their custom definitions.
 | Resources | Technology | Base one-time yield |
 | --- | --- | --- |
 | Wheat, Rice | Pottery | 20 Food |
+| Maize | Pottery | 40 Gold |
 | Bananas | Irrigation | 20 Food |
 | Cattle, Sheep | Animal Husbandry | 20 Food |
 | Deer | Animal Husbandry | 20 Production |
@@ -43,10 +44,8 @@ updating their custom definitions.
 Custom bonus-map-resource definitions can supply their own typed harvest
 technology, yield kind and positive base yield in hundredths. Missing harvest
 metadata rejects explicitly. Luxury and strategic resources cannot install
-ordinary harvest metadata. The stock catalog currently contains the ten bonus
-resources above. Maize has no stock definition. Honey, a Luxury resource in the public
-Civilopedia, also lacks a stock definition and falls outside ordinary bonus
-harvesting.
+ordinary harvest metadata. The stock catalog contains the eleven bonus resources above. Honey is a
+stock Luxury resource, connected by a Camp, and cannot be harvested.
 
 The simulator uses its common research-progress percentage, the larger of
 completed technologies or civics as a fraction of installed definitions, floored
@@ -108,6 +107,8 @@ The progression curve and item-overflow cap are independently authored simulator
 rules informed by public descriptions, with the timing limits stated above.
 
 - [Resources](https://www.civilopedia.net/en-US/gathering-storm/concepts/world_2/)
+- [Maize](https://www.civilopedia.net/en-US/standard-rules/resources/resource_maize/)
+- [Honey](https://www.civilopedia.net/en-US/gathering-storm/resources/resource_honey/)
 - [Rice](https://www.civilopedia.net/en-US/gathering-storm/resources/resource_rice/)
 - [Cattle](https://www.civilopedia.net/en-US/gathering-storm/resources/resource_cattle/)
 - [Sheep](https://www.civilopedia.net/en-US/gathering-storm/resources/resource_sheep/)

@@ -1,5 +1,5 @@
 use crate::{
-    model::{Era, Key, Terrain},
+    model::{Era, Feature, Key, Plot, Terrain},
     modifier::Modifier,
     yields::Yields,
 };
@@ -197,8 +197,19 @@ impl Default for ResourceDef {
             improvement: String::new(),
             reveal_technology: None,
             harvest: None,
+            placement: Vec::new(),
         }
     }
+}
+/// One alternative for resource generation. Empty feature lists accept any feature;
+/// `[None]` explicitly requires clear terrain. Alternatives are combined with OR.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ResourcePlacement {
+    pub terrains: Vec<Terrain>,
+    #[serde(default)]
+    pub features: Vec<Option<Feature>>,
+    #[serde(default)]
+    pub hills: Option<bool>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ResourceDef {
@@ -214,6 +225,22 @@ pub struct ResourceDef {
     pub reveal_technology: Option<Key>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harvest: Option<ResourceHarvest>,
+    /// Empty preserves legacy terrain-only generation for custom definitions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub placement: Vec<ResourcePlacement>,
+}
+impl ResourceDef {
+    /// Generation eligibility comes entirely from the installed resource definition.
+    pub fn can_generate_on(&self, plot: &Plot) -> bool {
+        self.acquisition == ResourceAcquisition::Map
+            && self.valid_terrains.contains(&plot.terrain)
+            && (self.placement.is_empty()
+                || self.placement.iter().any(|branch| {
+                    branch.terrains.contains(&plot.terrain)
+                        && branch.hills.is_none_or(|hills| hills == plot.hills)
+                        && (branch.features.is_empty() || branch.features.contains(&plot.feature))
+                }))
+    }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GovernmentDef {

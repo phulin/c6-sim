@@ -142,6 +142,9 @@ fn place_ocean_starts(rules: &Ruleset, game: &mut Game, land_starts: &[PlotId]) 
                         .iter()
                         .chain(&ocean_starts)
                         .all(|&s| s == anchor || board.distance(p, s).unwrap() >= 4)
+                    && game.units.iter().all(|(id, unit)| {
+                        units.contains(&id) || board.distance(p, unit.plot).unwrap() >= 4
+                    })
             })
             // Prefer a short voyage, with the land anchor breaking ties to
             // keep starts distributed by the existing map placement.
@@ -268,12 +271,25 @@ pub fn new_game_with_roster(
                 board.set_river(id, neighbors[n as usize], true);
             }
         }
+        // Independent map profile: ordinary reefs on 12% of coast plots within
+        // 55 degrees of the equator. Generated before resource eligibility checks.
+        let row = id.0 / config.width;
+        let latitude = (2 * i64::from(row) - i64::from(config.height - 1)).unsigned_abs() * 100
+            / u64::from(config.height - 1);
+        if board.get(id).unwrap().terrain == Terrain::Coast
+            && latitude <= 61
+            && rng.map.below(100).unwrap() < 12
+        {
+            let plot = board.get_mut(id).unwrap();
+            plot.hills = false;
+            plot.feature = Some(Feature::Reef);
+        }
         let terrain = board.get(id).unwrap().terrain;
         if terrain != Terrain::Mountain && rng.map.below(100).unwrap() < 19 {
             let options: Vec<_> = rules
                 .resources
                 .iter()
-                .filter(|(_, r)| r.valid_terrains.contains(&terrain))
+                .filter(|(_, r)| r.can_generate_on(board.get(id).unwrap()))
                 .map(|(k, _)| k.clone())
                 .collect();
             if let Some(n) = rng.map.below(options.len() as u32) {
@@ -321,12 +337,10 @@ pub fn new_game_with_roster(
             t.terrain = Terrain::Grassland;
             t.hills = false;
             t.feature = None;
-            if t.resource.as_ref().is_some_and(|k| {
-                rules
-                    .resources
-                    .get(k)
-                    .is_none_or(|r| !r.valid_terrains.contains(&Terrain::Grassland))
-            }) {
+            if t.resource
+                .as_ref()
+                .is_some_and(|k| rules.resources.get(k).is_none_or(|r| !r.can_generate_on(t)))
+            {
                 t.resource = None;
             }
         }

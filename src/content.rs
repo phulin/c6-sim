@@ -2116,7 +2116,7 @@ fn add_improvements_resources(r: &mut Ruleset) {
             50,
             false,
             vec![Grassland, Plains, Desert],
-            vec!["wheat", "rice"],
+            vec!["wheat", "rice", "maize"],
             "",
             "",
         ),
@@ -2128,8 +2128,8 @@ fn add_improvements_resources(r: &mut Ruleset) {
             true,
             land.clone(),
             vec![
-                "iron", "niter", "coal", "aluminum", "uranium", "copper", "gold", "silver",
-                "diamonds",
+                "iron", "niter", "coal", "aluminum", "uranium", "copper", "silver", "diamonds",
+                "amber", "jade", "mercury", "salt",
             ],
             "mining",
             "",
@@ -2163,7 +2163,7 @@ fn add_improvements_resources(r: &mut Ruleset) {
             50,
             false,
             land.clone(),
-            vec!["deer", "furs", "ivory"],
+            vec!["deer", "furs", "ivory", "honey", "truffles"],
             "animal_husbandry",
             "",
         ),
@@ -2176,6 +2176,7 @@ fn add_improvements_resources(r: &mut Ruleset) {
             land.clone(),
             vec![
                 "silk", "spices", "incense", "cotton", "sugar", "coffee", "tea", "bananas",
+                "citrus", "cocoa", "dyes", "olives", "tobacco", "wine",
             ],
             "irrigation",
             "",
@@ -2187,7 +2188,7 @@ fn add_improvements_resources(r: &mut Ruleset) {
             50,
             false,
             vec![Coast, Ocean],
-            vec!["fish", "crabs", "pearls", "whales"],
+            vec!["fish", "crabs", "pearls", "whales", "amber", "turtles"],
             "sailing",
             "",
         ),
@@ -2429,15 +2430,6 @@ fn add_improvements_resources(r: &mut Ruleset) {
             land.clone(),
         ),
         (
-            "gold",
-            "Gold",
-            ResourceClass::Luxury,
-            yields(0, 0, 3, 0, 0, 0),
-            "mine",
-            "",
-            land.clone(),
-        ),
-        (
             "silver",
             "Silver",
             ResourceClass::Luxury,
@@ -2572,6 +2564,132 @@ fn add_improvements_resources(r: &mut Ruleset) {
             "",
             vec![Coast, Ocean],
         ),
+        (
+            "maize",
+            "Maize",
+            ResourceClass::Bonus,
+            yields(0, 0, 2, 0, 0, 0),
+            "farm",
+            "",
+            vec![Grassland, Plains],
+        ),
+        (
+            "honey",
+            "Honey",
+            ResourceClass::Luxury,
+            yields(2, 0, 0, 0, 0, 0),
+            "camp",
+            "",
+            vec![Grassland, Plains],
+        ),
+        (
+            "amber",
+            "Amber",
+            ResourceClass::Luxury,
+            yields(0, 0, 0, 0, 1, 0),
+            "mine",
+            "",
+            vec![Grassland, Plains, Tundra, Coast],
+        ),
+        (
+            "citrus",
+            "Citrus",
+            ResourceClass::Luxury,
+            yields(2, 0, 0, 0, 0, 0),
+            "plantation",
+            "",
+            vec![Grassland, Plains],
+        ),
+        (
+            "cocoa",
+            "Cocoa",
+            ResourceClass::Luxury,
+            yields(0, 0, 3, 0, 0, 0),
+            "plantation",
+            "",
+            vec![Grassland, Plains],
+        ),
+        (
+            "dyes",
+            "Dyes",
+            ResourceClass::Luxury,
+            yields(0, 0, 0, 0, 0, 1),
+            "plantation",
+            "",
+            vec![Grassland, Plains, Tundra],
+        ),
+        (
+            "jade",
+            "Jade",
+            ResourceClass::Luxury,
+            yields(0, 0, 0, 0, 1, 0),
+            "mine",
+            "",
+            vec![Grassland, Plains, Tundra],
+        ),
+        (
+            "mercury",
+            "Mercury",
+            ResourceClass::Luxury,
+            yields(0, 0, 0, 1, 0, 0),
+            "mine",
+            "",
+            vec![Plains],
+        ),
+        (
+            "olives",
+            "Olives",
+            ResourceClass::Luxury,
+            yields(0, 1, 1, 0, 0, 0),
+            "plantation",
+            "",
+            vec![Grassland],
+        ),
+        (
+            "salt",
+            "Salt",
+            ResourceClass::Luxury,
+            yields(1, 0, 1, 0, 0, 0),
+            "mine",
+            "",
+            vec![Plains, Desert, Tundra],
+        ),
+        (
+            "tobacco",
+            "Tobacco",
+            ResourceClass::Luxury,
+            yields(0, 0, 0, 0, 0, 1),
+            "plantation",
+            "",
+            vec![Grassland, Plains],
+        ),
+        (
+            "truffles",
+            "Truffles",
+            ResourceClass::Luxury,
+            yields(0, 0, 3, 0, 0, 0),
+            "camp",
+            "",
+            vec![Grassland, Plains, Tundra],
+        ),
+        (
+            "turtles",
+            "Turtles",
+            ResourceClass::Luxury,
+            yields(0, 0, 0, 1, 0, 0),
+            "fishing_boats",
+            "",
+            vec![Coast],
+        ),
+        (
+            "wine",
+            "Wine",
+            ResourceClass::Luxury,
+            yields(1, 0, 1, 0, 0, 0),
+            "plantation",
+            "",
+            vec![Grassland, Plains],
+        ),
     ] {
         r.resources.insert(
             id.into(),
@@ -2584,8 +2702,10 @@ fn add_improvements_resources(r: &mut Ruleset) {
                 valid_terrains: terrains,
                 improvement: improvement.into(),
                 reveal_technology: key(reveal),
+                placement: Vec::new(),
                 harvest: match id {
                     "wheat" | "rice" => Some(("pottery", HarvestYield::Food, 2000)),
+                    "maize" => Some(("pottery", HarvestYield::Gold, 4000)),
                     "cattle" | "sheep" => Some(("animal_husbandry", HarvestYield::Food, 2000)),
                     "deer" => Some(("animal_husbandry", HarvestYield::Production, 2000)),
                     "fish" => Some(("celestial_navigation", HarvestYield::Food, 2000)),
@@ -2602,6 +2722,97 @@ fn add_improvements_resources(r: &mut Ruleset) {
                 }),
             },
         );
+    }
+    // Public Civilopedia placement categories, represented as explicit alternatives.
+    // Distribution weights remain independently authored simulator approximations.
+    use crate::model::Feature::{Marsh, Rainforest, Reef, Woods};
+    for (id, branches) in [
+        (
+            "maize",
+            vec![(vec![Grassland, Plains], vec![None], Some(false))],
+        ),
+        (
+            "honey",
+            vec![(vec![Grassland, Plains], vec![None], Some(false))],
+        ),
+        (
+            "amber",
+            vec![
+                (
+                    vec![Grassland, Plains, Tundra],
+                    vec![Some(Woods), Some(Rainforest)],
+                    None,
+                ),
+                (vec![Coast], vec![None], Some(false)),
+            ],
+        ),
+        (
+            "citrus",
+            vec![(
+                vec![Grassland, Plains],
+                vec![None, Some(Woods), Some(Rainforest)],
+                Some(false),
+            )],
+        ),
+        (
+            "cocoa",
+            vec![(vec![Grassland, Plains], vec![Some(Rainforest)], None)],
+        ),
+        (
+            "dyes",
+            vec![(
+                vec![Grassland, Plains, Tundra],
+                vec![Some(Woods), Some(Rainforest)],
+                None,
+            )],
+        ),
+        (
+            "jade",
+            vec![(vec![Grassland, Plains, Tundra], vec![None], Some(false))],
+        ),
+        ("mercury", vec![(vec![Plains], vec![None], Some(false))]),
+        ("olives", vec![(vec![Grassland], vec![None], Some(false))]),
+        (
+            "salt",
+            vec![(vec![Plains, Desert, Tundra], vec![None], Some(false))],
+        ),
+        (
+            "tobacco",
+            vec![(
+                vec![Grassland, Plains],
+                vec![None, Some(Woods), Some(Rainforest)],
+                Some(false),
+            )],
+        ),
+        (
+            "truffles",
+            vec![(
+                vec![Grassland, Plains, Tundra],
+                vec![Some(Woods), Some(Rainforest), Some(Marsh)],
+                None,
+            )],
+        ),
+        (
+            "turtles",
+            vec![(vec![Coast], vec![Some(Reef)], Some(false))],
+        ),
+        (
+            "wine",
+            vec![(
+                vec![Grassland, Plains],
+                vec![None, Some(Woods)],
+                Some(false),
+            )],
+        ),
+    ] {
+        r.resources.get_mut(id).unwrap().placement = branches
+            .into_iter()
+            .map(|(terrains, features, hills)| ResourcePlacement {
+                terrains,
+                features,
+                hills,
+            })
+            .collect();
     }
 }
 

@@ -182,3 +182,78 @@ RNG mutation, scoped selectors, threshold effects, placement, failed-wonder-race
 investment preservation, one-time grants, pending-reward serialization, government
 chains, capture ownership, and active building effects. They do not claim parity
 with the original game or complete all-game coverage.
+
+## Ordinary map resources
+
+The stock catalog includes 11 bonus, 7 strategic and 28 luxury map resources
+from ordinary Gathering Storm with New Frontier content. Maize and Honey are
+ordinary resources; their Maya/Gran Colombia release does not require an
+optional game mode. The former `gold` deposit was removed from the ordinary
+catalog: Gold Ore belongs to the Outback Tycoon scenario. Currency gold is
+unchanged. Granted luxuries from Great People and Zanzibar remain separate
+`ResourceAcquisition::Granted` definitions and are never generated on the map.
+
+New ordinary entries use the following public base tile yields (before their
+improvement), in addition to the existing catalog. All are visible initially.
+
+| Resource | Class | Base yield | Improvement |
+| --- | --- | --- | --- |
+| Maize | Bonus | 2 Gold | Farm |
+| Honey | Luxury | 2 Food | Camp |
+| Amber | Luxury | 1 Culture | Mine on land; Fishing Boats on water |
+| Citrus | Luxury | 2 Food | Plantation |
+| Cocoa | Luxury | 3 Gold | Plantation |
+| Dyes | Luxury | 1 Faith | Plantation |
+| Jade | Luxury | 1 Culture | Mine |
+| Mercury | Luxury | 1 Science | Mine |
+| Olives | Luxury | 1 Production, 1 Gold | Plantation |
+| Salt | Luxury | 1 Food, 1 Gold | Mine |
+| Tobacco | Luxury | 1 Faith | Plantation |
+| Truffles | Luxury | 3 Gold | Camp |
+| Turtles | Luxury | 1 Science | Fishing Boats |
+| Wine | Luxury | 1 Food, 1 Gold | Plantation |
+
+Maize's Pottery harvest gives 40 base Gold, using the common research/speed
+scaling in [resource harvesting](resource-harvesting.md). Farms and the Water
+Mill's generic improved-bonus-resource effect apply normally. Honey and the
+other luxuries supply the existing four-city amenity capacity and luxury class
+for diplomacy; they have no ordinary harvest action.
+
+`ResourceDef.placement` contains optional alternatives of terrain, feature and
+hill conditions, evaluated by `can_generate_on`. Empty alternatives preserve
+legacy custom definitions' terrain-only generation; empty feature lists permit
+any feature, while `[null]` explicitly requires clear terrain. Alternatives
+must have nonempty terrain lists contained in the resource's `valid_terrains`.
+Definitions remain authoritative: generation does not use a resource-name
+whitelist. Start balancing rechecks eligibility after changing the terrain.
+New feature-dependent placements include Cocoa in Rainforest, Dyes in Woods or
+Rainforest, Truffles in Woods/Rainforest/Marsh and Turtles on coastal Reef.
+Amber has separate wooded land and clear coast alternatives. Ordinary reefs
+now generate on 12% of coastal plots within approximately 55 degrees of the
+equator. These percentages, uniform eligible-resource sampling, continent
+allocation, terrain/feature distribution and absence of lake terrain remain
+independently authored simulator approximations. Existing resources without
+placement alternatives retain their earlier coarse terrain-only distribution.
+
+No Game state or snapshot schema changed. New catalog/placement metadata changes
+the rules fingerprint, so snapshots require the same installed definitions.
+Custom serialized definitions without `placement` deserialize with the legacy
+behavior.
+
+Public sources consulted 2026-11-11:
+
+- [Public resource roster](https://civilization.fandom.com/wiki/List_of_resources_in_Civ6)
+- [Maize](https://www.civilopedia.net/en-US/standard-rules/resources/resource_maize/)
+- [Honey](https://www.civilopedia.net/en-US/gathering-storm/resources/resource_honey/)
+- [Amber](https://www.civilopedia.net/en-US/rise-and-fall/resources/resource_amber/)
+- [Cocoa](https://www.civilopedia.net/en-US/gathering-storm/resources/resource_cocoa/)
+- [Dyes](https://www.civilopedia.net/en-US/gathering-storm/resources/resource_dyes/)
+- [Olives](https://www.civilopedia.net/en-US/gathering-storm/resources/resource_olives/)
+- [Turtles](https://www.civilopedia.net/en-US/rise-and-fall/resources/resource_turtles/)
+- [Truffles](https://www.civilopedia.net/en-US/rise-and-fall/resources/resource_truffles/)
+- [Gold Ore scenario distinction](https://civilization.fandom.com/wiki/Gold_Ore_%28Civ6%29)
+
+The remaining individual Civilopedia resource pages use the same URL pattern
+`/en-US/gathering-storm/resources/resource_ID/`. Current Civilopedia pages also
+list Industry/Corporation improvements; those optional-mode systems are outside
+this ordinary resource catalog work.

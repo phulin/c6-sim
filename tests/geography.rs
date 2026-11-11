@@ -14,6 +14,8 @@ fn fixture() -> (Ruleset, Game, PlayerId) {
     let p = g.active_player;
     g.board = Board::new(12, 12, false, Plot::default());
     g.units = Store::default();
+    g.world.camps.clear();
+    g.systems.npc.villages.clear();
     g.cities = Store::default();
     g.districts = Store::default();
     g.systems.geography = State::default();

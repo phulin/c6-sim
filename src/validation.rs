@@ -630,13 +630,25 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     rules.improvements.contains_key(&d.improvement)
                 }
                 crate::rules::ResourceAcquisition::Granted => {
-                    d.improvement.is_empty() && d.valid_terrains.is_empty()
+                    d.improvement.is_empty()
+                        && d.valid_terrains.is_empty()
+                        && d.placement.is_empty()
                 }
             }) && d
                 .reveal_technology
                 .as_ref()
                 .is_none_or(|k| rules.technologies.contains_key(k)),
             "invalid resource definition",
+        )?;
+        require(
+            d.placement.iter().all(|branch| {
+                !branch.terrains.is_empty()
+                    && branch
+                        .terrains
+                        .iter()
+                        .all(|terrain| d.valid_terrains.contains(terrain))
+            }),
+            "invalid resource placement definition",
         )?;
         require(
             d.harvest.as_ref().is_none_or(|harvest| {
