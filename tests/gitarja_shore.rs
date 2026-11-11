@@ -31,6 +31,7 @@ fn fixture() -> Simulator {
     game.systems.npc.villages.clear();
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
+        player.known_cliff_edges.clear();
         player.visible.extend(game.board.ids());
         player.technologies.insert("shipbuilding".into());
     }
@@ -38,6 +39,7 @@ fn fixture() -> Simulator {
         *plot = Default::default();
     }
     game.board.river_edges.clear();
+    game.board.cliff_edges.clear();
     let player = game.players.get_mut(ACTOR).unwrap();
     player.civilization = "indonesia".into();
     player.leader = "gitarja".into();

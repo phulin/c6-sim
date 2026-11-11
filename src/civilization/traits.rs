@@ -282,7 +282,7 @@ pub fn install(r: &mut Ruleset) {
         ),
         (
             "gitarja",
-            "Exalted Goddess: naval faith purchases and religious embarkation unsupported",
+            "Exalted Goddess: naval faith purchases and free religious shore transitions implemented within simulator movement eligibility rules",
         ),
         (
             "wilfrid_laurier",
