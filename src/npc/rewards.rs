@@ -364,8 +364,8 @@ fn apply_fixed(rules: &Ruleset, game: &mut Game, actor: PlayerId, reward: &Rewar
         .get_mut(actor)
         .expect("validated reward recipient");
     match reward {
-        Reward::Gold(amount) => p.gold = p.gold.saturating_add(*amount),
-        Reward::Faith(amount) => p.faith = p.faith.saturating_add(*amount),
+        Reward::Gold(amount) => p.add_generated_gold_saturating(*amount),
+        Reward::Faith(amount) => p.add_generated_faith_saturating(*amount),
         Reward::Envoy => p.unassigned_envoys = p.unassigned_envoys.saturating_add(1),
         Reward::Favor(amount) => crate::congress::add_favor(game, actor, *amount),
         Reward::GovernorTitle => p.governor_titles = p.governor_titles.saturating_add(1),

@@ -692,7 +692,7 @@ impl Plan {
                 super::actions::consume_charge(rules, game, unit);
                 if let Some((id, food, production, gold)) = credit {
                     let p = game.players.get_mut(actor).unwrap();
-                    p.gold = p.gold.saturating_add(gold);
+                    p.add_generated_gold_saturating(gold);
                     if food > 0 {
                         super::harvest::credit_yield(
                             rules,

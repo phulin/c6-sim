@@ -87,7 +87,7 @@ pub fn purchase_cost(game: &Game, actor: PlayerId) -> i32 {
         if game
             .players
             .get(actor)
-            .is_some_and(|p| p.government == "theocracy")
+            .is_some_and(|p| p.active_government() == Some("theocracy"))
         {
             85
         } else {
@@ -487,9 +487,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             }
             if b.promotions.contains(&Promotion::PopStar) {
                 let p = game.players.get_mut(actor).unwrap();
-                p.gold = p
-                    .gold
-                    .saturating_add((venue_tourism / 4).min(i64::from(i32::MAX)) as i32);
+                p.add_generated_gold_saturating((venue_tourism / 4).min(i64::from(i32::MAX)) as i32);
             }
             if b.promotions.contains(&Promotion::Indie) {
                 let c = game.cities.get_mut(v.city).unwrap();

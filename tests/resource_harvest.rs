@@ -873,3 +873,19 @@ fn removing_an_airstrip_evacuates_to_the_capital_or_cleans_up_without_a_free_slo
         assert_eq!(loaded.game.units.contains(aircraft), !capital_occupied);
     }
 }
+
+#[path = "support/government.rs"]
+mod government_fixture;
+#[test]
+fn anarchy_harvest_discards_gold_but_consumes_resource_and_charge_without_rng_change() {
+    let (mut s, actor, city, builder, plot) = fixture("copper");
+    government_fixture::enter(&s.rules, &mut s.game, actor);
+    let gold = s.game.players.get(actor).unwrap().gold;
+    let rng = s.game.rng.clone();
+    let charges = s.game.units.get(builder).unwrap().charges;
+    s.execute(actor, command(builder, city)).unwrap();
+    assert_eq!(s.game.players.get(actor).unwrap().gold, gold);
+    assert!(s.game.board.get(plot).unwrap().resource.is_none());
+    assert_eq!(s.game.units.get(builder).unwrap().charges, charges - 1);
+    assert_eq!(s.game.rng, rng);
+}

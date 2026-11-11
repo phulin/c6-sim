@@ -254,7 +254,10 @@ pub(crate) fn clear_camp(game: &mut Game, plot: PlotId, actor: PlayerId, unit: U
         return false;
     }
     let gold = 50 * crate::environment::speed_percent(game) as i32;
-    game.players.get_mut(actor).unwrap().gold += gold;
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .add_generated_gold(gold);
     game.units.get_mut(unit).unwrap().mark_activity();
     game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
     crate::religion::on_barbarian_camp_cleared(game, actor, unit);

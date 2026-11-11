@@ -356,6 +356,7 @@ fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
     district(&mut g, c, "government_plaza", PlotId(64), &[]);
     assert!(ordinary::building_allowed(&r, &g, c, "ancestral_hall").is_err());
     g.players.get_mut(PlayerId(0)).unwrap().government = "classical_republic".into();
+    g.players.get_mut(PlayerId(0)).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(PlayerId(0)).unwrap().government);
     assert!(ordinary::building_allowed(&r, &g, c, "ancestral_hall").is_ok());
     assert!(ordinary::building_allowed(&r, &g, c, "royal_society").is_err());
     let e = GameEvent::ProductionCompleted {
@@ -369,6 +370,7 @@ fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
     assert_eq!(g.players.get(PlayerId(0)).unwrap().governor_titles, 1);
     assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "gov_classical_republic").is_err());
     g.players.get_mut(PlayerId(0)).unwrap().government = "oligarchy".into();
+    g.players.get_mut(PlayerId(0)).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(PlayerId(0)).unwrap().government);
     assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "gov_classical_republic").is_ok());
     assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "custom_legacy").is_ok());
 }
@@ -566,6 +568,7 @@ fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reaso
     p.civilization = "america".into();
     p.leader = "teddy_roosevelt".into();
     p.government = "democracy".into();
+    p.government_history = c6_sim::government::initial_history(&p.government);
     for key in ["alhambra", "big_ben", "potala_palace", "forbidden_city"] {
         g.world.wonders.insert(key.into(), c);
     }

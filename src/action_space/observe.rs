@@ -33,34 +33,36 @@ pub fn from_observation(rules: &Ruleset, o: &crate::visibility::Observation) -> 
         ),
     }
     if let Some(view) = &o.domains.ordinary_content {
-        let options = PolicyLoadoutOptions {
-            slots: view.slots,
-            current: view.current.clone(),
-            cards: view
-                .cards
-                .iter()
-                .filter(|c| c.unavailable_reason.is_none())
-                .map(|c| PolicyOption {
-                    key: c.key.clone(),
-                    slot: c.slot,
-                })
-                .collect(),
-        };
-        if options.contains(&[])
-            || options
-                .cards
-                .iter()
-                .any(|c| options.contains(std::slice::from_ref(&c.key)))
-        {
-            out.push(
-                ActionFamily::PolicyLoadout(options),
-                Availability::Known,
-                o.pending_obligations
+        if !o.player.in_anarchy() {
+            let options = PolicyLoadoutOptions {
+                slots: view.slots,
+                current: view.current.clone(),
+                cards: view
+                    .cards
                     .iter()
-                    .filter(|need| **need == crate::engine::Obligation::PolicyLoadout)
-                    .cloned()
+                    .filter(|c| c.unavailable_reason.is_none())
+                    .map(|c| PolicyOption {
+                        key: c.key.clone(),
+                        slot: c.slot,
+                    })
                     .collect(),
-            );
+            };
+            if options.contains(&[])
+                || options
+                    .cards
+                    .iter()
+                    .any(|c| options.contains(std::slice::from_ref(&c.key)))
+            {
+                out.push(
+                    ActionFamily::PolicyLoadout(options),
+                    Availability::Known,
+                    o.pending_obligations
+                        .iter()
+                        .filter(|need| **need == crate::engine::Obligation::PolicyLoadout)
+                        .cloned()
+                        .collect(),
+                );
+            }
         }
     } else if o.player.kind == crate::model::PlayerKind::Major {
         missing(

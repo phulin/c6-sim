@@ -163,6 +163,7 @@ fn contacts_religion_government_and_terrain_are_cross_domain_inputs() {
     g.players.get_mut(a).unwrap().met.insert(PlayerId(1));
     assert!(has(&r, &g, a, "writing", false));
     g.players.get_mut(a).unwrap().government = "democracy".into();
+    g.players.get_mut(a).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
     assert!(has(&r, &g, a, "castles", false));
     assert!(has(&r, &g, a, "computers", false));
     g.players.get_mut(a).unwrap().pantheon = Some("divine_spark".into());

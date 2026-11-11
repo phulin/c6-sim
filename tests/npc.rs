@@ -578,3 +578,31 @@ fn early_village_pool_filters_unavailable_effects_and_credits_named_boosts() {
     }
     assert!(saw_gold && saw_eureka);
 }
+
+#[path = "support/government.rs"]
+mod government_fixture;
+#[test]
+fn anarchy_sumerian_camp_clear_runs_reward_rng_and_callbacks_with_zero_gold() {
+    let mut sim = blank();
+    let actor = PlayerId(0);
+    found(&mut sim, PlotId(130));
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.civilization = "sumeria".into(); p.leader = "gilgamesh".into();
+    barbarian(&mut sim.game);
+    let from = PlotId(100);
+    let target = sim.game.board.neighbors(from)[0];
+    let u = unit(&mut sim.game, actor, "scout", from);
+    npc::place_camp(&mut sim.game, target).unwrap();
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let mut control = Simulator { rules: sim.rules.clone(), game: sim.game.clone() };
+    government_fixture::enter(&sim.rules, &mut sim.game, actor);
+    let gold = sim.game.players.get(actor).unwrap().gold;
+    let before_rng = sim.game.rng.clone();
+    sim.execute(actor, Command::MoveUnit { unit: u, to: target }).unwrap();
+    control.execute(actor, Command::MoveUnit { unit: u, to: target }).unwrap();
+    assert_eq!(sim.game.players.get(actor).unwrap().gold, gold);
+    assert_eq!(sim.game.rng, control.game.rng);
+    assert_ne!(sim.game.rng, before_rng);
+    assert!(!sim.game.world.camps.contains_key(&target));
+    assert!(sim.game.units.get(u).unwrap().movement.is_empty());
+}

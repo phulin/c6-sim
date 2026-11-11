@@ -19,6 +19,7 @@ fn simulator() -> Simulator {
     game.world.era = Era::Future;
     let p = game.players.get_mut(PlayerId(0)).unwrap();
     p.government = "democracy".into();
+    p.government_history = c6_sim::government::initial_history(&p.government);
     p.civics.extend(rules.civics.keys().cloned());
     Simulator { rules, game }
 }

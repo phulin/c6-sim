@@ -75,6 +75,7 @@ pub(crate) fn initialize_first_activation(rules: &Ruleset, game: &mut Game) {
 }
 
 fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
+    crate::government::begin_activation(game, actor);
     game.active_player = actor;
     emit_game_event(game, GameEvent::TurnStarted { actor });
     // Deferred grants that can deploy now join the same readiness reset.
@@ -109,6 +110,7 @@ fn settle_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: 
     settle_semantic_effects(rules, game, events);
     // Include downstream recurring income and callbacks before economic losses.
     events.extend(crate::bankruptcy::settle(rules, game, actor, opening_gold));
+    crate::government::finish_settlement(game, actor);
 }
 
 fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {

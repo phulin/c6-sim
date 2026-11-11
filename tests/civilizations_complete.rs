@@ -551,6 +551,7 @@ fn queens_bibliotheque_obeys_real_government_tiers_prerequisites_and_exclusion()
     let plaza = add_district(&mut g, c, "government_plaza");
     let item = Production::Building("queens_bibliotheque".into());
     g.players.get_mut(a).unwrap().government = "monarchy".into();
+    g.players.get_mut(a).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
     assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
     g.districts
         .get_mut(plaza)
@@ -558,8 +559,10 @@ fn queens_bibliotheque_obeys_real_government_tiers_prerequisites_and_exclusion()
         .buildings
         .install("ancestral_hall".into());
     g.players.get_mut(a).unwrap().government = "classical_republic".into();
+    g.players.get_mut(a).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
     assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
     g.players.get_mut(a).unwrap().government = "monarchy".into();
+    g.players.get_mut(a).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
     c6_sim::query::can_produce(&r, &g, c, &item).unwrap();
     g.districts
         .get_mut(plaza)

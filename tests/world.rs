@@ -191,6 +191,7 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
         before.production + 100
     );
     game.players.get_mut(owner).unwrap().government = "monarchy".into();
+    game.players.get_mut(owner).unwrap().government_history = c6_sim::government::initial_history(&game.players.get_mut(owner).unwrap().government);
     assert_eq!(query::housing(&rules, &game, city), housing + 2);
     assert!(query::can_research(&rules, &game, owner, "pottery", false));
     assert!(!query::can_research(&rules, &game, owner, "writing", false));
@@ -430,6 +431,7 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
     game.players.get_mut(owner).unwrap().modifiers.clear();
     game.players.get_mut(owner).unwrap().policies.clear();
     game.players.get_mut(owner).unwrap().government = "chiefdom".into();
+    game.players.get_mut(owner).unwrap().government_history = c6_sim::government::initial_history(&game.players.get_mut(owner).unwrap().government);
     assert_eq!(query::trade_capacity(&rules, &game, owner), 2);
     game.players
         .get_mut(owner)

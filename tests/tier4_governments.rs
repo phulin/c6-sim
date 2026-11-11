@@ -123,7 +123,12 @@ fn end(s: &mut Simulator) {
     s.execute(s.game.active_player, Command::EndTurn).unwrap();
 }
 fn neutral(s: &mut Simulator) {
-    adopt(s, "neutral");
+    // Benefit comparisons install a fresh control fixture, not a historical return.
+    let p = s.game.players.get_mut(s.game.active_player).unwrap();
+    p.government = "neutral".into();
+    p.government_history = c6_sim::government::initial_history("neutral");
+    p.government_phase = c6_sim::government::GovernmentPhase::Stable;
+    p.policies.clear();
 }
 fn paired(s: &Simulator) -> Simulator {
     Simulator {
@@ -747,6 +752,7 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
         .insert("environmentalism".into());
     adopt(&mut s, "synthetic_technocracy");
     s.game.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
+    s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government);
     s.game
         .players
         .get_mut(PlayerId(1))
@@ -779,6 +785,7 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
                 "synthetic_technocracy"
             }
             .into();
+            s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government);
             if borders {
                 s.game
                     .players
@@ -1078,6 +1085,7 @@ fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
         .insert(culture::CityBonusKind::AdjacencyTourism, 1);
     adopt(&mut s, "synthetic_technocracy");
     s.game.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
+    s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government);
     // No Early Empire: implicit Open Borders remains directional and supplies +25%.
     let foreign = s.game.cities.insert(City {
         owner: PlayerId(1),
@@ -1113,4 +1121,24 @@ fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
     assert!(
         culture::tourism_to_with_rules(&unpenalized, &s.game, PlayerId(0), PlayerId(1)) > expected
     );
+}
+
+#[test]
+fn government_return_suppresses_tier4_power_production_and_reopens_slots() {
+    let (mut s, c, p) = fixture(Ruleset::stock());
+    district(&mut s, c, p[0], "campus");
+    s.game.players.get_mut(PlayerId(0)).unwrap().technologies.insert("writing".into());
+    adopt(&mut s, "synthetic_technocracy");
+    order(&mut s, c, Production::Project("campus_research_grants".into()));
+    let active = query::production_yield(&s.rules, &s.game, c, 1000);
+    assert!(active > 1000);
+    assert_eq!(environment::renewable_generation(&s.rules, &s.game, c).government, 3);
+    adopt(&mut s, "digital_democracy");
+    adopt(&mut s, "synthetic_technocracy");
+    assert_eq!(environment::renewable_generation(&s.rules, &s.game, c).government, 0);
+    assert_eq!(query::production_yield(&s.rules, &s.game, c, 1000), 1000);
+    assert_eq!(ordinary_content::policy_slots(&s.rules, &s.game, PlayerId(0)).unwrap(), [0; 4]);
+    for _ in 0..3 { end(&mut s); end(&mut s); }
+    assert_eq!(environment::renewable_generation(&s.rules, &s.game, c).government, 3);
+    assert_eq!(ordinary_content::policy_slots(&s.rules, &s.game, PlayerId(0)).unwrap(), [1,3,1,5]);
 }

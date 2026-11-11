@@ -25,6 +25,15 @@ uses an explicit class/key selector. Own-government Tourism joins the ordinary
 global-source percentage for normal and adjacency sources. Power and strategic
 income retain their respective source and settlement owners.
 
+During government-return anarchy, the selected government remains visible as
+identity while active-government contributions and policy slots are absent.
+City and route yields apply the same four-yield suppression used by settlement;
+Food and Production retain their ordinary calculations after benefit removal.
+The actor's own serialized government phase gates government/card choices without
+inventing an empty replacement loadout or a policy-repair obligation. Transfers
+and non-yield grants are not inferred from these generated-income previews.
+See [government switching](government-switching.md).
+
 Construction choices use the same placement/acquisition predicates as execution, with an explicit map knowledge boundary. Current visible facts can rule out a target; stale or unknown required map facts retain a conditional order. Own recruitment restrictions, prices, specialty capacity and aircraft capacity are projected separately from spatial legality. The observer builder does not construct a partial `Game` or call its truth-state construction validators.
 
 This visibility profile treats completed wonder claim keys as global public completion broadcasts. It exposes neither their builder identities nor locations through that fact. Historical claims continue preventing rebuilding after razing. Placement reads remembered/visible resource information and does not use unrevealed strategic resources to prune advertised choices.

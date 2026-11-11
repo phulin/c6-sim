@@ -281,7 +281,9 @@ fn advanced_war_types_enforce_civics_and_actual_predicates() {
             }
             CasusBelli::Ideological => {
                 g.players.get_mut(PlayerId(0)).unwrap().government = "democracy".into();
+                g.players.get_mut(PlayerId(0)).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(PlayerId(0)).unwrap().government);
                 g.players.get_mut(PlayerId(1)).unwrap().government = "communism".into();
+                g.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(PlayerId(1)).unwrap().government);
             }
             _ => unreachable!(),
         };
@@ -1324,4 +1326,22 @@ fn peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
     assert!(!has(&g));
     g.turn = 10;
     assert!(has(&g));
+}
+
+#[path = "support/government.rs"]
+mod government_fixture;
+#[test]
+fn existing_asset_deals_and_foreign_round_receipts_conserve_gold_during_anarchy() {
+    let (r, mut g) = fixture();
+    government_fixture::enter(&r, &mut g, PlayerId(1));
+    let before_a = g.players.get(PlayerId(0)).unwrap().gold;
+    let before_b = g.players.get(PlayerId(1)).unwrap().gold;
+    deal(&r, &mut g, Terms { gold: 1000, gold_per_turn: 100, ..Default::default() }, Terms::default(), 10);
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, before_a - 1000);
+    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold, before_b + 1000);
+    g.turn += 1;
+    d::on_round(&r, &mut g);
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, before_a - 1100);
+    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold, before_b + 1100);
+    assert!(g.players.get(PlayerId(1)).unwrap().in_anarchy());
 }

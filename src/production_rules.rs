@@ -175,7 +175,9 @@ impl ProductionContext<'_> {
     fn quantity(&self, rule: &UnitProductionRule) -> i32 {
         match &rule.source {
             ProductionRuleSource::Policy(_) | ProductionRuleSource::Wonder(_) => 0,
-            ProductionRuleSource::Government(k) => i32::from(self.player.government == *k),
+            ProductionRuleSource::Government(k) => {
+                i32::from(self.player.active_government() == Some(k.as_str()))
+            }
             ProductionRuleSource::Civilization(k) => i32::from(self.player.civilization == *k),
             ProductionRuleSource::Leader(k) => i32::from(self.player.leader == *k),
             ProductionRuleSource::Pantheon(k) => {

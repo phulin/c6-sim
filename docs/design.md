@@ -548,5 +548,22 @@ Specialty counting is shared with policy conditions; project bonuses stay outsid
 the unit-only rate evaluator. Generated government power has its own source field,
 so a custom definition does not masquerade as a named stock government. No mutable
 bonus ledger or new RNG stream is added. [Tier-four governments](tier4-governments.md)
-records the current public-data and applicability profiles; government-return
-history and anarchy remain unimplemented.
+records the current public-data and applicability profiles.
+
+Schema 28 adds government adoption history and a government phase directly to
+the player. Identity and benefit eligibility are separate: a returning government
+retains its real key, while active-government queries suspend its abilities.
+Anarchy is an owner-settlement interval, with expiry at the next own activation
+after the final complete settlement. It never consumes time on another player's
+settlement or resumes benefits before round callbacks finish.
+
+Generated national income and existing-asset transfers have distinct credit
+semantics. A small player filter suppresses new Gold/Science/Culture/Faith at
+their existing producers; spending, maintenance, transfers and refunds preserve
+their accounting. Reward producers still run their mutations, callbacks and RNG.
+Research boosts and free discoveries retain their non-yield grant path. Policies
+clear on adoption and cannot be installed during the interval, so direct card
+consumers share the validated empty-loadout invariant. No treasury rollback,
+second government field, generic reward dispatcher or derived income ledger is
+introduced. [Government switching](government-switching.md) records the full
+approximate duration and grant-boundary profile.

@@ -340,6 +340,7 @@ fn influence_uses_government_and_preserves_remainder() {
     let (r, mut g, _) = fixture();
     let p = PlayerId(0);
     g.players.get_mut(p).unwrap().government = "classical_republic".into();
+    g.players.get_mut(p).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(p).unwrap().government);
     g.players.get_mut(p).unwrap().unassigned_envoys = 0;
     g.systems.diplomacy.envoy_influence.insert(p, 9900);
     d::advance_envoy_influence(&r, &mut g);

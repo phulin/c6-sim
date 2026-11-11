@@ -230,7 +230,7 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
             if game
                 .players
                 .get(from)
-                .is_some_and(|p| p.government == "democracy")
+                .is_some_and(|p| p.active_government() == Some("democracy"))
             {
                 xp += 25;
             }

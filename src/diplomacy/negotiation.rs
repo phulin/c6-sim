@@ -523,7 +523,7 @@ pub fn record_combat(
         * i32::from(
             game.players
                 .get(actor)
-                .is_some_and(|p| p.government == "fascism"),
+                .is_some_and(|p| p.active_government() == Some("fascism")),
         );
     let era = (game.world.era as usize).min(4);
     let surprise = game

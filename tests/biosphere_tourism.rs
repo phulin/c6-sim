@@ -287,6 +287,7 @@ fn installed_custom_effects_and_extra_renewables_are_authoritative() {
     ];
     let a = s.game.players.get_mut(PlayerId(0)).unwrap();
     a.government = "synthetic_technocracy".into();
+    a.government_history = c6_sim::government::initial_history(&a.government);
     a.policies.insert("future_victory_science".into());
     district(&mut s, c, p[1], "spaceport", &[]);
     let cs = s.game.players.insert(Player {

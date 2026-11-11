@@ -406,6 +406,7 @@ pub fn new_game_with_roster(
             alive: true,
             gold: 1000,
             government: "chiefdom".into(),
+            government_history: crate::government::initial_history("chiefdom"),
             ..Player::default()
         });
         if major {
@@ -513,6 +514,8 @@ pub fn new_game_with_roster(
     if config.barbarians {
         game.players.insert(Player {
             name: "Barbarians".into(),
+            government_history: Default::default(),
+            government_phase: crate::government::GovernmentPhase::Stable,
             civilization: "barbarian".into(),
             kind: PlayerKind::Barbarian,
             alive: true,

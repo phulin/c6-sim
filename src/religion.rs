@@ -238,7 +238,7 @@ pub fn purchase_cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> 
     if game
         .players
         .get(actor)
-        .is_some_and(|p| p.government == "theocracy")
+        .is_some_and(|p| p.active_government() == Some("theocracy"))
     {
         cost = cost * 85 / 100;
     }
@@ -824,7 +824,10 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 && u.promotions.contains("indulgence_vendor")
                 && game.systems.religion.indulgence_cities.insert((unit, city))
             {
-                game.players.get_mut(actor).unwrap().gold += 10000;
+                game.players
+                    .get_mut(actor)
+                    .unwrap()
+                    .add_generated_gold(10000);
             }
             charge(rules, game, unit);
         }
@@ -1279,7 +1282,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         .count() as i32;
     crate::congress::add_favor(game, actor, favor);
     if let Some(p) = game.players.get_mut(actor) {
-        p.faith = p.faith.saturating_add(alliance_faith);
+        p.add_generated_faith_saturating(alliance_faith);
     }
     promotions::refresh_pilgrims(rules, game);
     let Some(religion) = effective_religion(game, actor) else {
@@ -1357,9 +1360,9 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         }
     }
     let p = game.players.get_mut(actor).unwrap();
-    p.gold += extra.gold;
-    p.faith += pilgrimage + extra.faith;
-    p.gold += gold;
+    p.add_generated_gold(extra.gold);
+    p.add_generated_faith(pilgrimage + extra.faith);
+    p.add_generated_gold(gold);
     crate::research::credit_yields(
         rules,
         game,
@@ -1510,7 +1513,10 @@ fn strength_bonus(rules: &Ruleset, game: &Game, u: &Unit) -> i32 {
         .iter()
         .chain(crate::civilization::modifiers(rules, p))
         .collect();
-    if let Some(gov) = rules.governments.get(&p.government) {
+    if let Some(gov) = p
+        .active_government()
+        .and_then(|key| rules.governments.get(key))
+    {
         modifiers.extend(gov.modifiers.iter());
     }
     for policy in &p.policies {
@@ -1536,7 +1542,7 @@ fn strength_bonus(rules: &Ruleset, game: &Game, u: &Unit) -> i32 {
         .map(|(id, _)| crate::diplomacy::religious_strength_bonus(game, id))
         .max()
         .unwrap_or(0);
-    let fallback_government = if p.government == "theocracy"
+    let fallback_government = if p.active_government() == Some("theocracy")
         && !rules.governments.get(&p.government).is_some_and(|g| {
             g.modifiers
                 .iter()

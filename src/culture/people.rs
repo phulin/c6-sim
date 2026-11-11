@@ -729,8 +729,8 @@ pub(super) fn can_activate(
 }
 fn grant_yields(rules: &Ruleset, game: &mut Game, actor: PlayerId, y: Yields) {
     let p = game.players.get_mut(actor).unwrap();
-    p.gold += y.gold;
-    p.faith += y.faith;
+    p.add_generated_gold(y.gold);
+    p.add_generated_faith(y.faith);
     crate::research::credit_yields(rules, game, actor, y.science, y.culture);
 }
 /// This simulator retains era-based gift progression: public Hanno descriptions
@@ -1347,7 +1347,10 @@ pub fn production_percent(
 pub fn turn_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     refresh_people_charge_grants(rules, game, actor);
     let gold = monopoly_gold(rules, game, actor);
-    game.players.get_mut(actor).unwrap().gold += gold;
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .add_generated_gold(gold);
     for p in &mut game.systems.culture.people {
         if p.owner == actor
             && p.charges > 0
@@ -2742,7 +2745,7 @@ pub fn great_people_points_per_turn(
             *points.entry(class).or_default() += n;
         }
     }
-    let mut percent = if p.government == "classical_republic" {
+    let mut percent = if p.active_government() == Some("classical_republic") {
         115
     } else {
         100

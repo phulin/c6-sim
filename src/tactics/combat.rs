@@ -548,7 +548,10 @@ pub fn combat_damage(difference: i32, base: u32) -> i32 {
 pub fn on_naval_kill(game: &mut Game, id: UnitId, victim_strength: i32) {
     if has(game, id, "boarding") {
         let owner = game.units.get(id).unwrap().owner;
-        game.players.get_mut(owner).unwrap().gold += victim_strength.max(0) * 100;
+        game.players
+            .get_mut(owner)
+            .unwrap()
+            .add_generated_gold(victim_strength.max(0) * 100);
     }
 }
 
@@ -580,10 +583,16 @@ pub(crate) fn on_kill_snapshot(rules: &Ruleset, game: &mut Game, killer: &Unit, 
         .is_some_and(|d| d.domain == Domain::Sea)
         && killer.promotions.contains("boarding")
     {
-        game.players.get_mut(killer.owner).unwrap().gold += strength.max(0) * 100;
+        game.players
+            .get_mut(killer.owner)
+            .unwrap()
+            .add_generated_gold(strength.max(0) * 100);
     }
     if killer.promotions.contains("trehsool_mukh") {
-        game.players.get_mut(killer.owner).unwrap().faith += strength * 50;
+        game.players
+            .get_mut(killer.owner)
+            .unwrap()
+            .add_generated_faith(strength * 50);
     }
 }
 pub fn ignores_wounded_penalty(game: &Game, id: UnitId) -> bool {

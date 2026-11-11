@@ -238,6 +238,7 @@ fn conditional_readiness_stacks_with_friendly_and_enemy_policy_bonuses() {
         let id = add(&mut s, kind);
         let player = s.game.players.get_mut(A).unwrap();
         player.government = "democracy".into();
+        player.government_history = c6_sim::government::initial_history(&player.government);
         player.policies = [policy.into()].into();
         s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(owner);
         s.game.diplomacy.relation_mut(A, B).at_war = true;

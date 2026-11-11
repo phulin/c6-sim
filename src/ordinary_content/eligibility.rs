@@ -84,6 +84,9 @@ pub fn policy_allowed(
     key: &str,
 ) -> Result<(), String> {
     let p = game.players.get(actor).ok_or("unknown policy player")?;
+    if p.in_anarchy() {
+        return Err("policy slotting unavailable during anarchy".into());
+    }
     let definition = rules.policies.get(key).ok_or("unknown policy")?;
     if !crate::query::requirements_met(p, &definition.requirements) {
         return Err("policy research or resource requirements unmet".into());
@@ -160,6 +163,9 @@ pub struct PolicyLoadoutView {
 }
 pub fn policy_slots(rules: &Ruleset, game: &Game, actor: PlayerId) -> Result<[u32; 4], String> {
     let p = game.players.get(actor).ok_or("unknown policy player")?;
+    if p.in_anarchy() {
+        return Ok([0; 4]);
+    }
     let gov = rules
         .governments
         .get(&p.government)
@@ -222,6 +228,9 @@ pub fn policy_loadout_allowed(
     actor: PlayerId,
     keys: &[Key],
 ) -> Result<(), String> {
+    if game.players.get(actor).is_some_and(|p| p.in_anarchy()) {
+        return Err("policy slotting unavailable during anarchy".into());
+    }
     let current = &game
         .players
         .get(actor)

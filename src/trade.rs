@@ -647,7 +647,10 @@ pub fn plunder(
         percent += 100;
     }
     let amount = (100_i64 * i64::from((100 + percent).max(0))).min(i64::from(i32::MAX)) as i32;
-    game.players.get_mut(actor).unwrap().gold += amount;
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .add_generated_gold(amount);
     game.units.get_mut(unit).unwrap().mark_activity();
     game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
     crate::lifecycle::remove_unit(rules, game, r.trader);

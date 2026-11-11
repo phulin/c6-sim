@@ -1188,8 +1188,8 @@ pub(crate) fn award_earlier_era_kill(
     let gold =
         i64::from(strength) * percent * i64::from(crate::environment::speed_percent(game)) / 100;
     if let Some(player) = game.players.get_mut(actor) {
-        player.gold =
-            (i64::from(player.gold) + gold).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        player.gold = (i64::from(player.gold) + if player.in_anarchy() { 0 } else { gold })
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
     }
 }
 

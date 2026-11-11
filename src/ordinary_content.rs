@@ -397,6 +397,7 @@ pub(crate) fn player_policy_effects<'a>(
     player
         .policies
         .iter()
+        .filter(|_| !player.in_anarchy())
         .filter_map(|key| rules.policies.get(key))
         .flat_map(|policy| policy.effects.iter())
 }

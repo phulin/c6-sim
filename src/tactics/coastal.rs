@@ -103,7 +103,10 @@ pub(super) fn apply(
         target => apply_pillage(rules, game, actor, id, plot, target, false),
     }
     if has(game, id, "loot") {
-        game.players.get_mut(actor).unwrap().gold += 5000;
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .add_generated_gold(5000);
         crate::civilization::enkidu::share_plunder(
             rules,
             game,

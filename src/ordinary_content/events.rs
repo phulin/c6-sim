@@ -22,8 +22,7 @@ fn grant_unit(
         return false;
     };
     if c.owner != actor
-        || (key.as_str() == "archaeologist"
-            && !crate::culture::archaeologist_available(game, city))
+        || (key.as_str() == "archaeologist" && !crate::culture::archaeologist_available(game, city))
     {
         return false;
     }
@@ -199,9 +198,7 @@ fn complete_wonder(
             }
             WonderGrant::GoldPercent(n) => {
                 let p = game.players.get_mut(actor).unwrap();
-                p.gold = p
-                    .gold
-                    .saturating_add((i64::from(p.gold) * i64::from(n) / 100) as i32)
+                p.add_generated_gold_saturating((i64::from(p.gold) * i64::from(n) / 100) as i32)
             }
             WonderGrant::Population(n) => {
                 for (_, c) in game.cities.iter_mut().filter(|(_, c)| c.owner == actor) {

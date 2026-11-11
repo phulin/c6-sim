@@ -262,7 +262,12 @@ pub(crate) fn revolt_at_zero(rules: &Ruleset, game: &mut Game, id: CityId) -> bo
     let recipient = crate::civilization::court_love::recipient(rules, game, id, &pressure);
     resolve_revolt(rules, game, id, recipient)
 }
-fn resolve_revolt(rules: &Ruleset, game: &mut Game, id: CityId, recipient: Option<PlayerId>) -> bool {
+fn resolve_revolt(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: CityId,
+    recipient: Option<PlayerId>,
+) -> bool {
     let Some(city) = game.cities.get(id).filter(|c| c.loyalty == 0) else {
         return false;
     };
@@ -304,6 +309,8 @@ pub(super) fn ordinary_revolt(rules: &Ruleset, game: &mut Game, id: CityId) -> b
     let free = existing_free.unwrap_or_else(|| {
         game.players.insert(Player {
             name: "Free Cities".into(),
+            government_history: Default::default(),
+            government_phase: crate::government::GovernmentPhase::Stable,
             kind: PlayerKind::FreeCities,
             alive: true,
             ..Player::default()

@@ -104,7 +104,7 @@ fn shared_policy_yields(
         && game
             .players
             .get(owner)
-            .is_some_and(|p| p.government == "democracy")
+            .is_some_and(|p| p.active_government() == Some("democracy"))
     {
         out.food += 400;
         out.production += 400;
@@ -371,13 +371,15 @@ pub(super) fn route_yields_for_viewer(
             })
             .sum();
     (
-        out.scale_percent((100 + policy_percent).max(0))
-            .scale_percent(crate::civilization::complete::trade_percent(
-                rules,
-                game,
-                route.origin,
-                route.destination,
-            )),
+        p.generated_yields(
+            out.scale_percent((100 + policy_percent).max(0))
+                .scale_percent(crate::civilization::complete::trade_percent(
+                    rules,
+                    game,
+                    route.origin,
+                    route.destination,
+                )),
+        ),
         traits.origin_complete,
     )
 }
@@ -426,7 +428,9 @@ pub fn incoming_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
             out.gold += 100;
         }
     }
-    out
+    game.players
+        .get(c.owner)
+        .map_or(out, |p| p.generated_yields(out))
 }
 
 /// Also used by income queries before deferred route cleanup runs. Candidate

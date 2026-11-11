@@ -617,7 +617,7 @@ pub fn send_aid_project_completed(game: &mut Game, actor: PlayerId) {
         .collect();
     for victim in recipients {
         if let Some(p) = game.players.get_mut(victim) {
-            p.gold = p.gold.saturating_add(20000);
+            p.add_generated_gold_saturating(20000);
         }
     }
 }

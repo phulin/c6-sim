@@ -200,6 +200,7 @@ pub fn credit_income(
         return Err("negative research income".into());
     }
     let player = game.players.get(actor).ok_or("unknown player")?;
+    let amount = player.generated_income(amount);
     let track = kind.track(player);
     let available = i64::from(track.overflow) + i64::from(amount);
     let Some(key) = track.selected.clone() else {

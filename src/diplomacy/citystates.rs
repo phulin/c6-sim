@@ -1033,8 +1033,9 @@ pub fn advance_envoy_influence(rules: &Ruleset, game: &mut Game) {
                         + 3 * i32::from(d.building_operational("chancery"))
                 })
                 .sum();
+            let base = if p.in_anarchy() { 0 } else { base };
             let mut rate = (base + buildings + alliance_envoy_points(game, id)) * 100 + policy;
-            if p.government == "monarchy" {
+            if p.active_government() == Some("monarchy") {
                 rate = rate * 150 / 100;
             }
             Some((id, rate, threshold * 100, envoys))
@@ -1698,7 +1699,7 @@ pub fn on_citystate_event(
             let bonus = citystate_building_completion_yields(game, *city, cost);
             let faith = building_completion_faith(game, *city, cost);
             if let Some(p) = game.players.get_mut(*actor) {
-                p.faith = p.faith.saturating_add(faith);
+                p.add_generated_faith_saturating(faith);
                 crate::research::credit_yields(rules, game, *actor, 0, bonus.culture);
             }
         }

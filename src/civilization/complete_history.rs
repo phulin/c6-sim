@@ -28,11 +28,8 @@ pub(crate) fn settle_recurring_yields(r: &Ruleset, g: &mut Game, actor: PlayerId
         reward(r, g, actor, y(0, 0, 0, 2, 2, 0));
     }
     if has(r, &p, Trait::FoundingFathers) {
-        let slots = r
-            .governments
-            .get(&p.government)
-            .map_or(0, |d| d.wildcard_slots + d.diplomatic_slots)
-            + crate::civilization::traits::extra_policy_slots(r, &p)[3];
+        let slots = crate::ordinary_content::policy_slots(r, g, actor)
+            .map_or(0, |slots| slots[2].saturating_add(slots[3]));
         crate::congress::add_favor(g, actor, slots as i32);
     }
     if has(r, &p, Trait::FourFacesPeace) {

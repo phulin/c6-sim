@@ -38,8 +38,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 27, matching installed definitions
-and mechanics revision 30. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 28, matching installed definitions
+and mechanics revision 31. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -86,6 +86,16 @@ abilities default to none; queries never infer perks from a stock key. Generic
 amenity and yield modifiers retain their existing owner. The derived power
 breakdown field formerly named `synthetic_technocracy` is now `government`.
 See [tier-four governments](tier4-governments.md).
+
+Schema 28 requires each player's `government_history` adoption counts and
+`government_phase` (`Stable` or `Anarchy { remaining_owner_settlements }`).
+The chosen `government` remains its actual identity; `active_government` returns
+no benefit-bearing government during anarchy. A zero counter remains suppressed
+until the next own incoming activation. Missing history, unknown/zero-count
+entries, impossible intervals and nonempty anarchy policy loadouts reject.
+Generated national income is filtered at its existing credit paths; transfers,
+refunds, upkeep and non-yield research grants retain separate semantics.
+See [government switching](government-switching.md) for the timing profile.
 
 
 `Command::ImproveTile {builder,plot,improvement}` requires an explicit target.

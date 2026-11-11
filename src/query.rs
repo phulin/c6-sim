@@ -417,7 +417,10 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
         }
         y.production = 0;
     }
-    crate::civilization::complete::final_city_yields(rules, game, id, y)
+    let y = crate::civilization::complete::final_city_yields(rules, game, id, y);
+    game.players
+        .get(c.owner)
+        .map_or(y, |p| p.generated_yields(y))
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct UnitStats {
@@ -1113,7 +1116,10 @@ pub(crate) fn modifiers<'a>(
     };
     let mut result: Vec<_> = player.modifiers.iter().collect();
     result.extend(civilization::modifiers(rules, player));
-    if let Some(government) = rules.governments.get(&player.government) {
+    if let Some(government) = player
+        .active_government()
+        .and_then(|key| rules.governments.get(key))
+    {
         result.extend(government.modifiers.iter());
     }
     for policy in &player.policies {

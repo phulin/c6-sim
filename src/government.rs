@@ -1,4 +1,140 @@
-//! Pure abilities of the current installed government, without identity fallbacks.
+//! Government identity, adoption history and the approximate return/anarchy profile.
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Zero remaining settlements still suppresses effects until the next own activation.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GovernmentPhase {
+    #[default]
+    Stable,
+    Anarchy {
+        remaining_owner_settlements: u32,
+    },
+}
+impl crate::model::Player {
+    pub fn in_anarchy(&self) -> bool {
+        matches!(self.government_phase, GovernmentPhase::Anarchy { .. })
+    }
+    pub fn active_government(&self) -> Option<&str> {
+        (!self.in_anarchy()).then_some(self.government.as_str())
+    }
+    pub(crate) fn generated_yields(
+        &self,
+        mut yields: crate::yields::Yields,
+    ) -> crate::yields::Yields {
+        if self.in_anarchy() {
+            yields.gold = 0;
+            yields.faith = 0;
+            yields.science = 0;
+            yields.culture = 0;
+        }
+        yields
+    }
+    /// Newly generated national yield; existing-asset transfers/refunds bypass this filter.
+    pub fn generated_income(&self, amount: i32) -> i32 {
+        if self.in_anarchy() { 0 } else { amount }
+    }
+    pub(crate) fn add_generated_gold(&mut self, amount: i32) {
+        self.gold += self.generated_income(amount);
+    }
+    pub(crate) fn add_generated_faith(&mut self, amount: i32) {
+        self.faith += self.generated_income(amount);
+    }
+    pub(crate) fn add_generated_gold_saturating(&mut self, amount: i32) {
+        self.gold = self.gold.saturating_add(self.generated_income(amount));
+    }
+    pub(crate) fn add_generated_faith_saturating(&mut self, amount: i32) {
+        self.faith = self.faith.saturating_add(self.generated_income(amount));
+    }
+}
+pub fn initial_history(key: &str) -> BTreeMap<String, u32> {
+    BTreeMap::from([(key.to_owned(), 1)])
+}
+/// Simulator timing, not a verified Civ VI speed/repeat formula.
+pub fn return_duration(prior_adoptions: u32, speed_percent: u32) -> u32 {
+    (3_u64
+        .saturating_mul(u64::from(prior_adoptions))
+        .saturating_mul(u64::from(speed_percent)))
+    .div_ceil(100)
+    .clamp(3, u64::from(u32::MAX)) as u32
+}
+pub(crate) fn adopt(game: &mut Game, actor: PlayerId, destination: String) {
+    let speed = crate::environment::speed_percent(game);
+    let p = game.players.get_mut(actor).unwrap();
+    let prior = p.government_history.get(&destination).copied().unwrap_or(0);
+    p.government_phase = if prior == 0 {
+        GovernmentPhase::Stable
+    } else {
+        GovernmentPhase::Anarchy {
+            remaining_owner_settlements: return_duration(prior, speed),
+        }
+    };
+    p.government_history
+        .insert(destination.clone(), prior.saturating_add(1));
+    p.government = destination;
+    p.policies.clear();
+}
+pub(crate) fn finish_settlement(game: &mut Game, actor: PlayerId) {
+    if let GovernmentPhase::Anarchy {
+        remaining_owner_settlements,
+    } = &mut game.players.get_mut(actor).unwrap().government_phase
+    {
+        *remaining_owner_settlements = remaining_owner_settlements.saturating_sub(1);
+    }
+}
+pub(crate) fn begin_activation(game: &mut Game, actor: PlayerId) {
+    let p = game.players.get_mut(actor).unwrap();
+    if p.government_phase
+        == (GovernmentPhase::Anarchy {
+            remaining_owner_settlements: 0,
+        })
+    {
+        p.government_phase = GovernmentPhase::Stable;
+    }
+}
+pub(crate) fn validate(
+    rules: &Ruleset,
+    game: &Game,
+    p: &crate::model::Player,
+) -> Result<(), String> {
+    if p.government.is_empty()
+        && matches!(
+            p.kind,
+            crate::model::PlayerKind::Barbarian | crate::model::PlayerKind::FreeCities
+        )
+    {
+        if p.government_history.is_empty() && !p.in_anarchy() {
+            return Ok(());
+        }
+        return Err("governmentless faction has government history/transition".into());
+    }
+    if p.government_history
+        .get(&p.government)
+        .copied()
+        .unwrap_or(0)
+        == 0
+        || p.government_history
+            .iter()
+            .any(|(key, count)| *count == 0 || !rules.governments.contains_key(key))
+    {
+        return Err("invalid or missing government adoption history".into());
+    }
+    if let GovernmentPhase::Anarchy {
+        remaining_owner_settlements,
+    } = p.government_phase
+        && remaining_owner_settlements
+            > return_duration(
+                p.government_history[&p.government].saturating_sub(1),
+                crate::environment::speed_percent(game),
+            )
+    {
+        return Err("anarchy interval exceeds adoption profile".into());
+    }
+    if p.in_anarchy() && (!p.policies.is_empty() || p.government_history[&p.government] < 2) {
+        return Err("invalid government anarchy state".into());
+    }
+    Ok(())
+}
 use crate::{
     ids::{CityId, PlayerId},
     model::Game,
@@ -12,7 +148,7 @@ pub(crate) fn abilities<'a>(
 ) -> Option<&'a GovernmentAbilities> {
     rules
         .governments
-        .get(&game.players.get(actor)?.government)
+        .get(game.players.get(actor)?.active_government()?)
         .map(|g| &g.abilities)
 }
 pub(crate) fn city_culture(rules: &Ruleset, game: &Game, city: CityId) -> i32 {

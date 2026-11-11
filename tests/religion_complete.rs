@@ -1117,3 +1117,23 @@ fn religious_defender_receives_independent_fort_automatic_fortification() {
     assert!(fortified.units.get(attacker).unwrap().hp < plain.units.get(attacker).unwrap().hp);
     assert_eq!(plain.rng, fortified.rng);
 }
+
+#[path = "support/government.rs"]
+mod government_fixture;
+#[test]
+fn founder_income_stays_suppressed_even_on_zero_remaining_foreign_interval() {
+    let (r, mut g, a, _) = fixture();
+    let religion = found(&r, &mut g, a);
+    let beliefs = &mut g.world.religions.get_mut(religion).unwrap().beliefs;
+    beliefs.remove("tithe"); beliefs.insert("stewardship".into());
+    government_fixture::enter(&r, &mut g, PlayerId(0));
+    for left in [3, 1, 0] {
+        g.players.get_mut(PlayerId(0)).unwrap().government_phase = c6_sim::government::GovernmentPhase::Anarchy { remaining_owner_settlements: left };
+        let before = g.players.get(PlayerId(0)).unwrap().clone();
+        religion::on_player_turn(&r, &mut g, PlayerId(0));
+        let after = g.players.get(PlayerId(0)).unwrap();
+        assert_eq!((after.gold, after.faith), (before.gold, before.faith));
+        assert_eq!(after.research.overflow, before.research.overflow);
+        assert_eq!(after.civic_research.overflow, before.civic_research.overflow);
+    }
+}

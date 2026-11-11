@@ -152,6 +152,8 @@ pub struct Player {
     pub boosted_techs: BTreeSet<Key>,
     pub boosted_civics: BTreeSet<Key>,
     pub government: Key,
+    pub government_history: BTreeMap<Key, u32>,
+    pub government_phase: crate::government::GovernmentPhase,
     pub policies: BTreeSet<Key>,
     pub era: Era,
     pub era_score: i32,

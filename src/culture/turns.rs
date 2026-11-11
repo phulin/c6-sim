@@ -42,7 +42,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     for (class, n) in points {
         if unavailable.contains(&class) {
             let player = game.players.get_mut(actor).unwrap();
-            player.faith = player.faith.saturating_add(n);
+            player.add_generated_faith_saturating(n);
         } else {
             earn_person_points(game, actor, class.key(), n);
         }

@@ -23,7 +23,11 @@ pub(crate) fn observed_primitive_choices(
             civic: civic.clone(),
         });
     }
-    for government in rules.governments.keys() {
+    for government in rules
+        .governments
+        .keys()
+        .filter(|_| !view.player.in_anarchy())
+    {
         choices.push(Command::SetGovernment {
             government: government.clone(),
         });

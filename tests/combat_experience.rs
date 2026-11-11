@@ -36,6 +36,7 @@ fn fixture(caesar: bool, opponent: PlayerKind) -> (Ruleset, Game) {
         p.leader = "trajan".into();
         p.civilization = "rome".into();
         p.government = "oligarchy".into();
+        p.government_history = c6_sim::government::initial_history(&p.government);
     }
     if caesar {
         g.players.get_mut(PlayerId(0)).unwrap().leader = "julius_caesar".into();

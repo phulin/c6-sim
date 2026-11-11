@@ -272,6 +272,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         p.civics.insert("cold_war".into());
         p.civics.insert("cultural_hegemony".into());
         p.government = "democracy".into();
+        p.government_history = c6_sim::government::initial_history(&p.government);
     }
     let purchase = Command::Purchase {
         city: c,

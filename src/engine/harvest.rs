@@ -394,7 +394,7 @@ pub(super) fn credit_yield(
         }
         HarvestYield::Gold => {
             let player = game.players.get_mut(actor).unwrap();
-            player.gold = player.gold.saturating_add(amount);
+            player.add_generated_gold_saturating(amount);
         }
     }
 }

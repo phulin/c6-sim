@@ -341,7 +341,9 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 .get(government)
                 .ok_or("unknown government")?;
             require(
-                p.government != *government && requirements(game, actor, &d.requirements),
+                !p.in_anarchy()
+                    && p.government != *government
+                    && requirements(game, actor, &d.requirements),
                 "government unavailable",
             )
         }
@@ -368,7 +370,8 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             return Ok(PreparedAction::Airlift { plan });
         }
         Command::System(crate::systems::SystemCommand::Espionage(cmd)) => {
-            return crate::espionage::prepare(rules, game, actor, cmd).map(PreparedAction::Espionage);
+            return crate::espionage::prepare(rules, game, actor, cmd)
+                .map(PreparedAction::Espionage);
         }
         Command::System(cmd) => crate::systems::validate(rules, game, actor, cmd),
         Command::EndTurn => require(
@@ -697,9 +700,7 @@ fn apply_legacy(
             assign_citizens(rules, game, city);
         }
         Command::SetGovernment { government } => {
-            let p = game.players.get_mut(actor).unwrap();
-            p.government = government;
-            p.policies.clear();
+            crate::government::adopt(game, actor, government);
         }
         Command::SetPolicies { policies } => {
             if policies.len() >= 6 {
@@ -1173,7 +1174,8 @@ fn combat(
                         events.push(format!("Barbarians razed city {}", c.0));
                     }
                 } else {
-                    super::transfer_city(rules, game, c, attacker.owner).expect("combat owners validated");
+                    super::transfer_city(rules, game, c, attacker.owner)
+                        .expect("combat owners validated");
                     let population = crate::civilization::complete::conquest_population(
                         rules,
                         game,
@@ -1476,8 +1478,8 @@ pub(super) fn complete_production(
                 .or_default() += 1;
             let d = &rules.projects[&k];
             let p = game.players.get_mut(actor).unwrap();
-            p.gold += d.completion_yields.gold;
-            p.faith += d.completion_yields.faith;
+            p.add_generated_gold(d.completion_yields.gold);
+            p.add_generated_faith(d.completion_yields.faith);
             if let Some(class) = &d.great_person_class {
                 crate::culture::earn_person_points(game, actor, class, d.great_person_points);
             }

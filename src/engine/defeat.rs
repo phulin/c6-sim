@@ -63,8 +63,8 @@ pub(crate) fn resolve(
     let reward =
         crate::civilization::kill_yields(rules, game.players.get(killer.actor).unwrap(), strength);
     let player = game.players.get_mut(killer.actor).unwrap();
-    player.gold += reward.gold;
-    player.faith += reward.faith;
+    player.add_generated_gold(reward.gold);
+    player.add_generated_faith(reward.faith);
     crate::research::credit_yields(rules, game, killer.actor, reward.science, reward.culture);
     let live = killer
         .unit

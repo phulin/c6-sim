@@ -155,7 +155,10 @@ pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: 
                 )
             })
             .map_or(0, |d| d.melee);
-        game.players.get_mut(winner.owner).unwrap().faith += strength * 50;
+        game.players
+            .get_mut(winner.owner)
+            .unwrap()
+            .add_generated_faith(strength * 50);
     }
     if winner.kind == "warrior_monk"
         && winner.promotions.contains("disciples")
@@ -182,7 +185,10 @@ pub fn on_barbarian_camp_cleared(game: &mut Game, actor: PlayerId, unit: UnitId)
         .get(actor)
         .is_some_and(|p| p.pantheon.as_deref() == Some("initiation_rites"))
     {
-        game.players.get_mut(actor).unwrap().faith += 5000;
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .add_generated_faith(5000);
         if let Some(u) = game.units.get_mut(unit) {
             u.hp = 100;
         }

@@ -512,3 +512,24 @@ fn barbarian_camp_occupant_does_not_clear_own_camp() {
     assert!(g.world.camps.contains_key(&PlotId(0)));
     assert_eq!(before, g.rng);
 }
+
+#[path = "support/government.rs"]
+mod government_fixture;
+#[test]
+fn anarchy_pillage_discards_income_preserves_damage_and_action_cost() {
+    let (r, mut g) = fixture();
+    let actor = PlayerId(0);
+    let u = unit(&mut g, 0, "warrior", 0);
+    let tile = g.board.get_mut(PlotId(0)).unwrap();
+    tile.owner = Some(PlayerId(1));
+    tile.improvement = Some(Improvement { kind: "mine".into(), pillaged: false });
+    government_fixture::enter(&r, &mut g, actor);
+    let gold = g.players.get(actor).unwrap().gold;
+    let movement = g.units.get(u).unwrap().movement;
+    let rng = g.rng.clone();
+    act(&r, &mut g, Command::Pillage { unit: u, target: PillageTarget::Improvement });
+    assert_eq!(g.players.get(actor).unwrap().gold, gold);
+    assert!(g.board.get(PlotId(0)).unwrap().improvement.as_ref().unwrap().pillaged);
+    assert!(g.units.get(u).unwrap().movement < movement);
+    assert_eq!(g.rng, rng);
+}

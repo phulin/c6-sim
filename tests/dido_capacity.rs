@@ -88,6 +88,7 @@ fn fixture() -> (Ruleset, Game, Vec<CityId>, DistrictId) {
     }
     game.players.get_mut(ACTOR).unwrap().capital = Some(cities[0]);
     game.players.get_mut(ACTOR).unwrap().government = "democracy".into();
+    game.players.get_mut(ACTOR).unwrap().government_history = c6_sim::government::initial_history(&game.players.get_mut(ACTOR).unwrap().government);
     let plaza_plot = PlotId(14);
     game.cities
         .get_mut(cities[0])

@@ -248,6 +248,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 || rules.governments.contains_key(&p.government),
             "unknown player government",
         )?;
+        crate::government::validate(rules, game, p)?;
         crate::research::validate_player(rules, game, p)?;
         crate::space_race::validate_player(p)?;
         for k in p.technologies.iter().chain(&p.boosted_techs) {

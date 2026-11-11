@@ -423,7 +423,7 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec
     add_favor(game, actor, favor);
     let gold = emergency_envoy_gold(game, actor);
     if let Some(player) = game.players.get_mut(actor) {
-        player.gold = player.gold.saturating_add(gold);
+        player.add_generated_gold_saturating(gold);
     }
     vec![]
 }
