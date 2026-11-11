@@ -17,7 +17,7 @@ Gain Sources creates a network for that owner and city for 24 Standard-speed rou
 | Siphon Funds | Transfer modeled gross city gold at resolution multiplied by the locked mission duration, limited by the defender's treasury and recipient balance capacity. |
 | Steal Tech Boost | Pick a random eligible technology known by the defender and grant its Eureka through research. Nuclear Espionage adds a second eligible Eureka after an undetected success. |
 | Great Work Heist | Move an eligible Theater Square work into a compatible vacant owned slot. Writing precedes art and artifacts, then music. |
-| Disrupt Rocketry | Pillage the Spaceport and prevent dependent projects from completing. The current production loop may still accrue investment below the completion threshold while the Spaceport is pillaged. |
+| Disrupt Rocketry | Pillage the Spaceport. Dependent space projects stop gaining work and keep their existing investment for repair and resume. |
 | Sabotage Production | Put the district's buildings into the existing pillaged-building inventory. Retain the district and existing production investments. |
 | Breach Dam | Pillage the dam and run the existing river flood transition at severity two. |
 | Recruit Partisans | Pillage the neighborhood and spawn up to a gameplay-RNG-selected two to four era-appropriate barbarian anti-cavalry units in available adjacent land. |
