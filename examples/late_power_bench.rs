@@ -20,7 +20,12 @@ const FULL: [u32; 12] = [10, 15, 20, 10, 15, 20, 10, 15, 20, 10, 15, 20];
 const PARTIAL: [u32; 12] = [10, 15, 20, 4, 0, 0, 10, 6, 0, 10, 6, 0];
 
 fn fixture(rules: &Ruleset) -> Game {
+    // Setup is outside the timed probes, including authoritative research facts.
+    let mut rng = RngStreams::new(42);
+    let research_layout = c6_sim::research::layout::generate(rules, &mut rng.gameplay)
+        .expect("valid research layout configuration");
     let mut game = Game {
+        research_layout,
         map_size: Default::default(),
         max_religions: None,
         flow: Default::default(),
@@ -42,7 +47,7 @@ fn fixture(rules: &Ruleset) -> Game {
             turn_limit: 500,
             ..World::default()
         },
-        rng: RngStreams::new(42),
+        rng,
         systems: Default::default(),
     };
     assert_eq!(
