@@ -274,6 +274,12 @@ with status 0. It accepted 7,387 actions in 50 rounds in 26.90 seconds
 (274.62 actions/s), with Player 0 winning by Score. This fixture exercises
 early-game self-play.
 
+After the capital and Palace changes at `9985ed761f37bd10972f3e0a200d635308bea2dc`,
+the same isolated release workload completed with status 0. It accepted 7,590
+actions in 50 rounds in 31.59 seconds (240.30 actions/s). Player 1 won by Score,
+with six cities and 61 units on the final board. The Palace yields change the
+match trajectory, so this timing measures the resulting workload as played.
+
 ## Late-game power queries
 
 The `late_power_bench` example builds twelve cities in four power-plant regions
@@ -302,3 +308,15 @@ With partial supply, seven cities miss the original-delivery fast path and each
 query recalculates the actor's allocation. The batched actor observation does
 that calculation once. The fixture isolates that cost from whole-match
 throughput.
+
+The expedition query now shares the first allocation it has to recalculate.
+Rules-aware observations use the city power breakdown they already produce.
+In an isolated repeat of the same three-run fixture with the batching patch,
+the median expedition query was 3.590 µs for full supply and 4.805 µs for partial
+supply. The partial query was 5.65× faster, with the same allocation, expedition
+speed, serialized state and RNG.
+
+A separate release check of the committed integration
+`8dc3af19f49c0b94e9c5518993fb9c888290254f` ran 20,000 iterations per case. It
+measured 4.426 µs for the full-supply expedition query and 5.272 µs for partial
+supply. The per-city sweep remains a separate query workload.
