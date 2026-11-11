@@ -236,7 +236,7 @@ pub fn install(r: &mut Ruleset) {
         ),
         (
             "maori",
-            "Mana: ocean start/access, starting technologies, embarkation and harvesting/Writer restrictions unsupported; unimproved feature production and civic scaling implemented",
+            "Mana: ocean start/access, starting technologies and embarkation have bounded simulator support; resource harvesting and Great Writer restrictions implemented; unimproved feature production and civic scaling implemented",
         ),
         (
             "maya",

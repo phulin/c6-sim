@@ -66,7 +66,9 @@ pub fn from_observation(rules: &Ruleset, o: &crate::visibility::Observation) -> 
         );
     }
     out.extend_finite(
-        crate::unit_economy::observed_upgrades(rules, o),
+        crate::unit_economy::observed_upgrades(rules, o)
+            .into_iter()
+            .chain(crate::engine::observed_harvest_choices(rules, o)),
         &o.pending_obligations,
     );
     super::domains::add_navigation(&mut out, rules, o);

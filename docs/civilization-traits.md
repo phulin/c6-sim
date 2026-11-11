@@ -17,7 +17,7 @@ Before this extension, the catalog executed bounded flat tile/trade/kill yields,
 | Greece | Wildcard slot; hill-only Acropolis adjacency and completion envoy; Pericles suzerainty culture; Gorgo military-policy strength | Shared policy, envoy and combat models remain approximate |
 | Mali | City-center food/faith per adjacent desert; mine -1 production/+4 gold; -30% unit/building production | Commercial-building faith purchases |
 | Inca | Mountain working and era-scaled production; Terrace Farm infrastructure yields; explicit adjacent-mountain Qhapaq Nan construction | Shared tunnel traversal is a separate tactics integration; no native terrain parity |
-| Māori | Unimproved feature production/scaling; Fishing Boat food and culture bombs; Great Writer exclusion; ocean/embarkation query exceptions | Starting technologies, ocean starting placement and resource harvesting remain open |
+| Māori | Unimproved feature production/scaling; Fishing Boat food and culture bombs; Great Writer exclusion; ocean/embarkation query exceptions | Ordinary resource harvest prohibition enforced; ocean-start behavior uses the simulator’s bounded setup rules |
 | France | Wonder-era production modifier and doubled wonder tourism | Uses shared independently authored wonder, economy and tourism models |
 | Egypt | River district/wonder production and environmental flood immunity | The environmental disaster model remains approximate |
 | Vietnam | District feature placement and building yields; explicit Woods planting at Medieval Faires | Builder work preflight and the shared terrain model remain approximate |
@@ -49,7 +49,7 @@ The same contextual boundary also executes three unique infrastructure rules, in
 
 | Infrastructure | Executable behavior | Limits |
 |---|---|---|
-| Marae | Culture/faith on city tiles with passable features or natural wonders; Flight tourism; pillaged district disables effects | Resource harvesting remains a Māori-wide unsupported action |
+| Marae | Culture/faith on city tiles with passable features or natural wonders; Flight tourism; pillaged district disables effects | Ordinary resource harvesting rejects for Māori owners |
 | Chemamull | Breathtaking build requirement; base production; culture from 75% of dynamic appeal rounded down; Flight tourism | Shared Appeal implementation is independently authored and approximate |
 | Open-Air Museum | One per city including pillaged museums; loyalty; culture/tourism per distinct recorded founding terrain | Synthetic states without founding history fall back to current city-center terrain; loyalty remains approximate |
 

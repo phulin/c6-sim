@@ -87,6 +87,10 @@ pub struct Observation {
     pub owned_unit_stats: BTreeMap<UnitId, crate::query::UnitStats>,
     #[serde(default)]
     pub upgrade_facts: BTreeMap<UnitId, crate::unit_economy::UpgradeFacts>,
+    /// Owned units whose visible local site is free of work restrictions.
+    /// Capability, charge, resource, technology and city checks remain evaluator inputs.
+    #[serde(default)]
+    pub harvest_work: Option<BTreeSet<UnitId>>,
     #[serde(default)]
     pub pending_obligations: Vec<crate::engine::Obligation>,
     #[serde(default)]
@@ -429,6 +433,7 @@ fn observe_base(
         movement_cost_profiles: BTreeMap::new(),
         owned_unit_stats: BTreeMap::new(),
         upgrade_facts: BTreeMap::new(),
+        harvest_work: None,
         pending_obligations: Vec::new(),
         congress_ballots: Vec::new(),
         action_choices: None,
@@ -541,6 +546,7 @@ pub fn observe_with_rules(
             .get(&city)
             .is_some_and(|power| power.supplied >= power.demand)
     });
+    view.harvest_work = Some(crate::engine::observed_harvest_work(game, actor));
     view.action_choices = Some(crate::engine::observed_primitive_choices(
         rules, game, &view,
     ));

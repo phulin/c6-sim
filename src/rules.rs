@@ -166,6 +166,20 @@ pub enum ResourceAcquisition {
     Map,
     Granted,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HarvestYield {
+    Food,
+    Production,
+    Gold,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceHarvest {
+    pub technology: Key,
+    pub yield_kind: HarvestYield,
+    /// Base one-time yield in hundredths.
+    pub base_yield: i32,
+}
+
 fn default_amenity_cities() -> u32 {
     4
 }
@@ -180,6 +194,7 @@ impl Default for ResourceDef {
             valid_terrains: Vec::new(),
             improvement: String::new(),
             reveal_technology: None,
+            harvest: None,
         }
     }
 }
@@ -195,6 +210,8 @@ pub struct ResourceDef {
     pub valid_terrains: Vec<Terrain>,
     pub improvement: Key,
     pub reveal_technology: Option<Key>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harvest: Option<ResourceHarvest>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GovernmentDef {

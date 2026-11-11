@@ -1,0 +1,570 @@
+//! Independently authored approximate harvest behavior and external-policy contract.
+use c6_sim::{
+    MovementPoints, Simulator, action_space, city_economy,
+    engine::{Command, Obligation},
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{Feature, Governor, Improvement, Production, Terrain, Unit},
+    production, query,
+    rules::{HarvestYield, ResourceClass, ResourceHarvest, Ruleset},
+    setup::{GameConfig, new_game},
+    visibility,
+};
+use std::sync::Arc;
+
+fn fixture(resource: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let plot = sim
+        .game
+        .board
+        .neighbors(center)
+        .into_iter()
+        .find(|p| {
+            sim.game
+                .board
+                .get(*p)
+                .is_some_and(|t| t.city.is_none() && t.district.is_none())
+        })
+        .unwrap();
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .insert(plot);
+    let river = sim.game.board.get(plot).unwrap().river;
+    *sim.game.board.get_mut(plot).unwrap() = c6_sim::model::Plot {
+        owner: Some(actor),
+        terrain: Terrain::Grassland,
+        river,
+        resource: Some(resource.into()),
+        ..Default::default()
+    };
+    let builder = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "builder".into(),
+        plot,
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        charges: 3,
+        ..Default::default()
+    });
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.units.push(builder);
+    if let Some(harvest) = sim.rules.resources[resource].harvest.as_ref() {
+        p.technologies.insert(harvest.technology.clone());
+    }
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    (sim, actor, city, builder, plot)
+}
+
+fn command(builder: UnitId, city: CityId) -> Command {
+    Command::HarvestResource { builder, city }
+}
+
+fn amount(sim: &Simulator, actor: PlayerId, resource: &str) -> i32 {
+    let progress =
+        city_economy::research_progress_percent(&sim.rules, sim.game.players.get(actor).unwrap());
+    sim.rules.resources[resource]
+        .harvest
+        .as_ref()
+        .unwrap()
+        .base_yield
+        * (100 + 9 * progress)
+        / 100
+}
+
+fn assert_rejected(sim: &mut Simulator, actor: PlayerId, command: Command) {
+    let before = serde_json::to_string(&sim.game).unwrap();
+    assert!(sim.validate(actor, &command).is_err());
+    assert!(sim.execute(actor, command).is_err());
+    assert_eq!(serde_json::to_string(&sim.game).unwrap(), before);
+}
+
+#[test]
+fn catalog_has_individual_harvest_definitions_and_custom_metadata_is_validated() {
+    let rules = Ruleset::stock();
+    for (resource, tech, kind, base) in [
+        ("wheat", "pottery", HarvestYield::Food, 2000),
+        ("rice", "pottery", HarvestYield::Food, 2000),
+        ("bananas", "irrigation", HarvestYield::Food, 2000),
+        ("cattle", "animal_husbandry", HarvestYield::Food, 2000),
+        ("sheep", "animal_husbandry", HarvestYield::Food, 2000),
+        ("deer", "animal_husbandry", HarvestYield::Production, 2000),
+        ("stone", "masonry", HarvestYield::Production, 2000),
+        ("copper", "mining", HarvestYield::Gold, 4000),
+        ("fish", "celestial_navigation", HarvestYield::Food, 2000),
+        ("crabs", "celestial_navigation", HarvestYield::Gold, 4000),
+    ] {
+        assert_eq!(
+            rules.resources[resource].harvest.as_ref().unwrap(),
+            &ResourceHarvest {
+                technology: tech.into(),
+                yield_kind: kind,
+                base_yield: base
+            }
+        );
+    }
+    assert!(
+        rules
+            .resources
+            .values()
+            .filter(|r| r.class != ResourceClass::Bonus)
+            .all(|r| r.harvest.is_none())
+    );
+
+    let (sim, _, _, _, _) = fixture("rice");
+    for (class, base_yield, technology) in [
+        (ResourceClass::Luxury, 2000, "pottery"),
+        (ResourceClass::Bonus, 0, "pottery"),
+        (ResourceClass::Bonus, 2000, "unknown"),
+    ] {
+        let mut rules = (*sim.rules).clone();
+        let resource = rules.resources.get_mut("rice").unwrap();
+        resource.class = class;
+        resource.harvest = Some(ResourceHarvest {
+            technology: technology.into(),
+            base_yield,
+            yield_kind: HarvestYield::Food,
+        });
+        assert!(Simulator::new(Arc::new(rules), sim.game.clone()).is_err());
+    }
+}
+
+#[test]
+fn food_credits_bank_grows_once_keeps_overflow_and_preserves_feature_and_rng() {
+    let (mut sim, actor, city, builder, plot) = fixture("rice");
+    sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Marsh);
+    let expected = amount(&sim, actor, "rice");
+    let threshold = city_economy::growth_threshold(1);
+    sim.game.cities.get_mut(city).unwrap().food = threshold - 1;
+    // Food grants bypass upkeep consumption and housing/amenity growth percentages.
+    sim.game.cities.get_mut(city).unwrap().amenities_bonus = -10;
+    assert_eq!(city_economy::growth_percent(&sim.rules, &sim.game, city), 0);
+    let rng = serde_json::to_string(&sim.game.rng).unwrap();
+    sim.execute(actor, command(builder, city)).unwrap();
+    let c = sim.game.cities.get(city).unwrap();
+    assert_eq!(c.population, 2);
+    assert_eq!(c.food, expected - 1);
+    assert_eq!(
+        sim.game.board.get(plot).unwrap().feature,
+        Some(Feature::Marsh)
+    );
+    assert!(sim.game.board.get(plot).unwrap().resource.is_none());
+    assert_eq!(sim.game.units.get(builder).unwrap().charges, 2);
+    assert!(sim.game.units.get(builder).unwrap().movement.is_empty());
+    assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
+}
+
+#[test]
+fn custom_definition_drives_yield_and_large_food_overflow_uses_shared_growth() {
+    let (mut sim, actor, city, builder, plot) = fixture("rice");
+    let mut rules = (*sim.rules).clone();
+    let mut custom = rules.resources["rice"].clone();
+    custom.harvest = Some(ResourceHarvest {
+        technology: "pottery".into(),
+        yield_kind: HarvestYield::Food,
+        base_yield: 50000,
+    });
+    rules.resources.insert("custom_crop".into(), custom);
+    sim.rules = Arc::new(rules);
+    sim.game.board.get_mut(plot).unwrap().resource = Some("custom_crop".into());
+    let grant = amount(&sim, actor, "custom_crop");
+    let threshold = city_economy::growth_threshold(1);
+    sim.execute(actor, command(builder, city)).unwrap();
+    let c = sim.game.cities.get(city).unwrap();
+    assert_eq!(c.population, 2);
+    assert_eq!(c.food, grant - threshold);
+    assert!(c.food > city_economy::growth_threshold(2));
+}
+
+#[test]
+fn gold_goes_to_owner_and_magnus_requires_establishment_at_beneficiary() {
+    let (base, actor, city, builder, _) = fixture("copper");
+    let grant = amount(&base, actor, "copper");
+    for (established, multiplier) in [(false, 100), (true, 150)] {
+        let mut sim = Simulator {
+            rules: base.rules.clone(),
+            game: base.game.clone(),
+        };
+        let turn = sim.game.turn;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .governors
+            .push(Governor {
+                kind: "magnus".into(),
+                city: Some(city),
+                established_turn: turn + u32::from(!established),
+                ..Default::default()
+            });
+        let gold = sim.game.players.get(actor).unwrap().gold;
+        sim.execute(actor, command(builder, city)).unwrap();
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().gold,
+            gold + grant * multiplier / 100
+        );
+        assert_eq!(
+            sim.game.cities.get(city).unwrap().food,
+            base.game.cities.get(city).unwrap().food
+        );
+    }
+}
+
+#[test]
+fn sea_resources_use_celestial_navigation_and_yield_types() {
+    for resource in ["fish", "crabs"] {
+        let (mut sim, actor, city, builder, plot) = fixture(resource);
+        sim.game.cities.get_mut(city).unwrap().population = 5;
+        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        sim.game.units.get_mut(builder).unwrap().embarked = true;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .remove("celestial_navigation");
+        assert_rejected(&mut sim, actor, command(builder, city));
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert("celestial_navigation".into());
+        let grant = amount(&sim, actor, resource);
+        let food = sim.game.cities.get(city).unwrap().food;
+        let gold = sim.game.players.get(actor).unwrap().gold;
+        sim.execute(actor, command(builder, city)).unwrap();
+        if resource == "crabs" {
+            assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + grant);
+        } else {
+            assert_eq!(sim.game.cities.get(city).unwrap().food, food + grant);
+        }
+    }
+}
+
+#[test]
+fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
+    for remaining in [1000, 3000, 9000] {
+        let (mut sim, actor, city, builder, plot) = fixture("stone");
+        sim.game.units.get_mut(builder).unwrap().charges = 1;
+        // A large neutral item and an installed custom +100% production policy.
+        let mut rules = (*sim.rules).clone();
+        rules.units.get_mut("scout").unwrap().cost = 10000;
+        rules.policies.insert(
+            "harvest_policy".into(),
+            c6_sim::rules::PolicyDef {
+                effects: vec![c6_sim::ordinary_content::PolicyEffect::Production(
+                    c6_sim::ordinary_content::ProductionSelector::Unit("scout".into()),
+                    100,
+                )],
+                ..Default::default()
+            },
+        );
+        sim.rules = Arc::new(rules);
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .policies
+            .insert("harvest_policy".into());
+        sim.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: Production::Unit("scout".into()),
+            },
+        )
+        .unwrap();
+        production::add(&sim.rules, &mut sim.game, city, 10000 - remaining).unwrap();
+        let base = amount(&sim, actor, "stone");
+        let modified = query::production_yield(&sim.rules, &sim.game, city, base);
+        assert_eq!(modified, base * 2);
+        let credited = modified.min(base.max(remaining));
+        let progress = 10000 - remaining + credited;
+        sim.execute(actor, command(builder, city)).unwrap();
+        assert!(sim.game.units.get(builder).is_none());
+        assert!(
+            !sim.game
+                .players
+                .get(actor)
+                .unwrap()
+                .units
+                .contains(&builder)
+        );
+        assert!(sim.game.board.get(plot).unwrap().resource.is_none());
+        let c = sim.game.cities.get(city).unwrap();
+        if progress >= 10000 {
+            assert!(c.production.is_none());
+            assert_eq!(c.production_bank.overflow, progress - 10000);
+            assert!(
+                sim.decision()
+                    .mandatory
+                    .contains(&Obligation::Production(city))
+            );
+            assert!(
+                sim.game
+                    .units
+                    .iter()
+                    .any(|(_, u)| u.owner == actor && u.kind == "scout")
+            );
+        } else {
+            assert_eq!(production::progress(&sim.game, city), progress);
+        }
+    }
+}
+
+#[test]
+fn production_without_order_credits_overflow_and_last_charge_cleans_lifecycle_state() {
+    let (mut sim, actor, city, builder, _) = fixture("deer");
+    sim.game.units.get_mut(builder).unwrap().charges = 1;
+    let grant = amount(&sim, actor, "deer");
+    sim.game.systems.tactics.units.entry(builder).or_default();
+    sim.execute(actor, command(builder, city)).unwrap();
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().production_bank.overflow,
+        grant
+    );
+    assert!(sim.game.units.get(builder).is_none());
+    assert!(!sim.game.systems.tactics.units.contains_key(&builder));
+}
+
+#[test]
+fn rejected_commands_are_atomic_for_prerequisites_ownership_charges_and_restrictions() {
+    let (base, actor, city, builder, plot) = fixture("rice");
+    for case in 0..14 {
+        let mut sim = Simulator {
+            rules: base.rules.clone(),
+            game: base.game.clone(),
+        };
+        match case {
+            0 => {
+                sim.game
+                    .players
+                    .get_mut(actor)
+                    .unwrap()
+                    .technologies
+                    .remove("pottery");
+            }
+            1 => {
+                sim.game.units.get_mut(builder).unwrap().charges = 0;
+            }
+            2 => {
+                sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::ZERO;
+            }
+            3 => {
+                sim.game.units.get_mut(builder).unwrap().kind = "military_engineer".into();
+            }
+            4 => {
+                sim.game.units.get_mut(builder).unwrap().owner = PlayerId(1);
+            }
+            5 => {
+                sim.game.board.get_mut(plot).unwrap().owner = None;
+            }
+            6 => {
+                sim.game
+                    .cities
+                    .get_mut(city)
+                    .unwrap()
+                    .territory
+                    .remove(&plot);
+            }
+            7 => {
+                sim.game.board.get_mut(plot).unwrap().district = Some(c6_sim::ids::DistrictId(99));
+            }
+            8 => {
+                sim.game.board.get_mut(plot).unwrap().wonder = Some("pyramids".into());
+            }
+            9 => {
+                sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+                    kind: "farm".into(),
+                    pillaged: true,
+                });
+            }
+            10 => {
+                sim.game.board.get_mut(plot).unwrap().resource = Some("iron".into());
+            }
+            11 => {
+                sim.game.board.get_mut(plot).unwrap().resource = Some("silver".into());
+            }
+            12 => {
+                sim.game.systems.air.fallout.insert(plot, sim.game.turn + 2);
+            }
+            13 => {
+                let p = sim.game.players.get_mut(actor).unwrap();
+                p.civilization = "maori".into();
+                p.leader = "kupe".into();
+            }
+            _ => unreachable!(),
+        }
+        assert_rejected(&mut sim, actor, command(builder, city));
+    }
+    let mut sim = base;
+    assert_rejected(&mut sim, actor, command(builder, CityId(999)));
+}
+
+#[test]
+fn decision_advertisement_uses_known_resource_without_neighbor_visibility_and_roundtrips() {
+    let (mut sim, actor, city, builder, plot) = fixture("rice");
+    let action = command(builder, city);
+    let neighbor = sim
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|p| *p != sim.game.cities.get(city).unwrap().plot)
+        .unwrap();
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&neighbor);
+    let before = serde_json::to_string(&sim.game).unwrap();
+    let observation = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert!(action_space::from_observation(&sim.rules, &observation).contains(&action));
+    assert_eq!(serde_json::to_string(&sim.game).unwrap(), before);
+    let mut altered = observation.clone();
+    altered.known_tiles.get_mut(&plot).unwrap().resource = None;
+    assert!(!action_space::from_observation(&sim.rules, &altered).contains(&action));
+    let mut altered = observation.clone();
+    altered
+        .units
+        .iter_mut()
+        .find(|(id, _)| *id == builder)
+        .unwrap()
+        .1
+        .owned
+        .as_mut()
+        .unwrap()
+        .charges = 0;
+    assert!(!action_space::from_observation(&sim.rules, &altered).contains(&action));
+    let mut altered = observation.clone();
+    altered.harvest_work = None;
+    assert!(!action_space::from_observation(&sim.rules, &altered).contains(&action));
+
+    let json = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
+    for run in [&mut sim, &mut replay] {
+        run.execute(actor, action.clone()).unwrap();
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+
+    let (mut hidden, actor, city, builder, _) = fixture("rice");
+    let mut rules = (*hidden.rules).clone();
+    rules.resources.get_mut("rice").unwrap().reveal_technology = Some("radio".into());
+    hidden.rules = Arc::new(rules);
+    visibility::refresh_visibility(&hidden.rules, &mut hidden.game);
+    let action = command(builder, city);
+    assert!(!hidden.decision().legal_commands.contains(&action));
+    assert_rejected(&mut hidden, actor, action);
+}
+
+#[test]
+fn rules_digest_binds_harvest_metadata_without_game_schema_change() {
+    let (sim, _, _, _, _) = fixture("rice");
+    let json = sim.snapshot_json().unwrap();
+    let mut changed = (*sim.rules).clone();
+    changed
+        .resources
+        .get_mut("rice")
+        .unwrap()
+        .harvest
+        .as_mut()
+        .unwrap()
+        .base_yield += 100;
+    assert!(Simulator::from_snapshot_json(Arc::new(changed), &json).is_err());
+}
+
+#[test]
+fn progression_uses_the_more_advanced_installed_research_tree() {
+    let (base, actor, city, builder, _) = fixture("copper");
+    for completed in [0, 17, base.rules.civics.len()] {
+        let mut sim = Simulator {
+            rules: base.rules.clone(),
+            game: base.game.clone(),
+        };
+        let p = sim.game.players.get_mut(actor).unwrap();
+        p.civics = sim.rules.civics.keys().take(completed).cloned().collect();
+        let progress = (p.technologies.len() * 100 / sim.rules.technologies.len())
+            .max(completed * 100 / sim.rules.civics.len());
+        let expected = 4000 * (100 + 9 * progress as i32) / 100;
+        let gold = p.gold;
+        sim.execute(actor, command(builder, city)).unwrap();
+        assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + expected);
+    }
+}
+
+#[test]
+fn legacy_resource_metadata_defaults_to_unsupported_harvesting() {
+    let (mut sim, actor, city, builder, _) = fixture("rice");
+    let mut rules = (*sim.rules).clone();
+    let value = &mut serde_json::to_value(&rules.resources["rice"]).unwrap();
+    value.as_object_mut().unwrap().remove("harvest");
+    rules.resources.insert(
+        "rice".into(),
+        serde_json::from_value(value.clone()).unwrap(),
+    );
+    sim.rules = Arc::new(rules);
+    assert!(
+        !sim.decision()
+            .legal_commands
+            .contains(&command(builder, city))
+    );
+    assert_rejected(&mut sim, actor, command(builder, city));
+}
+
+#[test]
+fn quick_and_epic_speed_scale_before_magnus() {
+    let (base, actor, city, builder, _) = fixture("copper");
+    for speed in [67, 150] {
+        let mut sim = Simulator {
+            rules: base.rules.clone(),
+            game: base.game.clone(),
+        };
+        sim.game.systems.environment.speed_percent = speed;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .governors
+            .push(Governor {
+                kind: "magnus".into(),
+                city: Some(city),
+                established_turn: 0,
+                ..Default::default()
+            });
+        let standard = amount(&sim, actor, "copper");
+        let expected = (standard * speed as i32 / 100) * 150 / 100;
+        let gold = sim.game.players.get(actor).unwrap().gold;
+        sim.execute(actor, command(builder, city)).unwrap();
+        assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + expected);
+    }
+}

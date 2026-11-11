@@ -453,10 +453,20 @@ pub fn advance_growth(
     } else {
         surplus
     };
+    credit_food(rules, game, city, amount)
+}
+
+/// Apply net food directly, using the same food bank and growth as turn yields.
+pub(crate) fn credit_food(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    amount: i32,
+) -> Vec<String> {
     let c = game.cities.get_mut(city).unwrap();
     c.food = c.food.saturating_add(amount);
     let mut events = vec![];
-    // One citizen per turn; retain overflow for subsequent growth.
+    // One citizen per credit; retain overflow for subsequent growth.
     let threshold = growth_threshold(c.population);
     if amount > 0 && c.food >= threshold && c.population < i32::MAX as u32 {
         c.food -= threshold;

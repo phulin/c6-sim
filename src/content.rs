@@ -2582,6 +2582,22 @@ fn add_improvements_resources(r: &mut Ruleset) {
                 valid_terrains: terrains,
                 improvement: improvement.into(),
                 reveal_technology: key(reveal),
+                harvest: match id {
+                    "wheat" | "rice" => Some(("pottery", HarvestYield::Food, 2000)),
+                    "cattle" | "sheep" => Some(("animal_husbandry", HarvestYield::Food, 2000)),
+                    "deer" => Some(("animal_husbandry", HarvestYield::Production, 2000)),
+                    "fish" => Some(("celestial_navigation", HarvestYield::Food, 2000)),
+                    "crabs" => Some(("celestial_navigation", HarvestYield::Gold, 4000)),
+                    "stone" => Some(("masonry", HarvestYield::Production, 2000)),
+                    "copper" => Some(("mining", HarvestYield::Gold, 4000)),
+                    "bananas" => Some(("irrigation", HarvestYield::Food, 2000)),
+                    _ => None,
+                }
+                .map(|(technology, yield_kind, base_yield)| ResourceHarvest {
+                    technology: technology.into(),
+                    yield_kind,
+                    base_yield,
+                }),
             },
         );
     }

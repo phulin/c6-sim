@@ -1,0 +1,110 @@
+# Resource harvesting
+
+The independent approximate simulator accepts `Command::HarvestResource { builder, city }`.
+The Builder stands on the target plot and `city` explicitly selects its owned
+territorial beneficiary. Validation requires movement, a charge, a visible,
+owned, unimproved plot, and a resource with installed `ResourceDef.harvest`
+metadata. City centers, districts, wonders, natural wonders, national parks,
+fallout, active route units and pending civilian decisions prohibit this work.
+Military Engineers cannot use this Builder operation. Māori owners cannot
+harvest resources.
+
+Improved-resource harvesting remains outside this first slice. Intact and
+pillaged improvements both reject before mutation. The simulator currently
+lacks the separate Remove Improvement command required to make those plots
+eligible. Public community descriptions corroborate this ordering, while the
+Wiki documents charge-free improvement removal as a separate action.
+
+## Installed ordinary resources
+
+| Resources | Technology | Base one-time yield |
+| --- | --- | --- |
+| Wheat, Rice | Pottery | 20 Food |
+| Bananas | Irrigation | 20 Food |
+| Cattle, Sheep | Animal Husbandry | 20 Food |
+| Deer | Animal Husbandry | 20 Production |
+| Stone | Masonry | 20 Production |
+| Copper | Mining | 40 Gold |
+| Fish | Celestial Navigation | 20 Food |
+| Crabs | Celestial Navigation | 40 Gold |
+
+Custom bonus-map-resource definitions can supply their own typed harvest
+technology, yield kind and positive base yield in hundredths. Missing harvest
+metadata rejects explicitly. Luxury and strategic resources cannot install
+ordinary harvest metadata. The stock catalog currently contains the ten bonus
+resources above. Maize has no stock definition. Honey, a Luxury resource in the public
+Civilopedia, also lacks a stock definition and falls outside ordinary bonus
+harvesting.
+
+The simulator uses its common research-progress percentage, the larger of
+completed technologies or civics as a fraction of installed definitions, floored
+to an integer percentage. The base yield is multiplied by
+`(100 + 9 * research_progress_percent) / 100`. An established Magnus in the
+beneficiary city adds 50% after progression and the existing environment
+game-speed percentage. Base yields are Standard-speed amounts. Arithmetic uses
+hundredths, truncates after the research, speed and governor stages in that
+order, and saturates the final credit to the ledger range.
+
+## Applying the result
+
+Harvesting consumes one charge and all remaining movement, removes the resource,
+and preserves the plot's feature. A Builder using its last charge goes through
+the shared unit-removal lifecycle.
+
+Food credits the canonical food bank without upkeep consumption or housing,
+amenity or recurring-growth multipliers. It uses the same growth routine as
+ordinary upkeep, including its one-citizen-per-credit limit and retained food
+overflow. Population changes invoke the religion population callback. Gold
+credits the owning player's treasury.
+
+Production credits the existing investment/overflow bank and immediately attempts
+the ordinary construction completion callback. Eligible current-item production
+modifiers use the existing production-rate query. With a positive bonus, credit
+is capped at the greater of the raw grant and the current item's remaining cost,
+so a bonus can help finish the current item while raw surplus remains overflow.
+No order and continuous orders bank the raw grant. Occupied deployment retains
+the investment for later completion. Later selection consumes banked overflow
+through the existing production-selection path.
+
+The simulator evaluates the currently selected item. Gathering Storm's
+previous-turn construction lock and detailed overflow timing remain outside
+this implementation. Existing item-production modifiers retain their documented
+simulator coverage. Feature clearing is a separate command with its own coverage.
+
+## Queries and persistence
+
+A rules-dependent observation projects neutral work restrictions for owned units
+on their visible plots. Action-space construction then uses borrowed owned player,
+unit and city state, disclosed plot resources, installed definitions and the same
+eligibility evaluator as command preparation. Hidden resource types and unrelated
+neighbor visibility do not enter harvest advertisement. Missing work context
+omits harvest choices. No harvest action is validated against hidden truth while
+building the action space.
+
+Harvest introduces no random draw. Ordinary completion callbacks retain their
+existing behavior. The Game structure and snapshot schema remain unchanged.
+The existing rules fingerprint includes harvest metadata, so snapshots require
+matching definitions. Older serialized resource definitions deserialize without
+harvest metadata and have no harvest action until callers install it.
+
+## Public references
+
+Resource-specific harvest technologies and base yields follow public Civilopedia
+entries. Magnus and Māori restrictions follow their public descriptions.
+The progression curve and item-overflow cap are independently authored simulator
+rules informed by public descriptions, with the timing limits stated above.
+
+- [Resources](https://www.civilopedia.net/en-US/gathering-storm/concepts/world_2/)
+- [Rice](https://www.civilopedia.net/en-US/gathering-storm/resources/resource_rice/)
+- [Cattle](https://www.civilopedia.net/en-US/gathering-storm/resources/resource_cattle/)
+- [Sheep](https://www.civilopedia.net/en-US/gathering-storm/resources/resource_sheep/)
+- [Celestial Navigation](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_celestial_navigation/)
+- [Irrigation](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_irrigation/)
+- [List of resources](https://civilization.fandom.com/wiki/List_of_resources_in_Civ6)
+- [Groundbreaker](https://www.civilopedia.net/en-US/rise-and-fall/governors/governor_promotion_resource_manager_groundbreaker/)
+- [Māori](https://www.civilopedia.net/en-US/gathering-storm/civilizations/civilization_maori/)
+- [Builder](https://civilization.fandom.com/wiki/Builder_%28Civ6%29)
+- [Production overflow](https://civilization.fandom.com/wiki/Production_%28Civ6%29#Production_Overflow)
+
+- [Tile improvements](https://civilization.fandom.com/wiki/Tile_improvement_%28Civ6%29)
+- [Public discussion of improved-resource harvest ordering](https://steamcommunity.com/app/289070/discussions/0/591758125124597241/)

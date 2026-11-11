@@ -1029,7 +1029,7 @@ fn install_traits(r: &mut Ruleset) {
         ),
         (
             "maori",
-            "Mana: starting technologies/ocean access, embarked movement, unimproved feature production and harvesting/Writer restrictions unsupported",
+            "Mana: starting technologies/ocean access and embarked movement use bounded simulator rules; unimproved feature production/scaling, resource harvest prohibition and Great Writer exclusion implemented",
         ),
         (
             "spain",

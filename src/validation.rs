@@ -638,6 +638,15 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 .is_none_or(|k| rules.technologies.contains_key(k)),
             "invalid resource definition",
         )?;
+        require(
+            d.harvest.as_ref().is_none_or(|harvest| {
+                d.class == crate::rules::ResourceClass::Bonus
+                    && d.acquisition == crate::rules::ResourceAcquisition::Map
+                    && harvest.base_yield > 0
+                    && rules.technologies.contains_key(&harvest.technology)
+            }),
+            "invalid resource harvest definition",
+        )?;
     }
     for d in rules.governments.values() {
         validate_requirements(rules, &d.requirements)?;

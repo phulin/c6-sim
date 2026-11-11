@@ -1,0 +1,279 @@
+//! Resource harvesting uses installed definitions and borrowed actor-known site facts.
+use super::*;
+use crate::{
+    civilization::{self, ContentKind},
+    model::{City, Player, Plot, Unit},
+    rules::{HarvestYield, ResourceAcquisition, ResourceClass, ResourceHarvest},
+    visibility::Observation,
+};
+
+pub(super) struct Plan<'r> {
+    builder: UnitId,
+    city: CityId,
+    plot: PlotId,
+    resource: &'r str,
+    yield_kind: HarvestYield,
+    amount: i32,
+}
+
+struct Site<'a> {
+    actor: PlayerId,
+    player: &'a Player,
+    unit: &'a Unit,
+    tile: &'a Plot,
+    city: &'a City,
+    restricted: bool,
+}
+
+/// Both adapters provide borrowed facts for the same local eligibility predicate.
+fn assess<'r>(
+    rules: &'r Ruleset,
+    site: Site<'_>,
+) -> Result<(&'r str, &'r ResourceHarvest), &'static str> {
+    let Site {
+        actor,
+        player,
+        unit,
+        tile,
+        city,
+        restricted,
+    } = site;
+    if unit.owner != actor
+        || !civilization::is_kind(rules, ContentKind::Unit, &unit.kind, "builder")
+        || !rules.units.get(&unit.kind).is_some_and(|d| d.can_improve)
+        || unit.charges == 0
+        || unit.movement.is_empty()
+    {
+        return Err("harvesting needs an owned Builder with a charge and movement");
+    }
+    if !civilization::complete::can_harvest_resource(rules, player) {
+        return Err("civilization cannot harvest resources");
+    }
+    if restricted
+        || tile.owner != Some(actor)
+        || tile.city.is_some()
+        || tile.district.is_some()
+        || tile.wonder.is_some()
+        || tile.improvement.is_some()
+        || city.owner != actor
+        || !city.territory.contains(&unit.plot)
+    {
+        return Err("harvesting needs an unimproved plot in the beneficiary city's territory");
+    }
+    let (key, resource) = tile
+        .resource
+        .as_deref()
+        .and_then(|key| rules.resources.get_key_value(key))
+        .ok_or("no known harvestable resource")?;
+    let harvest = resource
+        .harvest
+        .as_ref()
+        .filter(|_| {
+            resource.class == ResourceClass::Bonus
+                && resource.acquisition == ResourceAcquisition::Map
+        })
+        .ok_or("resource harvesting is unsupported for this definition")?;
+    if !player.technologies.contains(&harvest.technology) {
+        return Err("resource harvest technology missing");
+    }
+    Ok((key.as_str(), harvest))
+}
+
+/// Only own-unit restrictions and currently visible local protection are projected.
+fn restricted(game: &Game, unit: UnitId, plot: PlotId) -> bool {
+    crate::tactics::unit_pending(game, unit)
+        || crate::trade::is_active_trader(game, unit)
+        || crate::geography::natural_wonder_at(game, plot).is_some()
+        || crate::air::fallout_at(game, plot)
+        || crate::culture::protected_plot(game, plot)
+}
+
+pub(super) fn prepare<'r>(
+    rules: &'r Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    builder: UnitId,
+    city: CityId,
+) -> Result<Plan<'r>, String> {
+    let player = game.players.get(actor).ok_or("unknown player")?;
+    let unit = game
+        .units
+        .get(builder)
+        .filter(|u| u.owner == actor)
+        .ok_or("Builder is not owned")?;
+    if !player.visible.contains(&unit.plot) {
+        return Err("harvesting plot must be visible".into());
+    }
+    let tile = game.board.get(unit.plot).ok_or("unknown harvest plot")?;
+    if tile
+        .resource
+        .as_deref()
+        .and_then(|key| rules.resources.get(key))
+        .and_then(|r| r.reveal_technology.as_ref())
+        .is_some_and(|tech| {
+            !player.technologies.contains(tech)
+                && !tile
+                    .resource
+                    .as_deref()
+                    .is_some_and(|key| crate::culture::resource_revealed(game, actor, key))
+        })
+    {
+        return Err("no known harvestable resource".into());
+    }
+    let beneficiary = game.cities.get(city).ok_or("unknown beneficiary city")?;
+    let (resource, harvest) = assess(
+        rules,
+        Site {
+            actor,
+            player,
+            unit,
+            tile,
+            city: beneficiary,
+            restricted: restricted(game, builder, unit.plot),
+        },
+    )?;
+    let progress = crate::city_economy::research_progress_percent(rules, player);
+    let scaled = i64::from(harvest.base_yield) * (100 + 9 * i64::from(progress)) / 100;
+    let scaled = scaled * i64::from(crate::environment::speed_percent(game)) / 100;
+    let amount = (scaled * i64::from(100 + crate::diplomacy::harvest_percent(game, city)) / 100)
+        .min(i64::from(i32::MAX)) as i32;
+    let amount = if harvest.yield_kind == HarvestYield::Production {
+        production_credit(rules, game, city, amount)
+    } else {
+        amount
+    };
+    Ok(Plan {
+        builder,
+        city,
+        plot: unit.plot,
+        resource,
+        yield_kind: harvest.yield_kind,
+        amount,
+    })
+}
+
+/// Item bonuses help finish the current investment and never multiply its raw overflow.
+fn production_credit(rules: &Ruleset, game: &Game, city: CityId, base: i32) -> i32 {
+    let Some(item) = game.cities.get(city).and_then(|c| c.production.as_ref()) else {
+        return base;
+    };
+    if crate::production::continuous(rules, item)
+        || crate::production::blocked_space_order(rules, game, city)
+    {
+        return base;
+    }
+    let Some(cost) = crate::query::production_cost_in_city(rules, game, city, item) else {
+        return base;
+    };
+    let remaining = cost
+        .saturating_sub(crate::production::progress(game, city))
+        .max(0);
+    crate::query::production_yield(rules, game, city, base).min(base.max(remaining))
+}
+
+/// Project neutral own-unit and visible local work restrictions once.
+pub(crate) fn observe_work(game: &Game, actor: PlayerId) -> std::collections::BTreeSet<UnitId> {
+    let Some(player) = game.players.get(actor) else {
+        return Default::default();
+    };
+    game.units
+        .iter()
+        .filter_map(|(id, unit)| {
+            (unit.owner == actor
+                && player.visible.contains(&unit.plot)
+                && !restricted(game, id, unit.plot))
+            .then_some(id)
+        })
+        .collect()
+}
+
+pub(crate) fn observed_choices(rules: &Ruleset, view: &Observation) -> Vec<Command> {
+    if view
+        .pending_obligations
+        .iter()
+        .any(|need| matches!(need, Obligation::Civilian(_) | Obligation::CapturedCity(_)))
+    {
+        return Vec::new();
+    }
+    let Some(work) = &view.harvest_work else {
+        return Vec::new();
+    };
+    let mut choices = Vec::new();
+    for (builder, observed) in &view.units {
+        let Some(unit) = &observed.owned else {
+            continue;
+        };
+        if !view.visible.contains(&unit.plot) {
+            continue;
+        }
+        let Some(tile) = view.known_tiles.get(&unit.plot) else {
+            continue;
+        };
+        let restricted = !work.contains(builder);
+        for (city, observed_city) in &view.cities {
+            let Some(beneficiary) = &observed_city.owned else {
+                continue;
+            };
+            if assess(
+                rules,
+                Site {
+                    actor: view.player_id,
+                    player: &view.player,
+                    unit,
+                    tile,
+                    city: beneficiary,
+                    restricted,
+                },
+            )
+            .is_ok()
+            {
+                choices.push(Command::HarvestResource {
+                    builder: *builder,
+                    city: *city,
+                });
+            }
+        }
+    }
+    choices
+}
+
+impl Plan<'_> {
+    pub(super) fn apply(
+        self,
+        rules: &Ruleset,
+        game: &mut Game,
+        actor: PlayerId,
+        events: &mut Vec<String>,
+    ) {
+        game.board.get_mut(self.plot).unwrap().resource = None;
+        super::actions::consume_charge(game, self.builder);
+        match self.yield_kind {
+            HarvestYield::Food => {
+                let population = game.cities.get(self.city).unwrap().population;
+                events.extend(crate::city_economy::credit_food(
+                    rules,
+                    game,
+                    self.city,
+                    self.amount,
+                ));
+                if game.cities.get(self.city).unwrap().population != population {
+                    crate::religion::on_population_changed(game, self.city, population);
+                }
+            }
+            HarvestYield::Production => {
+                crate::production::add(rules, game, self.city, self.amount)
+                    .expect("validated production bank");
+                super::complete_city_production(rules, game, self.city, events);
+            }
+            HarvestYield::Gold => {
+                let player = game.players.get_mut(actor).unwrap();
+                player.gold = player.gold.saturating_add(self.amount);
+            }
+        }
+        crate::city_economy::assign_citizens(rules, game, self.city);
+        events.push(format!(
+            "Harvested {} for {} hundredths of {:?}",
+            self.resource, self.amount, self.yield_kind
+        ));
+    }
+}

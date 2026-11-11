@@ -51,6 +51,10 @@ pub enum Command {
     RemoveFeature {
         builder: UnitId,
     },
+    HarvestResource {
+        builder: UnitId,
+        city: CityId,
+    },
     SetProduction {
         city: CityId,
         production: Production,

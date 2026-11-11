@@ -1,6 +1,10 @@
 mod actions;
 pub(crate) mod capture;
 mod combat_context;
+mod harvest;
+pub(crate) use harvest::{
+    observe_work as observed_harvest_work, observed_choices as observed_harvest_choices,
+};
 mod knowledge;
 pub(crate) use crate::lifecycle::remove_unit;
 pub(crate) use actions::obligations as observed_obligations;

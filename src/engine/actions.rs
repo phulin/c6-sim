@@ -101,6 +101,7 @@ pub(super) enum PreparedAction<'r, C> {
         unit: UnitId,
         plan: crate::unit_economy::UpgradePlan<'r>,
     },
+    Harvest(harvest::Plan<'r>),
     Legacy(C),
 }
 
@@ -390,6 +391,10 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 "feature cannot be removed",
             )
         }
+        Command::HarvestResource { builder, city } => {
+            return harvest::prepare(rules, game, actor, *builder, *city)
+                .map(PreparedAction::Harvest);
+        }
         Command::SetProduction { city, production } => {
             own_city(game, actor, *city)?;
             query::construction::confirm_spatial_acquisition(rules, game, *city, production, None)?;
@@ -641,6 +646,7 @@ pub(super) fn apply(
             crate::tactics::on_unit_created(rules, game, unit);
             events.push(format!("Unit {} upgraded", unit.0));
         }
+        PreparedAction::Harvest(plan) => plan.apply(rules, game, actor, &mut events),
         PreparedAction::Legacy(command) => apply_legacy(rules, game, actor, command, &mut events),
     }
     AppliedAction { events, movement }
@@ -918,10 +924,11 @@ fn apply_legacy(
         Command::MoveUnit { .. }
         | Command::SetProduction { .. }
         | Command::Purchase { .. }
-        | Command::UpgradeUnit { .. } => unreachable!("operation has its own prepared action"),
+        | Command::UpgradeUnit { .. }
+        | Command::HarvestResource { .. } => unreachable!("operation has its own prepared action"),
     }
 }
-fn consume_charge(game: &mut Game, id: UnitId) {
+pub(super) fn consume_charge(game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.charges -= 1;
     u.movement = crate::MovementPoints::ZERO;
