@@ -13,6 +13,8 @@ fn observation(kind: PlayerKind) -> Observation {
         construction: None,
         owned_districts: Default::default(),
         known_players: Default::default(),
+        known_cliff_edges: Default::default(),
+        cliff_harbors: Default::default(),
         known_river_edges: Default::default(),
         unit_movement: Default::default(),
         embark_facilities: Default::default(),
