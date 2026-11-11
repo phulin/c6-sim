@@ -251,3 +251,9 @@ the same isolated release build and match completed with status 0. It accepted
 6,377 actions in 50 rounds in 21.86 seconds (291.75 actions/s). Player 3 won by
 Score. The research changes alter the command trajectory, so the throughput
 figures describe each run as executed.
+
+The same release match at `65ac874c7ae75f76fb0061abc795ab3a2e71a7a5`, after
+standard outposts and tribal villages were enabled, exited with status 2 after
+17.56 seconds. Movement validation rejected a policy-selected destination with
+`destination is impassable, closed, or occupied`. The CLI emitted no terminal
+outcome or accepted-action count.
