@@ -70,6 +70,9 @@ pub enum UnitAcquisition {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
+    /// Cavalry training eligibility for units outside cavalry promotion classes.
+    #[serde(default)]
+    pub cavalry_training: bool,
     #[serde(default)]
     pub resource_cost: Option<crate::unit_economy::UnitResourceCost>,
     #[serde(default)]
@@ -125,6 +128,9 @@ pub struct DistrictDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BuildingDef {
+    /// Permanent movement instruction for eligible cavalry created by this city.
+    #[serde(default)]
+    pub cavalry_training_movement: i32,
     #[serde(default)]
     pub great_people_points: Vec<(crate::culture::Class, i32)>,
     pub name: String,

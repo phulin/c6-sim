@@ -924,7 +924,7 @@ pub fn envoy_city_yield_amount(game: &Game, city: CityId, cs: PlayerId) -> i32 {
             ],
         ],
         CityStateCategory::Militaristic => [
-            &["barracks", "stable", "basilikoi_paides"],
+            &["barracks", "stable", "basilikoi_paides", "ordu"],
             &["armory"],
             &["military_academy"],
         ],

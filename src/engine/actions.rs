@@ -1010,6 +1010,11 @@ pub(super) fn spawn_unit_with_origin(
         hp: 100,
         movement: crate::MovementPoints::from_whole(d.movement),
         attacks_remaining: 1,
+        training_movement_bonus: home
+            .filter(|_| source != ProductionSource::Grant)
+            .map_or(0, |city| {
+                crate::tactics::training_movement_bonus(rules, game, city, key)
+            }),
         charges: d
             .charges
             .saturating_add(civilization::unit_charge_bonus(

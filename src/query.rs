@@ -428,7 +428,8 @@ fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Uni
             }
         }
     }
-    movement += aura_movement
+    movement += unit.training_movement_bonus
+        + aura_movement
         + crate::diplomacy::levied_movement_bonus(game, id)
         + retired_movement
         + crate::civilization::complete::movement_bonus(rules, game, id)

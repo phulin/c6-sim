@@ -1312,6 +1312,7 @@ pub fn stock_ruleset() -> Ruleset {
         rules.units.insert(
             id.into(),
             UnitDef {
+                cavalry_training: false,
                 resource_cost: None,
                 can_create_national_park: false,
                 acquisition: if religious {
@@ -2085,6 +2086,7 @@ fn add_buildings(r: &mut Ruleset) {
         r.buildings.insert(
             id.into(),
             BuildingDef {
+                cavalry_training_movement: 0,
                 great_people_points: Vec::new(),
                 name: name.into(),
                 district: district.into(),

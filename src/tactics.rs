@@ -402,6 +402,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let dest = game.units.get_mut(unit).unwrap();
             dest.promotions.extend(source.promotions);
             dest.experience = dest.experience.max(source.experience);
+            dest.training_movement_bonus = dest
+                .training_movement_bonus
+                .max(source.training_movement_bonus);
             dest.hp = (dest.hp + source.hp + 1) / 2;
             dest.movement = crate::MovementPoints::ZERO;
             let credits = free_promotion_count(game, unit).max(free_promotion_count(game, other));
@@ -744,6 +747,7 @@ pub use cities::{city_defense_strength, city_ranged_strength, formation_base_str
 mod experience;
 pub use experience::{
     Experience, experience_gain, inherited_experience_percent, training_experience_percent,
+    training_movement_bonus,
 };
 mod pillage;
 pub use pillage::{Plunder, pillage_reward, plunder, scaled_pillage_amount};

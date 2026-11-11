@@ -349,6 +349,9 @@ pub struct Unit {
     pub experience: u32,
     #[serde(default)]
     pub training_experience_percent: i32,
+    /// Permanent construction-time instruction, retained through ownership and upgrades.
+    #[serde(default)]
+    pub training_movement_bonus: i32,
     pub promotions: BTreeSet<Key>,
     pub charges: u32,
     pub fortified: bool,

@@ -135,10 +135,11 @@ pub fn training_experience_percent(rules: &Ruleset, game: &Game, city: CityId, k
                     | UnitClass::GiantDeathRobot
             ) =>
         {
-            let specialized = if matches!(
-                d.class,
-                UnitClass::LightCavalry | UnitClass::HeavyCavalry | UnitClass::Siege
-            ) {
+            let specialized = if d.cavalry_training
+                || matches!(
+                    d.class,
+                    UnitClass::LightCavalry | UnitClass::HeavyCavalry | UnitClass::Siege
+                ) {
                 "stable"
             } else {
                 "barracks"
@@ -175,4 +176,32 @@ pub fn inherited_experience_percent(rules: &Ruleset, game: &Game, id: UnitId) ->
         .map_or(0, |u| u.training_experience_percent)
         + crate::civilization::complete::experience_percent(rules, game, id)
         + crate::culture::unit_retirement_bonuses(rules, game, id).2
+}
+
+/// Instruction is acquired at creation, never inferred from the current owner.
+/// Keshig's definition opts in despite its ranged promotion class.
+pub fn training_movement_bonus(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> i32 {
+    let Some(unit) = rules.units.get(kind) else {
+        return 0;
+    };
+    if unit.domain != Domain::Land
+        || !(unit.cavalry_training
+            || matches!(
+                unit.class,
+                UnitClass::LightCavalry | UnitClass::HeavyCavalry
+            ))
+    {
+        return 0;
+    }
+    game.cities
+        .get(city)
+        .into_iter()
+        .flat_map(|c| &c.districts)
+        .filter_map(|id| game.districts.get(*id))
+        .filter(|d| !d.pillaged)
+        .flat_map(|d| d.operating_buildings())
+        .filter_map(|key| rules.buildings.get(key))
+        .map(|d| d.cavalry_training_movement)
+        .max()
+        .unwrap_or(0)
 }
