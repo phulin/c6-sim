@@ -102,3 +102,8 @@ details still need work; this is not complete government coverage.
 combat: matching-current-majority cities take normal wall and HP damage from
 qualifying land cavalry. It retains the shared combat/RNG/capture pipeline;
 the underlying damage formula remains approximate.
+
+[Sultan Saladin's combat bonuses](sultan-saladin-combat.md) now include ordinary
+military flanking alongside existing support and religious adjacency. Shared
+combat owns contributor eligibility and damage; combined promotion/leader/empire
+stacking remains an explicit approximate profile.

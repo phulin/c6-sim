@@ -39,7 +39,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 28, matching installed definitions
-and mechanics revision 32. Older contracts reject explicitly. These JSON
+and mechanics revision 33. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -100,6 +100,11 @@ See [government switching](government-switching.md) for the timing profile.
 Mechanics revision 32 connects Basil's typed land-cavalry city-damage permission
 to existing wall and HP damage. It adds no snapshot fields or random draws;
 the current majority is assessed during each attack.
+
+Mechanics revision 33 applies Sultan Saladin's personal multiplier in ordinary
+military flanking. Existing support and religious-combat consumers remain in
+their domains. This adds no stored state or RNG draws; combined bonus arithmetic
+follows the documented [combat profile](sultan-saladin-combat.md).
 
 
 `Command::ImproveTile {builder,plot,improvement}` requires an explicit target.

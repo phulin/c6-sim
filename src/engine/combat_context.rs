@@ -84,7 +84,8 @@ pub fn flanking(rules: &Ruleset, game: &Game, id: UnitId, target: PlotId) -> i32
             .ids()
             .filter(|other| *other != id && contributor(rules, game, *other, u.owner, target, sea))
             .count() as i32
-        * crate::tactics::flanking_multiplier(game, id);
+        * crate::tactics::flanking_multiplier(game, id)
+        * crate::civilization::complete::flanking_multiplier(rules, game, id);
     let key = if sea {
         crate::culture::EmpireBonusKind::NavalFlanking
     } else {
