@@ -96,6 +96,17 @@ fn base_fixture(rules: Arc<Ruleset>) -> Result<(Game, Vec<PlotId>), Box<dyn std:
             .unwrap()
             .capital
             .ok_or("no capital after founding")?;
+        // These controlled sites change hills, so discard their incident physical
+        // cliffs and remembered edge facts. Preserve stock edges elsewhere.
+        sim.game
+            .board
+            .cliff_edges
+            .retain(|&(a, b)| !sites.contains(&a) && !sites.contains(&b));
+        for (_, player) in sim.game.players.iter_mut() {
+            player
+                .known_cliff_edges
+                .retain(|&(a, b), _| !sites.contains(&a) && !sites.contains(&b));
+        }
         for (index, &plot) in sites.iter().enumerate() {
             let tile = sim.game.board.get_mut(plot).unwrap();
             tile.terrain = Terrain::Grassland;
