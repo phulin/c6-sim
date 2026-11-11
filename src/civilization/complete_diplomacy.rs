@@ -112,12 +112,42 @@ pub fn alliance_experience_percent(g: &Game, a: PlayerId, b: PlayerId) -> i32 {
     }
 }
 
+/// Conquest population policy, evaluated before citizen/follower normalization.
+/// The installed ability governs this even for custom civilization definitions.
+pub fn conquest_population(r: &Ruleset, g: &Game, captor: PlayerId, population: u32) -> u32 {
+    if owns(r, g, captor, Trait::GreatTurkishBombard) {
+        population
+    } else {
+        population.saturating_sub(1).max(1)
+    }
+}
+
+/// Foreign founding is civilization identity, not player identity: duplicate
+/// civilization players do not count as foreign founders. Missing founders do
+/// not establish eligibility. No ownership-dependent rewards are persisted.
+pub fn foreign_founded_bombard_city(r: &Ruleset, g: &Game, id: CityId) -> bool {
+    let Some(c) = g.cities.get(id) else {
+        return false;
+    };
+    let Some(owner) = g.players.get(c.owner) else {
+        return false;
+    };
+    has(r, owner, Trait::GreatTurkishBombard)
+        && g.players
+            .get(c.founder)
+            .is_some_and(|founder| founder.civilization != owner.civilization)
+}
+
 pub fn loyalty(r: &Ruleset, g: &Game, id: CityId) -> i32 {
     let Some(c) = g.cities.get(id) else { return 0 };
     let Some(p) = g.players.get(c.owner) else {
         return 0;
     };
-    let mut n = 0;
+    let mut n = if foreign_founded_bombard_city(r, g, id) {
+        4
+    } else {
+        0
+    };
     if has(r, p, Trait::Emancipation) {
         n += 3 * c
             .districts

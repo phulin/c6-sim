@@ -561,12 +561,6 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     u.hp = 100;
                 }
             }
-            if owns(r, g, actor, Trait::GreatTurkishBombard) {
-                let c = g.cities.get_mut(city).unwrap();
-                c.occupied = false;
-                c.amenities_bonus += 1;
-                c.loyalty += 4;
-            }
             if owns(r, g, actor, Trait::VeniVidiVici)
                 && g.systems
                     .civilization

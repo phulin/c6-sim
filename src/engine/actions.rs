@@ -1244,9 +1244,15 @@ fn combat(
                     }
                 } else {
                     super::transfer_city(game, c, attacker.owner).expect("combat owners validated");
+                    let population = crate::civilization::complete::conquest_population(
+                        rules,
+                        game,
+                        attacker.owner,
+                        game.cities.get(c).unwrap().population,
+                    );
                     let city = game.cities.get_mut(c).unwrap();
                     city.hp = 100;
-                    city.population = city.population.saturating_sub(1).max(1);
+                    city.population = population;
                     city.occupied = true;
                     if game
                         .players

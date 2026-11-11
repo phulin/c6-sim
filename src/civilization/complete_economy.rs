@@ -1001,7 +1001,7 @@ pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
     let Some(p) = g.players.get(c.owner) else {
         return 0;
     };
-    let mut n = 0;
+    let mut n = i32::from(foreign_founded_bombard_city(r, g, id));
     if has(r, p, Trait::Emancipation) {
         n += 2 * c
             .districts
