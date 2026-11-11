@@ -351,11 +351,13 @@ fn attack_after_movement(
     convoy: bool,
 ) -> bool {
     d.class != UnitClass::Siege
-        || u.has_full_movement(
-            allowance.unwrap_or_else(|| crate::MovementPoints::from_whole(d.movement)),
-        )
-        || u.promotions.contains("expert_crew")
-        || convoy
+        || !u.embarked
+            && (d.move_and_fire
+                || u.has_full_movement(
+                    allowance.unwrap_or_else(|| crate::MovementPoints::from_whole(d.movement)),
+                )
+                || u.promotions.contains("expert_crew")
+                || convoy)
 }
 pub fn can_attack_after_moving_observed(
     rules: &Ruleset,

@@ -70,6 +70,12 @@ pub enum UnitAcquisition {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
+    /// Allows siege bombardment after spending movement, without Expert Crew.
+    #[serde(default)]
+    pub move_and_fire: bool,
+    /// Projects zone of control even when the promotion class ordinarily does not.
+    #[serde(default)]
+    pub exerts_zone_of_control: bool,
     /// Linked companions inherit this unit's movement allowance.
     #[serde(default)]
     pub escort_mobility: bool,

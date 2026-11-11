@@ -110,10 +110,9 @@ pub fn zone_of_control(rules: &Ruleset, game: &Game, owner: PlayerId, plot: Plot
         at_war(game, owner, u.owner)
             && game.board.distance(u.plot, plot) == Some(1)
             && !game.board.is_river_crossing(u.plot, plot)
-            && rules
-                .units
-                .get(&u.kind)
-                .is_some_and(movement::projects_zone_of_control)
+            && rules.units.get(&u.kind).is_some_and(|def| {
+                movement::projects_zone_of_control(def, game.board.get(plot).is_some_and(is_water))
+            })
     })
 }
 pub fn at_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {

@@ -82,13 +82,14 @@ pub(crate) fn wonder_surcharge(wonder: Option<NaturalWonder>) -> i32 {
     ))
 }
 
-pub(super) fn projects_zone_of_control(definition: &UnitDef) -> bool {
+pub(super) fn projects_zone_of_control(definition: &UnitDef, water: bool) -> bool {
     definition.melee > 0
-        && definition.domain != Domain::Air
-        && !matches!(
-            definition.class,
-            UnitClass::Ranged | UnitClass::Siege | UnitClass::NavalRanged
-        )
+        && definition.domain == if water { Domain::Sea } else { Domain::Land }
+        && (definition.exerts_zone_of_control
+            || !matches!(
+                definition.class,
+                UnitClass::Ranged | UnitClass::Siege | UnitClass::NavalRanged
+            ))
 }
 
 pub(crate) fn route_edge_cost(from: &Plot, to: &Plot, river: bool) -> Option<MovementPoints> {
@@ -450,10 +451,12 @@ pub fn observed_affordability(
             && !observation
                 .known_river_edges
                 .contains(&(view.plot.min(to), view.plot.max(to)))
-            && rules
-                .units
-                .get(&view.kind)
-                .is_some_and(projects_zone_of_control)
+            && rules.units.get(&view.kind).is_some_and(|definition| {
+                observation
+                    .known_tiles
+                    .get(&to)
+                    .is_some_and(|tile| projects_zone_of_control(definition, super::is_water(tile)))
+            })
     });
     let wonder = observation
         .geography

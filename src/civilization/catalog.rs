@@ -1482,8 +1482,8 @@ fn install_units(r: &mut Ruleset) {
             "trebuchet",
             200,
             2,
-            33,
-            45,
+            40,
+            50,
             2,
             "military_engineering",
             "",
@@ -1949,6 +1949,8 @@ fn install_units(r: &mut Ruleset) {
             "war_cart" => d.class = UnitClass::HeavyCavalry,
             _ => {}
         }
+        d.move_and_fire = id == "domrey";
+        d.exerts_zone_of_control = id == "domrey";
         d.cavalry_training = id == "keshig";
         d.escort_mobility = matches!(id, "keshig" | "jong");
         d.escort_strength = if id == "jong" { 5 } else { 0 };

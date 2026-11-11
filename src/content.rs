@@ -1312,6 +1312,8 @@ pub fn stock_ruleset() -> Ruleset {
         rules.units.insert(
             id.into(),
             UnitDef {
+                move_and_fire: false,
+                exerts_zone_of_control: false,
                 escort_mobility: false,
                 escort_strength: 0,
                 cavalry_training: false,
