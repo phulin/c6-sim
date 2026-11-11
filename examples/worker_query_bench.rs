@@ -11,7 +11,7 @@ use c6_sim::{
     content::stock_ruleset,
     engine::{Command, Simulator},
     ids::PlotId,
-    model::{Feature, Game, Terrain, Unit},
+    model::{Feature, Game, OriginalVegetation, Terrain, Unit, VegetationKind},
     rules::Ruleset,
     setup::{GameConfig, new_game},
     visibility::{observe_with_rules, refresh_visibility},
@@ -101,6 +101,13 @@ fn base_fixture(rules: Arc<Ruleset>) -> Result<(Game, Vec<PlotId>), Box<dyn std:
             tile.terrain = Terrain::Grassland;
             tile.hills = index % 3 == 1;
             tile.feature = (index % 3 == 2).then_some(Feature::Woods);
+            // The synthetic forest workload starts with intact original Woods;
+            // other prepared sites explicitly start without original vegetation.
+            tile.original_vegetation = if tile.feature.is_some() {
+                OriginalVegetation::Intact(VegetationKind::Woods)
+            } else {
+                OriginalVegetation::Absent
+            };
             tile.resource = None;
             tile.improvement = None;
             tile.pillaged = false;
