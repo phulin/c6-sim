@@ -156,6 +156,37 @@ fn engineer_fort_converts_founded_faith_with_lifecycle_and_snapshot_determinism(
         religion::majority(sim.game.cities.get(foreign).unwrap()),
         Some(rival)
     );
+    // An accepted Stop Converting undertaking must survive this ability;
+    // the shared profile reserves its offense/emergency callback for Spread.
+    c6_sim::diplomacy::record_diplomatic_incident(
+        &mut sim.game,
+        POLAND,
+        FOREIGN,
+        c6_sim::diplomacy::PromiseKind::StopConverting,
+    );
+    sim.game
+        .systems
+        .diplomacy
+        .promises
+        .push(c6_sim::diplomacy::Promise {
+            by: POLAND,
+            to: FOREIGN,
+            kind: c6_sim::diplomacy::PromiseKind::StopConverting,
+            requested: sim.game.turn,
+            source_occurrence: 1,
+            expires: sim.game.turn + 100,
+            accepted: Some(true),
+            accepted_turn: Some(sim.game.turn),
+            broken: None,
+            offenses: 0,
+            refunded: false,
+        });
+    let promises = serde_json::to_value(&sim.game.systems.diplomacy.promises).unwrap();
+    let incidents = serde_json::to_value(&sim.game.systems.diplomacy.incidents).unwrap();
+    let era = sim.game.systems.environment.eras.entry(POLAND).or_default();
+    era.age = c6_sim::environment::Age::Normal;
+    era.dedications = [c6_sim::environment::Dedication::Exodus].into();
+    let score = sim.game.players.get(POLAND).unwrap().era_score;
     let before = sim.snapshot_json().unwrap();
     sim.decision();
     sim.validate(POLAND, &fort(engineer)).unwrap();
@@ -209,17 +240,40 @@ fn engineer_fort_converts_founded_faith_with_lifecycle_and_snapshot_determinism(
             .converted
             .contains(&(founded, foreign))
     );
-    assert_eq!(
+    assert!(
         sim.game
             .systems
             .diplomacy
-            .conversions
-            .iter()
-            .filter(|c| c.by == POLAND && c.city == foreign)
-            .count(),
-        1
+            .fez_converted
+            .contains(&(POLAND, foreign))
     );
-    assert!(sim.game.systems.congress.opportunities.iter().any(|o| matches!(o.kind, c6_sim::congress::EmergencyKind::Religious { city, aggressor, .. } if city == foreign && aggressor == POLAND)));
+    assert_eq!(
+        sim.game.players.get(POLAND).unwrap().era_score - score,
+        6,
+        "first founded-faith Exodus (+2) and rival holy-city moment (+4) survive"
+    );
+    assert!(
+        sim.game.systems.environment.historic_moments[&POLAND]
+            .contains(&format!("religion-conversion-holy:{}", foreign.0))
+    );
+    assert!(sim.game.systems.diplomacy.conversions.is_empty());
+    assert_eq!(
+        serde_json::to_value(&sim.game.systems.diplomacy.promises).unwrap(),
+        promises
+    );
+    assert_eq!(
+        serde_json::to_value(&sim.game.systems.diplomacy.incidents).unwrap(),
+        incidents
+    );
+    assert_eq!(c6_sim::diplomacy::grievances(&sim.game, FOREIGN, POLAND), 0);
+    assert!(
+        sim.game
+            .systems
+            .congress
+            .opportunities
+            .iter()
+            .all(|o| !matches!(o.kind, c6_sim::congress::EmergencyKind::Religious { .. }))
+    );
     let after = sim.snapshot_json().unwrap();
     assert!(sim.execute(POLAND, fort(engineer)).is_err());
     assert_eq!(
@@ -492,7 +546,16 @@ fn citystate_conversion_semantic_event_grants_quest_and_religious_unity_once() {
         .unwrap()
         .beliefs
         .insert("religious_unity".into());
+    let mut restored =
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    let rng = sim.game.rng.clone();
     sim.execute(POLAND, fort(engineer)).unwrap();
+    restored.execute(POLAND, fort(engineer)).unwrap();
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
+    assert_eq!(sim.game.rng, rng);
     assert_eq!(
         sim.game.players.get(POLAND).unwrap().envoys.get(&FOREIGN),
         Some(&2)
@@ -514,7 +577,35 @@ fn citystate_conversion_semantic_event_grants_quest_and_religious_unity_once() {
         sim.game.players.get(POLAND).unwrap().envoys.get(&FOREIGN),
         Some(&2)
     );
-    assert_eq!(sim.game.systems.diplomacy.conversions.len(), 1);
+    assert_eq!(
+        religion::majority(sim.game.cities.get(foreign).unwrap()),
+        Some(faith)
+    );
+    assert!(
+        sim.game
+            .systems
+            .religion
+            .converted
+            .contains(&(faith, foreign))
+    );
+    assert!(
+        sim.game
+            .systems
+            .diplomacy
+            .fez_converted
+            .contains(&(POLAND, foreign))
+    );
+    assert!(sim.game.systems.diplomacy.conversions.is_empty());
+    assert!(sim.game.systems.diplomacy.incidents.is_empty());
+    assert!(
+        sim.game
+            .systems
+            .congress
+            .opportunities
+            .iter()
+            .all(|o| !matches!(o.kind, c6_sim::congress::EmergencyKind::Religious { .. }))
+    );
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
 }
 
 #[test]

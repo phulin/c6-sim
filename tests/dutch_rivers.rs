@@ -747,21 +747,47 @@ fn shared_religious_conversion_hook_remains_available_to_custom_trait_combinatio
     });
     sim.game.players.get_mut(DUTCH).unwrap().religion = Some(faith);
     religion::force_majority(&mut sim.game, own, faith);
-    select(&mut sim, own, harbor("harbor"));
-    finish(&mut sim, own);
+    let mut replay =
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    let rng = sim.game.rng.clone();
+    for state in [&mut sim, &mut replay] {
+        select(state, own, harbor("harbor"));
+        finish(state, own);
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+    assert_eq!(sim.game.rng, rng);
     assert_eq!(
         religion::majority(sim.game.cities.get(foreign).unwrap()),
         Some(faith)
     );
-    assert_eq!(
+    // The ability still uses the shared conversion/reward kernel, but a
+    // culture bomb is not the explicit Spread action that creates an offense.
+    assert!(
+        sim.game
+            .systems
+            .religion
+            .converted
+            .contains(&(faith, foreign))
+    );
+    assert!(
         sim.game
             .systems
             .diplomacy
-            .conversions
+            .fez_converted
+            .contains(&(DUTCH, foreign))
+    );
+    assert!(sim.game.systems.diplomacy.conversions.is_empty());
+    assert!(sim.game.systems.diplomacy.incidents.is_empty());
+    assert!(
+        sim.game
+            .systems
+            .congress
+            .opportunities
             .iter()
-            .filter(|c| c.by == DUTCH && c.city == foreign)
-            .count(),
-        1
+            .all(|o| !matches!(o.kind, c6_sim::congress::EmergencyKind::Religious { .. }))
     );
     Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
 }

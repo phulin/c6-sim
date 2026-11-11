@@ -2420,3 +2420,21 @@ founder rewards and quests. This run is a failure, not a passing full-suite
 claim. Docs and all-target Clippy were not executed after the test command
 failed. The temporary source was removed and only closed generated debug
 outputs were reclaimed; the committed source and failure logs remain.
+
+
+The same feature owner confirmed all three failures were stale expectations:
+culture-bomb abilities are conversions, while the documented promise/emergency
+profile requires explicit Spread. A test-only follow-up retains actual majority,
+founder Unity, quest completion and first-faith history assertions, adds actor
+history, and checks accepted promises/incidents/grievances/emergencies remain
+unchanged. The holy-city fixture retains +2 Exodus and +4 holy score; full
+snapshot/RNG replay remains checked. Dutch 11, Poland 10 and shared conversion
+10 tests passed (31 distinct); the final exact-byte affected 21 were rerun and
+scoped strict Clippy passed. Logs: `/tmp/c6sim-conversion-contract-tests.log`,
+`/tmp/c6sim-conversion-contract-final-tests.log`,
+`/tmp/c6sim-conversion-contract-clippy.log`. Metadata:
+`c6sim-conversion-contract-a4cf8f2`, jobs 2, incremental/dev/test debug 0,
+shared target, temporary `autobins=false`. All 182 production source files were
+verified unchanged from `a4cf8f2`. This closes the three focused contracts;
+a full test/Clippy rerun is deferred to the next combined government checkpoint.
+The earlier full failure remains recorded above.
