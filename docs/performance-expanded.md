@@ -256,4 +256,14 @@ The same release match at `65ac874c7ae75f76fb0061abc795ab3a2e71a7a5`, after
 standard outposts and tribal villages were enabled, exited with status 2 after
 17.56 seconds. Movement validation rejected a policy-selected destination with
 `destination is impassable, closed, or occupied`. The CLI emitted no terminal
-outcome or accepted-action count.
+outcome or accepted-action count. A diagnostic replay linked against the same
+release library found the first rejection after 5,183 accepted actions, on
+turn 36. Barbarian Builder 66 attempted to move to plot 127 with escort Slinger
+36. The visible friendly Slinger 44 already occupied that plot's military
+stacking layer. Navigation had checked only the Builder's entry.
+
+With both escort members checked in observed navigation at
+`2f3e1516cef7cdd1591e369faf39dbb2c7a2dae6`, the same isolated release match
+completed with status 0. It accepted 7,387 actions in 50 rounds in 26.11 seconds
+(282.94 actions/s). Player 0 won by Score. The final state had six cities and
+66 units. This run includes the new outpost and village behavior.
