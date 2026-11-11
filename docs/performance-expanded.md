@@ -2048,3 +2048,46 @@ anarchy is claimed here: the preceding seven-game/probe tables belong to
 `5884f73`, before anarchy. A combined combat-feature source will receive the next
 release run. These regressions do not certify exact official timing, every
 civilization clause, optional modes or complete official gameplay.
+
+
+## Government and personal combat integration checkpoint
+
+Validated production source: `5411b0bbd40aef131652f233df6e26dac94b63de`,
+snapshot schema 28 and mechanics revision 33. This includes government-return
+anarchy plus [Basil's cavalry city damage](basil-city-damage.md) and
+[Sultan Saladin's military flanking](sultan-saladin-combat.md). Both personal
+abilities use existing combat calculations, retain callback/capture ordering
+and add no RNG draws or stored state. Bonus stacking and the underlying damage
+formula remain documented simulator profiles.
+
+`cargo test --locked --all-targets --no-fail-fast` passed **1,368 tests across
+152 targets**, zero failed or ignored. `cargo test --locked --doc` passed with
+zero doctests; `cargo clippy --locked --all-targets -- -D warnings` passed.
+Logs: `/tmp/c6sim-final-check-krmu7xgy`. Checks used a selective committed
+Cargo/source/test export, shared target, `CARGO_INCREMENTAL=0`,
+`CARGO_PROFILE_DEV_DEBUG=0` and `-C metadata=c6sim-final-5411b0bbd40a`.
+Compiler and host match preceding checkpoints. Temporary sources were removed
+after terminal success; closed generated debug outputs were then reclaimed.
+Source commits and result logs remain intact.
+
+Basil's seven focused tests compare real wall/HP damage, retaliation and RNG
+against independently controlled attacks, and cover current religion, unit
+class/domain/method, leader identity, wall eras, observation redaction, snapshot
+continuation and external capture decisions. Saladin's eight tests use numeric
+strength substitutions to check actual damage and retaliation, land/naval
+contributors, civic requirements, promotions, domain-specific empire bonuses,
+support, religious combat, foreign/allied helpers and snapshot continuation.
+Both focused suites and scoped strict Clippy passed before this combined run.
+
+The release build passed at this same pin. All seven unfiltered cases and both
+query probes are running in `/tmp/c6sim-feature-replays-1lzsbktz`, metadata
+`c6sim-release-5411b0bbd40a`; the first four cases have passed. CLI SHA-256:
+`8cc068bacb4444b9aa10b390351617d1382ea2aa94c024e59d41974bc8aef8d8`.
+Army probe SHA-256:
+`6322006bd25b1a5c2590486df31151325b8349adec8e67d8f9df69920ee73c1d`.
+Worker probe SHA-256:
+`ae65aa677ba7b75244818510247a3a0d9c6351f7e9bb24a0f66e7eda376592b1`.
+Unfinished cases/probes are not claimed as passed. These checks overlap debug
+validation/development on the shared host; no controlled speedup is claimed.
+Babylon trait work remains off-tree and excluded. Full official gameplay remains
+incomplete.
