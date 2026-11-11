@@ -125,6 +125,9 @@ pub struct ResearchDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DistrictDef {
+    /// Tiles granted for each Great Person activation in this city.
+    #[serde(default)]
+    pub great_person_expenditure_tiles: u32,
     /// Resting naval units in the current owning city's territory recover fully.
     #[serde(default)]
     pub naval_full_heal: bool,

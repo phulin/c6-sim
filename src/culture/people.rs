@@ -2034,6 +2034,68 @@ fn retreat_destination(game: &Game, owner: PlayerId, from: PlotId) -> Option<Plo
         .min_by_key(|(id, c)| (game.board.distance(from, c.plot).unwrap_or(u32::MAX), *id))
         .map(|(_, c)| c.plot)
 }
+/// A successful activation/retirement, never recruitment, defeat or charge revocation.
+/// Location is the expending person's tile, not a remote effect's target.
+pub fn on_person_expenditure(rules: &Ruleset, game: &mut Game, actor: PlayerId, plot: PlotId) {
+    let claim = person_expenditure_city(rules, game, actor, plot);
+    finish_person_expenditure(rules, game, actor, claim);
+}
+/// Resolve before ability effects: annexing a neutral activation tile must not
+/// retroactively turn an expenditure outside a city into one inside that city.
+pub(super) fn person_expenditure_city(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+) -> Option<(CityId, u32)> {
+    if !game.board.get(plot).is_some_and(|p| p.owner == Some(actor)) {
+        return None;
+    }
+    game.cities
+        .iter()
+        .filter(|(_, c)| c.owner == actor && c.territory.contains(&plot))
+        .find_map(|(city, c)| {
+            let count = c
+                .districts
+                .iter()
+                .filter_map(|id| game.districts.get(*id))
+                .filter(|d| d.city == city && crate::production::district_operational(d))
+                .filter_map(|d| rules.districts.get(&d.kind))
+                .map(|d| d.great_person_expenditure_tiles)
+                .max()
+                .unwrap_or(0);
+            (count > 0).then_some((city, count))
+        })
+}
+fn finish_person_expenditure(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    claim: Option<(CityId, u32)>,
+) {
+    if let Some((city, count)) = claim
+        && game.cities.get(city).is_some_and(|c| c.owner == actor)
+    {
+        crate::city_economy::grant_border_tiles(rules, game, city, count);
+    }
+}
+/// Spend one successful activation charge and retire exactly once at zero.
+pub(super) fn spend_person_charge(
+    rules: &Ruleset,
+    game: &mut Game,
+    index: u32,
+    claim: Option<(CityId, u32)>,
+) {
+    let p = &mut game.systems.culture.people[index as usize];
+    let actor = p.owner;
+    p.charges -= 1;
+    p.activations += 1;
+    if p.charges == 0 {
+        retire_person(rules, game, index as usize);
+    }
+    finish_person_expenditure(rules, game, actor, claim);
+}
+
 fn retire_person(rules: &Ruleset, game: &mut Game, index: usize) {
     let linked = match game.systems.culture.people[index].location {
         PersonLocation::Unit(id) => Some(id),

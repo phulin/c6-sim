@@ -740,7 +740,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             for cid in cities {
                 force_majority(game, cid, id);
             }
+            let plot = game.units.get(prophet).unwrap().plot;
             remove_unit(rules, game, prophet);
+            crate::culture::on_person_expenditure(rules, game, actor, plot);
             crate::engine::emit_game_event(
                 game,
                 crate::engine::GameEvent::ReligionFounded {

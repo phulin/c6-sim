@@ -279,4 +279,5 @@ pub fn retire_general(
         .retired_generals
         .insert(identity);
     crate::lifecycle::remove_unit(r, g, id);
+    crate::culture::on_person_expenditure(r, g, actor, plot);
 }

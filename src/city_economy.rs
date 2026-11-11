@@ -490,6 +490,36 @@ pub fn border_culture_threshold(culture_tiles: u32) -> i32 {
         .floor()
         .min(f64::from(i32::MAX)) as i32
 }
+/// Shared deterministic approximation of the next culture-border tile.
+pub fn next_border_tile(rules: &Ruleset, game: &Game, city: CityId) -> Option<PlotId> {
+    let c = game.cities.get(city)?;
+    game.board
+        .ids()
+        .filter(|p| eligible_border_tile(game, city, *p, 5))
+        .min_by_key(|p| {
+            let t = game.board.get(*p).unwrap();
+            (
+                game.board.distance(c.plot, *p).unwrap(),
+                std::cmp::Reverse(i32::from(t.resource.is_some())),
+                std::cmp::Reverse(focus_score(
+                    CitizenFocus::Balanced,
+                    crate::query::tile_yields(rules, game, *p),
+                )),
+                *p,
+            )
+        })
+}
+/// Free expansion shares ordinary culture-border placement and ownership hooks.
+/// It consumes no culture or purchase investment and does not advance their costs.
+pub fn grant_border_tiles(rules: &Ruleset, game: &mut Game, city: CityId, count: u32) {
+    for _ in 0..count {
+        let Some(plot) = next_border_tile(rules, game, city) else {
+            break;
+        };
+        claim(game, city, plot);
+    }
+    assign_citizens(rules, game, city);
+}
 /// Public progression formula; tile desirability is a documented simulator policy.
 pub fn advance_borders(
     rules: &Ruleset,
@@ -518,23 +548,7 @@ pub fn advance_borders(
         if s.border_culture < needed {
             break;
         }
-        let c = game.cities.get(city).unwrap();
-        let next = game
-            .board
-            .ids()
-            .filter(|p| eligible_border_tile(game, city, *p, 5))
-            .min_by_key(|p| {
-                let t = game.board.get(*p).unwrap();
-                (
-                    game.board.distance(c.plot, *p).unwrap(),
-                    std::cmp::Reverse(i32::from(t.resource.is_some())),
-                    std::cmp::Reverse(focus_score(
-                        CitizenFocus::Balanced,
-                        crate::query::tile_yields(rules, game, *p),
-                    )),
-                    *p,
-                )
-            });
+        let next = next_border_tile(rules, game, city);
         let Some(plot) = next else {
             break;
         };

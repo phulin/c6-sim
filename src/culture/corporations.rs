@@ -147,7 +147,8 @@ pub fn build_industry(
     });
     consume_unit(rules, game, unit);
 }
-pub fn create_corporation(game: &mut Game, person: u32, plot: PlotId) {
+pub fn create_corporation(rules: &Ruleset, game: &mut Game, person: u32, plot: PlotId) {
+    let actor = game.systems.culture.people[person as usize].owner;
     game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
         kind: "corporation".into(),
         pillaged: false,
@@ -155,6 +156,7 @@ pub fn create_corporation(game: &mut Game, person: u32, plot: PlotId) {
     let p = &mut game.systems.culture.people[person as usize];
     p.charges = 0;
     p.location = PersonLocation::Retired;
+    people::on_person_expenditure(rules, game, actor, plot);
 }
 pub fn corporation_resource(game: &Game, city: CityId) -> Option<&str> {
     let c = game.cities.get(city)?;

@@ -585,7 +585,9 @@ pub fn validate(
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     match cmd {
         Command::BuildIndustry { unit, plot } => build_industry(rules, game, actor, unit, plot),
-        Command::CreateCorporation { person, plot } => create_corporation(game, person, plot),
+        Command::CreateCorporation { person, plot } => {
+            create_corporation(rules, game, person, plot)
+        }
         Command::PlaceProduct { city, to } => place_product(game, actor, city, to),
         Command::TransferPerson { person, city } => {
             let plot = transfer_person_destination(game, person, city).unwrap();
@@ -744,12 +746,10 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .iter()
                 .find(|d| d.id == owned_person.definition)
                 .unwrap();
+            let plot = owned_person.position(game).unwrap().0;
+            let claim = people::person_expenditure_city(rules, game, actor, plot);
             people::activate(rules, game, actor, person, &owned_person, d, target);
-            game.systems.culture.people[person as usize].charges -= 1;
-            game.systems.culture.people[person as usize].activations += 1;
-            if game.systems.culture.people[person as usize].charges == 0 {
-                game.systems.culture.people[person as usize].location = PersonLocation::Retired;
-            }
+            people::spend_person_charge(rules, game, person, claim);
         }
 
         Command::MoveWork { work, to } => {
