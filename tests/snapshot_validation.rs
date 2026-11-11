@@ -97,8 +97,9 @@ fn malformed_membership_and_dangling_references_rejected() {
         player["research"]["investments"] = serde_json::json!({"pottery": 1});
     });
     reject(|v| v["version"] = 8.into());
-    reject(|v| v["version"] = 10.into());
-    reject(|v| v["game"]["schema_version"] = 10.into());
+    let previous_schema = c6_sim::engine::SNAPSHOT_VERSION - 1;
+    reject(|v| v["version"] = previous_schema.into());
+    reject(|v| v["game"]["schema_version"] = previous_schema.into());
     reject(|v| v["game"]["districts"]["slots"][0]["buildings"]["unknown"] = "Pillaged".into());
     reject(|v| v["game"]["districts"]["slots"][0]["buildings"]["library"] = "Pillaged".into());
     reject(|v| v["game"]["players"]["slots"][0]["religion"] = 999.into());

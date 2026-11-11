@@ -351,7 +351,7 @@ fn whole_point_snapshot_continues_without_a_recorded_grant() {
 
     let mut snapshot: serde_json::Value =
         serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
-    assert_eq!(snapshot["version"], 11);
+    assert_eq!(snapshot["version"], c6_sim::engine::SNAPSHOT_VERSION);
     assert_eq!(snapshot["game"]["board"]["plots"][0]["road"], 4);
     let saved_unit = &mut snapshot["game"]["units"]["slots"][id.0 as usize];
     assert_eq!(saved_unit["movement"], 2);
