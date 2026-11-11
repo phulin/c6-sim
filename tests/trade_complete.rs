@@ -16,6 +16,7 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
             major_players: 2,
             city_states: 0,
             barbarians: false,
+            tribal_villages: false,
             ..Default::default()
         },
     )
