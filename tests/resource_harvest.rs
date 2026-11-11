@@ -756,41 +756,120 @@ fn invalid_removals_reject_without_mutation() {
 }
 
 #[test]
-fn removing_an_airstrip_reconciles_aircraft_through_the_existing_lifecycle() {
-    let (mut sim, actor, _, builder, plot) = fixture("rice");
-    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "airstrip".into(),
-        pillaged: false,
-    });
-    let aircraft = sim.game.units.insert(Unit {
-        owner: actor,
-        kind: "fighter".into(),
-        plot,
-        hp: 100,
-        ..Default::default()
-    });
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .units
-        .push(aircraft);
-    sim.game.systems.air.aircraft.insert(
-        aircraft,
-        c6_sim::air::Aircraft {
-            base: c6_sim::air::Base::Airstrip(plot),
-            patrol: None,
-        },
-    );
-    sim.execute(actor, remove_improvement(builder)).unwrap();
-    assert!(sim.game.units.get(aircraft).is_none());
-    assert!(
-        !sim.game
-            .players
-            .get(actor)
-            .unwrap()
-            .units
-            .contains(&aircraft)
-    );
-    assert!(!sim.game.systems.air.aircraft.contains_key(&aircraft));
+fn removing_an_airstrip_evacuates_to_the_capital_or_cleans_up_without_a_free_slot() {
+    use c6_sim::{
+        air::{self, Aircraft, Base},
+        model::UnitActivity,
+    };
+
+    // This profile evacuates removed airstrips to the nearest accessible base.
+    // A surviving capital provides one shared slot; filling it makes the same
+    // removal fatal to the displaced aircraft rather than overfilling the city.
+    for capital_occupied in [false, true] {
+        let (mut sim, actor, capital, builder, plot) = fixture("rice");
+        let center = sim.game.cities.get(capital).unwrap().plot;
+        sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+            kind: "airstrip".into(),
+            pillaged: false,
+        });
+        let mut add_aircraft = |location, base| {
+            let id = sim.game.units.insert(Unit {
+                owner: actor,
+                kind: "fighter".into(),
+                plot: location,
+                hp: 100,
+                movement: MovementPoints::from_whole(4),
+                activity: UnitActivity::Idle,
+                ..Default::default()
+            });
+            sim.game.players.get_mut(actor).unwrap().units.push(id);
+            sim.game
+                .systems
+                .air
+                .aircraft
+                .insert(id, Aircraft { base, patrol: None });
+            id
+        };
+        let aircraft = add_aircraft(plot, Base::Airstrip(plot));
+        let capital_aircraft = capital_occupied.then(|| add_aircraft(center, Base::City(capital)));
+        sim.game.systems.tactics.units.entry(aircraft).or_default();
+        let before_rng = sim.game.rng.clone();
+        let before_roster = sim.game.players.get(actor).unwrap().units.clone();
+        assert_eq!(
+            air::base_info(&sim.rules, &sim.game, Base::City(capital))
+                .unwrap()
+                .2,
+            1
+        );
+        air::validate_state(&sim.rules, &sim.game).unwrap();
+
+        sim.execute(actor, remove_improvement(builder)).unwrap();
+        assert!(sim.game.board.get(plot).unwrap().improvement.is_none());
+        assert!(sim.game.units.contains(builder));
+        assert!(sim.game.units.get(builder).unwrap().movement.is_empty());
+        assert_eq!(sim.game.units.get(builder).unwrap().charges, 3);
+        assert_eq!(sim.game.rng, before_rng);
+        assert!(!air::can_deploy(&sim.rules, &sim.game, actor, plot));
+        assert!(!air::can_deploy(&sim.rules, &sim.game, actor, center));
+        assert!(
+            !sim.game
+                .systems
+                .air
+                .aircraft
+                .values()
+                .any(|a| a.base == Base::Airstrip(plot))
+        );
+
+        if let Some(capital_aircraft) = capital_aircraft {
+            assert!(!sim.game.units.contains(aircraft));
+            assert!(!sim.game.systems.air.aircraft.contains_key(&aircraft));
+            assert!(!sim.game.systems.tactics.units.contains_key(&aircraft));
+            let mut expected_roster = before_roster;
+            expected_roster.retain(|id| *id != aircraft);
+            assert_eq!(sim.game.players.get(actor).unwrap().units, expected_roster);
+            let survivor = sim.game.units.get(capital_aircraft).unwrap();
+            assert_eq!(survivor.plot, center);
+            assert_eq!(survivor.movement, MovementPoints::from_whole(4));
+            assert_eq!(survivor.activity, UnitActivity::Idle);
+            assert_eq!(
+                sim.game.systems.air.aircraft[&capital_aircraft],
+                Aircraft {
+                    base: Base::City(capital),
+                    patrol: None
+                }
+            );
+        } else {
+            let evacuated = sim.game.units.get(aircraft).unwrap();
+            assert_eq!(evacuated.owner, actor);
+            assert_eq!(evacuated.plot, center);
+            assert_eq!(evacuated.hp, 100);
+            assert_eq!(evacuated.movement, MovementPoints::ZERO);
+            assert_eq!(evacuated.activity, UnitActivity::Active);
+            assert_eq!(sim.game.players.get(actor).unwrap().units, before_roster);
+            assert!(sim.game.systems.tactics.units.contains_key(&aircraft));
+            assert_eq!(
+                sim.game.systems.air.aircraft[&aircraft],
+                Aircraft {
+                    base: Base::City(capital),
+                    patrol: None
+                }
+            );
+        }
+        assert_eq!(
+            sim.game
+                .systems
+                .air
+                .aircraft
+                .values()
+                .filter(|a| a.base == Base::City(capital))
+                .count(),
+            1
+        );
+        air::validate_state(&sim.rules, &sim.game).unwrap();
+        let snapshot = sim.snapshot_json().unwrap();
+        let loaded = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        assert_eq!(loaded.snapshot_json().unwrap(), snapshot);
+        assert_eq!(loaded.game.rng, before_rng);
+        assert_eq!(loaded.game.units.contains(aircraft), !capital_occupied);
+    }
 }
