@@ -611,6 +611,14 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     }
     for (key, d) in &rules.units {
         require(
+            d.start_movement_bonus.is_none_or(|bonus| {
+                d.domain == crate::rules::Domain::Land
+                    && bonus.amount > 0
+                    && d.movement.checked_add(bonus.amount).is_some()
+            }),
+            format!("invalid unit start movement bonus: {key}"),
+        )?;
+        require(
             d.attack_modes
                 .iter()
                 .enumerate()

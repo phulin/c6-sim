@@ -76,3 +76,5 @@ pub mod territory;
 mod vegetation;
 
 mod traversal;
+
+pub mod readiness;

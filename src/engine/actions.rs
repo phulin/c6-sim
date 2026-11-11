@@ -955,12 +955,7 @@ pub(super) fn spawn_unit_with_origin(
         ..Unit::default()
     };
     let id = crate::lifecycle::insert_unit(game, unit);
-    let allowance = query::unit_stats(rules, game, id)
-        .expect("spawned unit has rule definition")
-        .movement;
-    let allowance = allowance.with_whole_bonus(crate::ordinary_content::turn_start_movement_bonus(
-        rules, game, id,
-    ));
+    let allowance = crate::readiness::movement_allowance(rules, game, id);
     game.units.get_mut(id).unwrap().reset_movement(allowance);
     if key == "spy" {
         crate::espionage::initialize(game, id, actor);

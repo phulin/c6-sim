@@ -85,6 +85,18 @@ pub struct UnitSupportAura {
     pub combat_strength: i32,
     pub religious_strength: i32,
 }
+/// A local condition evaluated when an allowance is assigned, never on movement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StartMovementCondition {
+    OpenTerrain,
+    EnemyTerritory,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartMovementBonus {
+    pub condition: StartMovementCondition,
+    /// Positive whole movement points; checked with base movement at admission.
+    pub amount: i32,
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
     /// Explicit permission to use ordinary defensive fortification.
@@ -139,6 +151,9 @@ pub struct UnitDef {
     pub faith_cost: i32,
     pub maintenance: i32,
     pub movement: i32,
+    /// Additional land readiness; independent of the unit's name and civilization.
+    #[serde(default)]
+    pub start_movement_bonus: Option<StartMovementBonus>,
     pub sight: u32,
     pub melee: i32,
     pub ranged: i32,

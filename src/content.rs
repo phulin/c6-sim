@@ -1349,6 +1349,7 @@ pub fn stock_ruleset() -> Ruleset {
                     if class == UnitClass::Siege { ranged } else { 0 },
                 ),
                 support_aura: None,
+                start_movement_bonus: None,
                 free_disembark: false,
                 naval_prize_capture: false,
                 knockback: false,

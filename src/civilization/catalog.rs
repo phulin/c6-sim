@@ -1878,6 +1878,17 @@ fn install_units(r: &mut Ruleset) {
         d.cost = cost * 100;
         d.gold_cost = cost * 400;
         d.movement = moves;
+        d.start_movement_bonus = match id {
+            "maryannu_chariot_archer" => Some(crate::rules::StartMovementBonus {
+                condition: crate::rules::StartMovementCondition::OpenTerrain,
+                amount: 2,
+            }),
+            "berserker" => Some(crate::rules::StartMovementBonus {
+                condition: crate::rules::StartMovementCondition::EnemyTerritory,
+                amount: 2,
+            }),
+            _ => None,
+        };
         d.melee = melee;
         d.naval_prize_capture = id == "sea_dog";
         d.ranged = ranged;

@@ -86,7 +86,7 @@ fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &
         {
             continue;
         }
-        let movement = movement_allowance(rules, game, id);
+        let movement = crate::readiness::movement_allowance(rules, game, id);
         let attacks = crate::tactics::attacks_per_turn(game, id);
         if game.turn > 1 {
             recover_unit(rules, game, id);
@@ -96,14 +96,6 @@ fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &
         unit.reset_movement(movement);
         unit.attacks_remaining = attacks;
     }
-}
-
-fn movement_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> crate::MovementPoints {
-    query::unit_stats(rules, game, id)
-        .map_or(crate::MovementPoints::ZERO, |s| s.movement)
-        .with_whole_bonus(crate::ordinary_content::turn_start_movement_bonus(
-            rules, game, id,
-        ))
 }
 
 fn settle_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
