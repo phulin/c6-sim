@@ -339,11 +339,32 @@ fn tourism_sources_in(
             ) / 100;
         }
     }
+    // Public ability wording scopes Flight Tourism to cities near the current
+    // capital. Use current ownership, not founder identity, and count all known
+    // operational districts (including City Centers), before global modifiers.
+    let bakuhan_capital = (p.technologies.contains("flight")
+        && crate::civilization::traits::has(rules, p, crate::civilization::traits::Trait::Bakuhan))
+    .then(|| p.capital.and_then(|id| game.cities.get(id)))
+    .flatten()
+    .filter(|capital| capital.owner == actor)
+    .map(|capital| capital.plot);
     for (_, d) in game
         .districts
         .iter()
         .filter(|(_, d)| !d.pillaged && included(d.city) && owned(game, actor, d.city))
     {
+        if crate::production::district_operational(d)
+            && rules.districts.contains_key(&d.kind)
+            && bakuhan_capital.is_some_and(|capital| {
+                game.cities.get(d.city).is_some_and(|city| {
+                    game.board
+                        .distance(capital, city.plot)
+                        .is_some_and(|distance| distance <= 6)
+                })
+            })
+        {
+            out.secular += 100;
+        }
         out.secular += i64::from(match d.kind.as_str() {
             "campus" => empire_bonus(game, actor, EmpireBonusKind::CampusTourism),
             "industrial_zone" => empire_bonus(game, actor, EmpireBonusKind::IndustrialTourism),
@@ -577,27 +598,42 @@ pub fn tourism_to_with_rules(
     if crate::diplomacy::has_open_borders(rules, game, target, actor) {
         percent += 25;
     }
-    if game.trade_routes.iter().any(|(_, r)| {
-        r.owner == actor
-            && game
-                .cities
-                .get(r.destination)
-                .is_some_and(|c| c.owner == target)
-    }) {
-        percent += 25
-            + empire_bonus(game, actor, EmpireBonusKind::TradeTourism)
-            + policy_tourism_percent(
-                rules,
-                game,
-                actor,
-                crate::ordinary_content::TourismSource::TradePartners,
-            );
-    }
+    percent += trade_tourism_percent(rules, game, actor, target);
     tourism_to(rules, game, actor, target) + extra * i64::from(percent.max(0)) / 100
 }
 pub fn tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     let s = tourism_sources(rules, game, actor);
     (s.secular + s.religious).clamp(0, i64::from(i32::MAX)) as i32
+}
+/// Recurring Tourism's rival-specific trade modifier. Bakuhan cancels the
+/// ordinary route bonus, preserving merchant and policy bonuses. Direct concert
+/// and project grants intentionally bypass this recurring-source calculation.
+fn trade_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId, target: PlayerId) -> i32 {
+    let Some(player) = game.players.get(actor) else {
+        return 0;
+    };
+    if !game.trade_routes.iter().any(|(_, route)| {
+        route.owner == actor
+            && game
+                .cities
+                .get(route.destination)
+                .is_some_and(|city| city.owner == target)
+    }) {
+        return 0;
+    }
+    use crate::civilization::traits::{Trait, has};
+    let base = if has(rules, player, Trait::Bakuhan) {
+        0
+    } else {
+        25
+    };
+    base + empire_bonus(game, actor, EmpireBonusKind::TradeTourism)
+        + policy_tourism_percent(
+            rules,
+            game,
+            actor,
+            crate::ordinary_content::TourismSource::TradePartners,
+        )
 }
 fn policy_tourism_percent(
     rules: &Ruleset,
@@ -686,21 +722,7 @@ pub fn tourism_to(rules: &Ruleset, game: &Game, actor: PlayerId, target: PlayerI
     if crate::diplomacy::has_open_borders(rules, game, target, actor) {
         percent += 25;
     }
-    if game.trade_routes.iter().any(|(_, r)| {
-        r.owner == actor
-            && game
-                .cities
-                .get(r.destination)
-                .is_some_and(|c| c.owner == target)
-    }) {
-        percent += 25 + empire_bonus(game, actor, EmpireBonusKind::TradeTourism);
-        percent += policy_tourism_percent(
-            rules,
-            game,
-            actor,
-            crate::ordinary_content::TourismSource::TradePartners,
-        );
-    }
+    percent += trade_tourism_percent(rules, game, actor, target);
     ((s.secular + s.religious * i64::from(religious_percent.max(0)) / 100)
         * i64::from(percent.max(0))
         / 100)

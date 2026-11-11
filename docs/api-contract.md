@@ -39,7 +39,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 28, matching installed definitions
-and mechanics revision 33. Older contracts reject explicitly. These JSON
+and mechanics revision 34. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -105,6 +105,13 @@ Mechanics revision 33 applies Sultan Saladin's personal multiplier in ordinary
 military flanking. Existing support and religious-combat consumers remain in
 their domains. This adds no stored state or RNG draws; combined bonus arithmetic
 follows the documented [combat profile](sultan-saladin-combat.md).
+
+Mechanics revision 34 connects Bakuhan to recurring Tourism. One shared
+rival-route modifier cancels the normal route bonus while retaining other
+bonuses. After Flight, eligible capital-area cities contribute district Tourism
+through the existing source collector. No extra Game fields or random draws are
+introduced. See [Tokugawa Tourism](tokugawa-tourism.md) for the district and
+capital lifecycle profile and direct-grant exemptions.
 
 
 `Command::ImproveTile {builder,plot,improvement}` requires an explicit target.

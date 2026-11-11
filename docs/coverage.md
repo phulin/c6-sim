@@ -107,3 +107,9 @@ the underlying damage formula remains approximate.
 military flanking alongside existing support and religious adjacency. Shared
 combat owns contributor eligibility and damage; combined promotion/leader/empire
 stacking remains an explicit approximate profile.
+
+[Tokugawa Tourism](tokugawa-tourism.md) cancels the ordinary rival-specific
+route bonus and adds post-Flight district Tourism in capital-area cities through
+the shared source collector. It preserves other route/global bonuses and direct
+concert/project grants. District eligibility and capital lifecycle follow the
+linked profile; this is not complete Japan coverage.
