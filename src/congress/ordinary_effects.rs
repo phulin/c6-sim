@@ -36,6 +36,7 @@ pub fn on_district_completed(game: &mut Game, actor: PlayerId, district: Distric
 }
 pub(crate) fn on_event(game: &mut Game, event: &crate::engine::GameEvent) {
     use crate::engine::GameEvent;
+    super::emergency_on_event(game, event);
     if let GameEvent::ProductionCompleted {
         actor,
         city,

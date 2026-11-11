@@ -39,13 +39,7 @@ pub enum EmergencyKind {
 }
 impl EmergencyKind {
     pub fn supported(&self) -> bool {
-        matches!(
-            self,
-            Self::Aid { .. }
-                | Self::MilitaryAid { .. }
-                | Self::Military { .. }
-                | Self::Religious { .. }
-        )
+        true
     }
 
     pub fn victim(&self) -> PlayerId {
@@ -201,9 +195,11 @@ pub fn city_captured(game: &mut Game, city: CityId, victim: PlayerId, aggressor:
         majors(game)
             .into_iter()
             .filter(|id| {
-                game.players
-                    .get(*id)
-                    .is_some_and(|p| p.envoys.get(&victim).copied().unwrap_or(0) > 0)
+                *id != aggressor
+                    && game
+                        .players
+                        .get(*id)
+                        .is_some_and(|p| p.envoys.get(&victim).copied().unwrap_or(0) > 0)
             })
             .collect()
     } else {
@@ -243,12 +239,26 @@ pub fn nuclear_used(game: &mut Game, aggressor: PlayerId, affected: &[PlayerId])
     let Some(city) = game.players.get(aggressor).and_then(|p| p.capital) else {
         return;
     };
-    let eligible: Vec<_> = affected
-        .iter()
-        .copied()
-        .filter(|id| *id != aggressor && majors(game).contains(id))
+    // Public summaries do not fully specify Gathering Storm sponsorship.
+    // Independent profile: any living major with contact may sponsor an actual
+    // detonation; affected majors take precedence as the representative victim.
+    let eligible: Vec<_> = majors(game)
+        .into_iter()
+        .filter(|id| {
+            *id != aggressor
+                && (affected.contains(id)
+                    || game
+                        .players
+                        .get(*id)
+                        .is_some_and(|p| p.met.contains(&aggressor)))
+        })
         .collect();
-    if let Some(&victim) = eligible.first() {
+    let victim = affected
+        .iter()
+        .find(|id| eligible.contains(id))
+        .copied()
+        .or_else(|| eligible.first().copied());
+    if let Some(victim) = victim {
         opportunity(
             game,
             EmergencyKind::Nuclear {
@@ -267,7 +277,10 @@ pub fn war_declared(
     aggressor: PlayerId,
     previous_alliance_level: u32,
 ) {
-    if previous_alliance_level >= 2
+    if victim != aggressor
+        && majors(game).contains(&victim)
+        && majors(game).contains(&aggressor)
+        && previous_alliance_level >= 2
         && let Some(city) = game.players.get(aggressor).and_then(|p| p.capital)
     {
         opportunity(
@@ -308,6 +321,9 @@ fn reason_valid(game: &Game, kind: &EmergencyKind) -> bool {
     }
 }
 fn eligible(game: &Game, actor: PlayerId, kind: &EmergencyKind) -> bool {
+    if !majors(game).contains(&actor) {
+        return false;
+    }
     if actor == kind.victim() && kind.aid() {
         return false;
     }
@@ -315,13 +331,11 @@ fn eligible(game: &Game, actor: PlayerId, kind: &EmergencyKind) -> bool {
         if actor == target {
             return false;
         }
-        if !matches!(
-            kind,
-            EmergencyKind::Betrayal { .. } | EmergencyKind::MilitaryAid { .. }
-        ) && game
-            .diplomacy
-            .relation(actor, target)
-            .is_some_and(|r| r.friendship || r.alliance)
+        if !matches!(kind, EmergencyKind::Betrayal { .. })
+            && game
+                .diplomacy
+                .relation(actor, target)
+                .is_some_and(|r| r.friendship || r.alliance)
         {
             return false;
         }
@@ -331,12 +345,22 @@ fn eligible(game: &Game, actor: PlayerId, kind: &EmergencyKind) -> bool {
     };
     match *kind {
         EmergencyKind::CityState { victim, .. } => {
-            player.met.contains(&victim) && player.envoys.get(&victim).copied().unwrap_or(0) > 0
+            player.met.contains(&victim)
+                && (player.envoys.get(&victim).copied().unwrap_or(0) > 0
+                    || game
+                        .systems
+                        .congress
+                        .opportunities
+                        .iter()
+                        .any(|o| o.kind == *kind && o.eligible_proposers.contains(&actor)))
         }
         EmergencyKind::Religious { city, religion, .. } => {
             player.met.contains(&kind.victim())
                 && player.religion != Some(religion)
                 && game.cities.get(city).is_some()
+        }
+        EmergencyKind::Nuclear { aggressor, .. } | EmergencyKind::Betrayal { aggressor, .. } => {
+            actor == kind.victim() || player.met.contains(&aggressor)
         }
         _ => actor == kind.victim() || player.met.contains(&kind.victim()),
     }
@@ -417,7 +441,11 @@ pub(super) fn validate_emergency(
                 .competitions
                 .get(competition)
                 .ok_or("unknown emergency")?;
-            if c.resolved
+            if game
+                .players
+                .get(actor)
+                .is_none_or(|p| !p.alive || p.kind != PlayerKind::Major)
+                || c.resolved
                 || c.started
                 || c.opens > game.turn
                 || !c.invited.contains(&actor)
@@ -542,12 +570,13 @@ pub fn record_emergency_contribution(
     target: PlayerId,
     points: i32,
 ) {
-    if points <= 0 {
+    if points <= 0 || game.players.get(actor).is_none_or(|p| !p.alive) {
         return;
     }
     for c in &mut game.systems.congress.competitions {
         if c.started
             && !c.resolved
+            && c.deadline > game.turn
             && c.kind.aggressor() == Some(target)
             && !c.kind.aid()
             && c.responses.get(&actor) == Some(&true)
@@ -624,11 +653,15 @@ pub(super) fn emergency_round(game: &mut Game) -> Vec<String> {
                     .sum::<u64>()
             };
             let (yes, no) = (sum(true), sum(false));
-            let best = c.ballots.iter().max_by(|(a, b), (d, e)| {
-                (i64::from(b.cost) * i64::from(e.favor_before.max(1)))
-                    .cmp(&(i64::from(e.cost) * i64::from(b.favor_before.max(1))))
-                    .then_with(|| d.cmp(a))
-            });
+            let best = c
+                .ballots
+                .iter()
+                .filter(|(id, _)| game.players.get(**id).is_some_and(|p| p.alive))
+                .max_by(|(a, b), (d, e)| {
+                    (i64::from(b.cost) * i64::from(e.favor_before.max(1)))
+                        .cmp(&(i64::from(e.cost) * i64::from(b.favor_before.max(1))))
+                        .then_with(|| d.cmp(a))
+                });
             let passed =
                 yes > no || (yes == no && best.is_some_and(|(_, b)| b.cost > 0 && b.approve));
             let refunds: Vec<_> = c
@@ -647,17 +680,19 @@ pub(super) fn emergency_round(game: &mut Game) -> Vec<String> {
                 events.push("Emergency proposal rejected".into());
                 continue;
             }
+            let previous_movement = emergency_movement_grants(game);
             let duration = scaled_turns(game, game.systems.congress.competitions[i].kind.turns());
             let c = &mut game.systems.congress.competitions[i];
             c.started = true;
             c.deadline = game.turn.saturating_add(duration);
             c.last_scored_turn = game.turn;
             for (&id, &join) in &c.responses {
-                if join {
+                if join && game.players.get(id).is_some_and(|p| p.alive) {
                     c.scores.entry(id).or_default();
                 }
             }
             start_emergency_diplomacy(game, i);
+            reconcile_emergency_movement_grants(game, previous_movement);
             events.push("Emergency started".into());
         }
         score_emergency_round(game, i);
@@ -679,6 +714,10 @@ pub(super) fn emergency_round(game: &mut Game) -> Vec<String> {
             EmergencyKind::Religious { .. } => c.away_turns >= scaled_turns(game, 16),
             _ => false,
         };
+        let success = success
+            && c.kind
+                .city()
+                .is_none_or(|city| !game.systems.pending_captures.contains_key(&city));
         if !success && game.turn < c.deadline {
             continue;
         }
@@ -694,7 +733,7 @@ fn start_emergency_diplomacy(game: &mut Game, index: usize) {
     let members: Vec<_> = c
         .responses
         .iter()
-        .filter(|(_, join)| **join)
+        .filter(|(id, join)| **join && game.players.get(**id).is_some_and(|p| p.alive))
         .map(|(id, _)| *id)
         .collect();
     let target = c.kind.aggressor();
@@ -702,12 +741,20 @@ fn start_emergency_diplomacy(game: &mut Game, index: usize) {
     let mut borders = BTreeMap::new();
     for &actor in &members {
         if !religious && let Some(target) = target {
-            game.diplomacy.relation_mut(actor, target).at_war = true;
+            crate::diplomacy::enact_emergency_war(game, actor, target);
         }
         for &other in &members {
             if actor < other {
+                let key = Diplomacy::key(actor, other);
+                let baseline = game
+                    .systems
+                    .congress
+                    .competitions
+                    .iter()
+                    .filter(|c| c.started && !c.resolved)
+                    .find_map(|c| c.previous_open_borders.get(&key).copied());
                 let relation = game.diplomacy.relation_mut(actor, other);
-                borders.insert(Diplomacy::key(actor, other), relation.open_borders);
+                borders.insert(key, baseline.unwrap_or(relation.open_borders));
                 relation.at_war = false;
                 relation.open_borders = true;
             }
@@ -730,7 +777,7 @@ fn start_emergency_diplomacy(game: &mut Game, index: usize) {
             .map(|(id, _)| id)
             .collect();
         for route in routes {
-            game.trade_routes.remove(route);
+            crate::trade::cancel(game, route);
         }
     }
 }
@@ -742,7 +789,7 @@ fn score_emergency_round(game: &mut Game, index: usize) {
     let kind = c.kind.clone();
     let mut scores = vec![];
     for (&actor, &joined) in &c.responses {
-        if !joined {
+        if !joined || game.players.get(actor).is_none_or(|p| !p.alive) {
             continue;
         }
         let score = if kind.aid() {
@@ -808,6 +855,7 @@ fn score_emergency_round(game: &mut Game, index: usize) {
     }
 }
 fn finish_emergency(game: &mut Game, index: usize, success: bool, events: &mut Vec<String>) {
+    let previous_movement = emergency_movement_grants(game);
     let c = &mut game.systems.congress.competitions[index];
     c.resolved = true;
     let kind = c.kind.clone();
@@ -820,7 +868,7 @@ fn finish_emergency(game: &mut Game, index: usize, success: bool, events: &mut V
         .collect();
     let contributors: BTreeSet<_> = scores
         .iter()
-        .filter(|(_, score)| **score > 0)
+        .filter(|(id, score)| **score > 0 && game.players.get(**id).is_some_and(|p| p.alive))
         .map(|(id, _)| *id)
         .collect();
     let previous = c.previous_open_borders.clone();
@@ -851,7 +899,10 @@ fn finish_emergency(game: &mut Game, index: usize, success: bool, events: &mut V
                     crate::culture::create_relic(game, actor, None);
                 }
             }
-        } else if let Some(target) = kind.aggressor() {
+        } else if let Some(target) = kind
+            .aggressor()
+            .filter(|id| game.players.get(*id).is_some_and(|p| p.alive))
+        {
             add_favor(game, target, 200);
         }
         if let Some(armed) = kind.armed() {
@@ -899,6 +950,7 @@ fn finish_emergency(game: &mut Game, index: usize, success: bool, events: &mut V
             }
         }
     }
+    reconcile_emergency_movement_grants(game, previous_movement);
     events.push(format!(
         "Emergency completed: {kind:?}, members won: {success}"
     ));
@@ -936,7 +988,6 @@ pub(super) fn validate_emergency_state(game: &Game) -> Result<(), String> {
             || c.kind
                 .aggressor()
                 .is_some_and(|id| !game.players.contains(id))
-            || c.kind.city().is_some_and(|id| !game.cities.contains(id))
             || c.responses.keys().any(|id| !c.invited.contains(id))
             || c.scores.iter().any(|(id, score)| {
                 c.responses.get(id) != Some(&true) || (!c.kind.aid() && *score < 0)

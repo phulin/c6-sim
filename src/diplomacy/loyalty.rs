@@ -82,7 +82,8 @@ pub fn loyalty_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> LoyaltyB
         } else {
             0
         },
-        congress: crate::congress::loyalty_delta(game, c.owner),
+        congress: crate::congress::loyalty_delta(game, c.owner)
+            + crate::congress::emergency_city_loyalty(game, city),
         ..LoyaltyBreakdown::default()
     };
     use crate::ordinary_content::{
@@ -188,7 +189,12 @@ pub fn citizen_pressure(game: &Game, city: CityId) -> BTreeMap<PlayerId, i64> {
         };
         let value = i64::from(source.population)
             * i64::from(10 - distance)
-            * i64::from(factor + capital)
+            * i64::from(
+                (factor
+                    + capital
+                    + crate::congress::emergency_loyalty_pressure_delta(game, source.owner))
+                .max(0),
+            )
             * i64::from(project);
         *pressure.entry(source.owner).or_default() += value;
     }

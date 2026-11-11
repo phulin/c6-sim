@@ -332,8 +332,8 @@ pub fn recruitment_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
             .copied()
             .unwrap_or(0)
         - empire_bonus(game, actor, EmpireBonusKind::FreePeoplePoints))
-        .saturating_sub(crate::congress::great_person_cost_credit(game, actor))
-        .max(0)
+    .saturating_sub(crate::congress::great_person_cost_credit(game, actor))
+    .max(0)
 }
 pub fn remaining_prophets(game: &Game) -> usize {
     let cap = crate::religion::religion_limit(game);
@@ -944,7 +944,7 @@ pub(super) fn activate(
                                 .and_then(|c| game.board.distance(c.plot, plot))
                         })
                         .unwrap();
-                    game.board.get_mut(plot).unwrap().owner = Some(actor);
+                    crate::lifecycle::set_plot_owner(game, plot, Some(actor));
                     game.cities.get_mut(c).unwrap().territory.insert(plot);
                 }
                 PersonEffect::CityStateEnvoys(n) => {

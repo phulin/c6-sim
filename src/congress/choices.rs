@@ -53,6 +53,8 @@ mod tests {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PublicView {
     pub actor: crate::ids::PlayerId,
+    #[serde(default)]
+    pub emergencies: Vec<super::EmergencyView>,
     pub active: Vec<super::Enactment>,
     /// Public leaderboards and clocks for the current and completed competitions.
     #[serde(default)]
@@ -75,6 +77,7 @@ pub fn observe(
 ) -> PublicView {
     let mut view = PublicView {
         actor,
+        emergencies: super::emergency_views(game),
         active: game
             .systems
             .congress
@@ -84,8 +87,20 @@ pub fn observe(
             .cloned()
             .collect(),
         scored: game.systems.congress.scored.clone(),
-        bonuses: game.systems.congress.bonuses.get(&actor).cloned().unwrap_or_default(),
-        prize_credits: game.systems.congress.prize_credits.get(&actor).cloned().unwrap_or_default(),
+        bonuses: game
+            .systems
+            .congress
+            .bonuses
+            .get(&actor)
+            .cloned()
+            .unwrap_or_default(),
+        prize_credits: game
+            .systems
+            .congress
+            .prize_credits
+            .get(&actor)
+            .cloned()
+            .unwrap_or_default(),
         ballots: super::ballot_options(rules, game, actor),
         ..Default::default()
     };

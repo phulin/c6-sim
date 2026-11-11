@@ -253,7 +253,8 @@ fn recover_unit(
     let heal_bonus = crate::tactics::heal_bonus(rules, game, id)
         + crate::religion::healing_bonus(rules, game, unit)
         + crate::culture::healing_bonus(rules, game, id)
-        + crate::geography::healing_bonus(game, id);
+        + crate::geography::healing_bonus(game, id)
+        + crate::congress::emergency_healing(game, actor, unit.plot);
     let unit = game.units.get_mut(id).unwrap();
     let rested = unit.has_full_movement(movement) && unit.attacks_remaining == attacks;
     if can_heal && (rested || unit.fortified || active_heal) {

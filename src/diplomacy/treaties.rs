@@ -315,6 +315,9 @@ fn validate_offer_mode(
     if war != give.peace {
         return Err("wartime deals must mutually conclude peace".into());
     }
+    if give.peace && crate::congress::emergency_war_locked(game, actor, target) {
+        return Err("active emergency requires war with its target".into());
+    }
     if give.peace
         && game
             .systems
@@ -406,6 +409,9 @@ pub fn has_open_borders(rules: &Ruleset, game: &Game, owner: PlayerId, visitor: 
     }
     if crate::systems::is_at_war(game, owner, visitor) {
         return false;
+    }
+    if crate::congress::emergency_peace_locked(game, owner, visitor) {
+        return true;
     }
     if game
         .players
@@ -526,7 +532,8 @@ pub(super) fn validate_war(
     target: PlayerId,
     casus_belli: CasusBelli,
 ) -> Result<(), String> {
-    if !contact(game, actor, target)
+    if crate::congress::emergency_peace_locked(game, actor, target)
+        || !contact(game, actor, target)
         || crate::systems::is_at_war(game, actor, target)
         || game
             .diplomacy
@@ -576,6 +583,12 @@ fn begin_war(
     } else {
         vec![]
     };
+    let previous_alliance_level = game
+        .systems
+        .diplomacy
+        .alliances
+        .get(&Diplomacy::key(actor, target))
+        .map_or(0, |a| u32::from(a.level()));
     let new_war = !crate::systems::is_at_war(game, actor, target);
     game.players.get_mut(actor).unwrap().met.insert(target);
     game.players.get_mut(target).unwrap().met.insert(actor);
@@ -627,6 +640,9 @@ fn begin_war(
             casus_belli,
         },
     );
+    if new_war && aggression {
+        crate::congress::war_declared(game, target, actor, previous_alliance_level);
+    }
     if new_war {
         record_gossip(game, actor, GossipKind::WarDeclared { target }, 0);
         crate::engine::emit_game_event(
@@ -987,6 +1003,7 @@ fn validate_extended_terms(
     for &target in &t.joint_wars {
         if target == from
             || target == to
+            || crate::congress::emergency_peace_locked(game, from, target)
             || !game
                 .players
                 .get(from)
@@ -1344,9 +1361,11 @@ pub fn record_city_capture(
     }
 }
 pub fn record_city_liberation(game: &mut Game, liberator: PlayerId, city: CityId) {
-    if game.cities.get(city).is_some_and(|city| {
-        city.owner == city.founder && city.owner != liberator
-    }) {
+    if game
+        .cities
+        .get(city)
+        .is_some_and(|city| city.owner == city.founder && city.owner != liberator)
+    {
         crate::congress::add_favor(game, liberator, 100);
     }
     game.systems.diplomacy.occupations.remove(&city);
@@ -1474,6 +1493,7 @@ pub fn enact_war_obligation(
     target: PlayerId,
 ) -> Result<(), String> {
     if actor == target
+        || crate::congress::emergency_peace_locked(game, actor, target)
         || [actor, target]
             .iter()
             .any(|&p| game.players.get(p).is_none_or(|p| !p.alive))
@@ -1493,6 +1513,24 @@ pub fn enact_war_obligation(
     begin_war(game, actor, target, CasusBelli::Formal, false);
     align_city_state_wars(game);
     Ok(())
+}
+/// Rules-mandated war following an externally approved emergency ballot.
+/// Reuses normal treaty/route cancellation and semantic war callbacks without
+/// asking an NPC policy or triggering unrelated defensive-alliance enrollment.
+pub fn enact_emergency_war(game: &mut Game, actor: PlayerId, target: PlayerId) {
+    if actor == target
+        || [actor, target]
+            .iter()
+            .any(|id| game.players.get(*id).is_none_or(|p| !p.alive))
+    {
+        return;
+    }
+    if !crate::systems::is_at_war(game, actor, target) {
+        begin_war(game, actor, target, CasusBelli::Formal, false);
+    } else {
+        sever_treaties(game, actor, target);
+    }
+    game.diplomacy.relation_mut(actor, target).peace_until = 0;
 }
 /// Liberation is an explicit disposition decision; its resulting peace is mandatory.
 pub fn peace_after_liberation(game: &mut Game, liberator: PlayerId, recipient: PlayerId) {

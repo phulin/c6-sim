@@ -116,11 +116,11 @@ impl StepCost {
         }
     }
 
-    fn remaining(self, unit: &Unit) -> MovementPoints {
+    fn remaining(self, budget: MovementPoints) -> MovementPoints {
         if self.stop {
             MovementPoints::ZERO
         } else {
-            unit.movement.spend(self.price)
+            budget.spend(self.price)
         }
     }
 }
@@ -194,7 +194,8 @@ pub(super) fn truth_cost(
 pub(crate) enum StepPlan {
     Move {
         remaining: MovementPoints,
-        escort: Option<(UnitId, MovementPoints)>,
+        allowance: Option<MovementPoints>,
+        escort: Option<(UnitId, MovementPoints, Option<MovementPoints>)>,
         embarked: bool,
     },
     Stop {
@@ -223,10 +224,9 @@ pub(crate) fn prepare_step(
                 .units
                 .get(&participant.kind)
                 .is_some_and(|def| def.domain == Domain::Land)
-                || participant.movement < MovementPoints::from_whole(2)
                 || !known_tunnel(game, unit.owner, participant.plot, to)
             {
-                return Err("tunnel traversal requires a land unit and two movement points".into());
+                return Err("tunnel traversal requires a land unit and a known exit".into());
             }
         }
     }
@@ -275,17 +275,24 @@ fn resolve_step(
     };
     let remaining = |id| {
         let unit = game.units.get(id).ok_or("missing movement participant")?;
+        if unit.movement.is_empty() {
+            return Err("movement participant has no movement");
+        }
+        let delta = crate::congress::emergency_movement_bonus(game, unit.owner, to)
+            - crate::congress::emergency_movement_bonus(game, unit.owner, unit.plot);
+        let budget = unit.movement.with_whole_bonus(delta);
         let full = unit
             .movement_start
-            .or_else(|| super::unit_stats(rules, game, id).map(|s| s.movement));
-        if member_affordability(Some(cost), unit.movement, full) != Affordability::Affordable {
+            .or_else(|| super::unit_stats(rules, game, id).map(|s| s.movement))
+            .map(|allowance| allowance.with_whole_bonus(delta));
+        if member_affordability(Some(cost), budget, full) != Affordability::Affordable {
             return Err("insufficient movement for terrain");
         }
-        Ok(cost.remaining(unit))
+        Ok((cost.remaining(budget), full))
     };
-    let own_remaining = remaining(id)?;
+    let (own_remaining, allowance) = remaining(id)?;
     let escort_remaining = escort
-        .map(|peer| remaining(peer).map(|budget| (peer, budget)))
+        .map(|peer| remaining(peer).map(|(budget, allowance)| (peer, budget, allowance)))
         .transpose()?;
     if hidden_block {
         return Ok(StepPlan::Stop { escort });
@@ -293,6 +300,7 @@ fn resolve_step(
     let definition = &rules.units[&game.units.get(id).unwrap().kind];
     Ok(StepPlan::Move {
         remaining: own_remaining,
+        allowance,
         escort: escort_remaining,
         embarked: definition.domain == Domain::Land
             && definition.class != UnitClass::GiantDeathRobot
@@ -513,8 +521,46 @@ pub fn observed_affordability(
                 .map(|stats| stats.movement)
         })
     };
+    let movement_delta = |unit: &Unit| {
+        let congress = observation.domains.congress.as_ref()?;
+        let bonus = |plot| {
+            let owner = current_tile(plot)?.owner;
+            Some(
+                congress
+                    .emergencies
+                    .iter()
+                    .filter(|c| {
+                        c.started
+                            && !c.resolved
+                            && c.deadline > observation.turn
+                            && c.members.contains(&unit.owner)
+                            && c.kind.aggressor() == owner
+                    })
+                    .map(|c| {
+                        c.kind
+                            .armed()
+                            .map_or(0, crate::congress::ArmedKind::active_movement)
+                    })
+                    .sum::<i32>(),
+            )
+        };
+        Some(bonus(to)? - bonus(unit.plot)?)
+    };
+    let affordability = |cost, id, unit: &Unit| {
+        if unit.movement.is_empty() {
+            return Affordability::Unaffordable;
+        }
+        let Some(delta) = movement_delta(unit) else {
+            return Affordability::Unresolved;
+        };
+        member_affordability(
+            cost,
+            unit.movement.with_whole_bonus(delta),
+            full(id, unit).map(|allowance| allowance.with_whole_bonus(delta)),
+        )
+    };
     let own = cost(id, unit);
-    let own_affordability = member_affordability(own, unit.movement, full(id, unit));
+    let own_affordability = affordability(own, id, unit);
     let Some(tactics) = &observation.domains.tactics else {
         return own_affordability.and(Affordability::Unresolved);
     };
@@ -533,13 +579,8 @@ pub fn observed_affordability(
     let combined = own
         .zip(cost(escort, peer))
         .map(|(own, peer)| own.with_peer(peer));
-    own_affordability.and(
-        member_affordability(combined, unit.movement, full(id, unit)).and(member_affordability(
-            combined,
-            peer.movement,
-            full(escort, peer),
-        )),
-    )
+    own_affordability
+        .and(affordability(combined, id, unit).and(affordability(combined, escort, peer)))
 }
 
 fn truth_tunnel(game: &Game, from: PlotId, to: PlotId) -> bool {

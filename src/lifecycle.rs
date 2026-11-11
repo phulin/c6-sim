@@ -178,10 +178,14 @@ pub fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), S
         game.systems.environment.reactor_age.remove(&district);
     }
     for plot in state.territory {
+        if game
+            .board
+            .get(plot)
+            .is_some_and(|tile| tile.owner == Some(owner))
+        {
+            set_plot_owner(game, plot, None);
+        }
         if let Some(tile) = game.board.get_mut(plot) {
-            if tile.owner == Some(owner) {
-                tile.owner = None;
-            }
             if tile.city == Some(city) {
                 tile.city = None;
             }
@@ -239,9 +243,27 @@ fn lose_city(game: &mut Game, owner: PlayerId, city: CityId) {
     crate::capital::city_lost(game, owner, city);
 }
 
+/// Set plot ownership without changing city territory membership. All callers
+/// retain their own claim/transfer rules; contextual unit grants follow the tile.
+pub(crate) fn set_plot_owner(game: &mut Game, plot: PlotId, owner: Option<PlayerId>) {
+    let previous = game.board.get(plot).expect("valid ownership plot").owner;
+    if previous == owner {
+        return;
+    }
+    game.board.get_mut(plot).unwrap().owner = owner;
+    crate::congress::emergency_plot_owner_changed(game, plot, previous);
+}
 fn claim_territory(game: &mut Game, city: CityId, owner: PlayerId) {
-    for &plot in &game.cities.get(city).unwrap().territory {
-        game.board.get_mut(plot).unwrap().owner = Some(owner);
+    let plots: Vec<_> = game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .collect();
+    for plot in plots {
+        set_plot_owner(game, plot, Some(owner));
     }
 }
 

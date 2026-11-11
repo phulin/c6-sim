@@ -694,18 +694,23 @@ fn apply_move(
     match plan {
         query::movement::StepPlan::Move {
             remaining,
+            allowance,
             escort,
             embarked,
         } => {
             let u = game.units.get_mut(unit).unwrap();
             u.plot = to;
             u.movement = remaining;
+            u.movement_start = allowance;
             u.fortified = false;
             u.fortified_turns = 0;
             u.asleep = false;
             u.embarked = embarked;
-            if let Some((other, remaining)) = escort {
+            if let Some((other, remaining, allowance)) = escort {
                 crate::tactics::move_escort(rules, game, other, to, remaining);
+                if let Some(peer) = game.units.get_mut(other) {
+                    peer.movement_start = allowance;
+                }
             }
             events.extend(crate::tactics::on_unit_enter(rules, game, unit));
             crate::geography::unit_moved(rules, game, unit);

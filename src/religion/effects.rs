@@ -329,7 +329,7 @@ pub fn district_completed(rules: &Ruleset, game: &mut Game, city: CityId, distri
             .unwrap()
             .territory
             .insert(p);
-        game.board.get_mut(p).unwrap().owner = Some(owner);
+        crate::lifecycle::set_plot_owner(game, p, Some(owner));
     }
 }
 /// Public pressure addition, used by civilization and city-state abilities.

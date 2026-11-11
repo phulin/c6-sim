@@ -487,7 +487,10 @@ pub fn record_combat(
     let points = (base * (if foreign { 2 } else { 1 }) + if lost { base * 3 } else { 0 })
         * crate::civilization::complete::weariness_percent(game, actor, opponent)
         / 100
-        * (100 + government_modifier + policy_modifier
+        * (100
+            + government_modifier
+            + policy_modifier
+            + crate::congress::emergency_weariness_percent(game, actor, opponent)
             - crate::culture::empire_bonus(
                 game,
                 actor,

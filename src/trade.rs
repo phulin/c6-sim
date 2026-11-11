@@ -359,7 +359,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                 .min()
                 .map(|(_, id)| id);
             if let Some(city) = city {
-                game.board.get_mut(plot).unwrap().owner = Some(actor);
+                crate::lifecycle::set_plot_owner(game, plot, Some(actor));
                 game.cities.get_mut(city).unwrap().territory.insert(plot);
             }
         }

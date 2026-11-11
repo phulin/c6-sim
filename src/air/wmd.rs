@@ -144,10 +144,11 @@ pub(super) fn validate_launch(
     let victims = victims(game, plot, radius);
     if victims.iter().any(|&p| {
         p != actor
-            && game
-                .diplomacy
-                .relation(actor, p)
-                .is_some_and(|r| r.friendship || r.alliance || r.peace_until > game.turn)
+            && (crate::congress::emergency_peace_locked(game, actor, p)
+                || game
+                    .diplomacy
+                    .relation(actor, p)
+                    .is_some_and(|r| r.friendship || r.alliance || r.peace_until > game.turn))
     }) {
         return Err("nuclear blast would violate protected diplomatic relationship".into());
     }
@@ -232,6 +233,8 @@ pub(super) fn launch(
     if intercepted {
         return;
     }
+    let affected_players: Vec<_> = victims(game, plot, radius).into_iter().collect();
+    crate::congress::nuclear_used(game, actor, &affected_players);
     let radius = if d == Device::Nuclear { 1 } else { 2 };
     let duration = if d == Device::Nuclear { 10 } else { 20 };
     let plots = affected(game, plot, radius);

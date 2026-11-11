@@ -125,9 +125,7 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
     }
     let foreign = a.owner != b.owner;
     let mut out = districts(rules, game, route.destination, foreign);
-    if foreign
-        && let Some(state) = game.systems.diplomacy.city_states.get(&b.owner)
-    {
+    if foreign && let Some(state) = game.systems.diplomacy.city_states.get(&b.owner) {
         use crate::diplomacy::CityStateCategory::*;
         let yield_amount = match state.category {
             Scientific => &mut out.science,
@@ -234,6 +232,8 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
     );
     out += crate::environment::dedication_trade_yields(rules, game, a.owner, route.destination);
     out += crate::congress::trade_yields(game, b.owner);
+    out.production += crate::congress::emergency_trade_production(game, a.owner, b.owner);
+    out.gold += crate::congress::emergency_citystate_trade_gold(game, a.owner, route.destination);
     out += shared_policy_yields(rules, game, a.owner, b.owner, false);
     if foreign {
         out.gold += crate::geography::trade_gold_bonus(game, route.origin);

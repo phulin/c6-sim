@@ -93,8 +93,12 @@ impl ArmedResult {
             0
         }
     }
-    pub fn target_city_state_trade_gold(&self, actor: PlayerId) -> i32 {
-        if !self.members_won && self.kind == ArmedKind::CityState && actor == self.target {
+    pub fn target_city_state_trade_gold(&self, actor: PlayerId, destination: CityId) -> i32 {
+        if !self.members_won
+            && self.kind == ArmedKind::CityState
+            && actor == self.target
+            && destination == self.city
+        {
             200
         } else {
             0

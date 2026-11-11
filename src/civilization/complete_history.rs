@@ -689,7 +689,7 @@ pub(crate) fn city_culture_bomb(
                 c.territory.remove(&id);
                 c.worked_plots.remove(&id);
             }
-            g.board.get_mut(id).unwrap().owner = Some(actor);
+            crate::lifecycle::set_plot_owner(g, id, Some(actor));
             g.cities.get_mut(city).unwrap().territory.insert(id);
         }
     }

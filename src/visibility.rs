@@ -227,7 +227,10 @@ fn unit_visible_in(
         return true;
     }
     game.units.iter().any(|(detector, own)| {
-        if own.owner != actor || own.kind == "spy" {
+        if (own.owner != actor
+            && !crate::congress::emergency_vision_partners(game, actor).contains(&own.owner))
+            || own.kind == "spy"
+        {
             return false;
         }
         let distance = game.board.distance(own.plot, unit.plot).unwrap_or(u32::MAX);
@@ -247,7 +250,9 @@ fn unit_visible_in(
 /// Approximation: unit-defined sight without elevation occlusion, radius-three around cities.
 pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
     let viewers: Vec<_> = game.players.ids().collect();
-    for id in viewers {
+    // Freeze every player's own sight before sharing: no stale or transitive sight.
+    let mut base_sight = BTreeMap::new();
+    for &id in &viewers {
         let mut visible = BTreeSet::new();
         for (unit_id, unit) in game.units.iter().filter(|(_, u)| {
             u.owner == id
@@ -271,6 +276,15 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
         for (_, city) in game.cities.iter().filter(|(_, c)| c.owner == id) {
             reveal_radius(game, city.plot, 3, false, &mut visible);
             visible.extend(city.territory.iter().copied());
+        }
+        base_sight.insert(id, visible);
+    }
+    for id in viewers {
+        let mut visible = base_sight.get(&id).cloned().unwrap_or_default();
+        for partner in crate::congress::emergency_vision_partners(game, id) {
+            if let Some(sight) = base_sight.get(&partner) {
+                visible.extend(sight.iter().copied());
+            }
         }
         let technologies = &game.players.get(id).unwrap().technologies;
         let known: Vec<_> = visible

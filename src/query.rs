@@ -438,7 +438,8 @@ fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Uni
         + crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind)
         + crate::rock_bands::movement_bonus(game, id)
         + crate::religion::movement_bonus(rules, game, unit)
-        + crate::ordinary_content::unit_movement_bonus(rules, game, id);
+        + crate::ordinary_content::unit_movement_bonus(rules, game, id)
+        + crate::congress::emergency_movement_bonus(game, unit.owner, unit.plot);
     let policy_range = if d.ranged > 0 || d.bombard > 0 {
         crate::ordinary_content::active_policy_effects(rules, game, unit.owner)
             .filter_map(|effect| {
