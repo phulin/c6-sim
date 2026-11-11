@@ -58,3 +58,10 @@ current cashflow, savings, installments, downstream religious income, cargo and
 levy cleanup and snapshot continuation. Selection/timing and several public-rule
 edge cases follow their documented profiles. These additions do not establish
 complete standard-game or optional-mode coverage.
+
+
+Financial roles are explicit in [bankruptcy](bankruptcy.md): major civilizations
+and city-states use the modeled ordinary budget; official Barbarian/Free City
+financial behavior remains unresolved. [Hanno’s naval grant](hanno-grant.md) now
+respects installed civilization availability/replacements; era-based progression
+and deterministic equal-era ties remain documented simulator choices.

@@ -468,3 +468,12 @@ territory. Pillage, repair and city ownership derive current benefits without an
 award ledger. City transfer now receives Ruleset so installed owner-change rules
 resolve with ownership; physical capture effects are not hidden in an unchecked
 legacy API. Capture and economic eligibility remain separate declarations.
+
+
+The financial role belongs to PlayerKind: ordinary Gold budgets cover major
+civilizations and city-states. Camp and Free City simulation keeps its existing
+Gold income, strategic upkeep and power paths without imposing an unmodeled
+sovereign treasury. This is an explicit simulator profile, not a verified native
+exemption. Hanno’s naval gift resolves installed civilization availability
+before either admission or expenditure; no default foreign unique is fabricated.
+[Gift progression](hanno-grant.md) records the remaining era-selection inference.
