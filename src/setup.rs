@@ -506,7 +506,13 @@ pub fn new_game_with_roster(
             ..Player::default()
         });
     }
-    crate::geography::initialize(rules, &mut game);
+    // Natural lake wonders can replace land with Coast, so reserve the balanced
+    // center and first ring until automatic geography placement has finished.
+    let balanced_starts = starts
+        .iter()
+        .flat_map(|&start| std::iter::once(start).chain(game.board.neighbors(start)))
+        .collect();
+    crate::geography::initialize_preserving(rules, &mut game, &balanced_starts);
     crate::npc::seed_map(
         rules,
         &mut game,

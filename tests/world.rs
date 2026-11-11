@@ -64,8 +64,17 @@ fn major_starts_are_fertile_separated_and_have_both_units() {
                 game.board
                     .neighbors(start)
                     .iter()
-                    .all(|n| query::is_passable_land(game.board.get(*n).unwrap()))
+                    .all(|n| query::is_passable_land(game.board.get(*n).unwrap())),
+                "seed {seed}, player {id:?}, start {start:?} lost its balanced land ring"
             );
+            // Seed 9 formerly placed Lake Retba on player 3's first ring,
+            // turning balanced Grassland into Coast after start selection.
+            for plot in std::iter::once(start).chain(game.board.neighbors(start)) {
+                assert!(
+                    c6_sim::geography::natural_wonder_at(&game, plot).is_none(),
+                    "seed {seed}, player {id:?}: generated wonder replaced start patch {plot:?}"
+                );
+            }
             assert!(query::tile_yields(&rules, &game, start).food >= 200);
             for previous in &starts {
                 assert!(game.board.distance(start, *previous).unwrap() >= 4);

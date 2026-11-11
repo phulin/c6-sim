@@ -202,7 +202,17 @@ fn footprint_valid(board: &Board, tiles: &BTreeSet<PlotId>, shape: Shape) -> boo
         .any(|p| (0..6).any(|r| footprint(board, *p, shape, r).as_ref() == Some(tiles)))
 }
 /// Independent map script: land components, split large landmasses by two seeded Voronoi regions.
-pub fn initialize(_rules: &Ruleset, game: &mut Game) {
+pub fn initialize(rules: &Ruleset, game: &mut Game) {
+    initialize_preserving(rules, game, &BTreeSet::new());
+}
+
+/// Setup reserves its balanced starting patches from generated wonder footprints.
+/// Explicit placement remains available independently of these transient reservations.
+pub(crate) fn initialize_preserving(
+    _rules: &Ruleset,
+    game: &mut Game,
+    reserved: &BTreeSet<PlotId>,
+) {
     if game.systems.geography.initialized {
         return;
     }
@@ -269,6 +279,9 @@ pub fn initialize(_rules: &Ruleset, game: &mut Game) {
         for step in 0..game.board.plots.len() as u32 {
             let anchor = PlotId((offset + step) % game.board.plots.len() as u32);
             if let Some(v) = footprint(&game.board, anchor, d.shape, 0) {
+                if v.iter().any(|p| reserved.contains(p)) {
+                    continue;
+                }
                 if v.iter().any(|p| {
                     game.systems.geography.wonders.values().any(|w| {
                         w.tiles
