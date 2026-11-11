@@ -2563,3 +2563,15 @@ query fixtures do not systematically cover all nine government clauses or
 religious conversion edge cases; focused action/turn tests supply those checks.
 Government Plaza lifecycle work remains off-tree and excluded from this pin.
 Full official gameplay remains incomplete.
+
+
+At the committed test-correction pin
+`b70328c7d3ccbb14522444ff691d1e18f4a72cd0` (production still `e9cbe9e`),
+`cargo test --locked --doc` passed with zero doctests and
+`cargo clippy --locked --all-targets -- -D warnings` passed. Logs:
+`/tmp/c6sim-contract-check-wvy061ua`, metadata
+`c6sim-contract-b70328c7d3cc`, shared target, incremental 0 and dev debug 0.
+This includes CLI-dependent target compilation. Temporary sources were removed
+on terminal success. The earlier full test result remains 1,464/2, with the two
+corrected contracts verified by the 26-test focused run; a passing repeated full
+suite is not claimed. The next Government Plaza checkpoint will rerun it.
