@@ -830,7 +830,11 @@ fn known_bases(rules: &Ruleset, o: &crate::visibility::Observation) -> Vec<(Base
         o.known_tiles
             .iter()
             .filter(|(plot, t)| {
-                t.owner.is_none_or(|owner| owner == o.player_id)
+                // Only intact airstrips need the observed-unit access check.
+                t.improvement
+                    .as_ref()
+                    .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
+                    && t.owner.is_none_or(|owner| owner == o.player_id)
                     && (t.owner.is_some()
                         || !o.units.iter().any(|(id, u)| {
                             o.known_players.get(&u.owner).is_some_and(|p| p.at_war)
@@ -840,9 +844,6 @@ fn known_bases(rules: &Ruleset, o: &crate::visibility::Observation) -> Vec<(Base
                                         .get(id)
                                         .is_some_and(|a| a.base == Base::Airstrip(**plot)))
                         }))
-                    && t.improvement
-                        .as_ref()
-                        .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
             })
             .map(|(plot, _)| (Base::Airstrip(*plot), *plot)),
     );
@@ -920,7 +921,9 @@ pub fn action_options(
     }
     let mut known = Vec::new();
     let mut conditional = Vec::new();
-    let bases = known_bases(rules, o);
+    // Rebase uses published grants. Only a ready fighter's Patrol choices need
+    // remembered base locations; keep other air orders independent of discovery.
+    let mut bases: Option<Vec<(Base, PlotId)>> = None;
     let mut launchers = Vec::new();
     for (id, view) in &o.units {
         let Some(u) = view
@@ -951,7 +954,10 @@ pub fn action_options(
                         }),
                 );
                 if d.class == UnitClass::AirFighter
-                    && let Some((_, home)) = bases.iter().find(|(b, _)| *b == aircraft.base)
+                    && let Some((_, home)) = bases
+                        .get_or_insert_with(|| known_bases(rules, o))
+                        .iter()
+                        .find(|(b, _)| *b == aircraft.base)
                 {
                     known.extend(
                         o.visible

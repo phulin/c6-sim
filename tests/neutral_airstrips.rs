@@ -570,3 +570,49 @@ fn current_permission_excludes_hidden_capacity_and_stale_destroyed_bases() {
         assert_eq!(before, g.rng);
     }
 }
+
+#[test]
+fn exhausted_aircraft_return_order_survives_large_neutral_memory_without_rebase_domain() {
+    use c6_sim::action_space::ActionFamily;
+
+    let (r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    let fighter = unit(&mut g, 0, "fighter", 0);
+    air::reconcile(&r, &mut g);
+    g.systems.air.aircraft.get_mut(&fighter).unwrap().patrol = Some(PlotId(1));
+    let aircraft = g.units.get_mut(fighter).unwrap();
+    aircraft.plot = PlotId(1);
+    aircraft.movement = c6_sim::MovementPoints::ZERO;
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = false;
+    for _ in 0..100 {
+        unit(&mut g, 1, "warrior", 2);
+    }
+    let mut view = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
+    view.domains.air_rebase = None;
+    view.width = 200;
+    view.height = 100;
+    let expected = serde_json::to_value(air::action_options(&r, &view)).unwrap();
+    // Large remembered terrain is irrelevant to an exhausted fighter's return
+    // order. No movement-ready fighter needs remembered bases for Patrol.
+    view.known_tiles
+        .extend((10_000..20_000).map(|id| (PlotId(id), Plot::default())));
+    let before = serde_json::to_value(&view).unwrap();
+    let rng = g.rng.clone();
+    let options = air::action_options(&r, &view);
+    assert_eq!(serde_json::to_value(&options).unwrap(), expected);
+    assert!(
+        options
+            .iter()
+            .any(|f| matches!(&f.choices, ActionFamily::Air(commands)
+        if commands.contains(&Command::ReturnToBase { unit: fighter })))
+    );
+    assert!(
+        !options
+            .iter()
+            .any(|f| matches!(&f.choices, ActionFamily::Air(commands)
+        if commands.iter().any(|command| matches!(command, Command::Rebase { .. }))))
+    );
+    assert!(view.domains.air_rebase.is_none());
+    assert_eq!(serde_json::to_value(&view).unwrap(), before);
+    assert_eq!(g.rng, rng);
+}
