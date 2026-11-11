@@ -282,8 +282,10 @@ fn advanced_war_types_enforce_civics_and_actual_predicates() {
             CasusBelli::Ideological => {
                 g.players.get_mut(PlayerId(0)).unwrap().government = "democracy".into();
                 g.players.get_mut(PlayerId(0)).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(PlayerId(0)).unwrap().government);
+                g.players.get_mut(PlayerId(0)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &g.players.get_mut(PlayerId(0)).unwrap().government);
                 g.players.get_mut(PlayerId(1)).unwrap().government = "communism".into();
                 g.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(PlayerId(1)).unwrap().government);
+                g.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &g.players.get_mut(PlayerId(1)).unwrap().government);
             }
             _ => unreachable!(),
         };

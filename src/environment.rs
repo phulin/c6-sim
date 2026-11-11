@@ -931,13 +931,8 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             p.improvement = None;
             p.wonder = None;
             p.road = crate::RouteTier::None;
-            if let Some(did) = p.district.take()
-                && let Some(d) = game.districts.remove(did)
-            {
-                if let Some(c) = game.cities.get_mut(d.city) {
-                    c.districts.retain(|id| *id != did);
-                }
-                crate::production::district_removed(game, did, &d);
+            if let Some(did) = p.district.take() {
+                crate::lifecycle::remove_district(rules, game, did);
             }
             crate::culture::embark_people_at(game, id);
             crate::bridges::before_removal(rules, game, id);

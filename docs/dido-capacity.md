@@ -9,7 +9,7 @@ The implemented capacity query adds one for each currently owned, completed Gove
 The public ability prose does not settle Dido-specific pillage persistence. The wiki's general discussion of capacity losses from pillaged commercial infrastructure does not establish the Government Plaza behavior. This implementation therefore declares the following simulator profile rather than claiming an exact Civ VI lifecycle:
 
 - Capacity survives district and building pillage while the completed district and installed buildings remain. Repair restores operation but grants no extra capacity.
-- Capacity follows the current city owner, provided that owner currently has Founder of Carthage. Historical builders do not keep the bonus after ownership loss. Removing the trait removes its derived capacity.
+- A city ownership change now destroys its Government Plaza family and buildings through the shared lifecycle boundary. The former owner loses the physical capacity and the recipient inherits none, including a Dido recipient; recapture does not restore it. This replaces the previous approximate capture-retention profile. A newly constructed Plaza has its own physical identity. Removing the trait also removes derived capacity.
 - Removing a building removes its contribution. Removing the district or its city removes all of its contributions. An incomplete district grants nothing, even if an imported malformed snapshot contains installed buildings.
 - Lower capacity does not retroactively cancel active routes. The existing trade validator and command discovery use the shared capacity query to govern new routes. Existing cancellation and route contracts retain their behavior.
 

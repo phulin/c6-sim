@@ -1037,3 +1037,15 @@ pub fn observation_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
     result.actions = Some(action_facts(rules, game, actor));
     result
 }
+
+/// Approximate district destruction: keep stable Work identities and mark only
+/// works in removed building slots lost, using the existing culture tombstones.
+pub(crate) fn on_district_removed(game: &mut Game, district: &crate::model::District) {
+    for (index, work) in game.systems.culture.works.iter().enumerate() {
+        if work.location.city == district.city
+            && district.buildings.is_installed(&work.location.building)
+        {
+            game.systems.culture.destroyed_works.insert(index as u32);
+        }
+    }
+}

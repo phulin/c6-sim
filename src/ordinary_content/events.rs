@@ -326,41 +326,23 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
             item: Production::Building(kind),
             ..
         } => {
-            let base = rules
-                .unique_content
-                .get(kind)
-                .and_then(|d| d.replaces.as_deref())
-                .unwrap_or(kind);
-            if let Some(d) = infrastructure_rule(base) {
-                let identity = (*city, kind.clone());
-                if d.tier > 0
-                    && game
-                        .systems
-                        .ordinary_content
-                        .government_building_titles
-                        .insert(identity)
-                {
-                    game.players.get_mut(*actor).unwrap().governor_titles += 1;
-                    let government = &game.players.get(*actor).unwrap().government;
-                    let earned = rules
-                        .policies
-                        .iter()
-                        .filter(|(_, policy)| {
-                            policy.eligibility.legacy_government.as_ref() == Some(government)
-                        })
-                        .map(|(key, _)| key.clone());
-                    game.systems
-                        .ordinary_content
-                        .legacy_cards
-                        .entry(*actor)
-                        .or_default()
-                        .extend(earned);
-                    if d.key == "intelligence_agency" {
-                        grant_units(rules, game, *actor, *city, "spy", 1)
-                    }
+            if let Some(d) = installed_infrastructure_rule(rules, kind)
+                && d.tier > 0
+            {
+                plaza_title(game, *actor, d.tier);
+                award_legacy(rules, game, *actor, d.tier);
+                // Separate physical-completion callback, even after lifetime rewards.
+                if d.key == "intelligence_agency" {
+                    grant_units(rules, game, *actor, *city, "spy", 1)
                 }
             }
         }
+        GameEvent::ProductionCompleted {
+            actor,
+            item: Production::District { kind, .. },
+            ..
+        } if government_plaza_district(rules, kind) => plaza_title(game, *actor, 0),
+
         GameEvent::ProductionCompleted {
             actor,
             city,
@@ -519,4 +501,46 @@ pub fn wonder_previously_built(game: &Game, key: &str) -> bool {
             .ordinary_content
             .completed_wonder_grants
             .contains(key)
+}
+
+fn plaza_title(game: &mut Game, actor: PlayerId, slot: u8) {
+    if let Some(player) = game.players.get_mut(actor)
+        && game
+            .systems
+            .ordinary_content
+            .government_plaza_titles
+            .insert((actor, slot))
+    {
+        player.governor_titles += 1;
+    }
+}
+fn award_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u8) {
+    let Some(player) = game.players.get(actor) else {
+        return;
+    };
+    if !(1..=3).contains(&tier) || government_tier(rules, &player.government) < tier {
+        return;
+    }
+    let Some(identity) = player.last_adopted_government_by_tier.get(&tier) else {
+        return;
+    };
+    let state = &mut game.systems.ordinary_content;
+    let earned = state.legacy_cards.entry(actor).or_default();
+    if earned.iter().any(|key| {
+        rules
+            .policies
+            .get(key)
+            .and_then(|p| p.eligibility.legacy_government.as_ref())
+            .and_then(|key| rules.governments.get(key))
+            .is_some_and(|d| d.tier == tier)
+    }) {
+        return;
+    }
+    earned.extend(
+        rules
+            .policies
+            .iter()
+            .filter(|(_, p)| p.eligibility.legacy_government.as_ref() == Some(identity))
+            .map(|(k, _)| k.clone()),
+    );
 }

@@ -2111,6 +2111,13 @@ fn add_governments(r: &mut Ruleset) {
         r.governments.insert(
             id.into(),
             GovernmentDef {
+                tier: match id {
+                    "chiefdom" => 0,
+                    "autocracy" | "oligarchy" | "classical_republic" => 1,
+                    "monarchy" | "merchant_republic" | "theocracy" => 2,
+                    "democracy" | "fascism" | "communism" => 3,
+                    _ => 4,
+                },
                 name: name.into(),
                 military_slots: military,
                 economic_slots: economic,

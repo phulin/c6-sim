@@ -99,8 +99,11 @@ follow an explicit approximate profile. [Ordinary Tier 1–3 governments](ordina
 now have their bounded active city, production, combat/experience, trade,
 diplomacy and purchase clauses, plus current slots. Installed definitions replace
 broad placeholders and stock-name fallbacks. Government/card Favor settles once;
-tier-four governments use the same base-Favor owner. Government Plaza legacy
-award lifecycle and paid policy changes remain incomplete.
+tier-four governments use the same base-Favor owner. [Government Plaza lifecycle](government-plaza-lifecycle.md)
+now uses installed tiers, latest adoption identities and independent title/card
+eligibility. It enforces empire uniqueness and shared ownership-change teardown,
+including Dido capacity and explicit Great Work loss. Rebuild/card retention and
+work-loss choices remain approximate; paid policy changes remain incomplete.
 
 [Basil's cavalry city damage](basil-city-damage.md) now reaches ordinary melee
 combat: matching-current-majority cities take normal wall and HP damage from

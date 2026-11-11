@@ -159,6 +159,7 @@ fn recurring_empire_stage_uses_installed_government_and_preserves_instant_credit
         .unwrap()
         .government_history
         .insert("communism".into(), 1);
+    s.game.players.get_mut(a).unwrap().last_adopted_government_by_tier.insert(3, "communism".into());
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -40);
     let local = query::city_yields(&s.rules, &s.game, city).science;
     assert_eq!(

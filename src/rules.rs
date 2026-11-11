@@ -523,6 +523,8 @@ impl ResourceDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GovernmentDef {
+    /// Installed government tier, bounded to 0–4.
+    pub tier: u8,
     #[serde(default)]
     pub abilities: GovernmentAbilities,
     pub name: String,

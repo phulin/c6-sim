@@ -58,7 +58,15 @@ pub fn return_duration(prior_adoptions: u32, speed_percent: u32) -> u32 {
     .div_ceil(100)
     .clamp(3, u64::from(u32::MAX)) as u32
 }
-pub(crate) fn adopt(game: &mut Game, actor: PlayerId, destination: String) {
+pub fn initial_tier_history(rules: &Ruleset, key: &str) -> BTreeMap<u8, String> {
+    rules
+        .governments
+        .get(key)
+        .filter(|d| d.tier > 0)
+        .map(|d| BTreeMap::from([(d.tier, key.to_owned())]))
+        .unwrap_or_default()
+}
+pub(crate) fn adopt(rules: &Ruleset, game: &mut Game, actor: PlayerId, destination: String) {
     let speed = crate::environment::speed_percent(game);
     let p = game.players.get_mut(actor).unwrap();
     let prior = p.government_history.get(&destination).copied().unwrap_or(0);
@@ -71,6 +79,11 @@ pub(crate) fn adopt(game: &mut Game, actor: PlayerId, destination: String) {
     };
     p.government_history
         .insert(destination.clone(), prior.saturating_add(1));
+    let tier = rules.governments[&destination].tier;
+    if tier > 0 {
+        p.last_adopted_government_by_tier
+            .insert(tier, destination.clone());
+    }
     p.government = destination;
     p.policies.clear();
 }
@@ -103,7 +116,10 @@ pub(crate) fn validate(
             crate::model::PlayerKind::Barbarian | crate::model::PlayerKind::FreeCities
         )
     {
-        if p.government_history.is_empty() && !p.in_anarchy() {
+        if p.government_history.is_empty()
+            && p.last_adopted_government_by_tier.is_empty()
+            && !p.in_anarchy()
+        {
             return Ok(());
         }
         return Err("governmentless faction has government history/transition".into());
@@ -118,6 +134,19 @@ pub(crate) fn validate(
             .any(|(key, count)| *count == 0 || !rules.governments.contains_key(key))
     {
         return Err("invalid or missing government adoption history".into());
+    }
+    let selected = rules
+        .governments
+        .get(&p.government)
+        .ok_or("unknown selected government")?;
+    if p.last_adopted_government_by_tier.iter().any(|(tier, key)| {
+        !(1..=4).contains(tier)
+            || rules.governments.get(key).is_none_or(|d| d.tier != *tier)
+            || p.government_history.get(key).copied().unwrap_or(0) == 0
+    }) || selected.tier > 0
+        && p.last_adopted_government_by_tier.get(&selected.tier) != Some(&p.government)
+    {
+        return Err("invalid or missing tier adoption identity".into());
     }
     if let GovernmentPhase::Anarchy {
         remaining_owner_settlements,

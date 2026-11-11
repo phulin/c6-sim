@@ -700,7 +700,7 @@ fn apply_legacy(
             assign_citizens(rules, game, city);
         }
         Command::SetGovernment { government } => {
-            crate::government::adopt(game, actor, government);
+            crate::government::adopt(rules, game, actor, government);
         }
         Command::SetPolicies { policies } => {
             if policies.len() >= 6 {

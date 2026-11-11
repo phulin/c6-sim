@@ -873,6 +873,12 @@ fn district_placement_inner(
         }) { return Err("Canal site belongs to a wonder commitment".into()); }
         return Ok(Some(*id));
     }
+    if crate::ordinary_content::government_plaza_district(rules, kind)
+        && map.districts.values().any(|d| player.cities.contains(&d.city)
+            && crate::ordinary_content::government_plaza_district(rules, d.kind))
+    {
+        return Err("Government Plaza already present in empire".into());
+    }
     if facts.wonder_sites.contains_key(&plot) {
         return Err("wonder construction site reserves district plot".into());
     }

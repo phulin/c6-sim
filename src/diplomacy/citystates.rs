@@ -1014,12 +1014,13 @@ pub fn advance_envoy_influence(rules: &Ruleset, game: &mut Game) {
         .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
         .filter_map(|(id, p)| {
             let policy = crate::ordinary_content::influence_bonus(rules, game, id)?;
-            let (base, threshold, envoys) = match p.government.as_str() {
-                "chiefdom" => (0, 100, 1),
-                "autocracy" | "oligarchy" | "classical_republic" => (3, 100, 1),
-                "monarchy" | "theocracy" | "merchant_republic" => (5, 150, 2),
-                "fascism" | "communism" | "democracy" => (7, 200, 3),
-                _ => (9, 250, 4),
+            let (base, threshold, envoys) = match rules.governments.get(&p.government)?.tier {
+                0 => (0, 100, 1),
+                1 => (3, 100, 1),
+                2 => (5, 150, 2),
+                3 => (7, 200, 3),
+                4 => (9, 250, 4),
+                _ => return None, // Invalid definitions reject at the snapshot boundary.
             };
             let buildings: i32 = p
                 .cities

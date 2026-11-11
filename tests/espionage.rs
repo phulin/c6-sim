@@ -1005,11 +1005,13 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
     let p = game.players.get_mut(actor).unwrap();
     p.government = "democracy".into();
     p.government_history = c6_sim::government::initial_history(&p.government);
+    p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &p.government);
     p.civics
         .extend(["cold_war", "nuclear_program", "cultural_hegemony"].map(String::from));
     let p = game.players.get_mut(defender).unwrap();
     p.government = "democracy".into();
     p.government_history = c6_sim::government::initial_history(&p.government);
+    p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &p.government);
     p.civics.insert("cold_war".into());
     p.technologies
         .extend(["pottery", "animal_husbandry"].map(String::from));

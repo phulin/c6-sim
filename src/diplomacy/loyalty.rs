@@ -310,6 +310,7 @@ pub(super) fn ordinary_revolt(rules: &Ruleset, game: &mut Game, id: CityId) -> b
         game.players.insert(Player {
             name: "Free Cities".into(),
             government_history: Default::default(),
+            last_adopted_government_by_tier: Default::default(),
             government_phase: crate::government::GovernmentPhase::Stable,
             kind: PlayerKind::FreeCities,
             alive: true,

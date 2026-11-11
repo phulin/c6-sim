@@ -120,6 +120,7 @@ fn neutral(s: &mut Simulator) {
     let p = s.game.players.get_mut(s.game.active_player).unwrap();
     p.government = "neutral".into();
     p.government_history = c6_sim::government::initial_history("neutral");
+    p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, "neutral");
     p.government_phase = c6_sim::government::GovernmentPhase::Stable;
     p.policies.clear();
 }

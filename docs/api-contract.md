@@ -38,8 +38,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 29, matching installed definitions
-and mechanics revision 39. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 30, matching installed definitions
+and mechanics revision 40. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -271,3 +271,20 @@ existing advertised-price/admission/debit paths. `rock_bands::purchase_cost`
 now takes `&Ruleset` before `&Game` and actor. No authoritative Game fields were
 added. See [ordinary governments](ordinary-governments.md) for supported price
 scope, explicit rounding/operationality profiles and deferred lifecycle rules.
+
+
+Schema 30 requires installed `GovernmentDef.tier` (0–4), each player's
+`last_adopted_government_by_tier`, and player/Plaza-slot lifetime title history
+in the ordinary-content state. Adoption counts still determine return-anarchy;
+the new map retains ordering that counts cannot recover. `legacy_cards` remains
+the sole earned-card ledger. Invalid/missing tier identities and multiple physical
+Plazas reject; old snapshots are not repaired by guessing past governments.
+Mechanics revision 40 uses this same installed tier for envoy influence.
+
+A shared district teardown removes physical references, dependent commitments
+and district-owned auxiliary state; culture retains destroyed Work records via
+its existing tombstones. Every ownership-change path removes Plaza-family
+infrastructure before inherited benefits are queried. Trusted grant/production
+helpers may queue completion callbacks, whose government choice is evaluated at
+dispatch; standard checked commands settle before publishing the next decision.
+See [Plaza lifecycle](government-plaza-lifecycle.md) for source/profile limits.

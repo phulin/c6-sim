@@ -25,8 +25,8 @@ exactly once, alongside policy Favor. The three supported Tier 4 definitions gra
 The prior unconditional +1 Favor placeholder in system upkeep is removed. Congress resolution rewards and pollution
 penalties retain their existing separate owner. Government changes preserve
 existing balances, production investment and RNG. Aliased or edited definitions
-control these effects without stock-name execution fallbacks. Existing underlying
-influence tier rates remain the simulator's separate tier model.
+control these effects without stock-name execution fallbacks. The same installed government tier owns the existing influence-rate/threshold
+model; renamed definitions do not fall back to stock-key classification.
 
 The current military/economic/diplomatic/wildcard slots are Autocracy 1/1/1/1,
 Oligarchy 2/1/0/1, Classical Republic 0/2/1/1, Monarchy 2/1/1/2,
@@ -71,13 +71,12 @@ Legacy adds operating Renaissance Walls Favor. Existing inherent legacy effects
 remain, while active secondary effects (for example Oligarchy XP, Communism
 Science and Democracy/Theocracy discounts) are not granted by those cards.
 
-Government support is not complete. Government Plaza card awards still use the
-current government at completion, without the last-adopted government of the
-building's matching tier. Adoption-order/provenance lifecycle and higher/lower-tier
-award rules are deferred. Paid policy changes, free-change windows and their
-consumption are also deferred; current validated loadout changes have no Gold
-charge. Other government, purchase and gameplay limitations elsewhere still
-apply. No save/native parity or full government lifecycle completeness is claimed.
+Government Plaza completion now uses the latest adopted government at the building's
+matching installed tier; see [Plaza lifecycle](government-plaza-lifecycle.md) for
+award, transfer, rebuild and uncertainty rules. Government support remains bounded.
+Paid policy changes, free-change windows and their consumption are deferred;
+current validated loadout changes have no Gold charge. No save/native parity or
+complete government lifecycle claim is made.
 
 Public evidence used:
 

@@ -273,6 +273,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         p.civics.insert("cultural_hegemony".into());
         p.government = "democracy".into();
         p.government_history = c6_sim::government::initial_history(&p.government);
+        p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &p.government);
     }
     let purchase = Command::Purchase {
         city: c,

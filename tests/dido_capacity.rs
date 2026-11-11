@@ -89,6 +89,7 @@ fn fixture() -> (Ruleset, Game, Vec<CityId>, DistrictId) {
     game.players.get_mut(ACTOR).unwrap().capital = Some(cities[0]);
     game.players.get_mut(ACTOR).unwrap().government = "democracy".into();
     game.players.get_mut(ACTOR).unwrap().government_history = c6_sim::government::initial_history(&game.players.get_mut(ACTOR).unwrap().government);
+    game.players.get_mut(ACTOR).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &game.players.get_mut(ACTOR).unwrap().government);
     let plaza_plot = PlotId(14);
     game.cities
         .get_mut(cities[0])
@@ -284,24 +285,16 @@ fn lifecycle_profile_uses_current_owner_installed_definitions_and_no_rng() {
     d.pillaged = false;
     d.buildings.set_pillaged("custom_hall", false);
     assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 4);
-    // Changing ownership moves the derived bonus only if the recipient has Dido.
+    // A city ownership change destroys the physical Plaza and all its buildings.
     engine::transfer_city(&rules, &mut game, cities[0], PlayerId(1)).unwrap();
     assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 1);
     assert_eq!(query::trade_capacity(&rules, &game, PlayerId(1)), 1);
     game.players.get_mut(PlayerId(1)).unwrap().leader = "dido".into();
-    assert_eq!(query::trade_capacity(&rules, &game, PlayerId(1)), 4);
+    assert_eq!(query::trade_capacity(&rules, &game, PlayerId(1)), 1);
+    assert!(!game.districts.contains(plaza));
     engine::transfer_city(&rules, &mut game, cities[0], ACTOR).unwrap();
-    assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 4);
-    game.districts
-        .get_mut(plaza)
-        .unwrap()
-        .buildings
-        .remove("custom_hall");
-    assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 3);
-    game.districts.get_mut(plaza).unwrap().construction = ConstructionStatus::Placed;
     assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 1);
-    game.districts.remove(plaza);
-    assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 1);
+
 }
 
 #[test]

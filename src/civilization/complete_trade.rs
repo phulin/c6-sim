@@ -38,7 +38,7 @@ pub fn trade_capacity_bonus(r: &Ruleset, g: &Game, actor: PlayerId) -> usize {
             .iter()
             .filter(|(_, d)| {
                 crate::production::district_completed(d)
-                    && family(r, &d.kind) == "government_plaza"
+                    && crate::ordinary_content::government_plaza_district(r, &d.kind)
                     && g.cities.get(d.city).is_some_and(|c| c.owner == actor)
             })
             .map(|(_, d)| {
@@ -50,7 +50,7 @@ pub fn trade_capacity_bonus(r: &Ruleset, g: &Game, actor: PlayerId) -> usize {
                     .filter(|key| {
                         r.buildings
                             .get(*key)
-                            .is_some_and(|b| family(r, &b.district) == "government_plaza")
+                            .is_some_and(|b| crate::ordinary_content::government_plaza_district(r, &b.district))
                     })
                     .count()
             })

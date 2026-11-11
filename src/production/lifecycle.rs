@@ -309,7 +309,7 @@ pub fn owner_changed(game: &mut Game, city: CityId) {
 }
 
 /// Remove construction and repair orders whose physical site was destroyed.
-pub fn district_removed(game: &mut Game, id: DistrictId, district: &District) {
+pub fn district_removed(rules: &Ruleset, game: &mut Game, id: DistrictId, district: &District) {
     let affected: Vec<_> = game
         .cities
         .get(district.city)
@@ -341,6 +341,14 @@ pub fn district_removed(game: &mut Game, id: DistrictId, district: &District) {
                     *kind == district.kind && *plot == district.plot
                 }
                 Production::Repair(target) => target.district() == id,
+                Production::Building(key) => rules.buildings.get(key).is_some_and(|d| {
+                    crate::civilization::is_kind(
+                        rules,
+                        crate::civilization::ContentKind::District,
+                        &district.kind,
+                        &d.district,
+                    )
+                }),
                 _ => false,
             }
     };

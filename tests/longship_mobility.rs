@@ -235,6 +235,7 @@ fn policy_stacks_and_transfer_or_upgrade_never_grants_midturn_movement() {
     let p = s.game.players.get_mut(A).unwrap();
     p.government = "democracy".into();
     p.government_history = c6_sim::government::initial_history(&p.government);
+    p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &p.government);
     p.policies.insert("logistics".into());
     activate(&mut s);
     assert_eq!(budget(&s, id), Mp::from_whole(5));

@@ -743,7 +743,7 @@ pub(crate) fn culture_bomb_plots(
         }
         if let Some(district) = tile.district {
             let d = g.districts.get(district).unwrap().clone();
-            crate::production::district_removed(g, district, &d);
+            crate::production::district_removed(r, g, district, &d);
             g.cities
                 .get_mut(d.city)
                 .unwrap()

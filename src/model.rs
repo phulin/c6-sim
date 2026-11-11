@@ -153,6 +153,8 @@ pub struct Player {
     pub boosted_civics: BTreeSet<Key>,
     pub government: Key,
     pub government_history: BTreeMap<Key, u32>,
+    /// Adoption order within each installed tier; counts cannot reconstruct it.
+    pub last_adopted_government_by_tier: BTreeMap<u8, Key>,
     pub government_phase: crate::government::GovernmentPhase,
     pub policies: BTreeSet<Key>,
     pub era: Era,

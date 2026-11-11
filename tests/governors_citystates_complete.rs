@@ -341,6 +341,7 @@ fn influence_uses_government_and_preserves_remainder() {
     let p = PlayerId(0);
     g.players.get_mut(p).unwrap().government = "classical_republic".into();
     g.players.get_mut(p).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(p).unwrap().government);
+    g.players.get_mut(p).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &g.players.get_mut(p).unwrap().government);
     g.players.get_mut(p).unwrap().unassigned_envoys = 0;
     g.systems.diplomacy.envoy_influence.insert(p, 9900);
     d::advance_envoy_influence(&r, &mut g);
@@ -659,4 +660,51 @@ fn johannesburg_counts_resource_types_without_working_duplicate_tiles() {
         .technologies
         .insert("industrialization".into());
     assert_eq!(d::citystate_extra_city_yields(&r, &g, c).production, 200);
+}
+
+#[test]
+fn renamed_governments_use_their_installed_influence_tier() {
+    for stock in [
+        "chiefdom",
+        "classical_republic",
+        "monarchy",
+        "democracy",
+        "digital_democracy",
+    ] {
+        let (mut rules, game, _) = fixture();
+        rules
+            .governments
+            .insert("renamed".into(), rules.governments[stock].clone());
+        let mut control = game.clone();
+        let mut renamed = game;
+        for (game, key) in [(&mut control, stock), (&mut renamed, "renamed")] {
+            let p = game.players.get_mut(PlayerId(0)).unwrap();
+            p.government = key.into();
+            p.government_history = c6_sim::government::initial_history(key);
+            p.last_adopted_government_by_tier =
+                c6_sim::government::initial_tier_history(&rules, key);
+            p.unassigned_envoys = 0;
+            game.systems
+                .diplomacy
+                .envoy_influence
+                .insert(PlayerId(0), 24900);
+        }
+        let rng = control.rng.clone();
+        for _ in 0..2 {
+            d::advance_envoy_influence(&rules, &mut control);
+            d::advance_envoy_influence(&rules, &mut renamed);
+            assert_eq!(
+                control.systems.diplomacy.envoy_influence,
+                renamed.systems.diplomacy.envoy_influence,
+                "{stock}"
+            );
+            assert_eq!(
+                control.players.get(PlayerId(0)).unwrap().unassigned_envoys,
+                renamed.players.get(PlayerId(0)).unwrap().unassigned_envoys,
+                "{stock}"
+            );
+        }
+        assert_eq!(control.rng, rng);
+        assert_eq!(renamed.rng, rng);
+    }
 }

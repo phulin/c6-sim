@@ -127,6 +127,7 @@ fn neutral(s: &mut Simulator) {
     let p = s.game.players.get_mut(s.game.active_player).unwrap();
     p.government = "neutral".into();
     p.government_history = c6_sim::government::initial_history("neutral");
+    p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, "neutral");
     p.government_phase = c6_sim::government::GovernmentPhase::Stable;
     p.policies.clear();
 }
@@ -759,6 +760,7 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
     adopt(&mut s, "synthetic_technocracy");
     s.game.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
     s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government);
+    s.game.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &s.game.players.get_mut(PlayerId(1)).unwrap().government);
     s.game
         .players
         .get_mut(PlayerId(1))
@@ -792,6 +794,7 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
             }
             .into();
             s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government);
+            s.game.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &s.game.players.get_mut(PlayerId(1)).unwrap().government);
             if borders {
                 s.game
                     .players
@@ -1092,6 +1095,7 @@ fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
     adopt(&mut s, "synthetic_technocracy");
     s.game.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
     s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government);
+    s.game.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &s.game.players.get_mut(PlayerId(1)).unwrap().government);
     // No Early Empire: implicit Open Borders remains directional and supplies +25%.
     let foreign = s.game.cities.insert(City {
         owner: PlayerId(1),

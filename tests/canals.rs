@@ -390,7 +390,7 @@ fn destroying_a_reserved_side_releases_the_parent_commitment() {
         .unwrap()
         .districts
         .retain(|i| *i != id);
-    production::district_removed(&mut game, id, &removed);
+    production::district_removed(&rules, &mut game, id, &removed);
     assert!(
         game.cities
             .get(city)

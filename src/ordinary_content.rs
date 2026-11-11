@@ -367,7 +367,8 @@ pub enum WonderGrant {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub completed_wonder_grants: BTreeSet<Key>,
-    pub government_building_titles: BTreeSet<(CityId, Key)>,
+    /// Approximate lifetime title eligibility: slot 0 district, slots 1–3 buildings.
+    pub government_plaza_titles: BTreeSet<(PlayerId, u8)>,
     pub pending_units: Vec<PendingUnitGrant>,
     #[serde(default)]
     pub builder_charged_units: std::collections::BTreeMap<Key, BTreeSet<UnitId>>,
@@ -405,3 +406,51 @@ pub(crate) fn player_policy_effects<'a>(
 }
 
 pub(crate) use wonders::is_lake;
+
+/// Validate only durable Plaza reward facts and physical uniqueness.
+pub(crate) fn validate_plaza_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    for (actor, slot) in &game.systems.ordinary_content.government_plaza_titles {
+        if !game.players.contains(*actor) || *slot > 3 {
+            return Err("invalid Plaza title eligibility".into());
+        }
+    }
+    for (actor, cards) in &game.systems.ordinary_content.legacy_cards {
+        if !game.players.contains(*actor) {
+            return Err("unknown legacy card owner".into());
+        }
+        let mut identities = std::collections::BTreeMap::new();
+        for key in cards {
+            let identity = rules
+                .policies
+                .get(key)
+                .and_then(|p| p.eligibility.legacy_government.as_ref())
+                .ok_or("earned policy is not an installed legacy card")?;
+            let tier = rules
+                .governments
+                .get(identity)
+                .ok_or("unknown earned government")?
+                .tier;
+            if !(1..=3).contains(&tier)
+                || identities
+                    .insert(tier, identity)
+                    .is_some_and(|old| old != identity)
+            {
+                return Err("invalid multiple legacy identities for government tier".into());
+            }
+        }
+    }
+    let mut owners = BTreeSet::new();
+    for (_, district) in game.districts.iter() {
+        if government_plaza_district(rules, &district.kind) {
+            let owner = game
+                .cities
+                .get(district.city)
+                .ok_or("unknown Plaza city")?
+                .owner;
+            if !owners.insert(owner) {
+                return Err("multiple Government Plazas for owner".into());
+            }
+        }
+    }
+    Ok(())
+}

@@ -643,3 +643,23 @@ flat grant is removed. Inactive clauses skip local scans, and unit queries add n
 empire scan. Schema 29 remains, with mechanics revision 39 rejecting older rules
 fingerprints. See [ordinary governments](ordinary-governments.md) for the
 specific active clauses and remaining legacy-award/policy-economy gaps.
+
+
+## Government Plaza history and physical lifecycle
+
+Installed government tier is one fact shared by construction, legacy awards and
+envoy influence. A player's latest successful adoption per tier retains ordering;
+adoption counts separately retain return-anarchy duration. Lifetime title slots
+and earned legacy policies have distinct owners because their eligibility and
+recurrence differ. Neither inventory nor a title grant determines whether a card
+has already been earned. Physical Plaza presence is derived from the district
+store and projected own facts, including unfinished and pillaged sites.
+
+All ownership changes use one district teardown before transferring Plaza
+benefits. It removes physical references and delegates production, culture and
+spy cleanup to their existing owners. Lost work slots use existing culture
+tombstones with stable Work identities, rather than a second inventory. Immutable
+completion actors remain unchanged through queued replay. Schema 30/mechanics 40
+reject older contracts without inventing adoption/title history. The permanent
+card, lifetime title, rebuild-spy and work-loss profiles are explicit in
+[Government Plaza lifecycle](government-plaza-lifecycle.md).

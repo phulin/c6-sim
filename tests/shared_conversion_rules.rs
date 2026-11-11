@@ -134,6 +134,7 @@ fn fez(g: &mut Game, owner: PlayerId) -> PlayerId {
         civilization: "city_state".into(),
         government: "chiefdom".into(),
         government_history: c6_sim::government::initial_history("chiefdom"),
+            last_adopted_government_by_tier: Default::default(),
         ..Default::default()
     });
     g.systems.diplomacy.city_states.insert(

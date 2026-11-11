@@ -300,14 +300,54 @@ pub(super) fn install(rules: &mut Ruleset) {
         );
     }
 }
-pub fn government_tier(key: &str) -> u8 {
-    match key {
-        "autocracy" | "oligarchy" | "classical_republic" => 1,
-        "monarchy" | "merchant_republic" | "theocracy" => 2,
-        "democracy" | "fascism" | "communism" => 3,
-        "digital_democracy" | "corporate_libertarianism" | "synthetic_technocracy" => 4,
-        _ => 0,
+/// Family traversal is bounded by the installed registry, including malformed cycles.
+fn plaza_family_matches<'a>(
+    rules: &'a Ruleset,
+    kind: crate::civilization::ContentKind,
+    mut actual: &'a str,
+    base: &str,
+) -> bool {
+    for _ in 0..=rules.unique_content.len() {
+        if actual == base {
+            return true;
+        }
+        let Some(next) = rules
+            .unique_content
+            .get(actual)
+            .filter(|u| u.kind == kind)
+            .and_then(|u| u.replaces.as_deref())
+        else {
+            return false;
+        };
+        actual = next;
     }
+    false
+}
+/// One Plaza family predicate serves physical uniqueness, loss and derived capacity.
+pub fn government_plaza_district(rules: &Ruleset, key: &str) -> bool {
+    plaza_family_matches(
+        rules,
+        crate::civilization::ContentKind::District,
+        key,
+        "government_plaza",
+    )
+}
+/// A bounded known infrastructure profile, including multistep replacements.
+pub fn installed_infrastructure_rule(
+    rules: &Ruleset,
+    key: &str,
+) -> Option<&'static InfrastructureRule> {
+    INFRASTRUCTURE.iter().find(|d| {
+        plaza_family_matches(
+            rules,
+            crate::civilization::ContentKind::Building,
+            key,
+            d.key,
+        )
+    })
+}
+pub fn government_tier(rules: &Ruleset, key: &str) -> u8 {
+    rules.governments.get(key).map_or(0, |d| d.tier)
 }
 pub fn building_allowed(
     rules: &Ruleset,
@@ -316,12 +356,13 @@ pub fn building_allowed(
     key: &str,
 ) -> Result<(), String> {
     super::ordinary_building_allowed(rules, game, city, key)?;
-    let Some(d) = infrastructure_rule(key) else {
+    let Some(d) = installed_infrastructure_rule(rules, key) else {
         return Ok(());
     };
     let c = game.cities.get(city).ok_or("unknown infrastructure city")?;
     if d.tier
         > government_tier(
+            rules,
             &game
                 .players
                 .get(c.owner)

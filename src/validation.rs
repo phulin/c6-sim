@@ -35,6 +35,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     )?;
     validate_players(rules, game)?;
     validate_entities(rules, game)?;
+    crate::ordinary_content::validate_plaza_state(rules, game)?;
     validate_world(rules, game)?;
     crate::npc::validate_state(game)?;
     crate::production::validate_state(rules, game)?;
@@ -739,6 +740,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         )?;
     }
     for d in rules.governments.values() {
+        require(d.tier <= 4, "government tier outside 0–4")?;
         let a = &d.abilities;
         require(
             (0..=100).contains(&a.gold_purchase_discount)

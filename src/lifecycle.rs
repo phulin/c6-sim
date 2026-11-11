@@ -164,6 +164,23 @@ pub(crate) fn transfer_city(
         return Err("missing previous owner".into());
     }
 
+    let plazas: Vec<_> = game
+        .cities
+        .get(city)
+        .unwrap()
+        .districts
+        .iter()
+        .copied()
+        .filter(|id| {
+            game.districts.get(*id).is_some_and(|d| {
+                crate::ordinary_content::government_plaza_district(rules, &d.kind)
+            })
+        })
+        .collect();
+    for district in plazas {
+        remove_district(rules, game, district);
+    }
+
     // Recall Traders while their former home and the previous owner still exist.
     crate::trade::city_owner_changed(game, city);
     lose_city(game, old_owner, city);
@@ -200,6 +217,7 @@ pub(crate) fn transfer_city(
     }
     clear_ownership_decisions(game, city);
     crate::culture::retire_city_archaeologists(rules, game, city);
+    crate::espionage::reconcile(rules, game);
     Ok(())
 }
 
@@ -230,11 +248,11 @@ pub fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), S
         crate::bridges::before_removal(rules, game, plot);
         crate::production::wonder_site_removed(game, plot);
     }
-    let state = game.cities.remove(city).unwrap();
-    for &district in &state.districts {
-        game.districts.remove(district);
-        game.systems.environment.reactor_age.remove(&district);
+    let districts = game.cities.get(city).unwrap().districts.clone();
+    for district in districts {
+        remove_district(rules, game, district);
     }
+    let state = game.cities.remove(city).unwrap();
     for plot in state.territory {
         if game
             .board
@@ -351,4 +369,27 @@ fn clear_ownership_decisions(game: &mut Game, city: CityId) {
     diplomacy.defections.remove(&city);
     diplomacy.defection_rejections.remove(&city);
     diplomacy.free_city_pressure.remove(&city);
+}
+
+/// Destroy one physical district and its site-owned state. No completion rewards.
+pub(crate) fn remove_district(rules: &Ruleset, game: &mut Game, id: DistrictId) {
+    let Some(district) = game.districts.remove(id) else {
+        return;
+    };
+    crate::culture::on_district_removed(game, &district);
+    crate::production::district_removed(rules, game, id, &district);
+    if let Some(city) = game.cities.get_mut(district.city) {
+        city.districts.retain(|d| *d != id);
+    }
+    if let Some(plot) = game.board.get_mut(district.plot)
+        && plot.district == Some(id)
+    {
+        plot.district = None;
+    }
+    game.systems.environment.reactor_age.remove(&id);
+    game.systems.culture.people_effects.districts.remove(&id);
+    if let Some(state) = game.systems.city_economy.cities.get_mut(&district.city) {
+        state.specialists.remove(&id);
+    }
+    crate::espionage::reconcile(rules, game);
 }
