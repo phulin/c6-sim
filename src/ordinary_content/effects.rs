@@ -290,7 +290,11 @@ pub fn city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
             PolicyEffect::CityYieldPercent(cond, y) if city_condition(rules, game, city, cond) => {
                 out += *y
             }
-            PolicyEffect::SuzerainYieldPercent(y) => out += times(*y, suzerains(game, c.owner)),
+            PolicyEffect::SuzerainYieldPercent(y) => {
+                let mut local = *y;
+                local.science = 0;
+                out += times(local, suzerains(game, c.owner));
+            }
             _ => {}
         }
     }
@@ -1104,14 +1108,28 @@ pub fn kilwa_city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Y
         let n = wonder_effects(rules, game, c.owner)
             .filter_map(|(_, source, effect)| match *effect {
                 WonderEffect::SuzerainYieldPercent(percent) => {
-                    Some(percent * (i32::from(source == city) + i32::from(count >= 2)))
+                    Some(i64::from(percent) * (i64::from(source == city) + i64::from(count >= 2)))
                 }
                 _ => None,
             })
-            .sum::<i32>();
+            .sum::<i64>()
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
         use crate::diplomacy::CityStateCategory;
         match kind {
-            CityStateCategory::Scientific => out.science += n,
+            CityStateCategory::Scientific => {
+                // Its local contribution remains a city modifier. The empire
+                // contribution composes with recurring empire Science instead.
+                out.science += wonder_effects(rules, game, c.owner)
+                    .filter_map(|(_, source, effect)| match *effect {
+                        WonderEffect::SuzerainYieldPercent(percent) if source == city => {
+                            Some(i64::from(percent))
+                        }
+                        _ => None,
+                    })
+                    .sum::<i64>()
+                    .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                    as i32;
+            }
             CityStateCategory::Cultural => out.culture += n,
             CityStateCategory::Religious => out.faith += n,
             CityStateCategory::Trade => out.gold += n,
@@ -1119,6 +1137,32 @@ pub fn kilwa_city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Y
         }
     }
     out
+}
+
+/// The Science portion of installed Kilwa effects that applies empire-wide.
+pub fn kilwa_empire_science_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    let scientific = game
+        .systems
+        .diplomacy
+        .city_states
+        .iter()
+        .filter(|(id, state)| {
+            crate::diplomacy::suzerain(game, **id) == Some(actor)
+                && crate::diplomacy::city_state_definition(state.identity.key())
+                    .is_some_and(|d| d.category == crate::diplomacy::CityStateCategory::Scientific)
+        })
+        .take(2)
+        .count();
+    if scientific < 2 {
+        return 0;
+    }
+    wonder_effects(rules, game, actor)
+        .filter_map(|(_, _, effect)| match *effect {
+            WonderEffect::SuzerainYieldPercent(percent) => Some(i64::from(percent)),
+            _ => None,
+        })
+        .sum::<i64>()
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 fn kilwa_production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &Production) -> i32 {
@@ -1241,4 +1285,17 @@ pub fn turn_start_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> 
             _ => 0,
         })
         .sum()
+}
+
+/// Installed policy effects whose Science contribution is empire-scoped.
+pub fn policy_empire_science_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    active_policy_effects(rules, game, actor)
+        .filter_map(|effect| match effect {
+            PolicyEffect::SuzerainYieldPercent(y) => {
+                Some(i64::from(y.science) * i64::from(suzerains(game, actor)))
+            }
+            _ => None,
+        })
+        .sum::<i64>()
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }

@@ -113,3 +113,11 @@ route bonus and adds post-Flight district Tourism in capital-area cities through
 the shared source collector. It preserves other route/global bonuses and direct
 concert/project grants. District eligibility and capital lifecycle follow the
 linked profile; this is not complete Japan coverage.
+
+[Babylon/Hammurabi](babylon-traits.md) separates recurring empire Science from
+city-local output and instant research grants. First-district rewards use
+current construction eligibility and durable family history across all ordinary
+reward families. Palgum has its sourced cost and definition-owned freshwater
+Food, including lake/Oasis sources, with operationality and capture handling.
+Arithmetic, frozen founder timing and capture-history choices remain explicit
+profiles; these paths do not certify complete official-game equivalence.

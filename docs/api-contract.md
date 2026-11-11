@@ -39,7 +39,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 28, matching installed definitions
-and mechanics revision 34. Older contracts reject explicitly. These JSON
+and mechanics revision 35. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -112,6 +112,21 @@ bonuses. After Flight, eligible capital-area cities contribute district Tourism
 through the existing source collector. No extra Game fields or random draws are
 introduced. See [Tokugawa Tourism](tokugawa-tourism.md) for the district and
 capital lifecycle profile and direct-grant exemptions.
+
+Mechanics revision 35 separates city-local Science from recurring empire
+Science. `query::city_yields` exposes the local amount;
+`query::player_recurring_science` is the current-state national preview.
+Settlement sums frozen city/founder/pre-founding inputs, then applies the
+additive empire rate once. One-time research credit, boosts and discoveries
+retain their separate paths. Preview and settlement share arithmetic; previews
+do not simulate future upkeep. See [Babylon/Hammurabi](babylon-traits.md).
+
+`BuildingEffect::FreshwaterPlotFood(i32)` is an installed, operational plot
+capability in hundredths. Stock Palgum supplies it and excludes the Water Mill's
+farm-resource Food effect. Runtime queries do not infer it from a building name.
+`WaterHousing` adds derived `Lake` and `Oasis` trace categories; no Game fields
+are added. Free first-district building grants reuse construction eligibility,
+including installed/pillaged replacement families, without an affordability gate.
 
 
 `Command::ImproveTile {builder,plot,improvement}` requires an explicit target.

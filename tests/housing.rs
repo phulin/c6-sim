@@ -222,6 +222,14 @@ fn building_housing_uses_current_district_inventory_and_coast() {
     let plot = game.board.get_mut(harbor_plot).unwrap();
     plot.district = Some(harbor);
     plot.terrain = Terrain::Coast;
+    // This fixture tests seawater Coast, rather than an isolated freshwater lake.
+    let ocean_edge = game
+        .board
+        .neighbors(harbor_plot)
+        .into_iter()
+        .find(|&id| id != game.cities.get(city).unwrap().plot)
+        .unwrap();
+    game.board.get_mut(ocean_edge).unwrap().terrain = Terrain::Ocean;
 
     let building = HousingSource::Building(harbor, "lighthouse");
     let ability = HousingSource::BuildingAbility("lighthouse");

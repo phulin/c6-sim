@@ -401,3 +401,5 @@ pub(crate) fn player_policy_effects<'a>(
         .filter_map(|key| rules.policies.get(key))
         .flat_map(|policy| policy.effects.iter())
 }
+
+pub(crate) use wonders::is_lake;

@@ -2141,6 +2141,7 @@ fn add_governments(r: &mut Ruleset) {
         let target = match effect {
             Effect::CombatStrength(_) | Effect::ReligiousStrength(_) => Target::Unit,
             Effect::TradeCapacity(_) => Target::Player,
+            Effect::YieldPercent(_) if id == "corporate_libertarianism" => Target::Player,
             _ => Target::City,
         };
         r.governments.insert(
@@ -2152,7 +2153,19 @@ fn add_governments(r: &mut Ruleset) {
                 diplomatic_slots: diplomatic,
                 wildcard_slots: wildcard,
                 requirements: requirements("", civic, ""),
-                modifiers: vec![modifier(target, effect)],
+                modifiers: {
+                    let mut modifiers = vec![modifier(target, effect)];
+                    if id == "communism" {
+                        modifiers.push(modifier(
+                            Target::Player,
+                            Effect::YieldPercent(Yields {
+                                science: 10,
+                                ..Yields::ZERO
+                            }),
+                        ));
+                    }
+                    modifiers
+                },
                 abilities: match id {
                     "synthetic_technocracy" => GovernmentAbilities {
                         power_per_city: 3,

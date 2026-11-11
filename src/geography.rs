@@ -310,6 +310,40 @@ pub fn freshwater(game: &Game, plot: PlotId) -> bool {
         .chain([plot])
         .any(|p| natural_wonder_at(game, p).is_some_and(|(_, k)| definition(k).freshwater))
 }
+/// A freshwater oasis source supplies its own plot and adjacent plots.
+pub(crate) fn oasis_freshwater(game: &Game, plot: PlotId) -> bool {
+    game.board
+        .neighbors(plot)
+        .into_iter()
+        .chain([plot])
+        .any(|id| {
+            game.board
+                .get(id)
+                .is_some_and(|p| p.feature == Some(Feature::Oasis))
+        })
+}
+
+/// Shared freshwater sources: river, oasis, freshwater natural wonder, or an inland lake.
+/// Coast alone is insufficient; reuse the bounded existing lake classifier.
+pub fn has_freshwater(game: &Game, plot: PlotId) -> bool {
+    if game.board.get(plot).is_some_and(|p| p.river)
+        || freshwater(game, plot)
+        || oasis_freshwater(game, plot)
+    {
+        return true;
+    }
+    game.board
+        .neighbors(plot)
+        .into_iter()
+        .chain([plot])
+        .any(|id| {
+            game.board
+                .get(id)
+                .is_some_and(|p| p.terrain == Terrain::Coast)
+                && crate::ordinary_content::is_lake(game, id)
+        })
+}
+
 fn adjacent_instances(game: &Game, plot: PlotId) -> Vec<(WonderId, &WonderInstance, usize)> {
     let ns = game.board.neighbors(plot);
     game.systems

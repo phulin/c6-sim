@@ -142,6 +142,18 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
             (id, yields, production)
         })
         .collect();
+    let raw_science: i64 = work
+        .iter()
+        .map(|(_, yields, _)| i64::from(yields.science))
+        .sum::<i64>()
+        + i64::from(crate::religion::founder_recurring_yields(rules, game, actor).science)
+        + i64::from(crate::civilization::complete::recurring_science(
+            rules, game, actor,
+        ));
+    let science = query::apply_recurring_science(
+        raw_science,
+        query::recurring_science_percent(rules, game, actor),
+    );
     let mut total = crate::yields::Yields::ZERO;
     for (id, yields, production_yield) in work {
         if !game.cities.contains(id) {
@@ -203,7 +215,7 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
         .saturating_add(total.gold)
         .saturating_sub(maintenance);
     p.faith = p.faith.saturating_add(total.faith);
-    crate::research::credit_yields(rules, game, actor, total.science, total.culture);
+    crate::research::credit_yields(rules, game, actor, science, total.culture);
     crate::space_race::settle_expedition(game, actor, expedition_speed);
 }
 

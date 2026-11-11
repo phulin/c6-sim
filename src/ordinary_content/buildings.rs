@@ -6,6 +6,7 @@ pub enum BuildingEffect {
     MaximumLoyaltyCulture(i32),
     Loyalty(i32),
     FarmBonusResourceFood(i32),
+    FreshwaterPlotFood(i32),
     CoastFood(i32),
     CoastalCityHousing(i32),
     HarborAdjacencyProduction,
@@ -43,6 +44,10 @@ const BUILDING_ABILITIES: &[BuildingAbility] = &[
     BuildingAbility {
         key: "water_mill",
         effects: &[FarmBonusResourceFood(100), RiverRequired],
+    },
+    BuildingAbility {
+        key: "palgum",
+        effects: &[FreshwaterPlotFood(100)],
     },
     BuildingAbility {
         key: "lighthouse",
@@ -163,6 +168,12 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
                 }
             }
         }
+    }
+    // Palgum replaces the Water Mill's bonus-resource farm effect with
+    // freshwater Food; replacement identity does not imply inheriting this bonus.
+    if let Some(def) = rules.buildings.get_mut("palgum") {
+        def.effects
+            .retain(|effect| !matches!(effect, FarmBonusResourceFood(_)));
     }
     for (key, effects) in [
         (
@@ -338,6 +349,9 @@ pub fn ordinary_building_plot_yields(
                 if (p.terrain == Terrain::Coast && p.resource.is_some()) || revealed_shipwreck =>
             {
                 out.production += n;
+            }
+            FreshwaterPlotFood(n) if crate::geography::has_freshwater(game, plot) => {
+                out.food += n;
             }
             FarmBonusResourceFood(n)
                 if p.resource

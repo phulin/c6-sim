@@ -37,3 +37,17 @@ See [government switching](government-switching.md).
 Construction choices use the same placement/acquisition predicates as execution, with an explicit map knowledge boundary. Current visible facts can rule out a target; stale or unknown required map facts retain a conditional order. Own recruitment restrictions, prices, specialty capacity and aircraft capacity are projected separately from spatial legality. The observer builder does not construct a partial `Game` or call its truth-state construction validators.
 
 This visibility profile treats completed wonder claim keys as global public completion broadcasts. It exposes neither their builder identities nor locations through that fact. Historical claims continue preventing rebuilding after razing. Placement reads remembered/visible resource information and does not use unrevealed strategic resources to prune advertised choices.
+
+Recurring Science has a separate empire calculation. City queries retain local
+Science; a national current-state query sums city, founder and pre-founding
+inputs and applies the additive empire rate once. Settlement reuses its frozen
+city work rather than querying every city again. Government/policy `Target::Player`
+Science modifiers and explicit empire contributions enter this stage; local
+Taruga, Pingala and Kilwa contributions retain city scope. Instant research
+credit and boosts remain separate. See [Babylon/Hammurabi](babylon-traits.md).
+
+Freshwater source assessment covers river, natural-wonder, classified lake and
+Oasis sources. Palgum's Food comes from an actual operational building effect;
+replacement identity supplies no runtime bonus. Free-building effects use the
+shared construction assessment and its installed-family checks without a
+currency affordability test. No derived income or water-body ledger is stored.

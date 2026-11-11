@@ -1,7 +1,7 @@
 //! Public-description civilization rules. Numeric values use the simulator's standard-speed economy.
 //! Deterministic choices of free research boosts are simulator choices, not external policy decisions.
 use super::{
-    Ability, ContentKind, replacement_for,
+    Ability, ContentKind,
     traits::{Trait, has},
 };
 use crate::{culture::Class, ids::*, model::*, rules::*, yields::Yields};

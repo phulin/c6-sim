@@ -60,16 +60,6 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     {
         out.culture += 200;
     }
-    if let Some(c) = g
-        .cities
-        .iter()
-        .find(|(_, c)| c.owner == owner && c.territory.contains(&id))
-        .map(|(_, c)| c)
-        && city_building(g, c, "palgum")
-        && (t.river || crate::geography::freshwater(g, id))
-    {
-        out.food += 100;
-    }
     if let Some(i) = t.improvement.as_ref().filter(|i| !i.pillaged) {
         if has(r, p, Trait::Mayab) && i.kind == "farm" {
             out.production += 100
@@ -538,9 +528,6 @@ pub fn city_percent(r: &Ruleset, g: &Game, id: CityId) -> Yields {
         out.science += n;
         out.production += n;
     }
-    if has(r, p, Trait::EnumaAnuEnlil) {
-        out.science -= 50;
-    }
     if has(r, p, Trait::NdongoMatamba) {
         let n = if same_home_continent(g, c.owner, c.plot) {
             10
@@ -678,14 +665,6 @@ pub(crate) fn city_purchase_percent(game: &Game, city: CityId) -> i32 {
     } else {
         100
     }
-}
-
-/// Unique building placement constraints shared by truth and observed construction.
-pub fn building_placement(_r: &Ruleset, center: &Plot, kind: &str) -> Result<(), String> {
-    if kind == "palgum" && !center.river {
-        return Err("Palgum requires a city center adjacent to a river".into());
-    }
-    Ok(())
 }
 
 pub fn validate_district(

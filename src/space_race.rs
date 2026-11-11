@@ -193,14 +193,7 @@ pub(crate) fn complete_project(
     match project {
         SpaceProject::EarthSatellite => crate::visibility::reveal_explored_map(game, actor),
         SpaceProject::MoonLanding => {
-            let culture = game
-                .players
-                .get(actor)
-                .unwrap()
-                .cities
-                .iter()
-                .map(|&city| crate::query::city_yields(rules, game, city).science)
-                .fold(0i32, i32::saturating_add)
+            let culture = crate::query::player_recurring_science(rules, game, actor)
                 .saturating_mul(MOON_CULTURE_MULTIPLIER);
             crate::research::credit_yields(rules, game, actor, 0, culture);
         }

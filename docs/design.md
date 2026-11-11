@@ -567,3 +567,21 @@ consumers share the validated empty-loadout invariant. No treasury rollback,
 second government field, generic reward dispatcher or derived income ledger is
 introduced. [Government switching](government-switching.md) records the full
 approximate duration and grant-boundary profile.
+
+Recurring Science distinguishes a city's local output from the empire rate
+applied to the owner's aggregate income. The settlement's existing frozen city
+work supplies the inputs, alongside pure recurring founder/pre-founding facts.
+The rate comes from installed player modifiers and scoped domain contributions;
+it is applied once before research credit. One-time rewards keep their distinct
+credit path. This fixes scope without adding a generic income dispatcher or a
+stored derived total. Preview and settlement share the same arithmetic.
+
+Replacement identity and building capabilities are separate contracts. Stock
+Palgum has a declared freshwater Food effect and an explicit exception to the
+Water Mill's farm-resource effect. Runtime evaluation reads the installed
+operational definition, so capture, pillage and custom values use the same path.
+Freshwater source facts also drive housing, and Mayab removes the evaluated
+water premium rather than enumerating individual sources. Ninu's durable
+first-construction history belongs to the player; the free building reuses
+current construction eligibility rather than a parallel grant validator.
+See [Babylon/Hammurabi](babylon-traits.md) for the arithmetic and capture profiles.

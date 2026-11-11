@@ -25,7 +25,7 @@ pub(crate) fn settle_recurring_yields(r: &Ruleset, g: &mut Game, actor: PlayerId
         return;
     };
     if has(r, &p, Trait::Kupe) && p.capital_identity.is_none() {
-        reward(r, g, actor, y(0, 0, 0, 2, 2, 0));
+        reward(r, g, actor, y(0, 0, 0, 0, 2, 0));
     }
     if has(r, &p, Trait::FoundingFathers) {
         let slots = crate::ordinary_content::policy_slots(r, g, actor)
@@ -35,6 +35,18 @@ pub(crate) fn settle_recurring_yields(r: &Ruleset, g: &mut Game, actor: PlayerId
     if has(r, &p, Trait::FourFacesPeace) {
         let tourism = crate::culture::tourism(r, g, actor);
         crate::congress::add_favor(g, actor, tourism / 10000);
+    }
+}
+
+/// Kupe's pre-founding Science is recurring income, not an instant reward.
+pub fn recurring_science(r: &Ruleset, g: &Game, actor: PlayerId) -> i32 {
+    if g.players
+        .get(actor)
+        .is_some_and(|p| has(r, p, Trait::Kupe) && p.capital_identity.is_none())
+    {
+        200
+    } else {
+        0
     }
 }
 
@@ -169,7 +181,8 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     if fam == "harbor" && owns(r, g, actor, Trait::GroteRivieren) {
                         city_culture_bomb(r, g, actor, city, *plot, true);
                     }
-                    if owns(r, g, actor, Trait::NinuIluSirum)
+                    if fam != "city_center"
+                        && owns(r, g, actor, Trait::NinuIluSirum)
                         && g.systems
                             .civilization
                             .players
@@ -185,32 +198,20 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                                 .buildings
                                 .iter()
                                 .filter(|(key, b)| {
-                                    b.district == fam
-                                        && crate::civilization::content_available(
-                                            r,
-                                            g.players.get(actor).unwrap(),
-                                            ContentKind::Building,
-                                            key,
+                                    family(r, &b.district) == fam
+                                        && crate::query::truth_can_construct_building(
+                                            r, g, city, key,
                                         )
-                                        && b.prerequisite_building.is_none()
-                                        && b.prerequisite_building_any.is_empty()
+                                        .is_ok()
                                 })
                                 .min_by_key(|(key, b)| (b.cost, *key))
                                 .map(|(key, _)| key.clone());
-                            if let Some(key) = building {
-                                let key = replacement_for(
-                                    r,
-                                    g.players.get(actor).unwrap(),
-                                    ContentKind::Building,
-                                    &key,
-                                )
-                                .to_owned();
-                                if let Err(error) = crate::engine::grant_building(r, g, city, &key)
-                                {
-                                    log.push(format!(
-                                        "First-district building grant rejected: {error}"
-                                    ));
-                                }
+                            if let Some(key) = building
+                                && let Err(error) = crate::engine::grant_building(r, g, city, &key)
+                            {
+                                log.push(format!(
+                                    "First-district building grant rejected: {error}"
+                                ));
                             }
                         } else {
                             g.players.get_mut(actor).unwrap().unassigned_envoys += 1;
@@ -383,16 +384,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     .technology_eras
                     .insert(d.era)
             {
-                let culture = g
-                    .players
-                    .get(actor)
-                    .map(|p| {
-                        p.cities
-                            .iter()
-                            .map(|id| crate::query::city_yields(r, g, *id).science)
-                            .sum::<i32>()
-                    })
-                    .unwrap_or(0);
+                let culture = crate::query::player_recurring_science(r, g, actor);
                 reward(
                     r,
                     g,

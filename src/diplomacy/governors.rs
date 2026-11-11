@@ -628,28 +628,16 @@ pub fn modify_city_yields(
                 }
             }
         }
-        if suzerain(game, cs) == Some(c.owner) {
-            match state.identity.key() {
-                "geneva"
-                    if !game.diplomacy.relations.iter().any(|(&k, r)| {
-                        r.at_war && (k >> 32 == u64::from(c.owner.0) || k as u32 == c.owner.0)
-                    }) =>
-                {
-                    base.science = base.science.saturating_add(percent(base.science, 15))
-                }
-                "antananarivo" => {
-                    let n = game
-                        .systems
-                        .culture
-                        .people
-                        .iter()
-                        .filter(|p| p.owner == c.owner)
-                        .count()
-                        .min(15) as i32;
-                    base.culture = base.culture.saturating_add(percent(base.culture, n * 2));
-                }
-                _ => {}
-            }
+        if suzerain(game, cs) == Some(c.owner) && state.identity.key() == "antananarivo" {
+            let n = game
+                .systems
+                .culture
+                .people
+                .iter()
+                .filter(|p| p.owner == c.owner)
+                .count()
+                .min(15) as i32;
+            base.culture = base.culture.saturating_add(percent(base.culture, n * 2));
         }
     }
     if let Some(g) = established_governor(game, city) {

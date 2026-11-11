@@ -589,10 +589,16 @@ fn corporate_citywide_production_science_and_unique_operational_districts() {
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);
     let baseline = query::city_yields(&s.rules, &s.game, c);
+    let baseline_science = query::player_recurring_science(&s.rules, &s.game, PlayerId(0));
     adopt(&mut s, "corporate_libertarianism");
     let zero = query::city_yields(&s.rules, &s.game, c);
     assert_eq!(zero.production, baseline.production);
-    assert_eq!(zero.science, baseline.science * 90 / 100);
+    // The government penalty applies to recurring empire Science after city output.
+    assert_eq!(zero.science, baseline.science);
+    assert_eq!(
+        query::player_recurring_science(&s.rules, &s.game, PlayerId(0)),
+        baseline_science * 90 / 100
+    );
     let hub = district(&mut s, c, p[0], "suguba");
     let encampment = district(&mut s, c, p[1], "encampment");
     let campus = district(&mut s, c, p[2], "campus");

@@ -14,6 +14,8 @@ use crate::{
 pub enum WaterHousing {
     River,
     FreshwaterWonder,
+    Lake,
+    Oasis,
     Coast,
     Dry,
 }
@@ -125,7 +127,7 @@ pub(crate) struct HousingEvaluator<'a, 'trace> {
 impl WaterHousing {
     fn whole(self) -> i32 {
         match self {
-            Self::River | Self::FreshwaterWonder => 5,
+            Self::River | Self::FreshwaterWonder | Self::Lake | Self::Oasis => 5,
             Self::Coast => 3,
             Self::Dry => 2,
         }
@@ -148,12 +150,8 @@ impl<'a> HousingEvaluator<'a, '_> {
             BaseWater => self.water.whole(),
             FreshwaterMinimum => freshwater_bonus(self.water.whole()),
             MayabWaterAdjustment => {
-                // This existing approximation removes the river or coastal premium.
-                if self.water == WaterHousing::River {
-                    -3
-                } else {
-                    -i32::from(self.neighboring_water)
-                }
+                // Remove the evaluated base-water premium for every source.
+                -(self.water.whole() - WaterHousing::Dry.whole()).max(0)
             }
             CoastalTrait(amount) if self.neighboring_water => amount,
             CoastalBuilding { amount, building }
@@ -249,6 +247,10 @@ fn evaluate<'a>(
         WaterHousing::River
     } else if crate::geography::freshwater(game, city.plot) {
         WaterHousing::FreshwaterWonder
+    } else if crate::geography::oasis_freshwater(game, city.plot) {
+        WaterHousing::Oasis
+    } else if crate::geography::has_freshwater(game, city.plot) {
+        WaterHousing::Lake
     } else if neighboring_water {
         WaterHousing::Coast
     } else {

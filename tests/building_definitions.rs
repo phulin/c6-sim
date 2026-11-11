@@ -42,7 +42,7 @@ fn fixture() -> (Ruleset, Game, CityId, DistrictId) {
 }
 
 #[test]
-fn stock_replacements_inherit_once_and_serialize_all_effects() {
+fn stock_replacements_inherit_except_explicit_palgum_override_and_serialize_all_effects() {
     let rules = Ruleset::stock();
     assert_eq!(
         rules.buildings["monument"].effects,
@@ -56,17 +56,28 @@ fn stock_replacements_inherit_once_and_serialize_all_effects() {
             continue;
         };
         for effect in &rules.buildings[base].effects {
+            // Palgum substitutes freshwater Food for the Water Mill's farm bonus.
+            let expected =
+                usize::from(!(key == "palgum" && matches!(effect, FarmBonusResourceFood(_))));
             assert_eq!(
                 rules.buildings[key]
                     .effects
                     .iter()
                     .filter(|e| *e == effect)
                     .count(),
-                1,
+                expected,
                 "{key}: {effect:?}"
             );
         }
     }
+    assert_eq!(
+        rules.buildings["palgum"]
+            .effects
+            .iter()
+            .filter(|e| matches!(e, FreshwaterPlotFood(100)))
+            .count(),
+        1
+    );
     let json = serde_json::to_string(&rules).unwrap();
     let restored: Ruleset = serde_json::from_str(&json).unwrap();
     for (key, def) in &rules.buildings {

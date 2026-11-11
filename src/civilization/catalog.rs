@@ -2141,7 +2141,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             "Palgum",
             "babylon",
             "water_mill",
-            120,
+            80,
             "irrigation",
             "",
             0,

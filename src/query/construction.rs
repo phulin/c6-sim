@@ -1462,11 +1462,6 @@ fn eligibility(
         Production::Building(k) => {
             let d = rules.buildings.get(k).ok_or("unknown building")?;
             gate(cf.building_restrictions.get(k), unknown)?;
-            if let Some(center) = map.tile(c.plot) {
-                crate::civilization::complete::building_placement(rules, center, k)?;
-            } else {
-                unknown.get_or_insert("city center terrain unavailable".into());
-            }
             if !civilization::content_available(rules, player, ContentKind::Building, k) {
                 return Err("building unavailable to this civilization".into());
             }
@@ -1489,6 +1484,20 @@ fn eligibility(
                 return Err("building district is contaminated by fallout".into());
             }
             let buildings = district.buildings.ok_or("own building state unavailable")?;
+            if buildings.installed().any(|actual| {
+                actual != k
+                    && (civilization::is_kind(rules, ContentKind::Building, actual, k)
+                        || civilization::is_kind(rules, ContentKind::Building, k, actual)
+                        || rules
+                            .unique_content
+                            .get(actual)
+                            .and_then(|u| u.replaces.as_deref())
+                            .is_some_and(|base| {
+                                civilization::is_kind(rules, ContentKind::Building, k, base)
+                            }))
+            }) {
+                return Err("building replacement family already present".into());
+            }
             match buildings.status(k) {
                 Some(BuildingStatus::Pillaged) => {
                     return Err("pillaged building requires repair production".into());
@@ -1856,6 +1865,23 @@ fn truth_acquisition_assessment(
     }
     Ok(assessment)
 }
+/// Construction eligibility for free building effects. No currency or price gate.
+pub(crate) fn truth_can_construct_building(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    key: &str,
+) -> Result<(), String> {
+    truth_acquisition_assessment(
+        rules,
+        game,
+        city,
+        &Production::Building(key.into()),
+        AcquisitionMethod::Production,
+    )
+    .map(|_| ())
+}
+
 /// Available Panama axes, from current authoritative local placement facts.
 pub fn canal_wonder_plans(
     rules: &Ruleset,

@@ -3126,7 +3126,25 @@ fn build_policy_rules() -> Vec<PolicyRule> {
     rules
 }
 pub(super) fn install(rules: &mut Ruleset) {
-    for p in build_policy_rules() {
+    for mut p in build_policy_rules() {
+        // Unconditional stock Science penalties are empire modifiers. Convert
+        // after final stock overrides; installed/custom definitions stay authoritative.
+        let mut modifiers = Vec::new();
+        for effect in &mut p.effects {
+            if let PolicyEffect::CityYieldPercent(CityCondition::All, yields) = effect
+                && yields.science != 0
+            {
+                modifiers.push(crate::modifier::Modifier {
+                    target: crate::modifier::Target::Player,
+                    condition: crate::modifier::Condition::Always,
+                    effect: crate::modifier::Effect::YieldPercent(Yields {
+                        science: yields.science,
+                        ..Yields::ZERO
+                    }),
+                });
+                yields.science = 0;
+            }
+        }
         rules.policies.insert(
             p.key.into(),
             PolicyDef {
@@ -3148,7 +3166,7 @@ pub(super) fn install(rules: &mut Ruleset) {
                     legacy_government: p.legacy_government.map(Into::into),
                 },
                 effects: p.effects,
-                modifiers: Vec::new(),
+                modifiers,
             },
         );
     }
