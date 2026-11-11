@@ -38,8 +38,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 25, matching installed definitions
-and mechanics revision 27. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 26, matching installed definitions
+and mechanics revision 28. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -64,6 +64,13 @@ loading never infers a recruiting city from present position. Checked acquisitio
 and source-city grants preflight capacity before the trusted unit factory.
 Owned `CultureActionFacts.archaeologist_homes` restrict excavation destinations.
 See [museum lifecycle](archaeology.md) for loss and pending-grant profiles.
+
+Schema 26 requires `culture::Site.kind` (`Antiquity` or `Shipwreck`) and renames
+the depletion ledger to `exhausted_sites`. No legacy alias/default reconstructs
+site identity from current terrain. `site_kind_revealed` supplies actor-local
+civic permission; visibility is separate. The culture-owned `exhaust_site`
+transition couples removal and depletion for excavation and neutral destruction.
+Only extraction grants rewards. See [shipwrecks](shipwrecks.md).
 
 
 `Command::ImproveTile {builder,plot,improvement}` requires an explicit target.

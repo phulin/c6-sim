@@ -80,5 +80,7 @@ now changes outgoing route Gold, offensive spy clocks and foreign citizen loyalt
 pressure. Threshold, stacking and community-reported edge cases follow explicit
 profiles. [Archaeologist home collections](archaeology.md) now cover acquisition,
 vacancy charges, home-only excavation, external fills and retirement/replacement.
-Distinct shipwreck reveals/rewards and foreign excavation consequences remain
-confirmed standard-game gaps; historical site generation remains approximate.
+[Typed shipwrecks](shipwrecks.md) now have actor-specific civic reveal, ordinary
+museum extraction, first rewards and Aquarium/Stave Church consumers, including
+neutral submergence cleanup. Foreign excavation consequences remain a confirmed
+standard-game gap; historical site generation remains approximate.

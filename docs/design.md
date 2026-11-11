@@ -516,3 +516,12 @@ transactions, spy mission batches and the engine checkpoint reconcile collection
 fills; city lifecycle retires deployments before removing their home reference.
 The [archaeology profile](archaeology.md) documents exceptional loss and grant
 policies and remaining site/diplomacy gaps.
+
+Schema 26 retains an archaeological site's kind independently of its actor's
+reveal permission and its current visibility. Generation classifies new physical
+sites; loading never infers missing kind from terrain. Culture owns depletion
+through one `exhaust_site` transition. Its single `exhausted_sites` ledger covers
+extraction and neutral destruction; extraction alone owns artifact, era-score and
+research rewards. This keeps permanent sea loss from generating a replacement
+site or pretending that an excavation occurred. [Shipwrecks](shipwrecks.md)
+documents the remaining generation and ocean-placement profiles.
