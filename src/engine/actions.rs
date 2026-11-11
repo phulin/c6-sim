@@ -831,7 +831,22 @@ pub(super) fn spawn_unit_with_origin(
             .saturating_add(crate::environment::unit_charge_bonus(game, actor, key)),
         ..Unit::default()
     };
+    // Trusted factory: checked acquisition/grant callers must establish a home.
+    let archaeological_home = if key == "archaeologist" {
+        let city = home
+            .filter(|city| game.cities.get(*city).is_some_and(|c| c.owner == actor))
+            .expect("archaeologist creation requires an owned explicit source museum");
+        let capacity = crate::culture::archaeologist_recruitment_capacity(game, city)
+            .expect("archaeologist creation requires an eligible source museum");
+        Some((city, capacity))
+    } else {
+        None
+    };
     let id = crate::lifecycle::insert_unit(game, unit);
+    if let Some((city, capacity)) = archaeological_home {
+        game.systems.culture.archaeologist_museum.insert(id, city);
+        game.units.get_mut(id).unwrap().charges = capacity;
+    }
     let allowance = crate::readiness::movement_allowance(rules, game, id);
     game.units.get_mut(id).unwrap().reset_movement(allowance);
     if key == "spy" {

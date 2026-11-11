@@ -423,6 +423,7 @@ fn archaeology_creates_artifacts_with_external_origin_choice() {
         ..Unit::default()
     });
     g.players.get_mut(actor).unwrap().units.push(unit);
+    g.systems.culture.archaeologist_museum.insert(unit, city);
     execute(
         &r,
         &mut g,

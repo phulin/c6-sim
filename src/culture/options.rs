@@ -15,6 +15,8 @@ pub struct RecruitmentTerms {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CultureActionFacts {
+    /// Only owned units and their owned, operational home slots.
+    pub archaeologist_homes: BTreeMap<UnitId, Vec<Slot>>,
     pub recruitment: Vec<RecruitmentTerms>,
     pub naturalist_price: i32,
     pub rock_band_price: i32,
@@ -32,6 +34,30 @@ pub struct CultureActionFacts {
 pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureActionFacts {
     let player = game.players.get(actor);
     CultureActionFacts {
+        archaeologist_homes: {
+            let homes: Vec<_> = game.systems.culture.archaeologist_museum.iter()
+                .filter(|(id, city)| {
+                    game.units.get(**id).is_some_and(|u| u.owner == actor)
+                        && owned(game, actor, **city)
+                })
+                .map(|(id, city)| (*id, *city))
+                .collect();
+            if homes.is_empty() {
+                BTreeMap::new()
+            } else {
+                let vacancies = museum_vacancies(game);
+                homes.into_iter()
+                    .filter(|(_, city)| vacancies.get(city).is_some_and(|n| *n > 0))
+                    .map(|(id, city)| {
+                        (id, (0..3).map(|index| Slot {
+                            city,
+                            building: "archaeological_museum".into(),
+                            index,
+                        }).collect())
+                    })
+                    .collect()
+            }
+        },
         recruitment: Class::ALL
             .into_iter()
             .filter_map(|class| {
@@ -684,8 +710,8 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             && let Some(site) = facts.sites.get(&u.plot)
         {
             for &origin in &site.civilizations {
-                for to in &view.slots {
-                    if accepts(to, WorkKind::Artifact) && free_slot(view, to) {
+                for to in facts.archaeologist_homes.get(&id).into_iter().flatten() {
+                    if view.slots.contains(to) && free_slot(view, to) {
                         known.push(Command::Excavate {
                             unit: id,
                             site: u.plot,

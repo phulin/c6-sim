@@ -1,4 +1,6 @@
 //! Typed, deterministic, approximate culture simulation. No native parity claim.
+mod archaeology;
+pub use archaeology::*;
 mod corporations;
 mod dominance;
 pub use dominance::{DominanceFacts, culturally_dominates};
@@ -553,6 +555,7 @@ pub fn validate(
             to,
         } => {
             p.civics.contains("natural_history")
+                && archaeologist_destination(game, *unit, to)
                 && slot_valid(game, actor, to, WorkKind::Artifact)
                 && free(game, to)
                 && p.visible.contains(site)
@@ -830,6 +833,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             }
         }
     }
+    reconcile_archaeologists(rules, game);
     vec!["culture action completed".into()]
 }
 fn consume_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
@@ -859,7 +863,7 @@ pub fn naturalist_cost(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
 pub fn unit_available(game: &Game, city: CityId, kind: &str) -> bool {
     match kind {
         "naturalist" => false,
-        "archaeologist" => building(game, city, "archaeological_museum"),
+        "archaeologist" => archaeologist_available(game, city),
         _ => true,
     }
 }

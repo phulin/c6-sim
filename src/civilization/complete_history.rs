@@ -798,6 +798,14 @@ pub fn spawn(
 ) -> Option<UnitId> {
     r.units.get(kind)?;
     g.players.get(actor)?;
+    if kind == "archaeologist" {
+        let city = g.board.get(plot)?.city?;
+        if !g.cities.get(city).is_some_and(|c| c.owner == actor)
+            || !crate::culture::archaeologist_available(g, city)
+        {
+            return None;
+        }
+    }
     Some(crate::engine::create_unit(r, g, actor, kind, plot))
 }
 /// Grant a boost once. Babylon directly discovers technologies, including completion callbacks.

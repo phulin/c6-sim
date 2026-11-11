@@ -21,7 +21,10 @@ fn grant_unit(
     let Some(c) = game.cities.get(city) else {
         return false;
     };
-    if c.owner != actor {
+    if c.owner != actor
+        || (key.as_str() == "archaeologist"
+            && !crate::culture::archaeologist_available(game, city))
+    {
         return false;
     }
     let mut plots: Vec<_> = c

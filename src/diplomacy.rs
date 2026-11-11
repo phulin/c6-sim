@@ -1196,6 +1196,7 @@ pub fn apply_checked(
     validate(rules, game, actor, &command)?;
     let mut events = apply(rules, game, actor, command);
     events.extend(reconcile_luxury_leases(rules, game));
+    crate::culture::reconcile_archaeologists(rules, game);
     Ok(events)
 }
 /// Add actual envoy presence and dispatch religion effects through one boundary.

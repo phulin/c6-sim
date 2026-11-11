@@ -1,0 +1,710 @@
+//! Public-reference approximate rules, not native parity.
+use c6_sim::{
+    culture::{self, Command as Culture, Slot, Work, WorkKind},
+    engine::{Command, Currency, Simulator},
+    ids::*,
+    model::*,
+    production,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+};
+use std::sync::Arc;
+fn fixture(occupied: u8) -> (Simulator, CityId, PlayerId) {
+    let rules = Ruleset::stock();
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let plot = *sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .find(|p| **p != center)
+        .unwrap();
+    let district = sim.game.districts.insert(District {
+        city,
+        plot,
+        kind: "theater_square".into(),
+        buildings: ["amphitheater".into(), "archaeological_museum".into()].into(),
+        ..Default::default()
+    });
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+    sim.game.board.get_mut(plot).unwrap().district = Some(district);
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.civics.insert("natural_history".into());
+    p.gold = 1_000_000;
+    p.research.selected = Some("pottery".into());
+    p.civic_research.selected = Some("code_of_laws".into());
+    for i in 0..occupied {
+        artifact(&mut sim.game, city, i, actor);
+    }
+    (sim, city, actor)
+}
+fn artifact(game: &mut Game, city: CityId, index: u8, origin: PlayerId) {
+    game.systems.culture.works.push(Work {
+        name: format!("artifact {index}"),
+        creator: "fixture".into(),
+        kind: WorkKind::Artifact,
+        era: Era::Ancient,
+        origin,
+        location: slot(city, index),
+    });
+}
+fn slot(city: CityId, index: u8) -> Slot {
+    Slot {
+        city,
+        building: "archaeological_museum".into(),
+        index,
+    }
+}
+fn item() -> Production {
+    Production::Unit("archaeologist".into())
+}
+fn purchase(
+    sim: &mut Simulator,
+    city: CityId,
+    actor: PlayerId,
+) -> Result<c6_sim::engine::Report, c6_sim::engine::Error> {
+    sim.execute(
+        actor,
+        Command::Purchase {
+            city,
+            item: item(),
+            currency: Currency::Gold,
+        },
+    )
+}
+fn unit(sim: &Simulator) -> UnitId {
+    *sim.game
+        .systems
+        .culture
+        .archaeologist_museum
+        .keys()
+        .next()
+        .unwrap()
+}
+#[test]
+fn purchases_bind_real_source_capacity_and_block_full_or_active() {
+    for occupied in 0..=3 {
+        let (mut sim, city, actor) = fixture(occupied);
+        if occupied == 3 {
+            assert!(purchase(&mut sim, city, actor).is_err());
+            continue;
+        }
+        purchase(&mut sim, city, actor).unwrap();
+        let id = unit(&sim);
+        assert_eq!(sim.game.systems.culture.archaeologist_museum[&id], city);
+        assert_eq!(
+            sim.game.units.get(id).unwrap().charges,
+            u32::from(3 - occupied)
+        );
+        assert!(purchase(&mut sim, city, actor).is_err());
+        assert!(production::select(&sim.rules, &mut sim.game, city, item()).is_err());
+        let snapshot = sim.snapshot_json().unwrap();
+        let replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        assert_eq!(replay.game.systems.culture.archaeologist_museum[&id], city);
+    }
+}
+#[test]
+fn production_completion_rechecks_active_home_and_resumes_after_loss() {
+    let (mut sim, city, actor) = fixture(1);
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: item(),
+        },
+    )
+    .unwrap();
+    production::add(&sim.rules, &mut sim.game, city, 100_000).unwrap();
+    purchase(&mut sim, city, actor).unwrap();
+    let original = unit(&sim);
+    assert!(!c6_sim::engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut vec![]
+    ));
+    assert_eq!(sim.game.systems.culture.archaeologist_museum.len(), 1);
+    assert!(sim.game.units.contains(original));
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().production.as_ref(),
+        Some(&item())
+    );
+    assert!(
+        sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .invested(&item())
+            >= 100_000
+    );
+    // Pause the invested order, then release the binding through actual deletion.
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("scout".into()),
+        },
+    )
+    .unwrap();
+    sim.execute(actor, Command::DisbandUnit { unit: original })
+        .unwrap();
+    assert!(sim.game.systems.culture.archaeologist_museum.is_empty());
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: item(),
+        },
+    )
+    .unwrap();
+    let mut trace = vec![];
+    assert!(c6_sim::engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut trace
+    ));
+    let replacement = unit(&sim);
+    assert_ne!(replacement, original);
+    assert_eq!(sim.game.units.get(replacement).unwrap().charges, 2);
+    assert!(!c6_sim::engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut trace
+    ));
+}
+#[test]
+fn final_dig_is_home_only_and_preserves_external_origin_and_snapshot() {
+    let (mut sim, city, actor) = fixture(2);
+    purchase(&mut sim, city, actor).unwrap();
+    let id = unit(&sim);
+    let plot = sim.game.units.get(id).unwrap().plot;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .insert(plot);
+    sim.game.systems.culture.sites.insert(
+        plot,
+        culture::Site {
+            era: Era::Classical,
+            civilizations: vec![PlayerId(1), actor],
+        },
+    );
+    let invalid = Culture::Excavate {
+        unit: id,
+        site: plot,
+        origin: PlayerId(1),
+        to: Slot {
+            city,
+            building: "palace".into(),
+            index: 0,
+        },
+    };
+    assert!(culture::validate(&sim.rules, &sim.game, actor, &invalid).is_err());
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let cmd = Culture::Excavate {
+        unit: id,
+        site: plot,
+        origin: PlayerId(1),
+        to: slot(city, 2),
+    };
+    culture::validate(&sim.rules, &sim.game, actor, &cmd).unwrap();
+    culture::apply(&sim.rules, &mut sim.game, actor, cmd);
+    assert!(!sim.game.units.contains(id));
+    assert!(sim.game.systems.culture.archaeologist_museum.is_empty());
+    assert!(sim.game.systems.culture.excavated.contains(&plot));
+    assert!(!sim.game.systems.culture.sites.contains_key(&plot));
+    assert_eq!(sim.game.systems.culture.works[2].origin, PlayerId(1));
+    assert_eq!(sim.game.systems.culture.works[2].era, Era::Classical);
+    assert_eq!(
+        sim.game.systems.research_boosts.players[&actor].counters
+            [&c6_sim::research_boosts::Historical::ArtifactExtracted],
+        1
+    );
+}
+#[test]
+fn external_collection_changes_sync_retire_and_allow_replacement() {
+    let (mut sim, city, actor) = fixture(1);
+    purchase(&mut sim, city, actor).unwrap();
+    let id = unit(&sim);
+    artifact(&mut sim.game, city, 1, actor);
+    culture::reconcile_archaeologists(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.units.get(id).unwrap().charges, 1);
+    artifact(&mut sim.game, city, 2, actor);
+    culture::reconcile_archaeologists(&sim.rules, &mut sim.game);
+    assert!(!sim.game.units.contains(id));
+    sim.game.systems.culture.destroyed_works.insert(0);
+    purchase(&mut sim, city, actor).unwrap();
+    assert_eq!(sim.game.units.get(unit(&sim)).unwrap().charges, 1);
+}
+#[test]
+fn owner_change_pillage_and_exceptional_transfer_follow_explicit_policy() {
+    let (mut sim, city, actor) = fixture(0);
+    purchase(&mut sim, city, actor).unwrap();
+    let id = unit(&sim);
+    assert!(c6_sim::engine::transfer_unit(&sim.rules, &mut sim.game, id, PlayerId(1)).is_err());
+    assert_eq!(sim.game.units.get(id).unwrap().owner, actor);
+    let district = *sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .districts
+        .iter()
+        .find(|id| sim.game.districts.get(**id).unwrap().kind == "theater_square")
+        .unwrap();
+    sim.game.districts.get_mut(district).unwrap().pillaged = true;
+    culture::reconcile_archaeologists(&sim.rules, &mut sim.game);
+    assert!(!sim.game.units.contains(id));
+    sim.game.districts.get_mut(district).unwrap().pillaged = false;
+    purchase(&mut sim, city, actor).unwrap();
+    let id = unit(&sim);
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
+    assert!(!sim.game.units.contains(id));
+    assert!(sim.game.systems.culture.archaeologist_museum.is_empty());
+}
+#[test]
+fn unbound_legacy_units_are_explicitly_rejected_and_england_uses_three_slots() {
+    let (mut sim, city, actor) = fixture(0);
+    sim.game.players.get_mut(actor).unwrap().civilization = "england".into();
+    purchase(&mut sim, city, actor).unwrap();
+    let id = unit(&sim);
+    assert_eq!(sim.game.units.get(id).unwrap().charges, 3);
+    assert_eq!(
+        culture::slots(&sim.game, city)
+            .iter()
+            .filter(|s| s.building == "archaeological_museum")
+            .count(),
+        3
+    );
+    sim.game.systems.culture.archaeologist_museum.clear();
+    assert!(!culture::validate_state(&sim.game).is_empty());
+    assert!(Simulator::new(sim.rules.clone(), sim.game).is_err());
+}
+fn other_museum(sim: &mut Simulator, owner: PlayerId) -> (CityId, DistrictId) {
+    let plot = sim
+        .game
+        .board
+        .ids()
+        .find(|p| {
+            sim.game
+                .board
+                .get(*p)
+                .is_some_and(|t| t.city.is_none() && t.district.is_none() && t.owner.is_none())
+                && !c6_sim::query::is_water(sim.game.board.get(*p).unwrap())
+        })
+        .unwrap();
+    let city = sim.game.cities.insert(City {
+        owner,
+        founder: owner,
+        plot,
+        population: 3,
+        hp: 200,
+        loyalty: 100,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(owner).unwrap().cities.push(city);
+    if sim.game.players.get(owner).unwrap().capital.is_none() {
+        sim.game.players.get_mut(owner).unwrap().capital = Some(city);
+    }
+    let d = sim.game.districts.insert(District {
+        city,
+        plot,
+        kind: "theater_square".into(),
+        buildings: ["amphitheater".into(), "archaeological_museum".into()].into(),
+        ..Default::default()
+    });
+    sim.game.cities.get_mut(city).unwrap().districts.push(d);
+    let t = sim.game.board.get_mut(plot).unwrap();
+    t.city = Some(city);
+    t.owner = Some(owner);
+    t.district = Some(d);
+    (city, d)
+}
+#[test]
+fn choices_use_only_home_even_with_many_compatible_museums_and_no_truth_leak() {
+    let (mut sim, city, actor) = fixture(0);
+    purchase(&mut sim, city, actor).unwrap();
+    let id = unit(&sim);
+    let (other, _) = other_museum(&mut sim, actor);
+    let (foreign, _) = other_museum(&mut sim, PlayerId(1));
+    let foreign_plot = sim.game.cities.get(foreign).unwrap().plot;
+    let foreign_unit = sim.game.units.insert(Unit {
+        owner: PlayerId(1),
+        kind: "archaeologist".into(),
+        plot: foreign_plot,
+        charges: 3,
+        hp: 100,
+        ..Default::default()
+    });
+    sim.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .units
+        .push(foreign_unit);
+    sim.game
+        .systems
+        .culture
+        .archaeologist_museum
+        .insert(foreign_unit, foreign);
+    let plot = sim.game.units.get(id).unwrap().plot;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .insert(plot);
+    sim.game.systems.culture.sites.insert(
+        plot,
+        culture::Site {
+            era: Era::Ancient,
+            civilizations: vec![actor, PlayerId(1)],
+        },
+    );
+    let bad = Culture::Excavate {
+        unit: id,
+        site: plot,
+        origin: actor,
+        to: slot(other, 0),
+    };
+    let before = serde_json::to_string(&sim.game).unwrap();
+    assert!(culture::validate(&sim.rules, &sim.game, actor, &bad).is_err());
+    assert_eq!(serde_json::to_string(&sim.game).unwrap(), before);
+    let observed = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    let facts = observed
+        .domains
+        .culture
+        .as_ref()
+        .unwrap()
+        .actions
+        .as_ref()
+        .unwrap();
+    assert_eq!(facts.archaeologist_homes.len(), 1);
+    assert!(!facts.archaeologist_homes.contains_key(&foreign_unit));
+    let digs: Vec<_> = culture::action_options(&sim.rules, &observed)
+        .into_iter()
+        .flat_map(|f| match f.choices {
+            c6_sim::action_space::ActionFamily::Culture(c) => c,
+            _ => vec![],
+        })
+        .filter(|c| matches!(c, Culture::Excavate { .. }))
+        .collect();
+    assert_eq!(digs.len(), 6);
+    for cmd in digs {
+        assert!(matches!(&cmd,Culture::Excavate{to,..} if to.city==city));
+        culture::validate(&sim.rules, &sim.game, actor, &cmd).unwrap();
+    }
+    let legacy = culture::legal_commands(&sim.rules, &sim.game, actor);
+    assert_eq!(
+        legacy
+            .iter()
+            .filter(|c| matches!(c, Culture::Excavate { .. }))
+            .count(),
+        6
+    );
+}
+#[test]
+fn trade_final_fill_retires_collection_at_transaction_boundary() {
+    use c6_sim::diplomacy::{self as d, Terms, WorkTransfer};
+    let (mut sim, city, actor) = fixture(2);
+    purchase(&mut sim, city, actor).unwrap();
+    let id = unit(&sim);
+    let foreign = PlayerId(1);
+    let (source, _) = other_museum(&mut sim, foreign);
+    for i in 0..3 {
+        artifact(&mut sim.game, source, i, foreign);
+    }
+    for (a, b) in [(actor, foreign), (foreign, actor)] {
+        sim.game.players.get_mut(a).unwrap().met.insert(b);
+    }
+    let offer = sim.game.systems.diplomacy.offers.len() as u32;
+    d::apply_checked(
+        &sim.rules,
+        &mut sim.game,
+        foreign,
+        d::Command::Propose {
+            target: actor,
+            give: Terms {
+                great_works: vec![WorkTransfer {
+                    work: 2,
+                    destination: slot(city, 2),
+                }],
+                ..Default::default()
+            },
+            receive: Default::default(),
+            duration: 30,
+        },
+    )
+    .unwrap();
+    d::apply_checked(
+        &sim.rules,
+        &mut sim.game,
+        actor,
+        d::Command::Respond {
+            offer,
+            accept: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.systems.culture.works[2].location.city, city);
+    assert!(!sim.game.units.contains(id));
+    assert!(sim.game.systems.culture.archaeologist_museum.is_empty());
+}
+#[test]
+fn heist_final_fill_retires_collection_at_mission_batch_boundary() {
+    use c6_sim::espionage::{self as e, Mission, MissionState};
+    let (mut sim, city, actor) = fixture(2);
+    purchase(&mut sim, city, actor).unwrap();
+    let archaeologist = unit(&sim);
+    // Occupy the Palace so a compatible museum vacancy is the destination.
+    sim.game.systems.culture.works.push(Work {
+        name: "Palace writing".into(),
+        creator: "fixture".into(),
+        kind: WorkKind::Writing,
+        era: Era::Ancient,
+        origin: actor,
+        location: Slot {
+            city,
+            building: "palace".into(),
+            index: 0,
+        },
+    });
+    let foreign = PlayerId(1);
+    let (source, district) = other_museum(&mut sim, foreign);
+    artifact(&mut sim.game, source, 0, foreign);
+    let plot = sim.game.cities.get(city).unwrap().plot;
+    let spy = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "spy".into(),
+        plot,
+        hp: 100,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().units.push(spy);
+    e::on_player_turn(&sim.rules, &mut sim.game, actor);
+    sim.game
+        .systems
+        .espionage
+        .spies
+        .get_mut(&spy)
+        .unwrap()
+        .status = MissionState::Active {
+        city: source,
+        owner: foreign,
+        mission: Mission::GreatWorkHeist,
+        district: Some(district),
+        due: sim.game.turn,
+    };
+    for seed in 0..1000 {
+        let mut rng = c6_sim::rng::Rng::new(seed);
+        if rng.below(100).unwrap() < 5 {
+            sim.game.rng.gameplay = c6_sim::rng::Rng::new(seed);
+            break;
+        }
+    }
+    let result = e::on_player_turn(&sim.rules, &mut sim.game, actor);
+    assert!(
+        result.iter().any(|s| s.contains("success=true")),
+        "{result:?}"
+    );
+    assert_eq!(sim.game.systems.culture.works[3].location, slot(city, 2));
+    assert!(!sim.game.units.contains(archaeologist));
+}
+#[test]
+fn production_completes_empty_and_partial_museums_and_rechecks_full_collection() {
+    for occupied in 0..=3 {
+        let (mut sim, city, actor) = fixture(occupied);
+        let selected = sim.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: item(),
+            },
+        );
+        if occupied == 3 {
+            assert!(selected.is_err());
+            continue;
+        }
+        selected.unwrap();
+        production::add(&sim.rules, &mut sim.game, city, 100_000).unwrap();
+        assert!(c6_sim::engine::complete_city_production(
+            &sim.rules,
+            &mut sim.game,
+            city,
+            &mut vec![]
+        ));
+        let id = unit(&sim);
+        assert_eq!(
+            sim.game.units.get(id).unwrap().charges,
+            u32::from(3 - occupied)
+        );
+        assert!(sim.game.cities.get(city).unwrap().production.is_none());
+        assert!(!c6_sim::engine::complete_city_production(
+            &sim.rules,
+            &mut sim.game,
+            city,
+            &mut vec![]
+        ));
+    }
+    let (mut sim, city, actor) = fixture(2);
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: item(),
+        },
+    )
+    .unwrap();
+    production::add(&sim.rules, &mut sim.game, city, 100_000).unwrap();
+    artifact(&mut sim.game, city, 2, actor);
+    assert!(!c6_sim::engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut vec![]
+    ));
+    assert!(sim.game.systems.culture.archaeologist_museum.is_empty());
+    assert!(
+        sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .invested(&item())
+            >= 100_000
+    );
+}
+#[test]
+fn adjacent_purchase_uses_recruiting_city_and_raze_retires_faraway_deployment() {
+    let (mut sim, city, actor) = fixture(0);
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let blocker = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "builder".into(),
+        plot: center,
+        hp: 100,
+        charges: 3,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().units.push(blocker);
+    purchase(&mut sim, city, actor).unwrap();
+    let id = unit(&sim);
+    assert_ne!(sim.game.units.get(id).unwrap().plot, center);
+    assert_eq!(sim.game.systems.culture.archaeologist_museum[&id], city);
+    let (second, _) = other_museum(&mut sim, actor);
+    purchase(&mut sim, second, actor).unwrap();
+    let second_unit = *sim
+        .game
+        .systems
+        .culture
+        .archaeologist_museum
+        .iter()
+        .find(|(_, home)| **home == second)
+        .unwrap()
+        .0;
+    sim.game.units.get_mut(second_unit).unwrap().plot = center;
+    sim.game.systems.pending_captures.insert(
+        second,
+        c6_sim::systems::PendingCapture {
+            captor: actor,
+            previous_owner: PlayerId(1),
+        },
+    );
+    sim.execute(
+        actor,
+        Command::System(c6_sim::systems::SystemCommand::ResolveCapturedCity {
+            city: second,
+            disposition: c6_sim::systems::CaptureDisposition::Raze,
+        }),
+    )
+    .unwrap();
+    assert!(!sim.game.units.contains(second_unit));
+    assert!(sim.game.units.contains(id));
+}
+#[test]
+fn optional_generic_grant_rejects_missing_or_ineligible_source_without_mutation() {
+    let (mut sim, city, actor) = fixture(0);
+    let plot = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, u)| u.owner == actor)
+        .unwrap()
+        .1
+        .plot;
+    let outside = sim
+        .game
+        .board
+        .ids()
+        .find(|p| sim.game.board.get(*p).unwrap().city.is_none())
+        .unwrap();
+    let before = serde_json::to_string(&sim.game).unwrap();
+    assert!(
+        c6_sim::civilization::complete::spawn(
+            &sim.rules,
+            &mut sim.game,
+            actor,
+            "archaeologist",
+            outside
+        )
+        .is_none()
+    );
+    assert_eq!(serde_json::to_string(&sim.game).unwrap(), before);
+    let center = sim.game.cities.get(city).unwrap().plot;
+    assert!(
+        c6_sim::civilization::complete::spawn(
+            &sim.rules,
+            &mut sim.game,
+            actor,
+            "archaeologist",
+            center
+        )
+        .is_some()
+    );
+    let before = serde_json::to_string(&sim.game).unwrap();
+    assert!(
+        c6_sim::civilization::complete::spawn(
+            &sim.rules,
+            &mut sim.game,
+            actor,
+            "archaeologist",
+            plot
+        )
+        .is_none()
+    );
+    assert_eq!(serde_json::to_string(&sim.game).unwrap(), before);
+}

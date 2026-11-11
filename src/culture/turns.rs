@@ -273,7 +273,10 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
             && let Some(site) = game.systems.culture.sites.get(&u.plot)
         {
             for &origin in &site.civilizations {
-                for to in &allslots {
+                for to in allslots
+                    .iter()
+                    .filter(|to| archaeologist_destination(game, unit, to))
+                {
                     out.push(Command::Excavate {
                         unit,
                         site: u.plot,
@@ -313,7 +316,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
     out
 }
 pub fn validate_state(game: &Game) -> Vec<String> {
-    let mut errors = vec![];
+    let mut errors = validate_archaeologists(game);
     let mut used = BTreeSet::new();
     for (i, w) in game.systems.culture.works.iter().enumerate() {
         if game.systems.culture.destroyed_works.contains(&(i as u32)) {

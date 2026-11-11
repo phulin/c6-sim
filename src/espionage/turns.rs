@@ -298,6 +298,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
             _ => {}
         }
     }
+    crate::culture::reconcile_archaeologists(rules, game);
     events
 }
 

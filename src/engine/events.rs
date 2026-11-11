@@ -185,6 +185,7 @@ fn reconcile_entities(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>)
     crate::religion::reconcile(game);
     crate::civilization::complete::reconcile(game);
     crate::culture::reconcile_people(rules, game);
+    crate::culture::reconcile_archaeologists(rules, game);
     crate::trade::reconcile(game);
     trace.extend(crate::diplomacy::reconcile_luxury_leases(rules, game));
 }

@@ -96,6 +96,9 @@ pub(crate) fn transfer_unit(
     transfer: UnitTransfer,
 ) -> Result<(), String> {
     let old_owner = game.units.get(unit).ok_or("unknown unit")?.owner;
+    if game.units.get(unit).is_some_and(|u| u.kind == "archaeologist") {
+        return Err("exceptional archaeologist ownership transfer unsupported".into());
+    }
     // An expiring levy can return units to a defeated city-state.
     if old_owner == recipient
         || !game
@@ -196,6 +199,7 @@ pub(crate) fn transfer_city(
         game.board.get_mut(plot).unwrap().improvement = None;
     }
     clear_ownership_decisions(game, city);
+    crate::culture::retire_city_archaeologists(rules, game, city);
     Ok(())
 }
 
@@ -212,6 +216,7 @@ pub fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), S
 
     lose_city(game, owner, city);
     crate::trade::city_removed(game, city);
+    crate::culture::retire_city_archaeologists(rules, game, city);
     crate::culture::on_city_removed(game, city);
 
     let sites: Vec<_> = game
