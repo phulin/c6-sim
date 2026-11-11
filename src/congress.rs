@@ -178,7 +178,7 @@ pub fn validate(
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     if let Command::Emergency(c) = cmd {
-        return apply_emergency(game, actor, c);
+        return apply_emergency(rules, game, actor, c);
     }
     let (i, ballot) = match cmd {
         Command::Emergency(_) => unreachable!(),
@@ -391,7 +391,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .congress
         .active
         .retain(|e| e.expires > game.turn);
-    let mut events = emergency_round(game);
+    let mut events = emergency_round(rules, game);
     events.extend(scored_round(rules, game));
     if session_complete(game) {
         events.extend(resolve(rules, game));

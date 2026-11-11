@@ -37,6 +37,31 @@ pub fn add_favor(game: &mut Game, actor: PlayerId, amount: i32) {
     };
     on_favor_gained(game, actor, actual);
 }
+/// Credit only favor awarded for successful emergency/competition completion.
+/// Includes prize tiers and a successful emergency defense; see docs/canada-rewards.md.
+/// Keep ordinary income, trades, spending and refunds on their existing paths.
+pub(super) fn award_completion_favor(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    amount: i32,
+) {
+    let amount = amount.max(0);
+    let doubled = game.players.get(actor).is_some_and(|player| {
+        crate::civilization::traits::has(
+            rules,
+            player,
+            crate::civilization::traits::Trait::FourFacesPeace,
+        )
+    });
+    let reward = if doubled {
+        amount.saturating_mul(2)
+    } else {
+        amount
+    };
+    // The common credit boundary reports the actual capped gain to Nobel Peace once.
+    add_favor(game, actor, reward);
+}
 pub fn on_favor_gained(game: &mut Game, actor: PlayerId, amount: i32) {
     if amount <= 0 || game.players.get(actor).is_none_or(|player| !player.alive) {
         return;
@@ -217,7 +242,7 @@ fn award_prizes(
             .diplomatic_victory_points
             .saturating_add(p.victory_points);
     }
-    add_favor(game, actor, p.favor);
+    award_completion_favor(rules, game, actor, p.favor);
     if p.free_civics > 0 {
         let credit = game
             .systems

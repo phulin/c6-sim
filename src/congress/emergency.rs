@@ -480,6 +480,7 @@ pub(super) fn validate_emergency(
     Ok(())
 }
 pub(super) fn apply_emergency(
+    rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     cmd: EmergencyCommand,
@@ -544,7 +545,7 @@ pub(super) fn apply_emergency(
         }
     }
     let mut events = vec!["Congress emergency decision recorded".into()];
-    events.extend(emergency_round(game));
+    events.extend(emergency_round(rules, game));
     events
 }
 fn vote_emergency(game: &mut Game, actor: PlayerId, index: usize, approve: bool, votes: u32) {
@@ -621,7 +622,7 @@ pub fn send_aid_project_completed(game: &mut Game, actor: PlayerId) {
     }
 }
 
-pub(super) fn emergency_round(game: &mut Game) -> Vec<String> {
+pub(super) fn emergency_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let mut events = vec![];
     for i in 0..game.systems.congress.competitions.len() {
         let c = &game.systems.congress.competitions[i];
@@ -721,7 +722,7 @@ pub(super) fn emergency_round(game: &mut Game) -> Vec<String> {
         if !success && game.turn < c.deadline {
             continue;
         }
-        finish_emergency(game, i, success, &mut events);
+        finish_emergency(rules, game, i, success, &mut events);
     }
     events
 }
@@ -854,7 +855,13 @@ fn score_emergency_round(game: &mut Game, index: usize) {
         *entry = entry.saturating_add(score);
     }
 }
-fn finish_emergency(game: &mut Game, index: usize, success: bool, events: &mut Vec<String>) {
+fn finish_emergency(
+    rules: &Ruleset,
+    game: &mut Game,
+    index: usize,
+    success: bool,
+    events: &mut Vec<String>,
+) {
     let previous_movement = emergency_movement_grants(game);
     let c = &mut game.systems.congress.competitions[index];
     c.resolved = true;
@@ -879,7 +886,8 @@ fn finish_emergency(game: &mut Game, index: usize, success: bool, events: &mut V
             {
                 p.diplomatic_victory_points = p.diplomatic_victory_points.saturating_add(2);
             }
-            add_favor(
+            award_completion_favor(
+                rules,
                 game,
                 actor,
                 if medals.silver {
@@ -894,7 +902,7 @@ fn finish_emergency(game: &mut Game, index: usize, success: bool, events: &mut V
     } else {
         if success {
             for &actor in &contributors {
-                add_favor(game, actor, 100);
+                award_completion_favor(rules, game, actor, 100);
                 if matches!(kind, EmergencyKind::Religious { .. }) {
                     crate::culture::create_relic(game, actor, None);
                 }
@@ -903,7 +911,7 @@ fn finish_emergency(game: &mut Game, index: usize, success: bool, events: &mut V
             .aggressor()
             .filter(|id| game.players.get(*id).is_some_and(|p| p.alive))
         {
-            add_favor(game, target, 200);
+            award_completion_favor(rules, game, target, 200);
         }
         if let Some(armed) = kind.armed() {
             game.systems.congress.emergency_results.push(ArmedResult {
