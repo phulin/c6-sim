@@ -940,6 +940,21 @@ pub fn work_move_allowed(game: &Game, work: u32) -> bool {
         _ => true,
     }
 }
+/// Simulator policy: losing any park tile outside its parent city's current
+/// ownership dissolves the entire park. A whole-city transfer preserves it because
+/// the city's owner changes before its territory. No reward or reservation ledger
+/// survives removal from the authoritative park list.
+pub(crate) fn on_plot_owner_changed(game: &mut Game, plot: PlotId) {
+    let owner = game.board.get(plot).and_then(|tile| tile.owner);
+    game.systems.culture.parks.retain(|park| {
+        !park.plots.contains(&plot)
+            || game
+                .cities
+                .get(park.city)
+                .is_some_and(|city| Some(city.owner) == owner)
+    });
+}
+
 pub fn on_city_removed(game: &mut Game, city: CityId) {
     for (i, w) in game.systems.culture.works.iter().enumerate() {
         if w.location.city == city {

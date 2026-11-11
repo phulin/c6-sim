@@ -906,7 +906,10 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
         n += 20;
     }
     if has(r, p, Trait::GroteRivieren)
-        && matches!(item,Production::District{kind,..} if family(r,kind)=="dam")
+        && (matches!(item,Production::District{kind,..} if family(r,kind)=="dam")
+            || matches!(item, Production::Building(kind) if crate::civilization::is_kind(
+                r, ContentKind::Building, kind, "flood_barrier"
+            )))
     {
         n += 50;
     }

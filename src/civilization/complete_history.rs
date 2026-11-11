@@ -169,6 +169,9 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     if fam == "encampment" && owns(r, g, actor, Trait::GoldenLiberty) {
                         city_culture_bomb(r, g, actor, city, *plot, true);
                     }
+                    if fam == "harbor" && owns(r, g, actor, Trait::GroteRivieren) {
+                        city_culture_bomb(r, g, actor, city, *plot, true);
+                    }
                     if owns(r, g, actor, Trait::NinuIluSirum)
                         && g.systems
                             .civilization

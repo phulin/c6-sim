@@ -203,10 +203,6 @@ pub fn install(r: &mut Ruleset) {
             "Meiji Restoration implemented within simulator district adjacency rules",
         ),
         (
-            "netherlands",
-            "Grote Rivieren: Harbor culture bomb and flood-defense production unsupported",
-        ),
-        (
             "australia",
             "Land Down Under: pasture culture bombs unsupported",
         ),
@@ -262,6 +258,10 @@ pub fn install(r: &mut Ruleset) {
         {
             c.unsupported[0] = gap.into();
         }
+    }
+    // Grote Rivieren now has river-adjacency, completion and production consumers.
+    if let Some(c) = r.civilizations.get_mut("netherlands") {
+        c.unsupported.retain(|gap| gap != "Grote Rivieren: river Campus/Theater/Industrial adjacency, Harbor culture bomb and flood-defense production");
     }
     for (id, gap) in [
         (

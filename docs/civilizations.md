@@ -59,7 +59,7 @@ All rows include their official unique content through the typed registry. “Pa
 | Mapuche | Unique only | Toqui: Governor yields/experience/loyalty and combat against Golden Ages; civilization-wide trait unsupported. |
 | Maya | Partial | Farm gold/housing, no freshwater/coastal housing premiums, luxury-adjacent amenities and Observatory adjacency. Farm production beside Observatory remains unsupported. |
 | Mongolia | Unique only | Ortoo: trading posts, visibility and diplomatic visibility combat bonus; civilization-wide trait unsupported. |
-| Netherlands | Partial | River district adjacency +2. Harbor culture bombs and flood-defense production remain unsupported. |
+| Netherlands | Partial | River district adjacency +2; [Harbor completion culture bombs and +50% Dam/Flood Barrier production](dutch-rivers.md). Shared territory, river and production models remain approximate. |
 | Norway | Unique only | Knarr: early ocean access, embarkation costs, neutral-territory naval healing; civilization-wide trait unsupported. |
 | Nubia | Partial | Ranged-unit production +30%. Ranged experience and resource-specific mine yields remain unsupported. |
 | Ottoman | Partial | Siege production/strength, [conquest population preservation and recurring foreign-founded-city amenity/loyalty](ottoman-conquest.md). Shared combat, occupation and city models remain approximate. |

@@ -7,7 +7,7 @@ Before this extension, the catalog executed bounded flat tile/trade/kill yields,
 | Identity | Newly executable mechanics | Remaining scope |
 |---|---|---|
 | Japan | +1 adjacency per adjacent district, replacing ordinary half adjacency | Other unique-unit/building effects |
-| Netherlands | +2 Campus/Theater/Industrial adjacency on rivers | Harbor culture bombs; flood-defense production |
+| Netherlands | +2 Campus/Theater/Industrial adjacency on rivers; [Harbor completion culture bombs and +50% Dam/Flood Barrier production](dutch-rivers.md) | Shared territory, river and construction models remain approximate |
 | Australia | Coastal housing; dynamic-appeal district adjacency; Pasture culture bombs; Curtin temporary production after war/liberation | Underlying river, production and territory models remain approximate |
 | Brazil | Rainforest district adjacency and appeal; Pedro Great Person point refunds | Carnival project cost/point progression remains approximate |
 | Indonesia | Minor coastal adjacency for Campus/Holy/Industrial/Theater families | Coastal entertainment amenities; other uniques |
