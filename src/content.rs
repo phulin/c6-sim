@@ -1349,6 +1349,7 @@ pub fn stock_ruleset() -> Ruleset {
                 },
                 can_found: id == "settler",
                 can_improve: id == "builder" || id == "military_engineer",
+                can_remove_improvements: matches!(id, "builder" | "military_engineer"),
                 can_trade: id == "trader",
                 can_spread_religion: religious,
                 upgrades_to: key(upgrade),

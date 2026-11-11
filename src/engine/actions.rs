@@ -102,6 +102,7 @@ pub(super) enum PreparedAction<'r, C> {
         plan: crate::unit_economy::UpgradePlan<'r>,
     },
     Harvest(harvest::Plan<'r>),
+    RemoveImprovement(harvest::RemovalPlan),
     Legacy(C),
 }
 
@@ -398,6 +399,10 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 "feature clearing banned by World Congress",
             )
         }
+        Command::RemoveImprovement { builder } => {
+            return harvest::prepare_removal(rules, game, actor, *builder)
+                .map(PreparedAction::RemoveImprovement);
+        }
         Command::HarvestResource { builder, city } => {
             return harvest::prepare(rules, game, actor, *builder, *city)
                 .map(PreparedAction::Harvest);
@@ -663,6 +668,7 @@ pub(super) fn apply(
             events.push(format!("Unit {} upgraded", unit.0));
         }
         PreparedAction::Harvest(plan) => plan.apply(rules, game, actor, &mut events),
+        PreparedAction::RemoveImprovement(plan) => plan.apply(game, &mut events),
         PreparedAction::Legacy(command) => apply_legacy(rules, game, actor, command, &mut events),
     }
     AppliedAction { events, movement }
@@ -950,7 +956,10 @@ fn apply_legacy(
         | Command::SetProduction { .. }
         | Command::Purchase { .. }
         | Command::UpgradeUnit { .. }
-        | Command::HarvestResource { .. } => unreachable!("operation has its own prepared action"),
+        | Command::HarvestResource { .. }
+        | Command::RemoveImprovement { .. } => {
+            unreachable!("operation has its own prepared action")
+        }
     }
 }
 pub(super) fn consume_charge(game: &mut Game, id: UnitId) {

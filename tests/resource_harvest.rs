@@ -568,3 +568,230 @@ fn quick_and_epic_speed_scale_before_magnus() {
         assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + expected);
     }
 }
+
+fn remove_improvement(builder: UnitId) -> Command {
+    Command::RemoveImprovement { builder }
+}
+
+#[test]
+fn improvement_removal_is_charge_free_and_preserves_the_rest_of_the_tile() {
+    for pillaged in [false, true] {
+        let (mut sim, actor, city, builder, plot) = fixture("rice");
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.improvement = Some(Improvement {
+            kind: "farm".into(),
+            pillaged,
+        });
+        tile.feature = Some(Feature::Marsh);
+        tile.road = c6_sim::RouteTier::Ancient;
+        tile.pillaged = true;
+        // Free work does not use the charge-requiring builder validator.
+        sim.game.units.get_mut(builder).unwrap().charges = 0;
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let rng = serde_json::to_string(&sim.game.rng).unwrap();
+        let food = sim.game.cities.get(city).unwrap().food;
+        let gold = sim.game.players.get(actor).unwrap().gold;
+        let housing = city_economy::housing_hundredths(&sim.rules, &sim.game, city);
+        let command = remove_improvement(builder);
+        let json = sim.snapshot_json().unwrap();
+        let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
+        for run in [&mut sim, &mut restored] {
+            assert!(run.decision().legal_commands.contains(&command));
+            run.execute(actor, command.clone()).unwrap();
+            let tile = run.game.board.get(plot).unwrap();
+            assert!(tile.improvement.is_none());
+            assert_eq!(tile.resource.as_deref(), Some("rice"));
+            assert_eq!(tile.feature, Some(Feature::Marsh));
+            assert_eq!(tile.road, c6_sim::RouteTier::Ancient);
+            assert!(tile.pillaged);
+            let unit = run.game.units.get(builder).unwrap();
+            assert_eq!(unit.charges, 0);
+            assert!(unit.movement.is_empty());
+            assert_eq!(run.game.cities.get(city).unwrap().food, food);
+            assert_eq!(run.game.players.get(actor).unwrap().gold, gold);
+            assert_eq!(serde_json::to_string(&run.game.rng).unwrap(), rng);
+            let removed_housing = city_economy::housing_hundredths(&run.rules, &run.game, city);
+            assert_eq!(removed_housing, housing - if pillaged { 0 } else { 50 });
+        }
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            restored.snapshot_json().unwrap()
+        );
+    }
+}
+
+fn next_activation(sim: &mut Simulator, actor: PlayerId) {
+    let started = sim.game.turn;
+    for _ in 0..40 {
+        let current = sim.game.active_player;
+        let decision = sim.decision();
+        let next = if sim.validate(current, &Command::EndTurn).is_ok() {
+            Command::EndTurn
+        } else {
+            decision
+                .legal_commands
+                .iter()
+                .find(|command| decision.is_required_command(command))
+                .unwrap()
+                .clone()
+        };
+        sim.execute(current, next).unwrap();
+        if sim.game.turn > started && sim.game.active_player == actor {
+            return;
+        }
+    }
+    panic!("did not reach the next activation");
+}
+
+#[test]
+fn improved_resource_requires_two_explicit_actions_across_activations() {
+    let (mut sim, actor, city, builder, plot) = fixture("copper");
+    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let harvest = command(builder, city);
+    assert!(!sim.decision().legal_commands.contains(&harvest));
+    assert_rejected(&mut sim, actor, harvest.clone());
+    let charges = sim.game.units.get(builder).unwrap().charges;
+    sim.execute(actor, remove_improvement(builder)).unwrap();
+    assert_eq!(sim.game.units.get(builder).unwrap().charges, charges);
+    assert_rejected(&mut sim, actor, harvest.clone());
+    next_activation(&mut sim, actor);
+    assert!(sim.decision().legal_commands.contains(&harvest));
+    let grant = amount(&sim, actor, "copper");
+    let gold = sim.game.players.get(actor).unwrap().gold;
+    sim.execute(actor, harvest).unwrap();
+    assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + grant);
+    assert_eq!(sim.game.units.get(builder).unwrap().charges, charges - 1);
+    assert!(sim.game.board.get(plot).unwrap().resource.is_none());
+}
+
+#[test]
+fn removal_uses_installed_work_capability_and_known_site_facts() {
+    let (mut sim, actor, _, builder, plot) = fixture("rice");
+    for kind in ["builder", "military_engineer", "legion", "toa", "nau"] {
+        assert!(sim.rules.units[kind].can_remove_improvements);
+    }
+    assert!(!sim.rules.units["military_engineer"].can_improve);
+    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    sim.game.units.get_mut(builder).unwrap().kind = "legion".into();
+    sim.game.units.get_mut(builder).unwrap().charges = 0;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let action = remove_improvement(builder);
+    let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert!(action_space::from_observation(&sim.rules, &view).contains(&action));
+    let mut missing = view.clone();
+    missing.harvest_work = None;
+    assert!(!action_space::from_observation(&sim.rules, &missing).contains(&action));
+    let mut bare = view.clone();
+    bare.known_tiles.get_mut(&plot).unwrap().improvement = None;
+    assert!(!action_space::from_observation(&sim.rules, &bare).contains(&action));
+    let mut spent = view;
+    spent
+        .units
+        .iter_mut()
+        .find(|(id, _)| *id == builder)
+        .unwrap()
+        .1
+        .owned
+        .as_mut()
+        .unwrap()
+        .movement = MovementPoints::ZERO;
+    assert!(!action_space::from_observation(&sim.rules, &spent).contains(&action));
+    sim.execute(actor, action).unwrap();
+    assert_eq!(sim.game.units.get(builder).unwrap().charges, 0);
+}
+
+#[test]
+fn invalid_removals_reject_without_mutation() {
+    let (mut base, actor, _, builder, plot) = fixture("rice");
+    base.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    for case in 0..8 {
+        let mut sim = Simulator {
+            rules: base.rules.clone(),
+            game: base.game.clone(),
+        };
+        match case {
+            0 => {
+                sim.game.board.get_mut(plot).unwrap().improvement = None;
+            }
+            1 => {
+                sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::ZERO;
+            }
+            2 => {
+                sim.game.units.get_mut(builder).unwrap().kind = "warrior".into();
+            }
+            3 => {
+                sim.game.units.get_mut(builder).unwrap().owner = PlayerId(1);
+            }
+            4 => {
+                sim.game.board.get_mut(plot).unwrap().owner = None;
+            }
+            5 => {
+                sim.game.board.get_mut(plot).unwrap().district = Some(c6_sim::ids::DistrictId(999));
+            }
+            6 => {
+                sim.game.systems.air.fallout.insert(plot, sim.game.turn + 1);
+            }
+            7 => {
+                sim.game
+                    .players
+                    .get_mut(actor)
+                    .unwrap()
+                    .visible
+                    .remove(&plot);
+            }
+            _ => unreachable!(),
+        }
+        assert_rejected(&mut sim, actor, remove_improvement(builder));
+    }
+}
+
+#[test]
+fn removing_an_airstrip_reconciles_aircraft_through_the_existing_lifecycle() {
+    let (mut sim, actor, _, builder, plot) = fixture("rice");
+    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    let aircraft = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "fighter".into(),
+        plot,
+        hp: 100,
+        ..Default::default()
+    });
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .units
+        .push(aircraft);
+    sim.game.systems.air.aircraft.insert(
+        aircraft,
+        c6_sim::air::Aircraft {
+            base: c6_sim::air::Base::Airstrip(plot),
+            patrol: None,
+            intercepted: false,
+        },
+    );
+    sim.execute(actor, remove_improvement(builder)).unwrap();
+    assert!(sim.game.units.get(aircraft).is_none());
+    assert!(
+        !sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .units
+            .contains(&aircraft)
+    );
+    assert!(!sim.game.systems.air.aircraft.contains_key(&aircraft));
+}

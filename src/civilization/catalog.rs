@@ -1885,6 +1885,9 @@ fn install_units(r: &mut Ruleset) {
             "nau" | "mountie" => 2,
             _ => d.charges,
         };
+        if matches!(id, "legion" | "toa" | "nau") {
+            d.can_remove_improvements = true;
+        }
         if id == "sabum_kibittum" {
             d.sight = 3;
         }

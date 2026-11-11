@@ -38,26 +38,17 @@ fn assess<'r>(
         city,
         restricted,
     } = site;
-    if unit.owner != actor
-        || !civilization::is_kind(rules, ContentKind::Unit, &unit.kind, "builder")
+    assess_work(actor, unit, tile, restricted)?;
+    if !civilization::is_kind(rules, ContentKind::Unit, &unit.kind, "builder")
         || !rules.units.get(&unit.kind).is_some_and(|d| d.can_improve)
         || unit.charges == 0
-        || unit.movement.is_empty()
     {
         return Err("harvesting needs an owned Builder with a charge and movement");
     }
     if !civilization::complete::can_harvest_resource(rules, player) {
         return Err("civilization cannot harvest resources");
     }
-    if restricted
-        || tile.owner != Some(actor)
-        || tile.city.is_some()
-        || tile.district.is_some()
-        || tile.wonder.is_some()
-        || tile.improvement.is_some()
-        || city.owner != actor
-        || !city.territory.contains(&unit.plot)
-    {
+    if tile.improvement.is_some() || city.owner != actor || !city.territory.contains(&unit.plot) {
         return Err("harvesting needs an unimproved plot in the beneficiary city's territory");
     }
     let (key, resource) = tile
@@ -77,6 +68,90 @@ fn assess<'r>(
         return Err("resource harvest technology missing");
     }
     Ok((key.as_str(), harvest))
+}
+
+/// Shared local work eligibility, independent of charges and resource type.
+fn assess_work(
+    actor: PlayerId,
+    unit: &Unit,
+    tile: &Plot,
+    restricted: bool,
+) -> Result<(), &'static str> {
+    if unit.owner != actor || unit.movement.is_empty() {
+        return Err("work needs an owned unit with movement");
+    }
+    if restricted
+        || tile.owner != Some(actor)
+        || tile.city.is_some()
+        || tile.district.is_some()
+        || tile.wonder.is_some()
+    {
+        return Err("work needs an owned plot without city, district, wonder or work restriction");
+    }
+    Ok(())
+}
+
+fn assess_removal(
+    rules: &Ruleset,
+    actor: PlayerId,
+    unit: &Unit,
+    tile: &Plot,
+    restricted: bool,
+) -> Result<(), &'static str> {
+    assess_work(actor, unit, tile, restricted)?;
+    if !rules
+        .units
+        .get(&unit.kind)
+        .is_some_and(|d| d.can_remove_improvements)
+    {
+        return Err("unit definition does not allow improvement removal");
+    }
+    if tile.improvement.is_none() {
+        return Err("plot has no improvement to remove");
+    }
+    Ok(())
+}
+
+pub(super) struct RemovalPlan {
+    builder: UnitId,
+    plot: PlotId,
+}
+
+pub(super) fn prepare_removal(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    builder: UnitId,
+) -> Result<RemovalPlan, String> {
+    let player = game.players.get(actor).ok_or("unknown player")?;
+    let unit = game
+        .units
+        .get(builder)
+        .filter(|u| u.owner == actor)
+        .ok_or("worker is not owned")?;
+    if !player.visible.contains(&unit.plot) {
+        return Err("work plot must be visible".into());
+    }
+    let tile = game.board.get(unit.plot).ok_or("unknown work plot")?;
+    assess_removal(
+        rules,
+        actor,
+        unit,
+        tile,
+        restricted(game, builder, unit.plot),
+    )?;
+    Ok(RemovalPlan {
+        builder,
+        plot: unit.plot,
+    })
+}
+
+impl RemovalPlan {
+    pub(super) fn apply(self, game: &mut Game, events: &mut Vec<String>) {
+        game.board.get_mut(self.plot).unwrap().improvement = None;
+        game.units.get_mut(self.builder).unwrap().movement = crate::MovementPoints::ZERO;
+        events.push("Removed improvement".into());
+    }
 }
 
 /// Only own-unit restrictions and currently visible local protection are projected.
@@ -210,6 +285,9 @@ pub(crate) fn observed_choices(rules: &Ruleset, view: &Observation) -> Vec<Comma
             continue;
         };
         let restricted = !work.contains(builder);
+        if assess_removal(rules, view.player_id, unit, tile, restricted).is_ok() {
+            choices.push(Command::RemoveImprovement { builder: *builder });
+        }
         for (city, observed_city) in &view.cities {
             let Some(beneficiary) = &observed_city.owned else {
                 continue;

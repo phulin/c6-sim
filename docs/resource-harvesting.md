@@ -9,11 +9,23 @@ fallout, active route units and pending civilian decisions prohibit this work.
 Military Engineers cannot use this Builder operation. Māori owners cannot
 harvest resources.
 
-Improved-resource harvesting remains outside this first slice. Intact and
-pillaged improvements both reject before mutation. The simulator currently
-lacks the separate Remove Improvement command required to make those plots
-eligible. Public community descriptions corroborate this ordering, while the
-Wiki documents charge-free improvement removal as a separate action.
+Intact and pillaged improvements both block harvesting. Policies first issue
+`Command::RemoveImprovement { builder }` to remove the improvement explicitly.
+Public community descriptions corroborate this ordering, while the Wiki
+documents charge-free improvement removal as a separate action.
+
+Removal accepts an owned unit with installed
+`UnitDef.can_remove_improvements` capability and remaining movement on an owned,
+visible, undeveloped plot containing an improvement. The stock Builder,
+Military Engineer, Legion, Toa and Nau definitions supply that capability.
+It consumes all remaining movement and preserves charges, the underlying
+resource, feature, road and road-pillage state. Another activation supplies the
+movement required for the separate harvest action. Removal grants no yield.
+Normal post-command reconciliation updates citizen assignments, housing,
+resource connections and base-dependent entities, including aircraft on a
+removed Airstrip. Definitions deserialized without the optional removal
+capability default to false. Callers explicitly enable the capability when
+updating their custom definitions.
 
 ## Installed ordinary resources
 
@@ -84,7 +96,8 @@ building the action space.
 Harvest introduces no random draw. Ordinary completion callbacks retain their
 existing behavior. The Game structure and snapshot schema remain unchanged.
 The existing rules fingerprint includes harvest metadata, so snapshots require
-matching definitions. Older serialized resource definitions deserialize without
+matching definitions, including the new unit-removal capability.
+Older serialized resource definitions deserialize without
 harvest metadata and have no harvest action until callers install it.
 
 ## Public references
@@ -108,3 +121,6 @@ rules informed by public descriptions, with the timing limits stated above.
 
 - [Tile improvements](https://civilization.fandom.com/wiki/Tile_improvement_%28Civ6%29)
 - [Public discussion of improved-resource harvest ordering](https://steamcommunity.com/app/289070/discussions/0/591758125124597241/)
+- [Movement](https://civilization.fandom.com/wiki/Movement_%28Civ6%29)
+- [Public discussion of removal using a separate turn](https://www.reddit.com/r/CivVI/comments/kqtk7u/)
+- [Unit actions](https://civilization.fandom.com/wiki/List_of_unit_actions_in_Civ6)

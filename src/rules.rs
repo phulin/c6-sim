@@ -93,6 +93,8 @@ pub struct UnitDef {
     pub charges: u32,
     pub can_found: bool,
     pub can_improve: bool,
+    #[serde(default)]
+    pub can_remove_improvements: bool,
     pub can_trade: bool,
     pub can_spread_religion: bool,
     pub upgrades_to: Option<Key>,

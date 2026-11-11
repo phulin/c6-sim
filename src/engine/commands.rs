@@ -55,6 +55,9 @@ pub enum Command {
         builder: UnitId,
         city: CityId,
     },
+    RemoveImprovement {
+        builder: UnitId,
+    },
     SetProduction {
         city: CityId,
         production: Production,
