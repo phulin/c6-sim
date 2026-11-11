@@ -1124,13 +1124,15 @@ fn combat(
             let already_zero = game.cities.get(c).unwrap().hp <= 0;
             let bypass = crate::tactics::bypasses_walls(rules, game, id, c, method);
             let wall_percent = crate::tactics::siege_wall_multiplier(rules, game, id, c, method);
+            let full_damage = method == crate::tactics::AttackMethod::Melee
+                && crate::civilization::complete::full_city_damage(rules, game, id, c);
             let city = game.cities.get_mut(c).unwrap();
             let absorbed = if bypass {
                 0
             } else {
                 (damage * wall_percent / 100).max(1).min(city.walls)
             };
-            let hp_damage = if city.walls > 0 && !bypass {
+            let hp_damage = if city.walls > 0 && !bypass && !full_damage {
                 (damage * 15 / 100).max(1)
             } else {
                 damage

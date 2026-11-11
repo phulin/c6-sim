@@ -506,6 +506,7 @@ pub fn flanking_multiplier(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
     }
 }
 
+/// Basil's land cavalry use normal wall and city HP damage against a matching majority.
 pub fn full_city_damage(r: &Ruleset, g: &Game, id: UnitId, city: CityId) -> bool {
     let Some(u) = g.units.get(id) else {
         return false;
@@ -516,7 +517,10 @@ pub fn full_city_damage(r: &Ruleset, g: &Game, id: UnitId, city: CityId) -> bool
     has(r, p, Trait::Porphyrogennetos)
         && r.units
             .get(&u.kind)
-            .is_some_and(|d| matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry))
+            .is_some_and(|d| {
+                d.domain == Domain::Land
+                    && matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
+            })
         && p.religion.is_some()
         && g.cities
             .get(city)

@@ -452,6 +452,11 @@ pub fn siege_wall_multiplier(
     let Some(d) = rules.units.get(&u.kind) else {
         return 15;
     };
+    if method == AttackMethod::Melee
+        && crate::civilization::complete::full_city_damage(rules, game, id, city)
+    {
+        return 100;
+    }
     if method == AttackMethod::Ranged && gdr_upgrade(rules, game, id, "advanced_power_cells") {
         return 100;
     }

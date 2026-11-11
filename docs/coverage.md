@@ -97,3 +97,8 @@ asset-transfer accounting, and expires at the next own activation after its
 complete owner-settlement interval. Repeat/speed timing and grant distinctions
 follow an explicit approximate profile. Earlier-government clauses and legacy
 details still need work; this is not complete government coverage.
+
+[Basil's cavalry city damage](basil-city-damage.md) now reaches ordinary melee
+combat: matching-current-majority cities take normal wall and HP damage from
+qualifying land cavalry. It retains the shared combat/RNG/capture pipeline;
+the underlying damage formula remains approximate.
