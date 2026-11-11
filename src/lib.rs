@@ -74,3 +74,5 @@ pub mod unit_auras;
 
 pub mod territory;
 mod vegetation;
+
+mod traversal;

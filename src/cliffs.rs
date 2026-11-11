@@ -53,10 +53,12 @@ pub(crate) fn surface_blocked(
     from_sea: bool,
     to_sea: bool,
 ) -> bool {
-    from_sea != to_sea
-        && game.board.has_cliff(from, to)
-        && !harbor(game, owner, from)
-        && !harbor(game, owner, to)
+    crate::traversal::CliffEdge {
+        present: Some(game.board.has_cliff(from, to)),
+    }
+    .blocks(from_sea, to_sea, || {
+        harbor(game, owner, from) || harbor(game, owner, to)
+    })
 }
 pub(crate) fn observed_surface_blocked(
     o: &Observation,
@@ -65,10 +67,34 @@ pub(crate) fn observed_surface_blocked(
     from_sea: bool,
     to_sea: bool,
 ) -> bool {
-    from_sea != to_sea
-        && o.known_cliff_edges.get(&edge(from, to)) == Some(&true)
-        && !o.cliff_harbors.contains(&from)
-        && !o.cliff_harbors.contains(&to)
+    crate::traversal::CliffEdge {
+        present: o.known_cliff_edges.get(&edge(from, to)).copied(),
+    }
+    .blocks(from_sea, to_sea, || {
+        o.cliff_harbors.contains(&from) || o.cliff_harbors.contains(&to)
+    })
+}
+
+/// Local actor knowledge, without constructing an observation or reading the
+/// hidden cliff set. Owned harbor bypasses retain their current-state policy.
+pub(crate) fn known_surface_blocked(
+    game: &Game,
+    owner: PlayerId,
+    from: PlotId,
+    to: PlotId,
+    from_sea: bool,
+    to_sea: bool,
+) -> bool {
+    crate::traversal::CliffEdge {
+        present: game
+            .players
+            .get(owner)
+            .and_then(|p| p.known_cliff_edges.get(&edge(from, to)))
+            .copied(),
+    }
+    .blocks(from_sea, to_sea, || {
+        harbor(game, owner, from) || harbor(game, owner, to)
+    })
 }
 
 /// Only changing between land surface and embarked water crosses a cliff.
@@ -148,7 +174,7 @@ pub(crate) fn known_blocked(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId
         .get(&to)
         .is_some_and(crate::query::is_water)
         && !land_edge;
-    from_water != to_water && !harbor(game, u.owner, u.plot) && !harbor(game, u.owner, to)
+    known_surface_blocked(game, u.owner, u.plot, to, from_water, to_water)
 }
 
 pub(crate) fn own_harbors(game: &Game, owner: PlayerId) -> std::collections::BTreeSet<PlotId> {
@@ -247,6 +273,50 @@ pub mod knowledge_serde {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disclosed_cliff_facts_agree_and_unknown_knowledge_stays_independent() {
+        let rules = Ruleset::stock();
+        let mut game = crate::setup::new_game(&rules, Default::default()).unwrap();
+        let actor = game.active_player;
+        let from = PlotId(0);
+        let to = PlotId(1);
+        // Directly establish the fact being evaluated; geometry generation is
+        // covered separately and is not part of the surface evaluator.
+        game.board.cliff_edges.insert(edge(from, to));
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .known_cliff_edges
+            .insert(edge(from, to), true);
+        let mut o = crate::visibility::observe(&rules, &game, actor).unwrap();
+        for a in [false, true] {
+            for b in [false, true] {
+                assert_eq!(surface_blocked(&game, actor, from, to, a, b), a != b);
+                assert_eq!(known_surface_blocked(&game, actor, from, to, a, b), a != b);
+                assert_eq!(observed_surface_blocked(&o, from, to, a, b), a != b);
+            }
+        }
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .known_cliff_edges
+            .clear();
+        o.known_cliff_edges.clear();
+        for present in [true, false] {
+            if present {
+                game.board.cliff_edges.insert(edge(from, to));
+            } else {
+                game.board.cliff_edges.remove(&edge(from, to));
+            }
+            assert_eq!(
+                surface_blocked(&game, actor, from, to, false, true),
+                present
+            );
+            assert!(!known_surface_blocked(&game, actor, from, to, false, true));
+            assert!(!observed_surface_blocked(&o, from, to, false, true));
+        }
+    }
+
     #[test]
     fn generation_draws_only_the_map_stream_once_per_candidate_edge() {
         let mut board = Board::new(

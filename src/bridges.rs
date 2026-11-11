@@ -79,17 +79,17 @@ pub fn deck(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
 }
 pub fn land_edge(rules: &Ruleset, game: &Game, from: PlotId, to: PlotId) -> bool {
     [(from, to), (to, from)].into_iter().any(|(center, end)| {
-        deck(rules, game, center)
-            && game
+        crate::traversal::LandConnection {
+            center: game.board.get(center),
+            end: game.board.get(end),
+            endpoints: game
                 .world
                 .wonder_sites
                 .get(&center)
-                .and_then(|s| site_endpoints(rules, game.board.geometry(), center, s))
-                .is_some_and(|ends| ends.contains(&end))
-            && game
-                .board
-                .get(end)
-                .is_some_and(crate::query::is_passable_land)
+                .filter(|_| deck(rules, game, center))
+                .and_then(|s| site_endpoints(rules, game.board.geometry(), center, s)),
+        }
+        .connects(end)
     })
 }
 pub fn observed_land_edge(rules: &Ruleset, o: &Observation, from: PlotId, to: PlotId) -> bool {
@@ -97,18 +97,19 @@ pub fn observed_land_edge(rules: &Ruleset, o: &Observation, from: PlotId, to: Pl
         return false;
     };
     [(from, to), (to, from)].into_iter().any(|(center, end)| {
-        o.construction
-            .as_ref()
-            .and_then(|f| f.wonder_sites.get(&center))
-            .and_then(|s| site_endpoints(rules, geometry, center, s))
-            .is_some_and(|ends| ends.contains(&end))
-            && o.known_tiles.get(&center).is_some_and(|p| {
-                p.terrain == Terrain::Coast
-                    && p.wonder.as_ref().is_some_and(|k| is_bridge(rules, k))
-            })
-            && o.known_tiles
-                .get(&end)
-                .is_some_and(crate::query::is_passable_land)
+        crate::traversal::LandConnection {
+            center: o
+                .known_tiles
+                .get(&center)
+                .filter(|p| p.wonder.as_ref().is_some_and(|k| is_bridge(rules, k))),
+            end: o.known_tiles.get(&end),
+            endpoints: o
+                .construction
+                .as_ref()
+                .and_then(|f| f.wonder_sites.get(&center))
+                .and_then(|s| site_endpoints(rules, geometry, center, s)),
+        }
+        .connects(end)
     })
 }
 /// Fog admission consumes remembered tiles and only owned/currently visible
@@ -124,19 +125,19 @@ pub(crate) fn known_land_edge(
         return false;
     };
     [(from, to), (to, from)].into_iter().any(|(center, end)| {
-        game.world.wonder_sites.get(&center).is_some_and(|site| {
-            (player.visible.contains(&center)
-                || game.cities.get(site.city).is_some_and(|c| c.owner == actor))
-                && site_endpoints(rules, game.board.geometry(), center, site)
-                    .is_some_and(|ends| ends.contains(&end))
-                && player.known_plots.get(&center).is_some_and(|p| {
-                    p.wonder.as_ref() == Some(&site.kind) && p.terrain == Terrain::Coast
-                })
-                && player
-                    .known_plots
-                    .get(&end)
-                    .is_some_and(crate::query::is_passable_land)
-        })
+        let site = game.world.wonder_sites.get(&center).filter(|site| {
+            player.visible.contains(&center)
+                || game.cities.get(site.city).is_some_and(|c| c.owner == actor)
+        });
+        crate::traversal::LandConnection {
+            center: player
+                .known_plots
+                .get(&center)
+                .filter(|p| site.is_some_and(|s| p.wonder.as_ref() == Some(&s.kind))),
+            end: player.known_plots.get(&end),
+            endpoints: site.and_then(|s| site_endpoints(rules, game.board.geometry(), center, s)),
+        }
+        .connects(end)
     })
 }
 pub fn embarked_after(rules: &Ruleset, game: &Game, unit: &Unit, to: PlotId) -> bool {
@@ -218,6 +219,68 @@ pub(crate) fn before_removal(rules: &Ruleset, game: &mut Game, plot: PlotId) {
                 .is_some_and(|d| d.domain == Domain::Land && d.class != UnitClass::GiantDeathRobot)
         {
             unit.embarked = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod traversal_tests {
+    use super::*;
+
+    #[test]
+    fn identical_disclosed_facts_agree_without_exposing_hidden_layouts() {
+        let rules = Ruleset::stock();
+        let mut game = crate::setup::new_game(&rules, Default::default()).unwrap();
+        let actor = game.active_player;
+        let center = PlotId(game.board.width + 2);
+        let ends = endpoints(game.board.geometry(), center, 0).unwrap();
+        let site = WonderSite {
+            city: CityId(999),
+            kind: "golden_gate_bridge".into(),
+            layout: WonderLayout::Bridge { axis: 0 },
+            status: crate::production::ConstructionStatus::Complete,
+            admitted_feature: None,
+        };
+        *game.board.get_mut(center).unwrap() = Plot {
+            terrain: Terrain::Coast,
+            wonder: Some(site.kind.clone()),
+            ..Default::default()
+        };
+        for end in ends {
+            *game.board.get_mut(end).unwrap() = Plot::default();
+        }
+        game.world.wonders.insert(site.kind.clone(), site.city);
+        game.world.wonder_sites.insert(center, site.clone());
+        let player = game.players.get_mut(actor).unwrap();
+        for at in [center, ends[0], ends[1]] {
+            player
+                .known_plots
+                .insert(at, game.board.get(at).unwrap().clone());
+            player.visible.insert(at);
+        }
+        let mut o = crate::visibility::observe(&rules, &game, actor).unwrap();
+        o.construction = Some(crate::query::construction::ConstructionFacts {
+            wonder_sites: [(center, site)].into(),
+            ..Default::default()
+        });
+        for end in ends {
+            assert!(land_edge(&rules, &game, center, end));
+            assert!(known_land_edge(&rules, &game, actor, center, end));
+            assert!(observed_land_edge(&rules, &o, center, end));
+        }
+        // Admission does not require the authoritative completion registry.
+        // The remembered and disclosed providers retain their own contracts.
+        game.world.wonders.clear();
+        assert!(!land_edge(&rules, &game, center, ends[0]));
+        assert!(known_land_edge(&rules, &game, actor, center, ends[0]));
+        assert!(observed_land_edge(&rules, &o, center, ends[0]));
+        game.players.get_mut(actor).unwrap().visible.remove(&center);
+        o.construction.as_mut().unwrap().wonder_sites.clear();
+        for axis in [0, 1, 2] {
+            game.world.wonder_sites.get_mut(&center).unwrap().layout =
+                WonderLayout::Bridge { axis };
+            assert!(!known_land_edge(&rules, &game, actor, center, ends[0]));
+            assert!(!observed_land_edge(&rules, &o, center, ends[0]));
         }
     }
 }

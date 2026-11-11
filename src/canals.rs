@@ -232,56 +232,67 @@ pub(crate) fn release_plan(game: &mut Game, city: CityId, plan: &CanalPlan) {
     }
 }
 
-fn ports(game: &Game, plot: PlotId) -> Option<[PlotId; 2]> {
+fn ports(game: &Game, plot: PlotId) -> Option<&[PlotId; 2]> {
     let p = game.board.get(plot)?;
     if let Some(DistrictLayout::NavalPassage { ports }) = p
         .district
         .and_then(|id| game.districts.get(id))
         .map(|d| &d.layout)
     {
-        return Some(*ports);
+        return Some(ports);
     }
     if let Some(WonderLayout::Canal(plan)) = crate::production::wonder_layout(game, plot) {
-        return Some(plan.sides);
+        return Some(&plan.sides);
     }
     None
 }
 pub fn naval_edge(_rules: &Ruleset, game: &Game, from: PlotId, to: PlotId) -> bool {
-    ports(game, from).is_none_or(|ports| ports.contains(&to))
-        && ports(game, to).is_none_or(|ports| ports.contains(&from))
+    use crate::traversal::Ports;
+    ports(game, from)
+        .map_or(Ports::Unrestricted, Ports::Restricted)
+        .admits(to)
+        && ports(game, to)
+            .map_or(Ports::Unrestricted, Ports::Restricted)
+            .admits(from)
+}
+
+fn observed_ports(o: &Observation, plot: PlotId) -> crate::traversal::Ports<'_> {
+    use crate::traversal::Ports;
+    let Some(p) = o.known_tiles.get(&plot) else {
+        return Ports::Unknown;
+    };
+    let layout = p.district.and_then(|id| {
+        o.owned_districts
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, d)| &d.layout)
+            .or_else(|| {
+                o.domains
+                    .tactics
+                    .as_ref()
+                    .and_then(|t| t.visible_districts.get(&id))
+                    .map(|d| &d.layout)
+            })
+    });
+    if let Some(DistrictLayout::NavalPassage { ports }) = layout {
+        return Ports::Restricted(ports);
+    }
+    match o
+        .construction
+        .as_ref()
+        .and_then(|facts| facts.wonder_sites.get(&plot))
+    {
+        Some(site) => match &site.layout {
+            WonderLayout::Canal(plan) => Ports::Restricted(&plan.sides),
+            _ => Ports::Unrestricted,
+        },
+        None => Ports::Unknown,
+    }
 }
 
 /// Restrict known connections; missing/stale foreign facts remain conditional.
 pub fn observed_naval_edge(o: &Observation, from: PlotId, to: PlotId) -> bool {
-    [(from, to), (to, from)].into_iter().all(|(plot, other)| {
-        let Some(p) = o.known_tiles.get(&plot) else {
-            return true;
-        };
-        let layout = p.district.and_then(|id| {
-            o.owned_districts
-                .iter()
-                .find(|(i, _)| *i == id)
-                .map(|(_, d)| &d.layout)
-                .or_else(|| {
-                    o.domains
-                        .tactics
-                        .as_ref()
-                        .and_then(|t| t.visible_districts.get(&id))
-                        .map(|d| &d.layout)
-                })
-        });
-        match layout {
-            Some(DistrictLayout::NavalPassage { ports }) => ports.contains(&other),
-            _ => o
-                .construction
-                .as_ref()
-                .and_then(|facts| facts.wonder_sites.get(&plot))
-                .is_none_or(|site| match &site.layout {
-                    WonderLayout::Canal(plan) => plan.sides.contains(&other),
-                    _ => true,
-                }),
-        }
-    })
+    observed_ports(o, from).admits(to) && observed_ports(o, to).admits(from)
 }
 
 pub(crate) fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
