@@ -235,7 +235,8 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                 xp += 25;
             }
         }
-        xp += crate::civilization::complete::alliance_common_war_experience(game, a.a, a.b) as i32;
+        xp += crate::civilization::complete::alliance_common_war_experience(rules, game, a.a, a.b)
+            as i32;
         xp += (ibrahim_alliance_experience(game, a.a, a.b)
             + ibrahim_alliance_experience(game, a.b, a.a)) as i32;
         a.experience = a.experience.saturating_add(xp as u32);

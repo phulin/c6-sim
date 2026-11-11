@@ -191,7 +191,8 @@ fn strength(
             .melee
             .max(10)
     };
-    base + crate::query::diplomatic_combat_bonus(game, u.owner, v.owner)
+    base + crate::civilization::enkidu::strength(rules, game, u.owner, v.owner)
+        + crate::query::diplomatic_combat_bonus(game, u.owner, v.owner)
         + crate::tactics::combat_modifier(
             rules,
             game,
@@ -211,7 +212,13 @@ fn strength(
             0
         }
 }
-fn xp(rules: &Ruleset, game: &mut Game, id: UnitId, context: Experience) {
+fn xp(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    shared: Option<crate::civilization::enkidu::Recipient>,
+    context: Experience,
+) {
     if !game
         .units
         .get(id)
@@ -220,8 +227,12 @@ fn xp(rules: &Ruleset, game: &mut Game, id: UnitId, context: Experience) {
         return;
     }
     let gain = crate::tactics::experience_gain(rules, game, id, context);
+    let shared_gain = shared.map_or(0, |r| {
+        crate::tactics::shared_experience_gain(rules, game, r.unit, context)
+    });
     let u = game.units.get_mut(id).unwrap();
     u.experience = u.experience.saturating_add(gain);
+    crate::civilization::enkidu::share_xp(game, shared, shared_gain);
 }
 struct Encounter {
     attacker: UnitId,
@@ -252,6 +263,8 @@ fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut
     } else {
         0
     };
+    let shared_a = crate::civilization::enkidu::recipient(rules, game, attacker, d.owner);
+    let shared_d = crate::civilization::enkidu::recipient(rules, game, defender, a.owner);
     game.units.get_mut(defender).unwrap().hp -= damage;
     game.units.get_mut(attacker).unwrap().hp -= retaliation;
     let killed_d = d.hp <= damage;
@@ -261,6 +274,7 @@ fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut
         rules,
         game,
         attacker,
+        shared_a,
         Experience::Unit {
             own_strength: attack,
             enemy_strength: defense,
@@ -274,6 +288,7 @@ fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut
         rules,
         game,
         defender,
+        shared_d,
         Experience::Unit {
             own_strength: defense,
             enemy_strength: attack,

@@ -481,7 +481,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             game.systems.diplomacy.offers[index].resolved = true;
             game.systems.diplomacy.offers[index].outcome = Some(outcome);
             if executable {
-                accept_offer(game, index as u32, offer);
+                accept_offer(_rules, game, index as u32, offer);
             } else if accept {
                 return vec!["Offer resolved unavailable; no assets transferred".into()];
             }
@@ -508,7 +508,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
         Command::DeclareWar {
             target,
             casus_belli,
-        } => declare_war(game, actor, target, casus_belli),
+        } => declare_war(_rules, game, actor, target, casus_belli),
         Command::AppointGovernor { kind, city } => {
             unassign_city_governor(game, actor, city, kind);
             let turn = game.turn;

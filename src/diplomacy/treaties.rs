@@ -448,7 +448,21 @@ pub fn has_open_borders(rules: &Ruleset, game: &Game, owner: PlayerId, visitor: 
             t.from == owner && t.to == visitor && t.until > game.turn && t.terms.open_borders
         })
 }
-pub(super) fn accept_offer(game: &mut Game, agreement: u32, offer: Offer) {
+pub(super) fn accept_offer(rules: &Ruleset, game: &mut Game, agreement: u32, offer: Offer) {
+    // Accepted joint-war terms are one transaction: assess against the common
+    // pre-transaction war/alliance state, not whichever partner executes first.
+    let mut declaration_exemptions = BTreeMap::new();
+    for (from, terms) in [
+        (offer.proposer, &offer.give),
+        (offer.target, &offer.receive),
+    ] {
+        for &target in &terms.joint_wars {
+            declaration_exemptions.insert(
+                (from, target),
+                crate::civilization::enkidu::declaration_exempt(rules, game, from, target),
+            );
+        }
+    }
     let partners = [offer.proposer, offer.target];
     if offer.give.peace {
         settle_occupations(game, &offer);
@@ -489,7 +503,7 @@ pub(super) fn accept_offer(game: &mut Game, agreement: u32, offer: Offer) {
                 *v = v.saturating_sub(2000).max(0);
             }
         }
-        apply_extended_terms(game, from, to, &terms, until);
+        apply_extended_terms(&declaration_exemptions, game, from, to, &terms, until);
         let r = game.diplomacy.relation_mut(from, to);
         if terms.peace {
             r.at_war = false;
@@ -545,12 +559,14 @@ pub(super) fn validate_war(
     Ok(())
 }
 pub(super) fn declare_war(
+    rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     target: PlayerId,
     casus_belli: CasusBelli,
 ) {
-    begin_war(game, actor, target, casus_belli, true);
+    let exempt = crate::civilization::enkidu::declaration_exempt(rules, game, actor, target);
+    begin_war(game, actor, target, casus_belli, true, exempt);
 }
 fn begin_war(
     game: &mut Game,
@@ -558,6 +574,7 @@ fn begin_war(
     target: PlayerId,
     casus_belli: CasusBelli,
     aggression: bool,
+    enkidu_exempt: bool,
 ) {
     let defenders: Vec<_> = if aggression {
         game.systems
@@ -598,11 +615,16 @@ fn begin_war(
             game,
             target,
             actor,
-            war_declaration_grievances(penalties),
+            if enkidu_exempt {
+                0
+            } else {
+                war_declaration_grievances(penalties)
+            },
             "war declaration",
         );
     }
     if aggression
+        && !enkidu_exempt
         && game
             .players
             .get(target)
@@ -716,7 +738,7 @@ fn begin_war(
         }
     }
     for ally in defenders {
-        begin_war(game, ally, actor, CasusBelli::Formal, false);
+        begin_war(game, ally, actor, CasusBelli::Formal, false, false);
     }
 }
 fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
@@ -845,7 +867,7 @@ pub(super) fn align_city_state_wars(game: &mut Game) {
                 let old = crate::systems::is_at_war(game, cs, major);
                 let key = Diplomacy::key(cs, major);
                 if war && !old {
-                    begin_war(game, cs, major, CasusBelli::Formal, false);
+                    begin_war(game, cs, major, CasusBelli::Formal, false, false);
                     game.systems.diplomacy.aligned_wars.insert(key, suz);
                 } else if !war && old && game.systems.diplomacy.aligned_wars.remove(&key).is_some()
                 {
@@ -1016,7 +1038,14 @@ pub(super) fn validate_joint_war_commitment(
     }
     Ok(())
 }
-fn apply_extended_terms(game: &mut Game, from: PlayerId, to: PlayerId, t: &Terms, until: u32) {
+fn apply_extended_terms(
+    declaration_exemptions: &BTreeMap<(PlayerId, PlayerId), bool>,
+    game: &mut Game,
+    from: PlayerId,
+    to: PlayerId,
+    t: &Terms,
+    until: u32,
+) {
     if t.embassy || t.delegation {
         if let Some(plot) = game
             .players
@@ -1056,7 +1085,8 @@ fn apply_extended_terms(game: &mut Game, from: PlayerId, to: PlayerId, t: &Terms
     for &target in &t.joint_wars {
         if !crate::systems::is_at_war(game, from, target) {
             let casus = joint_casus(game, t, from, to, target);
-            declare_war(game, from, target, casus);
+            let exempt = declaration_exemptions[&(from, target)];
+            begin_war(game, from, target, casus, true, exempt);
         }
     }
     if let Some(kind) = t.alliance {
@@ -1524,7 +1554,7 @@ pub fn enact_war_obligation(
     {
         return Err("war obligation conflicts with existing friendship or peace lock".into());
     }
-    begin_war(game, actor, target, CasusBelli::Formal, false);
+    begin_war(game, actor, target, CasusBelli::Formal, false, false);
     align_city_state_wars(game);
     Ok(())
 }
@@ -1540,7 +1570,7 @@ pub fn enact_emergency_war(game: &mut Game, actor: PlayerId, target: PlayerId) {
         return;
     }
     if !crate::systems::is_at_war(game, actor, target) {
-        begin_war(game, actor, target, CasusBelli::Formal, false);
+        begin_war(game, actor, target, CasusBelli::Formal, false, false);
     } else {
         sever_treaties(game, actor, target);
     }

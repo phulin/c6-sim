@@ -72,6 +72,18 @@ pub(super) fn apply(
     plot: PlotId,
     target: PillageTarget,
 ) -> Vec<String> {
+    let infrastructure = matches!(
+        target,
+        PillageTarget::Improvement | PillageTarget::District | PillageTarget::Building(_)
+    );
+    let shared = infrastructure
+        .then(|| {
+            game.board
+                .get(plot)
+                .and_then(|p| p.owner)
+                .and_then(|enemy| crate::civilization::enkidu::recipient(rules, game, id, enemy))
+        })
+        .flatten();
     match target {
         PillageTarget::TribalVillage => {
             let reward = crate::npc::collect_village(rules, game, id, plot)
@@ -92,6 +104,16 @@ pub(super) fn apply(
     }
     if has(game, id, "loot") {
         game.players.get_mut(actor).unwrap().gold += 5000;
+        crate::civilization::enkidu::share_plunder(
+            rules,
+            game,
+            shared,
+            crate::yields::Yields {
+                gold: 5000,
+                ..crate::yields::Yields::ZERO
+            },
+            0,
+        );
     }
     vec![]
 }

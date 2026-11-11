@@ -235,15 +235,11 @@ pub fn levy_cost_percent(r: &Ruleset, g: &Game, actor: PlayerId) -> i32 {
     }
 }
 
-pub fn alliance_common_war_experience(g: &Game, a: PlayerId, b: PlayerId) -> u32 {
-    if !identity(g, a).is_some_and(|(_, l)| l == "gilgamesh")
-        && !identity(g, b).is_some_and(|(_, l)| l == "gilgamesh")
+pub fn alliance_common_war_experience(r: &Ruleset, g: &Game, a: PlayerId, b: PlayerId) -> u32 {
+    if g.players
+        .iter()
+        .any(|(enemy, _)| super::super::enkidu::common_war(r, g, a, b, enemy))
     {
-        return 0;
-    }
-    if g.players.iter().any(|(other, _)| {
-        crate::systems::is_at_war(g, a, other) && crate::systems::is_at_war(g, b, other)
-    }) {
         50
     } else {
         0

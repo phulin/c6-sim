@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 pub mod actions;
 pub mod catalog;
 pub mod complete;
+pub mod enkidu;
 pub mod traits;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

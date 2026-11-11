@@ -19,6 +19,25 @@ pub enum Experience {
     CityDefense,
 }
 pub fn experience_gain(rules: &Ruleset, game: &Game, id: UnitId, context: Experience) -> u32 {
+    experience_gain_inner(rules, game, id, context, false)
+}
+/// Shared nominal encounter XP uses recipient modifiers, without treating the
+/// recipient as having initiated an attack (notably Kabul's attack-only bonus).
+pub fn shared_experience_gain(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    context: Experience,
+) -> u32 {
+    experience_gain_inner(rules, game, id, context, true)
+}
+fn experience_gain_inner(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    context: Experience,
+    shared: bool,
+) -> u32 {
     let Some(u) = game.units.get(id) else {
         return 0;
     };
@@ -28,13 +47,14 @@ pub fn experience_gain(rules: &Ruleset, game: &Game, id: UnitId, context: Experi
     let Some(d) = rules.units.get(&u.kind) else {
         return 0;
     };
-    let initiated = matches!(
-        context,
-        Experience::Unit {
-            initiated: true,
-            ..
-        } | Experience::CityAttack { .. }
-    );
+    let initiated = !shared
+        && matches!(
+            context,
+            Experience::Unit {
+                initiated: true,
+                ..
+            } | Experience::CityAttack { .. }
+        );
     if let Experience::Unit { opponent, .. } = context {
         let limited = match opponent {
             PlayerKind::Barbarian => {

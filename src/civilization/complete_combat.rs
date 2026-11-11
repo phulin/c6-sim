@@ -532,8 +532,10 @@ pub fn can_coastal_raid(r: &Ruleset, g: &Game, id: UnitId) -> bool {
         || d.class == UnitClass::NavalMelee && owns(r, g, u.owner, Trait::ThunderboltNorth)
 }
 
-pub fn on_pillage(r: &Ruleset, g: &mut Game, id: UnitId, _plot: PlotId, kind: &str) {
-    let Some(u) = g.units.get(id) else { return };
+pub fn pillage_bonus(r: &Ruleset, g: &Game, id: UnitId, kind: &str) -> Yields {
+    let Some(u) = g.units.get(id) else {
+        return Yields::ZERO;
+    };
     let actor = u.owner;
     if owns(r, g, actor, Trait::ThunderboltNorth) {
         let amount = crate::tactics::scaled_pillage_amount(r, g, actor, 25);
@@ -548,8 +550,9 @@ pub fn on_pillage(r: &Ruleset, g: &mut Game, id: UnitId, _plot: PlotId, kind: &s
             },
             _ => Yields::ZERO,
         };
-        reward(r, g, actor, bonus);
+        return bonus;
     }
+    Yields::ZERO
 }
 
 pub fn pillage_movement_cost(g: &Game, id: UnitId) -> Option<i32> {

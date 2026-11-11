@@ -448,6 +448,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let strength = city_ranged_strength(rules, game, city)
                 + crate::congress::emergency_city_strike_bonus(game, actor, defender.owner);
             let defense = crate::query::unit_stats(rules, game, target).unwrap().melee
+                + crate::civilization::enkidu::strength(rules, game, defender.owner, actor)
                 + combat_modifier(
                     rules,
                     game,
@@ -466,6 +467,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let damage = combat_damage(strength - defense, roll);
             let (owner, plot, lost) = (defender.owner, defender.plot, defender.hp <= damage);
             crate::diplomacy::record_battle(rules, game, actor, owner, plot, false, lost);
+            let shared = crate::civilization::enkidu::recipient(rules, game, target, actor);
             game.units.get_mut(target).unwrap().hp -= damage;
             if game.units.get(target).unwrap().hp <= 0 {
                 crate::engine::defeat::resolve(
@@ -477,8 +479,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 );
             } else {
                 let xp = experience_gain(rules, game, target, Experience::CityDefense);
+                let shared_gain = shared.map_or(0, |r| {
+                    shared_experience_gain(rules, game, r.unit, Experience::CityDefense)
+                });
                 let defender = game.units.get_mut(target).unwrap();
                 defender.experience = defender.experience.saturating_add(xp);
+                crate::civilization::enkidu::share_xp(game, shared, shared_gain);
             }
             game.systems.tactics.city_attacks.insert(city);
             *game
@@ -680,6 +686,14 @@ fn apply_pillage(
     target: PillageTarget,
     repair: bool,
 ) {
+    let shared = (!repair)
+        .then(|| {
+            game.board
+                .get(plot)
+                .and_then(|p| p.owner)
+                .and_then(|enemy| crate::civilization::enkidu::recipient(rules, game, unit, enemy))
+        })
+        .flatten();
     let (kind, district_target) = set_infrastructure_damage(rules, game, plot, target, repair);
     let pillage_cost = crate::civilization::complete::pillage_movement_cost(game, unit)
         .unwrap_or(if has(game, unit, "depredation") { 1 } else { 3 });
@@ -694,9 +708,11 @@ fn apply_pillage(
             .spend(crate::MovementPoints::from_whole(pillage_cost));
     }
     if !repair {
-        crate::civilization::complete::on_pillage(rules, game, unit, plot, &kind);
-        let (reward, healing) = pillage_reward(rules, game, actor, &kind, district_target)
+        let bonus = crate::civilization::complete::pillage_bonus(rules, game, unit, &kind);
+        let (mut reward, healing) = pillage_reward(rules, game, actor, &kind, district_target)
             .expect("validated plunder type");
+        reward += bonus;
+        crate::civilization::enkidu::share_plunder(rules, game, shared, reward, healing);
         let p = game.players.get_mut(actor).unwrap();
         p.gold += reward.gold;
         p.faith += reward.faith;
@@ -890,8 +906,8 @@ mod cities;
 pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
 mod experience;
 pub use experience::{
-    Experience, experience_gain, inherited_experience_percent, training_experience_percent,
-    training_movement_bonus,
+    Experience, experience_gain, inherited_experience_percent, shared_experience_gain,
+    training_experience_percent, training_movement_bonus,
 };
 pub(crate) mod pillage;
 pub use pillage::{Plunder, pillage_reward, plunder, scaled_pillage_amount};
