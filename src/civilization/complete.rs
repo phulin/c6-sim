@@ -169,6 +169,15 @@ pub fn install(r: &mut Ruleset) {
             l.abilities.push(Ability::Rule(ability));
         }
     }
+    // Apply with the Court of Love and Enkidu consumer implementations.
+    for (id, prefix) in [
+        ("eleanor", "Court of Love:"),
+        ("gilgamesh", "Adventures of Enkidu:"),
+    ] {
+        if let Some(l) = r.leaders.get_mut(id) {
+            l.unsupported.retain(|gap| !gap.starts_with(prefix));
+        }
+    }
     // These descriptions predate the installed project and explicit rush consumers.
     if let Some(l) = r.leaders.get_mut("yongle") {
         l.unsupported.retain(|gap| !gap.starts_with("Lijia:"));
