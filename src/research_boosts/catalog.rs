@@ -109,7 +109,7 @@ pub fn condition(key: &str, civic: bool) -> Condition {
             "sanitation" => n(Districts("neighborhood"), 2),
             "scientific_theory" => Civic("enlightenment"),
             "steam_power" => n(Buildings("shipyard"), 2),
-            "chemistry" => Unavailable("level-two research alliance progression is not modeled"),
+            "chemistry" => n(Historical(H::AllianceLevelTwo), 1),
             "combustion" => n(Historical(H::ArtifactExtracted), 1),
             "electricity" => n(Units("privateer"), 2),
             "flight" => WonderEraAtLeast(Era::Industrial),
@@ -180,7 +180,7 @@ pub fn condition(key: &str, civic: bool) -> Condition {
             "enlightenment" => n(GreatPeople, 3),
             "civil_engineering" => n(SpecialtyKinds, 7),
             "colonialism" => Technology("astronomy"),
-            "nationalism" => Unavailable("casus-belli declarations are not modeled"),
+            "nationalism" => n(Historical(H::WarDeclaredWithCasusBelli), 1),
             "natural_history" => n(Buildings("archaeological_museum"), 1),
             "opera_and_ballet" => n(Buildings("art_museum"), 1),
             "scorched_earth" => n(Kills("field_cannon"), 1),
@@ -201,9 +201,7 @@ pub fn condition(key: &str, civic: bool) -> Condition {
             "environmentalism" => n(Improvements("solar_farm"), 2),
             "globalization" => n(Buildings("airport"), 2),
             "social_media" => Technology("telecommunications"),
-            "digital_democracy" => {
-                Unavailable("owning a Rock Band requires the unsupported Rock Band system")
-            }
+            "digital_democracy" => n(Units("rock_band"), 1),
             "synthetic_technocracy" => Technology("robotics"),
             "corporate_libertarianism" => n(ResourceImproved("uranium"), 1),
             "near_future_governance" => n(GovernmentSlots, 10),

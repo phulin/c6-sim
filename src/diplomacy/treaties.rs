@@ -677,7 +677,9 @@ fn begin_war(
             ),
         );
     }
-    if !matches!(casus_belli, CasusBelli::Surprise | CasusBelli::Formal) {
+    // Count the chosen declaration, not defensive alliance participation or
+    // effective grievance penalties (for example Cyrus' Surprise War discount).
+    if new_war && aggression && !matches!(casus_belli, CasusBelli::Surprise | CasusBelli::Formal) {
         crate::research_boosts::record(
             game,
             actor,
