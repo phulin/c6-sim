@@ -1,4 +1,8 @@
 //! Approximate, public-documentation-inspired air operations. Decisions are external.
+mod airlift;
+pub(crate) use airlift::{
+    Plan as AirliftPlan, apply_prepared as apply_airlift, prepare as prepare_airlift,
+};
 mod wmd;
 use crate::lifecycle::remove_unit;
 use crate::research_boosts::{self, Event as ResearchEvent, Historical};
@@ -44,6 +48,11 @@ pub enum Target {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
+    Airlift {
+        unit: UnitId,
+        airport: DistrictId,
+        plot: PlotId,
+    },
     Rebase {
         unit: UnitId,
         base: Base,
@@ -183,6 +192,13 @@ pub fn validate(
         return Err("unknown or eliminated player".into());
     }
     match cmd {
+        Command::Airlift {
+            unit,
+            airport,
+            plot,
+        } => {
+            return airlift::validate(rules, game, actor, *unit, *airport, *plot);
+        }
         Command::Launch {
             launcher,
             device,
@@ -266,10 +282,22 @@ pub fn validate(
     Ok(())
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+    if let Command::Airlift {
+        unit,
+        airport,
+        plot,
+    } = cmd
+    {
+        return match prepare_airlift(rules, game, actor, unit, airport, plot) {
+            Ok(plan) => apply_airlift(rules, game, plan),
+            Err(error) => vec![error],
+        };
+    }
     if let Err(e) = validate(rules, game, actor, &cmd) {
         return vec![e];
     }
     match cmd {
+        Command::Airlift { .. } => unreachable!("airlift has a prepared operation"),
         Command::Rebase { unit, base } => {
             let plot = base_info(rules, game, base).unwrap().1;
             let u = game.units.get_mut(unit).unwrap();
@@ -776,6 +804,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
     }
     wmd::legal_candidates(game, actor, &mut out);
     out.retain(|c| validate(rules, game, actor, c).is_ok());
+    out.extend(airlift::legal_commands(rules, game, actor));
     out
 }
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
@@ -845,8 +874,8 @@ pub fn fallout_at(game: &Game, plot: PlotId) -> bool {
         || crate::environment::has_fallout(game, plot)
 }
 
-/// Air choices derived only from owned aircraft and visible targets. Base
-/// capacity and target interception uncertainty remain explicit to policies.
+/// Air choices derived from owned units, infrastructure and visible tiles.
+/// Conditional families describe uncertainty in resolution.
 pub fn action_options(
     rules: &Ruleset,
     o: &crate::visibility::Observation,
@@ -1044,6 +1073,17 @@ pub fn action_options(
             },
             resolves: Vec::new(),
             choices: ActionFamily::Air(conditional),
+        });
+    }
+    let airlifts = airlift::action_options(rules, o);
+    if !airlifts.is_empty() {
+        out.push(Family {
+            availability: Availability::Conditional {
+                reason: "A concealed obstruction may abort the airlift and spend the movement"
+                    .into(),
+            },
+            resolves: Vec::new(),
+            choices: ActionFamily::Air(airlifts),
         });
     }
     out

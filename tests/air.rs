@@ -521,3 +521,312 @@ fn airstrip_capacity_and_base_pillage_destroy_unhoused_aircraft() {
         !game.units.contains(first) && !game.units.contains(second) && !game.units.contains(third)
     );
 }
+
+fn airport(g: &mut Game, owner: u32, center: u32, plot: u32) -> DistrictId {
+    let city = city(g, owner, center);
+    let mut district = District {
+        city,
+        kind: "aerodrome".into(),
+        plot: PlotId(plot),
+        ..Default::default()
+    };
+    district.buildings.install("hangar".into());
+    district.buildings.install("airport".into());
+    let id = g.districts.insert(district);
+    g.cities.get_mut(city).unwrap().districts.push(id);
+    g.cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .extend([PlotId(center), PlotId(plot)]);
+    let tile = g.board.get_mut(PlotId(plot)).unwrap();
+    tile.owner = Some(PlayerId(owner));
+    tile.district = Some(id);
+    id
+}
+
+fn airlift_order(unit: UnitId, airport: DistrictId, plot: u32) -> Command {
+    Command::Airlift {
+        unit,
+        airport,
+        plot: PlotId(plot),
+    }
+}
+
+fn airlift_advertised(r: &Ruleset, g: &Game, order: &Command) -> bool {
+    let view = c6_sim::visibility::observe_with_rules(r, g, PlayerId(0)).unwrap();
+    let space = c6_sim::action_space::from_observation(r, &view);
+    let command =
+        c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(order.clone()));
+    space.contains(&command)
+}
+
+#[test]
+fn airlift_is_discovered_and_transports_a_linked_land_pair_with_fractional_movement() {
+    use c6_sim::{
+        MovementPoints,
+        engine::{GameEvent, Simulator},
+        tactics,
+    };
+    let (r, mut g) = fixture();
+    airport(&mut g, 0, 0, 2);
+    let destination = airport(&mut g, 0, 8, 9);
+    let soldier = unit(&mut g, 0, "warrior", 0);
+    let civilian = unit(&mut g, 0, "builder", 0);
+    let fighter = unit(&mut g, 0, "fighter", 9);
+    air::reconcile(&r, &mut g);
+    tactics::apply(
+        &r,
+        &mut g,
+        PlayerId(0),
+        tactics::Command::LinkEscort {
+            military: soldier,
+            civilian,
+        },
+    );
+    let actor = PlayerId(0);
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("rapid_deployment".into());
+    let companion = g.units.get_mut(civilian).unwrap();
+    companion.movement = MovementPoints::from_quarters(1);
+    companion.asleep = true;
+    let lead = g.units.get_mut(soldier).unwrap();
+    lead.movement = MovementPoints::from_quarters(1);
+    lead.fortified = true;
+    lead.fortified_turns = 2;
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
+    let order = airlift_order(soldier, destination, 9);
+    let rng = g.rng.clone();
+    assert!(airlift_advertised(&r, &g, &order));
+    assert!(air::legal_commands(&r, &g, actor).contains(&order));
+
+    // Both moves emit the ordinary semantic event and leave aircraft in place.
+    let mut direct = g.clone();
+    air::apply(&r, &mut direct, actor, order.clone());
+    for mover in [soldier, civilian] {
+        assert!(direct.flow.pending_events.iter().any(|event| {
+            matches!(event, GameEvent::UnitMoved { unit, from: PlotId(0), to: PlotId(9), .. } if *unit == mover)
+        }));
+    }
+
+    let order = c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(order));
+    let order = serde_json::from_str(&serde_json::to_string(&order).unwrap()).unwrap();
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    sim.execute(actor, order).unwrap();
+    for (id, other) in [(soldier, civilian), (civilian, soldier)] {
+        let unit = sim.game.units.get(id).unwrap();
+        assert_eq!(unit.plot, PlotId(9));
+        assert_eq!(unit.movement, MovementPoints::ZERO);
+        assert!(!unit.asleep && !unit.fortified && !unit.embarked);
+        assert_eq!(unit.fortified_turns, 0);
+        assert_eq!(tactics::escort(&sim.game, id), Some(other));
+    }
+    assert_eq!(sim.game.units.get(fighter).unwrap().plot, PlotId(9));
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
+    use c6_sim::MovementPoints;
+    let (r, mut g) = fixture();
+    let actor = PlayerId(0);
+    let source = airport(&mut g, 0, 0, 2);
+    let destination = airport(&mut g, 0, 8, 9);
+    let foreign = airport(&mut g, 1, 14, 15);
+    g.board.get_mut(PlotId(18)).unwrap().improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    g.board.get_mut(PlotId(18)).unwrap().owner = Some(actor);
+    g.board.get_mut(PlotId(10)).unwrap().terrain = Terrain::Mountain;
+    let soldier = unit(&mut g, 0, "warrior", 0);
+    let occupant = unit(&mut g, 0, "swordsman", 9);
+    let ship = unit(&mut g, 0, "galley", 0);
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
+    let order = airlift_order(soldier, destination, 8);
+    let rejected = |game: &Game, command: &Command| {
+        assert!(!airlift_advertised(&r, game, command));
+        assert!(air::validate(&r, game, actor, command).is_err());
+    };
+    rejected(&g, &order);
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("rapid_deployment".into());
+    assert!(airlift_advertised(&r, &g, &order));
+    rejected(&g, &airlift_order(soldier, source, 2));
+    rejected(&g, &airlift_order(soldier, foreign, 15));
+    g.diplomacy.relation_mut(actor, PlayerId(1)).at_war = false;
+    g.systems.diplomacy.alliances.insert(
+        Diplomacy::key(actor, PlayerId(1)),
+        c6_sim::diplomacy::Alliance {
+            a: actor,
+            b: PlayerId(1),
+            kind: c6_sim::diplomacy::AllianceKind::Military,
+            experience: 10_000,
+            until: g.turn + 30,
+            boost_elapsed: 0,
+        },
+    );
+    assert!(c6_sim::diplomacy::alliance(&g, actor, PlayerId(1)).is_some());
+    rejected(&g, &airlift_order(soldier, foreign, 15));
+    rejected(&g, &airlift_order(soldier, destination, 18));
+    rejected(&g, &airlift_order(soldier, destination, 10));
+    rejected(&g, &airlift_order(soldier, destination, 9));
+    rejected(&g, &airlift_order(ship, destination, 8));
+
+    g.units.get_mut(occupant).unwrap().plot = PlotId(11);
+    assert!(airlift_advertised(
+        &r,
+        &g,
+        &airlift_order(soldier, destination, 9)
+    ));
+    g.districts
+        .get_mut(destination)
+        .unwrap()
+        .buildings
+        .set_pillaged("airport", true);
+    rejected(&g, &order);
+    g.districts
+        .get_mut(destination)
+        .unwrap()
+        .buildings
+        .set_pillaged("airport", false);
+    g.districts.get_mut(source).unwrap().pillaged = true;
+    rejected(&g, &order);
+    g.districts.get_mut(source).unwrap().pillaged = false;
+    g.districts
+        .get_mut(source)
+        .unwrap()
+        .buildings
+        .remove("airport");
+    g.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    rejected(&g, &order);
+    g.districts
+        .get_mut(source)
+        .unwrap()
+        .buildings
+        .install("airport".into());
+    g.players.get_mut(actor).unwrap().visible.remove(&PlotId(8));
+    rejected(&g, &order);
+    g.players.get_mut(actor).unwrap().visible.insert(PlotId(8));
+    g.systems.tactics.liberation.insert(soldier, PlayerId(1));
+    assert!(air::validate(&r, &g, actor, &order).is_err());
+    g.systems.tactics.liberation.remove(&soldier);
+    g.units.get_mut(soldier).unwrap().movement = MovementPoints::ZERO;
+    rejected(&g, &order);
+    g.units.get_mut(soldier).unwrap().movement = MovementPoints::ONE;
+    g.units.get_mut(soldier).unwrap().embarked = true;
+    rejected(&g, &order);
+}
+
+#[test]
+fn concealed_landing_blocker_does_not_change_airlift_admission() {
+    let (r, mut g) = fixture();
+    let actor = PlayerId(0);
+    airport(&mut g, 0, 0, 2);
+    let destination = airport(&mut g, 0, 8, 9);
+    let soldier = unit(&mut g, 0, "warrior", 0);
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("rapid_deployment".into());
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
+    let order = airlift_order(soldier, destination, 9);
+    let choices = air::legal_commands(&r, &g, actor);
+    let hidden = unit(&mut g, 1, "ranger", 9);
+    g.units
+        .get_mut(hidden)
+        .unwrap()
+        .promotions
+        .insert("camouflage".into());
+    assert!(!c6_sim::visibility::unit_visible(&r, &g, actor, hidden));
+    assert!(airlift_advertised(&r, &g, &order));
+    assert_eq!(air::legal_commands(&r, &g, actor), choices);
+    let rng = g.rng.clone();
+    assert!(air::validate(&r, &g, actor, &order).is_ok());
+    let mut sim = c6_sim::engine::Simulator {
+        rules: r.clone().into(),
+        game: g.clone(),
+    };
+    let report = sim
+        .execute(
+            actor,
+            c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(order.clone())),
+        )
+        .unwrap();
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == "Airlift aborted: landing tile unavailable")
+    );
+    assert_eq!(sim.game.units.get(soldier).unwrap().plot, PlotId(0));
+    assert!(sim.game.units.get(soldier).unwrap().movement.is_empty());
+    assert_eq!(sim.game.rng, rng);
+    assert_eq!(
+        air::apply(&r, &mut g, actor, order),
+        ["Airlift aborted: landing tile unavailable"]
+    );
+    assert_eq!(g.units.get(soldier).unwrap().plot, PlotId(0));
+    assert!(g.units.get(soldier).unwrap().movement.is_empty());
+    assert_eq!(g.units.get(hidden).unwrap().plot, PlotId(9));
+    assert_eq!(g.rng, rng);
+}
+
+#[test]
+fn airlift_escort_abort_is_atomic_and_known_exhaustion_is_rejected() {
+    use c6_sim::{MovementPoints, tactics};
+    let (r, mut g) = fixture();
+    let actor = PlayerId(0);
+    airport(&mut g, 0, 0, 2);
+    let destination = airport(&mut g, 0, 8, 9);
+    let soldier = unit(&mut g, 0, "warrior", 0);
+    let civilian = unit(&mut g, 0, "builder", 0);
+    tactics::apply(
+        &r,
+        &mut g,
+        actor,
+        tactics::Command::LinkEscort {
+            military: soldier,
+            civilian,
+        },
+    );
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("rapid_deployment".into());
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
+    let order = airlift_order(civilian, destination, 9);
+    g.units.get_mut(soldier).unwrap().movement = MovementPoints::ZERO;
+    assert!(!airlift_advertised(&r, &g, &order));
+    assert!(air::validate(&r, &g, actor, &order).is_err());
+    g.units.get_mut(soldier).unwrap().movement = MovementPoints::ONE;
+
+    let hidden = unit(&mut g, 1, "ranger", 9);
+    g.units
+        .get_mut(hidden)
+        .unwrap()
+        .promotions
+        .insert("camouflage".into());
+    assert!(airlift_advertised(&r, &g, &order));
+    air::apply(&r, &mut g, actor, order);
+    for (id, peer) in [(soldier, civilian), (civilian, soldier)] {
+        let unit = g.units.get(id).unwrap();
+        assert_eq!(unit.plot, PlotId(0));
+        assert!(unit.movement.is_empty());
+        assert_eq!(tactics::escort(&g, id), Some(peer));
+    }
+}

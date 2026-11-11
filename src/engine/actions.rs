@@ -85,6 +85,9 @@ pub(super) enum PreparedAction<'r, C> {
         attempt: MovementAttempt,
         plan: query::movement::StepPlan,
     },
+    Airlift {
+        plan: crate::air::AirliftPlan,
+    },
     SelectProduction(crate::production::SelectionPlan),
     Purchase {
         city: CityId,
@@ -492,6 +495,14 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             )?;
             crate::ordinary_content::policy_loadout_allowed(rules, game, actor, policies)
         }
+        Command::System(crate::systems::SystemCommand::Air(crate::air::Command::Airlift {
+            unit,
+            airport,
+            plot,
+        })) => {
+            let plan = crate::air::prepare_airlift(rules, game, actor, *unit, *airport, *plot)?;
+            return Ok(PreparedAction::Airlift { plan });
+        }
         Command::System(cmd) => crate::systems::validate(rules, game, actor, cmd),
         Command::EndTurn => require(
             obligations(rules, game, actor).is_empty(),
@@ -587,6 +598,9 @@ pub(super) fn apply(
         PreparedAction::Move { attempt, plan } => {
             apply_move(rules, game, actor, &attempt, plan, &mut events);
             movement = Some(attempt);
+        }
+        PreparedAction::Airlift { plan } => {
+            events.extend(crate::air::apply_airlift(rules, game, plan));
         }
         PreparedAction::SelectProduction(plan) => {
             crate::production::apply_selection(rules, game, plan);
