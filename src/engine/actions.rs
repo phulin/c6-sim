@@ -1264,6 +1264,7 @@ fn combat(
                     assign_citizens(rules, game, c);
                     normalize_followers(game, c);
                     advance = true;
+                    crate::civilization::conquest::on_military_city_capture(rules, game, id, c);
                     crate::congress::city_captured(game, c, owner, attacker.owner);
                     emit_game_event(
                         game,

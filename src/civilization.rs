@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 pub mod actions;
 pub mod catalog;
 pub mod complete;
+pub(crate) mod conquest;
 pub mod court_love;
 pub mod enkidu;
 pub mod traits;
