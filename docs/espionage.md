@@ -34,3 +34,13 @@ A public estimate uses the spy's base mission probability and own effective leve
 A separate detection draw starts at 20% after success or 45% after failure, with 15 points per covering counterspy capped at three. Detection gives the owner a `SpyEscape` obligation, and a major defender records an incident for its external diplomacy decisions. The owner can choose foot, vehicle, boat, or air if the appropriate transport district is reconnoitered. Foot is always available. Standard-speed return times are four, three, two, or one round. Base escape probabilities are 80%, 65%, 60%, and 50%, respectively. Ace Driver adds 15 points. A failed escape in a major civilization results in capture below a roll of 95 or death otherwise. A failed city-state escape kills the agent in this model. Chancery applies its capture or kill science through research. A captive retains their stable unit and can be exchanged through diplomacy. [Ace Driver](https://www.civilopedia.net/en-US/gathering-storm/unitpromotions/promotion_spy_ace_driver/) [Chancery](https://www.civilopedia.net/en-US/gathering-storm/buildings/building_chancery/)
 
 Offensive success and credited interceptions advance a Spy toward three promotions. Each choice normally has three randomly sampled offers. Non-State Actors permits any remaining promotion while active. The ordinary offers are retained across policy changes and saves. Older schema 7 saves keep their already-open unrestricted promotion choices and move active sources into the city network on reconciliation. Outcomes, selections of random targets, and promotion offers use gameplay RNG. Estimates, validation, and observation consume no RNG. The policy view exposes owned agents, their district reconnaissance and promotion offers, applicable public prohibitions, and held prisoners. Undisclosed defenders and pursuit identities stay in authoritative state.
+
+
+Travel and mission-start commands use a shared borrowed eligibility assessment
+for both discovery and admission. Engine execution consumes a prepared operation
+with destination/host and timing already resolved. Observation adapters preserve
+unknown facts and hidden defense; a conditional option may still be blocked by
+changed undisclosed city control. Current visible control changes suppress the
+option. Counterspy discovery includes the city-center district accepted by
+admission. One temporary city-knowledge map per discovery pass prevents repeated
+remembered-board scans across mission candidates; no derived index is persisted.

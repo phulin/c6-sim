@@ -407,3 +407,22 @@ domain. Dido capacity derives from completed/installed infrastructure rather tha
 a second award ledger. Gitarja supplies a zero shore price to the existing movement
 profile without granting unrelated entry permissions. These changes keep
 completion, current operation and permission as separate domain concepts.
+
+
+Local traversal now shares borrowed bridge connections, explicit unknown versus
+unrestricted Canal ports, and a pure cliff crossing assessment. Truth, actor
+knowledge and observation remain distinct providers. Harbor bypass lookup stays
+lazy and runs only for a known cliff surface transition. Great People and routes
+retain their own movement rules and persistent surface/domain facts.
+
+Espionage travel and mission starts consume prepared operations from the same
+assessment used by discovery. Its observer adapter gathers remembered city
+ownership once per option pass and projects only permitted facts. Mission
+candidates follow the installed mission target shape before permission checks.
+Hidden security remains a resolution input. No persistent query index, generic
+event bus or whole-game copy is added.
+
+Loaded-carrier Disband removes based aircraft through normal entity lifecycle
+operations before checking terminal player state. It invokes no combat rewards
+or evacuation policy. The documented cargo-loss profile and remaining public
+source uncertainty belong to [unit orders](unit-orders.md).

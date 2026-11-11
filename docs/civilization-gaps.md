@@ -307,3 +307,16 @@ shore transitions. Great Nusantara amenities, Mali faith purchases and Kublai
 foreign-post boosts already run and were excluded as stale-label candidates.
 These findings do not certify the rest of the roster or complete standard/mode
 coverage.
+
+
+## Shoreline, leader infrastructure and shared action follow-through
+
+The [cliff feature](cliffs.md) now retains standalone Great Person surface state,
+and [loaded-carrier Disband](unit-orders.md) uses explicit cargo-loss and cleanup
+rules. [Dutch Harbor/Flood Barrier outcomes](dutch-rivers.md),
+[Dido infrastructure capacity](dido-capacity.md), [Gitarja shore costs](gitarja-shore.md)
+and [Qin’s early Canals](qin-canals.md) have executable consumers and focused
+command regressions. Earlier pending lists above describe their historical pins.
+Traversal facts and espionage assessments now share rule evaluation while
+preserving knowledge boundaries. None of these deliveries establishes complete
+standard-game or optional-mode coverage.
