@@ -37,10 +37,24 @@ pub fn trade_capacity_bonus(r: &Ruleset, g: &Game, actor: PlayerId) -> usize {
             .districts
             .iter()
             .filter(|(_, d)| {
-                family(r, &d.kind) == "government_plaza"
+                crate::production::district_completed(d)
+                    && family(r, &d.kind) == "government_plaza"
                     && g.cities.get(d.city).is_some_and(|c| c.owner == actor)
             })
-            .count();
+            .map(|(_, d)| {
+                // Completion capacity persists while installed, including pillage.
+                // See docs/dido-capacity.md for this simulator lifecycle profile.
+                1 + d
+                    .buildings
+                    .installed()
+                    .filter(|key| {
+                        r.buildings
+                            .get(*key)
+                            .is_some_and(|b| family(r, &b.district) == "government_plaza")
+                    })
+                    .count()
+            })
+            .sum::<usize>();
     }
     n
 }
