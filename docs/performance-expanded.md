@@ -307,6 +307,13 @@ final board. A second run with the same binary and arguments except for omitting
 and 60 units on the final board. These are end-to-end timings of different match
 trajectories.
 
+At `f79c32e0447c4c99362ee60d9c88cc0b43ca066c`, the pinned named-roster replay
+completed with 7,845 accepted actions in 50 rounds, 31.62 seconds and 248.07
+actions/s. It had the same score winner, city count, and unit count as the
+previous named-roster run. This checkpoint includes canonical building status,
+centralized entity lifecycles, the turn checkpoints, and prepared movement and
+acquisition. The single-run timings describe the workload as played.
+
 ## Late-game power queries
 
 The `late_power_bench` example builds twelve cities in four power-plant regions
