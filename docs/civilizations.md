@@ -49,7 +49,7 @@ All rows include their official unique content through the typed registry. “Pa
 | Indonesia | Partial | Coastal district adjacency. Coastal Entertainment Complex amenities remain unsupported. |
 | Japan | Partial | Major district adjacency within the simulator ordinary adjacency model. |
 | Khmer | Unique only | Grand Barays: river Holy Site yields/housing and Aqueduct amenities/faith; civilization-wide trait unsupported. |
-| Kongo | Unique only | Nkisi: relic/artifact/sculpture yields, Great Person points and extra Palace slots; civilization-wide trait unsupported. |
+| Kongo | Partial | Nkisi relic/artifact/sculpture yields including Faith, themed work multipliers, Great Person points and extra Palace slots. Shared work, religion and economy models remain approximate. |
 | Korea | Partial | Seowon fixed adjacency with adjacent district penalties; nearby farm food/mine science. |
 | Macedon | Unique only | Hellenistic Fusion: conquest Eurekas/Inspirations and wonder-city healing; civilization-wide trait unsupported. |
 | Mali | Partial | Adjacent desert city food/faith; mine -1 production/+4 gold; unit/building production -30%. Faith building purchase remains unsupported. |

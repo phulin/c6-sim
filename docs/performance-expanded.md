@@ -596,3 +596,75 @@ per operation, with 200 iterations per case; snapshot/reload use fewer calls.
 Escort changes reconcile only affected participants, without persistent bonus
 caches or a global per-command scan. These fixtures support the existing shared
 decision frame; visibility refresh remains sensitive to army size.
+
+## District and unit integration
+
+Final measured source `d9611596fc404951b06259a36e2ee70b1adae9e1` includes
+Domrey capabilities and land/sea ZOC projection, Cothon recovery, Lavra
+expenditure growth, Thành Flight tourism and Nkisi work yields. It also shares
+bounded founding permission and recipient-owned offer response grants between
+discovery and admission. Schema 13 now requires mechanics revision 6. Optimized
+binary SHA-256:
+`83733e6ab1450365bf9b67df00e97713a02be6803371bd36a6a4f2b4cc671bae`.
+
+The initial combined source `27d736eaf43e2834054b8b7f50f6d5e444327642`
+passed 827 tests and strict Clippy but failed two release trajectories. The
+Mongolia/Portugal/Ottomans/Poland case stopped after 52.09 seconds: on turn 72,
+Player 3 tried to found with Settler 88 at plot 181 after 11,883 accepted actions.
+An undiscovered city at distance three on the same landmass blocked execution,
+while discovery had advertised the order. The new four-civilization case below
+stopped after 26.53 seconds: on turn 45, Player 0 rejected offer 1 after 6,993
+accepted actions. Receipt was known, but admission required reciprocal map
+contact. Final permission and response-grant projections address these specific
+disagreements without revealing hidden city records or modifying the supplied policies.
+The original failing commands and seeds remain reproducible at that source pin.
+
+Final checks passed: **840 tests across 92 targets**, zero failures and zero
+ignored tests; zero doctests; strict all-target Clippy. Commands were
+`cargo test --locked --all-targets`, `cargo test --locked --doc` and
+`cargo clippy --locked --all-targets -- -D warnings`. Temporary exports of
+committed inputs used the shared Cargo target, `CARGO_INCREMENTAL=0`,
+`CARGO_PROFILE_DEV_DEBUG=0` and
+`RUSTFLAGS='-C metadata=c6sim-final-d9611596fc40'`. Exported sources were removed
+after completion.
+
+Release build and the four earlier roster commands retain their arguments.
+Release compilation used `RUSTFLAGS='-C metadata=c6sim-release-d9611596fc40'`
+and `CARGO_INCREMENTAL=0`. An additional full 100-round case was run:
+
+```sh
+target/release/c6-sim --seed 1 --turns 100 --width 24 --height 16 --players 4 --civilizations khmer,phoenicia,vietnam,kongo --city-states 2 --barbarians true --games 1 --benchmark --json
+target/release/examples/expansion_bench 200
+```
+
+| Roster | Rounds | Actions | Seconds | Actions/s | Score winner | Cities | Units |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rome, Russia, Korea, Japan | 50 | 7,641 | 31.19 | 244.95 | 1 | 6 | 64 |
+| Māori, Russia, Korea, Japan | 50 | 7,805 | 31.67 | 246.46 | 0 | 6 | 71 |
+| Rome, Russia, Korea, Japan | 150 | 26,047 | 152.54 | 170.76 | 0 | 6 | 110 |
+| Mongolia, Portugal, Ottomans, Poland | 100 | 17,026 | 83.43 | 204.07 | 3 | 8 | 75 |
+| Khmer, Phoenicia, Vietnam, Kongo | 100 | 17,468 | 87.64 | 199.32 | 3 | 8 | 79 |
+
+All five exited successfully. The Mongolia roster ended with eight player
+records. Changed rules and legal
+choices alter trajectories; these samples establish no controlled speedup.
+Elapsed times include setup, policies, observations, action discovery and
+simulation, with debug checks sharing the host. Focused tests exercise late-game
+Great Works, tourism, activation, recovery and expenditure boundaries beyond
+the replay states. These runs do not prove full-gameplay coverage or late-game
+throughput.
+
+Read-only query operations preserved serialized state and RNG; visibility
+refresh also preserved RNG. Values are microseconds per operation, with 200
+iterations per case and fewer snapshot/reload calls.
+
+| Board | Added / total units | Frame | Compatibility decision plus rules-aware observation | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 2,846.6 | 3,924.8 | 40.5 | 140.0 | 2,991.2 | 3,251.6 |
+| 24×16 | 128 / 145 | 3,556.8 | 5,507.9 | 50.1 | 1,095.6 | 3,091.0 | 2,455.0 |
+| 36×24 | 0 / 17 | 2,965.8 | 4,340.8 | 94.1 | 170.1 | 5,257.8 | 3,187.9 |
+| 36×24 | 128 / 145 | 3,784.5 | 5,814.3 | 108.7 | 1,494.1 | 5,341.3 | 3,124.8 |
+
+Founding permission iterates the owner's unit roster. Separate-landmass spacing
+floods topology only for distance-three candidates and retains no derived cache.
+Thành conversion reuses the existing district tourism pass.

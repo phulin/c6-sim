@@ -64,7 +64,7 @@ An action assessment consumes the facts that the actor may use and distinguishes
 
 The lifecycle module owns unit and city insertion, removal and reassignment. These operations update structural links and retire live references such as routes, escorts, governors and occupation decisions in a fixed order. Capture, levy and other callers choose their rule-specific outcomes. Air-base loss resolves during the rules-aware reconciliation checkpoint. District inventory distinguishes installation, building damage and whether the district can operate.
 
-Installed policy definitions supply eligibility and effects from the validated ruleset. Installed building definitions own their operational effects. Stock installation resolves replacement inheritance once, while runtime queries borrow each installed definition. Installed wonder definitions supply placement, ordinary effects and completion grants. The snapshot fingerprint covers these definitions and a mechanics revision. Snapshot schema 12 introduced per-wonder builder charge grants. The current schema 13 also records accepted agreement identities, and the mechanics revision prevents resuming snapshots under changed transition rules. Unit production and housing accept typed, source-tagged contributions and own applicability, stacking and rounding. Housing uses the same evaluation for the whole display value, fractional growth calculation and optional source breakdown. Stateful abilities use their domain transitions.
+Installed policy definitions supply eligibility and effects from the validated ruleset. Installed building definitions own their operational effects. Stock installation resolves replacement inheritance once, while runtime queries borrow each installed definition. Installed wonder definitions supply placement, ordinary effects and completion grants. District definitions supply recovery, expenditure and tourism capabilities to their owning domain calculations. The snapshot fingerprint covers these definitions and a mechanics revision. Snapshot schema 12 introduced per-wonder builder charge grants. The current schema 13 also records accepted agreement identities, and the mechanics revision prevents resuming snapshots under changed transition rules. Unit production and housing accept typed, source-tagged contributions and own applicability, stacking and rounding. Housing uses the same evaluation for the whole display value, fractional growth calculation and optional source breakdown. Stateful abilities use their domain transitions.
 
 Keep the typed stores and ordered iteration. Batch derived work within a decision frame or settlement when callers share inputs. Existing frame and power timings provide examples of this approach. Consider persistent indexes only when a representative measurement identifies a repeated scan and the owning transition can maintain its invariants.
 
@@ -106,7 +106,7 @@ owner and category. Patrol status is public for visible aircraft, while home-bas
 state remains private. Automatic interception readiness follows patrol status
 and surviving combat strength.
 
-Schema 13 snapshots also require the current mechanics fingerprint, revision 4.
+Schema 13 snapshots also require the current mechanics fingerprint, revision 6.
 An older revision is rejected even when its schema number matches, because its
 installed definitions or transition semantics differ.
 
@@ -122,3 +122,14 @@ ownership transfers reconcile only the affected participants' movement grants.
 Rules-aware lifecycle operations maintain these consequences without a scan of
 all units after every command or additional stored copies of the escort bonus.
 The current representation supports two members per escort formation.
+
+Great Person expenditure captures its physical source city and qualifying
+district capability before ability effects can change territory. A successful
+charge spends and retires through one transition, then grants the border effect.
+Recruitment, defeat and unrelated removal have different semantics. Free growth
+and ordinary cultural growth share tile selection and ownership transitions,
+while their investments and counters stay distinct.
+
+City founding exposes a bounded `Observation.founding` permission assessment for each owned founding-capable unit at its current plot. Discovery and command preparation share the same policy, readiness, terrain, ownership, natural-wonder, fallout, Congress and city-spacing checks; names must be nonblank and at most 128 UTF-8 bytes. A spacing block can depend on a hidden city without exposing that city's identity, plot, owner or live state, and there is no arbitrary remote-plot query. This intentionally models the public Found City button's constructibility permission ([official manual](https://steamcdn-a.akamaihd.net/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf), [Civilopedia](https://www.civilopedia.net/en-US/standard-rules/concepts/cities_2/)); [public fogged-city examples](https://gaming.stackexchange.com/questions/394406/why-cant-i-build-a-city-here) support spacing permission remaining meaningful beyond visibility. Missing permission facts conservatively omit founding choices. Invalid commands remain atomic, preserve the Settler and movement, and consume no RNG; successful founding uses a prepared operation and consumes the Settler. Spacing requires four hexes on a connected landmass and three on separate landmasses ([public city rules](https://civilization.fandom.com/wiki/City_%28Civ6%29)); connectivity includes mountains, respects horizontal wrapping, and is independent of continent IDs, ownership and movement restrictions. The simulator's founding rules remain approximations, not native parity claims.
+
+Incoming pending offers carry recipient-owned response grants. Receipt authorizes a reply independently of directional map discovery. Discovery and admission use the same live, unresolved, unexpired participant checks; accepting still rechecks the current exchange terms. These grants and founding permission are bounded rule facts exposed to a policy, while other hidden state stays outside its observation.

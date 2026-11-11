@@ -2,6 +2,12 @@
 
 Reviewed public simulator commit `8f0830dbda722d4e591646b148297efdf32813d3` against public descriptions on 2026-11-11. This is feature selection for the independently authored, approximate Gathering Storm-inspired simulator, not native parity or a full-roster completion audit. No c6, reverse-engineering material or proprietary inputs were consulted. Trait registration and `unsupported` strings are not used as proof of executable coverage: the consumers below were inspected.
 
+The baseline findings below have subsequent implementation updates at the end.
+Cyrus, Domrey, Cothon, Lavra, Keshig/Jong, Thành tourism and Nkisi work Faith now
+have consumers and focused tests. Confirmed remaining candidates include Royal
+Navy Dockyard instruction/loyalty, Ikanda formation production, Sea Dog captures
+and Winged Hussar retreat. This list still does not certify the rest of the roster.
+
 ## Implemented clauses hidden by stale documentation
 
 The opening coverage tables in `civilizations.md` predate many consumers. They must not be treated as a current exhaustive gap inventory. In particular, the remaining-gap sentence in `civilization-traits.md` is stale for these clauses:
@@ -40,13 +46,15 @@ Do not reopen entire relic or natural-wonder systems as if they were missing. Ja
 
 [Kandy's discovery relic](https://www.civilopedia.net/en-US/gathering-storm/citystates/civilization_kandy/) is implemented: `geography.rs` dispatches newly discovered wonders to `diplomacy/citystates.rs::on_natural_wonder_discovered`, which finds available relic storage. Its current creation path and flat per-relic Faith bonus are bounded independently authored behavior; their existence does not prove all relic-pool and multiplier interactions. Bull Moose's natural-wonder adjacency alternative exists in `civilization/traits.rs::contextual_plot_yields`. Marae natural-feature/tourism integration and Polish culture-bomb/conversion work have other owners and are excluded from new task selection here.
 
-## Next three complete feature tasks
+## Three tasks selected from the baseline
 
 1. **Domrey tactical behavior.** Implement both move-and-fire and projected zone of control in authoritative and observed legality. Exercise move then bombard through normal commands, enemy movement stopped by the unit, ordinary Trebuchet controls, promotion/convoy interactions and snapshot continuation. Keep the shared approximate damage and movement model explicit. This is the smallest complete unowned unit-special feature identified.
 2. **Cothon naval healing.** Connect an operating Cothon to the owning city's physical borders and naval turn health settlement. Specify active-versus-rested eligibility from public rules, then cover wounded ships away from the district tile, city ownership, pillaged/incomplete Cothons, foreign ships, capture, land-unit controls and snapshots. Reuse the existing health settlement; do not add a second health counter or an identity-only bonus.
 3. **Lavra expenditure border growth.** Hook actual Great Person expenditure, including multi-charge/work-creating activation semantics and military/religious expenditure paths, to a city with an operational Lavra. Reuse territorial claiming and choose eligible tiles deterministically under the simulator's published border-order approximation. Cover one eligible tile, no available tile, another city's activation, capture/pillage, repeated charges, exhausted person and snapshot continuation. Do not trigger on recruitment or decide a player activation internally.
 
-If a smaller culture feature is preferred after Domrey, Thanh Flight tourism is a concrete alternative to the broader Lavra trigger work. Reconcile the stale coverage rows as each feature lands; a separate documentation or admission framework is unnecessary.
+These three tasks and the Thành Flight tourism alternative were subsequently
+implemented. Reconcile the stale coverage rows as each feature lands; a separate
+documentation or admission framework is unnecessary.
 
 This report changes documentation only. It records source inspection and public-rule comparison; no gameplay tests were run and no new behavior is certified.
 
@@ -61,3 +69,11 @@ Marae's installed effects and live ordinary building tourism landed in
 `9f1c0b5`; natural-wonder bonuses already existed before that integration.
 Each feature has focused regression tests. Full official gameplay remains
 incomplete, including the other concrete unit/district clauses listed above.
+
+Domrey's movement/fire and domain-aware ZOC capabilities landed in `f37680a`.
+Thành Flight tourism landed in `9d52e56`, inside the existing district tourism
+pass. Nkisi Faith, theme scaling and Reliquaries interaction landed in `f87f9cd`.
+Cothon recovery landed in `29ff383`. Lavra expenditure growth landed in
+`6fc653d`, covering charge activation, Prophet founding, corporation creation and
+Comandante retirement. Installed district definitions control these capabilities;
+common combat, health, territorial growth and culture formulas remain approximate.
