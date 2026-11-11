@@ -201,6 +201,47 @@ pub fn loyalty_growth_percent(game: &Game, city: CityId) -> i32 {
         _ => 0,
     }
 }
+/// Apply the existing rebellion transition to a city that has reached zero loyalty.
+pub(crate) fn revolt_at_zero(game: &mut Game, id: CityId) -> bool {
+    let Some(city) = game.cities.get(id).filter(|city| city.loyalty == 0) else {
+        return false;
+    };
+    let owner = city.owner;
+    if game
+        .players
+        .get(owner)
+        .is_none_or(|p| !matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
+    {
+        return false;
+    }
+    let existing_free = game
+        .players
+        .iter()
+        .find(|(_, p)| p.kind == PlayerKind::FreeCities)
+        .map(|(id, _)| id);
+    let free = existing_free.unwrap_or_else(|| {
+        game.players.insert(Player {
+            name: "Free Cities".into(),
+            kind: PlayerKind::FreeCities,
+            alive: true,
+            ..Player::default()
+        })
+    });
+    if crate::engine::transfer_city(game, id, free).is_ok() {
+        let city = game.cities.get_mut(id).unwrap();
+        city.loyalty = 50;
+        city.occupied = false;
+        if let Some(p) = game.players.get_mut(owner)
+            && p.cities.is_empty()
+            && p.units.is_empty()
+        {
+            p.alive = false;
+        }
+        true
+    } else {
+        false
+    }
+}
 pub(super) fn advance_loyalty(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let mut events = vec![];
     let changes: Vec<_> = game
@@ -271,29 +312,7 @@ pub(super) fn advance_loyalty(_rules: &Ruleset, game: &mut Game) -> Vec<String> 
             }
             continue;
         }
-        let existing_free = game
-            .players
-            .iter()
-            .find(|(_, p)| p.kind == PlayerKind::FreeCities)
-            .map(|(id, _)| id);
-        let free = existing_free.unwrap_or_else(|| {
-            game.players.insert(Player {
-                name: "Free Cities".into(),
-                kind: PlayerKind::FreeCities,
-                alive: true,
-                ..Player::default()
-            })
-        });
-        if crate::engine::transfer_city(game, id, free).is_ok() {
-            let city = game.cities.get_mut(id).unwrap();
-            city.loyalty = 50;
-            city.occupied = false;
-            if let Some(p) = game.players.get_mut(owner)
-                && p.cities.is_empty()
-                && p.units.is_empty()
-            {
-                p.alive = false;
-            }
+        if revolt_at_zero(game, id) {
             events.push(format!("City {} rebelled and became a Free City", id.0));
         }
     }

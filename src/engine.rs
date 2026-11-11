@@ -10,7 +10,6 @@ pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_e
 pub const SNAPSHOT_VERSION: u32 = 7;
 mod commands;
 mod turn;
-pub(crate) use turn::initialize_first_activation;
 use crate::{
     ids::*,
     model::{City, District, Feature, Game, Improvement, Phase, PlayerKind, Terrain, Unit},
@@ -19,6 +18,7 @@ use crate::{
 pub use commands::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+pub(crate) use turn::initialize_first_activation;
 
 pub struct Simulator {
     pub rules: Arc<Ruleset>,
@@ -170,15 +170,11 @@ pub fn transfer_city(game: &mut Game, city: CityId, new_owner: PlayerId) -> Resu
     if old.capital == Some(city) {
         old.capital = old.cities.first().copied();
     }
-    for g in &mut old.governors {
-        if g.city == Some(city) {
-            g.city = None;
-        }
-    }
     for (_, p) in game.players.iter_mut() {
         for g in &mut p.governors {
             if g.city == Some(city) {
                 g.city = None;
+                g.established_turn = 0;
             }
         }
     }

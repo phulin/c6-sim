@@ -98,6 +98,7 @@ pub fn raze(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), String
         for g in &mut p.governors {
             if g.city == Some(city) {
                 g.city = None;
+                g.established_turn = 0;
             }
         }
     }

@@ -401,6 +401,7 @@ fn captive_spy_can_be_exchanged_for_gold_and_favor() {
             promotions: Default::default(),
             promotion_pending: false,
             sources_until: 0,
+            promotion_offers: Default::default(),
             status: c6_sim::espionage::MissionState::Captured {
                 captor: PlayerId(0),
             },

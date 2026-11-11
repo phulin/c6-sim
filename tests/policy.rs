@@ -23,11 +23,7 @@ fn observation(kind: PlayerKind) -> Observation {
         geography: Default::default(),
         air: Default::default(),
         city_economy: Default::default(),
-        espionage: c6_sim::espionage::Observation {
-            agents: Default::default(),
-            prisoners: Default::default(),
-            capacity: 0,
-        },
+        espionage: Default::default(),
         player_id: PlayerId(0),
         player: Player {
             kind,

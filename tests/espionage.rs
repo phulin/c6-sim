@@ -37,6 +37,7 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
         founder: a,
         plot: PlotId(0),
         population: 5,
+        loyalty: 100,
         capital: true,
         hp: 200,
         ..Default::default()
@@ -46,6 +47,7 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
         founder: b,
         plot: PlotId(5),
         population: 5,
+        loyalty: 100,
         capital: true,
         hp: 200,
         ..Default::default()
@@ -76,6 +78,7 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
         ..Default::default()
     });
     g.cities.get_mut(away).unwrap().districts.push(district);
+    g.board.get_mut(PlotId(6)).unwrap().district = Some(district);
     (r, g, spy, home, away, district)
 }
 fn act(r: &Ruleset, g: &mut Game, actor: PlayerId, c: Command) {
@@ -134,7 +137,10 @@ fn travel_sources_cap_pure_queries_and_snapshot() {
     assert_eq!(g.systems.espionage.spies[&spy].sources_until, 0);
     g.turn += 1;
     espionage::on_player_turn(&r, &mut g, PlayerId(0));
-    assert_eq!(g.systems.espionage.spies[&spy].sources_until, g.turn + 24);
+    assert_eq!(
+        espionage::observe(&g, PlayerId(0)).agents[&spy].sources_until,
+        g.turn + 24
+    );
     assert_eq!(g.rng, before);
     let encoded = serde_json::to_string(&g).unwrap();
     let loaded: Game = serde_json::from_str(&encoded).unwrap();
@@ -156,6 +162,31 @@ fn mission_effects_rng_and_promotion() {
     ] {
         let (r, mut g, spy, _, away, d) = fixture();
         g.districts.get_mut(d).unwrap().kind = kind.into();
+        match mission {
+            Mission::SiphonFunds => {
+                g.districts
+                    .get_mut(d)
+                    .unwrap()
+                    .buildings
+                    .insert("market".into());
+            }
+            Mission::SabotageProduction => {
+                g.districts
+                    .get_mut(d)
+                    .unwrap()
+                    .buildings
+                    .extend(["workshop".into(), "factory".into()]);
+            }
+            Mission::BreachDam => {
+                g.board.get_mut(PlotId(6)).unwrap().river = true;
+                g.board.get_mut(PlotId(5)).unwrap().river = true;
+                let covert = g.units.get_mut(spy).unwrap();
+                covert.plot = PlotId(5);
+                covert.hp = 20;
+            }
+            _ => {}
+        }
+        let expected_gold = (c6_sim::query::city_yields(&r, &g, away).gold * 8).clamp(0, 15_000);
         g.players.get_mut(PlayerId(1)).unwrap().gold = 15000;
         g.players
             .get_mut(PlayerId(1))
@@ -193,7 +224,10 @@ fn mission_effects_rng_and_promotion() {
         assert_ne!(g.rng, before);
         assert_eq!(g.systems.espionage.spies[&spy].level, 1);
         match mission {
-            Mission::SiphonFunds => assert_eq!(g.players.get(PlayerId(1)).unwrap().gold, 5000),
+            Mission::SiphonFunds => assert_eq!(
+                g.players.get(PlayerId(1)).unwrap().gold,
+                15_000 - expected_gold
+            ),
             Mission::StealTechBoost => {
                 let player = g.players.get(PlayerId(0)).unwrap();
                 assert!(player.boosted_techs.contains("pottery"));
@@ -203,12 +237,33 @@ fn mission_effects_rng_and_promotion() {
                 );
             }
             Mission::SabotageProduction => {
-                assert!(g.districts.get(d).unwrap().pillaged);
-                assert_eq!(c6_sim::production::progress(&g, away), 0);
+                assert!(!g.districts.get(d).unwrap().pillaged);
+                assert!(g.districts.get(d).unwrap().buildings.is_empty());
+                assert_eq!(
+                    g.systems.tactics.pillaged_buildings[&d],
+                    ["factory".into(), "workshop".into()].into()
+                );
+                assert_eq!(c6_sim::production::progress(&g, away), 9000);
             }
-            Mission::BreachDam => assert_eq!(g.cities.get(away).unwrap().population, 4),
-            Mission::RecruitPartisans => assert!(g.units.len() > unit_count),
-            _ => assert!(g.districts.get(d).unwrap().pillaged),
+            Mission::BreachDam => {
+                assert_eq!(g.cities.get(away).unwrap().population, 4);
+                assert_eq!(g.units.get(spy).unwrap().hp, 20);
+            }
+            Mission::RecruitPartisans => {
+                assert!(g.units.len() > unit_count);
+                assert!(g.districts.get(d).unwrap().pillaged);
+                assert!(
+                    g.units
+                        .iter()
+                        .filter(|(id, _)| *id != spy)
+                        .all(|(_, unit)| r.units[&unit.kind].class
+                            == c6_sim::rules::UnitClass::AntiCavalry)
+                );
+            }
+            _ => {
+                assert!(g.districts.get(d).unwrap().pillaged);
+                assert_eq!(c6_sim::production::progress(&g, away), 9000);
+            }
         }
     }
 }
@@ -318,6 +373,7 @@ fn pending_escape_capture_release_and_promote_are_external() {
     let s = g.systems.espionage.spies.get_mut(&spy).unwrap();
     s.level = 1;
     s.promotion_pending = true;
+    s.promotion_offers.insert(Promotion::AceDriver);
     act(
         &r,
         &mut g,
@@ -581,6 +637,11 @@ fn research_history_records_effect_success_and_defender_kills_only() {
         owner: PlayerId(1),
     };
     g.players.get_mut(PlayerId(1)).unwrap().gold = 5000;
+    g.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .insert("market".into());
     act(
         &r,
         &mut g,
@@ -623,4 +684,304 @@ fn research_history_records_effect_success_and_defender_kills_only() {
     assert!(!g.units.contains(spy));
     assert_eq!(count(&g, PlayerId(1), Historical::SpyKilled), 1);
     assert_eq!(count(&g, PlayerId(0), Historical::SpyKilled), 0);
+}
+
+#[test]
+fn city_sources_and_mission_clocks_apply_to_the_correct_owner_and_scope() {
+    let (r, mut g, spy, home, away, district) = fixture();
+    let actor = PlayerId(0);
+    let second = g.units.insert(g.units.get(spy).unwrap().clone());
+    g.players.get_mut(actor).unwrap().units.push(second);
+    g.systems.environment.speed_percent = 200;
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .policies
+        .insert("machiavellianism".into());
+    for agent in [spy, second] {
+        act(
+            &r,
+            &mut g,
+            actor,
+            Command::Travel {
+                spy: agent,
+                city: away,
+            },
+        );
+        assert!(
+            matches!(g.systems.espionage.spies[&agent].status, MissionState::Traveling { due, .. } if due == g.turn + 6)
+        );
+    }
+    g.turn += 6;
+    espionage::on_player_turn(&r, &mut g, actor);
+    let start = Command::Start {
+        spy,
+        mission: Mission::GainSources,
+        district: None,
+    };
+    act(&r, &mut g, actor, start);
+    assert!(
+        matches!(g.systems.espionage.spies[&spy].status, MissionState::Active { due, .. } if due == g.turn + 12)
+    );
+    assert!(
+        espionage::validate(
+            &r,
+            &g,
+            actor,
+            &Command::Start {
+                spy: second,
+                mission: Mission::GainSources,
+                district: None
+            }
+        )
+        .is_err()
+    );
+    let before = espionage::success_probability(&g, second, Mission::SiphonFunds, Some(district));
+    g.turn += 12;
+    espionage::on_player_turn(&r, &mut g, actor);
+    assert_eq!(
+        espionage::success_probability(&g, second, Mission::SiphonFunds, Some(district)),
+        before + 24
+    );
+    act(&r, &mut g, actor, Command::Recall { spy });
+    assert_eq!(
+        espionage::observe(&g, actor).agents[&second].sources_until,
+        g.turn + 48
+    );
+    act(&r, &mut g, actor, Command::Travel { spy, city: home });
+    g.turn += 2;
+    espionage::on_player_turn(&r, &mut g, actor);
+    act(
+        &r,
+        &mut g,
+        actor,
+        Command::Start {
+            spy,
+            mission: Mission::Counterspy,
+            district: None,
+        },
+    );
+    assert!(
+        matches!(g.systems.espionage.spies[&spy].status, MissionState::Active { due, .. } if due == g.turn + 24)
+    );
+}
+
+#[test]
+fn governor_recovery_keeps_promotions_and_requires_external_reassignment() {
+    let (r, mut g, spy, _, away, _) = fixture();
+    let defender = PlayerId(1);
+    g.players
+        .get_mut(defender)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "amani".into(),
+            city: Some(away),
+            promotions: ["local_informants".into()].into(),
+            established_turn: 0,
+        });
+    g.cities.get_mut(away).unwrap().governor = Some("amani".into());
+    establish(&r, &mut g, spy, away);
+    let actor = PlayerId(0);
+    let before = espionage::success_probability(&g, spy, Mission::NeutralizeGovernor, None);
+    assert_eq!(before, 35);
+    let mission = Command::Start {
+        spy,
+        mission: Mission::NeutralizeGovernor,
+        district: None,
+    };
+    act(&r, &mut g, actor, mission);
+    force_success(&mut g);
+    g.turn += 8;
+    espionage::on_player_turn(&r, &mut g, actor);
+    let governor = &g.players.get(defender).unwrap().governors[0];
+    assert!(governor.city.is_none());
+    assert_eq!(governor.established_turn, g.turn + 7);
+    assert!(governor.promotions.contains("local_informants"));
+    assert_eq!(c6_sim::diplomacy::spy_defense_levels(&g, away), 0);
+    let assign = c6_sim::diplomacy::Command::AssignGovernor {
+        kind: c6_sim::diplomacy::GovernorKind::Amani,
+        city: Some(away),
+    };
+    assert!(c6_sim::diplomacy::validate(&r, &g, defender, &assign).is_err());
+    g.turn += 7;
+    assert!(c6_sim::diplomacy::validate(&r, &g, defender, &assign).is_ok());
+    assert!(c6_sim::diplomacy::established_governor(&g, away).is_none());
+}
+
+#[test]
+fn scandal_targets_one_ranked_rival_and_supports_city_state_deployment() {
+    let (r, mut g, spy, _, away, _) = fixture();
+    let actor = PlayerId(0);
+    let host = PlayerId(1);
+    g.players.get_mut(host).unwrap().kind = PlayerKind::CityState;
+    let rival = g.players.insert(Player {
+        alive: true,
+        kind: PlayerKind::Major,
+        envoys: [(host, 8)].into(),
+        ..Default::default()
+    });
+    let other = g.players.insert(Player {
+        alive: true,
+        kind: PlayerKind::Major,
+        envoys: [(host, 6)].into(),
+        ..Default::default()
+    });
+    establish(&r, &mut g, spy, away);
+    assert!(
+        espionage::validate(
+            &r,
+            &g,
+            actor,
+            &Command::Start {
+                spy,
+                mission: Mission::GainSources,
+                district: None
+            }
+        )
+        .is_err()
+    );
+    act(
+        &r,
+        &mut g,
+        actor,
+        Command::Start {
+            spy,
+            mission: Mission::FabricateScandal,
+            district: None,
+        },
+    );
+    force_success(&mut g);
+    g.turn += 15;
+    espionage::on_player_turn(&r, &mut g, actor);
+    assert_eq!(g.players.get(rival).unwrap().envoys[&host], 8);
+    g.turn += 1;
+    espionage::on_player_turn(&r, &mut g, actor);
+    assert_eq!(g.players.get(rival).unwrap().envoys[&host], 5);
+    assert_eq!(g.players.get(other).unwrap().envoys[&host], 6);
+}
+
+#[test]
+fn interception_credit_and_chancery_science_settle_only_after_escape_choice() {
+    let (r, mut g, spy, _, away, d) = fixture();
+    let attacker = PlayerId(0);
+    let defender = PlayerId(1);
+    g.districts.get_mut(d).unwrap().kind = "campus".into();
+    let chancery = g.districts.insert(District {
+        city: away,
+        kind: "diplomatic_quarter".into(),
+        plot: PlotId(7),
+        buildings: ["chancery".into()].into(),
+        ..Default::default()
+    });
+    g.cities.get_mut(away).unwrap().districts.push(chancery);
+    let guard = g.units.insert(Unit {
+        owner: defender,
+        kind: "spy".into(),
+        plot: PlotId(5),
+        hp: 100,
+        ..Default::default()
+    });
+    g.players.get_mut(defender).unwrap().units.push(guard);
+    establish(&r, &mut g, spy, away);
+    act(
+        &r,
+        &mut g,
+        defender,
+        Command::Travel {
+            spy: guard,
+            city: away,
+        },
+    );
+    g.turn += 1;
+    espionage::on_player_turn(&r, &mut g, defender);
+    act(
+        &r,
+        &mut g,
+        defender,
+        Command::Start {
+            spy: guard,
+            mission: Mission::Counterspy,
+            district: Some(d),
+        },
+    );
+    act(
+        &r,
+        &mut g,
+        attacker,
+        Command::Start {
+            spy,
+            mission: Mission::StealTechBoost,
+            district: Some(d),
+        },
+    );
+    let seed = (0..1000)
+        .find(|&seed| {
+            let mut rng = c6_sim::rng::Rng::new(seed);
+            rng.below(100).unwrap() >= 95 && rng.below(100).unwrap() < 60
+        })
+        .unwrap();
+    g.rng.gameplay = c6_sim::rng::Rng::new(seed);
+    g.turn += 8;
+    espionage::on_player_turn(&r, &mut g, attacker);
+    assert!(matches!(
+        g.systems.espionage.spies[&spy].status,
+        MissionState::EscapeChoice { .. }
+    ));
+    assert_eq!(g.systems.espionage.spies[&guard].level, 0);
+    assert_eq!(g.players.get(defender).unwrap().research.overflow, 0);
+    assert!(!espionage::observe(&g, attacker).agents.contains_key(&guard));
+    let mut g: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+    espionage::validate_state(&r, &g).unwrap();
+    let seed = (0..1000)
+        .find(|&seed| (80..95).contains(&c6_sim::rng::Rng::new(seed).below(100).unwrap()))
+        .unwrap();
+    g.rng.gameplay = c6_sim::rng::Rng::new(seed);
+    act(
+        &r,
+        &mut g,
+        attacker,
+        Command::Escape {
+            spy,
+            route: EscapeRoute::Foot,
+        },
+    );
+    assert_eq!(g.players.get(defender).unwrap().research.overflow, 5000);
+    let s = &g.systems.espionage.spies[&guard];
+    assert_eq!(s.level, 1);
+    assert_eq!(s.promotion_offers.len(), 3);
+    assert!(s.promotion_pending);
+    assert!(matches!(
+        g.systems.espionage.spies[&spy].status,
+        MissionState::Captured { .. }
+    ));
+}
+
+#[test]
+fn foment_unrest_triggers_ordinary_rebellion_at_zero_loyalty() {
+    let (r, mut g, spy, _, away, _) = fixture();
+    let actor = PlayerId(0);
+    g.cities.get_mut(away).unwrap().loyalty = 15;
+    establish(&r, &mut g, spy, away);
+    act(
+        &r,
+        &mut g,
+        actor,
+        Command::Start {
+            spy,
+            mission: Mission::FomentUnrest,
+            district: None,
+        },
+    );
+    force_success(&mut g);
+    g.turn += 8;
+    let events = espionage::on_player_turn(&r, &mut g, actor);
+    let city = g.cities.get(away).unwrap();
+    assert_eq!(
+        g.players.get(city.owner).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    assert_eq!(city.loyalty, 50);
+    assert_eq!(g.systems.espionage.spies[&spy].status, MissionState::Home);
+    assert!(events.iter().any(|s| s.contains("rebelled")));
 }

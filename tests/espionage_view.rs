@@ -143,6 +143,12 @@ fn current_spy_decisions_include_remembered_travel_counterspy_and_promotions() {
     let s = g.systems.espionage.spies.get_mut(&spy).unwrap();
     s.level = 1;
     s.promotion_pending = true;
+    s.promotion_offers = [
+        Promotion::AceDriver,
+        Promotion::Polygraph,
+        Promotion::Surveillance,
+    ]
+    .into();
     let foreign = choices(&r, &g, PlayerId(0));
     assert!(foreign.contains(&Command::Start {
         spy,
@@ -159,6 +165,13 @@ fn current_spy_decisions_include_remembered_travel_counterspy_and_promotions() {
         mission: Mission::ListeningPost,
         district: None
     }));
+    assert_eq!(
+        foreign
+            .iter()
+            .filter(|c| matches!(c, Command::Promote { .. }))
+            .count(),
+        3
+    );
     assert!(foreign.contains(&Command::Promote {
         spy,
         promotion: Promotion::AceDriver
@@ -175,24 +188,20 @@ fn current_spy_decisions_include_remembered_travel_counterspy_and_promotions() {
 #[test]
 fn escape_routes_and_release_use_only_observed_state_and_tag_the_obligation() {
     let (r, mut g, spy, _, away, _) = fixture();
+    for (plot, kind) in [(PlotId(7), "harbor"), (PlotId(8), "aerodrome")] {
+        let d = g.districts.insert(District {
+            city: away,
+            kind: kind.into(),
+            plot,
+            ..Default::default()
+        });
+        g.cities.get_mut(away).unwrap().districts.push(d);
+    }
     establish(&r, &mut g, spy, away);
     g.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::EscapeChoice {
         city: away,
         captor: PlayerId(1),
     };
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .technologies
-        .insert("flight".into());
-    let shore = g.board.neighbors(PlotId(5))[0];
-    g.board.get_mut(shore).unwrap().terrain = Terrain::Coast;
-    let coast = g.board.get(shore).unwrap().clone();
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .known_plots
-        .insert(shore, coast);
     let o = c6_sim::visibility::observe(&g, PlayerId(0)).unwrap();
     let families = espionage::action_options(&r, &o);
     assert!(
@@ -207,7 +216,9 @@ fn escape_routes_and_release_use_only_observed_state_and_tag_the_obligation() {
         EscapeRoute::Boat,
         EscapeRoute::Air,
     ] {
-        assert!(commands.contains(&Command::Escape { spy, route }));
+        let escape = Command::Escape { spy, route };
+        assert!(commands.contains(&escape));
+        assert!(espionage::validate(&r, &g, PlayerId(0), &escape).is_ok());
     }
     assert!(!commands.contains(&Command::Recall { spy }));
     assert!(!commands.iter().any(|c| matches!(

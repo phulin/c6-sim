@@ -1049,8 +1049,7 @@ fn apply_extended_terms(game: &mut Game, from: PlayerId, to: PlayerId, t: &Terms
             .insert(work.work, game.turn);
     }
     for spy in &t.prisoners {
-        game.systems.espionage.spies.get_mut(spy).unwrap().status =
-            crate::espionage::MissionState::Home;
+        crate::espionage::return_home(game, *spy);
     }
     for &target in &t.joint_wars {
         if !crate::systems::is_at_war(game, from, target) {

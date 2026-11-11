@@ -938,6 +938,9 @@ pub(super) fn spawn_unit_with_origin(
         .movement;
     let allowance = allowance + crate::ordinary_content::turn_start_movement_bonus(game, id);
     game.units.get_mut(id).unwrap().movement = allowance;
+    if key == "spy" {
+        crate::espionage::initialize(game, id, actor);
+    }
     crate::tactics::on_unit_created(rules, game, id);
     crate::civilization::complete::unit_created(rules, game, id, home, source);
     if rules.units[key].can_improve {

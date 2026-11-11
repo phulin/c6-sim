@@ -617,7 +617,7 @@ fn governor_options(o: &PlayerObservation, out: &mut Vec<Family>) {
                 conditional("Foreign Ibrahim assignment requires the target's current capital")
             };
             if let Some(g) = governor {
-                if g.city != Some(*city) {
+                if g.city != Some(*city) && !governor_recovering(g, o.turn) {
                     finite(
                         out,
                         Command::AssignGovernor {

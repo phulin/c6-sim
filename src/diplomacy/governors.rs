@@ -312,6 +312,7 @@ pub(super) fn unassign_city_governor(
         for g in &mut p.governors {
             if g.city == Some(city) && g.kind != except.key() {
                 g.city = None;
+                g.established_turn = 0;
             }
         }
     }
@@ -349,6 +350,9 @@ pub(super) fn validate_assignment(
         .iter()
         .find(|g| g.kind == kind.key())
         .ok_or("governor not appointed")?;
+    if governor_recovering(g, game.turn) {
+        return Err("governor is recovering from espionage".into());
+    }
     if g.city == city {
         return Err("governor already has this assignment".into());
     }
@@ -400,13 +404,38 @@ pub(super) fn assign_governor(
         old.governor = None;
     }
     g.city = city;
-    g.established_turn = game.turn.saturating_add(kind.establishment());
+    g.established_turn = city.map_or(0, |_| game.turn.saturating_add(kind.establishment()));
     if let Some(c) = city.and_then(|id| game.cities.get_mut(id))
         && c.owner == actor
     {
         c.governor = Some(kind.key().into());
     }
 }
+pub(super) fn governor_recovering(g: &Governor, turn: u32) -> bool {
+    g.city.is_none() && g.established_turn > turn
+}
+
+/// Remove an established governor from the city, retaining their promotions and
+/// preventing reassignment until the recovery clock expires.
+pub(crate) fn neutralize_governor(game: &mut Game, city: CityId, turns: u32) -> bool {
+    let Some(owner) = game.cities.get(city).map(|c| c.owner) else {
+        return false;
+    };
+    let turn = game.turn;
+    let Some(g) = game.players.get_mut(owner).and_then(|player| {
+        player
+            .governors
+            .iter_mut()
+            .find(|g| g.city == Some(city) && g.established_turn <= turn)
+    }) else {
+        return false;
+    };
+    g.city = None;
+    g.established_turn = game.turn.saturating_add(turns);
+    game.cities.get_mut(city).unwrap().governor = None;
+    true
+}
+
 pub fn established_governor(game: &Game, city: CityId) -> Option<&Governor> {
     let c = game.cities.get(city)?;
     game.players

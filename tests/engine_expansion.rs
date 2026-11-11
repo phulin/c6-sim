@@ -224,6 +224,7 @@ fn spy_escape_is_a_mandatory_external_decision() {
             promotions: Default::default(),
             promotion_pending: false,
             sources_until: 0,
+            promotion_offers: Default::default(),
             status: MissionState::EscapeChoice {
                 city,
                 captor: PlayerId(1),
@@ -383,4 +384,84 @@ fn only_majors_can_found_cities_or_obtain_settlers_from_city_production() {
     assert!(s.execute(actor, purchase).is_err());
     assert_eq!(before, s.snapshot_json().unwrap());
     assert!(!s.decision().legal_commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::Unit(k),..}|Command::Purchase{item:Production::Unit(k),..} if k=="settler")));
+}
+
+#[test]
+fn schema_seven_legacy_spy_choices_and_sources_load_without_rng() {
+    use c6_sim::{
+        espionage::{self, Mission, MissionState, Promotion, Spy},
+        ids::PlayerId,
+        model::Unit,
+        systems::SystemCommand,
+    };
+    let mut s = sim();
+    for actor in [PlayerId(0), PlayerId(1)] {
+        s.game.active_player = actor;
+        let found = s
+            .decision()
+            .legal_commands
+            .into_iter()
+            .find(|c| matches!(c, Command::FoundCity { .. }))
+            .unwrap();
+        s.execute(actor, found).unwrap();
+    }
+    let actor = PlayerId(0);
+    let host = PlayerId(1);
+    s.game.active_player = actor;
+    let city = s.game.players.get(host).unwrap().cities[0];
+    let plot = s.game.cities.get(city).unwrap().plot;
+    let spy = s.game.units.insert(Unit {
+        owner: actor,
+        kind: "spy".into(),
+        plot,
+        hp: 100,
+        ..Default::default()
+    });
+    s.game.players.get_mut(actor).unwrap().units.push(spy);
+    let expires = s.game.turn + 17;
+    s.game.systems.espionage.spies.insert(
+        spy,
+        Spy {
+            owner: actor,
+            level: 1,
+            promotions: Default::default(),
+            promotion_pending: true,
+            sources_until: expires,
+            promotion_offers: Default::default(),
+            status: MissionState::Ready { city, owner: host },
+            intel: vec![],
+        },
+    );
+    let mut snapshot: serde_json::Value =
+        serde_json::from_str(&s.snapshot_json().unwrap()).unwrap();
+    let old_state = snapshot["game"]["systems"]["espionage"]
+        .as_object_mut()
+        .unwrap();
+    for field in ["sources", "siphon_turns", "pursuit"] {
+        old_state.remove(field);
+    }
+    old_state["spies"][spy.0.to_string()]
+        .as_object_mut()
+        .unwrap()
+        .remove("promotion_offers");
+    let before = s.game.rng.clone();
+    let mut loaded = Simulator::from_snapshot_json(s.rules.clone(), &snapshot.to_string()).unwrap();
+    let command = Command::System(SystemCommand::Espionage(espionage::Command::Promote {
+        spy,
+        promotion: Promotion::AceDriver,
+    }));
+    assert!(loaded.decision().legal_commands.contains(&command));
+    let estimate = espionage::success_probability(&loaded.game, spy, Mission::StealTechBoost, None);
+    assert_eq!(estimate, 71);
+    loaded.execute(actor, command).unwrap();
+    assert_eq!(loaded.game.rng, before);
+    assert_eq!(
+        espionage::success_probability(&loaded.game, spy, Mission::StealTechBoost, None),
+        estimate
+    );
+    assert_eq!(
+        espionage::observe(&loaded.game, actor).agents[&spy].sources_until,
+        expires
+    );
+    assert_eq!(loaded.game.systems.espionage.spies[&spy].sources_until, 0);
 }

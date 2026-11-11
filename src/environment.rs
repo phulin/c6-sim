@@ -685,7 +685,7 @@ pub fn resolve_disaster(game: &mut Game, kind: DisasterKind, epicenter: PlotId, 
         let unit_damage: BTreeMap<UnitId, i32> = game
             .units
             .iter()
-            .filter(|(_, u)| u.plot == id)
+            .filter(|(uid, u)| u.plot == id && !crate::espionage::is_covert_unit(game, *uid))
             .map(|(uid, u)| {
                 let player = game.players.get(u.owner);
                 let immune = player.is_some_and(|p| {
