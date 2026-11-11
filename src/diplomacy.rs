@@ -47,6 +47,8 @@ pub struct State {
     pub wars: BTreeMap<u64, War>,
     pub aligned_wars: BTreeMap<u64, PlayerId>,
     pub city_states: BTreeMap<PlayerId, CityState>,
+    /// Failed requests block replacement in their resolution era, without counting as success.
+    pub quest_failed_era: std::collections::BTreeSet<(PlayerId, PlayerId, Era)>,
     pub quest_completed_era: std::collections::BTreeSet<(PlayerId, PlayerId, Era)>,
 }
 /// A single external acquisition decision; Court offers retain original ownership.
@@ -219,6 +221,8 @@ pub enum Quest {
     Research(String),
     ConstructDistrict(String),
     TradeRoute,
+    /// A particular live outpost; centralized removal resolves this before plot reuse.
+    DestroyBarbarianOutpost(PlotId),
 }
 
 pub fn install_rules(rules: &mut Ruleset) {
@@ -250,6 +254,11 @@ fn validate_quest_recipient(game: &Game, actor: PlayerId, target: &PlayerId) -> 
         .diplomacy
         .quest_completed_era
         .contains(&(actor, *target, game.world.era))
+        || game
+            .systems
+            .diplomacy
+            .quest_failed_era
+            .contains(&(actor, *target, game.world.era))
         || !contact(game, actor, *target)
         || game
             .players
@@ -306,7 +315,29 @@ fn eligible_quest_kind(
             rules.districts.contains_key(k) && !has_district(game, *target, k)
         }
         Quest::TradeRoute => !has_route(game, *target, actor),
+        Quest::DestroyBarbarianOutpost(plot) => nearby_quest_outpost(game, actor, *plot),
     }
+}
+
+/// Independent profile: within five hexes of an issuer-owned City Center.
+/// Issuers may request hidden camps; the quest discloses only its chosen target.
+fn nearby_quest_outpost(game: &Game, actor: PlayerId, plot: PlotId) -> bool {
+    game.world.camps.contains_key(&plot)
+        && game.board.get(plot).is_some_and(|tile| {
+            crate::query::is_passable_land(tile) && tile.owner.is_none() && tile.city.is_none()
+        })
+        && game.cities.iter().any(|(_, city)| {
+            city.owner == actor && game.board.distance(city.plot, plot).is_some_and(|d| d <= 5)
+        })
+}
+fn nearby_quest_outposts(game: &Game, actor: PlayerId) -> Vec<Quest> {
+    game.world
+        .camps
+        .keys()
+        .copied()
+        .filter(|&plot| nearby_quest_outpost(game, actor, plot))
+        .map(Quest::DestroyBarbarianOutpost)
+        .collect()
 }
 
 fn validate_quest_offer(
@@ -657,7 +688,14 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
                 }
             }
         }
+        let outposts = nearby_quest_outposts(game, actor);
         for &target in &p.met {
+            for quest in &outposts {
+                out.push(Command::IssueQuest {
+                    target,
+                    quest: quest.clone(),
+                });
+            }
             out.push(Command::IssueQuest {
                 target,
                 quest: Quest::TradeRoute,
@@ -848,7 +886,10 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                 .players
                 .get(p)
                 .is_some_and(|p| p.boosted_civics.contains(&k)),
-            Quest::RecruitGreatPerson(_) | Quest::TrainUnit(_) | Quest::ConvertReligion => false,
+            Quest::RecruitGreatPerson(_)
+            | Quest::TrainUnit(_)
+            | Quest::ConvertReligion
+            | Quest::DestroyBarbarianOutpost(_) => false,
             Quest::Research(k) => game
                 .players
                 .get(p)
@@ -957,6 +998,42 @@ pub fn suzerain(game: &Game, city_state: PlayerId) -> Option<PlayerId> {
     (n >= 3 && ranks.get(1).is_none_or(|x| x.0 < n)).then_some(id)
 }
 pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
+    for (&cs, state) in &game.systems.diplomacy.city_states {
+        for (&recipient, quest) in &state.quests {
+            if let Quest::DestroyBarbarianOutpost(plot) = quest
+                && (!game.world.camps.contains_key(plot)
+                    || game
+                        .players
+                        .get(cs)
+                        .is_none_or(|p| p.kind != PlayerKind::CityState)
+                    || game
+                        .players
+                        .get(recipient)
+                        .is_none_or(|p| p.kind != PlayerKind::Major))
+            {
+                return Err("invalid pending outpost quest".into());
+            }
+        }
+    }
+    for &(cs, recipient, era) in &game.systems.diplomacy.quest_failed_era {
+        if game
+            .players
+            .get(cs)
+            .is_none_or(|p| p.kind != PlayerKind::CityState)
+            || game
+                .players
+                .get(recipient)
+                .is_none_or(|p| p.kind != PlayerKind::Major)
+            || game
+                .systems
+                .diplomacy
+                .quest_completed_era
+                .contains(&(cs, recipient, era))
+            || era > game.world.era
+        {
+            return Err("invalid failed quest history".into());
+        }
+    }
     for (actor, p) in game.players.iter() {
         let mut assigned = std::collections::BTreeSet::new();
         let mut seen = std::collections::BTreeSet::new();

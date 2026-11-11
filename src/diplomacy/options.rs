@@ -615,6 +615,7 @@ fn observe_quest_offers(
                 .map(Quest::RecruitGreatPerson),
         )
         .chain([Quest::TradeRoute, Quest::ConvertReligion])
+        .chain(nearby_quest_outposts(game, actor))
         .filter(|quest| match quest {
             Quest::BoostTechnology(key) => {
                 key != crate::research::ResearchKind::Technology.repeatable_key()

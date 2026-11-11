@@ -7,6 +7,7 @@ use crate::ids::{CityId, PlotId, UnitId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) use camps::clear_camp;
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
 pub use rewards::{Reward, collect_village, grant_reward, place_village, village_available};
 pub use view::{Observation, UnitMission, observe, policy_score};
@@ -68,11 +69,20 @@ pub struct State {
 }
 
 pub(crate) fn reconcile(game: &mut crate::model::Game) {
-    game.world.camps.retain(|plot, _| {
-        game.board
-            .get(*plot)
-            .is_some_and(|tile| tile.owner.is_none() && tile.city.is_none())
-    });
+    let invalid: Vec<_> = game
+        .world
+        .camps
+        .keys()
+        .copied()
+        .filter(|plot| {
+            game.board.get(*plot).is_none_or(|tile| {
+                !crate::query::is_passable_land(tile) || tile.owner.is_some() || tile.city.is_some()
+            }) || crate::geography::natural_wonder_at(game, *plot).is_some()
+        })
+        .collect();
+    for plot in invalid {
+        remove_camp(game, plot);
+    }
     game.systems.npc.units.retain(|id, mission| {
         game.world.camps.contains_key(&mission.home)
             && game.units.get(*id).is_some_and(|unit| {

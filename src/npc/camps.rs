@@ -243,9 +243,38 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) {
 /// Dispersal and neutral removal both stop spawns and release surviving units
 /// from camp assignments. The caller owns any dispersal reward.
 pub fn remove_camp(game: &mut Game, plot: PlotId) -> bool {
+    remove_camp_with_clearer(game, plot, None)
+}
+
+/// The complete clearing producer: remove, reward, update religion and historical
+/// research inputs, then queue the clearing fact. Keep this FIFO order identical
+/// to the entry/coastal producer; quests resolve in the later event dispatch.
+pub(crate) fn clear_camp(game: &mut Game, plot: PlotId, actor: PlayerId, unit: UnitId) -> bool {
+    if !remove_camp_with_clearer(game, plot, Some(actor)) {
+        return false;
+    }
+    let gold = 50 * crate::environment::speed_percent(game) as i32;
+    game.players.get_mut(actor).unwrap().gold += gold;
+    game.units.get_mut(unit).unwrap().mark_activity();
+    game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
+    crate::religion::on_barbarian_camp_cleared(game, actor, unit);
+    crate::research_boosts::record(
+        game,
+        actor,
+        crate::research_boosts::Event::Occurred(crate::research_boosts::Historical::CampCleared),
+    );
+    crate::engine::emit_game_event(
+        game,
+        crate::engine::GameEvent::OutpostCleared { actor, plot, unit },
+    );
+    true
+}
+
+fn remove_camp_with_clearer(game: &mut Game, plot: PlotId, clearer: Option<PlayerId>) -> bool {
     if game.world.camps.remove(&plot).is_none() {
         return false;
     }
+    crate::diplomacy::invalidate_outpost_quests(game, plot, clearer);
     game.systems.npc.units.retain(|_, m| m.home != plot);
     true
 }

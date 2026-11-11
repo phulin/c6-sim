@@ -1893,8 +1893,47 @@ pub fn on_great_person_recruited(
         complete_quest(rules, game, cs, actor);
     }
 }
+/// Resolve neutral removals immediately; successful clearing preserves only its
+/// actor until OutpostCleared reaches the normal envoy completion callback.
+pub(crate) fn invalidate_outpost_quests(game: &mut Game, plot: PlotId, clearer: Option<PlayerId>) {
+    let state = &mut game.systems.diplomacy;
+    for (&cs, city_state) in &mut state.city_states {
+        let failed: Vec<_> = city_state
+            .quests
+            .iter()
+            .filter(|(recipient, quest)| {
+                Some(**recipient) != clearer && **quest == Quest::DestroyBarbarianOutpost(plot)
+            })
+            .map(|(&recipient, _)| recipient)
+            .collect();
+        for recipient in failed {
+            city_state.quests.remove(&recipient);
+            state
+                .quest_failed_era
+                .insert((cs, recipient, game.world.era));
+        }
+    }
+}
 fn complete_event_quests(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
     use crate::engine::GameEvent;
+    if let GameEvent::OutpostCleared { actor, plot, .. } = event {
+        let issuers: Vec<_> = game
+            .systems
+            .diplomacy
+            .city_states
+            .iter()
+            .filter(|(_, state)| {
+                state.quests.get(actor) == Some(&Quest::DestroyBarbarianOutpost(*plot))
+            })
+            .map(|(&cs, _)| cs)
+            .collect();
+        for cs in issuers {
+            complete_quest(rules, game, cs, *actor);
+        }
+        // A wartime recipient cannot earn the reward, but the target is gone.
+        invalidate_outpost_quests(game, *plot, None);
+        return;
+    }
     let condition = match event {
         GameEvent::ProductionCompleted {
             actor,

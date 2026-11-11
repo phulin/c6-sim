@@ -1461,7 +1461,7 @@ pub fn grant_formation(
     Ok(())
 }
 /// Clear one unguarded outpost. Entry and coastal raids share the same callbacks.
-pub fn clear_outpost(rules: &Ruleset, game: &mut Game, id: UnitId, plot: PlotId) -> bool {
+pub fn clear_outpost(_rules: &Ruleset, game: &mut Game, id: UnitId, plot: PlotId) -> bool {
     let Some(u) = game.units.get(id) else {
         return false;
     };
@@ -1470,30 +1470,10 @@ pub fn clear_outpost(rules: &Ruleset, game: &mut Game, id: UnitId, plot: PlotId)
         .players
         .get(actor)
         .is_none_or(|p| p.kind == PlayerKind::Barbarian)
-        || !crate::npc::remove_camp(game, plot)
     {
         return false;
     }
-    let gold = 50 * crate::environment::speed_percent(game) as i32;
-    game.players.get_mut(actor).unwrap().gold += gold;
-    game.units.get_mut(id).unwrap().mark_activity();
-    game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
-    crate::religion::on_barbarian_camp_cleared(game, actor, id);
-    crate::research_boosts::record(
-        game,
-        actor,
-        crate::research_boosts::Event::Occurred(crate::research_boosts::Historical::CampCleared),
-    );
-    crate::engine::emit_game_event(
-        game,
-        crate::engine::GameEvent::OutpostCleared {
-            actor,
-            plot,
-            unit: id,
-        },
-    );
-    let _ = rules;
-    true
+    crate::npc::clear_camp(game, plot, actor, id)
 }
 
 pub fn grant_free_promotion(
