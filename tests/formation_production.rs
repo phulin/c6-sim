@@ -655,3 +655,106 @@ fn malformed_formation_investments_are_rejected_by_snapshot_validation() {
         });
     assert!(c6_sim::validation::validate_game(&s.rules, &s.game).is_err());
 }
+
+#[test]
+fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or_repair() {
+    use query::construction::{PurchaseItem, observe_facts};
+    let (mut s, city, district) = fixture();
+    let a = s.game.active_player;
+    s.game
+        .players
+        .get_mut(a)
+        .unwrap()
+        .technologies
+        .insert("iron_working".into());
+    s.game
+        .players
+        .get_mut(a)
+        .unwrap()
+        .resources
+        .insert("iron".into(), 100);
+    let kind = c6_sim::civilization::replacement_for(
+        &s.rules,
+        s.game.players.get(a).unwrap(),
+        c6_sim::civilization::ContentKind::Unit,
+        "swordsman",
+    )
+    .to_owned();
+    let unit_order = UnitOrder::new(kind, UnitFormation::CorpsOrFleet);
+    let item = Production::Unit(unit_order.clone());
+    let price_key = PurchaseItem::Unit(unit_order.clone());
+    s.execute(
+        a,
+        Command::SetProduction {
+            city,
+            production: item.clone(),
+        },
+    )
+    .unwrap();
+    production::add(&s.rules, &mut s.game, city, 123).unwrap();
+    let investment =
+        serde_json::to_value(&s.game.cities.get(city).unwrap().production_bank).unwrap();
+    let stock = s.game.players.get(a).unwrap().resources.clone();
+    assert!(
+        observe_facts(&s.rules, &s.game, a).cities[&city].prices[&price_key]
+            .gold
+            .is_some()
+    );
+    for facility_block in [false, true] {
+        if facility_block {
+            s.game.districts.get_mut(district).unwrap().pillaged = true;
+        } else {
+            s.game
+                .players
+                .get_mut(a)
+                .unwrap()
+                .civics
+                .remove("nationalism");
+        }
+        let expected = if facility_block {
+            "formation requires operating military_academy"
+        } else {
+            "formation civic not unlocked"
+        };
+        let before = s.snapshot_json().unwrap();
+        let facts = observe_facts(&s.rules, &s.game, a);
+        let cf = &facts.cities[&city];
+        assert_eq!(cf.unit_recruitment[&unit_order], Err(expected.into()));
+        assert!(!cf.prices.contains_key(&price_key));
+        assert_eq!(
+            query::can_produce(&s.rules, &s.game, city, &item),
+            Err(expected.into())
+        );
+        assert!(
+            matches!(s.execute(a, Command::Purchase { city, item: item.clone(), currency: Currency::Gold }), Err(c6_sim::engine::Error::Invalid(reason)) if reason == expected)
+        );
+        assert_eq!(before, s.snapshot_json().unwrap());
+        for command in s.decision().legal_commands {
+            let mut candidate = Simulator::from_snapshot_json(s.rules.clone(), &before).unwrap();
+            candidate
+                .execute(a, command.clone())
+                .unwrap_or_else(|error| panic!("offered {command:?}: {error:?}"));
+        }
+        assert_eq!(
+            investment,
+            serde_json::to_value(&s.game.cities.get(city).unwrap().production_bank).unwrap()
+        );
+        assert_eq!(stock, s.game.players.get(a).unwrap().resources);
+        assert_eq!(production::progress(&s.game, city), 123);
+        if facility_block {
+            s.game.districts.get_mut(district).unwrap().pillaged = false;
+        } else {
+            s.game
+                .players
+                .get_mut(a)
+                .unwrap()
+                .civics
+                .insert("nationalism".into());
+        }
+        let cf = &observe_facts(&s.rules, &s.game, a).cities[&city];
+        assert_eq!(cf.unit_recruitment[&unit_order], Ok(()));
+        assert!(cf.prices[&price_key].gold.is_some());
+        assert!(query::can_produce(&s.rules, &s.game, city, &item).is_ok());
+        assert_eq!(production::progress(&s.game, city), 123);
+    }
+}

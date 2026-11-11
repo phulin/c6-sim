@@ -176,12 +176,11 @@ fn city_facts(
     for item in items {
         let key = match item {
             Production::Unit(k) => {
-                facts.unit_recruitment.insert(
-                    k.clone(),
-                    unit_gate(rules, game, city, k.as_str())
-                        .and_then(|()| crate::formation_production::gate(rules, game, city, k)),
-                );
-                Some(PurchaseItem::Unit(k.clone()))
+                let recruitment = unit_gate(rules, game, city, k.as_str())
+                    .and_then(|()| crate::formation_production::gate(rules, game, city, k));
+                let quote = recruitment.is_ok();
+                facts.unit_recruitment.insert(k.clone(), recruitment);
+                quote.then(|| PurchaseItem::Unit(k.clone()))
             }
             Production::Building(k) => {
                 facts
