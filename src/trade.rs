@@ -524,11 +524,11 @@ pub fn validate_state(game: &Game) -> Result<(), String> {
                     .is_some_and(|d| matches!(d.layout, DistrictLayout::NavalPassage { .. }))
                     || matches!(
                         crate::production::wonder_layout(game, *plot),
-                        Some(WonderLayout::Canal(_))
+                        Some(WonderLayout::Canal(_) | WonderLayout::Bridge { .. })
                     )
             })
         {
-            return Err("channel route lacks its chosen leg domains".into());
+            return Err("transport route lacks its chosen leg domains".into());
         }
         let length = r.path.len() - 1;
         let progress = if r.returning {
@@ -585,7 +585,10 @@ pub fn validate_plunder(
     {
         return Err("cannot plunder this route".into());
     }
-    let same = u.plot == trader.plot;
+    let same = u.plot == trader.plot
+        && (!crate::bridges::deck(rules, game, u.plot)
+            || crate::bridges::deck_unit(rules, &u.kind, u.embarked)
+                == (r.domain_at(game, r.path_index) == RouteDomain::Land));
     let coastal = r.domain_at(game, r.path_index) != RouteDomain::Sea
         && (d.class == UnitClass::NavalRaider
             || crate::civilization::complete::can_coastal_raid(rules, game, unit))

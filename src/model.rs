@@ -297,6 +297,9 @@ pub enum WonderLayout {
     #[default]
     SinglePlot,
     Canal(crate::canals::CanalPlan),
+    Bridge {
+        axis: u8,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Production {

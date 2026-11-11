@@ -159,7 +159,8 @@ pub(super) fn route_yields_for_viewer(
                     !i.pillaged && matches!(i.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
                 }) {
                     15
-                } else if matches!(t.terrain, Terrain::Coast | Terrain::Ocean)
+                } else if crate::bridges::deck(rules, game, plot)
+                    || matches!(t.terrain, Terrain::Coast | Terrain::Ocean)
                     || t.road == crate::RouteTier::Railroad
                     || route.domain_at(game, index) == RouteDomain::Sea
                         && crate::canals::naval_passage(rules, game, plot)

@@ -303,12 +303,18 @@ pub fn validate(
                 && escort(game, *unit).is_none()
                 && game.units.get(*target).is_some_and(|v| {
                     capturable_civilian(rules, game, *target)
+                        && (!crate::bridges::deck(rules, game, v.plot)
+                            || crate::bridges::deck_unit(rules, &u.kind, u.embarked)
+                                == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
                         && crate::visibility::unit_visible(rules, game, actor, *target)
                         && crate::systems::is_at_war(game, actor, v.owner)
                         && game.board.distance(u.plot, v.plot).is_some_and(|d| d <= 1)
                         && !game.units.iter().any(|(id, w)| {
                             id != *unit
                                 && w.plot == v.plot
+                                && (!crate::bridges::deck(rules, game, v.plot)
+                                    || crate::bridges::deck_unit(rules, &w.kind, w.embarked)
+                                        == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
                                 && (military(rules, w) || w.owner == actor && civilian(rules, w))
                         })
                         && game.board.get(v.plot).is_some_and(|t| {
@@ -320,7 +326,17 @@ pub fn validate(
                                         && crate::canals::naval_edge(rules, game, u.plot, v.plot)
                                 } else {
                                     rules.units[&u.kind].domain == Domain::Land
-                                        && !crate::query::is_water(t)
+                                        && (!crate::bridges::deck(rules, game, u.plot)
+                                            || u.plot == v.plot
+                                            || crate::bridges::land_edge(
+                                                rules, game, u.plot, v.plot,
+                                            ))
+                                        && (!crate::query::is_water(t)
+                                            || crate::bridges::land_edge(
+                                                rules, game, u.plot, v.plot,
+                                            )
+                                            || u.plot == v.plot
+                                                && crate::bridges::deck(rules, game, v.plot))
                                 }
                         })
                 })
@@ -764,14 +780,20 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
     if !is_military || embarked {
         return events;
     }
-    events.extend(crate::culture::on_hostile_person_entry(
-        rules, game, actor, plot,
+    events.extend(crate::culture::on_hostile_person_entry_on_surface(
+        rules,
+        game,
+        actor,
+        plot,
+        crate::bridges::deck(rules, game, plot).then_some(land && !embarked),
     ));
     let destroyed: Vec<_> = game
         .units
         .iter()
         .filter(|(_, v)| {
             v.plot == plot
+                && (!crate::bridges::deck(rules, game, plot)
+                    || (land && !embarked) == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
                 && crate::systems::is_at_war(game, actor, v.owner)
                 && (rules
                     .units
@@ -809,17 +831,21 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
         .iter()
         .filter(|(target, v)| {
             v.plot == plot
+                && (!crate::bridges::deck(rules, game, plot)
+                    || (land && !embarked) == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
                 && capturable_civilian(rules, game, *target)
                 && crate::systems::is_at_war(game, actor, v.owner)
         })
         .map(|(id, _)| id)
         .collect();
     for target in targets {
-        if game
-            .units
-            .iter()
-            .any(|(_, u)| u.owner == actor && u.plot == plot && civilian(rules, u))
-        {
+        if game.units.iter().any(|(_, u)| {
+            u.owner == actor
+                && u.plot == plot
+                && civilian(rules, u)
+                && (!crate::bridges::deck(rules, game, plot)
+                    || (land && !embarked) == crate::bridges::deck_unit(rules, &u.kind, u.embarked))
+        }) {
             remove_unit(rules, game, target);
             events.push("hostile civilian removed: civilian slot occupied".into());
         } else {
@@ -928,18 +954,14 @@ pub fn move_escort(
     to: PlotId,
     remaining: crate::MovementPoints,
 ) {
-    let water = game
-        .board
-        .get(to)
-        .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean));
+    let embarked = game
+        .units
+        .get(other)
+        .is_some_and(|u| crate::bridges::embarked_after(rules, game, u, to));
     if let Some(v) = game.units.get_mut(other) {
         v.mark_activity();
         v.plot = to;
-        v.embarked = water
-            && rules
-                .units
-                .get(&v.kind)
-                .is_some_and(|d| d.domain == Domain::Land && d.class != UnitClass::GiantDeathRobot);
+        v.embarked = embarked;
         v.movement = remaining;
         v.standing_order = crate::model::StandingOrder::None;
         v.fortified = false;
@@ -1619,6 +1641,9 @@ pub fn support_attack_allowed(
         || !game.units.iter().any(|(_, guard)| {
             guard.owner == v.owner
                 && guard.plot == v.plot
+                && (!crate::bridges::deck(rules, game, v.plot)
+                    || crate::bridges::deck_unit(rules, &guard.kind, guard.embarked)
+                        == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
                 && military(rules, guard)
                 && rules
                     .units
@@ -1651,6 +1676,9 @@ pub fn support_attack_allowed_observed(
         || !o.units.iter().any(|(_, guard)| {
             guard.owner == v.owner
                 && guard.plot == v.plot
+                && (!crate::bridges::observed_deck(rules, o, v.plot)
+                    || crate::bridges::deck_unit(rules, &guard.kind, guard.embarked)
+                        == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
                 && rules.units.get(&guard.kind).is_some_and(|d| {
                     d.domain != Domain::Air
                         && d.melee > 0

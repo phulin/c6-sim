@@ -868,7 +868,7 @@ pub fn resolve_disaster(
         affected,
     });
 }
-fn sea_rise(game: &mut Game, phase: u8) {
+fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
     let mut affected = Vec::new();
     let ids: Vec<_> = game
         .systems
@@ -939,6 +939,7 @@ fn sea_rise(game: &mut Game, phase: u8) {
                 }
                 crate::production::district_removed(game, did, &d);
             }
+            crate::bridges::before_removal(rules, game, id);
             crate::production::wonder_site_removed(game, id);
             crate::npc::remove_camp(game, id);
             game.systems.npc.villages.remove(&id);
@@ -966,7 +967,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let phase = climate_phase_for_emissions(game);
     if phase > game.systems.environment.climate_phase {
         for level in game.systems.environment.climate_phase + 1..=phase {
-            sea_rise(game, level);
+            sea_rise(rules, game, level);
         }
         game.systems.environment.climate_phase = phase;
         game.world.climate = i32::from(phase);

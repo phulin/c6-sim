@@ -109,6 +109,13 @@ fn observed_member_can_enter(
     let Some(tile) = o.known_tiles.get(&plot) else {
         return true;
     };
+    if crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
+        && !crate::query::is_water(tile)
+        && crate::bridges::observed_deck(rules, o, unit.plot)
+        && !crate::bridges::observed_land_edge(rules, o, unit.plot, plot)
+    {
+        return false;
+    }
     if o.unit_movement.get(&id).is_some_and(|caps| {
         caps.domain == crate::rules::Domain::Sea
             && !crate::canals::observed_naval_edge(o, unit.plot, plot)
@@ -116,11 +123,14 @@ fn observed_member_can_enter(
         return false;
     }
     if o.unit_movement.get(&id).is_some_and(|caps| {
-        !crate::query::terrain_entry_allowed_with_passage(
-            caps,
-            tile,
-            crate::canals::observed_naval_passage(rules, o, plot),
-        )
+        !(caps.domain == crate::rules::Domain::Land
+            && !unit.embarked
+            && crate::bridges::observed_land_edge(rules, o, unit.plot, plot))
+            && !crate::query::terrain_entry_allowed_with_passage(
+                caps,
+                tile,
+                crate::canals::observed_naval_passage(rules, o, plot),
+            )
     }) {
         return false;
     }
@@ -131,7 +141,13 @@ fn observed_member_can_enter(
         return true;
     };
     !o.units.iter().any(|(other, v)| {
-        if *other == id || v.plot != plot {
+        let arriving_deck = crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
+            && crate::bridges::observed_land_edge(rules, o, unit.plot, plot);
+        if *other == id
+            || v.plot != plot
+            || crate::bridges::observed_deck(rules, o, plot)
+                && arriving_deck != crate::bridges::deck_unit(rules, &v.kind, v.embarked)
+        {
             return false;
         }
         if crate::query::stacking_layer(def.class) == 0

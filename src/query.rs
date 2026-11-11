@@ -156,6 +156,10 @@ pub fn zone_of_control_for_domain(
             && game.board.distance(u.plot, plot) == Some(1)
             && (domain == Domain::Sea || !game.board.is_river_crossing(u.plot, plot))
             && (domain != Domain::Sea || crate::canals::naval_edge(rules, game, u.plot, plot))
+            && (domain != Domain::Land
+                || !(crate::bridges::deck(rules, game, u.plot)
+                    || crate::bridges::deck(rules, game, plot))
+                || crate::bridges::land_edge(rules, game, u.plot, plot))
             && rules
                 .units
                 .get(&u.kind)
@@ -242,7 +246,10 @@ pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
     if p.city.is_some() {
         y.food = y.food.max(200);
         y.production = y.production.max(100);
-    } else if p.district.is_some() || p.wonder.is_some() || crate::production::wonder_site_reserved(game, plot) {
+    } else if p.district.is_some()
+        || p.wonder.is_some()
+        || crate::production::wonder_site_reserved(game, plot)
+    {
         return Yields::ZERO;
     }
     if let Some(player) = p.owner.and_then(|id| game.players.get(id)) {
@@ -708,17 +715,25 @@ fn assess_entry(
     let Some(p) = game.board.get(to) else {
         return Entry::KnownBlock;
     };
-    if d.domain == Domain::Sea && !crate::canals::naval_edge(rules, game, u.plot, to)
+    if d.domain == Domain::Land
+        && !u.embarked
+        && crate::bridges::deck(rules, game, u.plot)
+        && !is_water(p)
+        && !crate::bridges::land_edge(rules, game, u.plot, to)
+        || d.domain == Domain::Sea && !crate::canals::naval_edge(rules, game, u.plot, to)
         || !crate::geography::passable(game, to)
         || p.city
             .and_then(|id| game.cities.get(id))
             .is_some_and(|c| c.owner != u.owner)
         || !movement_capabilities(rules, game, id).is_some_and(|capabilities| {
-            terrain_entry_allowed_with_passage(
-                &capabilities,
-                p,
-                crate::canals::naval_passage(rules, game, to),
-            )
+            (capabilities.domain == Domain::Land
+                && !u.embarked
+                && crate::bridges::land_edge(rules, game, u.plot, to))
+                || terrain_entry_allowed_with_passage(
+                    &capabilities,
+                    p,
+                    crate::canals::naval_passage(rules, game, to),
+                )
         })
         || !movement::ignores_closed_borders(&u.kind, d.class)
             && p.owner.is_some_and(|owner| {
@@ -738,6 +753,10 @@ fn assess_entry(
     for (other, v) in game.units.iter() {
         if other != id
             && v.plot == to
+            && !(crate::bridges::deck(rules, game, to)
+                && (d.domain == Domain::Land
+                    && !crate::bridges::embarked_after(rules, game, u, to))
+                    != crate::bridges::deck_unit(rules, &v.kind, v.embarked))
             && !crate::tactics::hostile_entry_allowed(rules, game, id, other)
             && entry_blocks(
                 d.class,

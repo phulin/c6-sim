@@ -1330,33 +1330,10 @@ fn wonder_placement(
                     Check::No
                 }
             }
-            Bridge => {
-                let h = map.geometry.hex(plot).ok_or("invalid wonder plot")?;
-                map.any((0..3).map(PlotId), |direction| {
-                    let a = map.geometry.id_at(h.neighbor(direction.0 as usize));
-                    let b = map.geometry.id_at(h.neighbor(direction.0 as usize + 3));
-                    match (a, b) {
-                        (Some(a), Some(b)) => map
-                            .check(a, |p| !super::is_water(p))
-                            .and(map.check(b, |p| !super::is_water(p)))
-                            .and(map.any(
-                                (1..3).filter_map(|j| {
-                                    map.geometry
-                                        .id_at(h.neighbor((direction.0 as usize + j) % 6))
-                                }),
-                                |id| map.check(id, super::is_water),
-                            ))
-                            .and(map.any(
-                                (4..6).filter_map(|j| {
-                                    map.geometry
-                                        .id_at(h.neighbor((direction.0 as usize + j) % 6))
-                                }),
-                                |id| map.check(id, super::is_water),
-                            )),
-                        _ => Check::No,
-                    }
-                })
-            }
+            Bridge => match crate::bridges::axes(map.geometry, plot, |id| map.tile(id).cloned()) {
+                Some(axes) => Check::from(!axes.is_empty()),
+                None => Check::Unknown,
+            },
         };
         require(
             check,
@@ -1590,8 +1567,25 @@ fn eligibility(
                         return Err("invalid Canal wonder layout or side footprint".into());
                     }
                 }
+            } else if crate::bridges::is_bridge(rules, kind) {
+                let WonderLayout::Bridge { axis } = layout else {
+                    return Err("bridge requires an explicit axis".into());
+                };
+                if crate::bridges::endpoints(map.geometry, *plot, *axis).is_none() {
+                    return Err("malformed bridge axis".into());
+                }
+                // A retained physical commitment is not reoriented on resume.
+                if !facts.wonder_sites.contains_key(plot) {
+                    match crate::bridges::axes(map.geometry, *plot, |id| map.tile(id).cloned()) {
+                        Some(axes) if axes.contains(axis) => {}
+                        Some(_) => return Err("invalid bridge span".into()),
+                        None => {
+                            unknown.get_or_insert("bridge span terrain unavailable".into());
+                        }
+                    }
+                }
             } else if !matches!(layout, WonderLayout::SinglePlot) {
-                return Err("wonder does not support a Canal layout".into());
+                return Err("wonder does not support the selected layout".into());
             }
             &rules.wonders[kind].requirements
         }
@@ -2089,6 +2083,29 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                             layout: WonderLayout::Canal(plan),
                         })
                         .collect()
+                }
+                Production::Wonder { kind, plot, .. }
+                    if crate::bridges::is_bridge(rules, &kind) =>
+                {
+                    if let Some(site) = context.facts.wonder_sites.get(&plot) {
+                        vec![Production::Wonder {
+                            kind,
+                            plot,
+                            layout: site.layout.clone(),
+                        }]
+                    } else {
+                        crate::bridges::axes(context.map.geometry, plot, |id| {
+                            context.map.tile(id).cloned()
+                        })
+                        .unwrap_or_else(|| vec![0, 1, 2])
+                        .into_iter()
+                        .map(|axis| Production::Wonder {
+                            kind: kind.clone(),
+                            plot,
+                            layout: WonderLayout::Bridge { axis },
+                        })
+                        .collect()
+                    }
                 }
                 item => vec![item],
             })

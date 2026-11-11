@@ -255,8 +255,28 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 "target out of range",
             )?;
             if !ranged {
+                if crate::bridges::deck(rules, game, plot)
+                    && let AttackTarget::Unit(target_id) = target
+                {
+                    let enemy = game.units.get(*target_id).ok_or("unknown target")?;
+                    let arriving_deck = d.domain == Domain::Land
+                        && !crate::bridges::embarked_after(rules, game, u, plot);
+                    require(
+                        arriving_deck
+                            == crate::bridges::deck_unit(rules, &enemy.kind, enemy.embarked),
+                        "melee target is on the other bridge surface",
+                    )?;
+                }
                 let capabilities = query::movement_capabilities(rules, game, *attacker)
                     .ok_or("unknown movement capabilities")?;
+                require(
+                    capabilities.domain != Domain::Land
+                        || u.embarked
+                        || !crate::bridges::deck(rules, game, u.plot)
+                        || game.board.get(plot).is_some_and(query::is_water)
+                        || crate::bridges::land_edge(rules, game, u.plot, plot),
+                    "land attack does not follow the bridge connection",
+                )?;
                 require(
                     capabilities.domain != Domain::Sea
                         || crate::canals::naval_edge(rules, game, u.plot, plot),
@@ -264,11 +284,14 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 )?;
                 require(
                     game.board.get(plot).is_some_and(|tile| {
-                        query::terrain_entry_allowed_with_passage(
-                            &capabilities,
-                            tile,
-                            crate::canals::naval_passage(rules, game, plot),
-                        )
+                        (capabilities.domain == Domain::Land
+                            && !u.embarked
+                            && crate::bridges::land_edge(rules, game, u.plot, plot))
+                            || query::terrain_entry_allowed_with_passage(
+                                &capabilities,
+                                tile,
+                                crate::canals::naval_passage(rules, game, plot),
+                            )
                     }),
                     "melee target terrain is impassable",
                 )?;
@@ -1346,11 +1369,9 @@ fn combat_displace(
         // naval escorts at land city tiles and robots that never embark.
         let at_destination = |member| {
             let mut unit = game.units.get(member).unwrap().clone();
-            let definition = &rules.units[&unit.kind];
             unit.plot = to;
-            unit.embarked = query::is_water(game.board.get(to).unwrap())
-                && definition.domain == Domain::Land
-                && definition.class != crate::rules::UnitClass::GiantDeathRobot;
+            unit.embarked =
+                crate::bridges::embarked_after(rules, game, game.units.get(member).unwrap(), to);
             unit
         };
         if !crate::tactics::escort_compatible(rules, &at_destination(id), &at_destination(peer)) {
@@ -1516,6 +1537,9 @@ pub(super) fn complete_production(
             crate::production::complete_wonder_site(rules, game, city, &kind, plot, &layout);
             if let crate::model::WonderLayout::Canal(plan) = &layout {
                 crate::canals::complete_sides(rules, game, city, plan);
+            }
+            if let crate::model::WonderLayout::Bridge { axis } = &layout {
+                crate::bridges::complete(game, plot, *axis);
             }
             game.world.wonders.insert(kind.clone(), city);
             crate::religion::wonder_completed(rules, game, city, &kind);

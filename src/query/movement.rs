@@ -64,6 +64,8 @@ struct StepTerrain<'a> {
     river_crossing: bool,
     natural_wonder: Option<NaturalWonder>,
     embark_facility: bool,
+    deck_edge: bool,
+    from_deck: bool,
 }
 
 pub(crate) fn unique_terrain_discount(unit: &Unit, plot: &Plot) -> bool {
@@ -142,11 +144,24 @@ fn step_cost(
     step: &StepTerrain<'_>,
     zone_of_control: bool,
 ) -> StepCost {
-    let from_water = super::is_water(step.from);
-    let to_water = super::is_water(step.to);
+    let from_water = super::is_water(step.from) && !step.from_deck;
+    let to_water = super::is_water(step.to) && !step.deck_edge;
     let transition = profile.land_transition && from_water != to_water;
     let price = if profile.naval {
         MovementPoints::ONE
+    } else if step.deck_edge {
+        let route = |p: &Plot| {
+            if super::is_water(p) {
+                crate::RouteTier::Modern
+            } else if p.pillaged {
+                crate::RouteTier::None
+            } else {
+                p.road
+            }
+        };
+        route(step.from)
+            .edge_cost(route(step.to), step.river_crossing)
+            .unwrap_or(MovementPoints::ONE)
     } else if transition {
         let directional_cost = if to_water {
             profile.embark_cost
@@ -259,15 +274,25 @@ pub(crate) fn prepare_step(
             if let Some(tile) = player.known_plots.get(&to) {
                 let capabilities = super::movement_capabilities(rules, game, member)
                     .ok_or("unknown movement capabilities")?;
-                if !super::terrain_entry_allowed_with_passage(
-                    &capabilities,
-                    tile,
-                    tile.district.is_some()
-                        || tile
-                            .wonder
-                            .as_ref()
-                            .is_some_and(|k| crate::canals::is_panama(rules, k)),
-                ) {
+                if !(capabilities.domain == Domain::Land
+                    && !member_unit.embarked
+                    && crate::bridges::known_land_edge(
+                        rules,
+                        game,
+                        unit.owner,
+                        member_unit.plot,
+                        to,
+                    ))
+                    && !super::terrain_entry_allowed_with_passage(
+                        &capabilities,
+                        tile,
+                        tile.district.is_some()
+                            || tile
+                                .wonder
+                                .as_ref()
+                                .is_some_and(|k| crate::canals::is_panama(rules, k)),
+                    )
+                {
                     return Err("known terrain is impassable".into());
                 }
             }
@@ -322,14 +347,11 @@ fn resolve_step(
     if hidden_block {
         return Ok(StepPlan::Stop { escort });
     }
-    let definition = &rules.units[&game.units.get(id).unwrap().kind];
     Ok(StepPlan::Move {
         remaining: own_remaining,
         allowance,
         escort: escort_remaining,
-        embarked: definition.domain == Domain::Land
-            && definition.class != UnitClass::GiantDeathRobot
-            && game.board.get(to).is_some_and(super::is_water),
+        embarked: crate::bridges::embarked_after(rules, game, game.units.get(id).unwrap(), to),
     })
 }
 
@@ -365,6 +387,12 @@ fn member_cost(
         river_crossing: game.board.is_river_crossing(unit.plot, to),
         natural_wonder: crate::geography::natural_wonder_at(game, to).map(|(_, kind)| kind),
         embark_facility: embark_facility(game, from) || embark_facility(game, destination),
+        deck_edge: definition.domain == Domain::Land
+            && !unit.embarked
+            && crate::bridges::land_edge(rules, game, unit.plot, to),
+        from_deck: definition.domain == Domain::Land
+            && !unit.embarked
+            && crate::bridges::deck(rules, game, unit.plot),
     };
     // Zone of control affects the actual remainder, never affordability.
     let zone_of_control = profile.affected_by_zone_of_control
@@ -373,7 +401,7 @@ fn member_cost(
             game,
             unit.owner,
             to,
-            if game.board.get(to).is_some_and(super::is_water) {
+            if game.board.get(to).is_some_and(super::is_water) && !step.deck_edge {
                 Domain::Sea
             } else {
                 definition.domain
@@ -481,7 +509,8 @@ pub fn observed_affordability(
         || observation
             .known_tiles
             .get(&to)
-            .is_some_and(super::is_water);
+            .is_some_and(super::is_water)
+            && !crate::bridges::observed_land_edge(rules, observation, unit.plot, to);
     let zone_of_control = observation.units.iter().any(|(_, view)| {
         view.owner != observation.player_id
             && observation
@@ -494,6 +523,10 @@ pub fn observed_affordability(
                 || !observation
                     .known_river_edges
                     .contains(&(view.plot.min(to), view.plot.max(to))))
+            && (naval_target
+                || !(crate::bridges::observed_deck(rules, observation, view.plot)
+                    || crate::bridges::observed_deck(rules, observation, to))
+                || crate::bridges::observed_land_edge(rules, observation, view.plot, to))
             && rules.units.get(&view.kind).is_some_and(|definition| {
                 observation.known_tiles.get(&to).is_some_and(|_tile| {
                     projects_zone_of_control(definition, naval_target)
@@ -545,6 +578,12 @@ pub fn observed_affordability(
             natural_wonder: wonder,
             embark_facility: observation.embark_facilities.contains(&unit.plot)
                 || observation.embark_facilities.contains(&to),
+            deck_edge: !profile.naval
+                && !unit.embarked
+                && crate::bridges::observed_land_edge(rules, observation, unit.plot, to),
+            from_deck: !profile.naval
+                && !unit.embarked
+                && crate::bridges::observed_deck(rules, observation, unit.plot),
         };
         let ordinary = step_cost(unit, profile, &step, zone_of_control);
         Some(

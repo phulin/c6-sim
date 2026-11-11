@@ -38,6 +38,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     crate::npc::validate_state(game)?;
     crate::production::validate_state(rules, game)?;
     crate::canals::validate_state(rules, game)?;
+    crate::bridges::validate_state(rules, game)?;
     crate::formation_production::validate(rules, game)?;
     crate::unit_economy::adapter::validate_stocks(rules, game)?;
     crate::unit_economy::validate(rules, game)?;

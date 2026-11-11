@@ -183,6 +183,7 @@ pub fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), S
         .map(|(plot, _)| *plot)
         .collect();
     for plot in sites {
+        crate::bridges::before_removal(rules, game, plot);
         crate::production::wonder_site_removed(game, plot);
     }
     let state = game.cities.remove(city).unwrap();

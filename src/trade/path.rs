@@ -33,7 +33,9 @@ fn port_city(rules: &Ruleset, game: &Game, plot: PlotId) -> Option<CityId> {
         })
 }
 fn modes(rules: &Ruleset, game: &Game, plot: PlotId) -> Vec<bool> {
-    if water(game, plot) {
+    if crate::bridges::deck(rules, game, plot) {
+        vec![false, true]
+    } else if water(game, plot) {
         vec![true]
     } else if crate::canals::naval_passage(rules, game, plot) {
         vec![false, true]
@@ -52,6 +54,21 @@ pub(super) fn step_allowed(
 ) -> bool {
     if !modes(rules, game, current).contains(&current_sea)
         || !modes(rules, game, next).contains(&sea)
+    {
+        return false;
+    }
+    if !current_sea
+        && !sea
+        && (water(game, current) || water(game, next))
+        && !crate::bridges::land_edge(rules, game, current, next)
+    {
+        return false;
+    }
+    // The deck is not an embarkation port for a route.
+    if current_sea != sea
+        && (crate::bridges::deck(rules, game, current) || crate::bridges::deck(rules, game, next))
+        && game.board.get(current).is_none_or(|p| p.city.is_none())
+        && game.board.get(next).is_none_or(|p| p.city.is_none())
     {
         return false;
     }
@@ -188,7 +205,10 @@ pub fn find_itinerary(
                 let budget = if post { capacity } else { available - 1 };
                 let state = (next, next_sea, budget);
                 let foreign = game.cities.get(to).is_some_and(|c| c.owner != actor);
-                let step = if tile.road.exists() || foreign && (next_sea || tunnel) {
+                let step = if tile.road.exists()
+                    || !next_sea && crate::bridges::land_edge(rules, game, plot, next)
+                    || foreign && (next_sea || tunnel)
+                {
                     50
                 } else {
                     100 + if tile.hills { 100 } else { 0 }

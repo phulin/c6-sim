@@ -263,6 +263,30 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                         }
                     };
                     if !ranged
+                        && crate::bridges::observed_deck(rules, o, plot)
+                        && let crate::engine::AttackTarget::Unit(target_id) = target
+                        && let Some((_, enemy)) =
+                            o.units.iter().find(|(candidate, _)| candidate == target_id)
+                    {
+                        let arriving_deck = crate::bridges::deck_unit(rules, &u.kind, u.embarked)
+                            && crate::bridges::observed_land_edge(rules, o, u.plot, plot);
+                        if arriving_deck
+                            != crate::bridges::deck_unit(rules, &enemy.kind, enemy.embarked)
+                        {
+                            return false;
+                        }
+                    }
+                    if !ranged
+                        && !u.embarked
+                        && crate::bridges::observed_deck(rules, o, u.plot)
+                        && o.known_tiles
+                            .get(&plot)
+                            .is_some_and(|p| !crate::query::is_water(p))
+                        && !crate::bridges::observed_land_edge(rules, o, u.plot, plot)
+                    {
+                        return false;
+                    }
+                    if !ranged
                         && o.unit_movement.get(id).is_some_and(|caps| {
                             caps.domain == crate::rules::Domain::Sea
                                 && !crate::canals::observed_naval_edge(o, u.plot, plot)
@@ -275,11 +299,14 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                             .get(&plot)
                             .zip(o.unit_movement.get(id))
                             .is_some_and(|(tile, caps)| {
-                                !crate::query::terrain_entry_allowed_with_passage(
-                                    caps,
-                                    tile,
-                                    crate::canals::observed_naval_passage(rules, o, plot),
-                                )
+                                !(caps.domain == crate::rules::Domain::Land
+                                    && !u.embarked
+                                    && crate::bridges::observed_land_edge(rules, o, u.plot, plot))
+                                    && !crate::query::terrain_entry_allowed_with_passage(
+                                        caps,
+                                        tile,
+                                        crate::canals::observed_naval_passage(rules, o, plot),
+                                    )
                             })
                     {
                         return false;
@@ -396,11 +423,21 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
         if military(rules, u) && !u.embarked && linked.is_none() {
             for (target, enemy) in &o.units {
                 if at_war(o, enemy.owner)
+                    && (!crate::bridges::observed_deck(rules, o, enemy.plot)
+                        || crate::bridges::deck_unit(rules, &u.kind, u.embarked)
+                            == crate::bridges::deck_unit(rules, &enemy.kind, enemy.embarked))
                     && target_civilian(rules, &enemy.kind)
                     && distance(o, u.plot, enemy.plot).is_some_and(|d| d <= 1)
                     && !o.units.iter().any(|(other, v)| {
                         *other != *id
                             && v.plot == enemy.plot
+                            && (!crate::bridges::observed_deck(rules, o, enemy.plot)
+                                || crate::bridges::deck_unit(rules, &v.kind, v.embarked)
+                                    == crate::bridges::deck_unit(
+                                        rules,
+                                        &enemy.kind,
+                                        enemy.embarked,
+                                    ))
                             && (rules.units.get(&v.kind).is_some_and(|d| {
                                 d.melee > 0
                                     && !matches!(
@@ -423,7 +460,18 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                                     || crate::canals::observed_naval_passage(rules, o, enemy.plot))
                                     && crate::canals::observed_naval_edge(o, u.plot, enemy.plot)
                             } else {
-                                d.domain == Domain::Land && !water(t)
+                                d.domain == Domain::Land
+                                    && (!crate::bridges::observed_deck(rules, o, u.plot)
+                                        || u.plot == enemy.plot
+                                        || crate::bridges::observed_land_edge(
+                                            rules, o, u.plot, enemy.plot,
+                                        ))
+                                    && (!water(t)
+                                        || crate::bridges::observed_land_edge(
+                                            rules, o, u.plot, enemy.plot,
+                                        )
+                                        || u.plot == enemy.plot
+                                            && crate::bridges::observed_deck(rules, o, enemy.plot))
                             }
                     })
                 {
@@ -512,6 +560,17 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                     .filter(|r| {
                         at_war(o, r.owner)
                             && (r.plot == u.plot
+                                && (!crate::bridges::observed_deck(rules, o, r.plot)
+                                    || o.units.iter().find(|(id, _)| *id == r.trader).is_none_or(
+                                        |(_, trader)| {
+                                            crate::bridges::deck_unit(rules, &u.kind, u.embarked)
+                                                == crate::bridges::deck_unit(
+                                                    rules,
+                                                    &trader.kind,
+                                                    trader.embarked,
+                                                )
+                                        },
+                                    ))
                                 || s.coastal_raiders.contains(id) && adjacent.contains(&r.plot))
                     })
                     .map(|r| Command::PlunderTradeRoute {

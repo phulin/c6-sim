@@ -2116,6 +2116,17 @@ pub fn on_hostile_person_entry(
     actor: PlayerId,
     plot: PlotId,
 ) -> Vec<String> {
+    on_hostile_person_entry_on_surface(rules, game, actor, plot, None)
+}
+
+/// Bridge water and deck occupants have separate military-entry callbacks.
+pub fn on_hostile_person_entry_on_surface(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    plot: PlotId,
+    surface: Option<bool>,
+) -> Vec<String> {
     let affected: Vec<_> = game
         .systems
         .culture
@@ -2124,6 +2135,12 @@ pub fn on_hostile_person_entry(
         .enumerate()
         .filter(|(_, p)| {
             p.owner != actor
+                && surface.is_none_or(|deck| match p.location {
+                    PersonLocation::Unit(id) => game.units.get(id).is_some_and(|u| {
+                        crate::bridges::deck_unit(rules, &u.kind, u.embarked) == deck
+                    }),
+                    _ => false,
+                })
                 && person_active(game, p)
                 && p.position(game).is_some_and(|(current, _)| current == plot)
                 && crate::systems::is_at_war(game, p.owner, actor)
@@ -2149,6 +2166,9 @@ pub fn on_hostile_person_entry(
         .iter()
         .filter(|(id, u)| {
             u.kind == "great_prophet"
+                && surface.is_none_or(|deck| {
+                    crate::bridges::deck_unit(rules, &u.kind, u.embarked) == deck
+                })
                 && u.owner != actor
                 && u.plot == plot
                 && crate::systems::is_at_war(game, u.owner, actor)
