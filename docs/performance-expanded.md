@@ -2079,15 +2079,53 @@ contributors, civic requirements, promotions, domain-specific empire bonuses,
 support, religious combat, foreign/allied helpers and snapshot continuation.
 Both focused suites and scoped strict Clippy passed before this combined run.
 
-The release build passed at this same pin. All seven unfiltered cases and both
-query probes are running in `/tmp/c6sim-feature-replays-1lzsbktz`, metadata
-`c6sim-release-5411b0bbd40a`; the first four cases have passed. CLI SHA-256:
+The release build, all seven unfiltered cases and both query probes passed at
+this same pin. Logs: `/tmp/c6sim-feature-replays-1lzsbktz`, metadata
+`c6sim-release-5411b0bbd40a`. Build command was `cargo build --locked --release
+--bin c6-sim --example expansion_bench --example worker_query_bench`, with
+`CARGO_INCREMENTAL=0` and Cargo's default release profile. CLI SHA-256:
 `8cc068bacb4444b9aa10b390351617d1382ea2aa94c024e59d41974bc8aef8d8`.
 Army probe SHA-256:
 `6322006bd25b1a5c2590486df31151325b8349adec8e67d8f9df69920ee73c1d`.
 Worker probe SHA-256:
 `ae65aa677ba7b75244818510247a3a0d9c6351f7e9bb24a0f66e7eda376592b1`.
-Unfinished cases/probes are not claimed as passed. These checks overlap debug
-validation/development on the shared host; no controlled speedup is claimed.
-Babylon trait work remains off-tree and excluded. Full official gameplay remains
-incomplete.
+All games finished with Score at the requested limits. Configuration, rosters
+and flags match the preceding seven-case checkpoints; no case was filtered or
+shortened.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,476 | 61 | 35.557 | 210.3 |
+| kupe50 | 50 | 7,364 | 53 | 35.360 | 208.3 |
+| named150 | 150 | 24,735 | 105 | 171.393 | 144.3 |
+| unique100 | 100 | 16,189 | 81 | 88.747 | 182.4 |
+| districts100 | 100 | 15,957 | 77 | 88.142 | 181.0 |
+| formations100 | 100 | 16,220 | 77 | 88.523 | 183.2 |
+| dual100 | 100 | 16,282 | 84 | 94.261 | 172.7 |
+
+The army probe passed state/RNG assertions with 200 iterations. Microseconds per
+operation:
+
+| Board | Added / total units | Frame | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3415.0 | 58.7 | 201.0 | 3439.9 | 3832.4 |
+| 24×16 | 128 / 145 | 5264.8 | 73.3 | 1640.0 | 4209.0 | 3125.3 |
+| 36×24 | 0 / 17 | 3712.2 | 108.9 | 254.5 | 5856.5 | 4085.2 |
+| 36×24 | 128 / 145 | 6343.7 | 136.4 | 2256.4 | 5977.1 | 4029.9 |
+
+The worker probe passed state/snapshot/RNG and choice/admission assertions with
+100 iterations. Microseconds per operation:
+
+| Builders | Total units | Builders with choices | Work choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 11154.151 | 2230.387 | NA |
+| 8 | 11 | 8 | 149 | 12859.675 | 3433.801 | 0.915 |
+| 24 | 27 | 24 | 448 | 14306.496 | 4666.744 | 0.925 |
+
+These checks overlapped debug validation/development on the shared host; no
+controlled speedup is claimed. The 150-turn game's trajectory also changed
+under the new rules, so its timing is not an equivalent-work speed comparison.
+Random self-play and these query fixtures do not systematically exercise every
+anarchy boundary, cavalry conversion or personal combat stacking case; focused
+command fixtures supply those checks. Babylon trait work remains off-tree and
+excluded. Full official gameplay remains incomplete.
