@@ -1,10 +1,10 @@
 use c6_sim::{
     engine::{AttackTarget, Command, ResolutionPhase, Simulator},
-    ids::{PlayerId, PlotId, UnitId},
-    model::{PlayerKind, Terrain, Unit},
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{PlayerKind, Production, Terrain, Unit},
     ordinary_content::{PendingUnitGrant, pending_unit_grants},
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, new_game, new_game_with_roster},
     visibility,
 };
 use std::sync::Arc;
@@ -173,12 +173,16 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     let npc_frame = sim.decision_frame().unwrap();
     assert_eq!(npc_frame.player(), city_state);
     assert!(pending_unit_grants(&sim.game, city_state).is_empty());
-    assert!(
-        npc_frame
-            .observation()
-            .units
-            .iter()
-            .any(|(_, unit)| { unit.owner == city_state && unit.kind == "builder" })
+    let (_, builder) = npc_frame
+        .observation()
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == city_state && unit.kind == "builder")
+        .unwrap();
+    let builder = builder.owned.as_ref().unwrap();
+    assert_eq!(
+        builder.movement,
+        c6_sim::MovementPoints::from_whole(sim.rules.units["builder"].movement)
     );
     let npc_unit_state = sim.game.units.get(npc_unit).unwrap();
     assert_eq!(npc_unit_state.hp, 70);
@@ -224,4 +228,152 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     );
     assert_eq!(sim.game.units.get(npc_unit).unwrap().hp, 70);
     assert!(!sim.game.units.get(npc_unit).unwrap().movement.is_empty());
+}
+
+#[test]
+fn district_completion_grant_counts_in_same_turn_great_person_upkeep() {
+    let rules = Arc::new(Ruleset::stock());
+    let actor = PlayerId(0);
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            major_players: 1,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+        &[c6_sim::civilization::CivilizationSelection {
+            civilization: "babylon".into(),
+            leader: "hammurabi".into(),
+        }],
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let settler = settler(&sim, actor);
+    let city = found_city(&mut sim, actor, settler);
+    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, "writing", false).unwrap();
+    select_research(&mut sim, actor);
+    let plot = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            c6_sim::query::can_place_district(&sim.rules, &sim.game, city, plot, "campus").is_ok()
+        })
+        .unwrap();
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::District {
+                kind: "campus".into(),
+                plot,
+            },
+        },
+    )
+    .unwrap();
+    c6_sim::production::add(&sim.rules, &mut sim.game, city, 100_000).unwrap();
+
+    let mut resumed =
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    let report = sim.execute(actor, Command::EndTurn).unwrap();
+    let resumed_report = resumed.execute(actor, Command::EndTurn).unwrap();
+    let district = sim.game.board.get(plot).unwrap().district.unwrap();
+    assert!(c6_sim::culture::building_active(
+        &sim.game, district, "library"
+    ));
+    // Babylon's completion grant supplies another 100 points on top of the Campus.
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().great_people_points["scientist"],
+        200
+    );
+    assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
+    assert!(sim.game.flow.pending_events.is_empty());
+    assert_eq!(report.events, resumed_report.events);
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        resumed.snapshot_json().unwrap()
+    );
+}
+
+#[test]
+fn round_revolt_selects_the_next_living_player() {
+    let mut sim = fixture(2, 0);
+    let (first, second) = (PlayerId(0), PlayerId(1));
+    let first_settler = settler(&sim, first);
+    let first_city = found_city(&mut sim, first, first_settler);
+    select_research(&mut sim, first);
+    sim.execute(
+        first,
+        Command::SetProduction {
+            city: first_city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    sim.execute(first, Command::EndTurn).unwrap();
+
+    let first_plot = sim.game.cities.get(first_city).unwrap().plot;
+    let second_settler = settler(&sim, second);
+    let second_site = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| {
+            sim.game.board.distance(first_plot, plot) == Some(4)
+                && sim.game.board.get(plot).unwrap().terrain == Terrain::Grassland
+                && c6_sim::geography::natural_wonder_at(&sim.game, plot).is_none()
+        })
+        .unwrap();
+    sim.game.units.get_mut(second_settler).unwrap().plot = second_site;
+    let second_city = found_city(&mut sim, second, second_settler);
+    sim.game.cities.get_mut(second_city).unwrap().population = 8;
+    sim.game.cities.get_mut(first_city).unwrap().loyalty = 1;
+    let first_units = std::mem::take(&mut sim.game.players.get_mut(first).unwrap().units);
+    for unit in first_units {
+        sim.game.units.remove(unit);
+    }
+    assert!(c6_sim::diplomacy::loyalty_change(&sim.game, first_city) < 0);
+    select_research(&mut sim, second);
+    sim.execute(
+        second,
+        Command::SetProduction {
+            city: second_city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+
+    let report = sim.execute(second, Command::EndTurn).unwrap();
+    assert_eq!((report.round, report.next_player), (2, Some(second)));
+    assert!(!sim.game.players.get(first).unwrap().alive);
+    assert_eq!(sim.decision_frame().unwrap().player(), second);
+}
+
+fn settler(sim: &Simulator, actor: PlayerId) -> UnitId {
+    sim.game
+        .players
+        .get(actor)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|id| sim.game.units.get(*id).unwrap().kind == "settler")
+        .unwrap()
+}
+
+fn found_city(sim: &mut Simulator, actor: PlayerId, settler: UnitId) -> CityId {
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: format!("City {}", actor.0),
+        },
+    )
+    .unwrap();
+    sim.game.players.get(actor).unwrap().cities[0]
 }

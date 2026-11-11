@@ -1,4 +1,4 @@
-use super::*;
+use super::{events::settle_semantic_effects, *};
 use crate::query;
 pub(super) fn end_turn(
     rules: &Ruleset,
@@ -11,9 +11,17 @@ pub(super) fn end_turn(
         game.phase = Phase::Finished;
         return;
     };
-    if next <= actor {
+    let next = if next <= actor {
         advance_round(rules, game, events);
-    }
+        // Round effects such as loyalty can change the living roster.
+        let Some(first) = living_players(game).next() else {
+            game.phase = Phase::Finished;
+            return;
+        };
+        first
+    } else {
+        next
+    };
     if let Some(victory) = crate::systems::victories(rules, game).into_iter().next() {
         game.active_player = next;
         game.world.winner = Some(victory);
@@ -24,12 +32,15 @@ pub(super) fn end_turn(
     events.push(format!("Turn {} player {}", game.turn, next.0));
 }
 
-fn next_player(game: &Game, actor: PlayerId) -> Option<PlayerId> {
-    let mut alive = game
-        .players
+fn living_players(game: &Game) -> impl Iterator<Item = PlayerId> + '_ {
+    game.players
         .iter()
         .filter(|(_, p)| p.alive)
-        .map(|(id, _)| id);
+        .map(|(id, _)| id)
+}
+
+fn next_player(game: &Game, actor: PlayerId) -> Option<PlayerId> {
+    let mut alive = living_players(game);
     let first = alive.next()?;
     Some(if first > actor {
         first
@@ -41,7 +52,7 @@ fn next_player(game: &Game, actor: PlayerId) -> Option<PlayerId> {
 fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
     game.turn += 1;
     events.extend(crate::systems::on_round(rules, game));
-    super::events::resolve_events(rules, game, events);
+    settle_semantic_effects(rules, game, events);
 }
 
 /// Setup has populated a fresh roster. Restoring a snapshot already inside an
@@ -57,7 +68,7 @@ fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &
     game.active_player = actor;
     emit_game_event(game, GameEvent::TurnStarted { actor });
     // Deferred grants that can deploy now join the same readiness reset.
-    super::events::resolve_events(rules, game, events);
+    settle_semantic_effects(rules, game, events);
     crate::tactics::on_player_turn(rules, game, actor);
     let units = game.players.get(actor).unwrap().units.clone();
     for id in units {
@@ -83,10 +94,13 @@ fn movement_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> crate::Moveme
 }
 
 fn settle_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
-    super::events::resolve_events(rules, game, events);
+    settle_semantic_effects(rules, game, events);
     settle_economy(rules, game, actor, events);
+    // City accrual uses frozen yields. Its completion effects become visible to
+    // downstream systems, including Great Person upkeep, at this checkpoint.
+    settle_semantic_effects(rules, game, events);
     events.extend(crate::systems::on_player_turn(rules, game, actor));
-    super::events::resolve_events(rules, game, events);
+    settle_semantic_effects(rules, game, events);
 }
 
 fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {

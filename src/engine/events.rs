@@ -131,7 +131,7 @@ pub fn emit_game_event(game: &mut Game, event: GameEvent) {
     game.flow.pending_events.push_back(event);
 }
 
-pub(super) fn resolve_events(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
+pub(super) fn settle_semantic_effects(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
     game.flow.phase = ResolutionPhase::SemanticEffects;
     while let Some(event) = game.flow.pending_events.pop_front() {
         if let GameEvent::ResearchCompleted { key, civic, .. } = &event {
@@ -151,10 +151,7 @@ pub(super) fn resolve_events(rules: &Ruleset, game: &mut Game, trace: &mut Vec<S
     }
 }
 
-/// Reconcile deterministic consequences before publishing the next decision.
-/// Queued semantic events and research completion may generate further effects.
-pub(super) fn resolve_transition(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
-    resolve_events(rules, game, trace);
+fn reconcile_entities(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
     game.flow.phase = ResolutionPhase::EntityReconciliation;
     crate::environment::reconcile_barriers(game);
     trace.extend(crate::diplomacy::advance_levies(rules, game));
@@ -167,10 +164,32 @@ pub(super) fn resolve_transition(rules: &Ruleset, game: &mut Game, trace: &mut V
     crate::civilization::complete::reconcile(game);
     crate::culture::reconcile_people(game);
     crate::trade::reconcile(game);
-    game.flow.phase = ResolutionPhase::Visibility;
-    crate::visibility::refresh_visibility(rules, game);
-    // Boost chains are bounded by the finite one-time research catalog.
-    for _ in 0..rules.technologies.len() + rules.civics.len() + 1 {
+}
+
+fn settle_effects(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
+    loop {
+        settle_semantic_effects(rules, game, trace);
+        reconcile_entities(rules, game, trace);
+        if game.flow.pending_events.is_empty() {
+            break;
+        }
+    }
+}
+
+/// Reconcile and refresh knowledge before evaluating research triggers. Any
+/// effects from the refresh or triggers settle before publishing the decision.
+pub(super) fn publish_decisions(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
+    settle_effects(rules, game, trace);
+    // Contacts are recorded once per player pair. Each successful trigger
+    // permanently consumes one boost for a player and catalog entry.
+    loop {
+        game.flow.phase = ResolutionPhase::Visibility;
+        crate::visibility::refresh_visibility(rules, game);
+        if !game.flow.pending_events.is_empty() {
+            settle_effects(rules, game, trace);
+            continue;
+        }
+
         game.flow.phase = ResolutionPhase::ResearchTriggers;
         let mut changed = false;
         let players: Vec<_> = game.players.ids().collect();
@@ -180,12 +199,11 @@ pub(super) fn resolve_transition(rules: &Ruleset, game: &mut Game, trace: &mut V
                 trace.push(format!("Research boost: {}", boost.key));
             }
         }
-        if !changed && game.flow.pending_events.is_empty() {
+        if !game.flow.pending_events.is_empty() {
+            settle_effects(rules, game, trace);
+        } else if !changed {
             break;
         }
-        resolve_events(rules, game, trace);
-        game.flow.phase = ResolutionPhase::Visibility;
-        crate::visibility::refresh_visibility(rules, game);
     }
     game.flow.phase = ResolutionPhase::Decisions;
 }

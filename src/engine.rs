@@ -107,7 +107,7 @@ impl Simulator {
             self.game.world.winner = None;
             events.push("Game finished without a winner: no surviving major civilizations".into());
         }
-        events::resolve_transition(&self.rules, &mut self.game, &mut events);
+        events::publish_decisions(&self.rules, &mut self.game, &mut events);
         let movement = attempted_move.map(|(unit, from, attempted)| MovementOutcome {
             unit,
             from,
