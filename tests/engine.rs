@@ -249,7 +249,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("masonry".into());
+        .extend(["masonry".into(), "mining".into()]);
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     s.execute(
         actor,
@@ -283,7 +283,12 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
         },
     )
     .unwrap();
+    let cleared_before = s.game.systems.environment.cleared_features;
     s.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(
+        s.game.systems.environment.cleared_features,
+        cleared_before + 1
+    );
     let tile = s.game.board.get(plot).unwrap();
     assert_eq!(tile.wonder.as_deref(), Some("pyramids"));
     assert!(tile.improvement.is_none());
