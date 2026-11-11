@@ -2,11 +2,11 @@
 
 This is an independently authored approximate simulator catalog, not an exact Civ VI implementation or an official database. It registers **50 civilizations**, **75 distinct leader/persona definitions**, and **77 civilization–leader selections**. Eleanor and Kublai each have two civilization choices. Base, expansion, New Frontier Pass and Leader Pass identities are selectable together in one approximate Gathering Storm-inspired profile; there is no DLC ownership filter or separately accurate base-game balance profile. Original pre-persona names are stable keys for the corresponding default persona, not extra historical variants.
 
-A selectable identity is **registered**, not a mechanically complete civilization. Every definition has an explicit `unsupported` list. “Partial” below means a concrete gameplay consumer exists for the stated subset. “Unique only” means the civilization has typed, gated unique content but no implemented civilization-wide trait. No civilization or leader is claimed complete. Unit statistics are explicit approximate GS-era values; exact upkeep, strategic-resource quantities, upgrade exceptions, specialized combat abilities and acquisition triggers are not modeled by this catalog. Unique district costs use the simulator's fixed base-cost economy and do not claim the game's scaling formula.
+A selectable identity is **registered**, not a mechanically complete civilization. “Partial” below means a concrete gameplay consumer exists for the stated subset. All 50 civilizations have executable trait subsets; leader rows describe executable personal effects or explicitly scoped leader-gated content. This is a roster inventory, not a completeness measure. Definitions retain `unsupported` lists, but some catalog strings predate installed consumers and still describe now-executable clauses as unsupported. Those strings and CLI entry counts are not a current execution inventory; the bounded subsets and remaining gaps below describe current behavior. No civilization or leader is claimed complete. Unit statistics are explicit approximate GS-era values; exact upkeep, strategic-resource quantities, upgrade exceptions, specialized combat abilities and acquisition triggers are not modeled by this catalog. Unique district costs use the simulator's fixed base-cost economy and do not claim the game's scaling formula.
 
-Unique units/buildings/districts/improvements are gated by the selected identity. A replacement suppresses its generic base for that owner; other civilizations retain the generic item. Nonreplacement units remain additional choices. Building district prerequisites understand replacement families. Generated-only Comandante Generals and charged Roman Fort, Pā, Qhapaq Ñan and Feitoria infrastructure cannot become ordinary train/build actions. Their era event, retirement and charged unit commands are separate creation/use paths. Queen's Bibliotheque construction is being connected to the Government Plaza building chain; its work slots alone do not establish construction support. Ibrahim uses the typed Governor subsystem rather than an ordinary generic Governor.
+Unique units/buildings/districts/improvements are gated by the selected identity. A replacement suppresses its generic base for that owner; other civilizations retain the generic item. Nonreplacement units remain additional choices. Building district prerequisites understand replacement families. Generated-only Comandante Generals and charged Roman Fort, Pā, Qhapaq Ñan and Feitoria infrastructure cannot become ordinary train/build actions. Their era event, retirement and charged unit commands are separate creation/use paths. Queen's Bibliotheque is constructible in a Government Plaza after one of its first-tier buildings and is exclusive with the ordinary second-tier alternatives; its Great Work slots and points have culture-system consumers. Ibrahim uses the typed Governor subsystem rather than an ordinary generic Governor.
 
-Unique infrastructure supplies concrete base costs, yields, housing and amenities where available. Dedicated conditional rules are described below; most other special placement, regional effects and later research scaling remain unsupported. Improvement housing uses hundredths, including the half-housing from Hacienda, Outback Station and Polder. Seowon, Observatory, Hansa and Acropolis have dedicated bounded adjacency; other districts inherit ordinary adjacency until their special rules are implemented. Marae grants +1 culture/faith on worked passable feature tiles, including every passable natural-wonder tile, and +1 post-Flight tourism on all owned feature/natural-wonder tiles in its city, including unworked and impassable wonders. Its installed building effects control these bonuses, which stop when the Marae or its district is pillaged and follow the city after capture. Its zero maintenance, absent Great Work slots and absent building Great Writer points replace the Amphitheater benefits. Volcanic soil also grants these yields and tourism through disaster metadata; volcanoes grant tourism only. Ice is not represented by the simulator. Chemamull grants +1 production, floor(75% Appeal) culture, post-Flight tourism and requires Appeal 4+ to build. Open-Air Museum grants culture/tourism per distinct ordinary city-center terrain and +2 city loyalty, with one per city. Its terrain diversity records actual founding terrain for new games, retaining that history after conquest or city loss. Synthetic imported fixtures without this history use current owned-city terrain as an explicit fallback. Improvements currently use the simulator's terrain constraints, so official adjacency/spacing/river/appeal restrictions are incomplete. This is an exposed approximation, not exact legal-action equivalence.
+Unique infrastructure supplies concrete base costs, yields, housing and amenities where available. Dedicated conditional rules are described below; remaining special placement, regional effects and research scaling are incomplete and must be checked per content item. Improvement housing uses hundredths, including the half-housing from Hacienda, Outback Station and Polder. Seowon, Observatory, Hansa, Acropolis, Oppidum, Suguba, Thanh and Royal Navy Dockyard have bounded adjacency hooks; special district clauses outside the implemented hooks remain incomplete. Marae grants +1 culture/faith on worked passable feature tiles, including every passable natural-wonder tile, and +1 post-Flight tourism on all owned feature/natural-wonder tiles in its city, including unworked and impassable wonders. Its installed building effects control these bonuses, which stop when the Marae or its district is pillaged and follow the city after capture. Its zero maintenance, absent Great Work slots and absent building Great Writer points replace the Amphitheater benefits. Volcanic soil also grants these yields and tourism through disaster metadata; volcanoes grant tourism only. Ice is not represented by the simulator. Chemamull grants +1 production, floor(75% Appeal) culture, post-Flight tourism and requires Appeal 4+ to build. Open-Air Museum grants culture/tourism per distinct ordinary city-center terrain and +2 city loyalty, with one per city. Its terrain diversity records actual founding terrain for new games, retaining that history after conquest or city loss. Synthetic imported fixtures without this history use current owned-city terrain as an explicit fallback. Improvements currently use the simulator's terrain constraints, so official adjacency/spacing/river/appeal restrictions are incomplete. This is an exposed approximation, not exact legal-action equivalence.
 
 Portugal's [Navigation School](https://www.civilopedia.net/en-US/gathering-storm/buildings/building_navigation_school/) retains the University's 250 Production / 1000 Gold cost, 2 Gold maintenance, +4 Science, +1 Housing, one specialist slot and +1 Great Scientist point. It adds +1 Great Admiral point, +25% Production toward all sea-domain units (including carriers), and +1 Science per complete pair of city-owned Coast/Lake tiles, whether worked or not. Terrain science is separate from building Science, so building-only multipliers such as Rationalism do not multiply it; ordinary city-wide modifiers still apply. Naval Production joins the existing additive production-rate evaluator and does not reduce purchase costs. Building/district pillage or incomplete district construction disables these effects; a captured operational building follows its current city's owner. No power is required. Coast already represents both shallow sea and inland lake water in this simulator; Ocean does not count. Complete-pair truncation is the simulator's interpretation of the public description, not a native-validated rounding claim. `tests/navigation_school.rs` covers live science settlement, naval completion, purchasing, state restoration and pure queries.
 
@@ -26,138 +26,138 @@ All rows include their official unique content through the typed registry. “Pa
 
 | Civilization | Coverage | Trait subset / outstanding scope |
 |---|---|---|
-| America | Partial | Diplomatic slots convert to wildcard. Favor per wildcard slot remains unsupported. |
-| Arabia | Unique only | The Last Prophet: free last Prophet; science from foreign followers; civilization-wide trait unsupported. |
-| Australia | Partial | Coastal housing +3 and appeal-based district adjacency. Pasture culture bombs remain unsupported. |
-| Aztec | Unique only | Legend of the Five Suns: Builder charges rush districts; civilization-wide trait unsupported. |
-| Babylon | Unique only | Enuma Anu Enlil: Eurekas complete technologies; reduced science; civilization-wide trait unsupported. |
-| Brazil | Partial | Rainforest district adjacency. Rainforest appeal remains unsupported. |
-| Byzantium | Unique only | Taxis: holy-city combat bonuses, religion spread on kills, Prophet points; civilization-wide trait unsupported. |
+| America | Partial | Diplomatic slots convert to wildcard; recurring Favor counts government wildcard/diplomatic slots and the installed extra-wildcard hook. Slot accounting follows the simulator government model. |
+| Arabia | Partial | Last-Prophet grant and capital Science per foreign city following its founded religion. Prophet availability and religious conversion use the approximate shared systems. |
+| Australia | Partial | Coastal housing +3, appeal-based district adjacency and Pasture culture bombs on eligible unowned neighboring tiles. Bomb range and territory use shared ownership rules. |
+| Aztec | Partial | Builder-charge district rushing through an explicit command. Charge value, construction progress and placement use the simulator production model. |
+| Babylon | Partial | Eurekas directly complete technologies through the research-completion pipeline; city Science -50%. Boost availability, prerequisites and callbacks follow the simulator research model. |
+| Brazil | Partial | Rainforest district adjacency and Rainforest appeal contribution. District families, fixed-appeal tiles and neighbor counting follow the shared approximate map model. |
+| Byzantium | Partial | Combat/religious strength per converted holy city, religion pressure from combat kills and extra Holy Site Prophet points. Spread radius and combat/faith behavior use shared approximate systems. |
 | Canada | Partial | War restrictions, tourism favor and [completion reward favor](canada-rewards.md). Medal and defense eligibility follow the documented profile. |
-| China | Partial | Eureka/Inspirations cover 50% (GS baseline 40% + 10%). Wonder-triggered boosts remain unsupported. |
-| Cree | Unique only | Nihithaw: trade capacity and Trader at Pottery; trader tile acquisition; civilization-wide trait unsupported. |
-| Egypt | Partial | River-adjacent district/wonder production +15%. Flood immunity remains unsupported. |
-| England | Unique only | Workshop of the World: resource accumulation, engineer charges/production, powered building yields; civilization-wide trait unsupported. |
-| Ethiopia | Unique only | Aksumite Legacy: resource faith, international trade faith and faith archaeology; civilization-wide trait unsupported. |
-| France | Partial | Medieval/Renaissance/Industrial wonder production +20%. Wonder tourism remains unsupported. |
-| Gaul | Partial | Mines +1 culture. Culture bombs and special district rules remain unsupported. |
-| Georgia | Partial | Defensive building production +50%. Era dedication effects remain unsupported. |
+| China | Partial | Eureka/Inspirations cover 50% (GS baseline 40% + 10%); completed wonders grant random eligible technology/civic boosts from their inferred era. Boost selection and era inference are simulator conventions. |
+| Cree | Partial | Pottery trade capacity and one-time Trader grant; active Traders acquire eligible unowned path tiles. Founding/research order and acquisition use the shared event/trade model. |
+| Egypt | Partial | River-adjacent district/wonder production +15% and owned-tile Flood protection in the environment resolver. River edges, affected tiles and disaster damage follow the simulator profile. |
+| England | Partial | Extra Iron/Coal accumulation, Military Engineer charges and production, and Industrial Zone building production. Powered-building yield bonuses remain unsupported. |
+| Ethiopia | Partial | Improved-resource Faith, international route Faith and Faith eligibility for Archaeologists/Archaeological Museums. Resource-copy counting and purchases use the simulator economy. |
+| France | Partial | Medieval/Renaissance/Industrial wonder production +20% and extra wonder tourism. Era inference and tourism layering use the shared approximate research/culture model. |
+| Gaul | Partial | Mine Culture, mine culture bombs, minor mine adjacency replacing ordinary district adjacency, and specialty-district City Center adjacency restriction. Territory and adjacency use the simulator model. |
+| Georgia | Partial | Defensive building production +50% and normal dedication scoring retained during Golden/Heroic ages. Era thresholds, dedication eligibility and scoring follow the simulator environment model. |
 | Germany | Partial | Extra specialty district and Hansa adjacency within simulator district representation. |
-| Gran Colombia | Partial | All units +1 movement. Free promotions without consuming movement remain unsupported. |
+| Gran Colombia | Partial | All units +1 movement; promotions preserve remaining movement. Promotion eligibility and timing use the shared tactics system. |
 | Greece | Partial | Wildcard policy slot and Acropolis adjacency within simulator district representation. |
-| Hungary | Unique only | Pearl of the Danube: district/building production across rivers; civilization-wide trait unsupported. |
-| Inca | Partial | Work mountains; mountain production and Terrace Farm food adjacency. Era scaling and tunnel creation remain gaps. |
-| India | Partial | Missionaries gain two spread charges. Other Dharma effects remain unsupported. |
-| Indonesia | Partial | Coastal district adjacency. Coastal Entertainment Complex amenities remain unsupported. |
+| Hungary | Partial | District/building production +50% when the target district crosses a river from its City Center. River-edge data and replacement-family matching use the simulator geography/construction model. |
+| Inca | Partial | Work mountains; mountain Production with Industrial-era scaling and Terrace Farm adjacency/scaling; charged Qhapaq Ñan creation is available through Pachacuti. Mountain/tunnel routing remains approximate. |
+| India | Partial | Missionaries gain two spread charges; city Amenities count represented religions with followers. Cross-religion follower-belief and international-route religion-pressure effects remain unsupported. |
+| Indonesia | Partial | Coastal district adjacency and coastal Entertainment Complex Amenity. Coastal tests and district families use the shared map/adjacency model. |
 | Japan | Partial | Major district adjacency within the simulator ordinary adjacency model. |
-| Khmer | Unique only | Grand Barays: river Holy Site yields/housing and Aqueduct amenities/faith; civilization-wide trait unsupported. |
+| Khmer | Partial | Aqueduct Faith per population and Amenity; Farms gain Food beside Aqueducts and Faith beside Holy Sites. River Holy Site bonuses are handled by Jayavarman; district/adjacency effects remain approximate. |
 | Kongo | Partial | Nkisi relic/artifact/sculpture yields including Faith, themed work multipliers, Great Person points and extra Palace slots. Shared work, religion and economy models remain approximate. |
 | Korea | Partial | Seowon fixed adjacency with adjacent district penalties; nearby farm food/mine science. |
-| Macedon | Unique only | Hellenistic Fusion: conquest Eurekas/Inspirations and wonder-city healing; civilization-wide trait unsupported. |
-| Mali | Partial | Adjacent desert city food/faith; mine -1 production/+4 gold; unit/building production -30%. Faith building purchase remains unsupported. |
-| Maori | Partial | Fishing Boats +1 food; unimproved Woods/Rainforest production +1. Ocean start, technologies, embarkation, later scaling and restrictions remain unsupported. |
-| Mapuche | Unique only | Toqui: Governor yields/experience/loyalty and combat against Golden Ages; civilization-wide trait unsupported. |
-| Maya | Partial | Farm gold/housing, no freshwater/coastal housing premiums, luxury-adjacent amenities and Observatory adjacency. Farm production beside Observatory remains unsupported. |
-| Mongolia | Unique only | Ortoo: trading posts, visibility and diplomatic visibility combat bonus; civilization-wide trait unsupported. |
+| Macedon | Partial | Conquest boosts from Campus/Encampment and Holy Site/Theater Square district families. Wonder-city army healing is installed under Alexander; eligible boost selection is randomized by simulator rules. |
+| Mali | Partial | Adjacent desert city Food/Faith, mine -1 Production/+4 Gold, unit/building production -30%, and Commercial Hub building Faith-purchase eligibility. Purchases use the shared approximate economy. |
+| Maori | Partial | Fishing Boats Food/culture bombs; unimproved Woods/Rainforest Production with civic scaling; Sailing/Shipbuilding, early ocean/embarkation, embarked movement, resource-harvest and Great Writer restrictions. Kupe owns the ocean-start setup; shared map/research rules remain approximate. |
+| Mapuche | Partial | Governor-city Production/Culture, unit training experience and loyalty; Golden-Age opponent combat is installed under Lautaro. Establishment and foreign-founder conditions vary by consumer within the approximate Governor model. |
+| Maya | Partial | Farm Gold/housing, Observatory-adjacent Farm Production, no freshwater/coastal housing premiums, luxury-adjacent Amenities and Observatory adjacency. Placement and city economy remain approximate. |
+| Mongolia | Partial | Routes establish destination trading posts, posts grant visibility and diplomatic-visibility differences receive the enhanced combat multiplier. Shared route, visibility and combat systems remain approximate. |
 | Netherlands | Partial | River district adjacency +2; [Harbor completion culture bombs and +50% Dam/Flood Barrier production](dutch-rivers.md). Shared territory, river and production models remain approximate. |
-| Norway | Unique only | Knarr: early ocean access, embarkation costs, neutral-territory naval healing; civilization-wide trait unsupported. |
-| Nubia | Partial | Ranged-unit production +30%. Ranged experience and resource-specific mine yields remain unsupported. |
+| Norway | Partial | Ocean entry at Shipbuilding, bounded embark/disembark cost and neutral-territory naval-melee healing. Movement and recovery follow the shared simulator model. |
+| Nubia | Partial | Ranged-unit production +30%, ranged combat experience +50%, strategic-resource mine Production and bonus/luxury-resource mine Gold. Training and resource connectivity remain approximate. |
 | Ottoman | Partial | Siege production/strength, [conquest population preservation and recurring foreign-founded-city amenity/loyalty](ottoman-conquest.md). Shared combat, occupation and city models remain approximate. |
-| Persia | Partial | Domestic routes gain +2 gold/+1 culture. Capacity and road changes remain unsupported. |
-| Phoenicia | Unique only | Mediterranean Colonies: Writing Eureka; coastal same-continent loyalty; Settler embarkation; civilization-wide trait unsupported. |
+| Persia | Partial | Domestic routes +2 Gold/+1 Culture and capacity at Political Philosophy. Satrapies road-tier changes remain unsupported. |
+| Phoenicia | Partial | Starting Writing Eureka; guaranteed loyalty for own-founded coastal home-continent cities; embarked Settler movement/sight and shore-transition cost. Loyalty and continent identity use the simulator profile. |
 | Poland | Partial | Military-to-wildcard conversion and Encampment/Fort culture bombs use the approximate shared production/ownership model. |
 | Portugal | Partial | Enhanced international routes, coastal destination restrictions and trader embarkation, Navigation School and [Nau-built Feitoria economics/access/capture](feitoria.md). Shared trade and lifecycle models retain documented profiles. |
-| Rome | Unique only | All Roads Lead to Rome: free roads/trading posts and domestic route gold; civilization-wide trait unsupported. |
-| Russia | Partial | Five extra founded tiles; tundra +1 production/+1 faith. Tile selection is deterministic simulator ordering; blizzard rules remain unsupported. |
-| Scotland | Unique only | Scottish Enlightenment: happy/ecstatic yields and Great Person points; civilization-wide trait unsupported. |
-| Scythia | Unique only | People of the Steppe: double light cavalry and Saka Horse Archer production; civilization-wide trait unsupported. |
-| Spain | Partial | All routes +3 gold/+2 faith/+1 production. Intercontinental multiplier and other Treasure Fleet effects remain unsupported. |
-| Sumeria | Unique only | Epic Quest: tribal-village rewards from outposts; discounted levies; civilization-wide trait unsupported. |
-| Sweden | Unique only | Nobel Prize: Great Person favor, university/factory points and Nobel competitions; civilization-wide trait unsupported. |
-| Vietnam | Partial | Building yields from district feature. District placement restrictions and early Woods planting remain unsupported. |
+| Rome | Partial | Founded-city trading posts and bounded capital road creation; increased route Gold per visited trading post. Road generation is a deterministic greedy path with a 15-step bound, not official pathfinding. |
+| Russia | Partial | Five extra founded tiles, Tundra +1 Production/+1 Faith, Blizzard unit immunity and increased enemy Blizzard damage on Russian-owned tiles. Territory selection and disaster footprints remain simulator conventions. |
+| Scotland | Partial | Happy/ecstatic Science/Production and Campus Scientist/Industrial Zone Engineer points. Thresholds use the simulator Amenity totals and shared yield system. |
+| Scythia | Partial | Production-completed light cavalry and Saka Horse Archers grant an additional matching unit; purchases do not. Spawn and formation behavior follow the shared simulator model. |
+| Spain | Partial | Route Gold/Faith/Production with intercontinental extras, earlier naval formations, and foreign-continent founding Builder/district production. Continents, formations and trade use the shared approximate systems. |
+| Sumeria | Partial | Outpost clearing grants a tribal-village reward through the NPC reward system; levy cost -50%. Reward pools, eligibility and levies follow the simulator profile. |
+| Sweden | Partial | Great Person recruitment Favor and operational University Scientist/Factory Engineer points. Nobel competitions remain unsupported. |
+| Vietnam | Partial | Building yields from district feature, specialty-district feature placement restrictions and Woods planting at Medieval Faires. Feature retention, planting and construction use the simulator model. |
 | Zulu | Partial | Garrison loyalty and [capture-triggered formation upgrades](zulu-capture.md), alongside direct Ikanda formation training. Formation/civic behavior follows the documented profile. |
 
 ## Leader and persona coverage
 
-Leader “Registered” rows still use their civilization’s available mechanics and content, but their personal trait is unsupported. Every unsupported trait is named in the typed definition.
+Leader rows below distinguish executable personal effects from leader-gated content. Basil’s Partial label covers usable Tagma content; his personal cavalry wall-damage helper has no gameplay caller. Some effects dispatch installed typed traits; others use identity checks in shared systems. Neither an installed declaration nor an identity name alone establishes execution. Shared systems remain approximate, and unlisted official clauses are not certified by a Partial label.
 
 | Leader/persona | Civilizations | Coverage | Personal trait scope |
 |---|---|---|---|
-| Teddy Roosevelt (Bull Moose) | america | Partial | Breathtaking tiles gain mountain-adjacent science/Woods-adjacent culture. Natural/Wonder alternatives and National Park appeal remain unsupported. |
-| Teddy Roosevelt (Rough Rider) | america | Registered | Roosevelt Corollary: home-continent strength, envoys and Rough Rider; unsupported. |
-| Abraham Lincoln | america | Registered | Emancipation Proclamation: Industrial Zone loyalty and free melee units; plantation loyalty penalty; unsupported. |
-| Saladin (Vizier) | arabia | Registered | Righteousness of the Faith: discounted worship buildings and their city yield bonuses; unsupported. |
-| Saladin (Sultan) | arabia | Registered | The Victorious: doubled flanking/support bonuses; unsupported. |
-| John Curtin | australia | Registered | Citadel of Civilization: temporary production after war declaration or liberation; unsupported. |
-| Montezuma | aztec | Registered | Gifts for the Tlatoani: luxury amenities and combat strength; unsupported. |
-| Hammurabi | babylon | Registered | Ninu Ilu Sirum: first district buildings and first district envoy; unsupported. |
-| Pedro II | brazil | Registered | Magnanimous: Great Person point refund; unsupported. |
-| Basil II | byzantium | Registered | Porphyrogennetos: cavalry wall damage and Tagma; unsupported. |
-| Theodora | byzantium | Registered | Metanoia: Holy Site culture, farms and Hippodrome/Holy Site faith adjacency; unsupported. |
-| Wilfrid Laurier | canada | Partial | Tundra improvement food/production bonuses. Snow effects, farm placement, resource accumulation and tile discounts remain unsupported. |
+| Teddy Roosevelt (Bull Moose) | america | Partial | Breathtaking tiles gain mountain/natural-wonder-adjacent Science and Woods/wonder-adjacent Culture. National Park city territory gains Appeal; adjacency/park ownership and fixed-appeal tiles use represented map features. |
+| Teddy Roosevelt (Rough Rider) | america | Partial | Home-continent combat strength, doubled route-connected city-state envoys, park-city Appeal and gated Rough Rider. Continent and envoy eligibility use the shared simulator model. |
+| Abraham Lincoln | america | Partial | Industrial Zone Amenities/loyalty, Plantation loyalty penalty and free melee units from Zones/buildings, with persistent strength/resource exemption. Construction/grant triggers use the simulator event pipeline. |
+| Saladin (Vizier) | arabia | Partial | Worship-building Faith cost discount and city Science/Culture/Faith percentages. Eligibility and operational-building checks use the shared purchase/economy model. |
+| Saladin (Sultan) | arabia | Partial | Doubled land support and religious adjacent-unit strength contribution. Ordinary military flanking does not consume the personal multiplier; shared combat remains approximate. |
+| John Curtin | australia | Partial | Timed +100% production after receiving a war declaration or liberating a city. Event timing and duration use simulator rounds; unit and nonunit production share the grant. |
+| Montezuma | aztec | Partial | Attacking strength per connected luxury resource. Extra luxury Amenity distribution remains unsupported; resource and combat models remain approximate. |
+| Hammurabi | babylon | Partial | First completed specialty district family grants an eligible cheapest first-tier building; other first district families grant an envoy. Selection, replacement and grant rejection follow simulator construction rules. |
+| Pedro II | brazil | Partial | Great Person recruitment refunds one-fifth of its point cost. Recruitment and point accounting use the shared Great Person system. |
+| Basil II | byzantium | Partial | Leader-gated Tagma is usable, including its adjacent land-unit combat/religious aura. The personal cavalry wall-damage helper is unconnected to combat and remains unsupported. |
+| Theodora | byzantium | Partial | Farm adjacency adds Holy Site/Hippodrome-family Faith; Holy Site Faith adjacency also supplies Culture. District families and adjacency use the shared simulator model. |
+| Wilfrid Laurier | canada | Partial | Tundra/Snow improvement Food/Production and doubled strategic accumulation there. Cold-terrain Farm placement exceptions and tile purchase discounts remain unsupported. |
 | Qin Shi Huang (Mandate of Heaven) | china | Partial | Builders +1 charge, existing ancient/classical wonder rushing, and [Canals at Masonry](qin-canals.md). Shared construction and custom prerequisites retain documented profiles. |
-| Qin Shi Huang (Unifier) | china | Registered | Thirty-Six Stratagems: convert adjacent barbarians by sacrificing melee units; unsupported. |
-| Kublai Khan | china, mongolia | Partial | Economic policy slot; trading-post boosts remain unsupported. |
+| Qin Shi Huang (Unifier) | china | Partial | Explicit melee-unit sacrifice command converts adjacent barbarians. Targets, conversion and visibility use shared unit ownership/action rules. |
+| Kublai Khan | china, mongolia | Partial | Economic policy slot and one technology/civic boost upon the first trading post for each foreign owner, including city-states. Boost selection uses the simulator gameplay RNG. |
 | Yongle | china | Partial | Population 10+ city yields and externally selected continuous Food/Faith/Gold Lijia projects; shared economy remains approximate. |
-| Wu Zetian | china | Registered | Manual of Entrapment: spy level, free spy and successful-mission science/culture; unsupported. |
-| Poundmaker | cree | Partial | [Bilateral Camp/Pasture trade yields](bilateral-trade.md); surrounding alliance and route mechanics use the simulator profile. |
-| Cleopatra (Egyptian) | egypt | Partial | Outgoing international +4 Gold and [incoming sender Food/recipient Gold](bilateral-trade.md); alliance behavior remains separately bounded. |
-| Cleopatra (Ptolemaic) | egypt | Registered | Arrival of Hapi: floodplain resource food/culture and appeal; unsupported. |
-| Ramses II | egypt | Registered | Abu Simbel: culture from completed buildings and wonders; unsupported. |
-| Victoria (Age of Empire) | england | Registered | Pax Britannica: off-continent first-city units/capacity and Royal Navy Dockyard units; unsupported. |
+| Wu Zetian | china | Partial | Spy capacity/free Spy at Defensive Tactics, offensive level bonus, Faith Spy purchase and Science/Culture/Faith on successful missions. Mission timing/yield snapshots use the approximate espionage model. |
+| Poundmaker | cree | Partial | [Bilateral Camp/Pasture trade yields](bilateral-trade.md) and alliance visibility sharing; surrounding alliance and route mechanics use the simulator profile. |
+| Cleopatra (Egyptian) | egypt | Partial | Outgoing international +4 Gold, [incoming sender Food/recipient Gold](bilateral-trade.md) and increased alliance experience; shared route/alliance behavior remains approximate. |
+| Cleopatra (Ptolemaic) | egypt | Partial | Floodplain resources gain Food/Culture and adjacent Floodplains improve Appeal. Fixed-appeal exclusions and tile/resource conditions use represented map state. |
+| Ramses II | egypt | Partial | Culture from production-completed buildings and wonders at 15%/30% of catalog cost. Purchases/grants do not trigger it; cost and research settlement use simulator fixed-point rules. |
+| Victoria (Age of Empire) | england | Partial | First founded city on each foreign continent grants melee unit/trade capacity; completed Royal Navy Dockyard grants a naval melee unit. Selection, continent history and spawn rules remain approximate. |
 | Victoria (Age of Steam) | england | Partial | Strategic-resource tile production +2 and city production per Industrial Zone building. Other production interactions follow the simulator economy. |
-| Elizabeth I | england | Registered | Drake's Legacy: Admiral route capacity, city-state trade gold and privateer pillage yields; unsupported. |
+| Elizabeth I | england | Partial | First recruited Admiral adds two trade capacity; city-state route Gold per origin specialty district. Privateer pillage bonuses remain unsupported. |
 | Eleanor of Aquitaine | england, france | Partial | [Court of Love](eleanor.md): live Great Work loyalty pressure and typed external peaceful accession. Pressure ties, alliances and response timing follow the documented profile. |
-| Menelik II | ethiopia | Registered | Council of Ministers: hills city faith conversion to science/culture and hills combat; unsupported. |
-| Catherine de Medici (Black Queen) | france | Registered | Catherine's Flying Squadron: diplomatic visibility and spy bonuses; unsupported. |
-| Catherine de Medici (Magnificence) | france | Registered | Catherine's Magnificences: luxury culture and Court Festival project; unsupported. |
-| Ambiorix | gaul | Registered | King of the Eburones: culture from unit training and adjacent-unit combat strength; unsupported. |
-| Tamar | georgia | Partial | 50% defeated combat strength as faith; religious envoys unsupported. |
-| Frederick Barbarossa | germany | Partial | Military policy slot; city-state combat remains unsupported. |
-| Ludwig II | germany | Registered | Swan King: unfinished wonder culture and early culture-adjacency tourism; unsupported. |
-| Simon Bolivar | gran_colombia | Registered | Campana Admirable: Comandante General each era; unsupported. |
-| Pericles | greece | Registered | Surrounded by Glory: culture per suzerained city-state; unsupported. |
-| Gorgo | greece | Partial | 50% defeated combat strength as culture; military policy strength unsupported. |
-| Matthias Corvinus | hungary | Registered | Raven King: levy movement/strength/upgrades/envoys and Black Army; unsupported. |
-| Pachacuti | inca | Partial | Domestic route food per origin mountain. Mountain tunnel creation remains unsupported. |
-| Gandhi | india | Registered | Satyagraha: faith from peaceful religious civilizations and enemy war weariness; unsupported. |
-| Chandragupta | india | Registered | Arthashastra: early territorial wars and temporary combat/movement; unsupported. |
+| Menelik II | ethiopia | Partial | Hill-city Faith converts to extra Science/Culture and hill combat adds strength. Conversion order and combat location use the simulator model. |
+| Catherine de Medici (Black Queen) | france | Partial | Diplomatic visibility, Spy capacity/free Spy at Castles and initial Spy level. Shared visibility and espionage remain approximate. |
+| Catherine de Medici (Magnificence) | france | Partial | Improved luxury Culture near Theater Squares/Châteaux and Court Festival project rewards. Project cost, surplus-resource counting and tourism use the simulator profile. |
+| Ambiorix | gaul | Partial | Culture from production-trained military units and adjacent-unit combat strength for melee/anti-cavalry/ranged classes. Neighbor counting and cost conversion are simulator conventions. |
+| Tamar | georgia | Partial | 50% defeated combat strength as Faith and doubled qualifying religious city-state envoys. Majority-faith eligibility uses the simulator religion model. |
+| Frederick Barbarossa | germany | Partial | Military policy slot and attacking strength against city-states. Slot legality and combat targets use shared approximate systems. |
+| Ludwig II | germany | Partial | Culture from districts adjacent to completed/in-progress wonder plots. Early Culture-adjacency tourism remains unsupported; wonder commitment counting follows simulator state. |
+| Simon Bolivar | gran_colombia | Partial | Generated Comandante General at era change with aura and explicit retirement commands. Pool selection, era timing and retirement rewards use the simulator profile. |
+| Pericles | greece | Partial | City Culture percentage per suzerained city-state. Suzerain ties and yields follow the shared diplomacy/economy model. |
+| Gorgo | greece | Partial | 50% defeated combat strength as Culture plus strength per slotted military policy. Kill rewards and slot classification use simulator rules. |
+| Matthias Corvinus | hungary | Partial | Levied-unit movement/strength, upgrade discount and envoys on levy, plus gated Black Army. Levy control, duration and upgrades follow shared approximate systems. |
+| Pachacuti | inca | Partial | Domestic route Food per origin mountain and charged Builder Qhapaq Ñan creation. Mountain placement and tunnel movement follow the simulator map model. |
+| Gandhi | india | Partial | Capital Faith from known peaceful religion-founding civilizations and increased enemy war weariness. Contact, peace and weariness use the shared diplomacy model. |
+| Chandragupta | india | Partial | Earlier Territorial Expansion wars with timed strength/movement bonuses. Casus prerequisites, timing and combat use simulator diplomacy. |
 | Gitarja | indonesia | Partial | Coastal cities +2 faith, naval Faith-purchase eligibility and [zero-cost religious shore transitions](gitarja-shore.md). Shared purchase, movement and positive-budget eligibility retain documented profiles. |
-| Hojo Tokimune | japan | Partial | Encampment/Holy Site/Theater Square +100% production; other Divine Wind effects unsupported. |
-| Tokugawa | japan | Registered | Bakuhan: domestic trade yields, international penalties, isolation tourism and capital loyalty; unsupported. |
-| Jayavarman VII | khmer | Registered | Monasteries of the King: Holy Site food/housing; river food and culture bombs; unsupported. |
+| Hojo Tokimune | japan | Partial | Encampment/Holy Site/Theater Square production and coastal land/shallow-water naval combat strength. Hurricane/Storm immunity and enemy damage amplification use the environmental resolver; disaster footprints and combat remain approximate. |
+| Tokugawa | japan | Partial | Domestic district-based route yields, reduced international route yields and capital-range guaranteed loyalty. Isolation tourism remains unsupported; trade conditions use the simulator profile. |
+| Jayavarman VII | khmer | Partial | Holy Site adjacency Food and river Faith/housing. River Food outside that adjacency and Holy Site culture bombs remain unsupported. |
 | Mvemba a Nzinga | kongo | Partial | Religion restrictions and majority-faith consumers; [completed-district Apostles](mvemba.md) use local faith and retained blocked grants. This does not certify every Religious Convert belief interaction. |
-| Nzinga Mbande | kongo | Registered | Queen of Ndongo and Matamba: home-continent yields and other-continent penalty; unsupported. |
-| Seondeok | korea | Registered | Hwarang: Governor promotion science/culture; unsupported. |
-| Sejong | korea | Registered | Hangul: culture upon first technology of each era; unsupported. |
-| Alexander | macedon | Registered | To the World's End: no war weariness, military science and Hetairoi; unsupported. |
-| Mansa Musa | mali | Partial | International route gold per origin flat desert. Golden Age capacity remains unsupported. |
-| Sundiata Keita | mali | Registered | Sogolon: gold Great Person discounts and writing gold/production; unsupported. |
+| Nzinga Mbande | kongo | Partial | Home-continent city yields +10%, other-continent -15%. Capital continent and missing-continent behavior use the simulator geography model. |
+| Seondeok | korea | Partial | Governor-promotion city Science/Culture percentages. Establishment and counted promotions use shared Governor state. |
+| Sejong | korea | Partial | Culture when completing the first technology of each era, based on current city Science. Era tracking and yield snapshot timing use the simulator research/event model. |
+| Alexander | macedon | Partial | No war weariness and army healing after capturing a wonder city, plus gated Hetairoi. Basilikoi military-training Science is an installed building effect; shared combat/research remain approximate. |
+| Mansa Musa | mali | Partial | International route Gold per origin flat desert and retained trade capacity from entered Golden eras. Era entry/history and trade use the simulator profile. |
+| Sundiata Keita | mali | Partial | Gold Great Person patronage discount, Market Writing slots and Writing Gold/Production. Replacement-slot handling and Great Work economics remain bounded by the shared culture model. |
 | Kupe | maori | Partial | Deterministic embarked ocean start with reachable land, pre-founding science/culture, first-city population 2 and Builder, capital housing +3/amenity +1. Approximate setup falls back to the balanced land start when no eligible ocean is available. |
-| Lautaro | mapuche | Registered | Swift Hawk: combat-kill loyalty damage and free-city combat bonus; unsupported. |
-| Lady Six Sky | maya | Partial | Noncapital city yields +10% within six tiles, -15% farther away. Nearby Builder and combat bonuses remain unsupported. |
-| Genghis Khan | mongolia | Partial | Light/heavy cavalry +3 strength; Keshig cavalry bonus and capture unsupported. |
+| Lautaro | mapuche | Partial | Combat-kill loyalty damage, strength against Free Cities and Golden-Age opponents. City-territory kill attribution and Golden/Heroic eligibility use simulator rules. |
+| Lady Six Sky | maya | Partial | Noncapital city yields +10% within six tiles, -15% farther away; nearby founding Builder and combat strength. Distance, founding and combat use the simulator map model. |
+| Genghis Khan | mongolia | Partial | Light/heavy cavalry strength and cavalry-kill capture chance. Keshig is outside the cavalry-class bonus; capture chance/spawn conditions follow the simulator profile. |
 | Wilhelmina | netherlands | Partial | Outgoing and [incoming foreign-route Culture](bilateral-trade.md), plus existing domestic-route loyalty; shared route/loyalty models remain approximate. |
-| Harald Hardrada (Konge) | norway | Partial | Naval melee production +50%; raids and Longship special effects unsupported. |
-| Harald Hardrada (Varangian) | norway | Registered | Varangian Guard: discounted levies and levy-kill yields; unsupported. |
-| Amanitore | nubia | Partial | All district production +20%; adjacent Pyramid extra +20% unsupported. |
-| Suleiman (Kanuni) | ottoman | Registered | Grand Vizier: Ibrahim Governor and Janissary; unsupported. |
-| Suleiman (Muhtesem) | ottoman | Registered | The Magnificent: Golden Age science/culture and non-Golden combat bonus; unsupported. |
+| Harald Hardrada (Konge) | norway | Partial | Naval melee production +50%, naval-melee coastal raids and bonus pillage Science/Culture. Longship and raid special cases remain bounded by shared unit/pillage rules. |
+| Harald Hardrada (Varangian) | norway | Partial | Discounted levies, maintenance discount, levied-kill Science/Culture/Faith and operational Stave Church influence. Shared levy, upkeep and kill attribution remain approximate. |
+| Amanitore | nubia | Partial | All district production +20% and an additional +20% with an adjacent operational Nubian Pyramid. Placement and production use the simulator model. |
+| Suleiman (Kanuni) | ottoman | Partial | Typed Ibrahim Governor, Gunpowder Governor title and gated Janissary. Governor effects, foreign assignments and unit acquisition use the documented shared systems. |
+| Suleiman (Muhtesem) | ottoman | Partial | Golden/Heroic Science/Culture percentages and strength outside those ages against opponents also outside them. Shared age and combat checks remain approximate. |
 | Cyrus | persia | Partial | Surprise War movement trigger, Formal War declaration/conquest penalty interpretation and occupied-city loyalty. Shared occupation, grievances and timing remain approximate. |
-| Nader Shah | persia | Registered | Sword of Persia: full-health combat and conquered-city domestic route yields; unsupported. |
+| Nader Shah | persia | Partial | Attacking strength against full-health units and domestic route Gold/Faith from foreign-founded origin cities. Founder identity and damage checks use simulator state. |
 | Dido | phoenicia | Partial | [Move Capital](capital-identity.md) moves the Palace and an owned domination claim. The Government Plaza adds district production; [completed Plaza and compatible installed buildings each add trade capacity](dido-capacity.md). |
 | Jadwiga | poland | Partial | Lithuanian Union: foreign cities losing territory to culture bombs adopt Poland’s founded faith; Holy Site district adjacency and relic yields. Religion/ownership remain approximate. |
-| Joao III | portugal | Registered | Porta do Cerco: sight, city-state open borders and meet-civilization trade capacity; unsupported. |
+| Joao III | portugal | Partial | Unit sight, city-state open borders and trade capacity per met major civilization. Contact, access and visibility follow the simulator model. |
 | Trajan | rome | Partial | Free Monument in founded cities (ancient-start scope). |
-| Julius Caesar | rome | Registered | Veni, Vidi, Vici: city/outpost gold, barbarian experience and combat; unsupported. |
-| Peter | russia | Partial | International trade science/culture per three technologies/civics the partner leads. Uses current counts at route establishment. |
-| Robert the Bruce | scotland | Registered | Bannockburn: liberation-war timing and temporary production/movement; unsupported. |
-| Tomyris | scythia | Registered | Killer of Cyrus: combat against wounded units and kill healing; unsupported. |
-| Philip II | spain | Registered | El Escorial: Inquisitor charges, inquisition strength and combat against other religions; unsupported. |
+| Julius Caesar | rome | Partial | First capture of a city and outpost Gold, plus unrestricted barbarian combat experience. Steel/Metal Casting reward tiers and remembered city identity follow the simulator profile; other barbarian combat bonuses remain unsupported. |
+| Peter | russia | Partial | International route Science/Culture per three technologies/civics the partner leads. Research counts are evaluated from current state during route-yield queries and collection; shared trade remains approximate. |
+| Robert the Bruce | scotland | Partial | Earlier Liberation wars and timed production/movement after declaring them. Eligibility and round-based duration use simulator diplomacy. |
+| Tomyris | scythia | Partial | Attacking strength against wounded units and surviving-killer healing. Reciprocal deaths and healing timing use the shared combat/event model. |
+| Philip II | spain | Partial | Combat/religious strength against another founded religion and an extra Inquisitor charge. Inquisition conversion effects remain unsupported. |
 | Gilgamesh | sumeria | Partial | [Enkidu](enkidu.md): common-war alliance progress, recipient-specific combat XP/plunder, allied-enemy strength and declaration exception. Source ambiguities and modifier layering follow the documented profile. |
-| Kristina | sweden | Registered | Minerva of the North: automatic theming and Queen's Bibliotheque; unsupported. |
-| Ba Trieu | vietnam | Registered | Drive Out the Aggressors: feature combat/movement doubled in own territory; unsupported. |
-| Shaka | zulu | Registered | Amabutho: earlier corps/armies and stronger formations; unsupported. |
+| Kristina | sweden | Partial | Automatic theming for filled supported buildings/wonders and constructible Queen’s Bibliotheque with Great Work slots/points. Theming eligibility is an explicit subset of the simulator culture model. |
+| Ba Trieu | vietnam | Partial | Feature-tile combat and movement, doubled on own territory. Feature eligibility and activation movement use the shared map/combat model. |
+| Shaka | zulu | Partial | Earlier land corps/army civics and extra formation strength. Formation training, merge and capture behavior use the documented simulator profile. |
 
 ## Validation
 
