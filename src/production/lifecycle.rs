@@ -204,18 +204,21 @@ pub fn select(
     Ok(apply_selection(rules, game, plan))
 }
 
-pub(crate) fn blocked_space_order(rules: &Ruleset, game: &Game, city: CityId) -> bool {
+pub(crate) fn blocked_project_order(rules: &Ruleset, game: &Game, city: CityId) -> bool {
     game.cities.get(city).is_some_and(|c| {
         c.production.as_ref().is_some_and(|item| {
-            matches!(item, Production::Project(key) if crate::space_race::SpaceProject::from_key(key).is_some())
-                && crate::query::can_continue_production(rules, game, city, item).is_err()
+            matches!(item, Production::Project(key)
+                if !crate::congress::competition_project_allowed(game, c.owner, key)
+                    || ((crate::space_race::SpaceProject::from_key(key).is_some()
+                        || crate::congress::decommissioned_plant(key).is_some())
+                        && crate::query::can_continue_production(rules, game, city, item).is_err()))
         })
     })
 }
 
 /// Shared entry point for turn production, chops, engineers and project grants.
 pub fn add(rules: &Ruleset, game: &mut Game, city: CityId, amount: i32) -> Result<(), String> {
-    let blocked = blocked_space_order(rules, game, city);
+    let blocked = blocked_project_order(rules, game, city);
     let c = game.cities.get_mut(city).ok_or("unknown production city")?;
     let selected = c
         .production

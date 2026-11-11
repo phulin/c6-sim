@@ -383,6 +383,20 @@ fn free(game: &Game, slot: &Slot) -> bool {
         !game.systems.culture.destroyed_works.contains(&(i as u32)) && w.location == *slot
     })
 }
+/// Credit earned points and report only the actual increase to active competitions.
+pub(crate) fn earn_person_points(game: &mut Game, actor: PlayerId, key: &str, amount: i32) {
+    let Some(player) = game.players.get_mut(actor) else {
+        return;
+    };
+    let points = player.great_people_points.entry(key.into()).or_default();
+    let before = *points;
+    *points = points.saturating_add(amount);
+    let earned = points.saturating_sub(before);
+    if let Some(class) = Class::ALL.into_iter().find(|class| class.key() == key) {
+        crate::congress::on_gp_points(game, actor, class, earned);
+    }
+}
+
 pub fn patronage_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
     let n = game
         .players

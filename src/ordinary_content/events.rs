@@ -419,7 +419,7 @@ pub(crate) fn settle_policy_favor(rules: &Ruleset, game: &mut Game, actor: Playe
             _ => 0,
         })
         .sum::<i32>();
-    game.players.get_mut(actor).unwrap().diplomatic_favor += favor;
+    crate::congress::add_favor(game, actor, favor);
 }
 
 /// Pending automatic rewards are exposed semantically and remain in snapshots when deployment is full.

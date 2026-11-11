@@ -1249,8 +1249,8 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         .iter()
         .filter(|(id, c)| c.owner == actor && building(rules, game, *id, "pagoda"))
         .count() as i32;
+    crate::congress::add_favor(game, actor, favor);
     if let Some(p) = game.players.get_mut(actor) {
-        p.diplomatic_favor = p.diplomatic_favor.saturating_add(favor);
         p.faith = p.faith.saturating_add(alliance_faith);
     }
     promotions::refresh_pilgrims(rules, game);

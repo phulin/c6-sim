@@ -332,7 +332,8 @@ pub fn recruitment_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
             .copied()
             .unwrap_or(0)
         - empire_bonus(game, actor, EmpireBonusKind::FreePeoplePoints))
-    .max(0)
+        .saturating_sub(crate::congress::great_person_cost_credit(game, actor))
+        .max(0)
 }
 pub fn remaining_prophets(game: &Game) -> usize {
     let cap = crate::religion::religion_limit(game);

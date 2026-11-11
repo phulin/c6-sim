@@ -116,7 +116,7 @@ pub struct CompetitionBonuses {
     pub space_production_percent: i32,
 }
 
-/// Exact public prize quantities; selection mechanics are implemented by the
+/// Public-profile prize quantities; selection mechanics are implemented by the
 /// owner of each domain. Amounts here use whole units, unlike engine yields.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prizes {

@@ -6,12 +6,15 @@ pub struct ScoredCompetition {
     pub opened: u32,
     pub deadline: u32,
     pub members: Vec<PlayerId>,
-    /// Thousandths of a competition point, preserving fractional engine awards.
+    /// Thousandths of a competition point, preserving fractional fixed-point awards.
     pub scores: BTreeMap<PlayerId, i64>,
     pub last_scored_turn: u32,
     pub resolved: bool,
 }
 pub(super) fn start_scored(game: &mut Game, kind: ScoredKind, members: Vec<PlayerId>) {
+    if members.is_empty() {
+        return;
+    }
     let deadline = game.turn.saturating_add(scaled_turns(game, 30));
     let scores = members.iter().map(|id| (*id, 0)).collect();
     game.systems.congress.scored.push(ScoredCompetition {
@@ -35,7 +38,7 @@ pub fn add_favor(game: &mut Game, actor: PlayerId, amount: i32) {
     on_favor_gained(game, actor, actual);
 }
 pub fn on_favor_gained(game: &mut Game, actor: PlayerId, amount: i32) {
-    if amount <= 0 {
+    if amount <= 0 || game.players.get(actor).is_none_or(|player| !player.alive) {
         return;
     }
     for c in &mut game.systems.congress.scored {
@@ -50,7 +53,7 @@ pub fn on_favor_gained(game: &mut Game, actor: PlayerId, amount: i32) {
     }
 }
 pub fn on_gp_points(game: &mut Game, actor: PlayerId, class: crate::culture::Class, amount: i32) {
-    if amount <= 0 {
+    if amount <= 0 || game.players.get(actor).is_none_or(|player| !player.alive) {
         return;
     }
     for c in &mut game.systems.congress.scored {
@@ -64,13 +67,19 @@ pub fn on_gp_points(game: &mut Game, actor: PlayerId, class: crate::culture::Cla
         }
     }
 }
+pub(crate) fn decommissioned_plant(key: &str) -> Option<&'static str> {
+    match key {
+        "decommission_coal_power_plant" => Some("coal_power_plant"),
+        "decommission_oil_power_plant" => Some("oil_power_plant"),
+        "decommission_nuclear_power_plant" => Some("nuclear_power_plant"),
+        _ => None,
+    }
+}
 pub fn competition_project_allowed(game: &Game, actor: PlayerId, key: &str) -> bool {
     let kind = match key {
         "train_athletes" => ScoredKind::WorldGames,
         "train_astronauts" => ScoredKind::InternationalSpaceStation,
-        "decommission_coal_power_plant"
-        | "decommission_oil_power_plant"
-        | "decommission_nuclear_power_plant" => ScoredKind::ClimateAccords,
+        key if decommissioned_plant(key).is_some() => ScoredKind::ClimateAccords,
         "send_aid" => return send_aid_project_allowed(game, actor),
         _ => return true,
     };
@@ -82,15 +91,16 @@ pub fn on_competition_project(game: &mut Game, actor: PlayerId, key: &str) {
     let event = match key {
         "train_athletes" => ScoreEvent::TrainAthletes,
         "train_astronauts" => ScoreEvent::TrainAstronauts,
-        "decommission_coal_power_plant"
-        | "decommission_oil_power_plant"
-        | "decommission_nuclear_power_plant" => ScoreEvent::DecommissionPowerPlant,
+        key if decommissioned_plant(key).is_some() => ScoreEvent::DecommissionPowerPlant,
         "send_aid" => {
             send_aid_project_completed(game, actor);
             return;
         }
         _ => return,
     };
+    if game.players.get(actor).is_none_or(|player| !player.alive) {
+        return;
+    }
     for c in &mut game.systems.congress.scored {
         if !c.resolved && c.deadline > game.turn && c.members.contains(&actor) {
             let score = c.scores.entry(actor).or_default();
@@ -100,56 +110,62 @@ pub fn on_competition_project(game: &mut Game, actor: PlayerId, key: &str) {
 }
 pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let mut events = vec![];
+    let living = majors(game);
     for i in 0..game.systems.congress.scored.len() {
         let c = &game.systems.congress.scored[i];
         if c.resolved {
             continue;
         }
         let mut scores = vec![];
-        if c.last_scored_turn < game.turn {
-            let highest = majors(game)
-                .into_iter()
+        if c.last_scored_turn < game.turn && game.turn <= c.deadline {
+            let highest = living
+                .iter()
                 .map(|p| {
                     game.systems
                         .environment
                         .emissions
-                        .get(&p)
+                        .get(p)
                         .copied()
                         .unwrap_or(0)
                 })
                 .max()
                 .unwrap_or(0);
-            for &actor in &c.members {
+            for &actor in c.members.iter().filter(|actor| living.contains(actor)) {
                 let mut campuses = 0;
                 let mut spaceports = 0;
                 let mut athletics = 0;
                 for (_, d) in game.districts.iter().filter(|(_, d)| {
-                    game.cities
-                        .get(d.city)
-                        .is_some_and(|city| city.owner == actor)
+                    crate::production::district_completed(d)
+                        && game
+                            .cities
+                            .get(d.city)
+                            .is_some_and(|city| city.owner == actor)
                 }) {
-                    campuses += i64::from(d.kind == "campus");
+                    campuses += i64::from(crate::civilization::is_kind(
+                        rules,
+                        crate::civilization::ContentKind::District,
+                        &d.kind,
+                        "campus",
+                    ));
                     spaceports += i64::from(d.kind == "spaceport");
-                    athletics += i64::from(d.building_operational("stadium"))
-                        + i64::from(d.building_operational("aquatics_center"));
+                    athletics += i64::from(d.buildings.is_installed("stadium"))
+                        + i64::from(d.buildings.is_installed("aquatics_center"));
                 }
                 let increment = match c.kind {
                     ScoredKind::WorldGames => athletics.saturating_mul(1000),
                     ScoredKind::InternationalSpaceStation => campuses
                         .saturating_add(spaceports.saturating_mul(5))
                         .saturating_mul(1000),
-                    ScoredKind::ClimateAccords => i64::from(
-                        highest
-                            .saturating_sub(
-                                game.systems
-                                    .environment
-                                    .emissions
-                                    .get(&actor)
-                                    .copied()
-                                    .unwrap_or(0),
-                            )
-                            .max(0),
-                    ),
+                    ScoredKind::ClimateAccords => i64::from(highest)
+                        .saturating_sub(i64::from(
+                            game.systems
+                                .environment
+                                .emissions
+                                .get(&actor)
+                                .copied()
+                                .unwrap_or(0),
+                        ))
+                        .max(0),
                     _ => 0,
                 };
                 scores.push((actor, increment));
@@ -160,14 +176,23 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             let s = c.scores.entry(actor).or_default();
             *s = s.saturating_add(increment);
         }
-        c.last_scored_turn = game.turn;
+        c.last_scored_turn = game.turn.min(c.deadline);
         if game.turn < c.deadline {
             continue;
         }
         c.resolved = true;
         let kind = c.kind;
-        let awards = scoring::medals(&c.scores);
+        let eligible_scores = c
+            .scores
+            .iter()
+            .filter(|(actor, _)| living.contains(actor))
+            .map(|(&actor, &score)| (actor, score))
+            .collect();
+        let awards = scoring::medals(&eligible_scores);
         for (actor, medals) in awards {
+            if medals == scoring::Medals::default() {
+                continue;
+            }
             award_prizes(
                 rules,
                 game,
@@ -193,13 +218,16 @@ fn award_prizes(
             .saturating_add(p.victory_points);
     }
     add_favor(game, actor, p.favor);
-    game.systems
-        .congress
-        .prize_credits
-        .entry(actor)
-        .or_default()
-        .free_civics += p.free_civics;
-    on_civic_selected(rules, game, actor);
+    if p.free_civics > 0 {
+        let credit = game
+            .systems
+            .congress
+            .prize_credits
+            .entry(actor)
+            .or_default();
+        credit.free_civics = credit.free_civics.saturating_add(p.free_civics);
+        on_civic_selected(rules, game, actor);
+    }
     let bonus = game.systems.congress.bonuses.entry(actor).or_default();
     bonus.recruitment_point_credit = bonus
         .recruitment_point_credit
@@ -265,7 +293,7 @@ fn award_prizes(
         }
     }
 }
-pub fn competition_tourism(game: &Game, city: CityId) -> i32 {
+pub fn competition_tourism(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
@@ -276,7 +304,16 @@ pub fn competition_tourism(game: &Game, city: CityId) -> i32 {
         .iter()
         .filter_map(|id| game.districts.get(*id))
         .map(|d| {
-            i32::from(d.kind == "campus") * b.campus_tourism
+            i32::from(
+                crate::production::district_operational(d)
+                    && crate::civilization::is_kind(
+                        rules,
+                        crate::civilization::ContentKind::District,
+                        &d.kind,
+                        "campus",
+                    ),
+            )
+            .saturating_mul(b.campus_tourism)
                 + (i32::from(d.building_operational("stadium"))
                     + i32::from(d.building_operational("aquatics_center")))
                     * b.athletic_tourism
@@ -305,7 +342,7 @@ pub fn rock_purchase_discount(game: &Game, actor: PlayerId) -> i32 {
         .get(&actor)
         .map_or(0, |b| b.rock_purchase_discount)
 }
-pub fn resource_accumulation_bonus(game: &Game, city: CityId) -> i32 {
+pub fn resource_accumulation_bonus(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
@@ -315,9 +352,20 @@ pub fn resource_accumulation_bonus(game: &Game, city: CityId) -> i32 {
     c.districts
         .iter()
         .filter_map(|id| game.districts.get(*id))
-        .map(|d| {
-            i32::from(d.building_operational("university")) * b.university_resources
-                + i32::from(d.building_operational("research_lab")) * b.laboratory_resources
+        .flat_map(|district| district.operating_buildings())
+        .map(|key| {
+            i32::from(crate::civilization::is_kind(
+                rules,
+                crate::civilization::ContentKind::Building,
+                key,
+                "university",
+            )) * b.university_resources
+                + i32::from(crate::civilization::is_kind(
+                    rules,
+                    crate::civilization::ContentKind::Building,
+                    key,
+                    "research_lab",
+                )) * b.laboratory_resources
         })
         .sum()
 }
@@ -337,16 +385,34 @@ pub fn space_production_bonus(game: &Game, actor: PlayerId) -> i32 {
 }
 
 pub fn install_rules(rules: &mut Ruleset) {
-    for (key, name, district) in [
-        ("send_aid", "Send Aid", "city_center"),
-        ("train_athletes", "Train Athletes", "city_center"),
-        ("train_astronauts", "Train Astronauts", "spaceport"),
+    for (key, name, district, cost) in [
+        ("send_aid", "Send Aid", "city_center", 200),
+        ("train_athletes", "Train Athletes", "city_center", 200),
+        ("train_astronauts", "Train Astronauts", "spaceport", 200),
+        (
+            "decommission_coal_power_plant",
+            "Decommission Coal Power Plant",
+            "industrial_zone",
+            400,
+        ),
+        (
+            "decommission_oil_power_plant",
+            "Decommission Oil Power Plant",
+            "industrial_zone",
+            400,
+        ),
+        (
+            "decommission_nuclear_power_plant",
+            "Decommission Nuclear Power Plant",
+            "industrial_zone",
+            400,
+        ),
     ] {
         rules.projects.insert(
             key.into(),
             crate::rules::ProjectDef {
                 name: name.into(),
-                cost: 20000,
+                cost: cost * 100,
                 district: Some(district.into()),
                 ..Default::default()
             },
@@ -358,7 +424,10 @@ pub(super) fn validate_competition_state(game: &Game) -> Result<(), String> {
     for competition in &game.systems.congress.scored {
         if competition.opened > game.turn
             || competition.deadline <= competition.opened
+            || competition.last_scored_turn < competition.opened
             || competition.last_scored_turn > game.turn
+            || competition.members.is_empty()
+            || competition.scores.len() != competition.members.len()
             || competition.members.iter().any(|id| {
                 game.players
                     .get(*id)

@@ -97,7 +97,6 @@ pub fn project_completed(r: &Ruleset, g: &mut Game, actor: PlayerId, _city: City
         }
         "carnival" | "water_carnival" => {
             let cost = r.projects[kind].cost;
-            let p = g.players.get_mut(actor).unwrap();
             for class in [
                 Class::Engineer,
                 Class::Merchant,
@@ -105,7 +104,7 @@ pub fn project_completed(r: &Ruleset, g: &mut Game, actor: PlayerId, _city: City
                 Class::Artist,
                 Class::Musician,
             ] {
-                *p.great_people_points.entry(class.key().into()).or_default() += cost / 5;
+                crate::culture::earn_person_points(g, actor, class.key(), cost / 5);
             }
         }
         _ => {}

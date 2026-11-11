@@ -83,7 +83,7 @@ pub fn purchase_cost(game: &Game, actor: PlayerId) -> i32 {
     let base = base
         .saturating_mul(crate::environment::speed_percent(game).min(i32::MAX as u32) as i32)
         / 100;
-    base.saturating_mul(
+    let base = base.saturating_mul(
         if game
             .players
             .get(actor)
@@ -93,7 +93,9 @@ pub fn purchase_cost(game: &Game, actor: PlayerId) -> i32 {
         } else {
             100
         },
-    ) / 100
+    ) / 100;
+    (i64::from(base) * i64::from(100 - crate::congress::rock_purchase_discount(game, actor)) / 100)
+        as i32
 }
 fn valid_name(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().count() <= 80 && !name.chars().any(char::is_control)
@@ -424,8 +426,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 5 => (150, 0),
                 _ => (200, 200),
             };
-            let amount =
-                i64::from(v.base_tourism) * (100 + i64::from(bomb) + i64::from(b.album_sales));
+            let album_sales = b.album_sales.saturating_add(crate::congress::rock_album_sales(game, actor));
+            let amount = i64::from(v.base_tourism) * (100 + i64::from(bomb) + i64::from(album_sales));
             culture::accrue_tourism(game, actor, v.target, amount);
             let peace_percent = crate::ordinary_content::tourism_percent(
                 rules,

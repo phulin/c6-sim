@@ -57,6 +57,9 @@ pub const ROSTER: &[Resolution] = &[
 impl Resolution {
     /// Only effects with integrated production consumers enter ordinary play.
     pub fn supported(self) -> bool {
+        if matches!(self, Self::ScoredCompetition(_)) {
+            return true;
+        }
         matches!(
             self,
             Self::MilitaryAdvisory

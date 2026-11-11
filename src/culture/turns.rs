@@ -39,12 +39,12 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                         })))
         })
         .collect();
-    let p = game.players.get_mut(actor).unwrap();
     for (class, n) in points {
         if unavailable.contains(&class) {
-            p.faith = p.faith.saturating_add(n);
+            let player = game.players.get_mut(actor).unwrap();
+            player.faith = player.faith.saturating_add(n);
         } else {
-            *p.great_people_points.entry(class.key().into()).or_default() += n;
+            earn_person_points(game, actor, class.key(), n);
         }
     }
     vec![]

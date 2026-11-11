@@ -616,10 +616,8 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec
             }
         }
     }
-    if golden_dedication(game, actor, Dedication::Exodus)
-        && let Some(p) = game.players.get_mut(actor)
-    {
-        *p.great_people_points.entry("prophet".into()).or_default() += 400;
+    if golden_dedication(game, actor, Dedication::Exodus) {
+        crate::culture::earn_person_points(game, actor, "prophet", 400);
     }
     for (key, points) in milestones {
         if game

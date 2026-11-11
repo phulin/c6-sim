@@ -606,9 +606,28 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
         let amount = 50_000;
         *game.systems.environment.emissions.entry(actor).or_default() -= amount;
         game.world.co2 = game.world.co2.saturating_sub(amount).max(0);
-        if let Some(p) = game.players.get_mut(actor) {
-            p.diplomatic_favor += 30;
+        crate::congress::add_favor(game, actor, 30);
+    }
+    if let Some(plant) = crate::congress::decommissioned_plant(project) {
+        let mut removed = false;
+        for (id, district) in game.districts.iter_mut().filter(|(_, d)| d.city == city) {
+            if district.buildings.is_installed(plant) {
+                district.buildings.remove(plant);
+                game.systems.environment.reactor_age.remove(&id);
+                removed = true;
+            }
         }
+        if removed {
+            if let Some(dispatch) = game.systems.environment.power_dispatch.get_mut(&actor) {
+                for generation in &mut dispatch.generation {
+                    if generation.source.city == city && generation.source.plant.building() == plant {
+                        generation.disconnected = true;
+                    }
+                }
+            }
+            crate::congress::on_competition_project(game, actor, project);
+        }
+        return;
     }
     let target = match project {
         "convert_to_coal_power" => Some("coal_power_plant"),
@@ -645,6 +664,10 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
 }
 pub fn project_allowed(game: &Game, city: CityId, key: &str) -> bool {
     match key {
+        key if let Some(plant) = crate::congress::decommissioned_plant(key) => game
+            .districts
+            .iter()
+            .any(|(_, district)| district.city == city && district.buildings.is_installed(plant)),
         "recommission_nuclear_reactor" => reactor_age(game, city).is_some(),
         "convert_to_coal_power" | "convert_to_oil_power" | "convert_to_nuclear_power" => {
             let target = match key {

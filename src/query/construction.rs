@@ -149,6 +149,10 @@ fn project_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Resul
         game.cities.get(city).ok_or("unknown city")?.owner,
         kind,
     )?;
+    let actor = game.cities.get(city).ok_or("unknown city")?.owner;
+    if !crate::congress::competition_project_allowed(game, actor, kind) {
+        return Err("project requires an active competition membership".into());
+    }
     if !crate::environment::project_allowed(game, city, kind) {
         return Err("project requires an operating power plant".into());
     }

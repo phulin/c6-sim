@@ -349,6 +349,7 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                         ballot
                             .as_ref()
                             .filter(|ballot| ballot.side == Side::A)
+                            .filter(|_| game.players.get(*id).is_some_and(|p| p.alive))
                             .map(|_| *id)
                     })
                     .collect();

@@ -158,7 +158,7 @@ fn production_credit(rules: &Ruleset, game: &Game, city: CityId, base: i32) -> i
         return base;
     };
     if crate::production::continuous(rules, item)
-        || crate::production::blocked_space_order(rules, game, city)
+        || crate::production::blocked_project_order(rules, game, city)
     {
         return base;
     }

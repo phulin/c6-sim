@@ -148,7 +148,9 @@ pub(super) fn regular_agenda(rules: &Ruleset, game: &mut Game) -> Vec<Agenda> {
             Resolution::ScoredCompetition(*kind).supported()
                 && kind.available_in(era, sweden)
                 && !game.systems.congress.scored.iter().any(|c| {
-                    c.kind == *kind && game.turn < c.opened.saturating_add(scaled_turns(game, 60))
+                    c.kind == *kind
+                        && (!c.resolved
+                            || game.turn < c.opened.saturating_add(scaled_turns(game, 60)))
                 })
         })
         .collect();

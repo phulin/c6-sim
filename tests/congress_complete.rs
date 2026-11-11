@@ -301,9 +301,7 @@ fn staged_scored_lifecycle_preserves_deadlines_and_mechanical_prizes() {
         .iter()
         .map(|(_, p)| p.diplomatic_victory_points)
         .collect();
-    // Scored reward consumers are not fully integrated, so normal proposals
-    // remain explicitly unsupported while this typed lifecycle is checked.
-    assert!(!Resolution::ScoredCompetition(ScoredKind::WorldsFair).supported());
+    assert!(Resolution::ScoredCompetition(ScoredKind::WorldsFair).supported());
     game.systems.congress.scored.push(ScoredCompetition {
         kind: ScoredKind::WorldsFair,
         opened: game.turn,

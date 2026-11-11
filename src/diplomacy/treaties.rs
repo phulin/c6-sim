@@ -473,8 +473,8 @@ pub(super) fn accept_offer(game: &mut Game, offer: Offer) {
                 .entry(k.clone())
                 .or_default() -= n;
         }
+        crate::congress::add_favor(game, to, terms.diplomatic_favor);
         let p = game.players.get_mut(to).unwrap();
-        p.diplomatic_favor += terms.diplomatic_favor;
         for (k, n) in &terms.luxuries {
             *p.resources.entry(k.clone()).or_default() += n;
         }
@@ -1344,6 +1344,11 @@ pub fn record_city_capture(
     }
 }
 pub fn record_city_liberation(game: &mut Game, liberator: PlayerId, city: CityId) {
+    if game.cities.get(city).is_some_and(|city| {
+        city.owner == city.founder && city.owner != liberator
+    }) {
+        crate::congress::add_favor(game, liberator, 100);
+    }
     game.systems.diplomacy.occupations.remove(&city);
     let reduction = game
         .cities

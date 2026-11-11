@@ -1367,6 +1367,7 @@ pub fn stock_ruleset() -> Ruleset {
     crate::culture::install_rules(&mut rules);
     crate::diplomacy::install_rules(&mut rules);
     crate::environment::install_rules(&mut rules);
+    crate::congress::install_rules(&mut rules);
     crate::air::install_rules(&mut rules);
     crate::espionage::install_rules(&mut rules);
     crate::civilization::catalog::register(&mut rules);

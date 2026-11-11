@@ -54,6 +54,14 @@ mod tests {
 pub struct PublicView {
     pub actor: crate::ids::PlayerId,
     pub active: Vec<super::Enactment>,
+    /// Public leaderboards and clocks for the current and completed competitions.
+    #[serde(default)]
+    pub scored: Vec<super::ScoredCompetition>,
+    /// Only this actor's permanent prizes and unclaimed external-choice credits.
+    #[serde(default)]
+    pub bonuses: super::CompetitionBonuses,
+    #[serde(default)]
+    pub prize_credits: super::PrizeCredits,
     pub ballots: Vec<super::BallotOptions>,
     pub invitations: Vec<InvitationOptions>,
     pub aid: Vec<AidOptions>,
@@ -75,6 +83,9 @@ pub fn observe(
             .filter(|e| e.expires > game.turn)
             .cloned()
             .collect(),
+        scored: game.systems.congress.scored.clone(),
+        bonuses: game.systems.congress.bonuses.get(&actor).cloned().unwrap_or_default(),
+        prize_credits: game.systems.congress.prize_credits.get(&actor).cloned().unwrap_or_default(),
         ballots: super::ballot_options(rules, game, actor),
         ..Default::default()
     };

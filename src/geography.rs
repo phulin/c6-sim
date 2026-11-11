@@ -1000,9 +1000,8 @@ pub fn turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                 .any(|p| game.board.get(*p).is_some_and(|t| t.owner == Some(actor)))
     });
     if zhangye {
-        let p = game.players.get_mut(actor).unwrap();
         for key in ["general", "merchant"] {
-            *p.great_people_points.entry(key.into()).or_default() += 200;
+            crate::culture::earn_person_points(game, actor, key, 200);
         }
     }
     let units: Vec<_> = game

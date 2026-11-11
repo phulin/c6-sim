@@ -1,0 +1,789 @@
+//! Independent public-profile competition integration. No native parity claim.
+use c6_sim::{
+    congress::{self as c, Agenda, Resolution, ScoredKind, Session, Side, Target},
+    content::stock_ruleset,
+    culture::{self, Class},
+    engine::{self},
+    ids::*,
+    model::*,
+    production, query,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+};
+use std::collections::BTreeMap;
+
+fn fixture() -> (Ruleset, Game) {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            width: 24,
+            height: 16,
+            major_players: 4,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.turn = 20;
+    game.world.era = Era::Information;
+    for actor in [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)] {
+        let plot = game
+            .units
+            .get(game.players.get(actor).unwrap().units[0])
+            .unwrap()
+            .plot;
+        let city = game.cities.insert(City {
+            owner: actor,
+            founder: actor,
+            plot,
+            population: 4,
+            hp: 200,
+            loyalty: 100,
+            territory: [plot].into(),
+            ..Default::default()
+        });
+        let player = game.players.get_mut(actor).unwrap();
+        player.cities.push(city);
+        player.capital = Some(city);
+        player.era = Era::Information;
+        player.diplomatic_favor = 1000;
+        player
+            .met
+            .extend([PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)]);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.city = Some(city);
+        district(&mut game, city, "city_center", &[]);
+    }
+    game.players.get_mut(PlayerId(0)).unwrap().civilization = "sweden".into();
+    (rules, game)
+}
+
+fn district(game: &mut Game, city: CityId, kind: &str, buildings: &[&str]) -> DistrictId {
+    let center = game.cities.get(city).unwrap().plot;
+    let plot = if kind == "city_center" {
+        center
+    } else {
+        game.board
+            .neighbors(center)
+            .into_iter()
+            .find(|plot| {
+                let tile = game.board.get(*plot).unwrap();
+                tile.city.is_none() && tile.district.is_none()
+            })
+            .unwrap()
+    };
+    let owner = game.cities.get(city).unwrap().owner;
+    let district = game.districts.insert(District {
+        city,
+        plot,
+        kind: kind.into(),
+        buildings: buildings.iter().map(|key| (*key).into()).collect(),
+        ..Default::default()
+    });
+    let c = game.cities.get_mut(city).unwrap();
+    c.districts.push(district);
+    c.territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(owner);
+    tile.district = Some(district);
+    tile.terrain = Terrain::Grassland;
+    tile.feature = None;
+    district
+}
+
+fn vote(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: c::Command) {
+    c::validate(rules, game, actor, &command).unwrap();
+    c::apply(rules, game, actor, command);
+}
+
+/// Find this category via ordinary scheduling, then use only the exposed ballots.
+fn start(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
+    for seed in 0..256 {
+        game.systems.congress.session = None;
+        game.systems.congress.last_session = 0;
+        game.rng.gameplay = c6_sim::rng::Rng::new(seed);
+        c::on_round(rules, game);
+        if game
+            .systems
+            .congress
+            .session
+            .as_ref()
+            .unwrap()
+            .agenda
+            .iter()
+            .any(|agenda| agenda.resolution == Resolution::ScoredCompetition(kind))
+        {
+            break;
+        }
+    }
+    assert!(
+        game.systems
+            .congress
+            .session
+            .as_ref()
+            .unwrap()
+            .agenda
+            .iter()
+            .any(|agenda| agenda.resolution == Resolution::ScoredCompetition(kind))
+    );
+    for actor in [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)] {
+        for option in c::ballot_options(rules, game, actor) {
+            let command = if option.resolution == Resolution::ScoredCompetition(kind) {
+                c::Command::Vote {
+                    agenda: option.agenda,
+                    side: if actor == PlayerId(3) {
+                        Side::B
+                    } else {
+                        Side::A
+                    },
+                    target: Target::Competition(kind),
+                    votes: 1,
+                }
+            } else {
+                c::Command::Abstain {
+                    agenda: option.agenda,
+                }
+            };
+            vote(rules, game, actor, command);
+        }
+    }
+    assert!(game.systems.congress.session.is_none());
+    assert_eq!(
+        game.systems.congress.scored.last().unwrap().members,
+        [PlayerId(0), PlayerId(1), PlayerId(2)]
+    );
+}
+
+fn finish(rules: &Ruleset, game: &mut Game) {
+    game.turn = game.systems.congress.scored.last().unwrap().deadline;
+    c::on_round(rules, game);
+}
+
+fn complete(rules: &Ruleset, game: &mut Game, city: CityId, project: &str) {
+    production::select(rules, game, city, Production::Project(project.into())).unwrap();
+    let cost = rules.projects[project].cost;
+    production::add(rules, game, city, cost).unwrap();
+    assert!(engine::complete_city_production(
+        rules,
+        game,
+        city,
+        &mut vec![]
+    ));
+    let actor = game.cities.get(city).unwrap().owner;
+    let mut sim = c6_sim::Simulator {
+        rules: std::sync::Arc::new(rules.clone()),
+        game: game.clone(),
+    };
+    // A normal policy command drains the shared semantic-event checkpoint.
+    sim.execute(
+        actor,
+        engine::Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    *game = sim.game;
+}
+
+#[test]
+fn every_ordinary_category_schedules_and_waits_for_external_ballots() {
+    for kind in ScoredKind::ALL {
+        let (rules, mut game) = fixture();
+        start(&rules, &mut game, kind);
+        assert_eq!(
+            game.players
+                .get(PlayerId(0))
+                .unwrap()
+                .diplomatic_victory_points,
+            0
+        );
+        let saved = serde_json::to_string(&game).unwrap();
+        let restored: Game = serde_json::from_str(&saved).unwrap();
+        c::validate_state(&rules, &restored).unwrap();
+        let rng = serde_json::to_string(&game.rng).unwrap();
+        let public = c::observe(&rules, &game, PlayerId(3));
+        assert_eq!(public.scored[0].kind, kind);
+        assert_eq!(public.scored[0].deadline, game.turn + 30);
+        assert_eq!(serde_json::to_string(&game.rng).unwrap(), rng);
+    }
+    let (rules, mut game) = fixture();
+    game.world.era = Era::Industrial;
+    game.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
+    c::on_round(&rules, &mut game);
+    assert!(
+        game.systems
+            .congress
+            .session
+            .as_ref()
+            .unwrap()
+            .agenda
+            .iter()
+            .all(|agenda| !matches!(agenda.resolution, Resolution::ScoredCompetition(_)))
+    );
+    for kind in [
+        ScoredKind::NobelPeace,
+        ScoredKind::NobelPhysics,
+        ScoredKind::NobelLiterature,
+    ] {
+        assert!(!kind.available_in(Era::Industrial, false));
+        assert!(kind.available_in(Era::Industrial, true));
+    }
+    assert!(!ScoredKind::WorldsFair.available_in(Era::Industrial, true));
+    assert!(!ScoredKind::WorldGames.available_in(Era::Modern, true));
+    assert!(!ScoredKind::InternationalSpaceStation.available_in(Era::Atomic, true));
+}
+
+#[test]
+fn rejection_and_unanswered_ballots_never_enroll_or_start() {
+    let (rules, mut game) = fixture();
+    game.systems.congress.session = Some(Session {
+        opened: game.turn,
+        participants: vec![PlayerId(0), PlayerId(1)],
+        agenda: vec![Agenda {
+            resolution: Resolution::ScoredCompetition(ScoredKind::WorldGames),
+            ballots: BTreeMap::new(),
+        }],
+    });
+    vote(
+        &rules,
+        &mut game,
+        PlayerId(0),
+        c::Command::Vote {
+            agenda: 0,
+            side: Side::B,
+            target: Target::Competition(ScoredKind::WorldGames),
+            votes: 1,
+        },
+    );
+    game.turn += 100;
+    c::on_round(&rules, &mut game);
+    assert!(game.systems.congress.scored.is_empty());
+    assert!(c::pending_decision(&game, PlayerId(1)).is_some());
+    vote(
+        &rules,
+        &mut game,
+        PlayerId(1),
+        c::Command::Abstain { agenda: 0 },
+    );
+    assert!(game.systems.congress.scored.is_empty());
+}
+
+#[test]
+fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let city = game.players.get(actor).unwrap().cities[0];
+    let campus = district(&mut game, city, "observatory", &[]);
+    let stadium = district(&mut game, city, "entertainment_complex", &["stadium"]);
+    assert!(!c::competition_project_allowed(
+        &game,
+        actor,
+        "train_athletes"
+    ));
+    assert!(
+        query::can_produce(
+            &rules,
+            &game,
+            city,
+            &Production::Project("train_athletes".into())
+        )
+        .is_err()
+    );
+    start(&rules, &mut game, ScoredKind::WorldGames);
+    assert!(
+        query::can_produce(
+            &rules,
+            &game,
+            city,
+            &Production::Project("train_athletes".into())
+        )
+        .is_ok()
+    );
+    assert!(
+        query::can_produce(
+            &rules,
+            &game,
+            game.players.get(PlayerId(3)).unwrap().cities[0],
+            &Production::Project("train_athletes".into())
+        )
+        .is_err()
+    );
+    complete(&rules, &mut game, city, "train_athletes");
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 50_000);
+    game.districts
+        .get_mut(stadium)
+        .unwrap()
+        .buildings
+        .set_pillaged("stadium", true);
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 51_000);
+    c::on_round(&rules, &mut game);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 51_000);
+    let before = culture::tourism_sources_in_city(&rules, &game, actor, city).secular;
+    finish(&rules, &mut game);
+    assert_eq!(
+        culture::tourism_sources_in_city(&rules, &game, actor, city).secular - before,
+        200
+    );
+    game.districts
+        .get_mut(stadium)
+        .unwrap()
+        .buildings
+        .set_pillaged("stadium", false);
+    assert_eq!(c::competition_tourism(&rules, &game, city), 400);
+    game.districts.get_mut(campus).unwrap().pillaged = true;
+    assert_eq!(c::competition_tourism(&rules, &game, city), 200);
+    assert!(!c::competition_project_allowed(
+        &game,
+        actor,
+        "train_athletes"
+    ));
+    let snapshot = serde_json::to_string(&game).unwrap();
+    c::on_round(&rules, &mut game);
+    assert_eq!(serde_json::to_string(&game).unwrap(), snapshot);
+    assert_eq!(
+        game.players.get(actor).unwrap().diplomatic_victory_points,
+        1
+    );
+    assert_eq!(c::observe(&rules, &game, actor).bonuses.athletic_tourism, 2);
+}
+
+#[test]
+fn climate_scores_raw_emissions_and_decommission_removes_the_actual_plant() {
+    for plant in ["coal_power_plant", "oil_power_plant", "nuclear_power_plant"] {
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let city = game.players.get(actor).unwrap().cities[0];
+        let project = format!("decommission_{plant}");
+        start(&rules, &mut game, ScoredKind::ClimateAccords);
+        assert!(
+            query::can_produce(&rules, &game, city, &Production::Project(project.clone())).is_err()
+        );
+        let zone = district(&mut game, city, "industrial_zone", &[plant]);
+        game.systems.environment.reactor_age.insert(zone, 12);
+        complete(&rules, &mut game, city, &project);
+        assert!(
+            !game
+                .districts
+                .get(zone)
+                .unwrap()
+                .buildings
+                .is_installed(plant)
+        );
+        assert!(!game.systems.environment.reactor_age.contains_key(&zone));
+        assert_eq!(game.systems.congress.scored[0].scores[&actor], 100_000);
+        assert!(
+            query::can_produce(&rules, &game, city, &Production::Project(project.clone())).is_err()
+        );
+        game.systems.environment.emissions.insert(PlayerId(3), 1234);
+        game.turn += 1;
+        c::on_round(&rules, &mut game);
+        assert_eq!(game.systems.congress.scored[0].scores[&actor], 101_234);
+        let mut replay: Game =
+            serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        finish(&rules, &mut game);
+        finish(&rules, &mut replay);
+        assert_eq!(
+            serde_json::to_string(&game).unwrap(),
+            serde_json::to_string(&replay).unwrap()
+        );
+        assert_eq!(
+            game.players.get(actor).unwrap().diplomatic_victory_points,
+            2
+        );
+        assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, 1100);
+    }
+}
+
+#[test]
+fn gp_income_filters_nobel_classes_and_fair_prices_all_future_recruits() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let city = game.players.get(actor).unwrap().cities[0];
+    district(&mut game, city, "campus", &["library"]);
+    start(&rules, &mut game, ScoredKind::WorldsFair);
+    culture::on_player_turn(&rules, &mut game, actor);
+    assert!(game.systems.congress.scored[0].scores[&actor] > 0);
+    let definition = culture::candidate(&game, Class::Scientist).unwrap().clone();
+    let before = culture::recruitment_cost(&game, actor, &definition);
+    let gold_before = culture::patronage_cost(&game, actor, &definition);
+    let faith_before = culture::faith_patronage_cost(&rules, &game, actor, &definition);
+    finish(&rules, &mut game);
+    let price = culture::recruitment_cost(&game, actor, &definition);
+    assert_eq!(price, before.saturating_sub(10_000).max(0));
+    assert!(culture::patronage_cost(&game, actor, &definition) < gold_before);
+    assert!(culture::faith_patronage_cost(&rules, &game, actor, &definition) < faith_before);
+    culture::grant_person(&rules, &mut game, actor, Class::Scientist).unwrap();
+    let next = culture::candidate(&game, Class::Scientist).unwrap();
+    let mut baseline = game.clone();
+    baseline.systems.congress.bonuses.clear();
+    assert_eq!(
+        culture::recruitment_cost(&game, actor, next),
+        culture::recruitment_cost(&baseline, actor, next)
+            .saturating_sub(10_000)
+            .max(0)
+    );
+    for (kind, included, excluded) in [
+        (ScoredKind::NobelPhysics, Class::Scientist, Class::Writer),
+        (ScoredKind::NobelLiterature, Class::Writer, Class::Engineer),
+    ] {
+        let (rules, mut game) = fixture();
+        start(&rules, &mut game, kind);
+        c::on_gp_points(&mut game, actor, included, 123);
+        c::on_gp_points(&mut game, actor, excluded, 456);
+        c::on_gp_points(&mut game, PlayerId(3), included, 999);
+        assert_eq!(game.systems.congress.scored[0].scores[&actor], 1230);
+        assert!(
+            !game.systems.congress.scored[0]
+                .scores
+                .contains_key(&PlayerId(3))
+        );
+    }
+}
+
+#[test]
+fn nobel_peace_counts_income_and_awards_existing_class_people() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    start(&rules, &mut game, ScoredKind::NobelPeace);
+    c6_sim::systems::on_player_turn(&rules, &mut game, actor);
+    assert!(game.systems.congress.scored[0].scores[&actor] > 0);
+    let score = game.systems.congress.scored[0].scores[&actor];
+    let city = game.players.get(actor).unwrap().cities[0];
+    c6_sim::environment::project_completed(&mut game, actor, city, "carbon_recapture");
+    assert_eq!(
+        game.systems.congress.scored[0].scores[&actor],
+        score + 30_000
+    );
+    finish(&rules, &mut game);
+    for class in [
+        Class::Musician,
+        Class::Scientist,
+        Class::Engineer,
+        Class::Artist,
+    ] {
+        assert!(
+            game.systems.culture.people.iter().any(|person| {
+                person.owner == actor
+                    && culture::roster()
+                        .iter()
+                        .any(|d| d.id == person.definition && d.class == class)
+            }),
+            "missing {class:?}"
+        );
+    }
+    assert_eq!(
+        game.players.get(actor).unwrap().diplomatic_victory_points,
+        1
+    );
+}
+
+#[test]
+fn nobel_physics_resources_and_literature_prices_apply_to_real_domains() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let city = game.players.get(actor).unwrap().cities[0];
+    district(&mut game, city, "campus", &["madrasa", "research_lab"]);
+    let plot = game.cities.get(city).unwrap().plot;
+    game.board.get_mut(plot).unwrap().resource = Some("iron".into());
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("bronze_working".into());
+    let income = c6_sim::unit_economy::resource_income(&rules, &game, actor)["iron"];
+    start(&rules, &mut game, ScoredKind::NobelPhysics);
+    c::on_gp_points(&mut game, actor, Class::Scientist, 100);
+    let boosts = game.players.get(actor).unwrap().boosted_techs.len();
+    finish(&rules, &mut game);
+    assert_eq!(
+        game.players.get(actor).unwrap().boosted_techs.len(),
+        boosts + 2
+    );
+    assert_eq!(
+        c6_sim::unit_economy::resource_income(&rules, &game, actor)["iron"],
+        income + 2
+    );
+
+    start(&rules, &mut game, ScoredKind::NobelLiterature);
+    let price = c6_sim::rock_bands::purchase_cost(&game, actor);
+    c::on_gp_points(&mut game, actor, Class::Writer, 100);
+    finish(&rules, &mut game);
+    assert_eq!(
+        c6_sim::rock_bands::purchase_cost(&game, actor),
+        price * 80 / 100
+    );
+    assert_eq!(c::rock_album_sales(&game, actor), 125);
+}
+
+#[test]
+fn iss_passive_and_project_scores_propagate_space_prizes() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let city = game.players.get(actor).unwrap().cities[0];
+    district(&mut game, city, "seowon", &[]);
+    let spaceport = district(&mut game, city, "spaceport", &[]);
+    start(&rules, &mut game, ScoredKind::InternationalSpaceStation);
+    complete(&rules, &mut game, city, "train_astronauts");
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 36_000);
+    game.districts.get_mut(spaceport).unwrap().construction =
+        production::ConstructionStatus::Placed;
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 37_000);
+    finish(&rules, &mut game);
+    assert_eq!(c::expedition_speed_bonus(&game, actor), 3);
+    assert_eq!(c::space_production_bonus(&game, actor), 40);
+}
+
+#[test]
+fn dead_members_receive_neither_event_scores_nor_prizes() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    start(&rules, &mut game, ScoredKind::NobelPeace);
+    c::add_favor(&mut game, actor, 100);
+    game.players.get_mut(actor).unwrap().alive = false;
+    c::add_favor(&mut game, actor, 100);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 100_000);
+    finish(&rules, &mut game);
+    assert_eq!(
+        game.players.get(actor).unwrap().diplomatic_victory_points,
+        0
+    );
+    assert!(!game.systems.congress.bonuses.contains_key(&actor));
+}
+
+#[test]
+fn only_explicit_liberation_grants_favor_for_city_states_and_major_cities() {
+    use c6_sim::systems::{self, CaptureDisposition, PendingCapture, SystemCommand};
+    for kind in [PlayerKind::Major, PlayerKind::CityState] {
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let founder = PlayerId(3);
+        game.players.get_mut(founder).unwrap().kind = kind;
+        start(&rules, &mut game, ScoredKind::NobelPeace);
+        let city = game.players.get(founder).unwrap().cities[0];
+        engine::transfer_city(&mut game, city, actor).unwrap();
+        let favor = game.players.get(actor).unwrap().diplomatic_favor;
+        let mut sim = c6_sim::Simulator {
+            rules: std::sync::Arc::new(rules),
+            game,
+        };
+        for disposition in [CaptureDisposition::Keep, CaptureDisposition::Liberate] {
+            sim.game.systems.pending_captures.insert(
+                city,
+                PendingCapture {
+                    captor: actor,
+                    previous_owner: founder,
+                },
+            );
+            sim.execute(
+                actor,
+                engine::Command::System(SystemCommand::ResolveCapturedCity { city, disposition }),
+            )
+            .unwrap();
+            let expected = if disposition == CaptureDisposition::Keep {
+                0
+            } else {
+                100
+            };
+            assert_eq!(
+                sim.game.players.get(actor).unwrap().diplomatic_favor,
+                favor + expected
+            );
+            assert_eq!(
+                sim.game.systems.congress.scored[0].scores[&actor],
+                i64::from(expected) * 1000
+            );
+            assert!(
+                systems::validate(
+                    &sim.rules,
+                    &sim.game,
+                    actor,
+                    &SystemCommand::ResolveCapturedCity { city, disposition }
+                )
+                .is_err()
+            );
+        }
+        assert_eq!(sim.game.cities.get(city).unwrap().owner, founder);
+    }
+}
+
+#[test]
+fn literature_prize_changes_concert_tourism_for_an_already_purchased_band() {
+    use c6_sim::rock_bands::{self, Command};
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let city = game.players.get(actor).unwrap().cities[0];
+    let foreign = game.players.get(PlayerId(3)).unwrap().cities[0];
+    let venue = district(&mut game, foreign, "theater_square", &["amphitheater"]);
+    let player = game.players.get_mut(actor).unwrap();
+    player.faith = 500_000;
+    player.civics.insert("cold_war".into());
+    let purchase = Command::Purchase {
+        city,
+        name: "Public Competition".into(),
+    };
+    rock_bands::validate(&rules, &game, actor, &purchase).unwrap();
+    rock_bands::apply(&rules, &mut game, actor, purchase);
+    let unit = *game.systems.culture.rock_bands.bands.keys().next().unwrap();
+    game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(4);
+    let promotion = game.systems.culture.rock_bands.bands[&unit].offered[0];
+    let promote = Command::Promote { unit, promotion };
+    rock_bands::validate(&rules, &game, actor, &promote).unwrap();
+    rock_bands::apply(&rules, &mut game, actor, promote);
+    start(&rules, &mut game, ScoredKind::NobelLiterature);
+    c::on_gp_points(&mut game, actor, Class::Writer, 100);
+    finish(&rules, &mut game);
+    let plot = game.districts.get(venue).unwrap().plot;
+    let band = game.units.get_mut(unit).unwrap();
+    band.plot = plot;
+    band.movement = c6_sim::MovementPoints::from_whole(4);
+    let base = i64::from(rock_bands::venue(&rules, &game, unit).unwrap().base_tourism);
+    let mut baseline = game.clone();
+    baseline.systems.congress.bonuses.clear();
+    for state in [&mut game, &mut baseline] {
+        let concert = Command::Concert { unit };
+        rock_bands::validate(&rules, state, actor, &concert).unwrap();
+        rock_bands::apply(&rules, state, actor, concert);
+    }
+    let actual = game.systems.culture.rock_bands.concerts.last().unwrap();
+    let original = baseline.systems.culture.rock_bands.concerts.last().unwrap();
+    assert_eq!(actual.stars, original.stars);
+    assert_eq!(actual.retired, original.retired);
+    assert_eq!(actual.tourism - original.tourism, base * 125);
+    assert_eq!(game.rng, baseline.rng);
+}
+
+#[test]
+fn thirty_round_clock_replays_and_prizes_do_not_score_the_closed_competition() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let city = game.players.get(actor).unwrap().cities[0];
+    district(&mut game, city, "entertainment_complex", &["stadium"]);
+    start(&rules, &mut game, ScoredKind::WorldGames);
+    for _ in 0..15 {
+        game.turn += 1;
+        c::on_round(&rules, &mut game);
+        c::on_round(&rules, &mut game);
+    }
+    let mut replay: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+    for state in [&mut game, &mut replay] {
+        for _ in 0..15 {
+            state.turn += 1;
+            c::on_round(&rules, state);
+            c::on_round(&rules, state);
+        }
+        assert_eq!(state.systems.congress.scored[0].scores[&actor], 30_000);
+        assert!(state.systems.congress.scored[0].resolved);
+    }
+    assert_eq!(
+        serde_json::to_string(&game).unwrap(),
+        serde_json::to_string(&replay).unwrap()
+    );
+
+    let (rules, mut game) = fixture();
+    start(&rules, &mut game, ScoredKind::NobelPeace);
+    c::add_favor(&mut game, actor, 1);
+    finish(&rules, &mut game);
+    // Swedish favor from the four real prize recruitments cannot reenter this score.
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 1000);
+}
+
+#[test]
+fn prepared_harvest_completes_only_an_active_competition_project() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let city = game.players.get(actor).unwrap().cities[0];
+    start(&rules, &mut game, ScoredKind::WorldGames);
+    production::select(
+        &rules,
+        &mut game,
+        city,
+        Production::Project("train_athletes".into()),
+    )
+    .unwrap();
+    production::add(
+        &rules,
+        &mut game,
+        city,
+        rules.projects["train_athletes"].cost - 1000,
+    )
+    .unwrap();
+    let center = game.cities.get(city).unwrap().plot;
+    let plot = game
+        .board
+        .neighbors(center)
+        .into_iter()
+        .find(|plot| {
+            let tile = game.board.get(*plot).unwrap();
+            tile.city.is_none() && tile.district.is_none()
+        })
+        .unwrap();
+    game.cities.get_mut(city).unwrap().territory.insert(plot);
+    *game.board.get_mut(plot).unwrap() = Plot {
+        owner: Some(actor),
+        terrain: Terrain::Grassland,
+        resource: Some("stone".into()),
+        ..Default::default()
+    };
+    let builder = game.units.insert(Unit {
+        owner: actor,
+        kind: "builder".into(),
+        plot,
+        hp: 100,
+        charges: 3,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    let player = game.players.get_mut(actor).unwrap();
+    player.units.push(builder);
+    player.technologies.insert("masonry".into());
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut expired = game.clone();
+    finish(&rules, &mut expired);
+    let mut active = c6_sim::Simulator {
+        rules: std::sync::Arc::new(rules.clone()),
+        game,
+    };
+    let mut expired = c6_sim::Simulator {
+        rules: active.rules.clone(),
+        game: expired,
+    };
+    for sim in [&mut active, &mut expired] {
+        sim.execute(actor, engine::Command::HarvestResource { builder, city })
+            .unwrap();
+        assert!(sim.game.board.get(plot).unwrap().resource.is_none());
+        assert_eq!(sim.game.units.get(builder).unwrap().charges, 2);
+    }
+    assert_eq!(
+        active.game.systems.congress.scored[0].scores[&actor],
+        50_000
+    );
+    assert_eq!(
+        active.game.cities.get(city).unwrap().completed_projects["train_athletes"],
+        1
+    );
+    assert_eq!(expired.game.systems.congress.scored[0].scores[&actor], 0);
+    assert!(
+        !expired
+            .game
+            .cities
+            .get(city)
+            .unwrap()
+            .completed_projects
+            .contains_key("train_athletes")
+    );
+    assert!(!c::competition_project_allowed(
+        &expired.game,
+        actor,
+        "train_athletes"
+    ));
+}

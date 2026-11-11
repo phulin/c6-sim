@@ -33,11 +33,11 @@ pub(crate) fn settle_recurring_yields(r: &Ruleset, g: &mut Game, actor: PlayerId
             .get(&p.government)
             .map_or(0, |d| d.wildcard_slots + d.diplomatic_slots)
             + crate::civilization::traits::extra_policy_slots(r, &p)[3];
-        g.players.get_mut(actor).unwrap().diplomatic_favor += slots as i32;
+        crate::congress::add_favor(g, actor, slots as i32);
     }
     if has(r, &p, Trait::FourFacesPeace) {
         let tourism = crate::culture::tourism(r, g, actor);
-        g.players.get_mut(actor).unwrap().diplomatic_favor += tourism / 10000;
+        crate::congress::add_favor(g, actor, tourism / 10000);
     }
 }
 

@@ -320,7 +320,7 @@ pub(super) fn respond_promise(game: &mut Game, index: u32, accept: bool) {
     }
     let (victim, offender) = (p.to, p.by);
     if accept {
-        game.players.get_mut(offender).unwrap().diplomatic_favor += 30;
+        crate::congress::add_favor(game, offender, 30);
     } else {
         game.players.get_mut(victim).unwrap().diplomatic_favor += 30;
         add_grievances(game, victim, offender, 25, "promise refused");

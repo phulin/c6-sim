@@ -1668,10 +1668,7 @@ pub fn on_citystate_event(
                 } else {
                     "general"
                 };
-                if let Some(p) = game.players.get_mut(*actor) {
-                    *p.great_people_points.entry(class.into()).or_default() +=
-                        victim_strength.max(&0) * 25;
-                }
+                crate::culture::earn_person_points(game, *actor, class, victim_strength.max(&0) * 25);
             }
         }
         GameEvent::ReligionConverted { actor, city, .. }

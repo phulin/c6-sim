@@ -64,6 +64,7 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
             continue;
         };
         let governor = crate::diplomacy::strategic_extraction_bonus(game, id);
+        let competition = crate::congress::resource_accumulation_bonus(rules, game, id);
         for &plot in &city.territory {
             let Some(tile) = game
                 .board
@@ -95,6 +96,7 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
                     rules, game, actor, key, plot, base,
                 )
                 + crate::environment::resource_extraction_bonus(game, actor, key);
+            let amount = amount.saturating_add(competition);
             add(&mut income, key, amount);
         }
     }

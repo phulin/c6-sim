@@ -251,7 +251,7 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
             }
         }
         for p in [a.a, a.b] {
-            game.players.get_mut(p).unwrap().diplomatic_favor += i32::from(a.level());
+            crate::congress::add_favor(game, p, i32::from(a.level()));
         }
         if a.kind == AllianceKind::Research && a.level() >= 2 {
             a.boost_elapsed += 1;
@@ -334,13 +334,7 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                         })
                         .collect();
                     for p in points {
-                        *game
-                            .players
-                            .get_mut(from)
-                            .unwrap()
-                            .great_people_points
-                            .entry(p.into())
-                            .or_default() += 100;
+                        crate::culture::earn_person_points(game, from, p, 100);
                     }
                 }
             }

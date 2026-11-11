@@ -113,7 +113,7 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
     let expedition_speed = crate::space_race::expedition_speed(rules, game, actor);
     let cities = game.players.get(actor).unwrap().cities.clone();
     for &id in &cities {
-        if crate::production::blocked_space_order(rules, game, id) {
+        if crate::production::blocked_project_order(rules, game, id) {
             game.cities.get_mut(id).unwrap().production = None;
             events.push(format!("City {} production became unavailable", id.0));
         } else if game.cities.contains(id)

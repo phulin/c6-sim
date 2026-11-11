@@ -1522,6 +1522,9 @@ pub(super) fn complete_production(
         }
         Production::Project(k) => {
             crate::air::on_project_completed(game, actor, &k);
+            if crate::congress::decommissioned_plant(&k).is_none() {
+                crate::congress::on_competition_project(game, actor, &k);
+            }
             if k == "create_product" {
                 crate::culture::product_project_completed(game, city);
             }
@@ -1537,7 +1540,7 @@ pub(super) fn complete_production(
             p.gold += d.completion_yields.gold;
             p.faith += d.completion_yields.faith;
             if let Some(class) = &d.great_person_class {
-                *p.great_people_points.entry(class.clone()).or_default() += d.great_person_points;
+                crate::culture::earn_person_points(game, actor, class, d.great_person_points);
             }
             research::credit_yields(
                 rules,
