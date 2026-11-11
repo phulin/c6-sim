@@ -491,6 +491,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             if game.cities.get(city).unwrap().owner == actor {
                 game.cities.get_mut(city).unwrap().governor = Some(kind.key().into());
             }
+            crate::congress::on_governor_changed(game, actor, kind.key());
         }
         Command::AssignGovernor { kind, city } => assign_governor(game, actor, kind, city),
         Command::PromoteGovernor { kind, promotion } => {
@@ -502,6 +503,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
                 .unwrap()
                 .promotions
                 .insert(promotion.key().into());
+            crate::congress::on_governor_changed(game, actor, kind.key());
         }
         Command::SendEnvoy { city_state } => {
             let p = game.players.get_mut(actor).unwrap();

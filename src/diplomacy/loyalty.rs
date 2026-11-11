@@ -11,6 +11,8 @@ pub struct LoyaltyBreakdown {
     pub policy: i32,
     pub governor_auras: i32,
     pub city_state: i32,
+    #[serde(default)]
+    pub congress: i32,
 }
 impl LoyaltyBreakdown {
     pub fn total(&self) -> i32 {
@@ -23,6 +25,7 @@ impl LoyaltyBreakdown {
             + self.policy
             + self.governor_auras
             + self.city_state
+            + self.congress
     }
 }
 pub fn loyalty_change(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
@@ -79,6 +82,7 @@ pub fn loyalty_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> LoyaltyB
         } else {
             0
         },
+        congress: crate::congress::loyalty_delta(game, c.owner),
         ..LoyaltyBreakdown::default()
     };
     use crate::ordinary_content::{

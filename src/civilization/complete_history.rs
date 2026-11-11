@@ -645,10 +645,29 @@ pub fn culture_bomb(g: &mut Game, actor: PlayerId, plot: PlotId, foreign: bool) 
         .filter(|(_, c)| c.owner == actor && g.board.distance(c.plot, plot).is_some_and(|d| d <= 3))
         .min_by_key(|(id, c)| (g.board.distance(c.plot, plot), *id))
         .map(|(id, _)| id);
-    let Some(city) = city else { return };
+    if let Some(city) = city {
+        city_culture_bomb(g, actor, city, plot, foreign);
+    }
+}
+
+pub(crate) fn city_culture_bomb(
+    g: &mut Game,
+    actor: PlayerId,
+    city: CityId,
+    plot: PlotId,
+    foreign: bool,
+) {
+    let Some(center) = g
+        .cities
+        .get(city)
+        .filter(|c| c.owner == actor)
+        .map(|c| c.plot)
+    else {
+        return;
+    };
     for id in g.board.neighbors(plot) {
         if g.board
-            .distance(g.cities.get(city).unwrap().plot, id)
+            .distance(center, id)
             .is_none_or(|d| d > 3)
         {
             continue;

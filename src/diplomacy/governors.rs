@@ -351,7 +351,7 @@ pub(super) fn validate_assignment(
         .find(|g| g.kind == kind.key())
         .ok_or("governor not appointed")?;
     if governor_recovering(g, game.turn) {
-        return Err("governor is recovering from espionage".into());
+        return Err("governor is recovering from neutralization".into());
     }
     if g.city == city {
         return Err("governor already has this assignment".into());
@@ -421,18 +421,34 @@ pub(crate) fn neutralize_governor(game: &mut Game, city: CityId, turns: u32) -> 
     let Some(owner) = game.cities.get(city).map(|c| c.owner) else {
         return false;
     };
-    let turn = game.turn;
-    let Some(g) = game.players.get_mut(owner).and_then(|player| {
-        player
-            .governors
-            .iter_mut()
-            .find(|g| g.city == Some(city) && g.established_turn <= turn)
-    }) else {
+    let Some(kind) = established_governor(game, city).map(|g| g.kind.clone()) else {
         return false;
     };
-    g.city = None;
-    g.established_turn = game.turn.saturating_add(turns);
-    game.cities.get_mut(city).unwrap().governor = None;
+    neutralize_assigned_governor(game, owner, &kind, turns)
+}
+
+pub(crate) fn neutralize_assigned_governor(
+    game: &mut Game,
+    actor: PlayerId,
+    kind: &str,
+    turns: u32,
+) -> bool {
+    let Some(governor) = game
+        .players
+        .get_mut(actor)
+        .and_then(|player| player.governors.iter_mut().find(|g| g.kind == kind))
+    else {
+        return false;
+    };
+    let Some(city) = governor.city.take() else {
+        return false;
+    };
+    governor.established_turn = game.turn.saturating_add(turns);
+    if let Some(city) = game.cities.get_mut(city)
+        && city.owner == actor
+    {
+        city.governor = None;
+    }
     true
 }
 

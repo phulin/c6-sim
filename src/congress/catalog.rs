@@ -56,7 +56,6 @@ pub const ROSTER: &[Resolution] = &[
 ];
 impl Resolution {
     /// Only effects with integrated production consumers enter ordinary play.
-    /// The remaining public catalog is explicit preparation during integration.
     pub fn supported(self) -> bool {
         matches!(
             self,
@@ -71,6 +70,17 @@ impl Resolution {
                 | Self::PolicyTreaty
                 | Self::ArmsControl
                 | Self::GlobalEnergyTreaty
+                | Self::WorldReligion
+                | Self::GovernanceDoctrine
+                | Self::HeritageOrganization
+                | Self::WorldIdeology
+                | Self::BorderControl
+                | Self::TreatyOrganization
+                | Self::Sovereignty
+                | Self::MigrationTreaty
+                | Self::DeforestationTreaty
+                | Self::PublicRelations
+                | Self::EspionagePact
         )
     }
     /// Public Wiki era ranges; selection weights remain an explicit approximation.
@@ -176,6 +186,8 @@ pub enum ClearableFeature {
     Marsh,
 }
 impl ClearableFeature {
+    pub const ALL: [Self; 3] = [Self::Woods, Self::Rainforest, Self::Marsh];
+
     pub fn feature(self) -> crate::model::Feature {
         match self {
             Self::Woods => crate::model::Feature::Woods,

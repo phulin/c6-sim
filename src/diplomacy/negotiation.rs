@@ -117,16 +117,26 @@ pub fn add_grievances(
             } else {
                 0
             };
-            (percent > 0).then_some((id, amount * percent / 100))
+            (percent > 0).then_some((id, (i64::from(amount) * i64::from(percent) / 100) as i32))
         })
         .collect();
-    append_grievances(game, victim, offender, amount, reason);
+    let adjusted = |game: &Game, victim, amount| {
+        let percent = (100 + crate::congress::grievance_percent(game, offender, victim)).max(0);
+        (i64::from(amount) * i64::from(percent) / 100).clamp(0, i64::from(i32::MAX)) as i32
+    };
+    append_grievances(
+        game,
+        victim,
+        offender,
+        adjusted(game, victim, amount),
+        reason,
+    );
     for (player, points) in sympathizers {
         append_grievances(
             game,
             player,
             offender,
-            points,
+            adjusted(game, player, points),
             "transgression against friend or ally",
         );
     }

@@ -429,6 +429,7 @@ pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         + crate::religion::population_growth_percent(game, city)
         + crate::diplomacy::growth_percent(game, city)
         + crate::diplomacy::citystate_growth_percent(game, city)
+        + crate::congress::growth_percent(game, c.owner)
         + crate::culture::corporation_city_bonus(game, city, crate::culture::IndustryBonus::Growth);
     (i64::from(housing)
         * i64::from(amenity)
@@ -499,6 +500,9 @@ pub fn advance_borders(
         return vec![];
     };
     let owner = c.owner;
+    if !crate::congress::border_growth_allowed(game, owner) {
+        return vec![];
+    }
     let percent = 100
         + crate::religion::border_growth_percent(game, owner)
         + crate::diplomacy::border_growth_percent(game, city);

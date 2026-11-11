@@ -166,6 +166,11 @@ fn can_found_from_view(o: &Observation, plot: PlotId) -> bool {
             && t.district.is_none()
             && t.wonder.is_none()
             && t.owner.is_none_or(|p| p == o.player_id)
+            && t.feature.is_none_or(|feature| {
+                o.domains.congress.as_ref().is_none_or(|congress| {
+                    crate::congress::feature_clear_allowed_from_laws(&congress.active, o.turn, feature)
+                })
+            })
     }) && !o.air.fallout.contains_key(&plot)
         && !o
             .geography

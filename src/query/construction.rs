@@ -113,6 +113,8 @@ pub struct ConstructionFacts {
     pub completed_wonders_known: bool,
     pub blocked_production: BTreeSet<PurchaseItem>,
     pub blocked_projects: BTreeSet<Key>,
+    #[serde(default)]
+    pub protected_features: BTreeSet<crate::congress::ClearableFeature>,
     pub original_capital_continent: Option<ContinentId>,
 }
 
@@ -227,6 +229,27 @@ mod price_entries {
     }
 }
 
+fn check_feature_clearing(
+    facts: &ConstructionFacts,
+    map: &PlacementMap<'_>,
+    plot: PlotId,
+    uncertain: &mut Option<String>,
+) -> Result<(), String> {
+    if facts.protected_features.is_empty() {
+        return Ok(());
+    }
+    require(
+        map.check(plot, |tile| {
+            !facts
+                .protected_features
+                .iter()
+                .any(|feature| tile.feature == Some(feature.feature()))
+        }),
+        "feature clearing banned by World Congress",
+        uncertain,
+    )
+}
+
 fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
     ConstructionFacts {
         completed_wonders: game
@@ -238,6 +261,10 @@ fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
             .cloned()
             .collect(),
         completed_wonders_known: true,
+        protected_features: crate::congress::ClearableFeature::ALL
+            .into_iter()
+            .filter(|feature| !crate::congress::feature_clear_allowed(game, feature.feature()))
+            .collect(),
         original_capital_continent: crate::geography::original_capital_continent(game, actor),
         ..Default::default()
     }
@@ -757,6 +784,9 @@ fn district_placement(
     {
         return Err("Mvemba cannot construct Holy Sites".into());
     }
+    if !has(rules, player, Trait::NineDragonRiverDelta) {
+        check_feature_clearing(facts, map, plot, uncertain)?;
+    }
     require(
         map.check(plot, |p| {
             p.owner == Some(c.owner)
@@ -885,6 +915,7 @@ fn wonder_placement(
     if !c.territory.contains(&plot) || facts.protected_plots.contains(&plot) {
         return Err("invalid wonder placement".into());
     }
+    check_feature_clearing(facts, map, plot, uncertain)?;
     let mountain = def.placement.contains(&WonderPlacement::Mountain);
     require(
         map.check(plot, |p| {

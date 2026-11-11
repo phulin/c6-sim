@@ -157,7 +157,7 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
 ) -> Result<PreparedAction<'r, C>, String> {
     let cmd = command.borrow();
     let p = game.players.get(actor).ok_or("player does not exist")?;
-    let mut blocking = blocking_obligations(game, actor);
+    let mut blocking = blocking_obligations(rules, game, actor);
     if let Some(priority) = blocking.clone().map(|need| need.priority()).max()
         && let Some(message) = priority.blocking_message()
     {
@@ -279,6 +279,11 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             )?;
             let plot = game.board.get(u.plot).ok_or("invalid plot")?;
             require(
+                plot.feature
+                    .is_none_or(|feature| crate::congress::feature_clear_allowed(game, feature)),
+                "feature clearing banned by World Congress",
+            )?;
+            require(
                 !matches!(
                     plot.terrain,
                     Terrain::Mountain | Terrain::Ocean | Terrain::Coast
@@ -383,12 +388,14 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
         }
         Command::RemoveFeature { builder: id } => {
             let u = builder(rules, game, actor, *id)?;
+            let Some(feature @ (Feature::Woods | Feature::Rainforest | Feature::Marsh)) =
+                game.board.get(u.plot).unwrap().feature
+            else {
+                return Err("feature cannot be removed".into());
+            };
             require(
-                matches!(
-                    game.board.get(u.plot).unwrap().feature,
-                    Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
-                ),
-                "feature cannot be removed",
+                crate::congress::feature_clear_allowed(game, feature),
+                "feature clearing banned by World Congress",
             )
         }
         Command::HarvestResource { builder, city } => {
@@ -517,10 +524,11 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
     .map(|_| PreparedAction::Legacy(command))
 }
 
-fn blocking_obligations(
-    game: &Game,
+fn blocking_obligations<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
     actor: PlayerId,
-) -> impl Iterator<Item = Obligation> + Clone + '_ {
+) -> impl Iterator<Item = Obligation> + Clone + 'a {
     let civilians = game
         .systems
         .tactics
@@ -535,7 +543,15 @@ fn blocking_obligations(
         .iter()
         .filter(move |(_, capture)| capture.captor == actor)
         .map(|(&city, _)| Obligation::CapturedCity(city));
-    civilians.chain(captures)
+    let policy = game
+        .players
+        .get(actor)
+        .is_some_and(|p| {
+            p.kind == PlayerKind::Major
+                && !crate::ordinary_content::policy_loadout_fits(rules, game, actor)
+        })
+        .then_some(Obligation::PolicyLoadout);
+    civilians.chain(captures).chain(policy)
 }
 
 pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Obligation> {
@@ -545,7 +561,7 @@ pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
     let Some(p) = game.players.get(actor) else {
         return vec![];
     };
-    let mut out: Vec<_> = blocking_obligations(game, actor).collect();
+    let mut out: Vec<_> = blocking_obligations(rules, game, actor).collect();
     if p.kind != PlayerKind::Major {
         return out;
     }
@@ -866,8 +882,14 @@ fn apply_legacy(
         }
         Command::RemoveFeature { builder } => {
             let plot = game.units.get(builder).unwrap().plot;
+            let feature = game
+                .board
+                .get_mut(plot)
+                .unwrap()
+                .feature
+                .take()
+                .expect("validated feature");
             crate::environment::record_feature_cleared(game);
-            game.board.get_mut(plot).unwrap().feature = None;
             let city = game
                 .cities
                 .iter()
@@ -875,6 +897,9 @@ fn apply_legacy(
                 .map(|(id, _)| id);
             if let Some(id) = city {
                 let amount = 2000 * (100 + crate::diplomacy::harvest_percent(game, id)) / 100;
+                let gold = crate::congress::feature_clear_gold(game, feature, 0, amount);
+                let p = game.players.get_mut(actor).unwrap();
+                p.gold = p.gold.saturating_add(gold);
                 crate::production::add(rules, game, id, amount).expect("valid production bank");
             }
             consume_charge(game, builder);

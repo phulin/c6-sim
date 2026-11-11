@@ -94,6 +94,7 @@ pub enum Obligation {
     Civilian(UnitId),
     SpyEscape(UnitId),
     Congress,
+    PolicyLoadout,
     Dedication,
     Research,
     Civic,
@@ -104,6 +105,7 @@ pub enum Obligation {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ObligationPriority {
     BeforeEndTurn,
+    PolicyLoadout,
     Civilian,
     CapturedCity,
 }
@@ -113,6 +115,7 @@ impl ObligationPriority {
         match self {
             Self::CapturedCity => Some("resolve captured city disposition before other actions"),
             Self::Civilian => Some("resolve captured civilian disposition before other actions"),
+            Self::PolicyLoadout => Some("resolve policy loadout before other actions"),
             Self::BeforeEndTurn => None,
         }
     }
@@ -127,6 +130,7 @@ impl Obligation {
         match self {
             Self::CapturedCity(_) => ObligationPriority::CapturedCity,
             Self::Civilian(_) => ObligationPriority::Civilian,
+            Self::PolicyLoadout => ObligationPriority::PolicyLoadout,
             _ => ObligationPriority::BeforeEndTurn,
         }
     }
@@ -135,7 +139,8 @@ impl Obligation {
         use crate::systems::SystemCommand as S;
         match (self, command) {
             (Self::Research, Command::ChooseResearch { .. })
-            | (Self::Civic, Command::ChooseCivic { .. }) => true,
+            | (Self::Civic, Command::ChooseCivic { .. })
+            | (Self::PolicyLoadout, Command::SetPolicies { .. }) => true,
             (Self::Production(a), Command::SetProduction { city, .. }) => a == city,
             (Self::CapturedCity(a), Command::System(S::ResolveCapturedCity { city, .. })) => {
                 a == city

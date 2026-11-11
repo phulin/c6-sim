@@ -191,7 +191,8 @@ pub fn city_state_definition(key: &str) -> Option<&'static CityStateDefinition> 
 }
 pub fn has_suzerain_ability(game: &Game, actor: PlayerId, ability: SuzerainAbility) -> bool {
     game.systems.diplomacy.city_states.iter().any(|(&id, s)| {
-        city_state_definition(s.identity.key()).is_some_and(|d| d.ability == ability)
+        crate::congress::citystate_unique_allowed(game, s.category)
+            && city_state_definition(s.identity.key()).is_some_and(|d| d.ability == ability)
             && (suzerain(game, id) == Some(actor) || alliance_shared_suzerain(game, actor, id))
             && !crate::systems::is_at_war(game, actor, id)
     })
@@ -849,7 +850,9 @@ pub(crate) fn citystate_resource_income(
                 }
             }
         }
-        if sovereign && city_state_definition(state.identity.key())
+        if sovereign
+            && crate::congress::citystate_unique_allowed(game, state.category)
+            && city_state_definition(state.identity.key())
             .is_some_and(|definition| definition.ability == SuzerainAbility::Hattusa)
         {
             for key in rules.resources.keys() {

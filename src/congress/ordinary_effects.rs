@@ -29,9 +29,22 @@ pub fn district_culture_bomb(game: &Game, actor: PlayerId) -> bool {
 }
 pub fn on_district_completed(game: &mut Game, actor: PlayerId, district: DistrictId) {
     if district_culture_bomb(game, actor)
-        && let Some(plot) = game.districts.get(district).map(|d| d.plot)
+        && let Some((city, plot)) = game.districts.get(district).map(|d| (d.city, d.plot))
     {
-        crate::civilization::complete::culture_bomb(game, actor, plot, true);
+        crate::civilization::complete::city_culture_bomb(game, actor, city, plot, true);
+    }
+}
+pub(crate) fn on_event(game: &mut Game, event: &crate::engine::GameEvent) {
+    use crate::engine::GameEvent;
+    if let GameEvent::ProductionCompleted {
+        actor,
+        city,
+        item: Production::District { plot, .. },
+        ..
+    } = event
+        && district_culture_bomb(game, *actor)
+    {
+        crate::civilization::complete::city_culture_bomb(game, *actor, *city, *plot, true);
     }
 }
 pub fn government_wildcard_delta(game: &Game, government: &str) -> i32 {
@@ -113,8 +126,19 @@ pub fn mission_levels(game: &Game, mission: crate::espionage::Mission) -> i32 {
         * 2
 }
 pub fn feature_clear_allowed(game: &Game, feature: Feature) -> bool {
-    !laws(game, Resolution::DeforestationTreaty)
-        .any(|e| e.side == Side::B && matches!(e.target,Target::Feature(f) if f.feature()==feature))
+    feature_clear_allowed_from_laws(&game.systems.congress.active, game.turn, feature)
+}
+pub(crate) fn feature_clear_allowed_from_laws(
+    enactments: &[Enactment],
+    turn: u32,
+    feature: Feature,
+) -> bool {
+    !enactments.iter().any(|e| {
+        e.expires > turn
+            && e.resolution == Resolution::DeforestationTreaty
+            && e.side == Side::B
+            && matches!(e.target, Target::Feature(f) if f.feature() == feature)
+    })
 }
 pub fn feature_clear_gold(game: &Game, feature: Feature, food: i32, production: i32) -> i32 {
     if laws(game, Resolution::DeforestationTreaty)
@@ -147,13 +171,9 @@ pub(super) fn immediate_effect(game: &mut Game, e: &Enactment) {
             }
         }
         (Resolution::GovernanceDoctrine, Target::Governor(kind), Side::B) => {
-            let until = game.turn.saturating_add(scaled_turns(game, 6));
-            for (_, p) in game.players.iter_mut() {
-                for governor in &mut p.governors {
-                    if governor.kind == kind.key() {
-                        governor.established_turn = governor.established_turn.max(until);
-                    }
-                }
+            let turns = scaled_turns(game, 6);
+            for actor in majors(game) {
+                crate::diplomacy::neutralize_assigned_governor(game, actor, kind.key(), turns);
             }
         }
         _ => {}

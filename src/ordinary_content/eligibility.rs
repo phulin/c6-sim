@@ -189,6 +189,10 @@ pub fn policy_slots(rules: &Ruleset, game: &Game, actor: PlayerId) -> Result<[u3
         slots[3] = slots[3].saturating_add(slots[2]);
         slots[2] = 0;
     }
+    slots[3] = slots[3].saturating_add_signed(crate::congress::government_wildcard_delta(
+        game,
+        &p.government,
+    ));
     Ok(slots)
 }
 /// Own-player projection only. No other player's private policy, city or RNG state is exposed.
@@ -230,11 +234,35 @@ pub fn policy_loadout_allowed(
     if &unique == current {
         return Err("policies unchanged".into());
     }
-    let slots = policy_slots(rules, game, actor)?;
-    let mut used = [0u32; 4];
     for key in keys {
         policy_allowed(rules, game, actor, key)?;
-        let i = match rules.policies[key].slot {
+    }
+    if !policies_fit(rules, keys, policy_slots(rules, game, actor)?) {
+        return Err("government has no matching policy slot".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn policy_loadout_fits(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    let Some(player) = game.players.get(actor) else {
+        return false;
+    };
+    player.policies.is_empty()
+        || policy_slots(rules, game, actor)
+            .is_ok_and(|slots| policies_fit(rules, &player.policies, slots))
+}
+
+fn policies_fit<'a>(
+    rules: &Ruleset,
+    keys: impl IntoIterator<Item = &'a Key>,
+    slots: [u32; 4],
+) -> bool {
+    let mut used = [0u32; 4];
+    for key in keys {
+        let Some(policy) = rules.policies.get(key) else {
+            return false;
+        };
+        let i = match policy.slot {
             PolicySlot::Military => 0,
             PolicySlot::Economic => 1,
             PolicySlot::Diplomatic => 2,
@@ -247,8 +275,5 @@ pub fn policy_loadout_allowed(
             .map(|i| used[i].saturating_sub(slots[i]))
             .sum::<u32>(),
     );
-    if overflow > slots[3] {
-        return Err("government has no matching policy slot".into());
-    }
-    Ok(())
+    overflow <= slots[3]
 }

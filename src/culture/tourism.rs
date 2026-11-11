@@ -293,6 +293,8 @@ fn tourism_sources_in(
             }
         }
         n = n * i64::from(percent) / 100;
+        let congress_percent = 100 + crate::congress::work_tourism_percent(game, w.kind);
+        n = n.saturating_mul(i64::from(congress_percent.max(0))) / 100;
         if w.kind == WorkKind::Relic {
             out.religious += n;
         } else {

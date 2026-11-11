@@ -87,8 +87,9 @@ pub fn targets(rules: &Ruleset, game: &Game, resolution: Resolution) -> Vec<Targ
             .systems
             .diplomacy
             .city_states
-            .values()
-            .map(|state| CityStateType::from(state.category))
+            .iter()
+            .filter(|(id, _)| game.players.get(**id).is_some_and(|p| p.alive))
+            .map(|(_, state)| CityStateType::from(state.category))
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .map(Target::CityState)
@@ -100,24 +101,13 @@ pub fn targets(rules: &Ruleset, game: &Game, resolution: Resolution) -> Vec<Targ
                 .map(|key| Target::Building(key.into()))
                 .collect()
         }
-        Resolution::DeforestationTreaty => [
-            ClearableFeature::Woods,
-            ClearableFeature::Rainforest,
-            ClearableFeature::Marsh,
-        ]
-        .into_iter()
-        .map(Target::Feature)
-        .collect(),
+        Resolution::DeforestationTreaty => ClearableFeature::ALL
+            .into_iter()
+            .map(Target::Feature)
+            .collect(),
         Resolution::EspionagePact => crate::espionage::MISSIONS
             .iter()
-            .filter(|definition| {
-                !matches!(
-                    definition.mission,
-                    crate::espionage::Mission::GainSources
-                        | crate::espionage::Mission::Counterspy
-                        | crate::espionage::Mission::ListeningPost
-                )
-            })
+            .filter(|definition| definition.base_success < 100)
             .map(|definition| Target::Mission(definition.mission))
             .collect(),
         Resolution::ScoredCompetition(kind) => vec![Target::Competition(kind)],
@@ -216,7 +206,7 @@ pub(super) fn stored_target_valid(
         }
         (Resolution::EspionagePact, Target::Mission(mission)) => crate::espionage::MISSIONS
             .iter()
-            .any(|definition| definition.mission == *mission),
+            .any(|definition| definition.mission == *mission && definition.base_success < 100),
         (Resolution::ScoredCompetition(kind), Target::Competition(target)) => kind == *target,
         _ => false,
     }

@@ -42,7 +42,18 @@ pub fn reconcile(_rules: &Ruleset, game: &mut Game) {
         };
         if invalid || invalid_captor || invalid_escape || invalid_district {
             return_home(game, id);
-        } else if s.sources_until != 0 {
+            continue;
+        }
+        let forbidden_operation = match s.status {
+            MissionState::Active {
+                city,
+                owner,
+                mission,
+                ..
+            } if !crate::congress::mission_allowed(game, mission) => Some((city, owner)),
+            _ => None,
+        };
+        if s.sources_until != 0 {
             if let Some((city, host)) = location(&s.status) {
                 let source = game
                     .systems
@@ -60,6 +71,10 @@ pub fn reconcile(_rules: &Ruleset, game: &mut Game) {
                 .get_mut(&id)
                 .unwrap()
                 .sources_until = 0;
+        }
+        if let Some((city, owner)) = forbidden_operation {
+            game.systems.espionage.spies.get_mut(&id).unwrap().status =
+                MissionState::Ready { city, owner };
         }
     }
     let state = &mut game.systems.espionage;

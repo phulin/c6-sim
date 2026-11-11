@@ -55,7 +55,11 @@ pub fn from_observation(rules: &Ruleset, o: &crate::visibility::Observation) -> 
             out.push(
                 ActionFamily::PolicyLoadout(options),
                 Availability::Known,
-                vec![],
+                o.pending_obligations
+                    .iter()
+                    .filter(|need| **need == crate::engine::Obligation::PolicyLoadout)
+                    .cloned()
+                    .collect(),
             );
         }
     } else if o.player.kind == crate::model::PlayerKind::Major {

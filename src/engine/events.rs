@@ -141,6 +141,7 @@ pub(super) fn settle_semantic_effects(rules: &Ruleset, game: &mut Game, trace: &
                 format!("Researched {key}")
             });
         }
+        crate::congress::on_event(game, &event);
         trace.extend(crate::ordinary_content::on_event(rules, game, &event));
         crate::culture::on_great_people_event(rules, game, &event);
         crate::geography::on_event(rules, game, &event);

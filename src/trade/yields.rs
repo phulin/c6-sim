@@ -125,6 +125,21 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
     }
     let foreign = a.owner != b.owner;
     let mut out = districts(rules, game, route.destination, foreign);
+    if foreign
+        && let Some(state) = game.systems.diplomacy.city_states.get(&b.owner)
+    {
+        use crate::diplomacy::CityStateCategory::*;
+        let yield_amount = match state.category {
+            Scientific => &mut out.science,
+            Cultural => &mut out.culture,
+            Religious => &mut out.faith,
+            Militaristic | Industrial => &mut out.production,
+            Trade => &mut out.gold,
+        };
+        let percent = crate::congress::citystate_route_yield_percent(game, state.category);
+        *yield_amount = (i64::from(*yield_amount) * i64::from(100 + percent) / 100)
+            .clamp(0, i64::from(i32::MAX)) as i32;
+    }
     if foreign && !route.path.is_empty() {
         let score: usize = route
             .path
