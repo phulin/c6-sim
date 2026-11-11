@@ -117,6 +117,7 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
                 return Err("cannot replace a natural wonder".into());
             }
             if u.charges == 0
+                || crate::production::wonder_site_reserved(g, *plot)
                 || t.improvement.is_some()
                 || t.city.is_some()
                 || t.district.is_some()

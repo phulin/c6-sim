@@ -234,15 +234,18 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
-            effects: vec![PlotYields {
-                empire: false,
-                terrain: None,
-                feature: Some(crate::model::Feature::Rainforest),
-                improvement: None,
-                hills: None,
-                exclude_floodplains: false,
-                yields: y(0, 100, 0, 0, 200, 0),
-            }],
+            effects: vec![
+                PreserveFeature(crate::model::Feature::Rainforest),
+                PlotYields {
+                    empire: false,
+                    terrain: None,
+                    feature: Some(crate::model::Feature::Rainforest),
+                    improvement: None,
+                    hills: None,
+                    exclude_floodplains: false,
+                    yields: y(0, 100, 0, 0, 200, 0),
+                },
+            ],
             grants: vec![],
         },
         WonderRule {
@@ -635,7 +638,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             yields: y(0, 0, 0, 0, 0, 400),
             housing: 0,
             amenities: 0,
-            effects: vec![],
+            effects: vec![PreserveFeature(crate::model::Feature::Woods)],
             grants: vec![QueuedReligiousUnit("apostle".into(), 2)],
         },
         WonderRule {

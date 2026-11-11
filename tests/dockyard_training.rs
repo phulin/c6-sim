@@ -117,8 +117,7 @@ fn fixture_for(leader: &str) -> (Simulator, CityId, DistrictId) {
         .unwrap();
     let dockyard = Production::District {
         kind: "royal_navy_dockyard".into(),
-        plot: site,
-    };
+        plot: site, layout: Default::default() };
     if leader == "victoria" {
         sim.execute(
             actor,
@@ -502,8 +501,7 @@ fn ordinary_free_grants_receive_no_instruction_and_queries_are_pure() {
             city,
             item: Production::Wonder {
                 kind: "naval_grant".into(),
-                plot,
-            },
+                plot, layout: Default::default() },
             source: engine::ProductionSource::Grant,
         },
     );

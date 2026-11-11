@@ -210,6 +210,9 @@ pub struct ResearchDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DistrictDef {
+    /// Completed, unpillaged flat-land canal passage for naval units.
+    #[serde(default)]
+    pub naval_passage: bool,
     /// Allows direct land formations without a Military Academy.
     #[serde(default)]
     pub land_formation_training: bool,

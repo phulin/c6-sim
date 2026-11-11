@@ -728,7 +728,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                     ));
                 }
             }
-            Production::District { kind, plot } => {
+            Production::District { kind, plot, .. } => {
                 if kind == "canal" {
                     moments.push((*actor, HistoricMoment::Canal { plot: *plot }));
                 }
@@ -898,7 +898,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
     } = event
     {
         match item {
-            Production::District { kind, plot } => {
+            Production::District { kind, plot, .. } => {
                 let district = game
                     .districts
                     .iter()

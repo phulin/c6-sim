@@ -100,8 +100,7 @@ fn item(sim: &Simulator, city: CityId, kind: &str) -> Production {
         .unwrap();
     Production::District {
         kind: kind.into(),
-        plot,
-    }
+        plot, layout: Default::default() }
 }
 fn complete(sim: &mut Simulator, city: CityId, item: Production) -> DistrictId {
     sim.execute(

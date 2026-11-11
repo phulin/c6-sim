@@ -90,8 +90,7 @@ fn completion(game: &mut Game, rules: &Ruleset, city: CityId, key: &str, plot: P
             city,
             item: Production::Wonder {
                 kind: key.into(),
-                plot,
-            },
+                plot, layout: Default::default() },
             source: ProductionSource::Production,
         },
     );
@@ -273,8 +272,7 @@ fn unique_wonder_race_preserves_the_losing_city_investment() {
         .insert("masonry".into());
     let item = Production::Wonder {
         kind: "pyramids".into(),
-        plot,
-    };
+        plot, layout: Default::default() };
     let cost = query::production_cost_in_city(&r, &g, c, &item).unwrap();
     c6_sim::production::select(&r, &mut g, c, item).unwrap();
     c6_sim::production::add(&r, &mut g, c, cost + 50).unwrap();
@@ -644,8 +642,7 @@ fn custom_wonder_history_survives_raze_and_still_triggers_apadana() {
             city: c,
             item: Production::Wonder {
                 kind: "fixture_wonder".into(),
-                plot: PlotId(4),
-            },
+                plot: PlotId(4), layout: Default::default() },
             source: ProductionSource::Production,
         },
     );
@@ -663,8 +660,7 @@ fn installed_wonder_replacement_drives_placement_effects_grants_and_production()
     let plot = PlotId(64);
     let item = Production::Wonder {
         kind: key.into(),
-        plot,
-    };
+        plot, layout: Default::default() };
     assert!(query::can_produce(&rules, &game, city, &item).is_err());
 
     rules.wonders.insert(

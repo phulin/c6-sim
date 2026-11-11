@@ -122,8 +122,9 @@ pub(crate) fn apply_selection(
             .into_iter()
             .map(|p| (p.resource, p.amount))
             .collect();
-        let placed = if let Production::District { kind, plot } = &item {
+        let placed = if let Production::District { kind, plot, layout } = &item {
             let id = game.districts.insert(District {
+                layout: layout.clone(),
                 construction: ConstructionStatus::Placed,
                 construction_cost: cost.expect("finite district quote"),
                 city,
@@ -158,6 +159,12 @@ pub(crate) fn apply_selection(
         } else {
             None
         };
+        if let Production::Wonder { kind, plot, layout } = &item {
+            super::place_wonder(rules, game, city, kind, *plot, layout);
+            if let crate::model::WonderLayout::Canal(plan) = layout {
+                crate::canals::place_sides(rules, game, city, plan);
+            }
+        }
         game.cities
             .get_mut(city)
             .unwrap()
@@ -237,6 +244,26 @@ pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
         }
     }
     if let Production::Wonder { kind, .. } = item {
+        let releases: Vec<_> = game
+            .cities
+            .iter()
+            .flat_map(|(city, c)| {
+                c.production_bank
+                    .investments
+                    .iter()
+                    .filter_map(move |entry| match &entry.item {
+                        Production::Wonder {
+                            kind: k,
+                            layout: crate::model::WonderLayout::Canal(plan),
+                            ..
+                        } if k == kind => Some((city, plan.clone())),
+                        _ => None,
+                    })
+            })
+            .collect();
+        for (city, plan) in releases {
+            crate::canals::release_plan(game, city, &plan);
+        }
         // Public Wiki: losing a wonder race returns half the invested production.
         for (_, c) in game.cities.iter_mut() {
             let lost: Vec<_> = c
@@ -260,6 +287,16 @@ pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
                 }
             }
         }
+        let lost_sites: Vec<_> = game
+            .world
+            .wonder_sites
+            .iter()
+            .filter(|(_, site)| site.kind == *kind && site.status == ConstructionStatus::Placed)
+            .map(|(plot, _)| *plot)
+            .collect();
+        for plot in lost_sites {
+            super::wonder_site_removed(game, plot);
+        }
     }
 }
 
@@ -273,13 +310,39 @@ pub fn owner_changed(game: &mut Game, city: CityId) {
 
 /// Remove construction and repair orders whose physical site was destroyed.
 pub fn district_removed(game: &mut Game, id: DistrictId, district: &District) {
+    let affected: Vec<_> = game
+        .cities
+        .get(district.city)
+        .into_iter()
+        .flat_map(|c| c.production_bank.investments.iter())
+        .filter_map(|entry| match &entry.item {
+            Production::Wonder {
+                layout: crate::model::WonderLayout::Canal(plan),
+                ..
+            } if plan.districts.iter().any(|d| d.plot == district.plot) => {
+                Some((entry.item.clone(), plan.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    for (item, plan) in &affected {
+        crate::canals::release_plan(game, district.city, plan);
+        if let Production::Wonder { plot, .. } = item {
+            crate::production::wonder_site_removed(game, *plot);
+        }
+    }
     let Some(c) = game.cities.get_mut(district.city) else {
         return;
     };
-    let matches_site = |item: &Production| match item {
-        Production::District { kind, plot } => *kind == district.kind && *plot == district.plot,
-        Production::Repair(target) => target.district() == id,
-        _ => false,
+    let matches_site = |item: &Production| {
+        affected.iter().any(|(target, _)| target == item)
+            || match item {
+                Production::District { kind, plot, .. } => {
+                    *kind == district.kind && *plot == district.plot
+                }
+                Production::Repair(target) => target.district() == id,
+                _ => false,
+            }
     };
     c.production_bank
         .investments
@@ -379,6 +442,7 @@ pub fn refresh_obsolete(rules: &Ruleset, game: &mut Game, city: CityId) -> Resul
 }
 
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    super::validate_wonder_sites(rules, game)?;
     for (city, c) in game.cities.iter() {
         c.production_bank.validate()?;
         if c.production.as_ref().is_some_and(|item| {
@@ -396,15 +460,20 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                         || crate::formation_production::eligible(d)
                 }),
                 Production::Building(k) => rules.buildings.contains_key(k),
-                Production::Wonder { kind, plot } => {
-                    rules.wonders.contains_key(kind) && game.board.get(*plot).is_some()
+                Production::Wonder { kind, plot, layout } => {
+                    game.world.wonder_sites.get(plot).is_some_and(|site| {
+                        site.city == city
+                            && site.kind == *kind
+                            && site.layout == *layout
+                            && site.status == ConstructionStatus::Placed
+                    })
                 }
                 Production::Project(k) => rules.projects.contains_key(k),
                 Production::Repair(target) => game
                     .districts
                     .get(target.district())
                     .is_some_and(|d| d.city == city),
-                Production::District { kind, plot } => placed_district(game, city, kind, *plot)
+                Production::District { kind, plot, .. } => placed_district(game, city, kind, *plot)
                     .is_some_and(|id| {
                         c.districts.contains(&id)
                             && game.districts.get(id).unwrap().construction_cost >= 0
@@ -445,8 +514,10 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 let target = Production::District {
                     kind: d.kind.clone(),
                     plot: d.plot,
+                    layout: d.layout.clone(),
                 };
                 if c.production_bank.investment(&target).is_none()
+                    && !c.production_bank.investments.iter().any(|entry| matches!(&entry.item, Production::Wonder{layout:crate::model::WonderLayout::Canal(plan),..} if plan.districts.iter().any(|side| side.plot==d.plot)))
                     || d.pillaged
                     || !d.buildings.is_empty()
                 {

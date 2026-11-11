@@ -263,11 +263,23 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                         }
                     };
                     if !ranged
+                        && o.unit_movement.get(id).is_some_and(|caps| {
+                            caps.domain == crate::rules::Domain::Sea
+                                && !crate::canals::observed_naval_edge(o, u.plot, plot)
+                        })
+                    {
+                        return false;
+                    }
+                    if !ranged
                         && o.known_tiles
                             .get(&plot)
                             .zip(o.unit_movement.get(id))
                             .is_some_and(|(tile, caps)| {
-                                !crate::query::terrain_entry_allowed(caps, tile)
+                                !crate::query::terrain_entry_allowed_with_passage(
+                                    caps,
+                                    tile,
+                                    crate::canals::observed_naval_passage(rules, o, plot),
+                                )
                             })
                     {
                         return false;
@@ -614,7 +626,7 @@ fn engineer_options(
                     v.owned.as_ref().is_some_and(|c| {
                         c.territory.contains(&u.plot)
                             && c.production.as_ref().is_some_and(|p| match p {
-                                Production::District { kind, plot } => {
+                                Production::District { kind, plot, .. } => {
                                     ["aqueduct", "canal", "dam"].contains(
                                         &rules
                                             .unique_content

@@ -38,7 +38,8 @@ fn workable_plots_inner(
         .iter()
         .copied()
         .filter(|p| {
-            game.board.distance(city.plot, *p).is_some_and(|d| d <= 3)
+            !crate::production::wonder_site_reserved(game, *p)
+                && game.board.distance(city.plot, *p).is_some_and(|d| d <= 3)
                 && game.board.get(*p).is_some_and(|p| match rules {
                     Some(rules) => {
                         workable_plot_from_facts_with_rules(rules, city.owner, p, mountains)
@@ -219,7 +220,7 @@ pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
     if p.city.is_some() {
         y.food = y.food.max(200);
         y.production = y.production.max(100);
-    } else if p.district.is_some() || p.wonder.is_some() {
+    } else if p.district.is_some() || p.wonder.is_some() || crate::production::wonder_site_reserved(game, plot) {
         return Yields::ZERO;
     }
     if let Some(player) = p.owner.and_then(|id| game.players.get(id)) {
@@ -610,12 +611,20 @@ pub fn movement_capabilities(
 /// Terrain/domain eligibility shared by truth-state validation and observed navigation.
 /// Borders, occupants, natural wonders and stale or unknown knowledge need separate checks.
 pub fn terrain_entry_allowed(capabilities: &MovementCapabilities, plot: &Plot) -> bool {
+    terrain_entry_allowed_with_passage(capabilities, plot, false)
+}
+
+pub fn terrain_entry_allowed_with_passage(
+    capabilities: &MovementCapabilities,
+    plot: &Plot,
+    passage: bool,
+) -> bool {
     if plot.terrain == Terrain::Mountain {
         return false;
     }
     match capabilities.domain {
         Domain::Sea => {
-            (is_water(plot) || plot.city.is_some())
+            (is_water(plot) || plot.city.is_some() || passage)
                 && (plot.terrain != Terrain::Ocean || capabilities.can_enter_ocean)
         }
         Domain::Land if is_water(plot) => {
@@ -677,12 +686,18 @@ fn assess_entry(
     let Some(p) = game.board.get(to) else {
         return Entry::KnownBlock;
     };
-    if !crate::geography::passable(game, to)
+    if d.domain == Domain::Sea && !crate::canals::naval_edge(rules, game, u.plot, to)
+        || !crate::geography::passable(game, to)
         || p.city
             .and_then(|id| game.cities.get(id))
             .is_some_and(|c| c.owner != u.owner)
-        || !movement_capabilities(rules, game, id)
-            .is_some_and(|capabilities| terrain_entry_allowed(&capabilities, p))
+        || !movement_capabilities(rules, game, id).is_some_and(|capabilities| {
+            terrain_entry_allowed_with_passage(
+                &capabilities,
+                p,
+                crate::canals::naval_passage(rules, game, to),
+            )
+        })
         || !movement::ignores_closed_borders(&u.kind, d.class)
             && p.owner.is_some_and(|owner| {
                 owner != u.owner
@@ -1258,7 +1273,7 @@ pub fn production_cost_in_city(
     } else if matches!(item, Production::Building(k) if k == "flood_barrier") {
         game.cities.get(city)?;
         Some(crate::environment::flood_barrier_cost(game, city))
-    } else if let Production::District { kind, plot } = item {
+    } else if let Production::District { kind, plot, .. } = item {
         if let Some(id) = crate::production::placed_district(game, city, kind, *plot) {
             Some(game.districts.get(id)?.construction_cost)
         } else {

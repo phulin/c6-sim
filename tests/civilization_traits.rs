@@ -204,8 +204,7 @@ fn mali_production_desert_and_mine_effects_are_conditional() {
             c,
             &Production::District {
                 kind: "campus".into(),
-                plot
-            }
+                plot, layout: Default::default() }
         ),
         0
     );

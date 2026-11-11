@@ -89,8 +89,7 @@ pub fn repair_cost(
                     city,
                     &Production::District {
                         kind: d.kind.clone(),
-                        plot: d.plot,
-                    },
+                        plot: d.plot, layout: Default::default() },
                 )?
             }
         }

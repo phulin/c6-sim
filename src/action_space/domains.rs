@@ -109,10 +109,19 @@ fn observed_member_can_enter(
     let Some(tile) = o.known_tiles.get(&plot) else {
         return true;
     };
-    if o.unit_movement
-        .get(&id)
-        .is_some_and(|caps| !crate::query::terrain_entry_allowed(caps, tile))
-    {
+    if o.unit_movement.get(&id).is_some_and(|caps| {
+        caps.domain == crate::rules::Domain::Sea
+            && !crate::canals::observed_naval_edge(o, unit.plot, plot)
+    }) {
+        return false;
+    }
+    if o.unit_movement.get(&id).is_some_and(|caps| {
+        !crate::query::terrain_entry_allowed_with_passage(
+            caps,
+            tile,
+            crate::canals::observed_naval_passage(rules, o, plot),
+        )
+    }) {
         return false;
     }
     if !o.visible.contains(&plot) {

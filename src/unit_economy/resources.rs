@@ -3,7 +3,7 @@ use crate::{
     ids::PlayerId,
     model::{Game, Key},
     ordinary_content::{self, BuildingEffect, PolicyEffect, WonderEffect},
-    resources::{connected_deposit, resource_revealed},
+    resources::{connected_site_deposit, resource_revealed},
     rules::{ResourceClass, Ruleset},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,14 +36,14 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
         let governor = crate::diplomacy::strategic_extraction_bonus(game, id);
         let competition = crate::congress::resource_accumulation_bonus(rules, game, id);
         for &plot in &city.territory {
-            let Some(tile) = game
+            let Some(_tile) = game
                 .board
                 .get(plot)
                 .filter(|tile| tile.owner == Some(actor))
             else {
                 continue;
             };
-            let Some(key) = connected_deposit(rules, tile) else {
+            let Some(key) = connected_site_deposit(rules, game, plot) else {
                 continue;
             };
             if rules.resources[key].class != ResourceClass::Strategic

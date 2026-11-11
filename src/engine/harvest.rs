@@ -171,7 +171,8 @@ impl RemovalPlan {
 
 /// Only own-unit restrictions and currently visible local protection are projected.
 fn restricted(game: &Game, unit: UnitId, plot: PlotId) -> bool {
-    crate::tactics::unit_pending(game, unit)
+    crate::production::wonder_site_reserved(game, plot)
+        || crate::tactics::unit_pending(game, unit)
         || crate::trade::is_active_trader(game, unit)
         || crate::geography::natural_wonder_at(game, plot).is_some()
         || crate::air::fallout_at(game, plot)

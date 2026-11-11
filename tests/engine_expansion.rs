@@ -134,8 +134,7 @@ fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
         .unwrap();
     s.game.cities.get_mut(city).unwrap().production = Some(Production::District {
         kind: "campus".into(),
-        plot,
-    });
+        plot, layout: Default::default() });
     assert_eq!(
         c6_sim::query::production_yield(&s.rules, &s.game, city, 200),
         300

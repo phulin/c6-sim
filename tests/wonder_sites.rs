@@ -1,0 +1,613 @@
+use c6_sim::{
+    engine::{Command, Simulator},
+    ids::*,
+    model::*,
+    production::{self, ConstructionStatus},
+    query,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    visibility,
+};
+use std::sync::Arc;
+
+fn fixture() -> (Ruleset, Game, PlayerId, CityId, PlotId) {
+    let rules = Ruleset::stock();
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
+    let actor = sim.game.active_player;
+    let cmd = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, cmd).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let plot = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|p| {
+            *p != center
+                && sim.game.board.get(*p).unwrap().district.is_none()
+                && !sim
+                    .game
+                    .systems
+                    .geography
+                    .wonders
+                    .values()
+                    .any(|w| w.tiles.contains(p))
+        })
+        .unwrap();
+    let p = sim.game.board.get_mut(plot).unwrap();
+    p.terrain = Terrain::Desert;
+    p.hills = false;
+    p.feature = None;
+    p.original_vegetation = OriginalVegetation::Absent;
+    p.resource = None;
+    p.improvement = None;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.technologies.insert("masonry".into());
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
+    visibility::refresh_visibility(&rules, &mut sim.game);
+    (rules, sim.game, actor, city, plot)
+}
+fn wonder(kind: &str, plot: PlotId) -> Production {
+    Production::Wonder {
+        kind: kind.into(),
+        plot,
+        layout: WonderLayout::SinglePlot,
+    }
+}
+fn state(game: &Game) -> String {
+    serde_json::to_string(game).unwrap()
+}
+fn select(rules: &Ruleset, game: &mut Game, city: CityId, item: Production) {
+    production::select(rules, game, city, item).unwrap();
+}
+
+#[test]
+fn placement_clears_once_without_harvest_and_reserves_after_switch_and_snapshot() {
+    let (rules, mut game, actor, city, plot) = fixture();
+    let p = game.board.get_mut(plot).unwrap();
+    p.resource = Some("stone".into());
+    p.improvement = Some(Improvement {
+        kind: "quarry".into(),
+        pillaged: false,
+    });
+    p.feature = Some(Feature::Woods);
+    p.original_vegetation = OriginalVegetation::Intact(VegetationKind::Woods);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("mining".into());
+    let gold = game.players.get(actor).unwrap().gold;
+    let food = game.cities.get(city).unwrap().food;
+    let rng_before = serde_json::to_string(&game.rng).unwrap();
+    let order = wonder("pyramids", plot);
+    select(&rules, &mut game, city, order.clone());
+    assert_eq!(serde_json::to_string(&game.rng).unwrap(), rng_before);
+    let p = game.board.get(plot).unwrap();
+    assert!(
+        p.resource.is_none()
+            && p.feature.is_none()
+            && p.improvement.is_none()
+            && p.wonder.is_none()
+    );
+    assert_eq!(
+        p.original_vegetation,
+        OriginalVegetation::Removed(VegetationKind::Woods)
+    );
+    assert_eq!(game.players.get(actor).unwrap().gold, gold);
+    assert_eq!(game.cities.get(city).unwrap().food, food);
+    assert_eq!(production::progress(&game, city), 0);
+    assert_eq!(
+        game.world.wonder_sites[&plot].admitted_feature,
+        Some(Feature::Woods)
+    );
+    production::add(&rules, &mut game, city, 123).unwrap();
+    select(&rules, &mut game, city, Production::Unit("scout".into()));
+    assert!(!query::workable_plots_with_rules(&rules, &game, city).contains(&plot));
+    assert_eq!(
+        query::tile_yields(&rules, &game, plot),
+        c6_sim::yields::Yields::ZERO
+    );
+    assert!(query::can_place_district(&rules, &game, city, plot, "campus").is_err());
+    assert!(query::can_produce(&rules, &game, city, &wonder("oracle", plot)).is_err());
+    select(&rules, &mut game, city, order.clone());
+    assert_eq!(production::progress(&game, city), 123);
+    visibility::refresh_visibility(&rules, &mut game);
+    let sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
+    let json = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(Arc::new(rules), &json).unwrap();
+    assert_eq!(state(&restored.game), state(&sim.game));
+    assert_eq!(
+        restored.game.world.wonder_sites[&plot].status,
+        ConstructionStatus::Placed
+    );
+}
+
+#[test]
+fn resource_and_clearance_rejections_are_atomic_including_special_reveal() {
+    for (resource, feature, tech) in [
+        (Some("diamonds"), None, None),
+        (Some("iron"), None, Some("bronze_working")),
+        (Some("wheat"), None, None),
+        (None, Some(Feature::Woods), None),
+        (None, Some(Feature::Marsh), None),
+    ] {
+        let (rules, mut game, actor, city, plot) = fixture();
+        let p = game.board.get_mut(plot).unwrap();
+        p.resource = resource.map(str::to_owned);
+        p.feature = feature;
+        if let Some(tech) = tech {
+            game.players
+                .get_mut(actor)
+                .unwrap()
+                .technologies
+                .insert(tech.into());
+        }
+        let before = state(&game);
+        assert!(production::select(&rules, &mut game, city, wonder("pyramids", plot)).is_err());
+        assert_eq!(state(&game), before);
+    }
+    let (rules, mut game, actor, city, plot) = fixture();
+    game.board.get_mut(plot).unwrap().resource = Some("iron".into());
+    game.systems
+        .culture
+        .people_effects
+        .revealed_resources
+        .entry(actor)
+        .or_default()
+        .insert("iron".into());
+    assert!(production::select(&rules, &mut game, city, wonder("pyramids", plot)).is_err());
+}
+
+#[test]
+fn revealed_hidden_deposit_does_not_invalidate_site_and_connects_before_completion() {
+    let (rules, mut game, actor, city, plot) = fixture();
+    game.board.get_mut(plot).unwrap().resource = Some("iron".into());
+    let order = wonder("pyramids", plot);
+    select(&rules, &mut game, city, order.clone());
+    assert_eq!(
+        game.board.get(plot).unwrap().resource.as_deref(),
+        Some("iron")
+    );
+    assert!(!c6_sim::unit_economy::resource_income(&rules, &game, actor).contains_key("iron"));
+    select(&rules, &mut game, city, Production::Unit("scout".into()));
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("bronze_working".into());
+    select(&rules, &mut game, city, order);
+    assert_eq!(
+        c6_sim::unit_economy::resource_income(&rules, &game, actor)["iron"],
+        2
+    );
+}
+
+#[test]
+fn required_marsh_is_consumed_but_admission_survives_switch_and_completion() {
+    let (rules, mut game, actor, city, plot) = fixture();
+    game.board.get_mut(plot).unwrap().feature = Some(Feature::Marsh);
+    let p = game.players.get_mut(actor).unwrap();
+    p.technologies
+        .extend(["writing".into(), "irrigation".into()]);
+    let order = wonder("etemenanki", plot);
+    select(&rules, &mut game, city, order.clone());
+    assert!(game.board.get(plot).unwrap().feature.is_none());
+    select(&rules, &mut game, city, Production::Unit("scout".into()));
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let resume = Command::SetProduction {
+        city,
+        production: order.clone(),
+    };
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&resume)
+    );
+    sim.execute(actor, resume).unwrap();
+    let cost = sim.rules.wonders["etemenanki"].cost;
+    production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+    sim.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(
+        sim.game.world.wonder_sites[&plot].status,
+        ConstructionStatus::Complete
+    );
+    assert_eq!(
+        sim.game.board.get(plot).unwrap().wonder.as_deref(),
+        Some("etemenanki")
+    );
+    assert!(
+        sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .investment(&order)
+            .is_none()
+    );
+}
+
+#[test]
+fn chichen_retains_its_prerequisite_rainforest_across_finish() {
+    let (rules, mut game, actor, city, plot) = fixture();
+    let p = game.board.get_mut(plot).unwrap();
+    p.feature = Some(Feature::Rainforest);
+    p.original_vegetation = OriginalVegetation::Intact(VegetationKind::Rainforest);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("guilds".into());
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("bronze_working".into());
+    let order = wonder("chichen_itza", plot);
+    select(&rules, &mut game, city, order.clone());
+    assert_eq!(
+        game.board.get(plot).unwrap().feature,
+        Some(Feature::Rainforest)
+    );
+    production::add(&rules, &mut game, city, rules.wonders["chichen_itza"].cost).unwrap();
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    sim.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(
+        sim.game.board.get(plot).unwrap().feature,
+        Some(Feature::Rainforest)
+    );
+    assert_eq!(
+        sim.game.world.wonder_sites[&plot].status,
+        ConstructionStatus::Complete
+    );
+}
+
+#[test]
+fn race_loss_releases_switched_away_reservation_and_refunds_once() {
+    let (rules, mut game, _, city, plot) = fixture();
+    let order = wonder("pyramids", plot);
+    select(&rules, &mut game, city, order.clone());
+    production::add(&rules, &mut game, city, 101).unwrap();
+    select(&rules, &mut game, city, Production::Unit("scout".into()));
+    production::acquisition_completed(
+        &mut game,
+        CityId(u32::MAX),
+        &wonder("pyramids", PlotId(u32::MAX)),
+    );
+    assert!(!game.world.wonder_sites.contains_key(&plot));
+    assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 50);
+    assert!(
+        game.cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .investment(&order)
+            .is_none()
+    );
+    production::acquisition_completed(
+        &mut game,
+        CityId(u32::MAX),
+        &wonder("pyramids", PlotId(u32::MAX)),
+    );
+    assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 50);
+}
+
+#[test]
+fn explicit_site_destruction_releases_order_without_recreating_cleared_material() {
+    let (rules, mut game, _, city, plot) = fixture();
+    let order = wonder("pyramids", plot);
+    select(&rules, &mut game, city, order.clone());
+    production::wonder_site_removed(&mut game, plot);
+    assert!(!game.world.wonder_sites.contains_key(&plot));
+    assert!(game.cities.get(city).unwrap().production.is_none());
+    assert!(
+        game.cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .investment(&order)
+            .is_none()
+    );
+    assert!(game.board.get(plot).unwrap().feature.is_none());
+}
+
+#[test]
+fn retained_feature_cannot_be_chopped_or_improved_and_menu_agrees() {
+    let (rules, mut game, actor, city, plot) = fixture();
+    game.board.get_mut(plot).unwrap().feature = Some(Feature::Rainforest);
+    game.board.get_mut(plot).unwrap().original_vegetation =
+        OriginalVegetation::Intact(VegetationKind::Rainforest);
+    let p = game.players.get_mut(actor).unwrap();
+    p.civics.insert("guilds".into());
+    p.technologies
+        .extend(["bronze_working".into(), "mining".into()]);
+    let builder = game.units.insert(Unit {
+        owner: actor,
+        kind: "builder".into(),
+        plot,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        charges: 3,
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(builder);
+    select(&rules, &mut game, city, wonder("chichen_itza", plot));
+    select(&rules, &mut game, city, Production::Unit("scout".into()));
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    for command in [
+        Command::RemoveFeature { builder },
+        Command::ImproveTile {
+            builder,
+            plot,
+            improvement: "farm".into(),
+        },
+    ] {
+        let before = state(&sim.game);
+        assert!(sim.validate(actor, &command).is_err());
+        assert!(
+            !sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(&command)
+        );
+        assert!(sim.execute(actor, command).is_err());
+        assert_eq!(state(&sim.game), before);
+    }
+}
+
+#[test]
+fn permanent_submergence_removes_the_site_and_its_selected_commitment() {
+    let (rules, mut game, _, city, plot) = fixture();
+    select(&rules, &mut game, city, wonder("pyramids", plot));
+    game.systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .lowland = Some(0);
+    game.world.co2 = i32::MAX;
+    c6_sim::environment::on_round(&rules, &mut game);
+    assert!(game.systems.environment.hazards[&plot].submerged);
+    assert!(!game.world.wonder_sites.contains_key(&plot));
+    assert!(game.cities.get(city).unwrap().production.is_none());
+    assert!(
+        game.cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .investments
+            .is_empty()
+    );
+}
+
+#[test]
+fn another_city_of_same_owner_cannot_start_reserved_wonder() {
+    let (rules, mut game, actor, city, plot) = fixture();
+    select(&rules, &mut game, city, wonder("pyramids", plot));
+    let center = game.cities.get(city).unwrap().plot;
+    let other_plot = game
+        .board
+        .neighbors(center)
+        .into_iter()
+        .find(|p| *p != plot && game.board.get(*p).unwrap().district.is_none())
+        .unwrap();
+    let other = game.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        territory: [other_plot].into(),
+        ..Default::default()
+    });
+    game.board.get_mut(other_plot).unwrap().owner = Some(actor);
+    game.board.get_mut(other_plot).unwrap().terrain = Terrain::Desert;
+    assert!(query::can_produce(&rules, &game, other, &wonder("pyramids", other_plot)).is_err());
+}
+
+#[test]
+fn each_wet_feature_wonder_resumes_after_its_own_initial_clearance() {
+    for (kind, feature, retained) in [
+        ("great_bath", Feature::Floodplains, true),
+        ("etemenanki", Feature::Floodplains, true),
+        ("mont_st_michel", Feature::Floodplains, true),
+        ("mont_st_michel", Feature::Marsh, false),
+    ] {
+        let (rules, mut game, actor, city, plot) = fixture();
+        let p = game.players.get_mut(actor).unwrap();
+        p.technologies
+            .extend(["irrigation".into(), "pottery".into(), "writing".into()]);
+        p.civics.insert("divine_right".into());
+        game.board.get_mut(plot).unwrap().feature = Some(feature);
+        let order = wonder(kind, plot);
+        select(&rules, &mut game, city, order.clone());
+        assert_eq!(
+            game.board.get(plot).unwrap().feature,
+            retained.then_some(feature)
+        );
+        select(&rules, &mut game, city, Production::Unit("scout".into()));
+        select(&rules, &mut game, city, order);
+        assert_eq!(
+            game.world.wonder_sites[&plot].admitted_feature,
+            Some(feature)
+        );
+    }
+}
+
+#[test]
+fn mahabodhi_retains_woods_and_resumes_after_placement_adjacency_changes() {
+    let (rules, mut game, actor, city, plot) = fixture();
+    let center = game.cities.get(city).unwrap().plot;
+    let holy_plot = game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|p| {
+            *p != center
+                && game.cities.get(city).unwrap().territory.contains(p)
+                && game.board.get(*p).unwrap().district.is_none()
+        })
+        .unwrap();
+    let holy = game.districts.insert(District {
+        city,
+        kind: "holy_site".into(),
+        plot: holy_plot,
+        buildings: ["shrine".into(), "temple".into()].into(),
+        ..Default::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(holy);
+    game.board.get_mut(holy_plot).unwrap().district = Some(holy);
+    let religion = game.world.religions.insert(Religion {
+        founder: actor,
+        name: "fixture faith".into(),
+        beliefs: Default::default(),
+        holy_city: Some(city),
+    });
+    let p = game.players.get_mut(actor).unwrap();
+    p.religion = Some(religion);
+    p.technologies.insert("mining".into());
+    p.civics.insert("theology".into());
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.feature = Some(Feature::Woods);
+    tile.original_vegetation = OriginalVegetation::Intact(VegetationKind::Woods);
+    let order = wonder("mahabodhi_temple", plot);
+    select(&rules, &mut game, city, order.clone());
+    assert_eq!(game.board.get(plot).unwrap().feature, Some(Feature::Woods));
+    select(&rules, &mut game, city, Production::Unit("scout".into()));
+    game.districts
+        .get_mut(holy)
+        .unwrap()
+        .buildings
+        .remove("temple");
+    select(&rules, &mut game, city, order);
+    assert_eq!(game.board.get(plot).unwrap().feature, Some(Feature::Woods));
+}
+
+#[test]
+fn completed_wonder_submergence_preserves_historical_completion_claim() {
+    let (rules, mut game, actor, city, plot) = fixture();
+    select(&rules, &mut game, city, wonder("pyramids", plot));
+    production::add(&rules, &mut game, city, rules.wonders["pyramids"].cost).unwrap();
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    sim.execute(actor, Command::EndTurn).unwrap();
+    assert!(
+        sim.game
+            .systems
+            .ordinary_content
+            .completed_wonder_grants
+            .contains("pyramids")
+    );
+    sim.game
+        .systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .lowland = Some(0);
+    sim.game.world.co2 = i32::MAX;
+    c6_sim::environment::on_round(&sim.rules, &mut sim.game);
+    assert!(!sim.game.world.wonder_sites.contains_key(&plot));
+    assert!(!sim.game.world.wonders.contains_key("pyramids"));
+    assert!(sim.game.board.get(plot).unwrap().wonder.is_none());
+    assert!(
+        sim.game
+            .systems
+            .ordinary_content
+            .completed_wonder_grants
+            .contains("pyramids")
+    );
+    let other = sim
+        .game
+        .board
+        .neighbors(sim.game.cities.get(city).unwrap().plot)
+        .into_iter()
+        .find(|p| *p != plot)
+        .unwrap();
+    assert!(query::can_produce(&sim.rules, &sim.game, city, &wonder("pyramids", other)).is_err());
+}
+
+#[test]
+fn installed_definition_owns_retention_for_custom_and_stock_keys() {
+    use c6_sim::ordinary_content::WonderEffect;
+    for (key, keep_declaration) in [("custom_rainforest_wonder", true), ("chichen_itza", false)] {
+        let (mut rules, mut game, actor, city, plot) = fixture();
+        let mut definition = rules.wonders["chichen_itza"].clone();
+        if !keep_declaration {
+            definition
+                .effects
+                .retain(|effect| !matches!(effect, WonderEffect::PreserveFeature(_)));
+        }
+        rules.wonders.insert(key.into(), definition);
+        game.board.get_mut(plot).unwrap().feature = Some(Feature::Rainforest);
+        game.board.get_mut(plot).unwrap().original_vegetation =
+            OriginalVegetation::Intact(VegetationKind::Rainforest);
+        let p = game.players.get_mut(actor).unwrap();
+        p.civics.insert("guilds".into());
+        p.technologies.insert("bronze_working".into());
+        let order = wonder(key, plot);
+        select(&rules, &mut game, city, order.clone());
+        assert_eq!(
+            game.board.get(plot).unwrap().feature,
+            keep_declaration.then_some(Feature::Rainforest)
+        );
+        select(&rules, &mut game, city, Production::Unit("scout".into()));
+        select(&rules, &mut game, city, order.clone());
+        assert_eq!(
+            game.world.wonder_sites[&plot].admitted_feature,
+            Some(Feature::Rainforest)
+        );
+        assert_eq!(
+            game.board.get(plot).unwrap().feature,
+            keep_declaration.then_some(Feature::Rainforest)
+        );
+    }
+}
+
+#[test]
+fn completed_transport_capability_requires_retained_physical_layout() {
+    use c6_sim::ordinary_content::WonderEffect;
+    let (rules, mut game, actor, city, plot) = fixture();
+    select(&rules, &mut game, city, wonder("pyramids", plot));
+    production::add(&rules, &mut game, city, rules.wonders["pyramids"].cost).unwrap();
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
+    sim.execute(actor, Command::EndTurn).unwrap();
+    let mut transport_rules = rules.clone();
+    transport_rules
+        .wonders
+        .get_mut("pyramids")
+        .unwrap()
+        .effects
+        .push(WonderEffect::Canals);
+    // Installed capability is authoritative even under an unrelated stock key.
+    assert!(production::validate_state(&transport_rules, &sim.game).is_err());
+    sim.game.world.wonder_sites.remove(&plot);
+    assert!(production::validate_state(&transport_rules, &sim.game).is_err());
+    // Older handcrafted ordinary-completion fixtures retain their bounded contract.
+    production::validate_state(&rules, &sim.game).unwrap();
+}

@@ -268,10 +268,11 @@ pub(super) fn route_yields_for_viewer(
                 out.gold += amount
                     * b.territory
                         .iter()
-                        .filter_map(|id| game.board.get(*id))
-                        .filter(|t| {
+                        .filter_map(|id| game.board.get(*id).map(|t| (*id, t)))
+                        .filter(|(id, t)| {
                             t.owner == Some(b.owner)
-                                && crate::resources::connected_deposit(rules, t).is_some()
+                                && crate::resources::connected_site_deposit(rules, game, *id)
+                                    .is_some()
                                 && t.resource
                                     .as_ref()
                                     .and_then(|key| rules.resources.get(key))

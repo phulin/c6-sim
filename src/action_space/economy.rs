@@ -55,6 +55,10 @@ pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Obser
                 continue;
             }
             if c.territory.contains(&plot)
+                && !o
+                    .construction
+                    .as_ref()
+                    .is_some_and(|facts| facts.wonder_sites.contains_key(&plot))
                 && o.known_tiles.get(&plot).is_some_and(|t| {
                     crate::query::workable_plot_from_facts_with_rules(
                         rules,

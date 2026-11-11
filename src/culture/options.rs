@@ -847,6 +847,10 @@ fn parks(
             if c.owned.as_ref().is_some_and(|c| {
                 plots.iter().all(|p| {
                     c.territory.contains(p)
+                        && !o
+                            .construction
+                            .as_ref()
+                            .is_some_and(|facts| facts.wonder_sites.contains_key(p))
                         && o.known_tiles.get(p).is_some_and(|t| {
                             t.owner == Some(o.player_id)
                                 && o.domains

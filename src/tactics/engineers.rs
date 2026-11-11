@@ -49,7 +49,7 @@ pub(super) fn validate(
                                 .is_some_and(|cost| cost > crate::production::progress(game, *city))
                         })
                         && c.production.as_ref().is_some_and(|p| match p {
-                            Production::District { kind, plot } => {
+                            Production::District { kind, plot, .. } => {
                                 ["aqueduct", "canal", "dam"].contains(
                                     &rules
                                         .unique_content

@@ -261,8 +261,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
             city,
             production: Production::Wonder {
                 kind: "pyramids".into(),
-                plot,
-            },
+                plot, layout: Default::default() },
         },
     )
     .unwrap();
@@ -302,8 +301,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
             city,
             &Production::District {
                 kind: "campus".into(),
-                plot
-            }
+                plot, layout: Default::default() }
         )
         .is_err()
     );

@@ -311,8 +311,7 @@ fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
         .extend([PlotId(0), PlotId(1)]);
     let item = Production::District {
         kind: "bath".into(),
-        plot: PlotId(1),
-    };
+        plot: PlotId(1), layout: Default::default() };
     c6_sim::production::select(&r, &mut g, c, item.clone()).unwrap();
     let cost = c6_sim::query::production_cost_in_city(&r, &g, c, &item).unwrap();
     let worker = unit(&mut g, 0, "military_engineer", 1);

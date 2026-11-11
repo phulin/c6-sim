@@ -1216,6 +1216,7 @@ pub struct Observation {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VisibleDistrict {
+    pub layout: crate::model::DistrictLayout,
     #[serde(default)]
     pub construction: crate::production::ConstructionStatus,
     pub city: CityId,
@@ -1295,6 +1296,7 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
                 (
                     id,
                     VisibleDistrict {
+                        layout: d.layout.clone(),
                         construction: d.construction,
                         city: d.city,
                         plot: d.plot,

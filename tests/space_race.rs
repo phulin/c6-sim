@@ -58,8 +58,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let item = Production::District {
         kind: SPACEPORT.into(),
-        plot,
-    };
+        plot, layout: Default::default() };
     let command = Command::SetProduction {
         city,
         production: item.clone(),

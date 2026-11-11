@@ -30,6 +30,7 @@ pub(super) fn install(rules: &mut Ruleset) {
             .districts
             .entry(id.into())
             .or_insert_with(|| DistrictDef {
+                naval_passage: id == "canal",
                 specialty: !matches!(
                     id,
                     "aqueduct" | "dam" | "canal" | "neighborhood" | "spaceport"

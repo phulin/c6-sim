@@ -258,9 +258,18 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 let capabilities = query::movement_capabilities(rules, game, *attacker)
                     .ok_or("unknown movement capabilities")?;
                 require(
-                    game.board
-                        .get(plot)
-                        .is_some_and(|tile| query::terrain_entry_allowed(&capabilities, tile)),
+                    capabilities.domain != Domain::Sea
+                        || crate::canals::naval_edge(rules, game, u.plot, plot),
+                    "naval attack does not follow the Canal connection",
+                )?;
+                require(
+                    game.board.get(plot).is_some_and(|tile| {
+                        query::terrain_entry_allowed_with_passage(
+                            &capabilities,
+                            tile,
+                            crate::canals::naval_passage(rules, game, plot),
+                        )
+                    }),
                     "melee target terrain is impassable",
                 )?;
             }
@@ -1450,7 +1459,7 @@ pub(super) fn complete_production(
             crate::religion::building_completed(game, city, &k);
             events.push(format!("City {} completed {k}", city.0));
         }
-        Production::District { kind, plot } => {
+        Production::District { kind, plot, layout } => {
             use query::construction::DistrictPurchaseSite;
             let site = match placement {
                 CompletionPlacement::PurchasedDistrict(site) => site,
@@ -1471,6 +1480,7 @@ pub(super) fn complete_production(
                     construction_cost,
                 } => {
                     let id = game.districts.insert(District {
+                        layout,
                         construction_cost,
                         city,
                         kind: kind.clone(),
@@ -1502,13 +1512,13 @@ pub(super) fn complete_production(
             crate::religion::district_completed(rules, game, city, id);
             events.push(format!("Completed {kind}"));
         }
-        Production::Wonder { kind, plot } => {
+        Production::Wonder { kind, plot, layout } => {
+            crate::production::complete_wonder_site(rules, game, city, &kind, plot, &layout);
+            if let crate::model::WonderLayout::Canal(plan) = &layout {
+                crate::canals::complete_sides(rules, game, city, plan);
+            }
             game.world.wonders.insert(kind.clone(), city);
             crate::religion::wonder_completed(rules, game, city, &kind);
-            let tile = game.board.get_mut(plot).unwrap();
-            tile.wonder = Some(kind.clone());
-            tile.improvement = None;
-            crate::vegetation::remove(tile);
             let req = &rules.wonders[&kind].requirements;
             let era = req
                 .technology

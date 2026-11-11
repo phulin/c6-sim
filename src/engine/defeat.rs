@@ -220,9 +220,13 @@ fn naval_prize_plot(
         let Some(tile) = game.board.get(*plot) else {
             return false;
         };
-        crate::query::is_water(tile)
+        (crate::query::is_water(tile) || crate::canals::naval_passage(rules, game, *plot))
             && crate::geography::passable(game, *plot)
-            && crate::query::terrain_entry_allowed(&capabilities, tile)
+            && crate::query::terrain_entry_allowed_with_passage(
+                &capabilities,
+                tile,
+                crate::canals::naval_passage(rules, game, *plot),
+            )
             && tile
                 .city
                 .and_then(|id| game.cities.get(id))

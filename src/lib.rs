@@ -1,4 +1,5 @@
 //! Standalone approximate Civilization-inspired simulation; no native parity claims.
+pub mod canals;
 pub mod civilization;
 pub mod content;
 pub mod engine;

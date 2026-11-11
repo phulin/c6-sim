@@ -37,6 +37,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     validate_world(rules, game)?;
     crate::npc::validate_state(game)?;
     crate::production::validate_state(rules, game)?;
+    crate::canals::validate_state(rules, game)?;
     crate::formation_production::validate(rules, game)?;
     crate::unit_economy::adapter::validate_stocks(rules, game)?;
     crate::unit_economy::validate(rules, game)?;
@@ -461,11 +462,11 @@ fn validate_production(
             }),
             "unknown production building or missing district",
         ),
-        Production::District { kind, plot } => require(
+        Production::District { kind, plot, .. } => require(
             rules.districts.contains_key(kind) && city.territory.contains(plot),
             "invalid district production kind or plot",
         ),
-        Production::Wonder { kind, plot } => require(
+        Production::Wonder { kind, plot, .. } => require(
             rules.wonders.contains_key(kind) && city.territory.contains(plot),
             "invalid wonder production kind or plot",
         ),

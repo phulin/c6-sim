@@ -545,8 +545,7 @@ fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_
             city: c,
             item: Production::District {
                 kind: "aerodrome".into(),
-                plot: away,
-            },
+                plot: away, layout: Default::default() },
             source: ProductionSource::Production,
         },
     );

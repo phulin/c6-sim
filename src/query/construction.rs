@@ -109,6 +109,13 @@ pub struct CityConstructionFacts {
 pub struct ConstructionFacts {
     pub cities: BTreeMap<CityId, CityConstructionFacts>,
     pub protected_plots: BTreeSet<PlotId>,
+    /// Owned and currently visible physical reservations, including inactive orders.
+    #[serde(default)]
+    pub wonder_sites: BTreeMap<PlotId, crate::model::WonderSite>,
+    #[serde(default)]
+    pub own_wonders_in_progress: BTreeMap<Key, CityId>,
+    #[serde(default)]
+    pub revealed_resources: BTreeSet<Key>,
     /// Public completion claim keys, without builder identities or locations.
     pub completed_wonders: BTreeSet<Key>,
     pub completed_wonders_known: bool,
@@ -281,6 +288,37 @@ fn check_feature_clearing(
 
 fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
     ConstructionFacts {
+        wonder_sites: game
+            .world
+            .wonder_sites
+            .iter()
+            .filter(|(plot, site)| {
+                game.cities.get(site.city).is_some_and(|c| c.owner == actor)
+                    || game
+                        .players
+                        .get(actor)
+                        .is_some_and(|p| p.visible.contains(plot))
+            })
+            .map(|(plot, site)| (*plot, site.clone()))
+            .collect(),
+        own_wonders_in_progress: game
+            .world
+            .wonder_sites
+            .values()
+            .filter(|site| {
+                site.status == ConstructionStatus::Placed
+                    && game.cities.get(site.city).is_some_and(|c| c.owner == actor)
+            })
+            .map(|site| (site.kind.clone(), site.city))
+            .collect(),
+        revealed_resources: game
+            .systems
+            .culture
+            .people_effects
+            .revealed_resources
+            .get(&actor)
+            .cloned()
+            .unwrap_or_default(),
         completed_wonders: game
             .systems
             .ordinary_content
@@ -414,6 +452,7 @@ enum Tiles<'a> {
     },
 }
 struct DistrictFacts<'a> {
+    layout: &'a DistrictLayout,
     construction: ConstructionStatus,
     construction_cost: Option<i32>,
     city: CityId,
@@ -425,6 +464,7 @@ struct DistrictFacts<'a> {
 impl<'a> DistrictFacts<'a> {
     fn from_district(d: &'a District, owned: bool) -> Self {
         Self {
+            layout: &d.layout,
             construction: d.construction,
             construction_cost: owned.then_some(d.construction_cost),
             city: d.city,
@@ -583,6 +623,7 @@ fn observed_map(o: &Observation) -> Option<PlacementMap<'_>> {
     if let Some(tactics) = &o.domains.tactics {
         for (id, d) in &tactics.visible_districts {
             districts.entry(*id).or_insert(DistrictFacts {
+                layout: &d.layout,
                 construction: d.construction,
                 construction_cost: None,
                 city: d.city,
@@ -743,6 +784,17 @@ fn district_placement(
     kind: &str,
     uncertain: &mut Option<String>,
 ) -> Result<Option<DistrictId>, String> {
+    district_placement_inner(context, plot, kind, uncertain, None, false)
+}
+
+fn district_placement_inner(
+    context: &ConstructionContext<'_>,
+    plot: PlotId,
+    kind: &str,
+    uncertain: &mut Option<String>,
+    virtual_water: Option<PlotId>,
+    bonus: bool,
+) -> Result<Option<DistrictId>, String> {
     let ConstructionContext {
         rules,
         player,
@@ -780,12 +832,21 @@ fn district_placement(
             "district construction plot no longer owned",
             uncertain,
         )?;
+        if !bonus && c.production_bank.investments.iter().any(|entry| {
+            matches!(&entry.item, Production::Wonder{layout: WonderLayout::Canal(plan),..} if plan.districts.iter().any(|d| d.plot==plot))
+        }) { return Err("Canal site belongs to a wonder commitment".into()); }
         return Ok(Some(*id));
     }
-    if existing().any(|(_, d)| {
-        civilization::is_kind(rules, ContentKind::District, d.kind, kind)
-            || civilization::is_kind(rules, ContentKind::District, kind, d.kind)
-    }) {
+    if facts.wonder_sites.contains_key(&plot) {
+        return Err("wonder construction site reserves district plot".into());
+    }
+    if !bonus
+        && !def.naval_passage
+        && existing().any(|(_, d)| {
+            civilization::is_kind(rules, ContentKind::District, d.kind, kind)
+                || civilization::is_kind(rules, ContentKind::District, kind, d.kind)
+        })
+    {
         return Err("district already present".into());
     }
     if def.specialty
@@ -891,6 +952,22 @@ fn district_placement(
             uncertain,
         )?;
     }
+    if def.naval_passage {
+        match crate::canals::ordinary_topology(map.geometry, plot, virtual_water, |id| {
+            map.tile(id).cloned()
+        }) {
+            Some(true) => {}
+            Some(false) => {
+                return Err(
+                    "Canal requires flat land, two separated water/city openings and land banks"
+                        .into(),
+                );
+            }
+            None => {
+                uncertain.get_or_insert("Canal endpoint terrain unavailable".into());
+            }
+        }
+    }
     if matches!(kind, "seowon" | "acropolis") {
         require(
             map.check(plot, |p| p.hills),
@@ -940,6 +1017,90 @@ fn assess_district_purchase(
     })
 }
 
+fn canal_plans(
+    context: &ConstructionContext<'_>,
+    plot: PlotId,
+) -> (Vec<crate::canals::CanalPlan>, bool) {
+    use crate::canals::{CanalDistrictPlan, CanalPlan};
+    let map = context.map;
+    let Some(h) = map.geometry.hex(plot) else {
+        return (vec![], false);
+    };
+    let Some(kind) = context.rules.districts.iter().find_map(|(k, d)| {
+        (d.naval_passage
+            && civilization::content_available(
+                context.rules,
+                context.player,
+                ContentKind::District,
+                k,
+            ))
+        .then_some(k)
+    }) else {
+        return (vec![], false);
+    };
+    let mut plans = Vec::new();
+    let mut unknown = false;
+    for axis in 0..3 {
+        let (Some(a), Some(b)) = (
+            map.geometry.id_at(h.neighbor(axis)),
+            map.geometry.id_at(h.neighbor(axis + 3)),
+        ) else {
+            continue;
+        };
+        if a == b || a == plot || b == plot {
+            continue;
+        }
+        let mut districts = Vec::new();
+        let mut valid = true;
+        for side in [a, b] {
+            let Some(tile) = map.tile(side) else {
+                unknown = true;
+                valid = false;
+                break;
+            };
+            if super::is_water(tile) || tile.city.is_some() {
+                continue;
+            }
+            let mut uncertain = None;
+            if district_placement_inner(context, side, kind, &mut uncertain, Some(plot), true)
+                .is_err()
+            {
+                valid = false;
+                break;
+            }
+            if uncertain.is_some() {
+                unknown = true;
+                valid = false;
+                break;
+            }
+            let Some(ports) = crate::canals::ordinary_ports(map.geometry, side, Some(plot), |id| {
+                map.tile(id).cloned()
+            }) else {
+                unknown |= crate::canals::ordinary_topology(map.geometry, side, Some(plot), |id| {
+                    map.tile(id).cloned()
+                })
+                .is_none();
+                valid = false;
+                break;
+            };
+            districts.push(CanalDistrictPlan {
+                plot: side,
+                kind: kind.clone(),
+                ports,
+            });
+        }
+        if valid && !districts.is_empty() {
+            districts.sort_by_key(|d| d.plot);
+            plans.push(CanalPlan {
+                axis: axis as u8,
+                sides: [a, b],
+                districts,
+            });
+        }
+    }
+    (plans, unknown)
+}
+
 fn wonder_placement(
     context: &ConstructionContext<'_>,
     plot: PlotId,
@@ -965,7 +1126,59 @@ fn wonder_placement(
     if !c.territory.contains(&plot) || facts.protected_plots.contains(&plot) {
         return Err("invalid wonder placement".into());
     }
+    if let Some(site) = facts.wonder_sites.get(&plot) {
+        if site.city != city || site.kind != kind || site.status != ConstructionStatus::Placed {
+            return Err("plot reserved by another wonder site".into());
+        }
+        if map.contaminated.contains(&plot) {
+            return Err("wonder construction is contaminated by fallout".into());
+        }
+        require(
+            map.check(plot, |p| {
+                p.owner == Some(c.owner)
+                    && p.city.is_none()
+                    && p.district.is_none()
+                    && p.wonder.is_none()
+            }),
+            "wonder construction plot no longer available",
+            uncertain,
+        )?;
+        // Initial placement and clearing were admitted atomically. Changes to
+        // consumed features, adjacent resources, religion or buildings do not
+        // require a second placement operation when this commitment resumes.
+        return Ok(());
+    }
+    if facts.own_wonders_in_progress.contains_key(kind) {
+        return Err("another city already started this wonder".into());
+    }
+    if map.contaminated.contains(&plot) {
+        return Err("wonder construction is contaminated by fallout".into());
+    }
+    // Keep the existing wonder clearing-technology admission profile even for
+    // the two explicitly vegetation-retaining wonders.
     check_feature_clearing(player, false, facts, map, plot, uncertain)?;
+    require(
+        map.check(plot, |p| {
+            p.resource.as_ref().is_none_or(|key| {
+                rules.resources.get(key).is_some_and(|r| match r.class {
+                    ResourceClass::Bonus => r
+                        .harvest
+                        .as_ref()
+                        .is_some_and(|h| player.technologies.contains(&h.technology)),
+                    ResourceClass::Luxury => false,
+                    ResourceClass::Strategic => {
+                        r.reveal_technology
+                            .as_ref()
+                            .is_some_and(|t| !player.technologies.contains(t))
+                            && !facts.revealed_resources.contains(key)
+                    }
+                })
+            })
+        }),
+        "wonder resource cannot be removed or resource removal technology missing",
+        uncertain,
+    )?;
+
     let mountain = def.placement.contains(&WonderPlacement::Mountain);
     require(
         map.check(plot, |p| {
@@ -1091,43 +1304,39 @@ fn wonder_placement(
                     Check::No
                 }
             }
-            Bridge | Canal => {
+            Canal => {
+                let (plans, unknown) = canal_plans(context, plot);
+                if !plans.is_empty() {
+                    Check::Yes
+                } else if unknown {
+                    Check::Unknown
+                } else {
+                    Check::No
+                }
+            }
+            Bridge => {
                 let h = map.geometry.hex(plot).ok_or("invalid wonder plot")?;
                 map.any((0..3).map(PlotId), |direction| {
                     let a = map.geometry.id_at(h.neighbor(direction.0 as usize));
                     let b = map.geometry.id_at(h.neighbor(direction.0 as usize + 3));
                     match (a, b) {
-                        (Some(a), Some(b)) => {
-                            if matches!(placement, Canal) {
-                                let end = |id| match map.tile(id) {
-                                    None => Check::Unknown,
-                                    Some(p) if super::is_water(p) || p.city.is_some() => Check::Yes,
-                                    Some(p) => p.district.map_or(Check::No, |id| {
-                                        map.districts.get(&id).map_or(Check::Unknown, |d| {
-                                            Check::from(d.kind == "canal")
-                                        })
-                                    }),
-                                };
-                                end(a).and(end(b))
-                            } else {
-                                map.check(a, |p| !super::is_water(p))
-                                    .and(map.check(b, |p| !super::is_water(p)))
-                                    .and(map.any(
-                                        (1..3).filter_map(|j| {
-                                            map.geometry
-                                                .id_at(h.neighbor((direction.0 as usize + j) % 6))
-                                        }),
-                                        |id| map.check(id, super::is_water),
-                                    ))
-                                    .and(map.any(
-                                        (4..6).filter_map(|j| {
-                                            map.geometry
-                                                .id_at(h.neighbor((direction.0 as usize + j) % 6))
-                                        }),
-                                        |id| map.check(id, super::is_water),
-                                    ))
-                            }
-                        }
+                        (Some(a), Some(b)) => map
+                            .check(a, |p| !super::is_water(p))
+                            .and(map.check(b, |p| !super::is_water(p)))
+                            .and(map.any(
+                                (1..3).filter_map(|j| {
+                                    map.geometry
+                                        .id_at(h.neighbor((direction.0 as usize + j) % 6))
+                                }),
+                                |id| map.check(id, super::is_water),
+                            ))
+                            .and(map.any(
+                                (4..6).filter_map(|j| {
+                                    map.geometry
+                                        .id_at(h.neighbor((direction.0 as usize + j) % 6))
+                                }),
+                                |id| map.check(id, super::is_water),
+                            )),
                         _ => Check::No,
                     }
                 })
@@ -1294,8 +1503,28 @@ fn eligibility(
             }
             &d.requirements
         }
-        Production::District { kind, plot } => {
+        Production::District { kind, plot, layout } => {
             let placed = district_placement(context, *plot, kind, unknown)?;
+            if let DistrictLayout::NavalPassage { ports } = layout
+                && !crate::canals::ports_valid(map.geometry, *plot, *ports)
+            {
+                return Err("malformed Canal ports".into());
+            }
+            let expected = if rules.districts[kind].naval_passage {
+                placed
+                    .and_then(|id| map.districts.get(&id).map(|d| d.layout.clone()))
+                    .or_else(|| {
+                        crate::canals::ordinary_ports(map.geometry, *plot, None, |id| {
+                            map.tile(id).cloned()
+                        })
+                        .map(|ports| DistrictLayout::NavalPassage { ports })
+                    })
+            } else {
+                Some(DistrictLayout::SinglePlot)
+            };
+            if expected.as_ref().is_some_and(|expected| expected != layout) {
+                return Err("district layout does not match its legal connection".into());
+            }
             if let AcquisitionMethod::Purchase { faith } = method {
                 let currency = if faith {
                     Currency::Faith
@@ -1308,13 +1537,38 @@ fn eligibility(
             }
             &rules.districts[kind].requirements
         }
-        Production::Wonder { kind, plot } => {
+        Production::Wonder { kind, plot, layout } => {
+            if facts
+                .wonder_sites
+                .get(plot)
+                .is_some_and(|site| site.layout != *layout)
+            {
+                return Err("wonder construction layout cannot change".into());
+            }
             if c.production_bank.investments.iter().any(|entry| {
-                matches!(&entry.item, Production::Wonder {kind:k, plot:p} if k == kind && p != plot)
+                matches!(&entry.item, Production::Wonder {kind:k, .. } if k == kind && entry.item != *item)
             }) {
                 return Err("city is already constructing this wonder on another plot".into());
             }
             wonder_placement(context, *plot, kind, unknown)?;
+            if crate::canals::is_panama(rules, kind) {
+                let WonderLayout::Canal(plan) = layout else {
+                    return Err("Canal wonder requires an explicit layout".into());
+                };
+                if !plan.valid_shape(map.geometry, *plot) {
+                    return Err("malformed Canal wonder footprint".into());
+                }
+                let (plans, uncertain) = canal_plans(context, *plot);
+                if !plans.contains(plan) {
+                    if uncertain {
+                        unknown.get_or_insert("Canal wonder side placements unavailable".into());
+                    } else {
+                        return Err("invalid Canal wonder layout or side footprint".into());
+                    }
+                }
+            } else if !matches!(layout, WonderLayout::SinglePlot) {
+                return Err("wonder does not support a Canal layout".into());
+            }
             &rules.wonders[kind].requirements
         }
         Production::Project(k) => {
@@ -1555,6 +1809,36 @@ fn truth_acquisition_assessment(
     }
     Ok(assessment)
 }
+/// Available Panama axes, from current authoritative local placement facts.
+pub fn canal_wonder_plans(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    plot: PlotId,
+) -> Vec<crate::canals::CanalPlan> {
+    let Some(c) = game.cities.get(city) else {
+        return vec![];
+    };
+    let Some(player) = game.players.get(c.owner) else {
+        return vec![];
+    };
+    let Some(cf) = city_facts(rules, game, city, &[]) else {
+        return vec![];
+    };
+    let facts = placement_facts(game, c.owner);
+    let map = truth_map(game);
+    let context = ConstructionContext {
+        rules,
+        player,
+        city_id: city,
+        city: c,
+        city_facts: &cf,
+        facts: &facts,
+        map: &map,
+    };
+    canal_plans(&context, plot).0
+}
+
 pub(crate) fn truth_wonder_placement(
     rules: &Ruleset,
     game: &Game,
@@ -1637,6 +1921,7 @@ pub(super) fn truth_can_place_district(
         &Production::District {
             kind: kind.into(),
             plot,
+            layout: Default::default(),
         },
         AcquisitionMethod::Production,
     )
@@ -1693,14 +1978,22 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                     .districts
                     .keys()
                     .cloned()
-                    .map(move |kind| Production::District { kind, plot })
+                    .map(move |kind| Production::District {
+                        kind,
+                        plot,
+                        layout: Default::default(),
+                    })
             }))
             .chain(c.territory.iter().copied().flat_map(|plot| {
                 rules
                     .wonders
                     .keys()
                     .cloned()
-                    .map(move |kind| Production::Wonder { kind, plot })
+                    .map(move |kind| Production::Wonder {
+                        kind,
+                        plot,
+                        layout: Default::default(),
+                    })
             }))
             .collect();
         let mut items = items;
@@ -1732,6 +2025,40 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             facts,
             map: &map,
         };
+        let items: Vec<_> = items
+            .into_iter()
+            .flat_map(|item| match item {
+                Production::District { kind, plot, .. } if rules.districts[&kind].naval_passage => {
+                    let layout = map
+                        .districts
+                        .values()
+                        .find(|d| d.plot == plot && d.city == *city && d.kind == kind)
+                        .map(|d| d.layout.clone())
+                        .or_else(|| {
+                            crate::canals::ordinary_ports(map.geometry, plot, None, |id| {
+                                map.tile(id).cloned()
+                            })
+                            .map(|ports| DistrictLayout::NavalPassage { ports })
+                        });
+                    layout
+                        .map(|layout| Production::District { kind, plot, layout })
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                }
+                Production::Wonder { kind, plot, .. } if crate::canals::is_panama(rules, &kind) => {
+                    canal_plans(&context, plot)
+                        .0
+                        .into_iter()
+                        .map(|plan| Production::Wonder {
+                            kind: kind.clone(),
+                            plot,
+                            layout: WonderLayout::Canal(plan),
+                        })
+                        .collect()
+                }
+                item => vec![item],
+            })
+            .collect();
         for item in items {
             for method in [
                 AcquisitionMethod::Selection,

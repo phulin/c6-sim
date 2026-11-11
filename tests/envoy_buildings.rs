@@ -300,8 +300,7 @@ fn worship_scope_and_production_categories_remain_restricted() {
             "electronics_factory",
             Production::Wonder {
                 kind: "pyramids".into(),
-                plot: PlotId(3),
-            },
+                plot: PlotId(3), layout: Default::default() },
             Production::Unit("warrior".into()),
         ),
     ] {

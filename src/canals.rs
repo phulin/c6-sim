@@ -1,0 +1,358 @@
+//! Bounded public-reference canal geometry and derived naval access.
+//! This simulator profile accepts two openings, straight or a 60-degree bend,
+//! with land on the remaining sides. Ordinary canals never join other canals.
+use crate::{hex::HexGeometry, ids::*, model::*, rules::Ruleset, visibility::Observation};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanalPlan {
+    /// Opposite neighbor pair, in Hex::DIRECTIONS order (0..3).
+    pub axis: u8,
+    /// One or two physical Canal district plots, sorted by plot ID.
+    pub sides: [PlotId; 2],
+    pub districts: Vec<CanalDistrictPlan>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanalDistrictPlan {
+    pub plot: PlotId,
+    pub kind: Key,
+    pub ports: [PlotId; 2],
+}
+
+/// None means the local terrain is undisclosed; it must remain conditional.
+pub fn ordinary_topology(
+    geometry: HexGeometry,
+    plot: PlotId,
+    virtual_water: Option<PlotId>,
+    tile: impl Fn(PlotId) -> Option<Plot>,
+) -> Option<bool> {
+    let center = tile(plot)?;
+    if center.hills || crate::query::is_water(&center) || center.terrain == Terrain::Mountain {
+        return Some(false);
+    }
+    let h = geometry.hex(plot)?;
+    let mut openings = Vec::new();
+    let mut water = false;
+    for direction in 0..6 {
+        let Some(id) = geometry.id_at(h.neighbor(direction)) else {
+            return Some(false);
+        };
+        let p = tile(id)?;
+        if Some(id) == virtual_water || crate::query::is_water(&p) || p.city.is_some() {
+            openings.push(direction);
+            water |= Some(id) == virtual_water || crate::query::is_water(&p);
+        }
+    }
+    Some(
+        water && openings.len() == 2 && {
+            let delta = openings[1] - openings[0];
+            (2..=4).contains(&delta)
+        },
+    )
+}
+
+pub fn ordinary_ports(
+    geometry: HexGeometry,
+    plot: PlotId,
+    virtual_water: Option<PlotId>,
+    tile: impl Fn(PlotId) -> Option<Plot>,
+) -> Option<[PlotId; 2]> {
+    if ordinary_topology(geometry, plot, virtual_water, &tile) != Some(true) {
+        return None;
+    }
+    let mut ports: Vec<_> = geometry
+        .neighbors(plot)
+        .into_iter()
+        .filter(|id| {
+            Some(*id) == virtual_water
+                || tile(*id).is_some_and(|p| crate::query::is_water(&p) || p.city.is_some())
+        })
+        .collect();
+    ports.sort();
+    (ports.len() == 2).then(|| [ports[0], ports[1]])
+}
+
+pub fn ports_valid(geometry: HexGeometry, plot: PlotId, ports: [PlotId; 2]) -> bool {
+    let Some(h) = geometry.hex(plot) else {
+        return false;
+    };
+    if ports[0] >= ports[1] {
+        return false;
+    }
+    let directions: Vec<_> = (0..6)
+        .filter(|direction| {
+            geometry
+                .id_at(h.neighbor(*direction))
+                .is_some_and(|id| ports.contains(&id))
+        })
+        .collect();
+    directions.len() == 2 && (2..=4).contains(&(directions[1] - directions[0]))
+}
+
+pub fn is_canal(rules: &Ruleset, kind: &str) -> bool {
+    rules.districts.get(kind).is_some_and(|d| d.naval_passage)
+}
+pub fn is_panama(rules: &Ruleset, kind: &str) -> bool {
+    rules.wonders.get(kind).is_some_and(|w| {
+        w.effects
+            .contains(&crate::ordinary_content::WonderEffect::Canals)
+    })
+}
+
+pub fn naval_passage(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
+    let Some(p) = game.board.get(plot) else {
+        return false;
+    };
+    p.district
+        .and_then(|id| game.districts.get(id))
+        .is_some_and(|d| {
+            d.plot == plot && is_canal(rules, &d.kind) && crate::production::district_operational(d)
+        })
+        || p.wonder.as_ref().is_some_and(|kind| {
+            !p.pillaged && is_panama(rules, kind) && game.world.wonders.contains_key(kind)
+        })
+}
+
+pub fn observed_naval_passage(rules: &Ruleset, o: &Observation, plot: PlotId) -> bool {
+    let Some(p) = o.known_tiles.get(&plot) else {
+        return false;
+    };
+    // Stale district identity cannot establish a current blockage. Execution
+    // rechecks authoritative state and stops at a hidden obstruction.
+    if !o.visible.contains(&plot) && p.district.is_some() {
+        return true;
+    }
+    p.district.is_some_and(|id| {
+        o.owned_districts.iter().any(|(i, d)| {
+            *i == id && is_canal(rules, &d.kind) && crate::production::district_operational(d)
+        }) || o
+            .domains
+            .tactics
+            .as_ref()
+            .and_then(|t| t.visible_districts.get(&id))
+            .is_some_and(|d| {
+                is_canal(rules, &d.kind)
+                    && d.construction == crate::production::ConstructionStatus::Complete
+                    && !d.pillaged
+            })
+    }) || p
+        .wonder
+        .as_ref()
+        .is_some_and(|kind| !p.pillaged && is_panama(rules, kind))
+}
+
+/// Install the already validated side footprint atomically with the wonder order.
+pub(crate) fn place_sides(rules: &Ruleset, game: &mut Game, city: CityId, plan: &CanalPlan) {
+    for side in &plan.districts {
+        let id = game.districts.insert(District {
+            city,
+            kind: side.kind.clone(),
+            plot: side.plot,
+            layout: DistrictLayout::NavalPassage { ports: side.ports },
+            construction: crate::production::ConstructionStatus::Placed,
+            construction_cost: 0,
+            ..Default::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(id);
+        let tile = game.board.get_mut(side.plot).unwrap();
+        tile.district = Some(id);
+        tile.improvement = None;
+        crate::vegetation::remove(tile);
+        if tile.resource.as_ref().is_some_and(|key| {
+            rules
+                .resources
+                .get(key)
+                .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
+        }) {
+            tile.resource = None;
+        }
+    }
+}
+
+pub(crate) fn complete_sides(rules: &Ruleset, game: &mut Game, city: CityId, plan: &CanalPlan) {
+    for side in &plan.districts {
+        let id = game
+            .board
+            .get(side.plot)
+            .and_then(|p| p.district)
+            .expect("validated canal footprint");
+        game.districts.get_mut(id).unwrap().construction =
+            crate::production::ConstructionStatus::Complete;
+        crate::religion::district_completed(rules, game, city, id);
+    }
+}
+
+pub(crate) fn release_plan(game: &mut Game, city: CityId, plan: &CanalPlan) {
+    for side in &plan.districts {
+        if let Some(id) = game.board.get(side.plot).and_then(|p| p.district)
+            && game.districts.get(id).is_some_and(|d| {
+                d.city == city
+                    && d.plot == side.plot
+                    && d.kind == side.kind
+                    && d.construction == crate::production::ConstructionStatus::Placed
+                    && d.layout == DistrictLayout::NavalPassage { ports: side.ports }
+            })
+        {
+            game.board.get_mut(side.plot).unwrap().district = None;
+            game.districts.remove(id);
+            game.cities
+                .get_mut(city)
+                .unwrap()
+                .districts
+                .retain(|i| *i != id);
+        }
+    }
+}
+
+fn ports(game: &Game, plot: PlotId) -> Option<[PlotId; 2]> {
+    let p = game.board.get(plot)?;
+    if let Some(DistrictLayout::NavalPassage { ports }) = p
+        .district
+        .and_then(|id| game.districts.get(id))
+        .map(|d| &d.layout)
+    {
+        return Some(*ports);
+    }
+    if let Some(WonderLayout::Canal(plan)) = crate::production::wonder_layout(game, plot) {
+        return Some(plan.sides);
+    }
+    None
+}
+pub fn naval_edge(_rules: &Ruleset, game: &Game, from: PlotId, to: PlotId) -> bool {
+    ports(game, from).is_none_or(|ports| ports.contains(&to))
+        && ports(game, to).is_none_or(|ports| ports.contains(&from))
+}
+
+/// Restrict known connections; missing/stale foreign facts remain conditional.
+pub fn observed_naval_edge(o: &Observation, from: PlotId, to: PlotId) -> bool {
+    [(from, to), (to, from)].into_iter().all(|(plot, other)| {
+        let Some(p) = o.known_tiles.get(&plot) else {
+            return true;
+        };
+        let layout = p.district.and_then(|id| {
+            o.owned_districts
+                .iter()
+                .find(|(i, _)| *i == id)
+                .map(|(_, d)| &d.layout)
+                .or_else(|| {
+                    o.domains
+                        .tactics
+                        .as_ref()
+                        .and_then(|t| t.visible_districts.get(&id))
+                        .map(|d| &d.layout)
+                })
+        });
+        match layout {
+            Some(DistrictLayout::NavalPassage { ports }) => ports.contains(&other),
+            _ => o
+                .construction
+                .as_ref()
+                .and_then(|facts| facts.wonder_sites.get(&plot))
+                .is_none_or(|site| match &site.layout {
+                    WonderLayout::Canal(plan) => plan.sides.contains(&other),
+                    _ => true,
+                }),
+        }
+    })
+}
+
+pub(crate) fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    let geometry = game.board.geometry();
+    for (_, d) in game.districts.iter() {
+        match &d.layout {
+            DistrictLayout::SinglePlot if is_canal(rules, &d.kind) => {
+                return Err("Canal district lacks its physical connection".into());
+            }
+            DistrictLayout::NavalPassage { ports }
+                if !is_canal(rules, &d.kind) || !ports_valid(geometry, d.plot, *ports) =>
+            {
+                return Err("invalid Canal district connection".into());
+            }
+            _ => {}
+        }
+    }
+    for (&plot, site) in &game.world.wonder_sites {
+        match &site.layout {
+            WonderLayout::Canal(plan)
+                if !is_panama(rules, &site.kind)
+                    || !plan.valid_shape(geometry, plot)
+                    || plan.districts.iter().any(|d| !is_canal(rules, &d.kind)) =>
+            {
+                return Err("invalid retained Canal wonder layout".into());
+            }
+            WonderLayout::SinglePlot if is_panama(rules, &site.kind) => {
+                return Err("Canal wonder site lacks layout".into());
+            }
+            _ => {}
+        }
+    }
+    for (city, c) in game.cities.iter() {
+        for entry in &c.production_bank.investments {
+            match &entry.item {
+                Production::District { kind, plot, layout } => {
+                    if game
+                        .board
+                        .get(*plot)
+                        .and_then(|p| p.district)
+                        .and_then(|id| game.districts.get(id))
+                        .is_none_or(|d| d.kind != *kind || d.layout != *layout)
+                    {
+                        return Err("district commitment layout mismatch".into());
+                    }
+                }
+                Production::Wonder {
+                    kind,
+                    plot,
+                    layout: WonderLayout::Canal(plan),
+                } => {
+                    if !is_panama(rules, kind) || !plan.valid_shape(geometry, *plot) {
+                        return Err("invalid Canal wonder commitment".into());
+                    }
+                    for side in &plan.districts {
+                        if game
+                            .board
+                            .get(side.plot)
+                            .and_then(|p| p.district)
+                            .and_then(|id| game.districts.get(id))
+                            .is_none_or(|d| {
+                                d.city != city
+                                    || d.kind != side.kind
+                                    || d.layout
+                                        != DistrictLayout::NavalPassage { ports: side.ports }
+                                    || d.construction
+                                        != crate::production::ConstructionStatus::Placed
+                            })
+                        {
+                            return Err("Canal wonder footprint mismatch".into());
+                        }
+                    }
+                }
+                Production::Wonder { kind, .. } if is_panama(rules, kind) => {
+                    return Err("Canal wonder lacks layout".into());
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+impl CanalPlan {
+    pub fn valid_shape(&self, geometry: HexGeometry, plot: PlotId) -> bool {
+        let Some(h) = geometry.hex(plot) else {
+            return false;
+        };
+        self.axis < 3
+            && self.sides[0] != self.sides[1]
+            && geometry.id_at(h.neighbor(self.axis as usize)) == Some(self.sides[0])
+            && geometry.id_at(h.neighbor(self.axis as usize + 3)) == Some(self.sides[1])
+            && (1..=2).contains(&self.districts.len())
+            && self.districts.windows(2).all(|w| w[0].plot < w[1].plot)
+            && self.districts.iter().all(|d| {
+                self.sides.contains(&d.plot)
+                    && ports_valid(geometry, d.plot, d.ports)
+                    && d.ports.contains(&plot)
+            })
+    }
+}

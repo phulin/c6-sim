@@ -1354,7 +1354,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
         GameEvent::ProductionCompleted {
             actor,
             city,
-            item: Production::District { kind, plot },
+            item: Production::District { kind, plot, .. },
             ..
         } if family(rules, kind) == "aerodrome"
             && game.cities.get(*city).is_some_and(|c| c.owner == *actor)

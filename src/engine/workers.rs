@@ -22,7 +22,8 @@ pub struct Facts {
 }
 
 fn unrestricted(game: &Game, plot: PlotId) -> bool {
-    crate::geography::natural_wonder_at(game, plot).is_none()
+    !crate::production::wonder_site_reserved(game, plot)
+        && crate::geography::natural_wonder_at(game, plot).is_none()
         && !crate::culture::protected_plot(game, plot)
         && !crate::air::fallout_at(game, plot)
 }

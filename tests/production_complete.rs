@@ -153,8 +153,7 @@ fn placed_district_has_identity_locked_quote_and_cannot_move() {
         .unwrap();
     let target = Production::District {
         kind: "campus".into(),
-        plot,
-    };
+        plot, layout: Default::default() };
     let cost = c6_sim::query::production_cost_in_city(&rules, &game, city, &target).unwrap();
     production::select(&rules, &mut game, city, target.clone()).unwrap();
     let id = game.board.get(plot).unwrap().district.unwrap();
@@ -194,8 +193,7 @@ fn placed_district_has_identity_locked_quote_and_cannot_move() {
             city,
             Production::District {
                 kind: "campus".into(),
-                plot: other
-            }
+                plot: other, layout: Default::default() }
         )
         .is_err()
     );
@@ -259,8 +257,7 @@ fn district_purchase_uses_the_advertised_placed_site_and_locked_cost() {
         .unwrap();
     let item = Production::District {
         kind: "campus".into(),
-        plot,
-    };
+        plot, layout: Default::default() };
     production::select(&rules, &mut game, city, item.clone()).unwrap();
     let site = game.board.get(plot).unwrap().district.unwrap();
     let locked_cost = game.districts.get(site).unwrap().construction_cost;
@@ -343,8 +340,7 @@ fn new_district_faith_purchase_uses_the_operational_suguba_discount() {
     let suguba_plot = open_plot(&game, "suguba");
     let suguba = Production::District {
         kind: "suguba".into(),
-        plot: suguba_plot,
-    };
+        plot: suguba_plot, layout: Default::default() };
     production::select(&rules, &mut game, city, suguba.clone()).unwrap();
     let cost = query::production_cost_in_city(&rules, &game, city, &suguba).unwrap();
     production::add(&rules, &mut game, city, cost).unwrap();
@@ -359,8 +355,7 @@ fn new_district_faith_purchase_uses_the_operational_suguba_discount() {
     let plot = open_plot(&game, "campus");
     let item = Production::District {
         kind: "campus".into(),
-        plot,
-    };
+        plot, layout: Default::default() };
     let construction_cost = query::production_cost_in_city(&rules, &game, city, &item).unwrap();
     let charge = construction_cost * 2 * 80 / 100;
     game.players.get_mut(actor).unwrap().faith = charge;
@@ -423,8 +418,7 @@ fn wonder_race_refund_is_once_and_includes_switched_away_target() {
     let (_, mut game, _, city) = fixture();
     let wonder = Production::Wonder {
         kind: "pyramids".into(),
-        plot: PlotId(0),
-    };
+        plot: PlotId(0), layout: Default::default() };
     let c = game.cities.get_mut(city).unwrap();
     c.production = Some(Production::Unit("scout".into()));
     c.production_bank.investments = vec![
@@ -437,8 +431,7 @@ fn wonder_race_refund_is_once_and_includes_switched_away_target() {
         CityId(u32::MAX),
         &Production::Wonder {
             kind: "pyramids".into(),
-            plot: PlotId(1),
-        },
+            plot: PlotId(1), layout: Default::default() },
     );
     assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 50);
     assert!(
@@ -454,8 +447,7 @@ fn wonder_race_refund_is_once_and_includes_switched_away_target() {
         CityId(u32::MAX),
         &Production::Wonder {
             kind: "pyramids".into(),
-            plot: PlotId(1),
-        },
+            plot: PlotId(1), layout: Default::default() },
     );
     assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 50);
 }
@@ -571,8 +563,7 @@ fn sea_rise_releases_destroyed_site_and_matching_order() {
         .unwrap();
     let district = Production::District {
         kind: "campus".into(),
-        plot,
-    };
+        plot, layout: Default::default() };
     production::select(&rules, &mut game, city, district.clone()).unwrap();
     let id = game.board.get(plot).unwrap().district.unwrap();
     production::add(&rules, &mut game, city, 100).unwrap();

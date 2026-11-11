@@ -96,8 +96,7 @@ fn babylon_off_selection_eureka_discovers_and_first_district_reward_is_once_per_
         city: c,
         item: Production::District {
             kind: "campus".into(),
-            plot: g.districts.get(d).unwrap().plot,
-        },
+            plot: g.districts.get(d).unwrap().plot, layout: Default::default() },
         source: ProductionSource::Production,
     };
     civ::on_event(&r, &mut g, event.clone());
@@ -174,8 +173,7 @@ fn aztec_district_rush_spends_one_builder_charge_and_twenty_percent_of_original_
         .unwrap();
     let item = Production::District {
         kind: "campus".into(),
-        plot: target,
-    };
+        plot: target, layout: Default::default() };
     let cost = c6_sim::query::production_cost_in_city(&r, &g, c, &item).unwrap();
     c6_sim::production::select(&r, &mut g, c, item).unwrap();
     let cmd = civ::Command::RushDistrict { unit, city: c };
@@ -381,8 +379,7 @@ fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
         c,
         Production::District {
             kind: "campus".into(),
-            plot: site,
-        },
+            plot: site, layout: Default::default() },
     )
     .unwrap();
     c6_sim::visibility::refresh_visibility(&r, &mut g);

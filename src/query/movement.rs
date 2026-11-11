@@ -254,7 +254,15 @@ pub(crate) fn prepare_step(
             if let Some(tile) = player.known_plots.get(&to) {
                 let capabilities = super::movement_capabilities(rules, game, member)
                     .ok_or("unknown movement capabilities")?;
-                if !super::terrain_entry_allowed(&capabilities, tile) {
+                if !super::terrain_entry_allowed_with_passage(
+                    &capabilities,
+                    tile,
+                    tile.district.is_some()
+                        || tile
+                            .wonder
+                            .as_ref()
+                            .is_some_and(|k| crate::canals::is_panama(rules, k)),
+                ) {
                     return Err("known terrain is impassable".into());
                 }
             }

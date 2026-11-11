@@ -52,6 +52,28 @@ pub(crate) fn connected_deposit<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<&
     (covered || improved).then_some(key)
 }
 
+/// A valid reservation covers a hidden deposit even before construction finishes.
+pub(crate) fn connected_site_deposit<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    plot: crate::ids::PlotId,
+) -> Option<&'a str> {
+    let tile = game.board.get(plot)?;
+    connected_deposit(rules, tile).or_else(|| {
+        let key = tile.resource.as_deref()?;
+        let site = game.world.wonder_sites.get(&plot)?;
+        let city = game.cities.get(site.city)?;
+        (!tile.pillaged
+            && tile.owner == Some(city.owner)
+            && resource_revealed(rules, game, city.owner, key)
+            && rules
+                .resources
+                .get(key)
+                .is_some_and(|r| r.class == ResourceClass::Strategic))
+        .then_some(key)
+    })
+}
+
 /// Distinct connected and revealed resource types physically controlled in a city.
 /// Imports, inventory grants and city-state access are not physical city sources;
 /// exporting a luxury does not disconnect its underlying local deposit.
@@ -69,9 +91,12 @@ pub fn city_connected_resource_types(
     }
     c.territory
         .iter()
-        .filter_map(|plot| game.board.get(*plot))
-        .filter(|tile| tile.owner == Some(c.owner))
-        .filter_map(|tile| connected_deposit(rules, tile))
+        .filter(|plot| {
+            game.board
+                .get(**plot)
+                .is_some_and(|tile| tile.owner == Some(c.owner))
+        })
+        .filter_map(|plot| connected_site_deposit(rules, game, *plot))
         .filter(|key| {
             rules.resources[*key].class == class && resource_revealed(rules, game, c.owner, key)
         })

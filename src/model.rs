@@ -284,17 +284,53 @@ impl std::fmt::Display for UnitOrder {
         }
     }
 }
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DistrictLayout {
+    #[default]
+    SinglePlot,
+    NavalPassage {
+        ports: [PlotId; 2],
+    },
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WonderLayout {
+    #[default]
+    SinglePlot,
+    Canal(crate::canals::CanalPlan),
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Production {
     Repair(crate::tactics::RepairTarget),
     Unit(UnitOrder),
     Building(Key),
-    District { kind: Key, plot: PlotId },
-    Wonder { kind: Key, plot: PlotId },
+    District {
+        kind: Key,
+        plot: PlotId,
+        #[serde(default)]
+        layout: DistrictLayout,
+    },
+    Wonder {
+        kind: Key,
+        plot: PlotId,
+        #[serde(default)]
+        layout: WonderLayout,
+    },
     Project(Key),
+}
+/// Physical wonder reservation; production work lives only in ProductionBank.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WonderSite {
+    pub city: CityId,
+    pub kind: Key,
+    pub layout: WonderLayout,
+    pub status: crate::production::ConstructionStatus,
+    /// Historical placement prerequisite, not a feature to recreate on resume.
+    pub admitted_feature: Option<Feature>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct District {
+    #[serde(default)]
+    pub layout: DistrictLayout,
     #[serde(default)]
     pub construction: crate::production::ConstructionStatus,
     #[serde(default)]
@@ -543,6 +579,8 @@ pub struct World {
     pub camps: BTreeMap<PlotId, crate::npc::Camp>,
     pub era: Era,
     pub wonders: BTreeMap<Key, CityId>,
+    #[serde(default)]
+    pub wonder_sites: BTreeMap<PlotId, WonderSite>,
     pub religions: Store<ReligionId, Religion>,
     pub climate: i32,
     pub co2: i32,

@@ -863,10 +863,10 @@ pub(crate) fn citystate_resource_income(
             .filter_map(|id| game.cities.get(*id))
         {
             for &plot in &city.territory {
-                let Some(tile) = game.board.get(plot).filter(|tile| tile.owner == Some(cs)) else {
+                let Some(_tile) = game.board.get(plot).filter(|tile| tile.owner == Some(cs)) else {
                     continue;
                 };
-                let Some(key) = crate::resources::connected_deposit(rules, tile) else {
+                let Some(key) = crate::resources::connected_site_deposit(rules, game, plot) else {
                     continue;
                 };
                 if rules.resources[key].class == crate::rules::ResourceClass::Strategic

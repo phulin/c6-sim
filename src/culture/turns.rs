@@ -139,6 +139,7 @@ pub(super) fn park_valid(
     vertical
         && plots.iter().all(|p| {
             c.territory.contains(p)
+                && !crate::production::wonder_site_reserved(game, *p)
                 && game.board.get(*p).is_some_and(|t| {
                     t.owner == Some(actor)
                         && crate::geography::appeal_value(game, *p) >= 2

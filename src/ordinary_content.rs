@@ -236,6 +236,8 @@ pub enum WonderPlacement {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderEffect {
+    /// Placement retains this feature rather than clearing it.
+    PreserveFeature(Feature),
     ForeignScientistBoost,
     SpreadCharges(u32),
     GuruProximityMovement(i32),

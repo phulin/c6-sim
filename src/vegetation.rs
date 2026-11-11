@@ -91,6 +91,7 @@ pub(crate) fn planting_ready_site(
                 .players
                 .get(actor)
                 .is_some_and(|p| p.visible.contains(&u.plot))
+            && !crate::production::wonder_site_reserved(game, u.plot)
             && !crate::tactics::unit_pending(game, id)
             && !crate::trade::is_active_trader(game, id)
             && crate::geography::natural_wonder_at(game, u.plot).is_none()

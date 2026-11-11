@@ -111,8 +111,7 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
         city,
         Production::District {
             kind: "encampment".into(),
-            plot: site,
-        },
+            plot: site, layout: Default::default() },
     );
     let district = sim.game.board.get(site).unwrap().district.unwrap();
     build(&mut sim, city, Production::Building("ordu".into()));
@@ -392,8 +391,7 @@ fn free_grants_do_not_receive_city_instruction() {
             city,
             item: Production::Wonder {
                 kind: "training_grant".into(),
-                plot,
-            },
+                plot, layout: Default::default() },
             source: engine::ProductionSource::Grant,
         },
     );

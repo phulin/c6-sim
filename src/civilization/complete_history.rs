@@ -164,7 +164,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         );
                     }
                 }
-                Production::District { kind, plot } => {
+                Production::District { kind, plot, .. } => {
                     let fam = family(r, kind).to_owned();
                     if fam == "encampment" && owns(r, g, actor, Trait::GoldenLiberty) {
                         city_culture_bomb(r, g, actor, city, *plot, true);

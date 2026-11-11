@@ -285,8 +285,7 @@ fn destructive_districts_require_feature_and_resource_technology_without_reward(
             city,
             production: Production::District {
                 kind: "campus".into(),
-                plot,
-            },
+                plot, layout: Default::default() },
         };
         assert!(sim.validate(actor, &command).is_err());
         research(&mut sim, actor, feature);
@@ -309,8 +308,7 @@ fn destructive_districts_require_feature_and_resource_technology_without_reward(
         city,
         production: Production::District {
             kind: "campus".into(),
-            plot,
-        },
+            plot, layout: Default::default() },
     };
     assert!(sim.validate(actor, &command).is_err());
     sim.game
@@ -334,8 +332,7 @@ fn vietnam_preserves_features_but_still_requires_bonus_resource_removal_tech() {
         city,
         production: Production::District {
             kind: "campus".into(),
-            plot,
-        },
+            plot, layout: Default::default() },
     };
     sim.game.board.get_mut(plot).unwrap().resource = Some("stone".into());
     assert!(sim.validate(actor, &command).is_err());
@@ -366,8 +363,7 @@ fn feature_requiring_wonder_keeps_placement_requirement_and_removal_gate() {
         city,
         production: Production::Wonder {
             kind: "chichen_itza".into(),
-            plot,
-        },
+            plot, layout: Default::default() },
     };
     assert!(sim.validate(actor, &command).is_err());
     research(&mut sim, actor, Feature::Rainforest);
@@ -412,8 +408,7 @@ fn last_charge_builder_is_spent_before_completed_pyramids_grants_charges() {
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let item = Production::Wonder {
         kind: "pyramids".into(),
-        plot: target,
-    };
+        plot: target, layout: Default::default() };
     sim.execute(
         actor,
         Command::SetProduction {
@@ -464,8 +459,7 @@ fn district_purchase_records_only_new_destructive_sites() {
         sim.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
         let item = Production::District {
             kind: "campus".into(),
-            plot,
-        };
+            plot, layout: Default::default() };
         let before = vegetation_fixture::removed(&sim.game);
         if placed {
             c6_sim::production::select(&sim.rules, &mut sim.game, city, item.clone()).unwrap();

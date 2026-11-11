@@ -261,8 +261,7 @@ fn governor_district_currency_is_local_and_requires_establishment() {
     let other = city(&mut game, b, PlotId(90));
     let item = Production::District {
         kind: "campus".into(),
-        plot: PlotId(21),
-    };
+        plot: PlotId(21), layout: Default::default() };
     assert!(query::purchase_cost(&rules, &game, a, city_id, &item, false).is_none());
     game.players.get_mut(a).unwrap().governors.push(Governor {
         kind: "reyna".into(),
@@ -897,8 +896,7 @@ fn observed_construction_has_spatial_production_and_unit_purchases_with_known_ma
         for kind in rules.districts.keys() {
             let item = Production::District {
                 kind: kind.clone(),
-                plot: *plot,
-            };
+                plot: *plot, layout: Default::default() };
             let command = Command::SetProduction {
                 city,
                 production: item.clone(),
@@ -912,8 +910,7 @@ fn observed_construction_has_spatial_production_and_unit_purchases_with_known_ma
         for kind in rules.wonders.keys() {
             let item = Production::Wonder {
                 kind: kind.clone(),
-                plot: *plot,
-            };
+                plot: *plot, layout: Default::default() };
             let command = Command::SetProduction {
                 city,
                 production: item.clone(),
@@ -929,12 +926,11 @@ fn observed_construction_has_spatial_production_and_unit_purchases_with_known_ma
         .iter()
         .find_map(|command| match command {
             Command::SetProduction {
-                production: Production::District { kind, plot },
+                production: Production::District { kind, plot, .. },
                 ..
             } if kind == "campus" => Some(Production::District {
                 kind: kind.clone(),
-                plot: *plot,
-            }),
+                plot: *plot, layout: Default::default() }),
             _ => None,
         })
         .unwrap();
@@ -969,7 +965,7 @@ fn construction_is_hidden_state_equivalent_and_stale_placement_is_unconfirmed() 
         serde_json::to_string(&construction_commands(&rules, &roundtrip)).unwrap()
     );
     let families = c6_sim::query::construction::observed_production_options(&rules, &before);
-    assert!(families.iter().any(|f|matches!(&f.availability,c6_sim::action_space::Availability::Unconfirmed{..})&&matches!(&f.choices,c6_sim::action_space::ActionFamily::Base(commands)if commands.iter().any(|c|matches!(c,c6_sim::Command::SetProduction{production:Production::District{kind,plot},..}if kind=="campus"&&*plot==target)))));
+    assert!(families.iter().any(|f|matches!(&f.availability,c6_sim::action_space::Availability::Unconfirmed{..})&&matches!(&f.choices,c6_sim::action_space::ActionFamily::Base(commands)if commands.iter().any(|c|matches!(c,c6_sim::Command::SetProduction{production:Production::District {kind,plot, .. },..}if kind=="campus"&&*plot==target)))));
     let foreign = game.players.ids().find(|id| *id != actor).unwrap();
     let tile = game.board.get_mut(target).unwrap();
     tile.owner = Some(foreign);
@@ -1027,8 +1023,7 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
     }
     let production = Production::Wonder {
         kind: "stonehenge".into(),
-        plot: site,
-    };
+        plot: site, layout: Default::default() };
     let command = Command::SetProduction { city, production };
     let mut sim = Simulator {
         rules: Arc::new(rules),

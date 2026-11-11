@@ -175,6 +175,16 @@ pub fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), S
     crate::trade::city_removed(game, city);
     crate::culture::on_city_removed(game, city);
 
+    let sites: Vec<_> = game
+        .world
+        .wonder_sites
+        .iter()
+        .filter(|(_, site)| site.city == city)
+        .map(|(plot, _)| *plot)
+        .collect();
+    for plot in sites {
+        crate::production::wonder_site_removed(game, plot);
+    }
     let state = game.cities.remove(city).unwrap();
     for &district in &state.districts {
         game.districts.remove(district);
@@ -252,6 +262,13 @@ pub(crate) fn set_plot_owner(game: &mut Game, plot: PlotId, owner: Option<Player
     let previous = game.board.get(plot).expect("valid ownership plot").owner;
     if previous == owner {
         return;
+    }
+    if game.world.wonder_sites.get(&plot).is_some_and(|site| {
+        game.cities
+            .get(site.city)
+            .is_none_or(|c| Some(c.owner) != owner)
+    }) {
+        crate::production::wonder_site_removed(game, plot);
     }
     game.board.get_mut(plot).unwrap().owner = owner;
     crate::congress::emergency_plot_owner_changed(game, plot, previous);

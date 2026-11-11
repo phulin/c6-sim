@@ -2291,7 +2291,7 @@ pub fn on_great_people_event(rules: &Ruleset, game: &mut Game, event: &crate::en
         }
         GameEvent::ProductionCompleted {
             actor,
-            item: Production::District { kind, plot },
+            item: Production::District { kind, plot, .. },
             ..
         } if district_family(kind) == "industrial_zone"
             && empire_bonus(game, *actor, EmpireBonusKind::IndustrialCultureBomb) > 0 =>

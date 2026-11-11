@@ -461,8 +461,7 @@ fn border_ban_preserves_culture_bank_and_district_completion_bombs_its_city() {
                 city: id,
                 production: Production::District {
                     kind: "campus".into(),
-                    plot,
-                },
+                    plot, layout: Default::default() },
             },
         )
         .unwrap();
@@ -672,8 +671,7 @@ fn deforestation_pays_real_gold_and_blocks_builder_and_observed_placement_until_
     );
     let production = Production::District {
         kind: "campus".into(),
-        plot,
-    };
+        plot, layout: Default::default() };
     assert!(
         c6_sim::query::can_produce(&simulator.rules, &simulator.game, id, &production).is_err()
     );

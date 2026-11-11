@@ -288,8 +288,7 @@ fn district_completion_grant_counts_in_same_turn_great_person_upkeep() {
             city,
             production: Production::District {
                 kind: "campus".into(),
-                plot,
-            },
+                plot, layout: Default::default() },
         },
     )
     .unwrap();

@@ -201,7 +201,11 @@ pub fn action_options(r: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
                 kind: kind.into(),
                 plot,
             };
-            if natural_wonder(o, plot) {
+            if natural_wonder(o, plot)
+                || o.construction
+                    .as_ref()
+                    .is_some_and(|facts| facts.wonder_sites.contains_key(&plot))
+            {
                 continue;
             }
             if !o.visible.contains(&plot) {

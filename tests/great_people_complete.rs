@@ -167,8 +167,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
             let key = r.wonders.keys().next().unwrap().clone();
             g.cities.get_mut(c).unwrap().production = Some(Production::Wonder {
                 kind: key,
-                plot: PlotId(66),
-            });
+                plot: PlotId(66), layout: Default::default() });
         }
         if effects
             .iter()
@@ -321,8 +320,7 @@ fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
     let id = person(&mut g, "imhotep", PlotId(65));
     let item = Production::Wonder {
         kind: "pyramids".into(),
-        plot: PlotId(66),
-    };
+        plot: PlotId(66), layout: Default::default() };
     let city = g.cities.get_mut(c).unwrap();
     city.production = Some(item.clone());
     city.production_bank

@@ -1,0 +1,273 @@
+//! Persistent physical wonder footprints; ProductionBank alone owns invested work.
+use super::ConstructionStatus;
+use crate::{
+    ids::{CityId, PlotId},
+    model::{Feature, Game, Production, WonderLayout, WonderSite},
+    rules::{ResourceClass, Ruleset},
+};
+
+pub fn wonder_layout(game: &Game, plot: PlotId) -> Option<&WonderLayout> {
+    game.world.wonder_sites.get(&plot).map(|site| &site.layout)
+}
+
+pub fn wonder_site_reserved(game: &Game, plot: PlotId) -> bool {
+    game.world.wonder_sites.contains_key(&plot)
+}
+
+/// Retention belongs to the installed definition, including custom content.
+/// Floodplains and other non-clearable features remain independently of vegetation.
+pub fn wonder_preserves_feature(rules: &Ruleset, kind: &str, feature: Option<Feature>) -> bool {
+    feature.is_some_and(|feature| {
+        crate::feature_removal::definition(feature).is_none()
+            || rules.wonders.get(kind).is_some_and(|definition| {
+                definition.effects.contains(
+                    &crate::ordinary_content::WonderEffect::PreserveFeature(feature),
+                )
+            })
+    })
+}
+
+pub(crate) fn place_wonder(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    kind: &str,
+    plot: PlotId,
+    layout: &WonderLayout,
+) {
+    let admitted_feature = game.board.get(plot).expect("validated wonder plot").feature;
+    let site = WonderSite {
+        city,
+        kind: kind.into(),
+        layout: layout.clone(),
+        status: ConstructionStatus::Placed,
+        admitted_feature,
+    };
+    assert!(
+        game.world.wonder_sites.insert(plot, site).is_none(),
+        "validated unoccupied wonder site"
+    );
+    let owner = game.cities.get(city).unwrap().owner;
+    let road = crate::RouteTier::for_era(game.players.get(owner).unwrap().era);
+    let tile = game.board.get_mut(plot).unwrap();
+    if !crate::query::is_water(tile) {
+        tile.road = tile.road.max(road);
+    }
+    tile.improvement = None;
+    if !wonder_preserves_feature(rules, kind, tile.feature) {
+        crate::vegetation::remove(tile);
+    }
+    if tile.resource.as_ref().is_some_and(|key| {
+        rules
+            .resources
+            .get(key)
+            .is_some_and(|r| r.class == ResourceClass::Bonus)
+    }) {
+        tile.resource = None;
+    }
+    crate::city_economy::assign_citizens(rules, game, city);
+}
+
+/// Grants share the same placement effects; an existing reservation is never cleared twice.
+pub(crate) fn complete_wonder_site(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    kind: &str,
+    plot: PlotId,
+    layout: &WonderLayout,
+) {
+    if !game.world.wonder_sites.contains_key(&plot) {
+        place_wonder(rules, game, city, kind, plot, layout);
+    }
+    let site = game.world.wonder_sites.get_mut(&plot).unwrap();
+    assert!(
+        site.city == city && site.kind == kind && site.layout == *layout,
+        "validated wonder completion site"
+    );
+    site.status = ConstructionStatus::Complete;
+    game.board.get_mut(plot).unwrap().wonder = Some(kind.into());
+}
+
+/// Destruction removes a physical footprint and its matching commitment. Historical
+/// completed-wonder grant claims live elsewhere and are deliberately preserved.
+pub fn wonder_site_removed(game: &mut Game, plot: PlotId) {
+    let Some(site) = game.world.wonder_sites.remove(&plot) else {
+        return;
+    };
+    let item = Production::Wonder {
+        kind: site.kind.clone(),
+        plot,
+        layout: site.layout.clone(),
+    };
+    if let Some(c) = game.cities.get_mut(site.city) {
+        c.production_bank.remove(&item);
+        if c.production.as_ref() == Some(&item) {
+            c.production = None;
+        }
+    }
+    if site.status == ConstructionStatus::Complete {
+        game.world.wonders.remove(&site.kind);
+        if let Some(tile) = game.board.get_mut(plot) {
+            tile.wonder = None;
+        }
+    }
+    if let WonderLayout::Canal(plan) = &site.layout {
+        crate::canals::release_plan(game, site.city, plan);
+    }
+}
+
+pub(crate) fn validate_wonder_sites(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    // Ordinary legacy setup fixtures can describe a completed SinglePlot wonder
+    // with the existing board/world indexes. Transport capabilities also require
+    // their typed physical connection; terrain and completion alone are insufficient.
+    for (index, tile) in game.board.plots.iter().enumerate() {
+        if let Some(kind) = &tile.wonder
+            && rules.wonders.get(kind).is_some_and(|definition| {
+                definition
+                    .effects
+                    .contains(&crate::ordinary_content::WonderEffect::Canals)
+            })
+        {
+            let plot = PlotId(index as u32);
+            if !game.world.wonder_sites.get(&plot).is_some_and(|site| {
+                site.kind == *kind
+                    && site.status == ConstructionStatus::Complete
+                    && game.world.wonders.get(kind) == Some(&site.city)
+                    && matches!(&site.layout, WonderLayout::Canal(_))
+            }) {
+                return Err(
+                    "completed transport wonder is missing its physical Canal layout".into(),
+                );
+            }
+        }
+    }
+    for (&plot, site) in &game.world.wonder_sites {
+        let c = game
+            .cities
+            .get(site.city)
+            .ok_or("wonder site city missing")?;
+        let tile = game.board.get(plot).ok_or("wonder site plot missing")?;
+        if !rules.wonders.contains_key(&site.kind)
+            || !c.territory.contains(&plot)
+            || tile.owner != Some(c.owner)
+            || tile.city.is_some()
+            || tile.district.is_some()
+            || tile.improvement.is_some()
+        {
+            return Err("invalid physical wonder site".into());
+        }
+        let target = Production::Wonder {
+            kind: site.kind.clone(),
+            plot,
+            layout: site.layout.clone(),
+        };
+        match site.status {
+            ConstructionStatus::Placed => {
+                if tile.wonder.is_some() || c.production_bank.investment(&target).is_none() {
+                    return Err("unfinished wonder has inconsistent production state".into());
+                }
+            }
+            ConstructionStatus::Complete => {
+                if tile.wonder.as_ref() != Some(&site.kind)
+                    || game.world.wonders.get(&site.kind) != Some(&site.city)
+                    || c.production_bank.investment(&target).is_some()
+                {
+                    return Err("completed wonder has inconsistent site indexes".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        model::{City, PlayerKind, Terrain},
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn capture_retains_banked_site_and_raze_destroys_it() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let owner = game.active_player;
+        let recipient = game
+            .players
+            .iter()
+            .find(|(id, p)| *id != owner && p.kind == PlayerKind::Major)
+            .unwrap()
+            .0;
+        let plot = game
+            .players
+            .get(owner)
+            .unwrap()
+            .units
+            .iter()
+            .find_map(|id| game.units.get(*id).map(|u| u.plot))
+            .unwrap();
+        let site_plot = game.board.neighbors(plot)[0];
+        let city = game.cities.insert(City {
+            owner,
+            founder: owner,
+            plot,
+            population: 1,
+            hp: 200,
+            territory: [plot, site_plot].into(),
+            ..Default::default()
+        });
+        game.players.get_mut(owner).unwrap().cities.push(city);
+        for p in [plot, site_plot] {
+            game.board.get_mut(p).unwrap().owner = Some(owner);
+        }
+        let tile = game.board.get_mut(site_plot).unwrap();
+        tile.terrain = Terrain::Desert;
+        tile.hills = false;
+        tile.feature = None;
+        tile.resource = None;
+        tile.improvement = None;
+        game.players
+            .get_mut(owner)
+            .unwrap()
+            .technologies
+            .insert("masonry".into());
+        let target = Production::Wonder {
+            kind: "pyramids".into(),
+            plot: site_plot,
+            layout: WonderLayout::SinglePlot,
+        };
+        super::super::select(&rules, &mut game, city, target.clone()).unwrap();
+        super::super::add(&rules, &mut game, city, 100).unwrap();
+        crate::lifecycle::transfer_city(&mut game, city, recipient).unwrap();
+        assert!(game.cities.get(city).unwrap().production.is_none());
+        assert_eq!(
+            game.cities
+                .get(city)
+                .unwrap()
+                .production_bank
+                .invested(&target),
+            100
+        );
+        assert_eq!(game.world.wonder_sites[&site_plot].city, city);
+        game.players
+            .get_mut(recipient)
+            .unwrap()
+            .technologies
+            .insert("masonry".into());
+        super::super::select(&rules, &mut game, city, target).unwrap();
+        crate::lifecycle::raze_city(&rules, &mut game, city).unwrap();
+        assert!(!game.world.wonder_sites.contains_key(&site_plot));
+        assert!(!game.cities.contains(city));
+    }
+}
