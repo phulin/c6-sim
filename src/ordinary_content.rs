@@ -14,10 +14,9 @@ mod wonders;
 pub use effects::*;
 pub use events::*;
 pub use infrastructure::*;
-pub use policies::{policy_rule, policy_rules};
 pub use wonders::{wonder_allowed, wonder_rule, wonder_rules};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TradeScope {
     All,
     Domestic,
@@ -26,8 +25,8 @@ pub enum TradeScope {
     AllyOrSuzerain,
     CityState,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CityCondition {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CityCondition<K = Key> {
     All,
     Capital,
     SpecialtyDistricts(u32),
@@ -38,23 +37,23 @@ pub enum CityCondition {
     EstablishedGovernor,
     GovernorPromotions(u32),
     NoEstablishedGovernor,
-    District(&'static str),
-    NoDistrict(&'static str),
-    Building(&'static str),
-    BuildingEither(&'static str, &'static str),
+    District(K),
+    NoDistrict(K),
+    Building(K),
+    BuildingEither(K, K),
     ForeignContinent,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProductionSelector {
-    Unit(&'static str),
-    Classes(&'static [UnitClass], Era),
-    ClassesBetween(&'static [UnitClass], Era, Era),
+    Unit(Key),
+    Classes(Vec<UnitClass>, Era),
+    ClassesBetween(Vec<UnitClass>, Era, Era),
     Military,
     Naval(Era),
     AircraftAndCarriers,
     DefensiveBuildings,
-    DistrictsAndBuildings(&'static [&'static str]),
-    Districts(&'static [&'static str]),
+    DistrictsAndBuildings(Vec<Key>),
+    Districts(Vec<Key>),
     NonSpecialtyDistricts,
     Wonders(Era, Era),
     Projects,
@@ -62,7 +61,7 @@ pub enum ProductionSelector {
     Nuclear,
     AllUnitsExceptRockBands,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CombatCondition {
     MeleeAttack,
     All,
@@ -75,7 +74,7 @@ pub enum CombatCondition {
     Units,
     ReligiousFriendly,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TourismSource {
     Relics,
     SeasideResorts,
@@ -87,7 +86,7 @@ pub enum TourismSource {
     TradePartners,
     Incoming,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PolicyEffect {
     CannotHealOutsideTerritory,
     UnitProductionCostPercent(i32),
@@ -107,7 +106,7 @@ pub enum PolicyEffect {
     GovernorCitizenYields(Yields),
     GovernmentBuildingYields(Yields),
     WallHousing(i32),
-    ClassCombat(&'static [UnitClass], i32),
+    ClassCombat(Vec<UnitClass>, i32),
     CityYields(CityCondition, Yields),
     CityYieldPercent(CityCondition, Yields),
     Housing(CityCondition, i32),
@@ -115,10 +114,10 @@ pub enum PolicyEffect {
     Loyalty(CityCondition, i32),
     Growth(CityCondition, i32),
     Production(ProductionSelector, i32),
-    Adjacency(&'static str, i32),
-    BuildingYieldPercent(&'static str, Yields),
-    BuildingYields(&'static [&'static str], Yields),
-    ImprovementYields(&'static str, Yields),
+    Adjacency(Key, i32),
+    BuildingYieldPercent(Key, Yields),
+    BuildingYields(Vec<Key>, Yields),
+    ImprovementYields(Key, Yields),
     TradeYields {
         scope: TradeScope,
         origin: Yields,
@@ -142,20 +141,21 @@ pub enum PolicyEffect {
         percent: i32,
     },
     InjuryPenaltyReduction(i32),
+    NaturalWonderDiscoveryExperiencePercent(i32),
     MovementFriendly(i32),
     MovementEnemy(i32),
     MovementClass(UnitClass, i32),
-    MovementUnit(&'static str, i32),
+    MovementUnit(Key, i32),
     Healing(i32),
     WarWeariness(i32),
     HomeWarWearinessImmune,
     GreatPeople {
         class: crate::culture::Class,
         flat: i32,
-        building: Option<&'static str>,
+        building: Option<Key>,
     },
     GreatPeoplePercent(i32),
-    ResourceAccumulation(&'static [&'static str], i32),
+    ResourceAccumulation(Vec<Key>, i32),
     Influence(i32),
     NoInfluence,
     FirstEnvoyDouble,
@@ -173,7 +173,7 @@ pub enum PolicyEffect {
     BlockForeignRockBands,
     Tourism(TourismSource, i32),
     Favor(i32),
-    FavorPerBuilding(&'static str, i32),
+    FavorPerBuilding(Key, i32),
     CongressRefundPercent(i32),
     GovernorLoyaltyPerPromotion(i32),
     GovernorForeignPressure(i32),
@@ -200,23 +200,6 @@ pub enum PolicyEffect {
     FavorFromAlliancesAndSuzerainty(i32),
     SpaceportResourcesAndPower,
     CombatRange(i32),
-    LegacyGovernment(&'static str),
-}
-#[derive(Clone, Debug)]
-pub struct PolicyRule {
-    pub key: &'static str,
-    pub name: &'static str,
-    pub slot: PolicySlot,
-    pub civic: Option<&'static str>,
-    pub government: Option<&'static str>,
-    pub min_era: Era,
-    pub max_era: Era,
-    pub dark_age: bool,
-    pub golden_age: bool,
-    pub dramatic_age_only: bool,
-    pub unsupported_reason: Option<&'static str>,
-    pub obsolete_by: &'static [&'static str],
-    pub effects: Vec<PolicyEffect>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WonderPlacement {
@@ -282,8 +265,8 @@ pub enum WonderEffect {
     },
     FortDefense(i32),
     MarshAdjacentAppeal(i32),
-    CityYields(CityCondition, Yields),
-    CityYieldPercent(CityCondition, Yields),
+    CityYields(CityCondition<&'static str>, Yields),
+    CityYieldPercent(CityCondition<&'static str>, Yields),
     RegionalYields {
         radius: u32,
         yields: Yields,
@@ -398,14 +381,24 @@ pub fn install_rules(rules: &mut Ruleset) {
     infrastructure::install(rules);
 }
 
-pub fn active_policy_effects(
-    game: &Game,
+pub fn active_policy_effects<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
     actor: PlayerId,
-) -> impl Iterator<Item = PolicyEffect> + '_ {
+) -> impl Iterator<Item = &'a PolicyEffect> + 'a {
     game.players
         .get(actor)
         .into_iter()
-        .flat_map(|p| p.policies.iter())
-        .filter_map(|k| policy_rule(k))
-        .flat_map(|p| p.effects)
+        .flat_map(|p| player_policy_effects(rules, p))
+}
+
+pub(crate) fn player_policy_effects<'a>(
+    rules: &'a Ruleset,
+    player: &'a Player,
+) -> impl Iterator<Item = &'a PolicyEffect> + 'a {
+    player
+        .policies
+        .iter()
+        .filter_map(|key| rules.policies.get(key))
+        .flat_map(|policy| policy.effects.iter())
 }

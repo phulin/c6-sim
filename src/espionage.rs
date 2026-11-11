@@ -367,7 +367,7 @@ fn location(s: &MissionState) -> Option<(CityId, PlayerId)> {
     }
 }
 pub fn validate(
-    _rules: &Ruleset,
+    rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     cmd: &Command,
@@ -494,7 +494,8 @@ pub fn validate(
         Command::Promote { promotion, .. } => {
             if s.is_none_or(|s| {
                 !matches!(s.status, MissionState::Home | MissionState::Ready { .. })
-                    || !promotion_choices(s, all_promotions(game, actor)).any(|p| p == *promotion)
+                    || !promotion_choices(s, all_promotions(rules, game, actor))
+                        .any(|p| p == *promotion)
             }) {
                 return Err("promotion unavailable".into());
             }
@@ -544,7 +545,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         } => {
             let s = &game.systems.espionage.spies[&spy];
             let (city, owner) = location(&s.status).unwrap();
-            let duration = mission_duration(game, s, mission);
+            let duration = mission_duration(rules, game, s, mission);
             game.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::Active {
                 city,
                 owner,
@@ -658,7 +659,7 @@ pub struct Observation {
     #[serde(default)]
     pub barred_hosts: BTreeSet<PlayerId>,
 }
-pub fn observe(game: &Game, actor: PlayerId) -> Observation {
+pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
     Observation {
         agents: game
             .systems
@@ -690,7 +691,7 @@ pub fn observe(game: &Game, actor: PlayerId) -> Observation {
             .map(|(&id, s)| (id, s.owner))
             .collect(),
         capacity: capacity(game, actor),
-        unrestricted_promotions: all_promotions(game, actor),
+        unrestricted_promotions: all_promotions(rules, game, actor),
         prohibited_missions: MISSIONS
             .into_iter()
             .map(|d| d.mission)

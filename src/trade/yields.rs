@@ -81,21 +81,22 @@ fn scope_matches(game: &Game, owner: PlayerId, destination: PlayerId, scope: Tra
     }
 }
 fn shared_policy_yields(
+    rules: &Ruleset,
     game: &Game,
     owner: PlayerId,
     destination: PlayerId,
     incoming: bool,
 ) -> Yields {
     let mut out = Yields::ZERO;
-    for e in crate::ordinary_content::active_policy_effects(game, owner) {
+    for e in crate::ordinary_content::active_policy_effects(rules, game, owner) {
         if let PolicyEffect::TradeYields {
             scope,
             origin,
             destination: target,
         } = e
-            && scope_matches(game, owner, destination, scope)
+            && scope_matches(game, owner, destination, *scope)
         {
-            out += if incoming { target } else { origin };
+            out += if incoming { *target } else { *origin };
         }
     }
     if owner != destination
@@ -218,11 +219,11 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
     );
     out += crate::environment::dedication_trade_yields(rules, game, a.owner, route.destination);
     out += crate::congress::trade_yields(game, b.owner);
-    out += shared_policy_yields(game, a.owner, b.owner, false);
+    out += shared_policy_yields(rules, game, a.owner, b.owner, false);
     if foreign {
         out.gold += crate::geography::trade_gold_bonus(game, route.origin);
     }
-    for effect in crate::ordinary_content::active_policy_effects(game, route.owner) {
+    for effect in crate::ordinary_content::active_policy_effects(rules, game, route.owner) {
         match effect {
             PolicyEffect::TradeResourceGold(amount) if foreign => {
                 out.gold += amount
@@ -315,17 +316,18 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
     {
         out.food += 200;
     }
-    let policy_percent: i32 = crate::ordinary_content::active_policy_effects(game, route.owner)
-        .filter_map(|effect| {
-            if let PolicyEffect::TradeYieldPercent { scope, percent } = effect
-                && scope_matches(game, route.owner, b.owner, scope)
-            {
-                Some(percent)
-            } else {
-                None
-            }
-        })
-        .sum();
+    let policy_percent: i32 =
+        crate::ordinary_content::active_policy_effects(rules, game, route.owner)
+            .filter_map(|effect| {
+                if let PolicyEffect::TradeYieldPercent { scope, percent } = effect
+                    && scope_matches(game, route.owner, b.owner, *scope)
+                {
+                    Some(percent)
+                } else {
+                    None
+                }
+            })
+            .sum();
     out.scale_percent((100 + policy_percent).max(0))
         .scale_percent(crate::civilization::complete::trade_percent(
             rules,
@@ -335,7 +337,7 @@ pub fn route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Yields 
         ))
 }
 /// Yield effects paid to destination and intermediate cities, once per route.
-pub fn incoming_yields(game: &Game, city: CityId) -> Yields {
+pub fn incoming_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
@@ -360,7 +362,7 @@ pub fn incoming_yields(game: &Game, city: CityId) -> Yields {
         }
         if r.destination == city {
             out += crate::diplomacy::alliance_incoming_yields(game, c.owner, r.owner);
-            out += shared_policy_yields(game, r.owner, c.owner, true);
+            out += shared_policy_yields(rules, game, r.owner, c.owner, true);
         }
         if r.path.iter().skip(1).any(|plot| *plot == c.plot) {
             out.gold += 100;

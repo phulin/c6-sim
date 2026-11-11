@@ -444,11 +444,11 @@ pub fn validate(
                 .is_some_and(|p| p.owner == actor)
                 && transfer_person_destination(game, *person, *city).is_some()
         }
-        Command::MovePerson { person, to } => people::can_move(game, actor, *person, *to),
+        Command::MovePerson { person, to } => people::can_move(rules, game, actor, *person, *to),
         Command::PurchaseNaturalist { city } => {
             owned(game, actor, *city)
                 && p.civics.contains("conservation")
-                && p.faith >= naturalist_cost(game, actor)
+                && p.faith >= naturalist_cost(rules, game, actor)
                 && crate::query::deployment_plot(rules, game, *city, "naturalist").is_some()
         }
         Command::Recruit { class, payment } => candidate(game, *class).is_some_and(|d| {
@@ -585,7 +585,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             move_person_to(game, person, to, movement.spend(cost));
         }
         Command::PurchaseNaturalist { city } => {
-            let cost = naturalist_cost(game, actor);
+            let cost = naturalist_cost(rules, game, actor);
             let plot = crate::query::deployment_plot(rules, game, city, "naturalist").unwrap();
             crate::lifecycle::insert_unit(game, Unit {
                 owner: actor,
@@ -819,7 +819,7 @@ fn consume_unit(game: &mut Game, id: UnitId) {
     }
 }
 
-pub fn naturalist_cost(game: &Game, actor: PlayerId) -> i32 {
+pub fn naturalist_cost(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     let base = 60000i32.saturating_add(
         game.systems
             .culture
@@ -830,7 +830,7 @@ pub fn naturalist_cost(game: &Game, actor: PlayerId) -> i32 {
             .min(100000) as i32
             * 10000,
     );
-    let percent = 100 + crate::ordinary_content::land_unit_cost_increase(game, actor);
+    let percent = 100 + crate::ordinary_content::land_unit_cost_increase(rules, game, actor);
     (i64::from(base) * i64::from(percent) / 100).clamp(0, i64::from(i32::MAX)) as i32
 }
 pub fn unit_available(game: &Game, city: CityId, kind: &str) -> bool {

@@ -629,10 +629,20 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         validate_requirements(rules, &d.requirements)?;
         validate_modifiers(rules, &d.modifiers)?;
     }
-    for d in rules.policies.values() {
-        validate_requirements(rules, &d.requirements)?;
-        validate_modifiers(rules, &d.modifiers)?;
+    for (key, policy) in &rules.policies {
+        validate_requirements(rules, &policy.requirements)?;
+        validate_modifiers(rules, &policy.modifiers)?;
+        crate::ordinary_content::validate_policy_definition(rules, key, policy)?;
     }
+    require(
+        rules.unit_production_rules.iter().all(|rule| {
+            !matches!(
+                rule.source,
+                crate::production_rules::ProductionRuleSource::Policy(_)
+            )
+        }),
+        "policy production rules belong in their policy definitions",
+    )?;
     for d in rules.wonders.values() {
         require(d.cost > 0, "invalid wonder cost")?;
         validate_requirements(rules, &d.requirements)?;

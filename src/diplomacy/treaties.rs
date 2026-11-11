@@ -394,13 +394,13 @@ fn validate_offer_mode(
                     .into(),
             );
         }
-        if terms.open_borders && has_open_borders(game, from, to) {
+        if terms.open_borders && has_open_borders(rules, game, from, to) {
             return Err("open borders already granted".into());
         }
     }
     Ok(())
 }
-pub fn has_open_borders(game: &Game, owner: PlayerId, visitor: PlayerId) -> bool {
+pub fn has_open_borders(rules: &Ruleset, game: &Game, owner: PlayerId, visitor: PlayerId) -> bool {
     if owner == visitor {
         return true;
     }
@@ -422,8 +422,8 @@ pub fn has_open_borders(game: &Game, owner: PlayerId, visitor: PlayerId) -> bool
             .players
             .get(visitor)
             .is_some_and(|p| !p.civics.contains("early_empire"))
-            || crate::ordinary_content::active_policy_effects(game, visitor)
-                .any(|effect| effect == crate::ordinary_content::PolicyEffect::OpenCityStates)
+            || crate::ordinary_content::active_policy_effects(rules, game, visitor)
+                .any(|effect| effect == &crate::ordinary_content::PolicyEffect::OpenCityStates)
             || suzerain(game, owner) == Some(visitor)
             || crate::civilization::complete::city_state_open_borders(game, visitor))
     {

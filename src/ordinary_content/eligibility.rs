@@ -1,5 +1,75 @@
 //! One policy eligibility and slot formula for validation and redacted projections.
 use super::*;
+pub(crate) fn validate_policy_definition(
+    rules: &Ruleset,
+    key: &str,
+    policy: &PolicyDef,
+) -> Result<(), String> {
+    let eligibility = &policy.eligibility;
+    if eligibility.min_era > eligibility.max_era
+        || eligibility
+            .government
+            .iter()
+            .chain(&eligibility.legacy_government)
+            .any(|government| !rules.governments.contains_key(government))
+        || eligibility
+            .obsolete_by
+            .iter()
+            .any(|successor| successor == key || !rules.policies.contains_key(successor))
+    {
+        return Err(format!("invalid policy eligibility: {key}"));
+    }
+    let district = |key: &Key| rules.districts.contains_key(key);
+    let building = |key: &Key| rules.buildings.contains_key(key);
+    let condition_valid = |condition: &CityCondition| match condition {
+        CityCondition::District(key) | CityCondition::NoDistrict(key) => district(key),
+        CityCondition::Building(key) => building(key),
+        CityCondition::BuildingEither(a, b) => building(a) && building(b),
+        _ => true,
+    };
+    let selector_valid = |selector: &ProductionSelector| match selector {
+        ProductionSelector::Unit(key) => rules.units.contains_key(key),
+        ProductionSelector::Classes(classes, _) => !classes.is_empty(),
+        ProductionSelector::ClassesBetween(classes, from, through) => {
+            !classes.is_empty() && from <= through
+        }
+        ProductionSelector::Districts(keys) | ProductionSelector::DistrictsAndBuildings(keys) => {
+            !keys.is_empty() && keys.iter().all(district)
+        }
+        ProductionSelector::Wonders(from, through) => from <= through,
+        _ => true,
+    };
+    if policy.effects.iter().any(|effect| !match effect {
+        PolicyEffect::UpgradeGoldDiscount(percent)
+        | PolicyEffect::UpgradeResourceDiscount(percent) => (0..=100).contains(percent),
+        PolicyEffect::Production(selector, _) => selector_valid(selector),
+        PolicyEffect::CityYields(condition, _)
+        | PolicyEffect::CityYieldPercent(condition, _)
+        | PolicyEffect::Housing(condition, _)
+        | PolicyEffect::Amenities(condition, _)
+        | PolicyEffect::Loyalty(condition, _)
+        | PolicyEffect::Growth(condition, _) => condition_valid(condition),
+        PolicyEffect::Adjacency(key, _) | PolicyEffect::BuildingYieldPercent(key, _) => {
+            district(key)
+        }
+        PolicyEffect::BuildingYields(keys, _) => !keys.is_empty() && keys.iter().all(building),
+        PolicyEffect::GreatPeople {
+            building: Some(key),
+            ..
+        }
+        | PolicyEffect::FavorPerBuilding(key, _) => building(key),
+        PolicyEffect::ImprovementYields(key, _) => rules.improvements.contains_key(key),
+        PolicyEffect::ResourceAccumulation(keys, _) => {
+            !keys.is_empty() && keys.iter().all(|key| rules.resources.contains_key(key))
+        }
+        PolicyEffect::ClassCombat(classes, _) => !classes.is_empty(),
+        _ => true,
+    }) {
+        return Err(format!("invalid policy effect: {key}"));
+    }
+    Ok(())
+}
+
 pub fn policy_allowed(
     rules: &Ruleset,
     game: &Game,
@@ -14,13 +84,7 @@ pub fn policy_allowed(
     if !crate::congress::policy_allowed(game, key) {
         return Err("policy blocked by World Congress".into());
     }
-    let Some(card) = policy_rule(key) else {
-        return if rules.policies.contains_key(key) {
-            Ok(())
-        } else {
-            Err("unknown policy".into())
-        };
-    };
+    let card = &definition.eligibility;
     if game.world.era < card.min_era || game.world.era > card.max_era {
         return Err("policy outside era range".into());
     }
@@ -40,27 +104,27 @@ pub fn policy_allowed(
     if card.golden_age {
         return Err("Golden Age cards are dedication effects, not slottable policies".into());
     }
-    if let Some(reason) = card.unsupported_reason {
+    if let Some(reason) = &card.unsupported_reason {
         return Err(format!("unsupported policy: {reason}"));
     }
-    if card.civic.is_some_and(|k| !p.civics.contains(k)) {
-        return Err("policy civic locked".into());
-    }
-    if card.government.is_some_and(|k| p.government != k) {
+    if card.government.as_ref().is_some_and(|k| p.government != *k) {
         return Err("policy requires its government".into());
     }
     if card
         .obsolete_by
         .iter()
-        .filter_map(|k| policy_rule(k))
-        .any(|c| c.civic.is_some_and(|k| p.civics.contains(k)))
+        .filter_map(|k| rules.policies.get(k))
+        .any(|successor| {
+            successor
+                .requirements
+                .civic
+                .as_ref()
+                .is_some_and(|k| p.civics.contains(k))
+        })
     {
         return Err("policy is obsolete".into());
     }
-    if let Some(PolicyEffect::LegacyGovernment(government)) = card
-        .effects
-        .iter()
-        .find(|e| matches!(e, PolicyEffect::LegacyGovernment(_)))
+    if let Some(government) = &card.legacy_government
         && (p.government == *government
             || !game
                 .systems

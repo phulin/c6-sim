@@ -493,8 +493,8 @@ pub fn validate_plunder(
             .players
             .get(actor)
             .is_some_and(|p| p.visible.contains(&trader.plot))
-        || crate::ordinary_content::active_policy_effects(game, r.owner)
-            .any(|e| e == crate::ordinary_content::PolicyEffect::TraderImmune)
+        || crate::ordinary_content::active_policy_effects(rules, game, r.owner)
+            .any(|e| e == &crate::ordinary_content::PolicyEffect::TraderImmune)
         || crate::environment::trader_plunder_immune(game, r.owner)
         || (game
             .board
@@ -535,7 +535,7 @@ pub fn plunder(
     } else {
         0
     };
-    for effect in crate::ordinary_content::active_policy_effects(game, actor) {
+    for effect in crate::ordinary_content::active_policy_effects(rules, game, actor) {
         match effect {
             crate::ordinary_content::PolicyEffect::PillageYieldPercent {
                 percent: bonus,

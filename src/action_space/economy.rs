@@ -19,7 +19,7 @@ pub(super) fn within(o: &Observation, center: PlotId, radius: u32) -> BTreeSet<P
 }
 pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Observation) {
     use crate::city_economy::Command as C;
-    let discount = crate::ordinary_content::plot_purchase_discount_for_player(&o.player);
+    let discount = crate::ordinary_content::plot_purchase_discount_for_player(rules, &o.player);
     let progress = crate::city_economy::research_progress_percent(rules, &o.player);
     let mountains = crate::civilization::traits::can_work_mountains(rules, &o.player);
     let mut known = Vec::new();

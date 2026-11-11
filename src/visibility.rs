@@ -343,13 +343,21 @@ fn reveal_radius(
     }
 }
 
-pub fn observe(game: &Game, player_id: PlayerId) -> Result<Observation, String> {
-    let mut view = observe_base(game, player_id)?;
-    view.expedition_speed = crate::space_race::expedition_speed(game, player_id);
+pub fn observe(
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    player_id: PlayerId,
+) -> Result<Observation, String> {
+    let mut view = observe_base(rules, game, player_id)?;
+    view.expedition_speed = crate::space_race::expedition_speed(rules, game, player_id);
     Ok(view)
 }
 
-fn observe_base(game: &Game, player_id: PlayerId) -> Result<Observation, String> {
+fn observe_base(
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    player_id: PlayerId,
+) -> Result<Observation, String> {
     let mut player = game.players.get(player_id).ok_or("unknown player")?.clone();
     let cities = game
         .cities
@@ -399,7 +407,9 @@ fn observe_base(game: &Game, player_id: PlayerId) -> Result<Observation, String>
                             kind: p.kind,
                             alive: p.alive,
                             at_war: crate::query::at_war(game, player_id, *id),
-                            open_borders: crate::diplomacy::has_open_borders(game, *id, player_id),
+                            open_borders: crate::diplomacy::has_open_borders(
+                                rules, game, *id, player_id,
+                            ),
                         },
                     )
                 })
@@ -435,7 +445,7 @@ fn observe_base(game: &Game, player_id: PlayerId) -> Result<Observation, String>
         units,
         city_economy,
         air,
-        espionage: crate::espionage::observe(game, player_id),
+        espionage: crate::espionage::observe(rules, game, player_id),
         geography: crate::geography::observe(game, player_id),
     })
 }
@@ -446,7 +456,7 @@ pub fn observe_with_rules(
     game: &Game,
     actor: PlayerId,
 ) -> Result<Observation, String> {
-    let mut view = observe_base(game, actor)?;
+    let mut view = observe_base(rules, game, actor)?;
     view.units = game
         .units
         .iter()
@@ -469,7 +479,7 @@ pub fn observe_with_rules(
                     kind: p.kind,
                     alive: p.alive,
                     at_war: crate::query::at_war(game, actor, id),
-                    open_borders: crate::diplomacy::has_open_borders(game, id, actor),
+                    open_borders: crate::diplomacy::has_open_borders(rules, game, id, actor),
                 });
         }
     }
@@ -524,7 +534,7 @@ pub fn observe_with_rules(
         .filter(|(_, unit)| unit.owner == actor)
         .map(|(id, _)| (id, crate::unit_economy::adapter::upgrade_facts(game, id)))
         .collect();
-    let environment = crate::environment::observation(game, actor);
+    let environment = crate::environment::observation(rules, game, actor);
     view.expedition_speed = crate::space_race::expedition_speed_with_power(game, actor, |city| {
         environment
             .power
@@ -550,7 +560,7 @@ pub fn observe_with_rules(
         people: Some(crate::culture::observe_people(game, actor)),
         diplomacy: Some(crate::diplomacy::observe_with_rules(rules, game, actor)),
         environment: Some(environment),
-        rock_bands: Some(crate::rock_bands::observation(game, actor)),
+        rock_bands: Some(crate::rock_bands::observation(rules, game, actor)),
     };
     Ok(view)
 }

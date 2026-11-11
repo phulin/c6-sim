@@ -13,6 +13,7 @@ fn has_home_promotion(game: &Game, actor: PlayerId, promotion: Promotion, except
 }
 
 pub(super) fn offensive_context(
+    rules: &Ruleset,
     game: &Game,
     id: UnitId,
     spy: &Spy,
@@ -24,7 +25,7 @@ pub(super) fn offensive_context(
             + i32::from(crate::civilization::complete::offensive_spy_level_bonus(
                 game, spy.owner,
             ))
-            + crate::ordinary_content::spy_offensive_levels(game, spy.owner)
+            + crate::ordinary_content::spy_offensive_levels(rules, game, spy.owner)
             + crate::ordinary_content::spy_building_offense(game, spy.owner),
         sources: spy.sources_until > game.turn
             || game
@@ -38,10 +39,10 @@ pub(super) fn offensive_context(
     }
 }
 
-pub(super) fn mission_duration(game: &Game, spy: &Spy, mission: Mission) -> u32 {
+pub(super) fn mission_duration(rules: &Ruleset, game: &Game, spy: &Spy, mission: Mission) -> u32 {
     let offensive = mission != Mission::Counterspy;
     let percent = crate::environment::spy_time_percent(game, spy.owner, offensive) as i32
-        + crate::ordinary_content::spy_duration_percent(game, spy.owner)
+        + crate::ordinary_content::spy_duration_percent(rules, game, spy.owner)
         - 25 * i32::from(spy.promotions.contains(&Promotion::Linguist));
     duration(
         mission_def(mission).duration,
@@ -135,6 +136,7 @@ pub(super) fn covering_counterspies(
 }
 
 pub(super) fn actual_defense(
+    rules: &Ruleset,
     game: &Game,
     city: CityId,
     owner: PlayerId,
@@ -153,6 +155,6 @@ pub(super) fn actual_defense(
     i32::from(polygraph)
         + 2 * i32::from(quarter)
         + crate::ordinary_content::spy_city_security(game, city)
-        + crate::ordinary_content::spy_defensive_levels(game, owner)
+        + crate::ordinary_content::spy_defensive_levels(rules, game, owner)
         + crate::diplomacy::spy_defense_levels(game, city)
 }

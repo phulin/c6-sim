@@ -70,7 +70,7 @@ pub fn scaled_pillage_amount(rules: &Ruleset, game: &Game, actor: PlayerId, base
     };
     let multiplier = 100 + 900 * known.min(total) / total;
     let policy = 100
-        + crate::ordinary_content::active_policy_effects(game, actor)
+        + crate::ordinary_content::active_policy_effects(rules, game, actor)
             .filter_map(|e| {
                 if let crate::ordinary_content::PolicyEffect::PillageYieldPercent {
                     percent, ..

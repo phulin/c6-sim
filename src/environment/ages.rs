@@ -608,7 +608,7 @@ pub struct EnvironmentObservation {
     pub era: Option<PlayerEra>,
     pub available_dedications: Vec<Dedication>,
 }
-pub fn observation(game: &Game, actor: PlayerId) -> EnvironmentObservation {
+pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> EnvironmentObservation {
     let p = game.players.get(actor);
     EnvironmentObservation {
         climate_phase: game.systems.environment.climate_phase,
@@ -627,7 +627,7 @@ pub fn observation(game: &Game, actor: PlayerId) -> EnvironmentObservation {
             .get(&actor)
             .cloned()
             .unwrap_or_default(),
-        power: power_breakdowns(game, actor),
+        power: power_breakdowns(rules, game, actor),
         own_power_dispatch: game.systems.environment.power_dispatch.get(&actor).cloned(),
         known_hazards: game
             .systems

@@ -229,18 +229,30 @@ fn wonder_era(key: &str) -> Era {
         _ => Era::Ancient,
     }
 }
-pub fn tourism_sources(game: &Game, actor: PlayerId) -> TourismSources {
-    tourism_sources_in(game, actor, None)
+pub fn tourism_sources(rules: &Ruleset, game: &Game, actor: PlayerId) -> TourismSources {
+    tourism_sources_in(rules, game, actor, None)
 }
-pub fn tourism_sources_in_city(game: &Game, actor: PlayerId, city: CityId) -> TourismSources {
-    tourism_sources_in(game, actor, Some(city))
+pub fn tourism_sources_in_city(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city: CityId,
+) -> TourismSources {
+    tourism_sources_in(rules, game, actor, Some(city))
 }
-fn tourism_sources_in(game: &Game, actor: PlayerId, only_city: Option<CityId>) -> TourismSources {
+fn tourism_sources_in(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    only_city: Option<CityId>,
+) -> TourismSources {
     let Some(p) = game.players.get(actor) else {
         return TourismSources::default();
     };
     let mut out = TourismSources::default();
-    let policy = |key: &str| p.policies.contains(key);
+    use crate::ordinary_content::TourismSource::{ArtAndArtifacts, Music};
+    let art_tourism = policy_tourism_percent(rules, game, actor, ArtAndArtifacts);
+    let music_tourism = policy_tourism_percent(rules, game, actor, Music);
     let included = |city: CityId| only_city.is_none_or(|c| c == city);
     for (index, w) in game.systems.culture.works.iter().enumerate() {
         if game
@@ -266,8 +278,8 @@ fn tourism_sources_in(game: &Game, actor: PlayerId, only_city: Option<CityId>) -
         let mut percent =
             100 + crate::diplomacy::great_work_tourism_percent(game, w.location.city, w.kind);
         match w.kind {
-            WorkKind::Art(_) | WorkKind::Artifact if policy("heritage_tourism") => percent += 100,
-            WorkKind::Music if policy("satellite_broadcasts") => percent += 200,
+            WorkKind::Art(_) | WorkKind::Artifact => percent += art_tourism,
+            WorkKind::Music => percent += music_tourism,
             WorkKind::Writing if p.technologies.contains("printing") => percent += 100,
             _ => {}
         }
@@ -455,7 +467,7 @@ fn adjacency_tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
     total
 }
 pub fn tourism_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    (i64::from(tourism(game, actor)) + adjacency_tourism(rules, game, actor))
+    (i64::from(tourism(rules, game, actor)) + adjacency_tourism(rules, game, actor))
         .clamp(0, i64::from(i32::MAX)) as i32
 }
 pub fn tourism_to_with_rules(
@@ -472,7 +484,7 @@ pub fn tourism_to_with_rules(
         return 0;
     };
     let mut percent = 100 + government_tourism_percent(&p.government, &q.government);
-    if crate::diplomacy::has_open_borders(game, target, actor) {
+    if crate::diplomacy::has_open_borders(rules, game, target, actor) {
         percent += 25;
     }
     if game.trade_routes.iter().any(|(_, r)| {
@@ -484,17 +496,33 @@ pub fn tourism_to_with_rules(
     }) {
         percent += 25
             + empire_bonus(game, actor, EmpireBonusKind::TradeTourism)
-            + if p.policies.contains("online_communities") {
-                50
-            } else {
-                0
-            };
+            + policy_tourism_percent(
+                rules,
+                game,
+                actor,
+                crate::ordinary_content::TourismSource::TradePartners,
+            );
     }
-    tourism_to(game, actor, target) + extra * i64::from(percent.max(0)) / 100
+    tourism_to(rules, game, actor, target) + extra * i64::from(percent.max(0)) / 100
 }
-pub fn tourism(game: &Game, actor: PlayerId) -> i32 {
-    let s = tourism_sources(game, actor);
+pub fn tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    let s = tourism_sources(rules, game, actor);
     (s.secular + s.religious).clamp(0, i64::from(i32::MAX)) as i32
+}
+fn policy_tourism_percent(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    source: crate::ordinary_content::TourismSource,
+) -> i32 {
+    crate::ordinary_content::active_policy_effects(rules, game, actor)
+        .filter_map(|effect| match effect {
+            crate::ordinary_content::PolicyEffect::Tourism(kind, percent) if *kind == source => {
+                Some(*percent)
+            }
+            _ => None,
+        })
+        .sum()
 }
 fn advanced_government(k: &str) -> bool {
     matches!(
@@ -530,7 +558,7 @@ fn majority_religion(game: &Game, actor: PlayerId) -> Option<ReligionId> {
         .find(|(_, n)| *n > p.cities.len() / 2)
         .map(|(r, _)| r)
 }
-pub fn tourism_to(game: &Game, actor: PlayerId, target: PlayerId) -> i64 {
+pub fn tourism_to(rules: &Ruleset, game: &Game, actor: PlayerId, target: PlayerId) -> i64 {
     let Some(p) = game.players.get(actor) else {
         return 0;
     };
@@ -540,11 +568,11 @@ pub fn tourism_to(game: &Game, actor: PlayerId, target: PlayerId) -> i64 {
     if actor == target || q.kind != PlayerKind::Major {
         return 0;
     }
-    let mut s = tourism_sources(game, actor);
+    let mut s = tourism_sources(rules, game, actor);
     if q.era >= Era::Modern {
         for &city in &p.cities {
             if building(game, city, "film_studio") {
-                let bonus = tourism_sources_in_city(game, actor, city);
+                let bonus = tourism_sources_in_city(rules, game, actor, city);
                 s.secular += bonus.secular;
                 s.religious += bonus.religious;
             }
@@ -565,7 +593,7 @@ pub fn tourism_to(game: &Game, actor: PlayerId, target: PlayerId) -> i64 {
     }
     let mut percent = 100 + government_tourism_percent(&p.government, &q.government);
     // Permission is directional: the destination must open its borders to the source.
-    if crate::diplomacy::has_open_borders(game, target, actor) {
+    if crate::diplomacy::has_open_borders(rules, game, target, actor) {
         percent += 25;
     }
     if game.trade_routes.iter().any(|(_, r)| {
@@ -576,9 +604,12 @@ pub fn tourism_to(game: &Game, actor: PlayerId, target: PlayerId) -> i64 {
                 .is_some_and(|c| c.owner == target)
     }) {
         percent += 25 + empire_bonus(game, actor, EmpireBonusKind::TradeTourism);
-        if p.policies.contains("online_communities") {
-            percent += 50;
-        }
+        percent += policy_tourism_percent(
+            rules,
+            game,
+            actor,
+            crate::ordinary_content::TourismSource::TradePartners,
+        );
     }
     ((s.secular + s.religious * i64::from(religious_percent.max(0)) / 100)
         * i64::from(percent.max(0))
@@ -755,7 +786,7 @@ pub struct CultureObservation {
     #[serde(default)]
     pub actions: Option<CultureActionFacts>,
 }
-pub fn observation(game: &Game, actor: PlayerId) -> CultureObservation {
+pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureObservation {
     let met = game.players.get(actor).map(|p| &p.met);
     CultureObservation {
         actions: None,
@@ -785,7 +816,7 @@ pub fn observation(game: &Game, actor: PlayerId) -> CultureObservation {
             })
             .map(|(id, _)| (id, domestic_tourists(game, id), visiting_tourists(game, id)))
             .collect(),
-        tourism: tourism(game, actor),
+        tourism: tourism(rules, game, actor),
         lifetime_pressure: game
             .systems
             .culture
@@ -882,7 +913,7 @@ pub fn on_city_removed(game: &mut Game, city: CityId) {
 }
 
 pub fn observation_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureObservation {
-    let mut result = observation(game, actor);
+    let mut result = observation(rules, game, actor);
     result.tourism = tourism_with_rules(rules, game, actor);
     result.actions = Some(action_facts(rules, game, actor));
     result

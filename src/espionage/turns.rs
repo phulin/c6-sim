@@ -114,6 +114,7 @@ fn refresh(rules: &Ruleset, game: &mut Game, id: UnitId, city: CityId) {
 
 /// Estimate using the owner's own modifiers and public law; opposing security is hidden.
 pub fn success_probability(
+    rules: &Ruleset,
     game: &Game,
     id: UnitId,
     mission: Mission,
@@ -125,7 +126,7 @@ pub fn success_probability(
     let Some((city, _)) = location(&spy.status) else {
         return 0;
     };
-    let mut context = offensive_context(game, id, spy, city);
+    let mut context = offensive_context(rules, game, id, spy, city);
     context.offensive_levels += crate::congress::mission_levels(game, mission);
     probability(spy, mission, context)
 }
@@ -138,9 +139,9 @@ fn resolve_offense(rules: &Ruleset, game: &mut Game, id: UnitId, op: Operation) 
         .iter()
         .copied()
         .max_by_key(|&(id, level)| (level, std::cmp::Reverse(id)));
-    let mut context = offensive_context(game, id, spy, op.city);
+    let mut context = offensive_context(rules, game, id, spy, op.city);
     context.offensive_levels += crate::congress::mission_levels(game, op.mission);
-    context.defensive_levels = actual_defense(game, op.city, op.owner, op.district);
+    context.defensive_levels = actual_defense(rules, game, op.city, op.owner, op.district);
     context.counterspy_levels = strongest.map_or(0, |(_, level)| level);
     let chance = probability(spy, op.mission, context);
     let passed = game.rng.gameplay.below(100).unwrap() < u32::from(chance);
@@ -152,7 +153,7 @@ fn resolve_offense(rules: &Ruleset, game: &mut Game, id: UnitId, op: Operation) 
     if succeeded {
         if op.mission == Mission::StealTechBoost
             && !detected
-            && crate::ordinary_content::spy_extra_boost(game, actor)
+            && crate::ordinary_content::spy_extra_boost(rules, game, actor)
         {
             grant_stolen_eureka(rules, game, actor, op.owner);
         }

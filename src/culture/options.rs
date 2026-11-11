@@ -50,7 +50,7 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
                 })
             })
             .collect(),
-        naturalist_price: naturalist_cost(game, actor),
+        naturalist_price: naturalist_cost(rules, game, actor),
         rock_band_price: crate::rock_bands::purchase_cost(game, actor),
         remaining_prophets: remaining_prophets(game),
         religions_founded: game.world.religions.len(),

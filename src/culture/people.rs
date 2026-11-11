@@ -377,7 +377,7 @@ pub(super) fn on_recruit(game: &mut Game, actor: PlayerId, d: &PersonDef, points
     );
 }
 
-pub fn can_move(game: &Game, actor: PlayerId, person: u32, to: PlotId) -> bool {
+pub fn can_move(rules: &Ruleset, game: &Game, actor: PlayerId, person: u32, to: PlotId) -> bool {
     let Some(p) = game.systems.culture.people.get(person as usize) else {
         return false;
     };
@@ -407,7 +407,7 @@ pub fn can_move(game: &Game, actor: PlayerId, person: u32, to: PlotId) -> bool {
                 && (t.owner.is_none_or(|o| o == actor)
                     || matches!(p.definition.as_str(), "matthew_perry" | "zhou_daguan")
                     || t.owner.is_some_and(|o| {
-                        crate::diplomacy::has_open_borders(game, o, actor)
+                        crate::diplomacy::has_open_borders(rules, game, o, actor)
                             || crate::systems::is_at_war(game, actor, o)
                     }))
         })
@@ -2541,13 +2541,13 @@ pub fn great_people_points_per_turn(
     } else {
         100
     };
-    for effect in crate::ordinary_content::active_policy_effects(game, actor) {
+    for effect in crate::ordinary_content::active_policy_effects(rules, game, actor) {
         match effect {
             crate::ordinary_content::PolicyEffect::GreatPeople {
                 class,
                 flat,
                 building: None,
-            } => *points.entry(class).or_default() += flat,
+            } => *points.entry(*class).or_default() += flat,
             crate::ordinary_content::PolicyEffect::GreatPeople {
                 class,
                 flat,
@@ -2567,7 +2567,7 @@ pub fn great_people_points_per_turn(
                             )
                     })
                     .count();
-                *points.entry(class).or_default() += flat * count as i32;
+                *points.entry(*class).or_default() += flat * count as i32;
             }
             crate::ordinary_content::PolicyEffect::GreatPeoplePercent(n) => percent += n,
             _ => {}

@@ -396,6 +396,7 @@ pub fn visibility_combat_bonus(game: &Game, actor: PlayerId, target: PlayerId) -
             .max(0)
 }
 pub(crate) fn record_battle(
+    rules: &Ruleset,
     game: &mut Game,
     attacker: PlayerId,
     defender: PlayerId,
@@ -405,6 +406,7 @@ pub(crate) fn record_battle(
 ) {
     let territory = game.board.get(plot).and_then(|p| p.owner);
     record_combat(
+        rules,
         game,
         attacker,
         defender,
@@ -412,6 +414,7 @@ pub(crate) fn record_battle(
         attacker_lost,
     );
     record_combat(
+        rules,
         game,
         defender,
         attacker,
@@ -421,6 +424,7 @@ pub(crate) fn record_battle(
 }
 
 pub fn record_combat(
+    rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     opponent: PlayerId,
@@ -439,7 +443,7 @@ pub fn record_combat(
     }
     let mut policy_modifier = 0;
     let mut home_immune = false;
-    for effect in crate::ordinary_content::active_policy_effects(game, actor) {
+    for effect in crate::ordinary_content::active_policy_effects(rules, game, actor) {
         match effect {
             crate::ordinary_content::PolicyEffect::HomeWarWearinessImmune => home_immune = true,
             crate::ordinary_content::PolicyEffect::WarWeariness(percent) => {
@@ -543,7 +547,7 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
     let mut decay = BTreeMap::new();
     for g in &game.systems.diplomacy.grievances {
         if !crate::systems::is_at_war(game, g.victim, g.offender)
-            && !crate::ordinary_content::grievances_do_not_decay(game, g.offender)
+            && !crate::ordinary_content::grievances_do_not_decay(rules, game, g.offender)
         {
             let occupation = |owner, founder| {
                 if crate::capital::domination_city(game, founder)
@@ -657,15 +661,11 @@ pub struct Observation {
     pub weariness: i32,
     pub gossip: Vec<Gossip>,
 }
-pub fn observe(game: &Game, actor: PlayerId) -> Observation {
-    observe_inner(None, game, actor)
-}
-
-pub(super) fn observe_inner(rules: Option<&Ruleset>, game: &Game, actor: PlayerId) -> Observation {
+pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
     let s = &game.systems.diplomacy;
     Observation {
         eligibility:observe_eligibility(game,actor),
-        governors_citystates: observe_governors_citystates_inner(rules, game, actor),
+        governors_citystates: observe_governors_citystates(rules, game, actor),
         conquests: s
             .conquests
             .iter()

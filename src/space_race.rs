@@ -116,8 +116,8 @@ fn terrestrial_stations(game: &Game, city: CityId) -> u32 {
 }
 
 /// Speed at the current paid power state. Recomputed after power settlement.
-pub fn expedition_speed(game: &Game, actor: PlayerId) -> Option<u32> {
-    let power = crate::environment::actor_power_lookup(game, actor);
+pub fn expedition_speed(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<u32> {
+    let power = crate::environment::actor_power_lookup(rules, game, actor);
     expedition_speed_with_power(game, actor, |city| power(city).is_powered())
 }
 

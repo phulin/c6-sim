@@ -993,8 +993,11 @@ pub fn grant_envoys(
         return;
     };
     let first = p.envoys.get(&city_state).copied().unwrap_or(0) == 0;
-    let league = p.policies.contains("diplomatic_league") && first;
-    let containment = p.policies.contains("containment")
+    use crate::ordinary_content::{PolicyEffect, player_policy_effects};
+    let league = first
+        && player_policy_effects(rules, p).any(|effect| effect == &PolicyEffect::FirstEnvoyDouble);
+    let containment = player_policy_effects(rules, p)
+        .any(|effect| effect == &PolicyEffect::DifferentGovernmentEnvoyDouble)
         && suzerain(game, city_state)
             .filter(|&s| s != actor)
             .and_then(|s| game.players.get(s))

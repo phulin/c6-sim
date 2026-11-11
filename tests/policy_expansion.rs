@@ -18,7 +18,7 @@ fn refresh(d: &mut Decision) {
 fn free_cities_defend_without_conquering_a_second_city() {
     let rules = stock_ruleset();
     let game = new_game(&rules, GameConfig::default()).unwrap();
-    let mut observation = observe(&game, PlayerId(0)).unwrap();
+    let mut observation = observe(&rules, &game, PlayerId(0)).unwrap();
     observation.player.kind = PlayerKind::FreeCities;
     let mut d = Decision {
         player: PlayerId(0),
@@ -46,7 +46,7 @@ fn all_supplied_domain_choices_are_supported_by_both_policies() {
     use c6_sim::{culture, diplomacy, environment, religion, systems::SystemCommand, tactics};
     let rules = stock_ruleset();
     let game = new_game(&rules, GameConfig::default()).unwrap();
-    let observation = observe(&game, PlayerId(0)).unwrap();
+    let observation = observe(&rules, &game, PlayerId(0)).unwrap();
     let commands = [
         SystemCommand::Religion(religion::Command::SelectPantheon {
             belief: "divine_spark".into(),
@@ -92,7 +92,7 @@ fn mandatory_selection_survives_budget_exhaustion_and_optional_domain_actions() 
     use c6_sim::{environment, systems::SystemCommand};
     let rules = stock_ruleset();
     let game = new_game(&rules, GameConfig::default()).unwrap();
-    let observation = observe(&game, PlayerId(0)).unwrap();
+    let observation = observe(&rules, &game, PlayerId(0)).unwrap();
     let mut policy = RandomPolicy::with_budget(3, 1);
     let dedication = Command::System(SystemCommand::Environment(
         environment::Command::ChooseDedication {
@@ -197,7 +197,7 @@ fn barbarian_pillages_before_moving_away_from_the_target() {
     };
     let rules = stock_ruleset();
     let game = new_game(&rules, GameConfig::default()).unwrap();
-    let mut observation = observe(&game, PlayerId(0)).unwrap();
+    let mut observation = observe(&rules, &game, PlayerId(0)).unwrap();
     observation.player.kind = PlayerKind::Barbarian;
     let (unit, current) = observation.units.first().unwrap();
     let pillage = Command::System(SystemCommand::Tactics(Tactical::Pillage {

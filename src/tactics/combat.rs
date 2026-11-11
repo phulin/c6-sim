@@ -577,9 +577,9 @@ pub fn policy_combat_modifier(
         .board
         .get(battle)
         .is_some_and(|p| p.owner == Some(u.owner));
-    crate::ordinary_content::active_policy_effects(game, u.owner)
+    crate::ordinary_content::active_policy_effects(rules, game, u.owner)
         .map(|e| match e {
-            PolicyEffect::ClassCombat(classes, n) if classes.contains(&def.class) => n,
+            PolicyEffect::ClassCombat(classes, n) if classes.contains(&def.class) => *n,
             PolicyEffect::Combat(condition, n) => {
                 let applies = match condition {
                     CombatCondition::All => true,
@@ -612,12 +612,12 @@ pub fn policy_combat_modifier(
                         .is_some_and(|(a, b)| a != b),
                     CombatCondition::EnemyEraAtLeast(era) => enemy
                         .and_then(|u| rules.units.get(&u.kind))
-                        .is_some_and(|d| d.era >= era),
+                        .is_some_and(|d| d.era >= *era),
                     CombatCondition::Cities => ctx.target_city.is_some(),
                     CombatCondition::Units => ctx.opponent.is_some(),
                     CombatCondition::ReligiousFriendly => false,
                 };
-                if applies { n } else { 0 }
+                if applies { *n } else { 0 }
             }
             _ => 0,
         })

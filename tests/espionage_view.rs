@@ -86,7 +86,7 @@ fn establish(r: &Ruleset, g: &mut Game, spy: UnitId, city: CityId) {
     espionage::on_player_turn(r, g, PlayerId(0));
 }
 fn choices(r: &Ruleset, g: &Game, actor: PlayerId) -> Vec<Command> {
-    let o = c6_sim::visibility::observe(g, actor).unwrap();
+    let o = c6_sim::visibility::observe(r, g, actor).unwrap();
     espionage::action_options(r, &o)
         .into_iter()
         .flat_map(|f| {
@@ -200,7 +200,7 @@ fn escape_routes_and_release_use_only_observed_state_and_tag_the_obligation() {
         city: away,
         captor: PlayerId(1),
     };
-    let o = c6_sim::visibility::observe(&g, PlayerId(0)).unwrap();
+    let o = c6_sim::visibility::observe(&r, &g, PlayerId(0)).unwrap();
     let families = espionage::action_options(&r, &o);
     assert!(
         families
@@ -234,7 +234,7 @@ fn escape_routes_and_release_use_only_observed_state_and_tag_the_obligation() {
 fn counterspy_changes_do_not_change_view_options_or_rng_and_snapshots_continue() {
     let (r, mut g, spy, _, away, district) = fixture();
     establish(&r, &mut g, spy, away);
-    let o = c6_sim::visibility::observe(&g, PlayerId(0)).unwrap();
+    let o = c6_sim::visibility::observe(&r, &g, PlayerId(0)).unwrap();
     let baseline = serde_json::to_value(espionage::action_options(&r, &o)).unwrap();
     let defender = g.units.insert(Unit {
         owner: PlayerId(1),
@@ -258,7 +258,7 @@ fn counterspy_changes_do_not_change_view_options_or_rng_and_snapshots_continue()
     g.systems.espionage.spies.insert(defender, guard);
     g.players.get_mut(PlayerId(1)).unwrap().gold = 999999;
     let before = serde_json::to_value(&g).unwrap();
-    let o = c6_sim::visibility::observe(&g, PlayerId(0)).unwrap();
+    let o = c6_sim::visibility::observe(&r, &g, PlayerId(0)).unwrap();
     assert_eq!(
         baseline,
         serde_json::to_value(espionage::action_options(&r, &o)).unwrap()
@@ -269,7 +269,7 @@ fn counterspy_changes_do_not_change_view_options_or_rng_and_snapshots_continue()
         "queries do not mutate game or RNG"
     );
     let loaded: Game = serde_json::from_value(before).unwrap();
-    let loaded_view = c6_sim::visibility::observe(&loaded, PlayerId(0)).unwrap();
+    let loaded_view = c6_sim::visibility::observe(&r, &loaded, PlayerId(0)).unwrap();
     assert_eq!(
         baseline,
         serde_json::to_value(espionage::action_options(&r, &loaded_view)).unwrap()

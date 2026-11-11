@@ -93,7 +93,7 @@ pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 
     } else {
         0
     };
-    let policy: i32 = crate::ordinary_content::active_policy_effects(game, c.owner)
+    let policy: i32 = crate::ordinary_content::active_policy_effects(rules, game, c.owner)
         .filter_map(|e| {
             if let crate::ordinary_content::PolicyEffect::CityDefense(n) = e {
                 Some(n)
@@ -141,7 +141,7 @@ pub fn city_ranged_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         )
         .max(3);
     strongest
-        + crate::ordinary_content::active_policy_effects(game, c.owner)
+        + crate::ordinary_content::active_policy_effects(rules, game, c.owner)
             .filter_map(|e| {
                 if let crate::ordinary_content::PolicyEffect::CityRanged(n) = e {
                     Some(n)

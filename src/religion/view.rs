@@ -331,7 +331,7 @@ pub fn action_options(
         .player
         .policies
         .iter()
-        .filter_map(|k| crate::ordinary_content::policy_rule(k))
+        .filter_map(|k| rules.policies.get(k))
         .any(|p| {
             p.effects.iter().any(|e| {
                 matches!(

@@ -112,7 +112,7 @@ fn art_theming_categories_creators_and_cooldown() {
     }
     assert!(culture::themed(&g, c, "art_museum"));
     assert_eq!(culture::city_yields(&r, &g, c).culture, 1800);
-    assert_eq!(culture::tourism(&g, PlayerId(0)), 1200);
+    assert_eq!(culture::tourism(&r, &g, PlayerId(0)), 1200);
     g.systems.culture.work_created_turn.insert(0, g.turn);
     assert!(!culture::work_move_allowed(&g, 0));
     g.turn += 10;
@@ -165,6 +165,7 @@ fn relics_storage_reliquaries_and_negative_religious_modifiers() {
         .civics
         .insert("early_empire".into());
     assert!(!c6_sim::diplomacy::has_open_borders(
+        &r,
         &g,
         PlayerId(1),
         PlayerId(0)
@@ -184,21 +185,24 @@ fn relics_storage_reliquaries_and_negative_religious_modifiers() {
     assert!(culture::create_relic(&mut g, PlayerId(0), Some(c)));
     assert!(!culture::create_relic(&mut g, PlayerId(0), Some(c)));
     assert_eq!(culture::city_yields(&r, &g, c).faith, 1200);
-    assert_eq!(culture::tourism_sources(&g, PlayerId(0)).religious, 3200);
+    assert_eq!(
+        culture::tourism_sources(&r, &g, PlayerId(0)).religious,
+        3200
+    );
     g.players
         .get_mut(PlayerId(1))
         .unwrap()
         .civics
         .insert("the_enlightenment".into());
-    assert_eq!(culture::tourism_to(&g, PlayerId(0), PlayerId(1)), 0);
+    assert_eq!(culture::tourism_to(&r, &g, PlayerId(0), PlayerId(1)), 0);
     g.cities
         .get_mut(foreign)
         .unwrap()
         .religion_followers
         .insert(rel, 5);
-    assert_eq!(culture::tourism_to(&g, PlayerId(0), PlayerId(1)), 1600);
+    assert_eq!(culture::tourism_to(&r, &g, PlayerId(0), PlayerId(1)), 1600);
     g.world.wonders.insert("cristo_redentor".into(), c);
-    assert!(culture::tourism_to(&g, PlayerId(0), PlayerId(1)) >= 3200);
+    assert!(culture::tourism_to(&r, &g, PlayerId(0), PlayerId(1)) >= 3200);
 }
 #[test]
 fn park_is_vertical_and_amenities_follow_city() {
@@ -242,7 +246,7 @@ fn park_is_vertical_and_amenities_follow_city() {
     };
     culture::validate(&r, &g, actor, &cmd).unwrap();
     culture::apply(&r, &mut g, actor, cmd);
-    assert_eq!(culture::tourism(&g, actor), 1200);
+    assert_eq!(culture::tourism(&r, &g, actor), 1200);
     assert_eq!(culture::park_amenities(&g, c), 200);
     assert!(!g.units.contains(unit));
 }
@@ -279,10 +283,10 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         },
     )
     .unwrap();
-    let observer = rock_bands::observation(&sim.game, actor);
+    let observer = rock_bands::observation(&r, &sim.game, actor);
     assert_eq!(observer.bands[&unit].offered.len(), 12);
     assert!(
-        rock_bands::observation(&sim.game, PlayerId(1))
+        rock_bands::observation(&r, &sim.game, PlayerId(1))
             .bands
             .is_empty()
     );
@@ -319,8 +323,8 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     let u = g.units.get_mut(unit).unwrap();
     u.plot = plot;
     u.movement = c6_sim::MovementPoints::from_whole(400);
-    assert_eq!(rock_bands::venue(&g, unit).unwrap().base_tourism, 1000);
-    assert_eq!(rock_bands::venue(&g, unit).unwrap().level_bonus, 2);
+    assert_eq!(rock_bands::venue(&r, &g, unit).unwrap().base_tourism, 1000);
+    assert_eq!(rock_bands::venue(&r, &g, unit).unwrap().level_bonus, 2);
     let before = g.rng.clone();
     let serialized = serde_json::to_string(&g).unwrap();
     let mut replay: Game = serde_json::from_str(&serialized).unwrap();
@@ -363,8 +367,8 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         c6_sim::query::production_cost_in_city(&r, &g, c, &galley),
     );
     assert_eq!(
-        culture::naturalist_cost(&flower.game, actor),
-        2 * culture::naturalist_cost(&g, actor)
+        culture::naturalist_cost(&r, &flower.game, actor),
+        2 * culture::naturalist_cost(&r, &g, actor)
     );
     assert_eq!(
         rock_bands::purchase_cost(&flower.game, actor),
@@ -405,7 +409,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
 }
 #[test]
 fn observations_hide_other_peoples_works_and_bands_and_city_removal_preserves_ids() {
-    let (_, mut g, c, foreign) = fixture();
+    let (r, mut g, c, foreign) = fixture();
     g.systems
         .culture
         .works
@@ -418,10 +422,10 @@ fn observations_hide_other_peoples_works_and_bands_and_city_removal_preserves_id
         "theirs",
         PlayerId(1),
     ));
-    let obs = culture::observation(&g, PlayerId(0));
+    let obs = culture::observation(&r, &g, PlayerId(0));
     assert_eq!(obs.works.len(), 1);
     culture::on_city_removed(&mut g, c);
-    assert!(culture::observation(&g, PlayerId(0)).works.is_empty());
+    assert!(culture::observation(&r, &g, PlayerId(0)).works.is_empty());
     assert_eq!(g.systems.culture.works.len(), 2);
     assert_eq!(g.systems.culture.works[1].creator, "theirs");
 }

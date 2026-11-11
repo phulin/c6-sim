@@ -83,8 +83,8 @@ pub fn is_at_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {
     };
     barbarian(a) || barbarian(b) || game.diplomacy.relation(a, b).is_some_and(|r| r.at_war)
 }
-pub fn has_open_borders(game: &Game, owner: PlayerId, visitor: PlayerId) -> bool {
-    crate::diplomacy::has_open_borders(game, owner, visitor)
+pub fn has_open_borders(rules: &Ruleset, game: &Game, owner: PlayerId, visitor: PlayerId) -> bool {
+    crate::diplomacy::has_open_borders(rules, game, owner, visitor)
 }
 pub fn suzerain(game: &Game, city_state: PlayerId) -> Option<PlayerId> {
     crate::diplomacy::suzerain(game, city_state)

@@ -439,7 +439,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_remaining_stock() {
     let fact = &sim.game.systems.unit_economy.upkeep[&actor]["oil"];
     assert_eq!((fact.demand, fact.paid, fact.unfunded_units), (2, 1, 1));
     assert!(fact.consumers.contains(&first) && fact.consumers.contains(&second));
-    let power = c6_sim::environment::effective_power(&sim.game, city);
+    let power = c6_sim::environment::effective_power(&sim.rules, &sim.game, city);
     assert!(power.demand > 0);
     assert_eq!(power.supplied, 0);
     assert_eq!(sim.game.world.co2, 980);

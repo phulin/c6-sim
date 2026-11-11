@@ -194,31 +194,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let stocks = &game.players.get(ACTOR).unwrap().resources;
         assert!(stocks.values().all(|&stock| stock == 0));
         let cities = &game.players.get(ACTOR).unwrap().cities;
-        let view = environment::observation(&game, ACTOR);
+        let view = environment::observation(&rules, &game, ACTOR);
         let plants = view.own_power_dispatch.as_ref().unwrap().generation.len();
         assert_eq!(plants, 4);
         assert_eq!(view.power.len(), cities.len());
-        assert_eq!(space_race::expedition_speed(&game, ACTOR), Some(speed));
+        assert_eq!(
+            space_race::expedition_speed(&rules, &game, ACTOR),
+            Some(speed)
+        );
         let mut powered = 0;
         for (index, (&city, supplied)) in cities.iter().zip(expected).enumerate() {
             let demand = DEMANDS[index % DEMANDS.len()];
             let load = &view.power[&city];
             verify_breakdown(load, demand, supplied);
-            assert_eq!(environment::power_breakdown(&game, city), *load);
+            assert_eq!(environment::power_breakdown(&rules, &game, city), *load);
             powered += u32::from(supplied == demand);
         }
 
         let before = serde_json::to_vec(&game)?;
         let rng = game.rng.clone();
         let speed_us = micros(iterations, || {
-            black_box(space_race::expedition_speed(black_box(&game), ACTOR));
+            black_box(space_race::expedition_speed(
+                &rules,
+                black_box(&game),
+                ACTOR,
+            ));
         });
         let observation_us = micros(iterations, || {
-            black_box(environment::observation(black_box(&game), ACTOR));
+            black_box(environment::observation(&rules, black_box(&game), ACTOR));
         });
         let city_power_us = micros(iterations, || {
             for &city in cities {
-                black_box(environment::power_breakdown(black_box(&game), city));
+                black_box(environment::power_breakdown(&rules, black_box(&game), city));
             }
         });
         assert_eq!(rng, game.rng, "query changed RNG");

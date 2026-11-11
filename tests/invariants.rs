@@ -212,7 +212,7 @@ fn observations_and_queries_are_pure_and_hide_undiscovered_state() {
     let sim = simulator(3);
     let before = sim.snapshot_json().unwrap();
     let actor = sim.game.active_player;
-    let observation = c6_sim::visibility::observe(&sim.game, actor).unwrap();
+    let observation = c6_sim::visibility::observe(&sim.rules, &sim.game, actor).unwrap();
     assert!(
         observation
             .units
@@ -249,7 +249,8 @@ fn observations_and_queries_are_pure_and_hide_undiscovered_state() {
     alternate.units.get_mut(hidden_unit).unwrap().hp = 1;
     assert_eq!(
         serde_json::to_string(&observation).unwrap(),
-        serde_json::to_string(&c6_sim::visibility::observe(&alternate, actor).unwrap()).unwrap()
+        serde_json::to_string(&c6_sim::visibility::observe(&sim.rules, &alternate, actor).unwrap())
+            .unwrap()
     );
     for (city, _) in sim.game.cities.iter() {
         c6_sim::query::housing(&sim.rules, &sim.game, city);

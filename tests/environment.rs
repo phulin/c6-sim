@@ -71,7 +71,7 @@ fn dispatch_consumes_fuel_only_for_demand_and_queries_are_pure() {
     assert_eq!(city_yield_adjustment(&rules, &g, c).production, 300);
     g.turn += 1;
     on_player_turn(&rules, &mut g, p);
-    assert_eq!(effective_power(&g, c).supplied, 0);
+    assert_eq!(effective_power(&rules, &g, c).supplied, 0);
     let y = city_yield_adjustment(&rules, &g, c);
     assert_eq!(y.production, 0);
     assert_eq!(y.science, 0);

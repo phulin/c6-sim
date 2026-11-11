@@ -286,11 +286,11 @@ pub fn power_building(key: &str) -> (u32, Yields) {
         _ => (0, Yields::ZERO),
     }
 }
-pub fn city_yield_adjustment(_rules: &Ruleset, game: &Game, city: CityId) -> Yields {
+pub fn city_yield_adjustment(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
-    let powered = effective_power(game, city).is_powered();
+    let powered = effective_power(rules, game, city).is_powered();
     let mut result = Yields::ZERO;
     for b in buildings(game, city) {
         let (need, mut extra) = power_building(b);
@@ -314,15 +314,15 @@ pub fn city_yield_adjustment(_rules: &Ruleset, game: &Game, city: CityId) -> Yie
                     }
                 }
             }
-            if let Some(definition) = _rules.buildings.get(b) {
-                let family = _rules
+            if let Some(definition) = rules.buildings.get(b) {
+                let family = rules
                     .unique_content
                     .get(&definition.district)
                     .and_then(|content| content.replaces.as_deref())
                     .unwrap_or(&definition.district);
                 extra = crate::query::apply_yield_percent(
                     extra,
-                    crate::ordinary_content::building_yield_percent(_rules, game, city, family),
+                    crate::ordinary_content::building_yield_percent(rules, game, city, family),
                 );
             }
             result += extra;
@@ -336,14 +336,14 @@ pub fn city_yield_adjustment(_rules: &Ruleset, game: &Game, city: CityId) -> Yie
     {
         result.culture += 400;
     }
-    result += regional_yields(_rules, game, city);
+    result += regional_yields(rules, game, city);
     for (_, d) in game
         .districts
         .iter()
         .filter(|(_, d)| d.city == city && d.building_operational("coal_power_plant"))
     {
         result.production +=
-            crate::query::district_adjacency(_rules, game, d.plot, &d.kind).production;
+            crate::query::district_adjacency(rules, game, d.plot, &d.kind).production;
     }
     if let Some(era) = game.systems.environment.eras.get(&c.owner)
         && matches!(era.age, Age::Golden | Age::Heroic)
@@ -355,16 +355,16 @@ pub fn city_yield_adjustment(_rules: &Ruleset, game: &Game, city: CityId) -> Yie
         {
             if era.dedications.contains(&Dedication::HeartbeatOfSteam) && d.kind == "campus" {
                 result.production +=
-                    crate::query::district_adjacency(_rules, game, d.plot, &d.kind).science;
+                    crate::query::district_adjacency(rules, game, d.plot, &d.kind).science;
             }
             if era.dedications.contains(&Dedication::FreeInquiry)
                 && matches!(d.kind.as_str(), "commercial_hub" | "harbor")
             {
                 result.science +=
-                    crate::query::district_adjacency(_rules, game, d.plot, &d.kind).gold;
+                    crate::query::district_adjacency(rules, game, d.plot, &d.kind).gold;
             }
             if era.dedications.contains(&Dedication::PenBrushVoice)
-                && _rules
+                && rules
                     .districts
                     .get(&d.kind)
                     .is_some_and(|def| def.specialty)
@@ -1370,11 +1370,11 @@ pub fn research_boost_bonus(game: &Game, actor: PlayerId, civic: bool) -> i32 {
     }
 }
 
-pub fn city_amenities(_rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+pub fn city_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let own = power_breakdown(game, city);
+    let own = power_breakdown(rules, game, city);
     let mall = i32::from(own.powered_buildings.contains("shopping_mall"));
     let mut stadium = 0;
     let mut aquatics = 0;
@@ -1386,7 +1386,7 @@ pub fn city_amenities(_rules: &Ruleset, game: &Game, city: CityId) -> i32 {
                 .get(d.city)
                 .is_some_and(|source| source.owner == c.owner)
     }) {
-        let powered = power_breakdown(game, d.city);
+        let powered = power_breakdown(rules, game, d.city);
         if d.building_operational("stadium")
             && game
                 .board

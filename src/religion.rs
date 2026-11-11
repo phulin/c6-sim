@@ -430,16 +430,17 @@ pub fn validate(
         Command::LaunchInquisition { apostle } => {
             let u = unit(game, actor, *apostle, Some("apostle"))?;
             let id = u.religion.ok_or("unit has no religion")?;
-            let needed = if crate::ordinary_content::active_policy_effects(game, actor).any(|e| {
-                matches!(
-                    e,
-                    crate::ordinary_content::PolicyEffect::InquisitionOneCharge
-                )
-            }) {
-                1
-            } else {
-                3
-            };
+            let needed =
+                if crate::ordinary_content::active_policy_effects(rules, game, actor).any(|e| {
+                    matches!(
+                        e,
+                        crate::ordinary_content::PolicyEffect::InquisitionOneCharge
+                    )
+                }) {
+                    1
+                } else {
+                    3
+                };
             if u.charges < needed
                 || (!game.cities.iter().any(|(_, c)| {
                     c.owner == actor && (c.plot == u.plot || c.territory.contains(&u.plot))
@@ -1499,19 +1500,18 @@ fn strength_bonus(rules: &Ruleset, game: &Game, u: &Unit) -> i32 {
     let typed: i32 = p
         .policies
         .iter()
-        .filter_map(|key| crate::ordinary_content::policy_rule(key).map(|r| (key, r)))
-        .flat_map(|(key, r)| {
-            r.effects.into_iter().filter_map(move |e| match e {
+        .filter_map(|key| rules.policies.get(key))
+        .flat_map(|r| {
+            r.effects.iter().filter_map(move |e| match e {
                 PolicyEffect::ReligiousCombatStrength(n)
-                    if !rules.policies.get(key).is_some_and(|p| {
-                        p.modifiers
-                            .iter()
-                            .any(|m| matches!(m.effect, Effect::ReligiousStrength(_)))
-                    }) =>
+                    if !r
+                        .modifiers
+                        .iter()
+                        .any(|m| matches!(m.effect, Effect::ReligiousStrength(_))) =>
                 {
-                    Some(n)
+                    Some(*n)
                 }
-                PolicyEffect::Combat(CombatCondition::ReligiousFriendly, n) if friendly => Some(n),
+                PolicyEffect::Combat(CombatCondition::ReligiousFriendly, n) if friendly => Some(*n),
                 _ => None,
             })
         })

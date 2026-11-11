@@ -216,12 +216,39 @@ pub enum PolicySlot {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PolicyDef {
-    #[serde(default)]
-    pub unit_upgrade_discount: crate::unit_economy::UpgradeDiscount,
     pub name: String,
     pub slot: PolicySlot,
     pub requirements: Requirements,
+    pub eligibility: PolicyEligibility,
+    pub effects: Vec<crate::ordinary_content::PolicyEffect>,
     pub modifiers: Vec<Modifier>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PolicyEligibility {
+    pub government: Option<Key>,
+    pub min_era: Era,
+    pub max_era: Era,
+    pub dark_age: bool,
+    pub golden_age: bool,
+    pub dramatic_age_only: bool,
+    pub unsupported_reason: Option<String>,
+    pub obsolete_by: Vec<Key>,
+    pub legacy_government: Option<Key>,
+}
+impl Default for PolicyEligibility {
+    fn default() -> Self {
+        Self {
+            government: None,
+            min_era: Era::Ancient,
+            max_era: Era::Future,
+            dark_age: false,
+            golden_age: false,
+            dramatic_age_only: false,
+            unsupported_reason: None,
+            obsolete_by: Vec::new(),
+            legacy_government: None,
+        }
+    }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct WonderDef {

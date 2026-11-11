@@ -91,7 +91,7 @@ fn observations_preserve_last_known_information_without_hidden_truth() {
         .find(|p| !game.players.get(id).unwrap().visible.contains(p))
         .unwrap();
     assert!(
-        !visibility::observe(&game, id)
+        !visibility::observe(&rules, &game, id)
             .unwrap()
             .known_tiles
             .contains_key(&hidden)
@@ -99,7 +99,7 @@ fn observations_preserve_last_known_information_without_hidden_truth() {
     game.board.get_mut(origin).unwrap().resource = Some("uranium".into());
     visibility::refresh_visibility(&rules, &mut game);
     assert!(
-        visibility::observe(&game, id).unwrap().known_tiles[&origin]
+        visibility::observe(&rules, &game, id).unwrap().known_tiles[&origin]
             .resource
             .is_none()
     );
@@ -111,7 +111,7 @@ fn observations_preserve_last_known_information_without_hidden_truth() {
     assert!(!game.players.get(id).unwrap().visible.contains(&origin));
     game.board.get_mut(origin).unwrap().terrain = Terrain::Desert;
     let rng_before = game.rng.clone();
-    let observation = visibility::observe(&game, id).unwrap();
+    let observation = visibility::observe(&rules, &game, id).unwrap();
     assert_eq!(observation.known_tiles[&origin].terrain, old);
     assert!(
         observation

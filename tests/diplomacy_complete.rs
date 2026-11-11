@@ -363,7 +363,7 @@ fn missions_are_pending_and_directional_observations_exclude_other_deals() {
         },
     );
     assert_eq!(d::diplomatic_visibility(&g, PlayerId(0), PlayerId(1)), 0);
-    assert!(d::observe(&g, PlayerId(2)).offers.is_empty());
+    assert!(d::observe(&r, &g, PlayerId(2)).offers.is_empty());
     act(
         &r,
         &mut g,
@@ -375,12 +375,12 @@ fn missions_are_pending_and_directional_observations_exclude_other_deals() {
     );
     assert_eq!(d::diplomatic_visibility(&g, PlayerId(0), PlayerId(1)), 1);
     assert_eq!(d::diplomatic_visibility(&g, PlayerId(1), PlayerId(0)), 0);
-    assert!(d::observe(&g, PlayerId(2)).missions.is_empty());
+    assert!(d::observe(&r, &g, PlayerId(2)).missions.is_empty());
     let snapshot = serde_json::to_string(&g).unwrap();
     let restored: Game = serde_json::from_str(&snapshot).unwrap();
     assert_eq!(
-        serde_json::to_value(d::observe(&g, PlayerId(0))).unwrap(),
-        serde_json::to_value(d::observe(&restored, PlayerId(0))).unwrap()
+        serde_json::to_value(d::observe(&r, &g, PlayerId(0))).unwrap(),
+        serde_json::to_value(d::observe(&r, &restored, PlayerId(0))).unwrap()
     );
 }
 #[test]
@@ -813,7 +813,7 @@ fn installment_affordability_includes_existing_obligations_and_expiry() {
 fn fighting_in_the_just_completed_round_prevents_peacetime_weariness_decay() {
     let (r, mut g) = fixture();
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
-    d::record_combat(&mut g, PlayerId(0), PlayerId(1), true, false);
+    d::record_combat(&r, &mut g, PlayerId(0), PlayerId(1), true, false);
     assert_eq!(g.systems.diplomacy.weariness[&PlayerId(0)], 32);
     g.turn = 1;
     d::on_round(&r, &mut g);
@@ -842,7 +842,7 @@ fn accepted_war_obligations_use_complete_war_lifecycle_and_preserve_peace_locks(
         10,
     );
     d::enact_war_obligation(&mut g, PlayerId(0), PlayerId(1)).unwrap();
-    assert!(!d::has_open_borders(&g, PlayerId(0), PlayerId(1)));
+    assert!(!d::has_open_borders(&r, &g, PlayerId(0), PlayerId(1)));
     assert_eq!(g.players.get(PlayerId(0)).unwrap().resources["silk"], 1);
     assert!(
         g.systems
@@ -861,8 +861,8 @@ fn open_borders_respect_early_empire_and_directional_ownership() {
     let a = PlayerId(0);
     let b = PlayerId(1);
     g.players.get_mut(a).unwrap().civics.remove("early_empire");
-    assert!(d::has_open_borders(&g, a, b));
-    assert!(!d::has_open_borders(&g, b, a));
+    assert!(d::has_open_borders(&r, &g, a, b));
+    assert!(!d::has_open_borders(&r, &g, b, a));
     let proposal = Command::Propose {
         target: b,
         give: Terms {
@@ -879,9 +879,9 @@ fn open_borders_respect_early_empire_and_directional_ownership() {
         .civics
         .insert("early_empire".into());
     assert!(d::validate(&r, &g, a, &proposal).is_ok());
-    assert!(!d::has_open_borders(&g, PlayerId(3), a));
+    assert!(!d::has_open_borders(&r, &g, PlayerId(3), a));
     g.players.get_mut(a).unwrap().civics.remove("early_empire");
-    assert!(d::has_open_borders(&g, PlayerId(3), a));
+    assert!(d::has_open_borders(&r, &g, PlayerId(3), a));
 }
 #[test]
 fn advanced_joint_casus_requires_only_one_qualified_partner() {
@@ -997,7 +997,7 @@ fn old_capture_gossip_does_not_reveal_a_later_hidden_recapture() {
             previous_owner: PlayerId(1),
         },
     );
-    assert_eq!(d::observe(&g, PlayerId(2)).conquests.len(), 1);
+    assert_eq!(d::observe(&r, &g, PlayerId(2)).conquests.len(), 1);
     g.turn = 1;
     c6_sim::engine::transfer_city(&mut g, c, PlayerId(1)).unwrap();
     d::on_game_event(
@@ -1010,7 +1010,7 @@ fn old_capture_gossip_does_not_reveal_a_later_hidden_recapture() {
         },
     );
     assert_eq!(g.systems.diplomacy.conquests.len(), 2);
-    assert_eq!(d::observe(&g, PlayerId(2)).conquests.len(), 1);
+    assert_eq!(d::observe(&r, &g, PlayerId(2)).conquests.len(), 1);
 }
 #[test]
 fn pending_friendship_revalidates_a_later_denouncement() {

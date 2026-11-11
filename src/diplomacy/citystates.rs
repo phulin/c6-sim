@@ -941,13 +941,13 @@ pub fn envoy_city_yield_amount(game: &Game, city: CityId, cs: PlayerId) -> i32 {
             100
         }
 }
-pub fn advance_envoy_influence(_rules: &Ruleset, game: &mut Game) {
+pub fn advance_envoy_influence(rules: &Ruleset, game: &mut Game) {
     let updates: Vec<_> = game
         .players
         .iter()
         .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
         .filter_map(|(id, p)| {
-            let policy = crate::ordinary_content::influence_bonus(game, id)?;
+            let policy = crate::ordinary_content::influence_bonus(rules, game, id)?;
             let (base, threshold, envoys) = match p.government.as_str() {
                 "chiefdom" => (0, 100, 1),
                 "autocracy" | "oligarchy" | "classical_republic" => (3, 100, 1),
@@ -2009,12 +2009,8 @@ pub struct GovernorCitystateObservation {
     pub levies: Vec<ArmyLevy>,
     pub influence: i32,
 }
-pub fn observe_governors_citystates(game: &Game, actor: PlayerId) -> GovernorCitystateObservation {
-    observe_governors_citystates_inner(None, game, actor)
-}
-
-pub(super) fn observe_governors_citystates_inner(
-    rules: Option<&Ruleset>,
+pub fn observe_governors_citystates(
+    rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
 ) -> GovernorCitystateObservation {
@@ -2061,15 +2057,7 @@ pub(super) fn observe_governors_citystates_inner(
             .cities
             .iter()
             .filter(|&&id| game.cities.get(id).is_some_and(|c| c.owner == actor))
-            .map(|&id| {
-                (
-                    id,
-                    rules.map_or_else(
-                        || loyalty_breakdown(game, id),
-                        |rules| loyalty_breakdown_with_rules(rules, game, id),
-                    ),
-                )
-            })
+            .map(|&id| (id, loyalty_breakdown(rules, game, id)))
             .collect(),
         levies: game
             .systems

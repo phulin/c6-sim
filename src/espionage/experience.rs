@@ -1,9 +1,9 @@
 //! Promotion offers are sampled once when a choice becomes available.
 use super::*;
 
-pub(super) fn all_promotions(game: &Game, actor: PlayerId) -> bool {
-    crate::ordinary_content::active_policy_effects(game, actor)
-        .any(|e| e == crate::ordinary_content::PolicyEffect::AllSpyPromotions)
+pub(super) fn all_promotions(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    crate::ordinary_content::active_policy_effects(rules, game, actor)
+        .any(|e| e == &crate::ordinary_content::PolicyEffect::AllSpyPromotions)
 }
 
 pub(super) fn promotion_choices(

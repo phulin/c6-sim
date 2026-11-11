@@ -90,7 +90,9 @@ fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &
 fn movement_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> crate::MovementPoints {
     query::unit_stats(rules, game, id)
         .map_or(crate::MovementPoints::ZERO, |s| s.movement)
-        .with_whole_bonus(crate::ordinary_content::turn_start_movement_bonus(game, id))
+        .with_whole_bonus(crate::ordinary_content::turn_start_movement_bonus(
+            rules, game, id,
+        ))
 }
 
 fn settle_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
@@ -108,7 +110,7 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
     crate::civilization::complete::settle_recurring_yields(rules, game, actor);
     crate::unit_economy::settle_resources(rules, game, actor);
     events.extend(crate::environment::on_player_turn(rules, game, actor));
-    let expedition_speed = crate::space_race::expedition_speed(game, actor);
+    let expedition_speed = crate::space_race::expedition_speed(rules, game, actor);
     let cities = game.players.get(actor).unwrap().cities.clone();
     for &id in &cities {
         if crate::production::blocked_space_order(rules, game, id) {
@@ -239,8 +241,8 @@ fn recover_unit(
         && can_heal
         && crate::unit_economy::can_heal(rules, game, id)
         && (territory == Some(actor)
-            || !crate::ordinary_content::active_policy_effects(game, actor).any(|effect| {
-                effect == crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
+            || !crate::ordinary_content::active_policy_effects(rules, game, actor).any(|effect| {
+                effect == &crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
             }))
         && (!sea
             || territory == Some(actor)

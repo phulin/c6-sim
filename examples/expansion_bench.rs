@@ -104,7 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 black_box(sim.decision());
             });
             let observation = micros(iterations, || {
-                black_box(observe(&sim.game, actor).unwrap());
+                black_box(observe(&sim.rules, &sim.game, actor).unwrap());
             });
             let frame = micros(iterations, || {
                 black_box(sim.decision_frame().unwrap());

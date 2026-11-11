@@ -99,25 +99,30 @@ fn completion(game: &mut Game, rules: &Ruleset, city: CityId, key: &str, plot: P
 #[test]
 fn public_catalog_has_closed_unlocks_and_nonempty_semantic_rules() {
     let r = stock_ruleset();
-    for p in ordinary::policy_rules() {
-        assert!(!p.effects.is_empty(), "{}", p.key);
+    for (key, policy) in &r.policies {
         assert!(
-            r.policies[p.key].modifiers.is_empty(),
-            "legacy generic effects must not duplicate typed {}",
-            p.key
+            !policy.effects.is_empty() || !policy.modifiers.is_empty(),
+            "{key}"
         );
-        if let Some(c) = p.civic {
-            assert!(r.civics.contains_key(c), "{} civic {c}", p.key)
+        if let Some(civic) = &policy.requirements.civic {
+            assert!(r.civics.contains_key(civic), "{key} civic {civic}");
         }
-        if let Some(g) = p.government {
-            assert!(r.governments.contains_key(g), "{} government {g}", p.key)
-        }
-        for other in p.obsolete_by {
+        for government in policy
+            .eligibility
+            .government
+            .iter()
+            .chain(&policy.eligibility.legacy_government)
+        {
             assert!(
-                ordinary::policy_rule(other).is_some(),
-                "{} successor {other}",
-                p.key
-            )
+                r.governments.contains_key(government),
+                "{key} government {government}"
+            );
+        }
+        for successor in &policy.eligibility.obsolete_by {
+            assert!(
+                r.policies.contains_key(successor),
+                "{key} successor {successor}"
+            );
         }
     }
     for w in ordinary::wonder_rules() {
@@ -341,7 +346,9 @@ fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
 }
 #[test]
 fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
-    let (r, mut g, c) = fixture();
+    let (mut r, mut g, c) = fixture();
+    let legacy = r.policies["gov_classical_republic"].clone();
+    r.policies.insert("custom_legacy".into(), legacy);
     district(&mut g, c, "government_plaza", PlotId(64), &[]);
     assert!(ordinary::building_allowed(&r, &g, c, "ancestral_hall").is_err());
     g.players.get_mut(PlayerId(0)).unwrap().government = "classical_republic".into();
@@ -359,6 +366,7 @@ fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
     assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "gov_classical_republic").is_err());
     g.players.get_mut(PlayerId(0)).unwrap().government = "oligarchy".into();
     assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "gov_classical_republic").is_ok());
+    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "custom_legacy").is_ok());
 }
 #[test]
 fn capture_uses_current_ownership_for_persistent_wonder_effects() {

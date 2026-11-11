@@ -50,11 +50,11 @@ pub(super) fn has_installed_building(
         })
 }
 
-pub fn city_condition(
+pub fn city_condition<K: AsRef<str>>(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    condition: CityCondition,
+    condition: &CityCondition<K>,
 ) -> bool {
     let Some(c) = game.cities.get(city) else {
         return false;
@@ -89,9 +89,9 @@ pub fn city_condition(
             .players
             .get(c.owner)
             .is_some_and(|p| p.capital == Some(city)),
-        CityCondition::SpecialtyDistricts(n) => specialty() >= n,
-        CityCondition::PopulationAtLeast(n) => c.population >= n,
-        CityCondition::PopulationAtMost(n) => c.population <= n,
+        CityCondition::SpecialtyDistricts(n) => specialty() >= *n,
+        CityCondition::PopulationAtLeast(n) => c.population >= *n,
+        CityCondition::PopulationAtMost(n) => c.population <= *n,
         CityCondition::Garrison => game.units.iter().any(|(_, u)| {
             u.owner == c.owner
                 && u.plot == c.plot
@@ -108,12 +108,13 @@ pub fn city_condition(
             crate::diplomacy::established_governor(game, city).is_none()
         }
         CityCondition::GovernorPromotions(n) => crate::diplomacy::established_governor(game, city)
-            .is_some_and(|g| g.promotions.len() as u32 >= n),
-        CityCondition::District(k) => district(k),
-        CityCondition::NoDistrict(k) => !district(k),
-        CityCondition::Building(k) => has_building(rules, game, city, k),
+            .is_some_and(|g| g.promotions.len() as u32 >= *n),
+        CityCondition::District(k) => district(k.as_ref()),
+        CityCondition::NoDistrict(k) => !district(k.as_ref()),
+        CityCondition::Building(k) => has_building(rules, game, city, k.as_ref()),
         CityCondition::BuildingEither(a, b) => {
-            has_building(rules, game, city, a) || has_building(rules, game, city, b)
+            has_building(rules, game, city, a.as_ref())
+                || has_building(rules, game, city, b.as_ref())
         }
         CityCondition::ForeignContinent => crate::geography::continent(game, c.plot)
             .zip(crate::geography::current_capital_continent(game, c.owner))
@@ -136,15 +137,15 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
         return Yields::ZERO;
     };
     let mut out = Yields::ZERO;
-    for effect in active_policy_effects(game, c.owner) {
+    for effect in active_policy_effects(rules, game, c.owner) {
         match effect {
             PolicyEffect::CityYields(cond, y) if city_condition(rules, game, city, cond) => {
-                out += y
+                out += *y
             }
             PolicyEffect::BuildingYields(kinds, y) => {
                 for k in kinds {
                     if has_building(rules, game, city, k) {
-                        out += y
+                        out += *y
                     }
                 }
             }
@@ -160,9 +161,9 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                     .count() as i32
             }
             PolicyEffect::GovernorCitizenYields(y)
-                if city_condition(rules, game, city, CityCondition::Governor) =>
+                if city_condition(rules, game, city, &CityCondition::<Key>::Governor) =>
             {
-                out += times(y, c.population as i32)
+                out += times(*y, c.population as i32)
             }
             PolicyEffect::GovernmentBuildingYields(y) => {
                 let n = c
@@ -180,7 +181,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                             .get(c.owner)
                             .is_some_and(|p| p.capital == Some(city)),
                     );
-                out += times(y, n)
+                out += times(*y, n)
             }
             PolicyEffect::WonderCulture(n) => {
                 out.culture += n * game
@@ -196,7 +197,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                     .get(c.owner)
                     .is_some_and(|p| p.capital == Some(city)) =>
             {
-                out += times(y, suzerains(game, c.owner))
+                out += times(*y, suzerains(game, c.owner))
             }
             PolicyEffect::EnvoyGold(n)
                 if game
@@ -237,7 +238,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     for (source, effect) in wonder_effects(game, c.owner) {
         match effect {
             WonderEffect::CityYields(cond, y)
-                if source == city && city_condition(rules, game, city, cond) =>
+                if source == city && city_condition(rules, game, city, &cond) =>
             {
                 out += y
             }
@@ -285,24 +286,24 @@ pub fn city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
         return Yields::ZERO;
     };
     let mut out = Yields::ZERO;
-    for effect in active_policy_effects(game, c.owner) {
+    for effect in active_policy_effects(rules, game, c.owner) {
         match effect {
             PolicyEffect::CityYieldPercent(cond, y) if city_condition(rules, game, city, cond) => {
-                out += y
+                out += *y
             }
-            PolicyEffect::SuzerainYieldPercent(y) => out += times(y, suzerains(game, c.owner)),
+            PolicyEffect::SuzerainYieldPercent(y) => out += times(*y, suzerains(game, c.owner)),
             _ => {}
         }
     }
     for (source, effect) in wonder_effects(game, c.owner) {
         match effect {
             WonderEffect::CityYieldPercent(cond, y)
-                if source == city && city_condition(rules, game, city, cond) =>
+                if source == city && city_condition(rules, game, city, &cond) =>
             {
                 out += y
             }
             WonderEffect::GovernorForeignContinentPercent(y)
-                if city_condition(rules, game, city, CityCondition::Governor)
+                if city_condition(rules, game, city, &CityCondition::<Key>::Governor)
                     && crate::geography::continent(game, c.plot)
                         .zip(crate::geography::original_capital_continent(game, c.owner))
                         .is_some_and(|(a, b)| a != b) =>
@@ -333,9 +334,9 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    active_policy_effects(game, c.owner)
+    active_policy_effects(rules, game, c.owner)
         .map(|e| match e {
-            PolicyEffect::Housing(cond, n) if city_condition(rules, game, city, cond) => n,
+            PolicyEffect::Housing(cond, n) if city_condition(rules, game, city, cond) => *n,
             PolicyEffect::WallHousing(n) => {
                 ["ancient_walls", "medieval_walls", "renaissance_walls"]
                     .iter()
@@ -353,9 +354,9 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let mut n = active_policy_effects(game, c.owner)
+    let mut n = active_policy_effects(rules, game, c.owner)
         .map(|e| match e {
-            PolicyEffect::Amenities(cond, n) if city_condition(rules, game, city, cond) => n,
+            PolicyEffect::Amenities(cond, n) if city_condition(rules, game, city, cond) => *n,
             _ => 0,
         })
         .sum::<i32>();
@@ -411,8 +412,13 @@ pub fn wonder_plot(game: &Game, city: CityId, key: &str) -> Option<PlotId> {
         .position(|p| p.wonder.as_deref() == Some(key))
         .map(|i| PlotId(i as u32))
 }
-pub fn district_adjacency_percent(game: &Game, actor: PlayerId, kind: &str) -> i32 {
-    active_policy_effects(game, actor)
+pub fn district_adjacency_percent(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    kind: &str,
+) -> i32 {
+    active_policy_effects(rules, game, actor)
         .filter_map(|e| {
             if let PolicyEffect::Adjacency(k, n) = e {
                 (kind == k).then_some(n)
@@ -422,11 +428,11 @@ pub fn district_adjacency_percent(game: &Game, actor: PlayerId, kind: &str) -> i
         })
         .sum()
 }
-pub fn unit_maintenance_reduction(game: &Game, actor: PlayerId) -> i32 {
-    active_policy_effects(game, actor)
+pub fn unit_maintenance_reduction(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    active_policy_effects(rules, game, actor)
         .map(|e| {
             if let PolicyEffect::UnitMaintenanceReduction(n) = e {
-                n
+                *n
             } else {
                 0
             }
@@ -444,8 +450,8 @@ pub fn builder_charges(game: &Game, actor: PlayerId) -> u32 {
         })
         .sum()
 }
-pub fn trained_builder_charges(game: &Game, actor: PlayerId) -> u32 {
-    active_policy_effects(game, actor)
+pub fn trained_builder_charges(rules: &Ruleset, game: &Game, actor: PlayerId) -> u32 {
+    active_policy_effects(rules, game, actor)
         .filter_map(|e| {
             if let PolicyEffect::BuilderCharges(n) = e {
                 Some(n)
@@ -464,7 +470,7 @@ pub fn production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &Pro
         return 0;
     };
     let mut n = 0;
-    for e in active_policy_effects(game, c.owner) {
+    for e in active_policy_effects(rules, game, c.owner) {
         if let PolicyEffect::Production(selector, percent) = e
             && non_unit_production_matches(rules, game, city, item, selector)
         {
@@ -479,7 +485,7 @@ fn non_unit_production_matches(
     game: &Game,
     city: CityId,
     item: &Production,
-    s: ProductionSelector,
+    s: &ProductionSelector,
 ) -> bool {
     use ProductionSelector::*;
     match s {
@@ -537,7 +543,7 @@ fn non_unit_production_matches(
                                     .and_then(|k| rules.civics.get(k))
                             })
                     })
-                    .is_some_and(|r| r.era >= min && r.era <= max)
+                    .is_some_and(|r| r.era >= *min && r.era <= *max)
             } else {
                 false
             }
@@ -562,11 +568,11 @@ pub fn plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> 
     };
     let mut out = Yields::ZERO;
     if let Some(i) = p.improvement.as_ref().filter(|i| !i.pillaged) {
-        for e in active_policy_effects(game, c.owner) {
+        for e in active_policy_effects(rules, game, c.owner) {
             if let PolicyEffect::ImprovementYields(k, y) = e
-                && i.kind == k
+                && i.kind == *k
             {
-                out += y
+                out += *y
             }
         }
     }
@@ -621,7 +627,7 @@ pub fn building_yield_percent(
         return Yields::ZERO;
     };
     let mut out = Yields::ZERO;
-    for e in active_policy_effects(game, c.owner) {
+    for e in active_policy_effects(rules, game, c.owner) {
         if let PolicyEffect::BuildingYieldPercent(k, y) = e
             && k == district
         {
@@ -639,7 +645,7 @@ pub fn building_yield_percent(
                         )
                 })
                 .map(|d| crate::query::district_adjacency(rules, game, d.plot, k))
-                .map(|y| match k {
+                .map(|y| match k.as_str() {
                     "campus" => y.science,
                     "holy_site" => y.faith,
                     "commercial_hub" => y.gold,
@@ -693,7 +699,7 @@ pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    active_policy_effects(game, c.owner)
+    active_policy_effects(rules, game, c.owner)
         .filter_map(|e| {
             if let PolicyEffect::Growth(cond, n) = e {
                 city_condition(rules, game, city, cond).then_some(n)
@@ -716,9 +722,9 @@ pub fn loyalty_per_turn(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    active_policy_effects(game, c.owner)
+    active_policy_effects(rules, game, c.owner)
         .map(|e| match e {
-            PolicyEffect::Loyalty(cond, n) if city_condition(rules, game, city, cond) => n,
+            PolicyEffect::Loyalty(cond, n) if city_condition(rules, game, city, cond) => *n,
             PolicyEffect::GovernorLoyaltyPerPromotion(n) => {
                 crate::diplomacy::established_governor(game, city)
                     .map(|g| g.promotions.len() as i32 * n)
@@ -756,10 +762,10 @@ pub fn unit_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
         return 0;
     };
     // Readiness adds territory-dependent allowances separately from continuous movement bonuses.
-    active_policy_effects(game, u.owner)
+    active_policy_effects(rules, game, u.owner)
         .map(|e| match e {
-            PolicyEffect::MovementClass(c, n) if c == d.class => n,
-            PolicyEffect::MovementUnit(k, n) if k == u.kind => n,
+            PolicyEffect::MovementClass(c, n) if *c == d.class => *n,
+            PolicyEffect::MovementUnit(k, n) if *k == u.kind => *n,
             _ => 0,
         })
         .sum::<i32>()
@@ -777,12 +783,12 @@ pub fn unit_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
             0
         }
 }
-pub fn influence_bonus(game: &Game, actor: PlayerId) -> Option<i32> {
-    if active_policy_effects(game, actor).any(|e| e == PolicyEffect::NoInfluence) {
+pub fn influence_bonus(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<i32> {
+    if active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::NoInfluence) {
         return None;
     }
     Some(
-        active_policy_effects(game, actor)
+        active_policy_effects(rules, game, actor)
             .filter_map(|e| {
                 if let PolicyEffect::Influence(n) = e {
                     Some(n)
@@ -810,21 +816,16 @@ pub fn suzerain_favor_percent(game: &Game, actor: PlayerId) -> i32 {
         })
         .sum()
 }
-pub fn governors_disabled(game: &Game, actor: PlayerId) -> bool {
-    active_policy_effects(game, actor).any(|e| e == PolicyEffect::GovernorsDisabled)
+pub fn governors_disabled(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::GovernorsDisabled)
 }
-fn player_policy_effects(player: &Player) -> impl Iterator<Item = PolicyEffect> + '_ {
-    player
-        .policies
-        .iter()
-        .filter_map(|key| policy_rule(key))
-        .flat_map(|rule| rule.effects)
+pub fn no_settlers_for_player(rules: &Ruleset, player: &Player) -> bool {
+    player_policy_effects(rules, player).any(|e| e == &PolicyEffect::NoSettlers)
 }
-pub fn no_settlers_for_player(player: &Player) -> bool {
-    player_policy_effects(player).any(|e| e == PolicyEffect::NoSettlers)
-}
-pub fn no_settlers(game: &Game, actor: PlayerId) -> bool {
-    game.players.get(actor).is_some_and(no_settlers_for_player)
+pub fn no_settlers(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    game.players
+        .get(actor)
+        .is_some_and(|player| no_settlers_for_player(rules, player))
 }
 pub fn policy_slot_bonus(game: &Game, actor: PlayerId, slot: PolicySlot) -> u32 {
     wonder_effects(game, actor)
@@ -837,7 +838,7 @@ pub fn faith_purchase_allowed(
     actor: PlayerId,
     item: &Production,
 ) -> bool {
-    let policy = active_policy_effects(game, actor).any(|e| match (e, item) {
+    let policy = active_policy_effects(rules, game, actor).any(|e| match (e, item) {
         (PolicyEffect::FaithCivilianPurchase, Production::Unit(k)) => rules
             .units
             .get(k)
@@ -853,11 +854,11 @@ pub fn faith_purchase_allowed(
             .any(|(_, e)| e == InfrastructureEffect::FaithLandPurchase)
             && matches!(item,Production::Unit(k)if rules.units.get(k).is_some_and(|d|d.domain==Domain::Land&&d.class!=UnitClass::Religious&&d.melee.max(d.ranged).max(d.bombard)>0))
 }
-pub fn purchase_percent(_rules: &Ruleset, game: &Game, actor: PlayerId, item: &Production) -> i32 {
+pub fn purchase_percent(rules: &Ruleset, game: &Game, actor: PlayerId, item: &Production) -> i32 {
     if !matches!(item, Production::Unit(key) if key == "builder") {
         return 0;
     }
-    active_policy_effects(game, actor)
+    active_policy_effects(rules, game, actor)
         .filter_map(|effect| match effect {
             PolicyEffect::BuilderPurchaseDiscount(percent) => Some(-percent),
             _ => None,
@@ -866,9 +867,15 @@ pub fn purchase_percent(_rules: &Ruleset, game: &Game, actor: PlayerId, item: &P
 }
 
 /// Additional channels produced by a district's already computed adjacency.
-pub fn adjacency_conversion(game: &Game, actor: PlayerId, kind: &str, adjacency: Yields) -> Yields {
+pub fn adjacency_conversion(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    kind: &str,
+    adjacency: Yields,
+) -> Yields {
     let mut out = Yields::ZERO;
-    for e in active_policy_effects(game, actor) {
+    for e in active_policy_effects(rules, game, actor) {
         match e {
             PolicyEffect::IndustrialAdjacencyFood if kind == "industrial_zone" => {
                 out.food += adjacency.production
@@ -887,8 +894,8 @@ pub fn adjacency_conversion(game: &Game, actor: PlayerId, kind: &str, adjacency:
     }
     out
 }
-pub fn plot_purchase_discount_for_player(player: &Player) -> i32 {
-    player_policy_effects(player)
+pub fn plot_purchase_discount_for_player(rules: &Ruleset, player: &Player) -> i32 {
+    player_policy_effects(rules, player)
         .filter_map(|effect| {
             if let PolicyEffect::PlotPurchaseDiscount(n) = effect {
                 Some(n)
@@ -898,27 +905,33 @@ pub fn plot_purchase_discount_for_player(player: &Player) -> i32 {
         })
         .sum()
 }
-pub fn plot_purchase_discount(game: &Game, actor: PlayerId) -> i32 {
+pub fn plot_purchase_discount(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     game.players
         .get(actor)
-        .map_or(0, plot_purchase_discount_for_player)
+        .map_or(0, |player| plot_purchase_discount_for_player(rules, player))
 }
-pub fn resource_accumulation_bonus(game: &Game, actor: PlayerId, key: &str) -> i32 {
-    active_policy_effects(game, actor)
+pub fn resource_accumulation_bonus(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    key: &str,
+) -> i32 {
+    active_policy_effects(rules, game, actor)
         .filter_map(|e| {
             if let PolicyEffect::ResourceAccumulation(ks, n) = e {
-                ks.contains(&key).then_some(n)
+                ks.iter().any(|candidate| candidate == key).then_some(n)
             } else {
                 None
             }
         })
         .sum()
 }
-pub fn spaceport_resource_and_power(game: &Game, city: CityId) -> u32 {
+pub fn spaceport_resource_and_power(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    if active_policy_effects(game, c.owner).any(|e| e == PolicyEffect::SpaceportResourcesAndPower)
+    if active_policy_effects(rules, game, c.owner)
+        .any(|e| e == &PolicyEffect::SpaceportResourcesAndPower)
         && c.districts
             .iter()
             .filter_map(|d| game.districts.get(*d))
@@ -929,8 +942,8 @@ pub fn spaceport_resource_and_power(game: &Game, city: CityId) -> u32 {
         0
     }
 }
-pub fn spy_offensive_levels(game: &Game, actor: PlayerId) -> i32 {
-    active_policy_effects(game, actor)
+pub fn spy_offensive_levels(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    active_policy_effects(rules, game, actor)
         .filter_map(|e| {
             if let PolicyEffect::SpyOffense(n) = e {
                 Some(n)
@@ -940,8 +953,8 @@ pub fn spy_offensive_levels(game: &Game, actor: PlayerId) -> i32 {
         })
         .sum()
 }
-pub fn spy_defensive_levels(game: &Game, actor: PlayerId) -> i32 {
-    active_policy_effects(game, actor)
+pub fn spy_defensive_levels(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    active_policy_effects(rules, game, actor)
         .filter_map(|e| {
             if let PolicyEffect::SpyDefense(n) = e {
                 Some(n)
@@ -951,8 +964,8 @@ pub fn spy_defensive_levels(game: &Game, actor: PlayerId) -> i32 {
         })
         .sum()
 }
-pub fn spy_duration_percent(game: &Game, actor: PlayerId) -> i32 {
-    active_policy_effects(game, actor)
+pub fn spy_duration_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    active_policy_effects(rules, game, actor)
         .filter_map(|e| {
             if let PolicyEffect::SpyTimePercent(n) = e {
                 Some(n)
@@ -962,11 +975,11 @@ pub fn spy_duration_percent(game: &Game, actor: PlayerId) -> i32 {
         })
         .sum()
 }
-pub fn spy_extra_boost(game: &Game, actor: PlayerId) -> bool {
-    active_policy_effects(game, actor).any(|e| e == PolicyEffect::ExtraUndetectedTechBoost)
+pub fn spy_extra_boost(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::ExtraUndetectedTechBoost)
 }
-pub fn alliance_points_per_turn(game: &Game, actor: PlayerId) -> i32 {
-    active_policy_effects(game, actor)
+pub fn alliance_points_per_turn(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    active_policy_effects(rules, game, actor)
         .filter_map(|e| {
             if let PolicyEffect::AlliancePoints(n) = e {
                 Some(n)
@@ -976,8 +989,8 @@ pub fn alliance_points_per_turn(game: &Game, actor: PlayerId) -> i32 {
         })
         .sum()
 }
-pub fn grievances_do_not_decay(game: &Game, actor: PlayerId) -> bool {
-    active_policy_effects(game, actor).any(|e| e == PolicyEffect::NoGrievanceDecay)
+pub fn grievances_do_not_decay(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::NoGrievanceDecay)
 }
 pub fn appeal_bonus(game: &Game, plot: PlotId) -> i16 {
     let Some(p) = game.board.get(plot) else {
@@ -1007,11 +1020,17 @@ pub fn appeal_bonus(game: &Game, plot: PlotId) -> i16 {
         .sum::<i32>()
         .clamp(i16::MIN as i32, i16::MAX as i32) as i16
 }
-pub fn tourism_percent(game: &Game, actor: PlayerId, city: CityId, source: TourismSource) -> i32 {
-    let mut n = active_policy_effects(game, actor)
+pub fn tourism_percent(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city: CityId,
+    source: TourismSource,
+) -> i32 {
+    let mut n = active_policy_effects(rules, game, actor)
         .filter_map(|e| {
             if let PolicyEffect::Tourism(s, n) = e {
-                (s == source).then_some(n)
+                (*s == source).then_some(n)
             } else {
                 None
             }
@@ -1037,11 +1056,11 @@ pub fn no_religious_tourism_penalty(game: &Game, actor: PlayerId) -> bool {
 pub fn archaeologist_open_borders(game: &Game, actor: PlayerId) -> bool {
     wonder_effects(game, actor).any(|(_, e)| e == WonderEffect::ArchaeologistBorders)
 }
-pub fn blocks_foreign_rock_bands(game: &Game, actor: PlayerId) -> bool {
-    active_policy_effects(game, actor).any(|e| e == PolicyEffect::BlockForeignRockBands)
+pub fn blocks_foreign_rock_bands(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::BlockForeignRockBands)
 }
-pub fn all_rock_band_promotions(game: &Game, actor: PlayerId) -> bool {
-    active_policy_effects(game, actor).any(|e| e == PolicyEffect::AllRockBandPromotions)
+pub fn all_rock_band_promotions(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::AllRockBandPromotions)
 }
 /// Kilwa stacks its local +15 with the empire +15 when two city states share a type.
 pub fn kilwa_city_yield_percent(game: &Game, city: CityId) -> Yields {
@@ -1132,9 +1151,9 @@ pub(crate) fn award_earlier_era_kill(
         return;
     }
     let actor = winner.owner;
-    let percent: i64 = active_policy_effects(game, actor)
+    let percent: i64 = active_policy_effects(rules, game, actor)
         .filter_map(|effect| match effect {
-            PolicyEffect::KillEarlierEraGoldPercent(percent) => Some(i64::from(percent)),
+            PolicyEffect::KillEarlierEraGoldPercent(percent) => Some(i64::from(*percent)),
             _ => None,
         })
         .sum();
@@ -1162,14 +1181,14 @@ pub fn unit_production_cost_percent(
             .get(key)
             .is_some_and(|u| u.domain == Domain::Land)
     {
-        land_unit_cost_increase(game, actor)
+        land_unit_cost_increase(rules, game, actor)
     } else {
         0
     }
 }
 
-pub(crate) fn land_unit_cost_increase(game: &Game, actor: PlayerId) -> i32 {
-    active_policy_effects(game, actor)
+pub(crate) fn land_unit_cost_increase(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    active_policy_effects(rules, game, actor)
         .filter_map(|e| {
             if let PolicyEffect::UnitProductionCostPercent(n) = e {
                 Some(n)
@@ -1181,19 +1200,19 @@ pub(crate) fn land_unit_cost_increase(game: &Game, actor: PlayerId) -> i32 {
 }
 /// One activation's territory-dependent movement allowance, without mutating units.
 /// Apply after computing the ordinary allowance, on activation and initial deployment.
-pub fn turn_start_movement_bonus(game: &Game, unit: UnitId) -> i32 {
+pub fn turn_start_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
     let Some(u) = game.units.get(unit) else {
         return 0;
     };
     let territory = game.board.get(u.plot).and_then(|p| p.owner);
-    active_policy_effects(game, u.owner)
+    active_policy_effects(rules, game, u.owner)
         .map(|effect| match effect {
-            PolicyEffect::MovementFriendly(amount) if territory == Some(u.owner) => amount,
+            PolicyEffect::MovementFriendly(amount) if territory == Some(u.owner) => *amount,
             PolicyEffect::MovementEnemy(amount)
                 if territory
                     .is_some_and(|owner| crate::systems::is_at_war(game, u.owner, owner)) =>
             {
-                amount
+                *amount
             }
             _ => 0,
         })

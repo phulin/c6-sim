@@ -368,7 +368,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let roll = 24 + game.rng.gameplay.below(13).unwrap();
             let damage = combat_damage(strength - defense, roll);
             let (owner, plot, lost) = (defender.owner, defender.plot, defender.hp <= damage);
-            crate::diplomacy::record_battle(game, actor, owner, plot, false, lost);
+            crate::diplomacy::record_battle(rules, game, actor, owner, plot, false, lost);
             game.units.get_mut(target).unwrap().hp -= damage;
             if game.units.get(target).unwrap().hp <= 0 {
                 remove_unit(game, target)

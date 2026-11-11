@@ -317,7 +317,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
             y += trade_route_yields(rules, game, route);
         }
     }
-    y += crate::trade::incoming_yields(game, id);
+    y += crate::trade::incoming_yields(rules, game, id);
     y += crate::diplomacy::citystate_extra_city_yields(rules, game, id);
     y += crate::religion::city_yields(rules, game, id);
     y += crate::ordinary_content::city_yields(rules, game, id);
@@ -428,15 +428,18 @@ fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Uni
     let d = rules.units.get(&unit.kind)?;
     let melee =
         crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner).unwrap_or(d.melee);
-    let wound_reduction: i32 = crate::ordinary_content::active_policy_effects(game, unit.owner)
-        .filter_map(|effect| {
-            if let crate::ordinary_content::PolicyEffect::InjuryPenaltyReduction(percent) = effect {
-                Some(percent)
-            } else {
-                None
-            }
-        })
-        .sum();
+    let wound_reduction: i32 =
+        crate::ordinary_content::active_policy_effects(rules, game, unit.owner)
+            .filter_map(|effect| {
+                if let crate::ordinary_content::PolicyEffect::InjuryPenaltyReduction(percent) =
+                    effect
+                {
+                    Some(percent)
+                } else {
+                    None
+                }
+            })
+            .sum();
     let wounded = if crate::tactics::ignores_wounded_penalty(game, id) {
         0
     } else {
@@ -488,7 +491,7 @@ fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Uni
         + crate::religion::movement_bonus(game, unit)
         + crate::ordinary_content::unit_movement_bonus(rules, game, id);
     let policy_range = if d.ranged > 0 || d.bombard > 0 {
-        crate::ordinary_content::active_policy_effects(game, unit.owner)
+        crate::ordinary_content::active_policy_effects(rules, game, unit.owner)
             .filter_map(|effect| {
                 if let crate::ordinary_content::PolicyEffect::CombatRange(range) = effect {
                     Some(range)
@@ -657,14 +660,14 @@ fn assess_entry(
             && p.owner.is_some_and(|owner| {
                 owner != u.owner
                     && !at_war(game, u.owner, owner)
-                    && !crate::diplomacy::has_open_borders(game, owner, u.owner)
+                    && !crate::diplomacy::has_open_borders(rules, game, owner, u.owner)
             })
     {
         return Entry::KnownBlock;
     }
     // Music Censorship is a foreign policy absent from the actor's view.
     let mut hidden =
-        u.kind == "rock_band" && crate::rock_bands::may_enter(game, id, to) == Some(false);
+        u.kind == "rock_band" && crate::rock_bands::may_enter(rules, game, id, to) == Some(false);
     if hidden && !classify_hidden {
         return Entry::KnownBlock;
     }
@@ -861,7 +864,8 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
         );
         context.district = Some(family);
         context.terrain = game.board.get(plot).map(|p| p.terrain);
-        let mut percent = crate::ordinary_content::district_adjacency_percent(game, owner, family);
+        let mut percent =
+            crate::ordinary_content::district_adjacency_percent(rules, game, owner, family);
         for modifier in modifiers(rules, game, owner, city) {
             if modifier.target == Target::City
                 && modifier.condition.matches(&context)
@@ -875,7 +879,8 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
             }
         }
         adjacency = adjacency.scale_percent(100 + percent);
-        adjacency += crate::ordinary_content::adjacency_conversion(game, owner, family, adjacency);
+        adjacency +=
+            crate::ordinary_content::adjacency_conversion(rules, game, owner, family, adjacency);
     }
     adjacency
 }
@@ -1337,7 +1342,7 @@ pub fn purchase_cost(
     game.players.get(actor)?;
     if faith && let Production::Unit(kind) = item {
         match kind.as_str() {
-            "naturalist" => return Some(crate::culture::naturalist_cost(game, actor)),
+            "naturalist" => return Some(crate::culture::naturalist_cost(rules, game, actor)),
             "rock_band" => return Some(crate::rock_bands::purchase_cost(game, actor)),
             _ => {}
         }

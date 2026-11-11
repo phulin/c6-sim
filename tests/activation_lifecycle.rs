@@ -337,7 +337,7 @@ fn round_revolt_selects_the_next_living_player() {
     for unit in first_units {
         sim.game.units.remove(unit);
     }
-    assert!(c6_sim::diplomacy::loyalty_change(&sim.game, first_city) < 0);
+    assert!(c6_sim::diplomacy::loyalty_change(&sim.rules, &sim.game, first_city) < 0);
     select_research(&mut sim, second);
     sim.execute(
         second,

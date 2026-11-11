@@ -2,7 +2,7 @@
 //! evaluation. Serialized declarations are the canonical unit-rate definitions.
 use super::*;
 use crate::civilization::{Ability, traits::Trait};
-use crate::ordinary_content::{self, PolicyEffect, ProductionSelector, WonderEffect};
+use crate::ordinary_content::{self, WonderEffect};
 
 fn rule(
     source: ProductionRuleSource,
@@ -31,27 +31,6 @@ fn classes(classes: Vec<UnitClass>) -> UnitSelector {
         through: Era::Future,
     }
 }
-fn compile_selector(selector: ProductionSelector) -> Option<UnitSelector> {
-    Some(match selector {
-        ProductionSelector::Unit(k) => UnitSelector::Key(k.into()),
-        ProductionSelector::Classes(c, through) => UnitSelector::Classes {
-            classes: c.to_vec(),
-            through,
-        },
-        ProductionSelector::ClassesBetween(c, from, through) => UnitSelector::ClassesBetween {
-            classes: c.to_vec(),
-            from,
-            through,
-        },
-        ProductionSelector::Military => UnitSelector::CombatStrength,
-        ProductionSelector::Naval(through) => UnitSelector::Naval { through },
-        ProductionSelector::AircraftAndCarriers => UnitSelector::AircraftAndCarriers,
-        ProductionSelector::AllUnitsExceptRockBands => {
-            UnitSelector::ExceptKeys(vec!["rock_band".into()])
-        }
-        _ => return None,
-    })
-}
 /// Compile stock authoring families to one unit-rate representation. Callers
 /// editing an existing Ruleset change its declarations directly, without a global
 /// content lookup or a hidden recompile on load/query.
@@ -60,23 +39,6 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
     use ProductionRuleSource as Source;
     use ProductionScope::{City, Empire};
     let mut out = Vec::new();
-    for policy in ordinary_content::policy_rules() {
-        if !rules.policies.contains_key(policy.key) {
-            continue;
-        }
-        for effect in &policy.effects {
-            if let PolicyEffect::Production(selector, percent) = effect
-                && let Some(selector) = compile_selector(*selector)
-            {
-                out.push(rule(
-                    Source::Policy(policy.key.into()),
-                    selector,
-                    *percent,
-                    Empire,
-                ));
-            }
-        }
-    }
     for wonder in ordinary_content::wonder_rules() {
         if !rules.wonders.contains_key(wonder.key) {
             continue;

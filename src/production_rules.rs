@@ -6,6 +6,7 @@ use crate::{
     ids::PlotId,
     model::{City, Era, Key, Player},
     modifier::{Condition, Context, Effect, Modifier, Target},
+    ordinary_content::{PolicyEffect, ProductionSelector},
     rules::{Domain, Ruleset, UnitClass, UnitDef},
 };
 use serde::{Deserialize, Serialize};
@@ -172,7 +173,7 @@ impl ProductionContext<'_> {
     }
     fn quantity(&self, rule: &UnitProductionRule) -> i32 {
         match &rule.source {
-            ProductionRuleSource::Policy(k) => i32::from(self.player.policies.contains(k)),
+            ProductionRuleSource::Policy(_) => 0,
             ProductionRuleSource::Government(k) => i32::from(self.player.government == *k),
             ProductionRuleSource::Civilization(k) => i32::from(self.player.civilization == *k),
             ProductionRuleSource::Leader(k) => i32::from(self.player.leader == *k),
@@ -192,10 +193,41 @@ impl ProductionContext<'_> {
         }
     }
 }
+fn policy_selector_matches(selector: &ProductionSelector, key: &str, unit: &UnitDef) -> bool {
+    use ProductionSelector::*;
+    match selector {
+        Unit(kind) => key == kind,
+        Classes(classes, through) => classes.contains(&unit.class) && unit.era <= *through,
+        ClassesBetween(classes, from, through) => {
+            classes.contains(&unit.class) && (*from..=*through).contains(&unit.era)
+        }
+        Military => UnitSelector::CombatStrength.matches(key, unit),
+        Naval(through) => UnitSelector::Naval { through: *through }.matches(key, unit),
+        AircraftAndCarriers => UnitSelector::AircraftAndCarriers.matches(key, unit),
+        AllUnitsExceptRockBands => key != "rock_band",
+        _ => false,
+    }
+}
 /// All eligible percentages stack additively. Multiply once, truncate toward zero
 /// once, and clamp only the final output to i32 (the simulator's existing math).
 pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
     let mut contributions = Vec::new();
+    for key in &context.player.policies {
+        if let Some(policy) = context.rules.policies.get(key) {
+            for (index, effect) in policy.effects.iter().enumerate() {
+                if let PolicyEffect::Production(selector, percent) = effect
+                    && *percent != 0
+                    && policy_selector_matches(selector, context.unit_key, context.unit)
+                {
+                    contributions.push(ProductionContribution {
+                        rule: format!("policy:{key}:{index}"),
+                        source: ProductionRuleSource::Policy(key.clone()),
+                        percent: *percent,
+                    });
+                }
+            }
+        }
+    }
     for rule in &context.rules.unit_production_rules {
         let quantity = context.quantity(rule);
         if quantity != 0

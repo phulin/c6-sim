@@ -109,7 +109,7 @@ pub fn movement_bonus(game: &Game, unit: UnitId) -> i32 {
         0
     }
 }
-pub fn may_enter(game: &Game, unit: UnitId, plot: PlotId) -> Option<bool> {
+pub fn may_enter(rules: &Ruleset, game: &Game, unit: UnitId, plot: PlotId) -> Option<bool> {
     let u = game.units.get(unit)?;
     if u.kind != "rock_band" {
         return None;
@@ -117,10 +117,8 @@ pub fn may_enter(game: &Game, unit: UnitId, plot: PlotId) -> Option<bool> {
     Some(game.board.get(plot).is_some_and(|t| {
         t.owner.is_none_or(|o| {
             o == u.owner
-                || game
-                    .players
-                    .get(o)
-                    .is_some_and(|p| !p.policies.contains("music_censorship"))
+                || (game.players.contains(o)
+                    && !crate::ordinary_content::blocks_foreign_rock_bands(rules, game, o))
         })
     }))
 }
@@ -131,14 +129,16 @@ pub struct Venue {
     pub base_tourism: i32,
     pub level_bonus: u8,
 }
-pub fn venue(game: &Game, unit: UnitId) -> Option<Venue> {
+pub fn venue(rules: &Ruleset, game: &Game, unit: UnitId) -> Option<Venue> {
     let u = game.units.get(unit)?;
     let b = state(game).bands.get(&unit)?;
     let plot = game.board.get(u.plot)?;
     let target = plot.owner?;
     if target == u.owner
         || !game.players.get(target).is_some_and(|p| {
-            p.alive && p.kind == PlayerKind::Major && !p.policies.contains("music_censorship")
+            p.alive
+                && p.kind == PlayerKind::Major
+                && !crate::ordinary_content::blocks_foreign_rock_bands(rules, game, target)
         })
     {
         return None;
@@ -283,7 +283,8 @@ pub fn validate(
         }
         Command::Promote { unit, promotion } => {
             state(game).bands.get(unit).is_some_and(|b| {
-                b.owner == actor && promotion_choices(game, b).any(|choice| choice == *promotion)
+                b.owner == actor
+                    && promotion_choices(rules, game, b).any(|choice| choice == *promotion)
             }) && game
                 .units
                 .get(*unit)
@@ -305,7 +306,7 @@ pub fn validate(
                 .units
                 .get(*unit)
                 .is_some_and(|u| u.owner == actor && !u.movement.is_empty())
-                && venue(game, *unit).is_some()
+                && venue(rules, game, *unit).is_some()
         }
     };
     if valid {
@@ -314,8 +315,12 @@ pub fn validate(
         Err("Rock Band prerequisites unmet".into())
     }
 }
-fn promotion_choices<'a>(game: &Game, band: &'a Band) -> impl Iterator<Item = Promotion> + 'a {
-    let unrestricted = crate::ordinary_content::all_rock_band_promotions(game, band.owner);
+fn promotion_choices<'a>(
+    rules: &Ruleset,
+    game: &Game,
+    band: &'a Band,
+) -> impl Iterator<Item = Promotion> + 'a {
+    let unrestricted = crate::ordinary_content::all_rock_band_promotions(rules, game, band.owner);
     PROMOTIONS.into_iter().filter(move |promotion| {
         !band.offered.is_empty()
             && band.promotions.len() < 3
@@ -404,7 +409,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
         }
         Command::Concert { unit } => {
-            let v = venue(game, unit).unwrap();
+            let v = venue(rules, game, unit).unwrap();
             let plot = game.units.get(unit).unwrap().plot;
             let b = state(game).bands[&unit].clone();
             let stars = performance_stars(
@@ -423,6 +428,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 i64::from(v.base_tourism) * (100 + i64::from(bomb) + i64::from(b.album_sales));
             culture::accrue_tourism(game, actor, v.target, amount);
             let peace_percent = crate::ordinary_content::tourism_percent(
+                rules,
                 game,
                 actor,
                 v.city,
@@ -535,7 +541,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
         if b.owner != actor {
             continue;
         }
-        for promotion in promotion_choices(game, b) {
+        for promotion in promotion_choices(rules, game, b) {
             out.push(Command::Promote { unit, promotion });
         }
         out.push(Command::Concert { unit });
@@ -543,7 +549,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
     out.retain(|c| validate(rules, game, actor, c).is_ok());
     out
 }
-pub fn observation(game: &Game, actor: PlayerId) -> State {
+pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> State {
     State {
         purchased: state(game)
             .purchased
@@ -557,7 +563,7 @@ pub fn observation(game: &Game, actor: PlayerId) -> State {
             .filter(|(_, b)| b.owner == actor)
             .map(|(&u, b)| {
                 let mut band = b.clone();
-                band.offered = promotion_choices(game, b).collect();
+                band.offered = promotion_choices(rules, game, b).collect();
                 (u, band)
             })
             .collect(),

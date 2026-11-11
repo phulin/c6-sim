@@ -112,7 +112,7 @@ fn plan_dispatch(
     game: &Game,
     actor: PlayerId,
 ) -> (BTreeMap<CityId, Power>, PowerDispatch) {
-    let mut power = local_network(game, actor);
+    let mut power = local_network(rules, game, actor);
     let mut dispatch = PowerDispatch {
         turn: game.turn,
         generation: Vec::new(),
@@ -292,7 +292,7 @@ fn supply(load: &mut Power, available: u32) -> u32 {
     supplied
 }
 
-fn local_power(game: &Game, city: CityId) -> Power {
+fn local_power(rules: &Ruleset, game: &Game, city: CityId) -> Power {
     let demand = buildings(game, city)
         .map(|b| power_building(b).0)
         .sum::<u32>()
@@ -303,7 +303,7 @@ fn local_power(game: &Game, city: CityId) -> Power {
     Power {
         demand,
         supplied: industrial_logistics_power(game, city, demand)
-            .max(renewable_power(game, city).min(demand)),
+            .max(renewable_power(rules, game, city).min(demand)),
     }
 }
 
@@ -327,11 +327,11 @@ fn industrial_logistics_power(game: &Game, city: CityId, demand: u32) -> u32 {
     }
 }
 
-fn local_network(game: &Game, actor: PlayerId) -> BTreeMap<CityId, Power> {
+fn local_network(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<CityId, Power> {
     game.cities
         .iter()
         .filter(|(_, c)| c.owner == actor)
-        .map(|(id, _)| (id, local_power(game, id)))
+        .map(|(id, _)| (id, local_power(rules, game, id)))
         .collect()
 }
 
@@ -372,8 +372,8 @@ fn apply_paid_generation(
     }
 }
 
-fn direct_power(game: &Game, city: CityId, c: &City) -> Option<Power> {
-    let mut local = local_power(game, city);
+fn direct_power(rules: &Ruleset, game: &Game, city: CityId, c: &City) -> Option<Power> {
+    let mut local = local_power(rules, game, city);
     if local.supplied == local.demand {
         return Some(local);
     }
@@ -400,8 +400,8 @@ fn direct_power(game: &Game, city: CityId, c: &City) -> Option<Power> {
     (!reachable).then_some(local)
 }
 
-fn paid_network(game: &Game, actor: PlayerId) -> BTreeMap<CityId, Power> {
-    let mut power = local_network(game, actor);
+fn paid_network(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<CityId, Power> {
+    let mut power = local_network(rules, game, actor);
     if let Some(dispatch) = game.systems.environment.power_dispatch.get(&actor)
         && !dispatch.generation.is_empty()
     {
@@ -410,15 +410,20 @@ fn paid_network(game: &Game, actor: PlayerId) -> BTreeMap<CityId, Power> {
     power
 }
 
-pub fn effective_power(game: &Game, city: CityId) -> Power {
+pub fn effective_power(rules: &Ruleset, game: &Game, city: CityId) -> Power {
     let Some(c) = game.cities.get(city) else {
         return Power::default();
     };
-    direct_power(game, city, c).unwrap_or_else(|| paid_network(game, c.owner)[&city].clone())
+    direct_power(rules, game, city, c)
+        .unwrap_or_else(|| paid_network(rules, game, c.owner)[&city].clone())
 }
 
 /// Reuse the first necessary replay across a single actor's city queries.
-pub(crate) fn actor_power_lookup(game: &Game, actor: PlayerId) -> impl Fn(CityId) -> Power + '_ {
+pub(crate) fn actor_power_lookup<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> impl Fn(CityId) -> Power + 'a {
     let allocation = std::cell::OnceCell::<BTreeMap<CityId, Power>>::new();
     move |city| {
         if let Some(power) = allocation.get() {
@@ -427,28 +432,33 @@ pub(crate) fn actor_power_lookup(game: &Game, actor: PlayerId) -> impl Fn(CityId
         let Some(c) = game.cities.get(city).filter(|c| c.owner == actor) else {
             return Power::default();
         };
-        direct_power(game, city, c)
-            .unwrap_or_else(|| allocation.get_or_init(|| paid_network(game, actor))[&city].clone())
+        direct_power(rules, game, city, c).unwrap_or_else(|| {
+            allocation.get_or_init(|| paid_network(rules, game, actor))[&city].clone()
+        })
     }
 }
 
-pub(super) fn power_breakdowns(game: &Game, actor: PlayerId) -> BTreeMap<CityId, PowerBreakdown> {
-    paid_network(game, actor)
+pub(super) fn power_breakdowns(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> BTreeMap<CityId, PowerBreakdown> {
+    paid_network(rules, game, actor)
         .into_iter()
-        .map(|(id, p)| (id, describe_power(game, id, p)))
+        .map(|(id, p)| (id, describe_power(rules, game, id, p)))
         .collect()
 }
 
-pub fn power_breakdown(game: &Game, city: CityId) -> PowerBreakdown {
-    describe_power(game, city, effective_power(game, city))
+pub fn power_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> PowerBreakdown {
+    describe_power(rules, game, city, effective_power(rules, game, city))
 }
 
-fn describe_power(game: &Game, city: CityId, power: Power) -> PowerBreakdown {
+fn describe_power(rules: &Ruleset, game: &Game, city: CityId, power: Power) -> PowerBreakdown {
     if power.demand == 0 {
         return PowerBreakdown::default();
     }
     let project_power = industrial_logistics_power(game, city, power.demand);
-    let renewable = renewable_power(game, city).min(power.supplied - project_power);
+    let renewable = renewable_power(rules, game, city).min(power.supplied - project_power);
     let mut result = PowerBreakdown {
         demand: power.demand,
         supplied: power.supplied,
@@ -492,7 +502,7 @@ pub fn regional_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     }) {
         for factory in ["factory", "electronics_factory"] {
             if d.building_operational(factory) {
-                let supplied = power_breakdown(game, d.city)
+                let supplied = power_breakdown(rules, game, d.city)
                     .powered_buildings
                     .contains(factory);
                 let england = game
@@ -759,7 +769,7 @@ pub fn flood_barrier_maintenance_adjustment(game: &Game, city: CityId) -> i32 {
     100 * (coastal_lowland_count(game, city) as i32) * (2 + half_meters) / 2 - 100
 }
 
-pub fn renewable_power(game: &Game, city: CityId) -> u32 {
+pub fn renewable_power(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
@@ -795,7 +805,7 @@ pub fn renewable_power(game: &Game, city: CityId) -> u32 {
     (improvements + hydro + crate::diplomacy::renewable_extra_power(game, city))
         * if biosphere { 3 } else { 1 }
         + crate::diplomacy::citystate_power(game, city)
-        + crate::ordinary_content::spaceport_resource_and_power(game, city)
+        + crate::ordinary_content::spaceport_resource_and_power(rules, game, city)
         + if game
             .players
             .get(c.owner)

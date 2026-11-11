@@ -176,7 +176,7 @@ pub fn validate(
     }
     Ok(())
 }
-pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     if let Command::Emergency(c) = cmd {
         return apply_emergency(game, actor, c);
     }
@@ -209,7 +209,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
         .ballots
         .insert(actor, ballot);
     if session_complete(game) {
-        resolve(game)
+        resolve(rules, game)
     } else {
         vec!["Congress ballot recorded".into()]
     }
@@ -222,7 +222,7 @@ fn session_complete(game: &Game) -> bool {
             .all(|p| s.agenda.iter().all(|a| a.ballots.contains_key(p)))
     })
 }
-fn resolve(game: &mut Game) -> Vec<String> {
+fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let s = game.systems.congress.session.take().unwrap();
     let mut events = vec![];
     for a in s.agenda {
@@ -304,7 +304,7 @@ fn resolve(game: &mut Game) -> Vec<String> {
                 && b.side == side
                 && b.target == target
             {
-                let percent: i32 = crate::ordinary_content::active_policy_effects(game, id)
+                let percent: i32 = crate::ordinary_content::active_policy_effects(rules, game, id)
                     .filter_map(|effect| {
                         if let crate::ordinary_content::PolicyEffect::CongressRefundPercent(n) =
                             effect
@@ -393,7 +393,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let mut events = emergency_round(game);
     events.extend(scored_round(rules, game));
     if session_complete(game) {
-        events.extend(resolve(game));
+        events.extend(resolve(rules, game));
     }
     let due = game.systems.congress.last_session == 0
         || game.turn

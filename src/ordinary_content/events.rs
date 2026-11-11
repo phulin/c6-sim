@@ -233,7 +233,12 @@ fn complete_wonder(
                     .iter()
                     .filter(|(id, c)| {
                         c.owner == actor
-                            && city_condition(rules, game, *id, CityCondition::ForeignContinent)
+                            && city_condition(
+                                rules,
+                                game,
+                                *id,
+                                &CityCondition::<Key>::ForeignContinent,
+                            )
                     })
                     .map(|(id, _)| id)
                     .collect();
@@ -321,13 +326,20 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
                         .insert(identity)
                 {
                     game.players.get_mut(*actor).unwrap().governor_titles += 1;
-                    let gov = game.players.get(*actor).unwrap().government.clone();
+                    let government = &game.players.get(*actor).unwrap().government;
+                    let earned = rules
+                        .policies
+                        .iter()
+                        .filter(|(_, policy)| {
+                            policy.eligibility.legacy_government.as_ref() == Some(government)
+                        })
+                        .map(|(key, _)| key.clone());
                     game.systems
                         .ordinary_content
                         .legacy_cards
                         .entry(*actor)
                         .or_default()
-                        .insert(format!("gov_{gov}"));
+                        .extend(earned);
                     if d.key == "intelligence_agency" {
                         grant_units(rules, game, *actor, *city, "spy", 1)
                     }
@@ -389,9 +401,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
     trace
 }
 pub(crate) fn settle_policy_favor(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let effects: Vec<_> = active_policy_effects(game, actor).collect();
-    let favor = effects
-        .iter()
+    let favor = active_policy_effects(rules, game, actor)
         .map(|e| match e {
             PolicyEffect::Favor(n) => *n,
             PolicyEffect::FavorPerBuilding(k, n) => {

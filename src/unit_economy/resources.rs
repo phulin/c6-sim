@@ -52,7 +52,7 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
     let Some(player) = game.players.get(actor).filter(|player| player.alive) else {
         return income;
     };
-    let accumulation: Vec<_> = ordinary_content::active_policy_effects(game, actor)
+    let accumulation: Vec<_> = ordinary_content::active_policy_effects(rules, game, actor)
         .filter_map(|effect| match effect {
             PolicyEffect::ResourceAccumulation(keys, amount) => Some((keys, amount)),
             _ => None,
@@ -85,7 +85,7 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
             };
             let policies = accumulation
                 .iter()
-                .filter(|(keys, _)| keys.contains(&key))
+                .filter(|(keys, _)| keys.iter().any(|candidate| candidate == key))
                 .map(|(_, amount)| *amount)
                 .sum::<i32>();
             let amount = base
@@ -111,7 +111,7 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
         add(
             &mut income,
             "aluminum",
-            ordinary_content::spaceport_resource_and_power(game, city) as i32,
+            ordinary_content::spaceport_resource_and_power(rules, game, city) as i32,
         );
     }
     if let Some(grants) = game

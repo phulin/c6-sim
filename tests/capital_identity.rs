@@ -331,7 +331,7 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
 
     capture(&mut sim, ROME, next);
     assert!(won(&sim, ROME));
-    let captured = observe(&sim.game, ROME)
+    let captured = observe(&sim.rules, &sim.game, ROME)
         .unwrap()
         .cities
         .into_iter()

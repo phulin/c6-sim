@@ -978,15 +978,14 @@ pub fn refresh_discoveries(rules: &Ruleset, game: &mut Game) {
                 })
                 .map(|(id, _)| id);
             if let Some(unit) = explorer {
-                let xp = if game
-                    .players
-                    .get(actor)
-                    .is_some_and(|p| p.policies.contains("survey"))
-                {
-                    20
-                } else {
-                    10
-                };
+                let policy_percent: i32 =
+                    crate::ordinary_content::active_policy_effects(rules, game, actor)
+                        .filter_map(|effect| match effect {
+                            crate::ordinary_content::PolicyEffect::NaturalWonderDiscoveryExperiencePercent(percent) => Some(*percent),
+                            _ => None,
+                        })
+                        .sum();
+                let xp = ((100 + policy_percent) / 10).max(0) as u32;
                 game.units.get_mut(unit).unwrap().experience += xp;
             }
         }

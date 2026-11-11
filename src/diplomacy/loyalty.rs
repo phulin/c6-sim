@@ -25,22 +25,10 @@ impl LoyaltyBreakdown {
             + self.city_state
     }
 }
-pub fn loyalty_change(game: &Game, city: CityId) -> i32 {
-    loyalty_breakdown(game, city).total()
+pub fn loyalty_change(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    loyalty_breakdown(rules, game, city).total()
 }
-pub fn loyalty_breakdown(game: &Game, city: CityId) -> LoyaltyBreakdown {
-    loyalty_breakdown_inner(None, game, city)
-}
-
-pub fn loyalty_breakdown_with_rules(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-) -> LoyaltyBreakdown {
-    loyalty_breakdown_inner(Some(rules), game, city)
-}
-
-fn loyalty_breakdown_inner(rules: Option<&Ruleset>, game: &Game, city: CityId) -> LoyaltyBreakdown {
+pub fn loyalty_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> LoyaltyBreakdown {
     let Some(c) = game.cities.get(city) else {
         return LoyaltyBreakdown::default();
     };
@@ -57,35 +45,11 @@ fn loyalty_breakdown_inner(rules: Option<&Ruleset>, game: &Game, city: CityId) -
     // Pressure is stored in twentieths of a citizen; +0.5 denominator is ten.
     let population = (10 * (own - foreign) / (own.min(foreign) + 10)).clamp(-20, 20) as i32;
     let governor = p.governors.iter().find(|g| g.city == Some(city));
-    let garrison = rules.map_or_else(
-        || {
-            game.units.iter().any(|(_, u)| {
-                u.owner == c.owner
-                    && u.plot == c.plot
-                    && !matches!(
-                        u.kind.as_str(),
-                        "builder"
-                            | "settler"
-                            | "trader"
-                            | "missionary"
-                            | "apostle"
-                            | "guru"
-                            | "inquisitor"
-                            | "spy"
-                            | "rock_band"
-                            | "naturalist"
-                            | "archaeologist"
-                    )
-            })
-        },
-        |rules| {
-            crate::ordinary_content::city_condition(
-                rules,
-                game,
-                city,
-                crate::ordinary_content::CityCondition::Garrison,
-            )
-        },
+    let garrison = crate::ordinary_content::city_condition(
+        rules,
+        game,
+        city,
+        &crate::ordinary_content::CityCondition::<Key>::Garrison,
     );
     let mut out = LoyaltyBreakdown {
         population,
@@ -117,16 +81,17 @@ fn loyalty_breakdown_inner(rules: Option<&Ruleset>, game: &Game, city: CityId) -
         },
         ..LoyaltyBreakdown::default()
     };
-    use crate::ordinary_content::{CityCondition, PolicyEffect};
-    out.policy = crate::ordinary_content::active_policy_effects(game, c.owner)
+    use crate::ordinary_content::{
+        CityCondition, PolicyEffect, active_policy_effects, city_condition,
+    };
+    out.policy = active_policy_effects(rules, game, c.owner)
         .map(|effect| match effect {
-            PolicyEffect::Loyalty(CityCondition::All, amount) => amount,
-            PolicyEffect::Loyalty(CityCondition::Garrison, amount) if garrison => amount,
-            PolicyEffect::Loyalty(CityCondition::Governor, amount) if governor.is_some() => amount,
-            PolicyEffect::Loyalty(CityCondition::PopulationAtMost(max), amount)
-                if c.population <= max =>
+            PolicyEffect::Loyalty(CityCondition::Garrison, amount) if garrison => *amount,
+            PolicyEffect::Loyalty(CityCondition::Governor, amount) if governor.is_some() => *amount,
+            PolicyEffect::Loyalty(condition, amount)
+                if city_condition(rules, game, city, condition) =>
             {
-                amount
+                *amount
             }
             PolicyEffect::GovernorLoyaltyPerPromotion(amount) => {
                 governor.map_or(0, |g| (g.promotions.len() + 1) as i32 * amount)
@@ -291,7 +256,7 @@ pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             (
                 id,
                 c.owner,
-                loyalty_breakdown_with_rules(rules, game, id).total()
+                loyalty_breakdown(rules, game, id).total()
                     + crate::civilization::traits::city_loyalty(rules, game, id),
             )
         })

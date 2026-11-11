@@ -37,7 +37,7 @@ fn external_decisions_remain_pure_and_execution_snapshots_stay_valid() {
         let actor = sim.game.active_player;
         let before = sim.snapshot_json().unwrap();
         let decision = sim.decision();
-        let observation = observe(&sim.game, actor).unwrap();
+        let observation = observe(&sim.rules, &sim.game, actor).unwrap();
         assert_eq!(sim.snapshot_json().unwrap(), before, "queries mutate state");
         for command in &decision.legal_commands {
             if decision.action_space.availability(command)
@@ -171,13 +171,13 @@ fn foreign_views_do_not_fabricate_private_gameplay_fields() {
         .unwrap()
         .visible
         .insert(plot);
-    let view = observe(&sim.game, observer).unwrap();
+    let view = observe(&sim.rules, &sim.game, observer).unwrap();
     let foreign = &view.cities.iter().find(|(id, _)| *id == city).unwrap().1;
     assert!(foreign.owned.is_none());
     let serialized = serde_json::to_value(foreign).unwrap();
     assert!(serialized.get("production").is_none());
     assert!(serialized.get("religious_pressure").is_none());
-    let own = observe(&sim.game, actor).unwrap();
+    let own = observe(&sim.rules, &sim.game, actor).unwrap();
     assert!(
         own.cities
             .iter()

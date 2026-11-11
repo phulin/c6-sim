@@ -74,10 +74,10 @@ pub fn experience_gain(rules: &Ruleset, game: &Game, id: UnitId, context: Experi
     let mut percent = 100
         + inherited_experience_percent(rules, game, id)
         + 20 * i32::from(p.government == "oligarchy")
-        + crate::ordinary_content::active_policy_effects(game, u.owner)
+        + crate::ordinary_content::active_policy_effects(rules, game, u.owner)
             .filter_map(|e| {
                 if let crate::ordinary_content::PolicyEffect::Experience { class, percent } = e {
-                    (class.is_none() || class == Some(d.class)).then_some(percent)
+                    (class.is_none() || *class == Some(d.class)).then_some(*percent)
                 } else {
                     None
                 }

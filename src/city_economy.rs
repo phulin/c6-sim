@@ -69,7 +69,7 @@ pub fn tile_purchase_cost(rules: &Ruleset, game: &Game, city: CityId, plot: Plot
         research_progress_percent(rules, p),
         game.board.distance(c.plot, plot)?,
         city_state(game, city).map_or(0, |s| s.purchased_tiles),
-        crate::ordinary_content::plot_purchase_discount(game, c.owner),
+        crate::ordinary_content::plot_purchase_discount(rules, game, c.owner),
     ))
 }
 

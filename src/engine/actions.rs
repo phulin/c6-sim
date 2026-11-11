@@ -273,7 +273,7 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
         }
         Command::FoundCity { settler, name } => {
             require(
-                !crate::ordinary_content::no_settlers(game, actor),
+                !crate::ordinary_content::no_settlers(rules, game, actor),
                 "current policy forbids founding",
             )?;
             require(
@@ -964,8 +964,9 @@ pub(super) fn spawn_unit_with_origin(
     let allowance = query::unit_stats(rules, game, id)
         .expect("spawned unit has rule definition")
         .movement;
-    let allowance =
-        allowance.with_whole_bonus(crate::ordinary_content::turn_start_movement_bonus(game, id));
+    let allowance = allowance.with_whole_bonus(crate::ordinary_content::turn_start_movement_bonus(
+        rules, game, id,
+    ));
     game.units.get_mut(id).unwrap().reset_movement(allowance);
     if key == "spy" {
         crate::espionage::initialize(game, id, actor);
@@ -975,7 +976,7 @@ pub(super) fn spawn_unit_with_origin(
     if rules.units[key].can_improve {
         let mut bonus = crate::ordinary_content::builder_charges(game, actor);
         if source != ProductionSource::Grant {
-            bonus += crate::ordinary_content::trained_builder_charges(game, actor);
+            bonus += crate::ordinary_content::trained_builder_charges(rules, game, actor);
         }
         game.units.get_mut(id).unwrap().charges += bonus;
         crate::ordinary_content::record_builder_wonder_charge(game, id);
@@ -1116,6 +1117,7 @@ fn combat(
         _ => false,
     };
     crate::diplomacy::record_battle(
+        rules,
         game,
         attacker.owner,
         owner,

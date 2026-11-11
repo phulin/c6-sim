@@ -53,12 +53,12 @@ fn live_power_retains_paid_generation_across_demand_and_stock_changes() {
         .resources
         .insert("coal".into(), 2);
     let before = serde_json::to_string(&g).unwrap();
-    assert_eq!(power_breakdown(&g, c).supplied, 0);
+    assert_eq!(power_breakdown(&r, &g, c).supplied, 0);
     assert_eq!(preview_power(&r, &g, p).0[&c].supplied, 5);
     assert_eq!(before, serde_json::to_string(&g).unwrap());
 
     on_player_turn(&r, &mut g, p);
-    assert_eq!(effective_power(&g, c).supplied, 5);
+    assert_eq!(effective_power(&r, &g, c).supplied, 5);
     assert_eq!(g.players.get(p).unwrap().resources["coal"], 0);
     assert_eq!(g.world.co2, 6560);
     let dispatch = &g.systems.environment.power_dispatch[&p];
@@ -74,8 +74,8 @@ fn live_power_retains_paid_generation_across_demand_and_stock_changes() {
         .unwrap()
         .buildings
         .extend(["broadcast_center".into(), "airport".into()]);
-    assert_eq!(effective_power(&g, c).demand, 11);
-    assert_eq!(effective_power(&g, c).supplied, 8);
+    assert_eq!(effective_power(&r, &g, c).demand, 11);
+    assert_eq!(effective_power(&r, &g, c).supplied, 8);
 
     let other = g.players.ids().find(|id| *id != p).unwrap();
     let city_state = g
@@ -96,19 +96,23 @@ fn live_power_retains_paid_generation_across_demand_and_stock_changes() {
         .insert("coal".into(), 3);
     let before = serde_json::to_string(&g).unwrap();
     assert_eq!(preview_power(&r, &g, p).0[&c].supplied, 11);
-    assert_eq!(observation(&g, p).power[&c].fuel_power, 8);
+    assert_eq!(observation(&r, &g, p).power[&c].fuel_power, 8);
     assert_eq!(
-        observation(&g, p).own_power_dispatch.unwrap().generation[0].generated,
+        observation(&r, &g, p)
+            .own_power_dispatch
+            .unwrap()
+            .generation[0]
+            .generated,
         8
     );
-    assert!(!observation(&g, other).power.contains_key(&c));
-    assert!(observation(&g, other).own_power_dispatch.is_none());
+    assert!(!observation(&r, &g, other).power.contains_key(&c));
+    assert!(observation(&r, &g, other).own_power_dispatch.is_none());
     on_player_turn(&r, &mut g, p);
     assert_eq!(before, serde_json::to_string(&g).unwrap());
 
     g.turn += 1;
     on_player_turn(&r, &mut g, p);
-    assert_eq!(effective_power(&g, c).supplied, 11);
+    assert_eq!(effective_power(&r, &g, c).supplied, 11);
     assert_eq!(g.players.get(p).unwrap().resources["coal"], 0);
     assert_eq!(g.world.co2, 16_400);
 }
@@ -150,24 +154,24 @@ fn pillage_conversion_and_capture_disconnect_only_the_affected_plant() {
         .resources
         .insert("coal".into(), 9);
     on_player_turn(&r, &mut g, p);
-    assert_eq!(effective_power(&g, c).supplied, 5);
-    assert_eq!(effective_power(&g, neighbor).supplied, 2);
+    assert_eq!(effective_power(&r, &g, c).supplied, 5);
+    assert_eq!(effective_power(&r, &g, neighbor).supplied, 2);
 
     g.districts.get_mut(d).unwrap().pillaged = true;
-    assert_eq!(effective_power(&g, c).demand, 0);
-    assert_eq!(effective_power(&g, neighbor).supplied, 2);
+    assert_eq!(effective_power(&r, &g, c).demand, 0);
+    assert_eq!(effective_power(&r, &g, neighbor).supplied, 2);
     g.districts.get_mut(d).unwrap().pillaged = false;
 
     project_completed(&mut g, p, c, "convert_to_oil_power");
     project_completed(&mut g, p, c, "convert_to_coal_power");
-    assert_eq!(effective_power(&g, c).supplied, 2);
-    assert_eq!(effective_power(&g, neighbor).supplied, 2);
+    assert_eq!(effective_power(&r, &g, c).supplied, 2);
+    assert_eq!(effective_power(&r, &g, neighbor).supplied, 2);
 
     c6_sim::engine::transfer_city(&mut g, neighbor, other).unwrap();
-    assert_eq!(effective_power(&g, c).supplied, 0);
-    assert_eq!(effective_power(&g, neighbor).supplied, 0);
+    assert_eq!(effective_power(&r, &g, c).supplied, 0);
+    assert_eq!(effective_power(&r, &g, neighbor).supplied, 0);
     c6_sim::engine::transfer_city(&mut g, neighbor, p).unwrap();
-    assert_eq!(effective_power(&g, neighbor).supplied, 0);
+    assert_eq!(effective_power(&r, &g, neighbor).supplied, 0);
     assert_eq!(g.players.get(p).unwrap().resources["coal"], 1);
     assert_eq!(g.players.get(other).unwrap().resources["coal"], 9);
     assert_eq!(g.world.co2, 5240);
@@ -211,18 +215,18 @@ fn existing_deliveries_keep_priority_and_freed_output_can_supply_a_new_load() {
         buildings: ["factory".into()].into(),
         ..Default::default()
     });
-    assert_eq!(effective_power(&g, old_load).supplied, 2);
-    assert_eq!(effective_power(&g, new_load).supplied, 0);
+    assert_eq!(effective_power(&r, &g, old_load).supplied, 2);
+    assert_eq!(effective_power(&r, &g, new_load).supplied, 0);
 
     g.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
         kind: "solar_farm".into(),
         pillaged: false,
     });
-    assert_eq!(power_breakdown(&g, c).renewable, 2);
-    assert_eq!(power_breakdown(&g, c).fuel_power, 0);
-    assert_eq!(power_breakdown(&g, new_load).fuel_power, 2);
-    assert_eq!(power_breakdown(&g, old_load).fuel_power, 2);
-    assert_eq!(observation(&g, p).power[&new_load].fuel_power, 2);
+    assert_eq!(power_breakdown(&r, &g, c).renewable, 2);
+    assert_eq!(power_breakdown(&r, &g, c).fuel_power, 0);
+    assert_eq!(power_breakdown(&r, &g, new_load).fuel_power, 2);
+    assert_eq!(power_breakdown(&r, &g, old_load).fuel_power, 2);
+    assert_eq!(observation(&r, &g, p).power[&new_load].fuel_power, 2);
     assert_eq!(g.world.co2, 3280);
 }
 
@@ -395,8 +399,8 @@ fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
 
     let mut projected = sim.game.clone();
     on_player_turn(&rules, &mut projected, actor);
-    assert_eq!(effective_power(&projected, first).supplied, 3);
-    assert_eq!(effective_power(&projected, second).supplied, 1);
+    assert_eq!(effective_power(&rules, &projected, first).supplied, 3);
+    assert_eq!(effective_power(&rules, &projected, second).supplied, 1);
     let pre_completion_science = query::city_yields(&rules, &projected, first).science
         + query::city_yields(&rules, &projected, second).science;
     let initial_science = sim
@@ -418,7 +422,7 @@ fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
             .buildings
             .is_installed("hydroelectric_dam")
     );
-    assert_eq!(effective_power(&sim.game, second).supplied, 3);
+    assert_eq!(effective_power(&sim.rules, &sim.game, second).supplied, 3);
     assert_eq!(
         sim.game
             .players
@@ -478,7 +482,7 @@ fn hydro_and_recommission_have_real_state_effects() {
         .buildings
         .install("hydroelectric_dam".into());
     assert!(preview_power(&r, &g, p).1.is_empty());
-    assert_eq!(effective_power(&g, c).supplied, 5);
+    assert_eq!(effective_power(&r, &g, c).supplied, 5);
     g.districts
         .get_mut(d)
         .unwrap()
@@ -744,7 +748,7 @@ fn late_golden_effects_and_observation_redact_hidden_map() {
             .contains("satellites")
     );
     let visible = g.players.get(p).unwrap().visible.clone();
-    let obs = observation(&g, p);
+    let obs = observation(&r, &g, p);
     assert!(obs.known_hazards.keys().all(|id| visible.contains(id)));
     assert!(obs.power.contains_key(&c));
     assert!(

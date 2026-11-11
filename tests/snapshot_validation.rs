@@ -163,6 +163,29 @@ fn invalid_rules_fail_at_constructor_boundary() {
     rules.units.remove("settler");
     assert!(Simulator::new(Arc::new(rules), sim.game.clone()).is_err());
     let mut rules = (*sim.rules).clone();
+    rules
+        .policies
+        .get_mut("colonization")
+        .unwrap()
+        .eligibility
+        .obsolete_by = vec!["missing_policy".into()];
+    assert!(
+        Simulator::new(Arc::new(rules), sim.game.clone())
+            .err()
+            .is_some_and(|error| error.to_string().contains("invalid policy eligibility"))
+    );
+    let mut rules = (*sim.rules).clone();
+    rules.policies.get_mut("colonization").unwrap().effects =
+        vec![c6_sim::ordinary_content::PolicyEffect::Production(
+            c6_sim::ordinary_content::ProductionSelector::Unit("missing_unit".into()),
+            50,
+        )];
+    assert!(
+        Simulator::new(Arc::new(rules), sim.game.clone())
+            .err()
+            .is_some_and(|error| error.to_string().contains("invalid policy effect"))
+    );
+    let mut rules = (*sim.rules).clone();
     rules.buildings.values_mut().next().unwrap().district = "missing".into();
     assert!(Simulator::new(Arc::new(rules), sim.game).is_err());
 }

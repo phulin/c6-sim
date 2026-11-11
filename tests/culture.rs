@@ -159,7 +159,7 @@ fn works_validate_slots_swaps_and_theming() {
     }
     assert!(culture::themed(&g, city, "art_museum"));
     assert_eq!(culture::city_yields(&r, &g, city).culture, 1800);
-    assert_eq!(culture::tourism(&g, PlayerId(0)), 1200);
+    assert_eq!(culture::tourism(&r, &g, PlayerId(0)), 1200);
     let wrong = Command::MoveWork {
         work: 0,
         to: Slot {
@@ -192,8 +192,8 @@ fn works_validate_slots_swaps_and_theming() {
     assert!(!culture::themed(&g, city, "art_museum"));
     c6_sim::engine::transfer_city(&mut g, city, PlayerId(1)).unwrap();
     assert!(g.systems.culture.destroyed_works.contains(&0));
-    assert_eq!(culture::tourism(&g, PlayerId(0)), 0);
-    assert_eq!(culture::tourism(&g, PlayerId(1)), 400);
+    assert_eq!(culture::tourism(&r, &g, PlayerId(0)), 0);
+    assert_eq!(culture::tourism(&r, &g, PlayerId(1)), 400);
     assert!(
         culture::validate(
             &r,
@@ -255,7 +255,7 @@ fn named_work_yield_exceptions_preserve_ordinary_gathering_storm_values() {
             "{creator}"
         );
         assert_eq!(
-            culture::tourism(&game, PlayerId(0)),
+            culture::tourism(&rules, &game, PlayerId(0)),
             tourism_yield,
             "{creator}"
         );
@@ -458,10 +458,10 @@ fn naturalists_cost_faith_and_parks_require_diamond_owned_land() {
         .civics
         .insert("conservation".into());
     g.players.get_mut(actor).unwrap().faith = 200000;
-    let cost = culture::naturalist_cost(&g, actor);
+    let cost = culture::naturalist_cost(&r, &g, actor);
     execute(&r, &mut g, Command::PurchaseNaturalist { city });
     assert_eq!(g.players.get(actor).unwrap().faith, 200000 - cost);
-    assert!(culture::naturalist_cost(&g, actor) > cost);
+    assert!(culture::naturalist_cost(&r, &g, actor) > cost);
     let unit = g
         .units
         .iter()
@@ -499,6 +499,6 @@ fn naturalists_cost_faith_and_parks_require_diamond_owned_land() {
     let cmd = Command::FoundPark { unit, city, plots };
     execute(&r, &mut g, cmd);
     assert!(g.units.get(unit).is_none());
-    assert_eq!(culture::tourism(&g, actor), 1200);
+    assert_eq!(culture::tourism(&r, &g, actor), 1200);
     assert!(culture::protected_plot(&g, plots[0]));
 }

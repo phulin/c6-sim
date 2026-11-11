@@ -4,7 +4,7 @@
 //! reads world state and performs neither price calculation nor affordability checks.
 use crate::{
     model::{Key, Player, Unit},
-    ordinary_content::{self, PolicyEffect},
+    ordinary_content::PolicyEffect,
     rules::{ResourceClass, Ruleset, UnitDef},
 };
 use serde::{Deserialize, Serialize};
@@ -73,8 +73,7 @@ pub struct UpgradePlan<'a> {
 }
 
 /// Compile Standard speed metadata after the stock catalog has installed its unit
-/// replacements. Policy rules are read at installation only. Unit definitions
-/// then hold the sole strategic-resource requirement for each unit kind.
+/// replacements. Unit definitions then hold the sole strategic-resource requirement for each unit kind.
 pub fn install(rules: &mut Ruleset) -> Result<(), String> {
     for (kind, unit) in &mut rules.units {
         let legacy = unit.requirements.resource.take();
@@ -104,21 +103,6 @@ pub fn install(rules: &mut Ruleset) -> Result<(), String> {
             });
         }
     }
-    for policy in ordinary_content::policy_rules() {
-        if let Some(def) = rules.policies.get_mut(policy.key) {
-            for effect in &policy.effects {
-                match *effect {
-                    PolicyEffect::UpgradeGoldDiscount(percent) => {
-                        def.unit_upgrade_discount.gold = percent
-                    }
-                    PolicyEffect::UpgradeResourceDiscount(percent) => {
-                        def.unit_upgrade_discount.resource = percent
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
     validate_registry(rules)
 }
 
@@ -137,12 +121,6 @@ pub fn validate_registry(rules: &Ruleset) -> Result<(), String> {
                     .is_some_and(|r| r.class == ResourceClass::Strategic))
         {
             return Err(format!("unit {key} has an invalid strategic resource cost"));
-        }
-    }
-    for (key, policy) in &rules.policies {
-        let discount = policy.unit_upgrade_discount;
-        if !(0..=100).contains(&discount.gold) || !(0..=100).contains(&discount.resource) {
-            return Err(format!("policy {key} has an invalid unit upgrade discount"));
         }
     }
     Ok(())
@@ -169,9 +147,20 @@ pub fn acquisition_cost(def: &UnitDef, resource_retained_percent: i32) -> Option
 
 pub fn policy_upgrade_discount(rules: &Ruleset, policies: &BTreeSet<Key>) -> UpgradeDiscount {
     let mut result = UpgradeDiscount::default();
-    for policy in policies.iter().filter_map(|key| rules.policies.get(key)) {
-        result.gold = (result.gold + policy.unit_upgrade_discount.gold).min(100);
-        result.resource = (result.resource + policy.unit_upgrade_discount.resource).min(100);
+    for effect in policies
+        .iter()
+        .filter_map(|key| rules.policies.get(key))
+        .flat_map(|policy| &policy.effects)
+    {
+        match effect {
+            PolicyEffect::UpgradeGoldDiscount(percent) => {
+                result.gold = result.gold.saturating_add(*percent).min(100);
+            }
+            PolicyEffect::UpgradeResourceDiscount(percent) => {
+                result.resource = result.resource.saturating_add(*percent).min(100);
+            }
+            _ => {}
+        }
     }
     result
 }

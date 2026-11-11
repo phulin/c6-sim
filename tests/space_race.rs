@@ -244,7 +244,7 @@ fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
     );
     let other = sim.game.active_player;
     assert_eq!(
-        visibility::observe(&sim.game, other)
+        visibility::observe(&sim.rules, &sim.game, other)
             .unwrap()
             .expedition_speed,
         None
@@ -337,7 +337,7 @@ fn lagrange_payment_is_atomic_and_receipts_round_trip_and_resume() {
     );
     complete(&mut sim, city);
     assert_eq!(
-        visibility::observe(&sim.game, actor)
+        visibility::observe(&sim.rules, &sim.game, actor)
             .unwrap()
             .expedition_speed,
         Some(2)
@@ -357,7 +357,7 @@ fn lagrange_payment_is_atomic_and_receipts_round_trip_and_resume() {
     );
     complete(&mut sim, city);
     assert_eq!(
-        visibility::observe(&sim.game, actor)
+        visibility::observe(&sim.rules, &sim.game, actor)
             .unwrap()
             .expedition_speed,
         Some(3)
@@ -383,12 +383,12 @@ fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
     bonus.expedition_speed = 3;
     bonus.space_production_percent = 40;
     assert_eq!(
-        visibility::observe(&sim.game, actor)
+        visibility::observe(&sim.rules, &sim.game, actor)
             .unwrap()
             .expedition_speed,
         Some(4)
     );
-    let power = environment::effective_power(&sim.game, city);
+    let power = environment::effective_power(&sim.rules, &sim.game, city);
     assert_eq!(power.demand, 10);
     assert!(!power.is_powered());
     sim.execute(actor, order.clone()).unwrap();
@@ -426,7 +426,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
         },
     )
     .unwrap();
-    let logistics = environment::power_breakdown(&sim.game, city);
+    let logistics = environment::power_breakdown(&sim.rules, &sim.game, city);
     assert_eq!(
         (
             logistics.project_power,
@@ -436,14 +436,14 @@ fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
         (12, 0, 0)
     );
     assert_eq!(
-        visibility::observe(&sim.game, actor)
+        visibility::observe(&sim.rules, &sim.game, actor)
             .unwrap()
             .expedition_speed,
         Some(6)
     );
     sim.execute(actor, order).unwrap();
     assert_eq!(
-        environment::power_breakdown(&sim.game, city).project_power,
+        environment::power_breakdown(&sim.rules, &sim.game, city).project_power,
         0
     );
 
@@ -454,16 +454,16 @@ fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
         .resources
         .insert("coal".into(), 2);
     environment::on_player_turn(&sim.rules, &mut sim.game, actor);
-    let power = environment::effective_power(&sim.game, city);
+    let power = environment::effective_power(&sim.rules, &sim.game, city);
     assert_eq!((power.demand, power.supplied), (12, 8));
     assert!(!power.is_powered());
     assert!(
-        environment::power_breakdown(&sim.game, city)
+        environment::power_breakdown(&sim.rules, &sim.game, city)
             .unpowered_buildings
             .contains("factory")
     );
     assert_eq!(
-        visibility::observe(&sim.game, actor)
+        visibility::observe(&sim.rules, &sim.game, actor)
             .unwrap()
             .expedition_speed,
         Some(4)
@@ -483,23 +483,26 @@ fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
         .resources
         .insert("coal".into(), 3);
     environment::on_player_turn(&sim.rules, &mut sim.game, actor);
-    assert!(environment::effective_power(&sim.game, city).is_powered());
+    assert!(environment::effective_power(&sim.rules, &sim.game, city).is_powered());
     assert!(
-        environment::power_breakdown(&sim.game, city)
+        environment::power_breakdown(&sim.rules, &sim.game, city)
             .powered_buildings
             .contains("factory")
     );
     assert_eq!(
-        visibility::observe(&sim.game, actor)
+        visibility::observe(&sim.rules, &sim.game, actor)
             .unwrap()
             .expedition_speed,
         Some(6)
     );
 
     sim.game.districts.get_mut(spaceport).unwrap().pillaged = true;
-    assert_eq!(environment::effective_power(&sim.game, city).demand, 2);
     assert_eq!(
-        visibility::observe(&sim.game, actor)
+        environment::effective_power(&sim.rules, &sim.game, city).demand,
+        2
+    );
+    assert_eq!(
+        visibility::observe(&sim.rules, &sim.game, actor)
             .unwrap()
             .expedition_speed,
         Some(4)
@@ -531,15 +534,18 @@ fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
 
     let other = sim.game.players.ids().find(|p| *p != actor).unwrap();
     transfer_city(&mut sim.game, city, other).unwrap();
-    assert_eq!(environment::effective_power(&sim.game, city).demand, 12);
     assert_eq!(
-        visibility::observe(&sim.game, actor)
+        environment::effective_power(&sim.rules, &sim.game, city).demand,
+        12
+    );
+    assert_eq!(
+        visibility::observe(&sim.rules, &sim.game, actor)
             .unwrap()
             .expedition_speed,
         Some(4)
     );
     assert_eq!(
-        visibility::observe(&sim.game, other)
+        visibility::observe(&sim.rules, &sim.game, other)
             .unwrap()
             .expedition_speed,
         None

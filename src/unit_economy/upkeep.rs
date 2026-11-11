@@ -50,12 +50,14 @@ pub fn total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
     };
     let mut discount = crate::civilization::complete::maintenance_discount(rules, player);
     let mut surcharge: i32 = 0;
-    for effect in ordinary_content::active_policy_effects(game, actor) {
+    for effect in ordinary_content::active_policy_effects(rules, game, actor) {
         match effect {
             PolicyEffect::UnitMaintenanceReduction(amount) => {
-                discount = discount.saturating_add(amount)
+                discount = discount.saturating_add(*amount)
             }
-            PolicyEffect::CombatMaintenance(amount) => surcharge = surcharge.saturating_add(amount),
+            PolicyEffect::CombatMaintenance(amount) => {
+                surcharge = surcharge.saturating_add(*amount)
+            }
             _ => {}
         }
     }

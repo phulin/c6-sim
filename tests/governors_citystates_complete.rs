@@ -568,7 +568,7 @@ fn governor_effect_families_read_city_context() {
 }
 #[test]
 fn governor_citystate_observation_excludes_foreign_private_state() {
-    let (_, mut g, c) = fixture();
+    let (r, mut g, c) = fixture();
     let actor = PlayerId(0);
     let foreign = PlayerId(1);
     let cs = PlayerId(2);
@@ -589,7 +589,7 @@ fn governor_citystate_observation_excludes_foreign_private_state() {
         .unwrap()
         .quests
         .insert(foreign, d::Quest::TrainUnit("warrior".into()));
-    let observation = d::observe_governors_citystates(&g, actor);
+    let observation = d::observe_governors_citystates(&r, &g, actor);
     assert!(observation.governors.is_empty());
     assert_eq!(
         observation.loyalty.keys().copied().collect::<Vec<_>>(),

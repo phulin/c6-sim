@@ -4,6 +4,7 @@ use c6_sim::{
     ids::{CityId, PlotId},
     model::{City, Era, Player, Production},
     modifier::Context,
+    ordinary_content::{PolicyEffect, ProductionSelector},
     production_rules::{
         self, ActivatedSource, ProductionContext, ProductionRuleSource as Source, ProductionScope,
         UnitProductionRule, UnitSelector,
@@ -63,14 +64,19 @@ fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
 #[test]
 fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
     let rules = Ruleset {
-        unit_production_rules: vec![
-            declaration("policy", Source::Policy("arbitrary_policy".into()), 25),
-            declaration(
-                "civilization",
-                Source::Civilization("arbitrary_civ".into()),
-                25,
-            ),
-        ],
+        policies: [(
+            "arbitrary_policy".into(),
+            PolicyDef {
+                effects: vec![PolicyEffect::Production(ProductionSelector::Military, 25)],
+                ..Default::default()
+            },
+        )]
+        .into(),
+        unit_production_rules: vec![declaration(
+            "civilization",
+            Source::Civilization("arbitrary_civ".into()),
+            25,
+        )],
         ..Default::default()
     };
     let player = Player {
@@ -79,7 +85,10 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
         ..Default::default()
     };
     let city = City::default();
-    let unit = UnitDef::default();
+    let unit = UnitDef {
+        melee: 10,
+        ..Default::default()
+    };
     let context = ProductionContext {
         rules: &rules,
         player: &player,
@@ -153,30 +162,91 @@ fn selectors_respect_class_era_and_city_source_scope() {
 }
 
 #[test]
-fn ruleset_json_and_custom_ids_control_real_production_query() {
-    let key = "user_policy_that_has_no_global_catalog_entry";
-    let mut rules = Ruleset::stock();
-    rules.policies.insert(key.into(), PolicyDef::default());
-    rules.unit_production_rules = vec![declaration("custom", Source::Policy(key.into()), 33)];
-    let (rules, mut game, city) = fixture(rules);
+fn installed_replacement_controls_admission_production_and_snapshot_identity() {
+    let key = "colonization";
+    let stock = Ruleset::stock();
+    let mut custom = stock.clone();
+    custom.policies.insert(
+        key.into(),
+        PolicyDef {
+            name: "Custom Colonization".into(),
+            effects: vec![PolicyEffect::Production(
+                ProductionSelector::Unit("warrior".into()),
+                33,
+            )],
+            ..Default::default()
+        },
+    );
+    let (custom, game, city) = fixture(custom);
     let actor = game.active_player;
-    game.players.get_mut(actor).unwrap().policies = [key.into()].into();
-    let json = serde_json::to_string(&rules).unwrap();
-    let mut restored: Ruleset = serde_json::from_str(&json).unwrap();
-    assert_eq!(query::production_yield(&restored, &game, city, 101), 134);
-    restored.unit_production_rules[0].percent = 75;
-    assert_eq!(query::production_yield(&restored, &game, city, 101), 176);
-    restored.unit_production_rules.clear();
-    assert_eq!(query::production_yield(&restored, &game, city, 101), 101);
+    let command = Command::SetPolicies {
+        policies: vec![key.into()],
+    };
+    let stock_sim = Simulator::new(Arc::new(stock), game.clone()).unwrap();
+    assert!(stock_sim.validate(actor, &command).is_err());
+    let mut sim = Simulator::new(Arc::new(custom), game).unwrap();
+    sim.execute(actor, command).unwrap();
+    assert_eq!(
+        query::production_yield(&sim.rules, &sim.game, city, 101),
+        134
+    );
+    let rules_json = serde_json::to_string(&*sim.rules).unwrap();
+    let mut restored: Ruleset = serde_json::from_str(&rules_json).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(Arc::new(restored.clone()), &snapshot).unwrap();
+    assert_eq!(
+        query::production_yield(&replay.rules, &replay.game, city, 101),
+        134
+    );
+    let base = query::city_yields(&replay.rules, &replay.game, city).production;
+    let before = c6_sim::production::progress(&replay.game, city);
+    replay
+        .execute(
+            actor,
+            Command::ChooseResearch {
+                technology: "pottery".into(),
+            },
+        )
+        .unwrap();
+    replay
+        .execute(
+            actor,
+            Command::ChooseCivic {
+                civic: "code_of_laws".into(),
+            },
+        )
+        .unwrap();
+    replay.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(
+        c6_sim::production::progress(&replay.game, city) - before,
+        base * 133 / 100
+    );
+    restored.policies.get_mut(key).unwrap().effects = vec![PolicyEffect::Production(
+        ProductionSelector::Unit("warrior".into()),
+        75,
+    )];
+    assert_eq!(
+        query::production_yield(&restored, &sim.game, city, 101),
+        176
+    );
+    assert!(Simulator::from_snapshot_json(Arc::new(restored), &snapshot).is_err());
+    assert!(Simulator::from_snapshot_json(stock_sim.rules, &snapshot).is_err());
 }
 
 #[test]
-fn end_turn_accrues_using_the_compiled_rate_instead_of_catalog_lookup() {
+fn end_turn_accrues_using_installed_policy_effects() {
     let key = "external_content_production_policy";
     let mut rules = Ruleset::stock();
-    rules.policies.insert(key.into(), PolicyDef::default());
-    rules.unit_production_rules =
-        vec![declaration("runtime-proof", Source::Policy(key.into()), 75)];
+    rules.policies.insert(
+        key.into(),
+        PolicyDef {
+            effects: vec![PolicyEffect::Production(
+                ProductionSelector::Unit("warrior".into()),
+                75,
+            )],
+            ..Default::default()
+        },
+    );
     let (rules, mut game, city) = fixture(rules);
     let actor = game.active_player;
     game.players.get_mut(actor).unwrap().policies = [key.into()].into();

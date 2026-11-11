@@ -226,7 +226,7 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                     * crate::civilization::complete::alliance_experience_percent(game, a.a, a.b)
                     / 100;
             }
-            xp += crate::ordinary_content::alliance_points_per_turn(game, from);
+            xp += crate::ordinary_content::alliance_points_per_turn(rules, game, from);
             if game
                 .players
                 .get(from)

@@ -75,7 +75,7 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
             out.push(ActionFamily::Navigation(NavigationOptions{unit:*id,destinations}),Availability::Conditional{reason:"Adjacent order resolution may reveal an obstruction or stop at inaccessible terrain".into()},vec![]);
         }
         if def.can_found
-            && !crate::ordinary_content::no_settlers_for_player(&o.player)
+            && !crate::ordinary_content::no_settlers_for_player(rules, &o.player)
             && o.player.kind == PlayerKind::Major
             && can_found_from_view(o, u.plot)
         {

@@ -82,7 +82,7 @@ fn offers_require_acceptance_have_directional_access_and_ten_installments() {
         },
     );
     assert_eq!(game.players.get(a).unwrap().gold, 10000);
-    assert!(!d::has_open_borders(&game, a, b));
+    assert!(!d::has_open_borders(&rules, &game, a, b));
     act(
         &rules,
         &mut game,
@@ -93,15 +93,15 @@ fn offers_require_acceptance_have_directional_access_and_ten_installments() {
         },
     );
     assert_eq!(game.players.get(a).unwrap().gold, 9000);
-    assert!(d::has_open_borders(&game, a, b));
-    assert!(!d::has_open_borders(&game, b, a));
+    assert!(d::has_open_borders(&rules, &game, a, b));
+    assert!(!d::has_open_borders(&rules, &game, b, a));
     for turn in 1..=10 {
         game.turn = turn;
         d::on_round(&rules, &mut game);
     }
     assert_eq!(game.players.get(a).unwrap().gold, 8000);
     assert_eq!(game.players.get(b).unwrap().gold, 12000);
-    assert!(!d::has_open_borders(&game, a, b));
+    assert!(!d::has_open_borders(&rules, &game, a, b));
     game.turn = 11;
     d::on_round(&rules, &mut game);
     assert_eq!(game.players.get(a).unwrap().gold, 8000);
@@ -227,7 +227,7 @@ fn rebellion_preserves_city_and_district_identity_then_defection_is_external() {
     });
     game.cities.get_mut(weak).unwrap().districts.push(district);
     game.cities.get_mut(weak).unwrap().loyalty = 1;
-    assert!(d::loyalty_change(&game, weak) < 0);
+    assert!(d::loyalty_change(&rules, &game, weak) < 0);
     d::on_round(&rules, &mut game);
     let free = game.cities.get(weak).unwrap().owner;
     assert_eq!(game.players.get(free).unwrap().kind, PlayerKind::FreeCities);
@@ -471,13 +471,13 @@ fn friendship_and_alliance_expire_without_allowing_early_war() {
             0
         );
     }
-    assert!(d::has_open_borders(&game, a, b));
-    assert!(d::has_open_borders(&game, b, a));
+    assert!(d::has_open_borders(&rules, &game, a, b));
+    assert!(d::has_open_borders(&rules, &game, b, a));
     for turn in 1..=10 {
         game.turn = turn;
         d::on_round(&rules, &mut game);
     }
-    assert!(!d::has_open_borders(&game, a, b));
+    assert!(!d::has_open_borders(&rules, &game, a, b));
     assert!(
         d::validate(
             &rules,

@@ -453,16 +453,28 @@ fn schema_seven_legacy_spy_choices_and_sources_load_without_rng() {
         promotion: Promotion::AceDriver,
     }));
     assert!(loaded.decision().legal_commands.contains(&command));
-    let estimate = espionage::success_probability(&loaded.game, spy, Mission::StealTechBoost, None);
+    let estimate = espionage::success_probability(
+        &loaded.rules,
+        &loaded.game,
+        spy,
+        Mission::StealTechBoost,
+        None,
+    );
     assert_eq!(estimate, 71);
     loaded.execute(actor, command).unwrap();
     assert_eq!(loaded.game.rng, before);
     assert_eq!(
-        espionage::success_probability(&loaded.game, spy, Mission::StealTechBoost, None),
+        espionage::success_probability(
+            &loaded.rules,
+            &loaded.game,
+            spy,
+            Mission::StealTechBoost,
+            None
+        ),
         estimate
     );
     assert_eq!(
-        espionage::observe(&loaded.game, actor).agents[&spy].sources_until,
+        espionage::observe(&loaded.rules, &loaded.game, actor).agents[&spy].sources_until,
         expires
     );
     assert_eq!(loaded.game.systems.espionage.spies[&spy].sources_until, 0);

@@ -63,12 +63,23 @@ fn gunboat_opens_city_state_borders_and_rogue_state_stops_influence() {
         .unwrap()
         .civics
         .insert("early_empire".into());
-    assert!(!diplomacy::has_open_borders(&sim.game, city_state, actor));
+    assert!(!diplomacy::has_open_borders(
+        &sim.rules, &sim.game, city_state, actor
+    ));
     slot(&mut sim, &["gunboat_diplomacy"]);
-    assert!(diplomacy::has_open_borders(&sim.game, city_state, actor));
-    assert!(!diplomacy::has_open_borders(&sim.game, other_major, actor));
+    assert!(diplomacy::has_open_borders(
+        &sim.rules, &sim.game, city_state, actor
+    ));
+    assert!(!diplomacy::has_open_borders(
+        &sim.rules,
+        &sim.game,
+        other_major,
+        actor
+    ));
     sim.game.diplomacy.relation_mut(city_state, actor).at_war = true;
-    assert!(!diplomacy::has_open_borders(&sim.game, city_state, actor));
+    assert!(!diplomacy::has_open_borders(
+        &sim.rules, &sim.game, city_state, actor
+    ));
     diplomacy::advance_envoy_influence(&sim.rules, &mut sim.game);
     let influence = sim.game.systems.diplomacy.envoy_influence[&actor];
     assert_eq!(influence, 1100);
@@ -125,19 +136,19 @@ fn aerospace_contractors_supplies_power_and_aluminum_for_operational_spaceports(
         .districts
         .push(spaceport);
     sim.game.players.get_mut(actor).unwrap().cities.push(city);
-    assert_eq!(environment::renewable_power(&sim.game, city), 0);
+    assert_eq!(environment::renewable_power(&sim.rules, &sim.game, city), 0);
     assert_eq!(
         unit_economy::resource_income(&sim.rules, &sim.game, actor).get("aluminum"),
         None
     );
     slot(&mut sim, &["future_victory_science"]);
-    assert_eq!(environment::renewable_power(&sim.game, city), 3);
+    assert_eq!(environment::renewable_power(&sim.rules, &sim.game, city), 3);
     assert_eq!(
         unit_economy::resource_income(&sim.rules, &sim.game, actor)["aluminum"],
         3
     );
     sim.game.districts.get_mut(spaceport).unwrap().pillaged = true;
-    assert_eq!(environment::renewable_power(&sim.game, city), 0);
+    assert_eq!(environment::renewable_power(&sim.rules, &sim.game, city), 0);
     assert_eq!(
         unit_economy::resource_income(&sim.rules, &sim.game, actor).get("aluminum"),
         None
@@ -229,7 +240,7 @@ fn propaganda_legacy_martial_law_and_defense_of_the_motherland_apply_weariness()
         .or_default()
         .insert("gov_fascism".into());
     slot(&mut sim, &["propaganda", "gov_fascism"]);
-    diplomacy::record_combat(&mut sim.game, actor, opponent, true, false);
+    diplomacy::record_combat(&sim.rules, &mut sim.game, actor, opponent, true, false);
     assert_eq!(sim.game.systems.diplomacy.weariness[&actor], 48);
     sim.execute(
         actor,
@@ -239,7 +250,7 @@ fn propaganda_legacy_martial_law_and_defense_of_the_motherland_apply_weariness()
     )
     .unwrap();
     slot(&mut sim, &["propaganda", "martial_law"]);
-    diplomacy::record_combat(&mut sim.game, actor, opponent, true, false);
+    diplomacy::record_combat(&sim.rules, &mut sim.game, actor, opponent, true, false);
     assert_eq!(sim.game.systems.diplomacy.weariness[&actor], 76);
     sim.execute(
         actor,
@@ -249,9 +260,9 @@ fn propaganda_legacy_martial_law_and_defense_of_the_motherland_apply_weariness()
     )
     .unwrap();
     slot(&mut sim, &["defense_of_motherland"]);
-    diplomacy::record_combat(&mut sim.game, actor, opponent, false, true);
+    diplomacy::record_combat(&sim.rules, &mut sim.game, actor, opponent, false, true);
     assert_eq!(sim.game.systems.diplomacy.weariness[&actor], 76);
-    diplomacy::record_combat(&mut sim.game, actor, opponent, true, false);
+    diplomacy::record_combat(&sim.rules, &mut sim.game, actor, opponent, true, false);
     assert_eq!(sim.game.systems.diplomacy.weariness[&actor], 156);
     let city = sim.game.cities.insert(City {
         owner: actor,
@@ -285,10 +296,10 @@ fn automated_workforce_applies_project_output_amenities_and_loyalty() {
         .entry(actor)
         .or_default()
         .age = environment::Age::Dark;
-    let baseline = diplomacy::loyalty_breakdown(&sim.game, city).total();
+    let baseline = diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).total();
     let amenities = c6_sim::query::amenities(&sim.rules, &sim.game, city);
     slot(&mut sim, &["automated_workforce"]);
-    let loyalty = diplomacy::loyalty_breakdown(&sim.game, city);
+    let loyalty = diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city);
     assert_eq!(loyalty.policy, -5);
     assert_eq!(loyalty.total(), baseline - 5);
     assert_eq!(

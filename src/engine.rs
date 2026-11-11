@@ -131,7 +131,12 @@ impl Simulator {
 fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
     let bytes = serde_json::to_vec(rules).map_err(|e| Error::Snapshot(e.to_string()))?;
     let mut hash = 0xcbf29ce484222325u64;
-    for b in bytes {
+    // Domain-separate snapshots from the former stock-key policy mechanics.
+    for b in b"c6-sim/rules/policy-definitions/v1\0"
+        .iter()
+        .copied()
+        .chain(bytes)
+    {
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x100000001b3);
     }

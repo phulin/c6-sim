@@ -347,6 +347,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 let damage = crate::tactics::combat_damage(attack - defense, roll);
                 let defender_lost = matches!(target, Target::Unit(id) if game.units.get(id).is_some_and(|u| u.hp <= damage));
                 crate::diplomacy::record_battle(
+                    rules,
                     game,
                     actor,
                     defender_owner,
@@ -566,7 +567,7 @@ fn intercept(
     game.units.get_mut(attacker).unwrap().hp -= damage;
     let killed = game.units.get(attacker).unwrap().hp <= 0;
     let interceptor = game.units.get(id).unwrap().owner;
-    crate::diplomacy::record_battle(game, actor, interceptor, plot, killed, false);
+    crate::diplomacy::record_battle(rules, game, actor, interceptor, plot, killed, false);
     let attacker_minor = game
         .players
         .get(actor)
@@ -700,7 +701,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     let e = reconcile(rules, game);
     if let Some(a) = game.systems.air.arsenals.get(&actor) {
-        let discount: i32 = crate::ordinary_content::active_policy_effects(game, actor)
+        let discount: i32 = crate::ordinary_content::active_policy_effects(rules, game, actor)
             .filter_map(|effect| match effect {
                 crate::ordinary_content::PolicyEffect::NuclearMaintenanceDiscount(percent) => {
                     Some(percent)

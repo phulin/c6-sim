@@ -22,6 +22,15 @@ example `rules.units.get("warrior")` and
 random draws and returns owned definitions; callers can edit them before play.
 The stock identity is `c6-sim-stock-v1`.
 
+Policy definitions store their slot, research requirements, eligibility and typed
+effects in `Ruleset.policies`. Eligibility includes era and age limits, government
+requirements, obsolescence links and government legacy unlocks. Change the installed
+definition to customize either admission or behavior, including under an existing
+stock key. Policy-aware queries take the supplied Ruleset. Serialized definitions
+include their eligibility and effects, including unit upgrade discounts. Ruleset JSON
+from before these fields must be updated before loading. Snapshots also fingerprint these definitions and require
+the current policy mechanics revision.
+
 The current assembled profile includes 77 technologies and 61 civics. It registers
 50 civilizations, 75 leader/persona definitions and 77 compatible selections;
 the culture roster contains 202 named Great People with partial ability coverage,

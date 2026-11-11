@@ -136,7 +136,7 @@ fn travel_sources_cap_pure_queries_and_snapshot() {
     g.turn += 1;
     espionage::on_player_turn(&r, &mut g, PlayerId(0));
     assert_eq!(
-        espionage::observe(&g, PlayerId(0)).agents[&spy].sources_until,
+        espionage::observe(&r, &g, PlayerId(0)).agents[&spy].sources_until,
         g.turn + 24
     );
     assert_eq!(g.rng, before);
@@ -317,15 +317,15 @@ fn fog_reconnaissance_counterspy_and_control_cleanup() {
             district: Some(d),
         },
     );
-    let probability = espionage::success_probability(&g, spy, Mission::StealTechBoost, Some(d));
+    let probability = espionage::success_probability(&r, &g, spy, Mission::StealTechBoost, Some(d));
     g.systems.espionage.spies.get_mut(&defender).unwrap().level = 3;
     assert_eq!(
         probability,
-        espionage::success_probability(&g, spy, Mission::StealTechBoost, Some(d)),
+        espionage::success_probability(&r, &g, spy, Mission::StealTechBoost, Some(d)),
         "estimated probability must not disclose counterspy rank"
     );
     assert!(
-        !espionage::observe(&g, PlayerId(0))
+        !espionage::observe(&r, &g, PlayerId(0))
             .agents
             .contains_key(&defender)
     );
@@ -739,16 +739,17 @@ fn city_sources_and_mission_clocks_apply_to_the_correct_owner_and_scope() {
         )
         .is_err()
     );
-    let before = espionage::success_probability(&g, second, Mission::SiphonFunds, Some(district));
+    let before =
+        espionage::success_probability(&r, &g, second, Mission::SiphonFunds, Some(district));
     g.turn += 12;
     espionage::on_player_turn(&r, &mut g, actor);
     assert_eq!(
-        espionage::success_probability(&g, second, Mission::SiphonFunds, Some(district)),
+        espionage::success_probability(&r, &g, second, Mission::SiphonFunds, Some(district)),
         before + 24
     );
     act(&r, &mut g, actor, Command::Recall { spy });
     assert_eq!(
-        espionage::observe(&g, actor).agents[&second].sources_until,
+        espionage::observe(&r, &g, actor).agents[&second].sources_until,
         g.turn + 48
     );
     act(&r, &mut g, actor, Command::Travel { spy, city: home });
@@ -786,7 +787,7 @@ fn governor_recovery_keeps_promotions_and_requires_external_reassignment() {
     g.cities.get_mut(away).unwrap().governor = Some("amani".into());
     establish(&r, &mut g, spy, away);
     let actor = PlayerId(0);
-    let before = espionage::success_probability(&g, spy, Mission::NeutralizeGovernor, None);
+    let before = espionage::success_probability(&r, &g, spy, Mission::NeutralizeGovernor, None);
     assert_eq!(before, 35);
     let mission = Command::Start {
         spy,
@@ -933,7 +934,11 @@ fn interception_credit_and_chancery_science_settle_only_after_escape_choice() {
     ));
     assert_eq!(g.systems.espionage.spies[&guard].level, 0);
     assert_eq!(g.players.get(defender).unwrap().research.overflow, 0);
-    assert!(!espionage::observe(&g, attacker).agents.contains_key(&guard));
+    assert!(
+        !espionage::observe(&r, &g, attacker)
+            .agents
+            .contains_key(&guard)
+    );
     let mut g: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
     espionage::validate_state(&r, &g).unwrap();
     let seed = (0..1000)
@@ -1010,8 +1015,11 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
         rules: std::sync::Arc::new(rules),
         game,
     };
+    let query_rules = sim.rules.clone();
     let mission = Mission::StealTechBoost;
-    let estimate = |game: &Game| espionage::success_probability(game, spy, mission, Some(district));
+    let estimate = |game: &Game| {
+        espionage::success_probability(&query_rules, game, spy, mission, Some(district))
+    };
     let base_probability = estimate(&sim.game);
     sim.execute(
         actor,
@@ -1028,7 +1036,7 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
     )
     .unwrap();
     assert_eq!(estimate(&sim.game), base_probability + 12);
-    assert!(espionage::observe(&sim.game, actor).unrestricted_promotions);
+    assert!(espionage::observe(&sim.rules, &sim.game, actor).unrestricted_promotions);
     sim.game.cities.get_mut(home).unwrap().production = Some(Production::Unit("spy".into()));
     assert_eq!(
         c6_sim::query::production_yield(&sim.rules, &sim.game, home, 100),
@@ -1049,8 +1057,8 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
         .unwrap();
     assert_eq!(estimate(&protected.game), estimate(&sim.game));
     assert_eq!(
-        serde_json::to_value(espionage::observe(&protected.game, actor)).unwrap(),
-        serde_json::to_value(espionage::observe(&sim.game, actor)).unwrap()
+        serde_json::to_value(espionage::observe(&protected.rules, &protected.game, actor)).unwrap(),
+        serde_json::to_value(espionage::observe(&sim.rules, &sim.game, actor)).unwrap()
     );
     let chance = estimate(&sim.game);
     let seed = (0..1000)

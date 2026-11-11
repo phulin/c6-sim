@@ -442,7 +442,7 @@ pub fn unit_created(rules: &Ruleset, game: &mut Game, unit: UnitId, city: CityId
         .get(city)
         .and_then(majority)
         .or_else(|| effective_religion(game, actor));
-    let policy_charges: u32 = crate::ordinary_content::active_policy_effects(game, actor)
+    let policy_charges: u32 = crate::ordinary_content::active_policy_effects(rules, game, actor)
         .filter_map(|e| {
             if let crate::ordinary_content::PolicyEffect::ReligiousCharges(n) = e {
                 Some(n)
