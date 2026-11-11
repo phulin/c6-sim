@@ -56,12 +56,14 @@ effect. The current standard card definitions have consumers in the simulator's
 implemented domains. Optional-mode admission is tracked separately.
 
 `policy_loadout`, `policy_slots`, and `policy_loadout_allowed` share one eligibility
-and capacity formula. The redacted `PolicyLoadoutView` contains only the player's
-current cards, resulting slots, and public card definitions with own-player
-unavailability explanations. Its action-space consumer selects only cards without
-an unavailable reason. Dark-card ranges use the public world era. A later era or
-obsolescence check is applied when submitting the next loadout. Existing slotted
-cards remain active until the player changes that loadout or government.
+and capacity rules. The owned `PolicyLoadoutView` contains current cards, slots,
+card eligibility, maximum feasible fill, repair/effect-suspension state and distinct
+government/policy quotes. Its action-space consumer represents changed complete
+eligible loadouts. Dark-card ranges use the public world era. Unavailable cards
+remain serialized pending external repair and stop producing fresh effects.
+Structural overcapacity suspends all card benefits; valid underfull cards retain
+eligible benefits. See [political configuration](policy-configuration.md) for the
+complete-loadout, opportunity timing and provisional pricing profile.
 Capital effects use the player's current capital identity.
 
 The [Rationalism](https://civilization.fandom.com/wiki/Rationalism_%28Civ6%29)

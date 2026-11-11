@@ -35,8 +35,11 @@ The stock catalog registers 13 ordinary government identities, including all
 three [tier-four governments](tier4-governments.md). Their immutable ability
 records and generic modifiers feed existing gameplay calculations. These
 now include [ordinary Tier 1–3 active clauses](ordinary-governments.md), current slots
-and bounded legacy corrections. Government Plaza legacy-award lifecycle and paid
-policy changes remain incomplete; this is not complete government support.
+and bounded legacy corrections. [Plaza lifecycle](government-plaza-lifecycle.md)
+uses tier-matched adoption history and shared ownership-change teardown.
+[Political configuration](policy-configuration.md) supplies complete eligible
+loadouts, external repair and paid/free quotes. Its configurable progression price
+is provisional; this is not complete official government support.
 [Government-return anarchy](government-switching.md) has persistent adoption
 history, benefit/income suppression and an explicit owner-settlement timing
 profile; its repeat/speed formula remains approximate.
