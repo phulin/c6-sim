@@ -128,6 +128,8 @@ pub struct DistrictDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BuildingDef {
+    #[serde(default)]
+    pub effects: Vec<crate::ordinary_content::BuildingEffect>,
     /// Permanent movement instruction for eligible cavalry created by this city.
     #[serde(default)]
     pub cavalry_training_movement: i32,

@@ -1373,6 +1373,7 @@ pub fn stock_ruleset() -> Ruleset {
     crate::air::install_rules(&mut rules);
     crate::espionage::install_rules(&mut rules);
     crate::civilization::catalog::register(&mut rules);
+    crate::ordinary_content::install_building_effects(&mut rules);
     crate::culture::finalize_people_metadata(&mut rules);
     rules.unit_production_rules = crate::production_rules::catalog::compile(&rules);
     crate::unit_economy::install(&mut rules).expect("stock unit acquisition registry is valid");
@@ -2086,6 +2087,7 @@ fn add_buildings(r: &mut Ruleset) {
         r.buildings.insert(
             id.into(),
             BuildingDef {
+                effects: Vec::new(),
                 cavalry_training_movement: 0,
                 great_people_points: Vec::new(),
                 name: name.into(),

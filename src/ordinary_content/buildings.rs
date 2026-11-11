@@ -1,6 +1,7 @@
 //! Ordinary building abilities, separate from their base and powered yields.
 use super::*;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum BuildingEffect {
     MaximumLoyaltyCulture(i32),
     Loyalty(i32),
@@ -16,16 +17,20 @@ pub enum BuildingEffect {
     TourismPopulation { population: u32, amount: i32 },
     CoastalWonderTourism(i32),
     ResourceStockpileCapacity(i32),
+    SciencePerCoastLakePair(i32),
+    StrategicAccumulationPerLocalType(i32),
+    AmenitiesPerLocalLuxuryType(i32),
+    OriginTradeYields { scope: TradeScope, yields: Yields },
     RiverRequired,
     OnePerCity,
 }
 #[derive(Clone, Copy, Debug)]
-pub struct BuildingAbility {
+struct BuildingAbility {
     pub key: &'static str,
     pub effects: &'static [BuildingEffect],
 }
 use BuildingEffect::*;
-pub const BUILDING_ABILITIES: &[BuildingAbility] = &[
+const BUILDING_ABILITIES: &[BuildingAbility] = &[
     BuildingAbility {
         key: "monument",
         effects: &[MaximumLoyaltyCulture(100), Loyalty(1)],
@@ -118,15 +123,97 @@ pub const BUILDING_ABILITIES: &[BuildingAbility] = &[
         effects: &[OnePerCity],
     },
 ];
+/// Populate stock declarations once, after all replacement definitions exist.
+/// Runtime queries never infer effects from a key or its replacement family.
+pub(crate) fn install_building_effects(rules: &mut Ruleset) {
+    for ability in BUILDING_ABILITIES {
+        if let Some(def) = rules.buildings.get_mut(ability.key) {
+            for &effect in ability.effects {
+                if !def.effects.contains(&effect) {
+                    def.effects.push(effect);
+                }
+            }
+        }
+    }
+    let inherited: Vec<_> = rules
+        .unique_content
+        .iter()
+        .filter_map(|(key, unique)| {
+            if unique.kind != crate::civilization::ContentKind::Building {
+                return None;
+            }
+            let base = unique.replaces.as_ref()?;
+            Some((key.clone(), rules.buildings.get(base)?.effects.clone()))
+        })
+        .collect();
+    for (key, effects) in inherited {
+        if let Some(def) = rules.buildings.get_mut(&key) {
+            for effect in effects {
+                if !def.effects.contains(&effect) {
+                    def.effects.push(effect);
+                }
+            }
+        }
+    }
+    for (key, effects) in [
+        ("navigation_school", vec![SciencePerCoastLakePair(100)]),
+        (
+            "grand_bazaar",
+            vec![
+                StrategicAccumulationPerLocalType(1),
+                AmenitiesPerLocalLuxuryType(1),
+            ],
+        ),
+        (
+            "sukiennice",
+            vec![
+                OriginTradeYields {
+                    scope: TradeScope::Domestic,
+                    yields: Yields {
+                        gold: 400,
+                        ..Yields::ZERO
+                    },
+                },
+                OriginTradeYields {
+                    scope: TradeScope::International,
+                    yields: Yields {
+                        production: 200,
+                        ..Yields::ZERO
+                    },
+                },
+            ],
+        ),
+    ] {
+        if let Some(def) = rules.buildings.get_mut(key) {
+            for effect in effects {
+                if !def.effects.contains(&effect) {
+                    def.effects.push(effect);
+                }
+            }
+        }
+    }
+}
+
+fn operating_definitions<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+) -> impl Iterator<Item = (&'a str, &'a BuildingDef)> + 'a {
+    game.cities
+        .get(city)
+        .into_iter()
+        .flat_map(|c| c.districts.iter())
+        .filter_map(|id| game.districts.get(*id))
+        .flat_map(|d| d.operating_buildings())
+        .filter_map(|key| rules.buildings.get(key).map(|def| (key.as_str(), def)))
+}
+
 pub fn building_effects<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: CityId,
 ) -> impl Iterator<Item = BuildingEffect> + 'a {
-    BUILDING_ABILITIES
-        .iter()
-        .filter(move |d| has_building(rules, game, city, d.key))
-        .flat_map(|d| d.effects.iter().copied())
+    operating_definitions(rules, game, city).flat_map(|(_, d)| d.effects.iter().copied())
 }
 pub fn ordinary_building_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {
@@ -210,14 +297,16 @@ pub(crate) fn ordinary_building_housing_sources(
     evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>,
 ) {
     use crate::query::housing::{HousingEffect, HousingSource};
-    for definition in BUILDING_ABILITIES {
-        for &effect in definition.effects {
+    for (key, definition) in
+        operating_definitions(evaluation.rules, evaluation.game, evaluation.city_id)
+    {
+        for &effect in &definition.effects {
             if let CoastalCityHousing(amount) = effect {
                 evaluation.add(
-                    HousingSource::BuildingAbility(definition.key),
+                    HousingSource::BuildingAbility(key),
                     HousingEffect::CoastalBuilding {
                         amount,
-                        building: definition.key,
+                        building: key,
                     },
                 );
             }
@@ -232,39 +321,68 @@ pub fn ordinary_building_amenities(rules: &Ruleset, game: &Game, city: CityId) -
         return 0;
     };
     let mut n = 0;
-    for def in BUILDING_ABILITIES {
-        for e in def.effects {
-            if let RegionalAmenities { radius, amount } = *e {
-                let extended = game
-                    .cities
-                    .iter()
-                    .filter(|(_, source)| source.owner == c.owner)
-                    .any(|(id, source)| {
-                        has_building(rules, game, id, def.key)
-                            && source
-                                .districts
-                                .iter()
-                                .filter_map(|d| game.districts.get(*d))
-                                .any(|d| {
-                                    d.operating_buildings().any(|k| {
-                                        crate::civilization::is_kind(
-                                            rules,
-                                            crate::civilization::ContentKind::Building,
-                                            k,
-                                            def.key,
-                                        )
-                                    }) && game.board.distance(d.plot, c.plot).is_some_and(|n| {
-                                        n <= radius
-                                            + crate::diplomacy::citystate_regional_range(
-                                                game, c.owner,
-                                            )
-                                    })
-                                })
-                    });
-                if extended && !has_building(rules, game, city, def.key) {
-                    n += amount
-                }
+    // Identical inherited regional abilities do not stack within a replacement family.
+    let mut regions = BTreeSet::new();
+    for (key, def) in &rules.buildings {
+        let family = rules
+            .unique_content
+            .get(key)
+            .filter(|u| u.kind == crate::civilization::ContentKind::Building)
+            .and_then(|u| u.replaces.as_deref())
+            .unwrap_or(key);
+        for effect in &def.effects {
+            if let RegionalAmenities { radius, amount } = *effect {
+                regions.insert((family, radius, amount));
             }
+        }
+    }
+    for (family, radius, amount) in regions {
+        let effect = RegionalAmenities { radius, amount };
+        let matches = |key: &str| {
+            crate::civilization::is_kind(
+                rules,
+                crate::civilization::ContentKind::Building,
+                key,
+                family,
+            ) && rules
+                .buildings
+                .get(key)
+                .is_some_and(|d| d.effects.contains(&effect))
+        };
+        let local = operating_definitions(rules, game, city).any(|(key, _)| matches(key));
+        let extended = game
+            .cities
+            .iter()
+            .filter(|(_, source)| source.owner == c.owner)
+            .any(|(_, source)| {
+                source
+                    .districts
+                    .iter()
+                    .filter_map(|id| game.districts.get(*id))
+                    .any(|d| {
+                        d.operating_buildings().any(|key| matches(key))
+                            && game.board.distance(d.plot, c.plot).is_some_and(|distance| {
+                                distance
+                                    <= radius.saturating_add(
+                                        crate::diplomacy::citystate_regional_range(game, c.owner),
+                                    )
+                            })
+                    })
+            });
+        if extended && !local {
+            n += amount;
+        }
+    }
+    for effect in building_effects(rules, game, city) {
+        if let AmenitiesPerLocalLuxuryType(amount) = effect {
+            n += amount
+                * crate::resources::city_connected_resource_types(
+                    rules,
+                    game,
+                    city,
+                    ResourceClass::Luxury,
+                )
+                .len() as i32;
         }
     }
     n
@@ -328,11 +446,12 @@ pub fn ordinary_building_allowed(
     city: CityId,
     key: &str,
 ) -> Result<(), String> {
-    let Some(d) = BUILDING_ABILITIES.iter().find(|d| d.key == key) else {
-        return Ok(());
-    };
+    let d = rules
+        .buildings
+        .get(key)
+        .ok_or("unknown building definition")?;
     let c = game.cities.get(city).ok_or("unknown building city")?;
-    for e in d.effects {
+    for e in &d.effects {
         match e {
             RiverRequired if !game.board.get(c.plot).is_some_and(|p| p.river) => {
                 return Err("building requires a river city".into());

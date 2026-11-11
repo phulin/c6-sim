@@ -46,7 +46,7 @@ pub enum HousingSource<'a> {
         policy: &'a str,
         wall: &'static str,
     },
-    BuildingAbility(&'static str),
+    BuildingAbility(&'a str),
     GovernmentInfrastructure {
         city: CityId,
         building: &'static str,
@@ -76,7 +76,7 @@ pub(crate) enum HousingEffect<'a> {
     CoastalTrait(i32),
     CoastalBuilding {
         amount: i32,
-        building: &'static str,
+        building: &'a str,
     },
     GovernmentInfrastructure {
         amount: i32,

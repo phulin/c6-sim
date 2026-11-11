@@ -2,7 +2,7 @@
 use crate::{
     ids::PlayerId,
     model::{Game, Key},
-    ordinary_content::{self, PolicyEffect, WonderEffect},
+    ordinary_content::{self, BuildingEffect, PolicyEffect, WonderEffect},
     resources::{connected_deposit, resource_revealed},
     rules::{ResourceClass, Ruleset},
 };
@@ -15,7 +15,7 @@ fn add(income: &mut BTreeMap<Key, i32>, key: &str, amount: i32) {
     }
 }
 
-/// Read the actor's city territories once. This query uses physical sources
+/// Derive income from the actor's city territories. This query uses physical sources
 /// and current rules, independent of last-turn power or stock accounting.
 pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
     let mut income = BTreeMap::new();
@@ -71,6 +71,28 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
                 + crate::environment::resource_extraction_bonus(game, actor, key);
             let amount = amount.saturating_add(competition);
             add(&mut income, key, amount);
+        }
+    }
+    // The Bazaar grants one additional unit per distinct local strategic type,
+    // not per deposit or for flat income awarded by policies, wonders or people.
+    for &city in &player.cities {
+        if game.cities.get(city).is_some_and(|c| c.owner == actor) {
+            let bonus: i32 = ordinary_content::building_effects(rules, game, city)
+                .filter_map(|effect| match effect {
+                    BuildingEffect::StrategicAccumulationPerLocalType(amount) => Some(amount),
+                    _ => None,
+                })
+                .sum();
+            if bonus > 0 {
+                for key in crate::resources::city_connected_resource_types(
+                    rules,
+                    game,
+                    city,
+                    ResourceClass::Strategic,
+                ) {
+                    add(&mut income, &key, bonus);
+                }
+            }
         }
     }
     // Hattusa checks domestic connected deposits before flat and city-state grants.

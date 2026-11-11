@@ -1,7 +1,7 @@
 //! Shared physical resource connections and static luxury availability.
 //! Strategic stock accumulation remains in `unit_economy`.
 use crate::{
-    ids::PlayerId,
+    ids::{CityId, PlayerId},
     model::{Game, Key, Plot},
     rules::{ResourceClass, Ruleset},
 };
@@ -50,6 +50,33 @@ pub(crate) fn connected_deposit<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<&
             }
     });
     (covered || improved).then_some(key)
+}
+
+/// Distinct connected and revealed resource types physically controlled in a city.
+/// Imports, inventory grants and city-state access are not physical city sources;
+/// exporting a luxury does not disconnect its underlying local deposit.
+pub fn city_connected_resource_types(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    class: ResourceClass,
+) -> BTreeSet<Key> {
+    let Some(c) = game.cities.get(city) else {
+        return BTreeSet::new();
+    };
+    if !game.players.get(c.owner).is_some_and(|p| p.alive) {
+        return BTreeSet::new();
+    }
+    c.territory
+        .iter()
+        .filter_map(|plot| game.board.get(*plot))
+        .filter(|tile| tile.owner == Some(c.owner))
+        .filter_map(|tile| connected_deposit(rules, tile))
+        .filter(|key| {
+            rules.resources[*key].class == class && resource_revealed(rules, game, c.owner, key)
+        })
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Connected, revealed luxury deposits physically owned by this actor.
