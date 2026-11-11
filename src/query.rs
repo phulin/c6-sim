@@ -1,6 +1,7 @@
 //! Derived gameplay values. All queries are pure and consume no RNG.
 pub mod construction;
 pub mod housing;
+pub mod improvement_adjacency;
 pub mod movement;
 use crate::civilization::{self, ContentKind};
 use crate::modifier::{Context, Effect, Modifier, Target};
@@ -190,6 +191,7 @@ pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
         && let Some(def) = rules.improvements.get(&i.kind)
     {
         y += def.yields;
+        y += improvement_adjacency::effects(rules, game, plot).0;
     }
     if p.city.is_some() {
         y.food = y.food.max(200);

@@ -2801,6 +2801,8 @@ fn install_infrastructure(r: &mut Ruleset) {
         r.improvements.insert(
             id.into(),
             ImprovementDef {
+                tourism: 0,
+                adjacency_effects: Vec::new(),
                 forbidden_features: Vec::new(),
                 work_target: Default::default(),
                 disallow_adjacent_same_kind: false,
@@ -2866,6 +2868,8 @@ fn install_generated_content(r: &mut Ruleset) {
         r.improvements.insert(
             id.into(),
             ImprovementDef {
+                tourism: 0,
+                adjacency_effects: Vec::new(),
                 forbidden_features: Vec::new(),
                 work_target: Default::default(),
                 disallow_adjacent_same_kind: false,

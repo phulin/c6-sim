@@ -391,6 +391,8 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
             .improvements
             .entry(key.into())
             .or_insert(ImprovementDef {
+                tourism: 0,
+                adjacency_effects: Vec::new(),
                 forbidden_features: Vec::new(),
                 work_target: Default::default(),
                 disallow_adjacent_same_kind: false,

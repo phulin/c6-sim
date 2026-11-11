@@ -261,8 +261,27 @@ pub struct BuildingDef {
     pub requirements: Requirements,
     pub modifiers: Vec<Modifier>,
 }
+/// Definition-owned effects per distinct adjacent plot. Improvement sources must
+/// be operational; feature sources describe terrain regardless of its owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ImprovementAdjacencySource {
+    Improvement(Key),
+    Feature(Feature),
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImprovementAdjacencyEffect {
+    pub source: ImprovementAdjacencySource,
+    pub yields: Yields,
+    /// Tourism in hundredths, independent of Flight and worked-tile selection.
+    pub tourism: i32,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ImprovementDef {
+    /// Base Tourism in hundredths for an operating improvement.
+    #[serde(default)]
+    pub tourism: i32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adjacency_effects: Vec<ImprovementAdjacencyEffect>,
     #[serde(default)]
     pub forbidden_features: Vec<Feature>,
     #[serde(default)]
@@ -287,6 +306,8 @@ pub struct ImprovementDef {
 impl Default for ImprovementDef {
     fn default() -> Self {
         Self {
+            tourism: 0,
+            adjacency_effects: Vec::new(),
             forbidden_features: Vec::new(),
             work_target: WorkTarget::UnderUnit,
             disallow_adjacent_same_kind: false,

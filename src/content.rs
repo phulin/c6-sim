@@ -2302,6 +2302,8 @@ fn add_improvements_resources(r: &mut Ruleset) {
         r.improvements.insert(
             id.into(),
             ImprovementDef {
+                tourism: 0,
+                adjacency_effects: Vec::new(),
                 forbidden_features: Vec::new(),
                 work_target: Default::default(),
                 disallow_adjacent_same_kind: false,

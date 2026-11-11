@@ -80,6 +80,48 @@ pub(super) fn install(rules: &mut Ruleset) {
             });
     }
 
+    rules.improvements.insert(
+        "seastead".into(),
+        crate::rules::ImprovementDef {
+            name: "Seastead".into(),
+            yields: yields([2, 0, 0, 0, 0, 0]),
+            housing_hundredths: 200,
+            valid_terrains: vec![crate::model::Terrain::Coast, crate::model::Terrain::Ocean],
+            requirements: crate::rules::Requirements {
+                technology: Some("seasteads".into()),
+                ..Default::default()
+            },
+            disallow_adjacent_same_kind: true,
+            forbidden_features: vec![crate::model::Feature::Reef],
+            adjacency_effects: vec![
+                crate::rules::ImprovementAdjacencyEffect {
+                    source: crate::rules::ImprovementAdjacencySource::Improvement(
+                        "fishing_boats".into(),
+                    ),
+                    yields: yields([0, 1, 0, 0, 0, 0]),
+                    tourism: 0,
+                },
+                crate::rules::ImprovementAdjacencyEffect {
+                    source: crate::rules::ImprovementAdjacencySource::Feature(
+                        crate::model::Feature::Reef,
+                    ),
+                    yields: yields([0, 0, 0, 0, 1, 0]),
+                    tourism: 100,
+                },
+            ],
+            ..Default::default()
+        },
+    );
+    if let Some(boats) = rules.improvements.get_mut("fishing_boats") {
+        boats
+            .adjacency_effects
+            .push(crate::rules::ImprovementAdjacencyEffect {
+                source: crate::rules::ImprovementAdjacencySource::Improvement("seastead".into()),
+                yields: yields([0, 1, 0, 0, 0, 0]),
+                tourism: 0,
+            });
+    }
+
     // Fractional improvement housing/placement and adjacency are separate from
     // these base yield/gate facts. Preserve existing simulator fields for those.
     for (id, base, tech) in [

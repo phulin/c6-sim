@@ -397,7 +397,6 @@ fn tourism_sources_in(
         .filter(|&id| {
             game.board.get(id).is_some_and(|t| {
                 t.owner == Some(actor)
-                    && !t.pillaged
                     && only_city.is_none_or(|c| {
                         game.cities
                             .get(c)
@@ -409,24 +408,35 @@ fn tourism_sources_in(
             let t = game.board.get(id).unwrap();
             let base = crate::civilization::traits::plot_tourism(game, id);
             let improvement = t.improvement.as_ref().filter(|i| !i.pillaged);
-            let n = match improvement.map(|i| i.kind.as_str()) {
-                Some("seaside_resort") => {
-                    i64::from(t.appeal.max(0))
-                        * 100
-                        * if game
-                            .world
-                            .wonders
-                            .get("cristo_redentor")
-                            .is_some_and(|&c| owned(game, actor, c))
-                        {
-                            2
-                        } else {
-                            1
-                        }
+            let n = if t.pillaged {
+                0
+            } else {
+                match improvement.map(|i| i.kind.as_str()) {
+                    Some("seaside_resort") => {
+                        i64::from(t.appeal.max(0))
+                            * 100
+                            * if game
+                                .world
+                                .wonders
+                                .get("cristo_redentor")
+                                .is_some_and(|&c| owned(game, actor, c))
+                            {
+                                2
+                            } else {
+                                1
+                            }
+                    }
+                    _ => i64::from(base),
                 }
-                Some("ski_resort") => 400,
-                _ => i64::from(base),
             };
+            let base_tourism = improvement
+                .and_then(|i| rules.improvements.get(&i.kind))
+                .map_or(0, |d| d.tourism);
+            let n = n
+                .saturating_add(i64::from(base_tourism))
+                .saturating_add(i64::from(
+                    crate::query::improvement_adjacency::effects(rules, game, id).1,
+                ));
             n * if improvement.is_some()
                 && game
                     .world

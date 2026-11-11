@@ -629,6 +629,14 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     }
     for d in rules.improvements.values() {
         validate_requirements(rules, &d.requirements)?;
+        for effect in &d.adjacency_effects {
+            if let crate::rules::ImprovementAdjacencySource::Improvement(key) = &effect.source {
+                require(
+                    rules.improvements.contains_key(key),
+                    "unknown adjacency improvement",
+                )?;
+            }
+        }
         for k in &d.valid_resources {
             require(
                 rules.resources.contains_key(k),

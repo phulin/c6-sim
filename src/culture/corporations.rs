@@ -465,6 +465,8 @@ pub fn install_corporation_rules(rules: &mut Ruleset) {
         rules.improvements.insert(
             kind.into(),
             ImprovementDef {
+                tourism: 0,
+                adjacency_effects: Vec::new(),
                 forbidden_features: Vec::new(),
                 work_target: Default::default(),
                 disallow_adjacent_same_kind: false,
