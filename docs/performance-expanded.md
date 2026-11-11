@@ -1384,3 +1384,94 @@ shared-war recipient density, reachable late-game economies or complete official
 gameplay. Timings include concurrent development load; no before/after speedup
 is claimed. Full standard rules, remaining civilization clauses and optional modes
 remain incomplete. No native comparison or exactness claim is made.
+
+
+## Physical construction, Canal itineraries and source-specific civilization benefits
+
+Final production/test source `19996c174ba0b61776d70c636a82f227be93e605` combines
+Zulu capture formations (`6f2d2d9`), Ottoman conquest/derived city benefits
+(`0d7f95d`), Canadian completion favor (`43a2557`), bilateral trade (`b96aac5`),
+physical wonder sites/typed Canal construction (`b84c126`) and the complete
+Canal geometry, naval and multimodal trade follow-up (`19996c1`). Snapshots require
+schema **20**, installed definitions and mechanics revision **19**. The linked
+feature documents state public-source ambiguities and approximate profiles.
+Golden Gate land crossing remains separate subsequent work, outside this pin.
+
+Final checks passed **1,119 tests across 124 targets**, zero failed or ignored,
+zero doctests, and strict all-target Clippy:
+
+```sh
+cargo test --locked --all-targets --no-fail-fast
+cargo test --locked --doc
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked --release --bin c6-sim --example expansion_bench --example worker_query_bench
+```
+
+Temporary selective committed Cargo exports were removed after checks. Shared
+targets used `CARGO_INCREMENTAL=0`, debug `CARGO_PROFILE_DEV_DEBUG=0`, and unique
+metadata `-C metadata=c6sim-final-19996c174ba0` /
+`-C metadata=c6sim-release-19996c174ba0`. Validation logs:
+`/tmp/c6sim-final-check-fvwlcz4m`; release logs/probes:
+`/tmp/c6sim-feature-replays-iso8cn7g`. CLI SHA-256:
+`b3bbde1de2368074cdc45dfb4a8cc298ea7933c4edcc01697442d954172f08f6`.
+Both release catalog listings passed count/disclaimer checks against that same
+binary. Counts establish registration, not gameplay coverage. Documentation-only
+descendants preserve these compiled inputs unchanged.
+
+The first integrated compile (`b84c126`) reported an explicit District fixture
+missing its new layout; a constructor scan found a second. `f4bdb51` adds only
+the two ordinary defaults. Its full diagnostic completed **1,113 passed, two
+failed, zero ignored across 124 targets**. The failures expected a retained Stonehenge site to recheck lost adjacency
+and vegetation to clear again at completion. `34c0572` instead asserts committed-site resume, fresh-placement
+rejection after actual site destruction, atomic rejection, and exactly-once
+placement clearing with Placed-to-Complete transition. All 32 focused tests and
+matching Clippy passed; no production validator was relaxed. Initial logs remain
+`/tmp/c6sim-final-check-gekyj3sj` and `/tmp/c6sim-final-check-g63kkhlg`.
+Final Canal follow-up adds four tests beyond that diagnostic and covers ambiguous
+valid ports, maritime range, land crossings and naval costs/ZOC. The final full
+suite and release batch use the resulting committed source above.
+
+All seven release cases finished with Score at their requested round limits.
+Their rosters, common seed 1, 24×16 board, four majors, two city-states, barbarians,
+one game and CLI command are recorded in preceding sections. None was shortened
+or filtered:
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,493 | 69 | 32.987 | 227.1 |
+| kupe50 | 50 | 6,655 | 40 | 26.114 | 254.8 |
+| named150 | 150 | 24,864 | 92 | 144.305 | 172.3 |
+| unique100 | 100 | 16,073 | 87 | 80.479 | 199.7 |
+| districts100 | 100 | 16,117 | 72 | 79.382 | 203.0 |
+| formations100 | 100 | 16,153 | 71 | 79.951 | 202.0 |
+| dual100 | 100 | 16,002 | 76 | 78.145 | 204.8 |
+
+The 200-iteration army probe and 100-iteration worker probe both passed their
+state/RNG checks. Army-query microseconds per operation:
+
+| Board | Added / total units | Frame | Decision plus rules-aware observation | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3,226.7 | 4,740.0 | 42.9 | 147.4 | 3,298.4 | 3,313.0 |
+| 24×16 | 128 / 145 | 3,840.3 | 5,532.8 | 51.2 | 1,071.9 | 3,409.0 | 2,664.1 |
+| 36×24 | 0 / 17 | 3,458.0 | 5,182.7 | 102.3 | 165.9 | 5,694.2 | 3,442.7 |
+| 36×24 | 128 / 145 | 4,209.7 | 6,270.2 | 115.4 | 1,489.3 | 5,875.7 | 3,457.8 |
+
+Worker-query microseconds per operation:
+
+| Builders | Total units | Builders with choices | Construction choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 11,175.015 | 2,220.774 | — |
+| 8 | 11 | 8 | 149 | 12,627.715 | 3,270.734 | 0.952 |
+| 24 | 27 | 24 | 448 | 14,402.560 | 4,857.334 | 0.933 |
+
+These replays cover implemented approximate gameplay; the query fixtures remain
+synthetic, rather than reachable late-game economies or dense maritime networks.
+Meaningful feature fixtures separately exercise actual conquest/disposition,
+recurring loyalty, bilateral income and civic callbacks, completion awards,
+construction/clearance/race/destruction, channel movement, dual-domain routes,
+custom definition authority and snapshot continuation. No persistent derived
+cache or whole-Game copy was introduced. New construction and income semantics
+change trajectories, and concurrent development affects timings; no controlled
+speedup is claimed. Full standard/mode coverage remains incomplete, including
+Golden Gate transport, randomized Future Era graphs and loaded-carrier voluntary
+deletion. These results are not original-engine comparisons or native parity.
