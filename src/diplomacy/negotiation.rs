@@ -1,5 +1,21 @@
 use super::*;
 
+/// Receipt of an offer authorizes its response even before reciprocal map contact.
+/// Asset eligibility remains deferred to acceptance; this grant reveals no inventory.
+pub(super) fn pending_offer_response(game: &Game, actor: PlayerId, offer: &Offer) -> bool {
+    offer.target == actor
+        && !offer.resolved
+        && offer.expires > game.turn
+        && game
+            .players
+            .get(actor)
+            .is_some_and(|p| p.alive && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
+        && game
+            .players
+            .get(offer.proposer)
+            .is_some_and(|p| p.alive && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
+}
+
 /// Directional key; unlike relationship keys, reversing the pair changes identity.
 pub fn directed_key(from: PlayerId, to: PlayerId) -> u64 {
     (u64::from(from.0) << 32) | u64::from(to.0)

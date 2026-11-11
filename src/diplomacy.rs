@@ -360,11 +360,7 @@ pub fn validate(
                 .offers
                 .get(*offer as usize)
                 .ok_or("unknown offer")?;
-            if d.target != actor
-                || d.resolved
-                || d.expires <= game.turn
-                || !contact(game, actor, d.proposer)
-            {
+            if !pending_offer_response(game, actor, d) {
                 return Err("offer is not pending for this player".into());
             }
             Ok(())
@@ -582,7 +578,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
     let mut out = Vec::new();
     if p.kind == PlayerKind::CityState {
         for (index, offer) in game.systems.diplomacy.offers.iter().enumerate() {
-            if offer.target == actor && !offer.resolved {
+            if pending_offer_response(game, actor, offer) {
                 for accept in [false, true] {
                     out.push(Command::Respond {
                         offer: index as u32,
@@ -706,7 +702,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
         if d.proposer == actor && !d.resolved {
             out.push(Command::Withdraw { offer: i as u32 });
         }
-        if d.target == actor && !d.resolved {
+        if pending_offer_response(game, actor, d) {
             for accept in [false, true] {
                 out.push(Command::Respond {
                     offer: i as u32,

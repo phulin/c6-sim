@@ -20,6 +20,10 @@ pub struct DiplomaticPeer {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DiplomacyEligibility {
     pub finished: bool,
+    /// Recipient-owned response grants; receipt does not require reciprocal map contact.
+    /// Historical observations without grants cannot advertise a confirmed response.
+    #[serde(default)]
+    pub pending_offer_responses: BTreeSet<u32>,
     pub peers: BTreeMap<PlayerId, DiplomaticPeer>,
     pub incidents: Vec<DiplomaticIncident>,
     pub defections: BTreeSet<CityId>,
@@ -79,6 +83,13 @@ pub(super) fn observe_eligibility(
         .collect();
     DiplomacyEligibility {
         finished: game.phase == Phase::Finished,
+        pending_offer_responses: state
+            .offers
+            .iter()
+            .enumerate()
+            .filter(|(_, offer)| super::negotiation::pending_offer_response(game, actor, offer))
+            .map(|(id, _)| id as u32)
+            .collect(),
         peers,
         incidents: state
             .incidents
@@ -292,11 +303,7 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
                 Availability::Known,
             );
         }
-        if offer.target == actor
-            && o.known_players
-                .get(&offer.proposer)
-                .is_some_and(|p| p.alive)
-        {
+        if offer.target == actor && view.eligibility.pending_offer_responses.contains(&id) {
             finite(
                 &mut out,
                 Command::Respond {
