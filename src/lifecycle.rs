@@ -9,10 +9,28 @@ pub(crate) fn insert_unit(game: &mut Game, unit: Unit) -> UnitId {
     id
 }
 
+/// Economic/voluntary deletion has no combat callbacks; carrier cargo is lost too.
+pub(crate) fn remove_unit_with_cargo(rules: &Ruleset, game: &mut Game, unit: UnitId) {
+    let cargo: Vec<_> = game
+        .systems
+        .air
+        .aircraft
+        .iter()
+        .filter_map(|(id, state)| (state.base == crate::air::Base::Carrier(unit)).then_some(*id))
+        .collect();
+    for aircraft in cargo {
+        remove_unit(rules, game, aircraft);
+    }
+    remove_unit(rules, game, unit);
+}
+
 pub(crate) fn remove_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     let Some(owner) = game.units.get(unit).map(|u| u.owner) else {
         return;
     };
+    for levy in &mut game.systems.diplomacy.levies {
+        levy.units.retain(|id| *id != unit);
+    }
     crate::trade::unit_removed(game, unit);
     crate::tactics::detach_unit(rules, game, unit);
     game.units.remove(unit);

@@ -100,12 +100,15 @@ fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &
 
 fn settle_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
     settle_semantic_effects(rules, game, events);
+    let opening_gold = game.players.get(actor).unwrap().gold;
     settle_economy(rules, game, actor, events);
     // City accrual uses frozen yields. Its completion effects become visible to
     // downstream systems, including Great Person upkeep, at this checkpoint.
     settle_semantic_effects(rules, game, events);
     events.extend(crate::systems::on_player_turn(rules, game, actor));
     settle_semantic_effects(rules, game, events);
+    // Include downstream recurring income and callbacks before economic losses.
+    events.extend(crate::bankruptcy::settle(rules, game, actor, opening_gold));
 }
 
 fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {

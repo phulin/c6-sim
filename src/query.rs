@@ -127,6 +127,7 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         + crate::diplomacy::citystate_amenities(game, city_id)
         + crate::diplomacy::special_improvement_amenities(game, city_id)
         + crate::culture::regional_bonuses(game, city_id).1
+        - crate::bankruptcy::amenity_penalty(game, city.owner)
         - (city.population.saturating_sub(1) / 2) as i32
 }
 

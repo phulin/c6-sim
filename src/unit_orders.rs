@@ -80,23 +80,7 @@ pub(crate) fn validate(
 
 pub(crate) fn apply(rules: &Ruleset, game: &mut Game, id: UnitId, command: &Command) {
     if matches!(command, Command::DisbandUnit { .. }) {
-        // Profile rule: deleting a carrier also deletes all aircraft based on it,
-        // including deployed patrols. Stable ID order consumes no RNG and uses
-        // structural removal, never combat-defeat or evacuation callbacks.
-        // Finish cargo removal here so last-unit elimination sees the final roster.
-        let cargo: Vec<_> = game
-            .systems
-            .air
-            .aircraft
-            .iter()
-            .filter_map(|(aircraft, state)| {
-                (state.base == crate::air::Base::Carrier(id)).then_some(*aircraft)
-            })
-            .collect();
-        for aircraft in cargo {
-            crate::lifecycle::remove_unit(rules, game, aircraft);
-        }
-        crate::lifecycle::remove_unit(rules, game, id);
+        crate::lifecycle::remove_unit_with_cargo(rules, game, id);
         return;
     }
     let unit = game.units.get_mut(id).unwrap();

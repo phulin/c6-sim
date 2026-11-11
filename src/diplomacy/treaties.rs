@@ -786,9 +786,15 @@ pub(super) fn expire_and_pay(game: &mut Game) -> Vec<String> {
             if payment > 0 {
                 let p = game.players.get_mut(treaty.from).unwrap();
                 // Debt is retained rather than silently dropping contractual installments.
+                let before = p.gold;
                 p.gold = p.gold.saturating_sub(payment);
+                let outgoing = i64::from(p.gold) - i64::from(before);
                 let p = game.players.get_mut(treaty.to).unwrap();
+                let before = p.gold;
                 p.gold = p.gold.saturating_add(payment);
+                let incoming = i64::from(p.gold) - i64::from(before);
+                crate::bankruptcy::record_installment(game, treaty.from, outgoing);
+                crate::bankruptcy::record_installment(game, treaty.to, incoming);
             }
             if treaty.until > game.turn {
                 game.systems.diplomacy.treaties.push(treaty);

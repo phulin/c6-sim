@@ -1,4 +1,5 @@
 //! Standalone approximate Civilization-inspired simulation; no native parity claims.
+pub mod bankruptcy;
 pub mod bridges;
 pub mod canals;
 pub mod civilization;
