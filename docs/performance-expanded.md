@@ -1086,3 +1086,106 @@ observation. All timings are single shared-host observations, not controlled
 before/after measurements. Standard-game gaps and optional-mode limitations
 remain explicit in [coverage](coverage.md) and the
 [next ordinary features](civilization-gaps.md#next-confirmed-ordinary-features).
+
+
+## Feature removal, Engineer harvesting and Rainforest Lumber Mills
+
+Production source `46e3cc7db6182e0257263bfcb93fac07275825f9` includes
+`64a76fd` retained Rainforest Lumber Mills, `55a8cef` explicit installed
+bonus-resource harvesting permission, and `329f531` feature-removal gates,
+typed Food/Production credits and destructive-placement effects. Schema 16
+requires mechanics revision 14. These rules are independently authored from
+memory and public documentation; numerical/profile limits remain in
+[feature removal](feature-removal.md), [harvesting](resource-harvesting.md) and
+[lumber mills](lumber-mills.md).
+
+Final validation at `30d79e3e50fdd0c23386046dece78cf3b217f373` passed
+**1,002 tests across 112 targets**, zero failures and ignored tests; zero
+doctests; strict all-target Clippy. Its production inputs (`src`, Cargo inputs,
+examples) are byte-identical to the measured `46e3cc7`. Only documentation and a
+wonder test fixture changed: `660f97c` grants Mining alongside Masonry before
+building on Woods, and checks exactly one deforestation increment. The first
+`--all-targets --no-fail-fast` run at `46e3cc7` passed 1,001 tests and failed that
+one old fixture; doctests and Clippy were not reached by that failed script.
+The corrected fixture independently passed all eight engine tests before final
+full validation. Production gates were retained.
+
+```sh
+cargo test --locked --all-targets
+cargo test --locked --doc
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked --release --bin c6-sim --example expansion_bench --example worker_query_bench
+```
+
+Checks used selective committed-input temporary exports, shared Cargo outputs,
+`CARGO_INCREMENTAL=0`, and debug `CARGO_PROFILE_DEV_DEBUG=0`. Metadata:
+`-C metadata=c6sim-final-30d79e3e50fd` for final checks,
+`-C metadata=c6sim-final-46e3cc7db618` for the initial diagnostic, and
+`-C metadata=c6sim-release-46e3cc7db618` for release. Temporary source exports
+were removed after completion. Host/compiler remain rustc 1.98.1, LLVM 22.1.8,
+Linux 6.8.0-31-generic x86_64 and the 12-vCPU AMD EPYC 7642 KVM guest.
+Final CLI SHA-256:
+`322c50b97deee28e0e58ef9cc16784e924a88eb6f530ba33067121bc329f0d7b`.
+
+All seven requested release cases completed. Each uses seed 1, 24×16, four
+majors, two city-states, barbarians enabled, one game, `--benchmark --json`;
+substitute the roster and requested round limit below:
+
+```sh
+target/release/c6-sim --seed 1 --turns 100 --width 24 --height 16 --players 4 --civilizations persia,byzantium,england,rome --city-states 2 --barbarians true --games 1 --benchmark --json
+```
+
+| Roster | Rounds | Actions | Seconds | Actions/s | Score winner | Cities | Units |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rome, Russia, Korea, Japan | 50 | 7,537 | 32.37 | 232.85 | 0 | 6 | 65 |
+| Māori, Russia, Korea, Japan | 50 | 7,678 | 32.97 | 232.85 | 1 | 6 | 65 |
+| Rome, Russia, Korea, Japan | 150 | 24,929 | 147.27 | 169.28 | 0 | 6 | 131 |
+| Mongolia, Portugal, Ottomans, Poland | 100 | 17,043 | 89.95 | 189.48 | 0 | 7 | 86 |
+| Khmer, Phoenicia, Vietnam, Kongo | 100 | 17,008 | 86.36 | 196.93 | 0 | 6 | 93 |
+| England, Zulu, Poland, Mongolia | 100 | 16,969 | 85.93 | 197.47 | 0 | 7 | 99 |
+| Persia, Byzantium, England, Rome | 100 | 16,992 | 86.33 | 196.84 | 0 | 7 | 92 |
+
+Each case retained seven player records. These are single shared-host timings;
+earlier cases overlapped debug validation, and changed legal choices change the
+trajectories. They establish no controlled speedup or complete official gameplay
+coverage. Focused fixtures cover the new gates and dual credits, growth/religion,
+production completion/overflow, Magnus/speed/Congress, charge exhaustion before
+Pyramids grants, purchased versus already-placed district clearing, Vietnam
+preservation, installed custom capabilities, and retained Rainforest effects.
+
+Both existing probes ran after all replay cases, checking state/snapshot/RNG
+purity and offered construction validity outside timed loops:
+
+```sh
+target/release/examples/expansion_bench 200
+target/release/examples/worker_query_bench 100
+```
+
+Army-query microseconds per operation, 200 iterations and fewer snapshot/reload
+calls; legal counts remain 37/132/37/149. Visibility refresh preserves RNG:
+
+| Board | Added / total units | Frame | Compatibility decision plus rules-aware observation | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3,093.6 | 4,522.3 | 41.2 | 142.5 | 3,218.7 | 2,600.9 |
+| 24×16 | 128 / 145 | 3,757.5 | 5,572.1 | 52.5 | 1,131.8 | 3,488.7 | 2,670.6 |
+| 36×24 | 0 / 17 | 3,358.7 | 4,951.9 | 96.7 | 163.9 | 5,311.6 | 3,526.2 |
+| 36×24 | 128 / 145 | 3,914.0 | 6,002.1 | 109.6 | 1,485.1 | 5,431.8 | 3,344.9 |
+
+Worker-query microseconds per operation, 100 iterations plus three warmups:
+
+| Builders | Total units | Builders with choices | Construction choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 10,052.6 | 2,313.6 | — |
+| 8 | 11 | 8 | 149 | 11,479.4 | 3,233.4 | 0.873 |
+| 24 | 27 | 24 | 448 | 13,118.2 | 4,672.4 | 0.890 |
+
+The worker probe retains its synthetic all-research local land-work fixture;
+it does not measure a reachable economy, dense neutral-airfield network,
+marine/mountain development or full-turn late gameplay. Order preparation still
+borrows local inputs without rebuilding an observation. No new Game field,
+whole-Game copy or persistent derived cache was introduced by this batch.
+
+Original/planted Woods history, source-conflicting chop amounts, some wonder
+site/resource behavior, persistent unit orders, and other civ/mode gaps remain
+explicit. These results verify the implemented simulator, not original-engine
+parity or completion of the full game objective.

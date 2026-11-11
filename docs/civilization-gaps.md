@@ -218,7 +218,18 @@ Alert class eligibility (including based aircraft), loaded-carrier deletion and
 cargo consequences still need explicit public-source contracts before claiming
 complete unit-order coverage.
 
-Forestry still lacks second-growth versus original Woods, and the existing
-wonder completion path retains resource objects while clearing its feature.
-Those are concrete remaining development boundaries, not evidence that this
-batch completes construction, optional modes or all civilizations.
+Forestry already has `civilization::actions::Command::PlantWoods`; complete
+that action rather than add a second command. Current `Plot.feature` cannot
+distinguish original and planted Woods, so planting receives old-growth Appeal
+and later full chop rewards. [Conservation's Civilopedia entry](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_conservation/)
+distinguishes old growth, and the [Woods reference](https://civilization.fandom.com/wiki/Woods_%28Civ6%29)
+states that clearing second-growth Woods gives no Production. Complete shared
+planting eligibility, durable origin/history, snapshot continuation, and all
+feature-removal paths. Existing parks and seaside Tourism read raw plot Appeal
+in several consumers instead of the derived current value, so their behavior
+must participate in this feature. Replanting and original-loss climate semantics
+need a documented profile rather than an inferred counter reset.
+
+The existing wonder completion path also retains resource objects while clearing
+its feature. These are concrete remaining development boundaries, not evidence
+that this batch completes construction, optional modes or all civilizations.
