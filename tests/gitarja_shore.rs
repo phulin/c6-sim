@@ -1,0 +1,331 @@
+use c6_sim::{
+    Command, MovementPoints as Mp, Simulator, action_space,
+    content::stock_ruleset,
+    engine::MovementResult,
+    ids::{PlayerId, PlotId, UnitId},
+    model::{City, Religion, Terrain, Unit, UnitActivity},
+    query,
+    setup::{GameConfig, new_game},
+    tactics, visibility,
+};
+
+const ACTOR: PlayerId = PlayerId(0);
+const RIVAL: PlayerId = PlayerId(1);
+const FROM: PlotId = PlotId(0);
+const TO: PlotId = PlotId(1);
+
+fn fixture() -> Simulator {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.units = Default::default();
+    game.systems.geography = Default::default();
+    game.systems.npc.villages.clear();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+        player.visible.extend(game.board.ids());
+        player.technologies.insert("shipbuilding".into());
+    }
+    for plot in &mut game.board.plots {
+        *plot = Default::default();
+    }
+    game.board.river_edges.clear();
+    let player = game.players.get_mut(ACTOR).unwrap();
+    player.civilization = "indonesia".into();
+    player.leader = "gitarja".into();
+    Simulator::new(rules.into(), game).unwrap()
+}
+
+fn unit(sim: &mut Simulator, kind: &str, at: PlotId, owner: PlayerId, budget: Mp) -> UnitId {
+    let id = sim.game.units.insert(Unit {
+        owner,
+        kind: kind.into(),
+        plot: at,
+        hp: 100,
+        movement: budget,
+        movement_start: Some(Mp::from_whole(sim.rules.units[kind].movement)),
+        embarked: sim.game.board.get(at).unwrap().terrain == Terrain::Coast,
+        charges: 2,
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+fn landing(kind: &str, budget: Mp) -> (Simulator, UnitId) {
+    let mut sim = fixture();
+    sim.game.board.get_mut(FROM).unwrap().terrain = Terrain::Coast;
+    let id = unit(&mut sim, kind, FROM, ACTOR, budget);
+    (sim, id)
+}
+
+fn cross(sim: &mut Simulator, id: UnitId, destination: PlotId, price: Mp, remaining: Mp) {
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let command = Command::MoveUnit {
+        unit: id,
+        to: destination,
+    };
+    let before = sim.snapshot_json().unwrap();
+    let rng = sim.game.rng.clone();
+    assert_eq!(
+        query::movement_cost(&sim.rules, &sim.game, id, destination).unwrap(),
+        price
+    );
+    sim.validate(ACTOR, &command).unwrap();
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&command));
+    assert!(action_space::from_observation(&sim.rules, frame.observation()).contains(&command));
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
+    let actual = sim
+        .execute(ACTOR, command.clone())
+        .unwrap()
+        .movement
+        .unwrap();
+    let restored = replay.execute(ACTOR, command).unwrap().movement.unwrap();
+    assert_eq!(
+        serde_json::to_value(&actual).unwrap(),
+        serde_json::to_value(restored).unwrap()
+    );
+    assert_eq!(actual.result, MovementResult::Moved { to: destination });
+    assert_eq!(actual.remaining, Some(remaining));
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+    let u = sim.game.units.get(id).unwrap();
+    assert_eq!(u.movement, remaining);
+    assert_eq!(u.activity, UnitActivity::Active);
+    assert_eq!(
+        u.embarked,
+        matches!(
+            sim.game.board.get(destination).unwrap().terrain,
+            Terrain::Coast | Terrain::Ocean
+        )
+    );
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn religious_shores_are_free_in_both_directions_and_partial_budgets_survive() {
+    for kind in ["missionary", "apostle", "inquisitor", "guru"] {
+        for budget in [Mp::ONE, Mp::from_quarters(1)] {
+            let (mut sim, id) = landing(kind, budget);
+            let tile = sim.game.board.get_mut(TO).unwrap();
+            tile.hills = true;
+            tile.feature = Some(c6_sim::model::Feature::Woods);
+            sim.game.board.set_river(FROM, TO, true);
+            cross(&mut sim, id, TO, Mp::ZERO, budget);
+            cross(&mut sim, id, FROM, Mp::ZERO, budget);
+            let water = sim
+                .game
+                .board
+                .neighbors(FROM)
+                .into_iter()
+                .find(|&p| p != TO)
+                .unwrap();
+            sim.game.board.get_mut(water).unwrap().terrain = Terrain::Coast;
+            if budget == Mp::ONE {
+                cross(&mut sim, id, water, Mp::ONE, Mp::ZERO);
+            } else {
+                assert_eq!(
+                    query::movement_cost(&sim.rules, &sim.game, id, water).unwrap(),
+                    Mp::ONE
+                );
+                reject(&mut sim, id, water);
+            }
+        }
+    }
+}
+
+#[test]
+fn landing_preserves_one_point_for_an_actual_spread_and_replays() {
+    let (mut sim, id) = landing("missionary", Mp::ONE);
+    let city_plot = sim
+        .game
+        .board
+        .neighbors(TO)
+        .into_iter()
+        .find(|&p| p != FROM)
+        .unwrap();
+    let city = sim.game.cities.insert(City {
+        owner: RIVAL,
+        founder: RIVAL,
+        plot: city_plot,
+        territory: [city_plot].into(),
+        population: 4,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(RIVAL).unwrap().cities.push(city);
+    sim.game.board.get_mut(city_plot).unwrap().city = Some(city);
+    sim.game.board.get_mut(city_plot).unwrap().owner = Some(RIVAL);
+    let center = sim.game.districts.insert(c6_sim::model::District {
+        city,
+        kind: "city_center".into(),
+        plot: city_plot,
+        construction: c6_sim::production::ConstructionStatus::Complete,
+        ..Default::default()
+    });
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(center);
+    sim.game.board.get_mut(city_plot).unwrap().district = Some(center);
+    let faith = sim.game.world.religions.insert(Religion {
+        founder: ACTOR,
+        name: "Shore faith".into(),
+        ..Default::default()
+    });
+    let u = sim.game.units.get_mut(id).unwrap();
+    u.religion = Some(faith);
+    u.religious_strength = 100;
+    cross(&mut sim, id, TO, Mp::ZERO, Mp::ONE);
+    let command = Command::System(c6_sim::systems::SystemCommand::Religion(
+        c6_sim::religion::Command::Spread { unit: id, city },
+    ));
+    sim.validate(ACTOR, &command).unwrap();
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    let rng = sim.game.rng.clone();
+    let before = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
+    sim.execute(ACTOR, command.clone()).unwrap();
+    replay.execute(ACTOR, command).unwrap();
+    assert_eq!(sim.game.units.get(id).unwrap().charges, 1);
+    assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
+    assert!(sim.game.cities.get(city).unwrap().religious_pressure[&faith] > 0);
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn installed_trait_and_unit_class_are_authoritative() {
+    use c6_sim::civilization::{Ability, traits::Trait};
+    for custom in [false, true] {
+        let (mut sim, id) = landing("missionary", Mp::ONE);
+        let rules = std::sync::Arc::make_mut(&mut sim.rules);
+        let mut leader = rules.leaders["gitarja"].clone();
+        if custom {
+            rules.leaders.insert("custom_shore_leader".into(), leader);
+            sim.game.players.get_mut(ACTOR).unwrap().leader = "custom_shore_leader".into();
+            let mut unit = rules.units["missionary"].clone();
+            unit.name = "Custom religious unit".into();
+            rules.units.insert("custom_religious".into(), unit);
+            sim.game.units.get_mut(id).unwrap().kind = "custom_religious".into();
+            cross(&mut sim, id, TO, Mp::ZERO, Mp::ONE);
+        } else {
+            leader
+                .abilities
+                .retain(|a| !matches!(a, Ability::Rule(Trait::ExaltedGoddess)));
+            rules.leaders.insert("gitarja".into(), leader);
+            cross(&mut sim, id, TO, Mp::from_whole(3), Mp::ZERO);
+        }
+    }
+    let (mut sim, id) = landing("warrior", Mp::ONE);
+    cross(&mut sim, id, TO, Mp::from_whole(3), Mp::ZERO);
+    let (mut sim, id) = landing("missionary", Mp::ONE);
+    std::sync::Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("missionary")
+        .unwrap()
+        .class = c6_sim::rules::UnitClass::Civilian;
+    cross(&mut sim, id, TO, Mp::from_whole(3), Mp::ZERO);
+}
+
+fn reject(sim: &mut Simulator, id: UnitId, to: PlotId) {
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let command = Command::MoveUnit { unit: id, to };
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.validate(ACTOR, &command).is_err());
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    assert!(sim.execute(ACTOR, command).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+}
+
+#[test]
+fn zero_price_keeps_positive_budget_tech_ocean_and_territory_gates() {
+    for embark in [false, true] {
+        let (mut sim, id) = landing("missionary", Mp::ZERO);
+        if embark {
+            sim.game.board.get_mut(FROM).unwrap().terrain = Terrain::Grassland;
+            sim.game.board.get_mut(TO).unwrap().terrain = Terrain::Coast;
+            sim.game.units.get_mut(id).unwrap().embarked = false;
+        }
+        assert_eq!(
+            query::movement_cost(&sim.rules, &sim.game, id, TO).unwrap(),
+            Mp::ZERO
+        );
+        reject(&mut sim, id, TO);
+    }
+    for ocean in [false, true] {
+        let mut sim = fixture();
+        sim.game.board.get_mut(TO).unwrap().terrain = if ocean {
+            Terrain::Ocean
+        } else {
+            Terrain::Coast
+        };
+        sim.game
+            .players
+            .get_mut(ACTOR)
+            .unwrap()
+            .technologies
+            .clear();
+        let id = unit(&mut sim, "missionary", FROM, ACTOR, Mp::ONE);
+        reject(&mut sim, id, TO);
+    }
+    let (mut sim, id) = landing("missionary", Mp::ONE);
+    sim.game.board.get_mut(TO).unwrap().owner = Some(RIVAL);
+    // Religious units may enter foreign territory under this simulator's existing rules.
+    cross(&mut sim, id, TO, Mp::ZERO, Mp::ONE);
+}
+
+#[test]
+fn religious_units_cannot_join_the_existing_escort_representation() {
+    let (mut sim, id) = landing("missionary", Mp::ONE);
+    let military = unit(&mut sim, "redcoat", FROM, ACTOR, Mp::ONE);
+    assert!(
+        tactics::validate(
+            &sim.rules,
+            &sim.game,
+            ACTOR,
+            &tactics::Command::LinkEscort {
+                military,
+                civilian: id
+            }
+        )
+        .is_err()
+    );
+    cross(&mut sim, id, TO, Mp::ZERO, Mp::ONE);
+    assert_eq!(sim.game.units.get(military).unwrap().plot, FROM);
+}
+
+#[test]
+fn ordinary_land_movement_keeps_terrain_price() {
+    let mut sim = fixture();
+    sim.game.board.get_mut(TO).unwrap().hills = true;
+    let id = unit(&mut sim, "missionary", FROM, ACTOR, Mp::from_whole(3));
+    cross(&mut sim, id, TO, Mp::from_whole(2), Mp::ONE);
+}

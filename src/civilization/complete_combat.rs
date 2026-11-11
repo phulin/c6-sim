@@ -473,13 +473,15 @@ pub fn can_embark(r: &Ruleset, g: &Game, id: UnitId) -> bool {
 pub fn embark_movement_cost(r: &Ruleset, g: &Game, id: UnitId) -> Option<i32> {
     let u = g.units.get(id)?;
     let p = g.players.get(u.owner)?;
-    (has(r, p, Trait::Knarr)
-        || has(r, p, Trait::MediterraneanColonies) && u.kind == "settler"
-        || has(r, p, Trait::ExaltedGoddess)
-            && r.units
-                .get(&u.kind)
-                .is_some_and(|d| d.class == UnitClass::Religious))
-    .then_some(1)
+    if has(r, p, Trait::ExaltedGoddess)
+        && r.units
+            .get(&u.kind)
+            .is_some_and(|d| d.class == UnitClass::Religious)
+    {
+        return Some(0);
+    }
+    (has(r, p, Trait::Knarr) || has(r, p, Trait::MediterraneanColonies) && u.kind == "settler")
+        .then_some(1)
 }
 
 pub fn sight_bonus(r: &Ruleset, g: &Game, id: UnitId) -> u32 {

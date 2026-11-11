@@ -374,10 +374,10 @@ fn stock_redcoat_embarkation_and_two_free_escort_members() {
 
 #[test]
 fn civilization_discounts_remain_symmetric() {
-    for (civilization, leader, kind) in [
-        ("norway", "harald_hardrada", "warrior"),
-        ("phoenicia", "dido", "settler"),
-        ("indonesia", "gitarja", "missionary"),
+    for (civilization, leader, kind, price) in [
+        ("norway", "harald_hardrada", "warrior", Mp::ONE),
+        ("phoenicia", "dido", "settler", Mp::ONE),
+        ("indonesia", "gitarja", "missionary", Mp::ZERO),
     ] {
         let (mut sim, id) = landing(kind, Mp::from_whole(2));
         let player = sim.game.players.get_mut(ACTOR).unwrap();
@@ -385,13 +385,13 @@ fn civilization_discounts_remain_symmetric() {
         player.leader = leader.into();
         assert_eq!(
             query::movement_cost(&sim.rules, &sim.game, id, TO).unwrap(),
-            Mp::ONE
+            price
         );
         sim.game.board.get_mut(FROM).unwrap().terrain = Terrain::Grassland;
         sim.game.board.get_mut(TO).unwrap().terrain = Terrain::Coast;
         assert_eq!(
             query::movement_cost(&sim.rules, &sim.game, id, TO).unwrap(),
-            Mp::ONE
+            price
         );
     }
 }
