@@ -120,6 +120,13 @@ pub(super) fn install(rules: &mut Ruleset) {
         rules.units.insert(
             id.into(),
             UnitDef {
+                can_alert: !matches!(
+                    class,
+                    UnitClass::Civilian
+                        | UnitClass::Religious
+                        | UnitClass::Support
+                        | UnitClass::AirBomber
+                ),
                 can_fortify: matches!(
                     class,
                     UnitClass::Melee

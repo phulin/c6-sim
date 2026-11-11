@@ -100,7 +100,7 @@ fn retreat_advances_preserves_damage_draws_and_snapshot_continuity() {
     let (mut sim, a, d) = battle();
     let original = sim.game.units.get(d).unwrap().plot;
     let expected = *destinations(&sim, a, d).iter().min().unwrap();
-    sim.game.units.get_mut(d).unwrap().asleep = true;
+    sim.game.units.get_mut(d).unwrap().standing_order = c6_sim::model::StandingOrder::Sleep;
     // Sleep is cleared on forced retreat; fortification clear follows the same
     // shared move_escort transition and is checked separately below.
     let before = sim.snapshot_json().unwrap();
@@ -115,7 +115,7 @@ fn retreat_advances_preserves_damage_draws_and_snapshot_continuity() {
         restored.snapshot_json().unwrap()
     );
     assert_eq!(sim.game.units.get(d).unwrap().plot, expected);
-    assert!(!sim.game.units.get(d).unwrap().asleep);
+    assert!(sim.game.units.get(d).unwrap().needs_orders());
     assert!(!sim.game.units.get(d).unwrap().fortified);
     assert_eq!(sim.game.units.get(d).unwrap().fortified_turns, 0);
     assert_eq!(sim.game.units.get(a).unwrap().plot, original);
@@ -433,12 +433,12 @@ fn forced_retreat_clears_fortification_and_sleep() {
     let unit = sim.game.units.get_mut(d).unwrap();
     unit.fortified = true;
     unit.fortified_turns = 2;
-    unit.asleep = true;
+    unit.standing_order = c6_sim::model::StandingOrder::Sleep;
     let before = unit.plot;
     sim.execute(ACTOR, attack(a, d)).unwrap();
     let unit = sim.game.units.get(d).unwrap();
     assert_ne!(unit.plot, before);
     assert!(!unit.fortified);
     assert_eq!(unit.fortified_turns, 0);
-    assert!(!unit.asleep);
+    assert!(unit.needs_orders());
 }

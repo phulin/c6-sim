@@ -671,3 +671,78 @@ pub fn observe_with_rules(
     };
     Ok(view)
 }
+
+/// Sight permitted to a single observer, including that observer's concealment detection.
+/// Based air uses its installed sight radius; transport does not count as flying.
+pub fn unit_spots(
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    observer: UnitId,
+    target: UnitId,
+) -> bool {
+    unit_sight(rules, game, observer).is_some_and(|sight| sight.spots(target))
+}
+
+/// Immutable sight facts shared by the targets of one observer at a decision boundary.
+pub(crate) struct UnitSight<'a> {
+    rules: &'a crate::rules::Ruleset,
+    game: &'a Game,
+    plot: PlotId,
+    range: u32,
+    ignore_woods: bool,
+    reveals_concealed: bool,
+}
+
+pub(crate) fn unit_sight<'a>(
+    rules: &'a crate::rules::Ruleset,
+    game: &'a Game,
+    observer: UnitId,
+) -> Option<UnitSight<'a>> {
+    let unit = game.units.get(observer)?;
+    if unit.kind == "spy" {
+        return None;
+    }
+    Some(UnitSight {
+        rules,
+        game,
+        plot: unit.plot,
+        range: crate::query::unit_stats(rules, game, observer)?.sight,
+        ignore_woods: crate::tactics::has(game, observer, "sentry"),
+        reveals_concealed: crate::tactics::reveals_concealed(rules, game, observer),
+    })
+}
+
+impl UnitSight<'_> {
+    pub(crate) fn spots(&self, target: UnitId) -> bool {
+        let Some(unit) = self.game.units.get(target) else {
+            return false;
+        };
+        if unit.kind == "spy" {
+            return false;
+        }
+        let distance = self
+            .game
+            .board
+            .distance(self.plot, unit.plot)
+            .unwrap_or(u32::MAX);
+        if distance > self.range
+            || !crate::geography::line_of_sight_with_woods(
+                self.game,
+                self.plot,
+                unit.plot,
+                self.ignore_woods,
+            )
+        {
+            return false;
+        }
+        !crate::tactics::concealed(self.rules, self.game, target)
+            || distance <= 1
+            || self.reveals_concealed
+            || (self
+                .rules
+                .units
+                .get(&unit.kind)
+                .is_some_and(|d| d.class == crate::rules::UnitClass::NavalRaider)
+                && unit.attacks_remaining < crate::tactics::attacks_per_turn(self.game, target))
+    }
+}

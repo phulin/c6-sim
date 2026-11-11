@@ -590,7 +590,7 @@ fn airlift_is_discovered_and_transports_a_linked_land_pair_with_fractional_movem
         .insert("rapid_deployment".into());
     let companion = g.units.get_mut(civilian).unwrap();
     companion.movement = MovementPoints::from_quarters(1);
-    companion.asleep = true;
+    companion.standing_order = c6_sim::model::StandingOrder::Sleep;
     let lead = g.units.get_mut(soldier).unwrap();
     lead.movement = MovementPoints::from_quarters(1);
     lead.fortified = true;
@@ -621,7 +621,7 @@ fn airlift_is_discovered_and_transports_a_linked_land_pair_with_fractional_movem
         let unit = sim.game.units.get(id).unwrap();
         assert_eq!(unit.plot, PlotId(9));
         assert_eq!(unit.movement, MovementPoints::ZERO);
-        assert!(!unit.asleep && !unit.fortified && !unit.embarked);
+        assert!(unit.needs_orders() && !unit.fortified && !unit.embarked);
         assert_eq!(unit.fortified_turns, 0);
         assert_eq!(tactics::escort(&sim.game, id), Some(other));
     }

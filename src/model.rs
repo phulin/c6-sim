@@ -429,6 +429,15 @@ pub enum UnitActivity {
     Active,
     Attacked,
 }
+/// Persistent policy attention intent, independent of movement and rest history.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StandingOrder {
+    #[default]
+    None,
+    Sleep,
+    Alert,
+    Fortify,
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Unit {
     /// Earned charged maintenance retained through upgrades.
@@ -456,13 +465,19 @@ pub struct Unit {
     pub fortified: bool,
     #[serde(default)]
     pub fortified_turns: u8,
-    pub asleep: bool,
+    pub standing_order: StandingOrder,
     pub religion: Option<ReligionId>,
     pub religious_strength: i32,
     pub embarked: bool,
 }
 impl Unit {
+    /// Whether this unit requests policy attention; actual legal actions remain independent.
+    pub fn needs_orders(&self) -> bool {
+        self.standing_order == StandingOrder::None
+    }
+
     pub(crate) fn mark_activity(&mut self) {
+        self.standing_order = StandingOrder::None;
         if self.activity == UnitActivity::Idle {
             self.activity = UnitActivity::Active;
         }

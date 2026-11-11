@@ -215,7 +215,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             u.mark_activity();
             u.plot = plot;
             u.movement = crate::MovementPoints::ZERO;
-            u.asleep = false;
+            u.standing_order = crate::model::StandingOrder::None;
             u.fortified = false;
         }
         Command::Establish {

@@ -88,6 +88,9 @@ pub struct UnitDef {
     /// Explicit permission to use ordinary defensive fortification.
     #[serde(default)]
     pub can_fortify: bool,
+    /// Ordinary Alert permission, independent of fortification and defense strength.
+    #[serde(default)]
+    pub can_alert: bool,
     #[serde(default)]
     pub worker: WorkerCapabilities,
     /// Installed ordinary attack capabilities, independent of defensive strengths.

@@ -7,6 +7,16 @@ pub(super) fn end_turn(
     events: &mut Vec<String>,
 ) {
     settle_activation(rules, game, actor, events);
+    advance_after_activation(rules, game, actor, events);
+}
+
+/// Finish sequencing after a removed actor without awarding that actor upkeep.
+pub(super) fn advance_after_activation(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    events: &mut Vec<String>,
+) {
     let Some(next) = next_player(game, actor) else {
         game.phase = Phase::Finished;
         return;

@@ -34,6 +34,18 @@ pub enum Command {
     SkipUnit {
         unit: UnitId,
     },
+    SleepUnit {
+        unit: UnitId,
+    },
+    AlertUnit {
+        unit: UnitId,
+    },
+    WakeUnit {
+        unit: UnitId,
+    },
+    DisbandUnit {
+        unit: UnitId,
+    },
     FortifyUnit {
         unit: UnitId,
     },

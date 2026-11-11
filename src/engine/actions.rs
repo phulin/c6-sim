@@ -293,12 +293,16 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 name: name.clone(),
             });
         }
-        Command::SkipUnit { unit } | Command::FortifyUnit { unit } => {
+        Command::SleepUnit { unit }
+        | Command::AlertUnit { unit }
+        | Command::WakeUnit { unit }
+        | Command::DisbandUnit { unit }
+        | Command::FortifyUnit { unit } => {
+            own_unit(game, actor, *unit)?;
+            crate::unit_orders::validate(rules, game, *unit, cmd)
+        }
+        Command::SkipUnit { unit } => {
             let u = own_unit(game, actor, *unit)?;
-            require(
-                !matches!(cmd, Command::FortifyUnit { .. }) || rules.units[&u.kind].can_fortify,
-                "unit cannot fortify",
-            )?;
             require(!u.movement.is_empty(), "unit has no movement")
         }
         Command::PromoteUnit { .. } => {
@@ -647,7 +651,7 @@ fn apply_move(
             u.movement_start = allowance;
             u.fortified = false;
             u.fortified_turns = 0;
-            u.asleep = false;
+            u.standing_order = crate::model::StandingOrder::None;
             u.embarked = embarked;
             if let Some((other, remaining, allowance)) = escort {
                 crate::tactics::move_escort(rules, game, other, to, remaining);
@@ -695,12 +699,35 @@ fn apply_legacy(
     match cmd {
         Command::Attack { .. } => unreachable!("attacks carry a prepared method"),
         Command::SkipUnit { unit } => {
+            game.units.get_mut(unit).unwrap().standing_order = crate::model::StandingOrder::None;
             game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
         }
-        Command::FortifyUnit { unit } => {
-            let u = game.units.get_mut(unit).unwrap();
-            u.fortified = true;
-            u.movement = crate::MovementPoints::ZERO;
+        Command::SleepUnit { unit }
+        | Command::AlertUnit { unit }
+        | Command::WakeUnit { unit }
+        | Command::DisbandUnit { unit }
+        | Command::FortifyUnit { unit } => {
+            crate::unit_orders::apply(rules, game, unit, &cmd);
+            if matches!(cmd, Command::DisbandUnit { .. }) {
+                let player = game.players.get_mut(actor).unwrap();
+                if player.kind == PlayerKind::Major
+                    && player.cities.is_empty()
+                    && player.units.is_empty()
+                {
+                    player.alive = false;
+                    events.push(format!(
+                        "Player {} eliminated after disbanding last unit",
+                        actor.0
+                    ));
+                    if game
+                        .players
+                        .iter()
+                        .any(|(_, player)| player.alive && player.kind == PlayerKind::Major)
+                    {
+                        super::turn::advance_after_activation(rules, game, actor, events);
+                    }
+                }
+            }
         }
         Command::PromoteUnit { unit } => {
             let u = game.units.get_mut(unit).unwrap();

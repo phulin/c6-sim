@@ -103,6 +103,7 @@ pub(crate) fn transfer_unit(
     }
     let state = game.units.get_mut(unit).unwrap();
     state.owner = recipient;
+    state.standing_order = StandingOrder::None;
     if matches!(transfer, UnitTransfer::Exhaust) {
         state.mark_activity();
         state.movement = crate::MovementPoints::ZERO;

@@ -208,6 +208,7 @@ pub(super) fn publish_decisions(rules: &Ruleset, game: &mut Game, trace: &mut Ve
     loop {
         game.flow.phase = ResolutionPhase::Visibility;
         crate::visibility::refresh_visibility(rules, game);
+        crate::unit_orders::reconcile(rules, game);
         if !game.flow.pending_events.is_empty() {
             settle_effects(rules, game, trace);
             continue;

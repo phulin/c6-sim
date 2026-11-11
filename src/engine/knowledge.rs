@@ -35,6 +35,10 @@ pub(crate) fn observed_primitive_choices(
         choices.extend([
             Command::SkipUnit { unit: *id },
             Command::FortifyUnit { unit: *id },
+            Command::SleepUnit { unit: *id },
+            Command::AlertUnit { unit: *id },
+            Command::WakeUnit { unit: *id },
+            Command::DisbandUnit { unit: *id },
             Command::PromoteUnit { unit: *id },
         ]);
     }

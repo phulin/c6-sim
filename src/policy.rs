@@ -287,7 +287,9 @@ impl NpcPolicy {
                     1000 + frontier as i64 * 100
                 }
             }
-            Command::FortifyUnit { .. } => {
+            Command::DisbandUnit { .. } | Command::WakeUnit { .. } => -10000,
+            Command::SleepUnit { .. } => -10,
+            Command::AlertUnit { .. } | Command::FortifyUnit { .. } => {
                 if matches!(
                     o.player.kind,
                     PlayerKind::CityState | PlayerKind::FreeCities
@@ -341,7 +343,7 @@ impl NpcPolicy {
                         }
                         _ => true,
                     };
-                    useful && self.activation.unused(c)
+                    useful && npc_unit_ready(o, c) && self.activation.unused(c)
                 }
             })
             .collect();
@@ -437,4 +439,49 @@ pub fn run_self_play(sim: &mut Simulator) -> Result<ArenaSummary, String> {
         cities: sim.game.cities.len(),
         units: sim.game.units.len(),
     })
+}
+
+// NPCs alone suppress attention to waiting units. External policies retain all choices.
+fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
+    use crate::tactics::Command as T;
+    let ready = |id| {
+        o.units
+            .iter()
+            .find(|(unit, _)| *unit == id)
+            .and_then(|(_, unit)| unit.owned.as_ref())
+            .is_none_or(|unit| unit.needs_orders())
+    };
+    match command {
+        Command::DisbandUnit { .. } => false,
+        Command::MoveUnit { unit, .. }
+        | Command::SkipUnit { unit }
+        | Command::FortifyUnit { unit }
+        | Command::SleepUnit { unit }
+        | Command::AlertUnit { unit }
+        | Command::WakeUnit { unit }
+        | Command::PromoteUnit { unit }
+        | Command::UpgradeUnit { unit } => ready(*unit),
+        Command::Attack { attacker, .. } => ready(*attacker),
+        Command::FoundCity { settler, .. } => ready(*settler),
+        Command::ImproveTile { builder, .. }
+        | Command::RepairTile { builder }
+        | Command::RemoveFeature { builder }
+        | Command::HarvestResource { builder, .. }
+        | Command::RemoveImprovement { builder } => ready(*builder),
+        Command::System(crate::systems::SystemCommand::Tactics(t)) => match t {
+            T::LinkEscort { military, civilian } => ready(*military) && ready(*civilian),
+            T::FormFormation { unit, other } => ready(*unit) && ready(*other),
+            T::PlunderTradeRoute { unit, .. }
+            | T::Jump { unit, .. }
+            | T::Pillage { unit, .. }
+            | T::Repair { unit, .. }
+            | T::CaptureCivilian { unit, .. }
+            | T::UnlinkEscort { unit }
+            | T::Promote { unit, .. }
+            | T::CoastalRaid { unit, .. }
+            | T::Engineer { unit, .. } => ready(*unit),
+            T::ResolveCivilian { .. } | T::CityRangedAttack { .. } => true,
+        },
+        _ => true,
+    }
 }

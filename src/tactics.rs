@@ -531,6 +531,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             .expect("validated unit formation");
         }
         Command::LinkEscort { military, civilian } => {
+            game.units.get_mut(military).unwrap().standing_order = StandingOrder::None;
+            game.units.get_mut(civilian).unwrap().standing_order = StandingOrder::None;
             game.systems
                 .tactics
                 .units
@@ -545,7 +547,13 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .escort = Some(military);
             lend_escort_movement(rules, game, military, civilian);
         }
-        Command::UnlinkEscort { unit } => unlink(game, unit),
+        Command::UnlinkEscort { unit } => {
+            game.units.get_mut(unit).unwrap().standing_order = StandingOrder::None;
+            if let Some(peer) = escort(game, unit) {
+                game.units.get_mut(peer).unwrap().standing_order = StandingOrder::None;
+            }
+            unlink(game, unit);
+        }
         Command::Promote { unit, promotion } => {
             let ends_movement = crate::civilization::complete::promotion_ends_movement(
                 rules,
@@ -914,7 +922,7 @@ pub fn move_escort(
                 .get(&v.kind)
                 .is_some_and(|d| d.domain == Domain::Land && d.class != UnitClass::GiantDeathRobot);
         v.movement = remaining;
-        v.asleep = false;
+        v.standing_order = crate::model::StandingOrder::None;
         v.fortified = false;
         v.fortified_turns = 0;
     }
