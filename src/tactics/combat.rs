@@ -221,13 +221,9 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
                 UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
             )
         })
-        .and_then(|_| {
-            enemy.map(|u| u.owner).or_else(|| {
-                ctx.target_city
-                    .and_then(|id| game.cities.get(id))
-                    .map(|c| c.owner)
-            })
-        })
+        // Armed emergency strength effects are unit-versus-unit. City strike
+        // rewards have their own consumer in CityRangedAttack.
+        .and_then(|_| enemy.map(|u| u.owner))
         .map_or(0, |owner| {
             crate::congress::emergency_combat_bonus(game, u.owner, owner)
         });

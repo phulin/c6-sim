@@ -323,3 +323,77 @@ fn air_orders_use_fighter_ranged_and_bomber_bombard_methods() {
         assert_eq!(game.rng, promoted.rng);
     }
 }
+
+#[test]
+fn emergency_unit_strength_does_not_apply_to_city_encounters() {
+    use c6_sim::congress::{ArmedKind, ArmedResult, Competition, EmergencyKind};
+    let (rules, mut game) = fixture();
+    let to = game.board.neighbors(PlotId(0))[0];
+    let attacker = unit(&rules, &mut game, 0, "warrior", PlotId(0));
+    let defender = unit(&rules, &mut game, 1, "warrior", to);
+    let target_city = city(&mut game, 1, to);
+    game.systems.congress.competitions.push(Competition {
+        kind: EmergencyKind::Military {
+            victim: PlayerId(0),
+            aggressor: PlayerId(1),
+            city: target_city,
+        },
+        invited: vec![PlayerId(0)],
+        responses: [(PlayerId(0), true)].into(),
+        scores: Default::default(),
+        deadline: 30,
+        started: true,
+        resolved: false,
+        ballots: Default::default(),
+        opens: 0,
+        announced: true,
+        last_scored_turn: 0,
+        away_turns: 0,
+        previous_open_borders: Default::default(),
+    });
+    let context = CombatContext {
+        attacking: true,
+        method: AttackMethod::Melee,
+        opponent: Some(defender),
+        target_city: None,
+        from: PlotId(0),
+        to,
+    };
+    assert_eq!(
+        tactics::combat_modifier(&rules, &game, attacker, &context),
+        2
+    );
+    let against_city = CombatContext {
+        opponent: None,
+        target_city: Some(target_city),
+        ..context
+    };
+    assert_eq!(
+        tactics::combat_modifier(&rules, &game, attacker, &against_city),
+        0
+    );
+    game.systems.congress.competitions.clear();
+    game.systems.congress.emergency_results.push(ArmedResult {
+        kind: ArmedKind::Nuclear,
+        target: PlayerId(0),
+        city: target_city,
+        restored_owner: PlayerId(1),
+        members: [PlayerId(1)].into(),
+        contributors: [PlayerId(1)].into(),
+        members_won: true,
+    });
+    assert_eq!(
+        tactics::combat_modifier(&rules, &game, attacker, &context),
+        -3
+    );
+    assert_eq!(
+        tactics::combat_modifier(&rules, &game, attacker, &against_city),
+        0
+    );
+    game.systems.congress.emergency_results[0].kind = ArmedKind::Military;
+    game.systems.congress.emergency_results[0].members_won = false;
+    assert_eq!(
+        c6_sim::congress::emergency_city_strike_bonus(&game, PlayerId(0), PlayerId(1)),
+        2
+    );
+}
