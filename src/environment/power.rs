@@ -372,19 +372,16 @@ fn apply_paid_generation(
     }
 }
 
-pub fn effective_power(game: &Game, city: CityId) -> Power {
-    let Some(c) = game.cities.get(city) else {
-        return Power::default();
-    };
+fn direct_power(game: &Game, city: CityId, c: &City) -> Option<Power> {
     let mut local = local_power(game, city);
     if local.supplied == local.demand {
-        return local;
+        return Some(local);
     }
     let Some(dispatch) = game.systems.environment.power_dispatch.get(&c.owner) else {
-        return local;
+        return Some(local);
     };
     if dispatch.generation.is_empty() {
-        return local;
+        return Some(local);
     }
     let radius = power_radius(game, c.owner);
     let mut reachable = false;
@@ -396,19 +393,14 @@ pub fn effective_power(game: &Game, city: CityId) -> Power {
             reachable = true;
             supply(&mut local, p.deliveries.get(&city).copied().unwrap_or(0));
             if local.supplied == local.demand {
-                return local;
+                return Some(local);
             }
         }
     }
-    if reachable {
-        let mut power = local_network(game, c.owner);
-        apply_paid_generation(game, c.owner, dispatch, &mut power);
-        return power[&city].clone();
-    }
-    local
+    (!reachable).then_some(local)
 }
 
-pub(super) fn power_breakdowns(game: &Game, actor: PlayerId) -> BTreeMap<CityId, PowerBreakdown> {
+fn paid_network(game: &Game, actor: PlayerId) -> BTreeMap<CityId, Power> {
     let mut power = local_network(game, actor);
     if let Some(dispatch) = game.systems.environment.power_dispatch.get(&actor)
         && !dispatch.generation.is_empty()
@@ -416,6 +408,32 @@ pub(super) fn power_breakdowns(game: &Game, actor: PlayerId) -> BTreeMap<CityId,
         apply_paid_generation(game, actor, dispatch, &mut power);
     }
     power
+}
+
+pub fn effective_power(game: &Game, city: CityId) -> Power {
+    let Some(c) = game.cities.get(city) else {
+        return Power::default();
+    };
+    direct_power(game, city, c).unwrap_or_else(|| paid_network(game, c.owner)[&city].clone())
+}
+
+/// Reuse the first necessary replay across a single actor's city queries.
+pub(crate) fn actor_power_lookup(game: &Game, actor: PlayerId) -> impl Fn(CityId) -> Power + '_ {
+    let allocation = std::cell::OnceCell::<BTreeMap<CityId, Power>>::new();
+    move |city| {
+        if let Some(power) = allocation.get() {
+            return power.get(&city).cloned().unwrap_or_default();
+        }
+        let Some(c) = game.cities.get(city).filter(|c| c.owner == actor) else {
+            return Power::default();
+        };
+        direct_power(game, city, c)
+            .unwrap_or_else(|| allocation.get_or_init(|| paid_network(game, actor))[&city].clone())
+    }
+}
+
+pub(super) fn power_breakdowns(game: &Game, actor: PlayerId) -> BTreeMap<CityId, PowerBreakdown> {
+    paid_network(game, actor)
         .into_iter()
         .map(|(id, p)| (id, describe_power(game, id, p)))
         .collect()

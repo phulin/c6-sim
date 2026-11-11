@@ -342,6 +342,12 @@ fn reveal_radius(
 }
 
 pub fn observe(game: &Game, player_id: PlayerId) -> Result<Observation, String> {
+    let mut view = observe_base(game, player_id)?;
+    view.expedition_speed = crate::space_race::expedition_speed(game, player_id);
+    Ok(view)
+}
+
+fn observe_base(game: &Game, player_id: PlayerId) -> Result<Observation, String> {
     let mut player = game.players.get(player_id).ok_or("unknown player")?.clone();
     let cities = game
         .cities
@@ -421,7 +427,7 @@ pub fn observe(game: &Game, player_id: PlayerId) -> Result<Observation, String> 
         known_tiles: std::mem::take(&mut player.known_plots),
         visible: std::mem::take(&mut player.visible),
         player,
-        expedition_speed: crate::space_race::expedition_speed(game, player_id),
+        expedition_speed: None,
         cities,
         units,
         city_economy,
@@ -437,7 +443,7 @@ pub fn observe_with_rules(
     game: &Game,
     actor: PlayerId,
 ) -> Result<Observation, String> {
-    let mut view = observe(game, actor)?;
+    let mut view = observe_base(game, actor)?;
     view.units = game
         .units
         .iter()
@@ -505,6 +511,13 @@ pub fn observe_with_rules(
         .filter(|(_, unit)| unit.owner == actor)
         .map(|(id, _)| (id, crate::unit_economy::adapter::upgrade_facts(game, id)))
         .collect();
+    let environment = crate::environment::observation(game, actor);
+    view.expedition_speed = crate::space_race::expedition_speed_with_power(game, actor, |city| {
+        environment
+            .power
+            .get(&city)
+            .is_some_and(|power| power.supplied >= power.demand)
+    });
     view.action_choices = Some(crate::engine::observed_primitive_choices(
         rules, game, &view,
     ));
@@ -523,7 +536,7 @@ pub fn observe_with_rules(
         culture: Some(crate::culture::observation_with_rules(rules, game, actor)),
         people: Some(crate::culture::observe_people(game, actor)),
         diplomacy: Some(crate::diplomacy::observe_with_rules(rules, game, actor)),
-        environment: Some(crate::environment::observation(game, actor)),
+        environment: Some(environment),
         rock_bands: Some(crate::rock_bands::observation(game, actor)),
     };
     Ok(view)

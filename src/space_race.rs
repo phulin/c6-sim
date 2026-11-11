@@ -117,6 +117,15 @@ fn terrestrial_stations(game: &Game, city: CityId) -> u32 {
 
 /// Speed at the current paid power state. Recomputed after power settlement.
 pub fn expedition_speed(game: &Game, actor: PlayerId) -> Option<u32> {
+    let power = crate::environment::actor_power_lookup(game, actor);
+    expedition_speed_with_power(game, actor, |city| power(city).is_powered())
+}
+
+pub(crate) fn expedition_speed_with_power(
+    game: &Game,
+    actor: PlayerId,
+    is_powered: impl Fn(CityId) -> bool,
+) -> Option<u32> {
     let player = game.players.get(actor)?;
     let SpaceRacePhase::Expedition(expedition) = player.space_race else {
         return None;
@@ -126,11 +135,8 @@ pub fn expedition_speed(game: &Game, actor: PlayerId) -> Option<u32> {
         .saturating_add(crate::congress::expedition_speed_bonus(game, actor));
     for &city in &player.cities {
         let stations = terrestrial_stations(game, city);
-        if stations > 0 {
-            let power = crate::environment::effective_power(game, city);
-            if power.is_powered() {
-                speed = speed.saturating_add(stations);
-            }
+        if stations > 0 && is_powered(city) {
+            speed = speed.saturating_add(stations);
         }
     }
     Some(speed)
