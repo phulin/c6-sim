@@ -401,20 +401,30 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
         Event::UnitKilled {
             actor,
             attacker,
+            killer,
             victim_owner,
             victim_kind,
             victim_strength,
             plot,
         } => {
-            if let Some(id) = attacker {
-                let Some(unit) = g.units.get(id).cloned() else {
-                    return log;
-                };
+            let live = attacker.filter(|id| g.units.get(*id).is_some_and(|u| u.hp > 0));
+            let facts = killer.or_else(|| {
+                attacker.and_then(|id| {
+                    g.units.get(id).map(|u| crate::engine::CombatKiller {
+                        kind: u.kind.clone(),
+                        levied: crate::diplomacy::is_levied_unit(g, id),
+                    })
+                })
+            });
+            if let Some(id) = live {
                 let heal = heal_on_kill(r, g, id);
                 if let Some(u) = g.units.get_mut(id) {
                     u.hp = (u.hp + heal).min(100);
                 }
-                if unit.kind == "eagle_warrior"
+            }
+            if let Some(unit) = facts {
+                if live.is_some()
+                    && unit.kind == "eagle_warrior"
                     && g.players
                         .get(victim_owner)
                         .is_some_and(|p| p.kind != PlayerKind::Barbarian)
@@ -429,7 +439,8 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         spawn(r, g, actor, "builder", plot);
                     }
                 }
-                if owns(r, g, actor, Trait::MongolHorde)
+                if live.is_some()
+                    && owns(r, g, actor, Trait::MongolHorde)
                     && r.units.get(&unit.kind).is_some_and(|d| {
                         matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
                     })
@@ -443,9 +454,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     u.hp = 50;
                     u.movement = crate::MovementPoints::ZERO;
                 }
-                if owns(r, g, actor, Trait::VarangianGuard)
-                    && crate::diplomacy::is_levied_unit(g, id)
-                {
+                if owns(r, g, actor, Trait::VarangianGuard) && unit.levied {
                     let amount = r
                         .units
                         .get(&victim_kind)
@@ -481,17 +490,17 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         ),
                     );
                 }
-                if owns(r, g, actor, Trait::SwiftHawk) {
-                    let loss = if golden(g, victim_owner) { 40 } else { 20 };
-                    let cities: Vec<_> = g
-                        .cities
-                        .iter()
-                        .filter(|(_, c)| c.owner == victim_owner && c.territory.contains(&plot))
-                        .map(|(id, _)| id)
-                        .collect();
-                    for id in cities {
-                        g.cities.get_mut(id).unwrap().loyalty -= loss;
-                    }
+            }
+            if owns(r, g, actor, Trait::SwiftHawk) {
+                let loss = if golden(g, victim_owner) { 40 } else { 20 };
+                let cities: Vec<_> = g
+                    .cities
+                    .iter()
+                    .filter(|(_, c)| c.owner == victim_owner && c.territory.contains(&plot))
+                    .map(|(id, _)| id)
+                    .collect();
+                for id in cities {
+                    g.cities.get_mut(id).unwrap().loyalty -= loss;
                 }
             }
             if owns(r, g, actor, Trait::Taxis)
@@ -666,10 +675,7 @@ pub(crate) fn city_culture_bomb(
         return;
     };
     for id in g.board.neighbors(plot) {
-        if g.board
-            .distance(center, id)
-            .is_none_or(|d| d > 3)
-        {
+        if g.board.distance(center, id).is_none_or(|d| d > 3) {
             continue;
         }
         if g.board.get(id).is_some_and(|p| {

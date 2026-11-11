@@ -6,6 +6,13 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+/// Immutable killer facts needed after reciprocal damage removes its entity.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CombatKiller {
+    pub kind: String,
+    pub levied: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProductionSource {
     Production,
@@ -64,6 +71,8 @@ pub enum GameEvent {
     UnitKilled {
         actor: PlayerId,
         attacker: Option<UnitId>,
+        #[serde(default)]
+        killer: Option<CombatKiller>,
         victim_owner: PlayerId,
         victim_kind: String,
         victim_strength: i32,
@@ -141,15 +150,25 @@ pub(super) fn settle_semantic_effects(rules: &Ruleset, game: &mut Game, trace: &
                 format!("Researched {key}")
             });
         }
-        crate::congress::on_event(game, &event);
-        trace.extend(crate::ordinary_content::on_event(rules, game, &event));
-        crate::culture::on_great_people_event(rules, game, &event);
-        crate::geography::on_event(rules, game, &event);
-        crate::environment::on_event(rules, game, &event);
-        trace.extend(crate::diplomacy::on_game_event(rules, game, &event));
-        trace.extend(crate::diplomacy::on_citystate_event(rules, game, &event));
-        trace.extend(crate::civilization::traits::on_event(rules, game, event));
+        dispatch_event(rules, game, event, trace);
     }
+}
+
+/// Run one semantic event; combat deaths supply immutable participant facts.
+pub(super) fn dispatch_event(
+    rules: &Ruleset,
+    game: &mut Game,
+    event: GameEvent,
+    trace: &mut Vec<String>,
+) {
+    crate::congress::on_event(game, &event);
+    trace.extend(crate::ordinary_content::on_event(rules, game, &event));
+    crate::culture::on_great_people_event(rules, game, &event);
+    crate::geography::on_event(rules, game, &event);
+    crate::environment::on_event(rules, game, &event);
+    trace.extend(crate::diplomacy::on_game_event(rules, game, &event));
+    trace.extend(crate::diplomacy::on_citystate_event(rules, game, &event));
+    trace.extend(crate::civilization::traits::on_event(rules, game, event));
 }
 
 fn reconcile_entities(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {

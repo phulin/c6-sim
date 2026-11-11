@@ -373,7 +373,17 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             crate::diplomacy::record_battle(rules, game, actor, owner, plot, false, lost);
             game.units.get_mut(target).unwrap().hp -= damage;
             if game.units.get(target).unwrap().hp <= 0 {
-                remove_unit(game, target)
+                crate::engine::defeat::resolve(
+                    rules,
+                    game,
+                    target,
+                    &crate::engine::defeat::Killer::city(actor),
+                    &mut events,
+                );
+            } else {
+                let xp = experience_gain(rules, game, target, Experience::CityDefense);
+                let defender = game.units.get_mut(target).unwrap();
+                defender.experience = defender.experience.saturating_add(xp);
             }
             game.systems.tactics.city_attacks.insert(city);
             *game
@@ -610,7 +620,23 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
         .map(|(id, _)| id)
         .collect();
     for target in destroyed {
-        remove_unit(game, target);
+        if rules.units[&game.units.get(target).unwrap().kind].class == UnitClass::Support {
+            let killer = crate::engine::defeat::Killer::unit(game, id);
+            let victim = game.units.get(target).unwrap().clone();
+            game.units.get_mut(target).unwrap().hp = 0;
+            crate::diplomacy::record_battle(
+                rules,
+                game,
+                actor,
+                victim.owner,
+                victim.plot,
+                false,
+                true,
+            );
+            crate::engine::defeat::resolve(rules, game, target, &killer, &mut events);
+        } else {
+            remove_unit(game, target);
+        }
         events.push("hostile noncapturable unit destroyed".into());
     }
     let targets: Vec<_> = game
@@ -1394,9 +1420,13 @@ fn targets_guarded_support(rules: &Ruleset, u: &Unit) -> bool {
         .and_then(|d| d.replaces.as_deref())
         .unwrap_or(&u.kind)
         == "spec_ops"
+        || rules
+            .units
+            .get(&u.kind)
+            .is_some_and(|d| matches!(d.class, UnitClass::AirFighter | UnitClass::AirBomber))
 }
 /// Ordinary attacks must engage the military defender protecting a support unit.
-/// Spec Ops' documented unit ability permits selecting the protected support.
+/// Spec Ops and fighter/bomber Priority Target permit selecting protected support.
 pub fn support_attack_allowed(
     rules: &Ruleset,
     game: &Game,

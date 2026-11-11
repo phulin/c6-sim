@@ -1646,15 +1646,22 @@ pub fn on_citystate_event(
             victim_strength,
             victim_owner,
             attacker,
+            killer,
             ..
         } if has_suzerain_ability(game, *actor, SuzerainAbility::Wolin) => {
             if game
                 .players
                 .get(*victim_owner)
                 .is_some_and(|p| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
-                && let Some(attacker) = attacker
-                    .and_then(|id| game.units.get(id))
-                    .and_then(|u| rules.units.get(&u.kind))
+                && let Some(attacker) = killer
+                    .as_ref()
+                    .map(|k| k.kind.as_str())
+                    .or_else(|| {
+                        attacker
+                            .and_then(|id| game.units.get(id))
+                            .map(|u| u.kind.as_str())
+                    })
+                    .and_then(|kind| rules.units.get(kind))
                 && let Some(d) = rules.units.get(victim_kind)
                 && !matches!(
                     d.class,
@@ -1668,7 +1675,12 @@ pub fn on_citystate_event(
                 } else {
                     "general"
                 };
-                crate::culture::earn_person_points(game, *actor, class, victim_strength.max(&0) * 25);
+                crate::culture::earn_person_points(
+                    game,
+                    *actor,
+                    class,
+                    victim_strength.max(&0) * 25,
+                );
             }
         }
         GameEvent::ReligionConverted { actor, city, .. }

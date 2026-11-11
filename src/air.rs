@@ -272,8 +272,8 @@ pub fn validate(
                     d <= rules.units[&u.kind].range
                         + crate::tactics::range_bonus(rules, game, *unit)
                 })
-                || matches!(target,Target::Unit(id) if !crate::visibility::unit_visible(rules, game, actor, *id))
-                || matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|v|rules.units[&v.kind].domain==Domain::Air||rules.units[&v.kind].melee<=0||matches!(rules.units[&v.kind].class,UnitClass::Civilian|UnitClass::Support|UnitClass::Religious)))
+                || matches!(target,Target::Unit(id) if !crate::visibility::unit_visible(rules, game, actor, *id) || !crate::tactics::support_attack_allowed(rules, game, *unit, *id))
+                || matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|v|rules.units[&v.kind].domain==Domain::Air||matches!(rules.units[&v.kind].class,UnitClass::Civilian|UnitClass::Religious)))
             {
                 return Err("invalid strike target or range".into());
             }
@@ -296,6 +296,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     if let Err(e) = validate(rules, game, actor, &cmd) {
         return vec![e];
     }
+    let mut combat_events = Vec::new();
     match cmd {
         Command::Airlift { .. } => unreachable!("airlift has a prepared operation"),
         Command::Rebase { unit, base } => {
@@ -327,8 +328,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let fighter =
                 rules.units[&game.units.get(unit).unwrap().kind].class == UnitClass::AirFighter;
             let plot = target_info(game, &target).unwrap().1;
-            intercept(rules, game, actor, unit, plot);
+            intercept(rules, game, actor, unit, plot, &mut combat_events);
             if let Some(u) = game.units.get(unit) {
+                let killer = crate::engine::defeat::Killer::unit(game, unit);
                 let defender_owner = target_info(game, &target).unwrap().0;
                 let ctx = crate::tactics::CombatContext {
                     attacking: true,
@@ -375,8 +377,13 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                     }
                     Target::City(id) => crate::tactics::city_defense_strength(rules, game, id),
                 };
-                let roll = 24 + game.rng.gameplay.below(13).unwrap();
-                let damage = crate::tactics::combat_damage(attack - defense, roll);
+                let damage = if matches!(target, Target::Unit(id) if rules.units[&game.units.get(id).unwrap().kind].class == UnitClass::Support)
+                {
+                    65
+                } else {
+                    let roll = 24 + game.rng.gameplay.below(13).unwrap();
+                    crate::tactics::combat_damage(attack - defense, roll)
+                };
                 let defender_lost = matches!(target, Target::Unit(id) if game.units.get(id).is_some_and(|u| u.hp <= damage));
                 crate::diplomacy::record_battle(
                     rules,
@@ -391,8 +398,13 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                     Target::Unit(id) => {
                         game.units.get_mut(id).unwrap().hp -= damage;
                         if game.units.get(id).unwrap().hp <= 0 {
-                            crate::ordinary_content::award_earlier_era_kill(rules, game, unit, id);
-                            remove_unit(game, id);
+                            crate::engine::defeat::resolve(
+                                rules,
+                                game,
+                                id,
+                                &killer,
+                                &mut combat_events,
+                            );
                             if fighter {
                                 research_boosts::record(
                                     game,
@@ -469,7 +481,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             }
         }
     }
-    let mut e = reconcile(rules, game);
+    let mut e = combat_events;
+    e.extend(reconcile(rules, game));
     e.push("air operation completed (approximate rules)".into());
     e
 }
@@ -500,6 +513,7 @@ fn intercept(
     actor: PlayerId,
     attacker: UnitId,
     plot: PlotId,
+    trace: &mut Vec<String>,
 ) -> i32 {
     let mut best = None;
     for (id, u) in game.units.iter() {
@@ -655,8 +669,8 @@ fn intercept(
         u.experience = u.experience.saturating_add(gain);
     }
     if killed {
-        crate::ordinary_content::award_earlier_era_kill(rules, game, id, attacker);
-        remove_unit(game, attacker);
+        let killer = crate::engine::defeat::Killer::unit(game, id);
+        crate::engine::defeat::resolve(rules, game, attacker, &killer, trace);
         if let Some(owner) = defending_fighter {
             research_boosts::record(
                 game,
@@ -983,16 +997,16 @@ pub fn action_options(
                     conditional.extend(
                         o.units
                             .iter()
-                            .filter(|(_, v)| {
+                            .filter(|(target, v)| {
                                 o.known_players.get(&v.owner).is_some_and(|p| p.at_war)
+                                    && crate::tactics::support_attack_allowed_observed(
+                                        rules, o, *id, *target,
+                                    )
                                     && rules.units.get(&v.kind).is_some_and(|d| {
                                         d.domain != Domain::Air
-                                            && d.melee > 0
                                             && !matches!(
                                                 d.class,
-                                                UnitClass::Civilian
-                                                    | UnitClass::Religious
-                                                    | UnitClass::Support
+                                                UnitClass::Civilian | UnitClass::Religious
                                             )
                                     })
                                     && distance(o, u.plot, v.plot).is_some_and(|n| n <= range)

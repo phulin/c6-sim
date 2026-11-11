@@ -1,6 +1,7 @@
 mod actions;
 pub(crate) mod capture;
 mod combat_context;
+pub(crate) mod defeat;
 mod harvest;
 pub(crate) use harvest::{
     observe_work as observed_harvest_work, observed_choices as observed_harvest_choices,
@@ -10,7 +11,9 @@ pub(crate) use crate::lifecycle::remove_unit;
 pub(crate) use actions::obligations as observed_obligations;
 pub(crate) use knowledge::observed_primitive_choices;
 mod events;
-pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event};
+pub use events::{
+    CombatKiller, Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event,
+};
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
 pub const SNAPSHOT_VERSION: u32 = 13;
 mod commands;

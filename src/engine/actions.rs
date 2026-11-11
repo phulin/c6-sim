@@ -236,7 +236,16 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 crate::tactics::can_attack_after_moving(rules, game, *attacker),
                 "unit cannot attack after moving",
             )?;
-            require(d.melee > 0 || ranged, "civilian cannot attack")?;
+            require(
+                (d.melee > 0 || ranged)
+                    && !matches!(
+                        d.class,
+                        crate::rules::UnitClass::Support
+                            | crate::rules::UnitClass::Civilian
+                            | crate::rules::UnitClass::Religious
+                    ),
+                "unit cannot initiate military combat",
+            )?;
             require(
                 game.board.distance(u.plot, plot).is_some_and(|n| {
                     n <= if ranged {
@@ -1058,6 +1067,12 @@ fn combat(
     events: &mut Vec<String>,
 ) {
     let attacker = game.units.get(id).unwrap().clone();
+    let attacking_killer = super::defeat::Killer::unit(game, id);
+    let defending_killer = match target {
+        AttackTarget::Unit(t) => super::defeat::Killer::unit(game, t),
+        _ => super::defeat::Killer::city(target_data(game, &target).unwrap().0),
+    };
+    let defender = defending_killer.unit.as_ref().map(|(_, u)| u.clone());
     let def = query::unit_stats(rules, game, id).unwrap();
     let method = crate::tactics::AttackMethod::unit_attack(def.ranged, def.bombard);
     let ranged = method != crate::tactics::AttackMethod::Melee;
@@ -1146,9 +1161,20 @@ fn combat(
         AttackTarget::City(c) => crate::tactics::city_defense_strength(rules, game, *c),
     };
     // Approximate Civ-style exponential damage; one independent gameplay draw per damage roll.
-    let roll = 24 + game.rng.gameplay.below(13).unwrap() as i32;
-    let damage = crate::tactics::combat_damage(attack - defense, roll as u32);
-    let retaliation = if ranged {
+    let support_target = defender
+        .as_ref()
+        .is_some_and(|u| rules.units[&u.kind].class == crate::rules::UnitClass::Support);
+    let damage = if support_target {
+        if ranged {
+            65
+        } else {
+            defender.as_ref().unwrap().hp.max(1)
+        }
+    } else {
+        let roll = 24 + game.rng.gameplay.below(13).unwrap();
+        crate::tactics::combat_damage(attack - defense, roll)
+    };
+    let retaliation = if ranged || support_target {
         0
     } else {
         let roll = 24 + game.rng.gameplay.below(13).unwrap() as i32;
@@ -1230,54 +1256,7 @@ fn combat(
             u.hp -= damage;
             u.experience = u.experience.saturating_add(defender_xp);
             if u.hp <= 0 {
-                let defeated_strength = rules.units[&u.kind].melee;
-                let victim_kind = u.kind.clone();
-                let victim_class = rules.units[&u.kind].class;
-                let reward = civilization::kill_yields(
-                    rules,
-                    game.players.get(attacker.owner).unwrap(),
-                    defeated_strength,
-                );
-                let player = game.players.get_mut(attacker.owner).unwrap();
-                player.gold += reward.gold;
-                player.faith += reward.faith;
-                research::credit_yields(
-                    rules,
-                    game,
-                    attacker.owner,
-                    reward.science,
-                    reward.culture,
-                );
-                research_boosts::record(
-                    game,
-                    attacker.owner,
-                    BoostEvent::CombatKill {
-                        attacker_kind: attacker.kind.clone(),
-                        attacker_class: rules.units[&attacker.kind].class,
-                        victim_kind,
-                        victim_class,
-                        victim_barbarian: game
-                            .players
-                            .get(owner)
-                            .is_some_and(|p| p.kind == PlayerKind::Barbarian),
-                    },
-                );
-                let victim = game.units.get(t).unwrap().clone();
-                crate::religion::on_military_kill(rules, game, &attacker, &victim);
-                crate::tactics::on_kill(rules, game, id, &victim);
-                emit_game_event(
-                    game,
-                    GameEvent::UnitKilled {
-                        actor: attacker.owner,
-                        attacker: Some(id),
-                        victim_owner: victim.owner,
-                        victim_kind: victim.kind.clone(),
-                        victim_strength: defeated_strength,
-                        plot: victim.plot,
-                    },
-                );
-                crate::ordinary_content::award_earlier_era_kill(rules, game, id, t);
-                remove_unit(game, t);
+                super::defeat::resolve(rules, game, t, &attacking_killer, events);
                 advance = true;
             }
         }
@@ -1359,11 +1338,18 @@ fn combat(
         }
     }
     if game.units.get(id).unwrap().hp <= 0 {
-        if let AttackTarget::Unit(winner) = target {
-            crate::ordinary_content::award_earlier_era_kill(rules, game, winner, id);
-        }
-        remove_unit(game, id);
-    } else if advance && !ranged {
+        super::defeat::resolve(rules, game, id, &defending_killer, events);
+    } else if advance
+        && !ranged
+        && !game.units.iter().any(|(other, unit)| {
+            other != id
+                && unit.owner == attacker.owner
+                && unit.plot == plot
+                && query::stacking_layer(rules.units[&unit.kind].class)
+                    == query::stacking_layer(rules.units[&attacker.kind].class)
+        })
+    {
+        // A successful military capture can fill the defeated unit's slot.
         game.units.get_mut(id).unwrap().plot = plot;
         events.extend(crate::tactics::on_unit_enter(rules, game, id));
     }

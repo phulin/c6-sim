@@ -1,0 +1,583 @@
+//! End-to-end command regressions for the simulator's shared military defeat policy.
+use c6_sim::{
+    air,
+    civilization::Ability,
+    content::stock_ruleset,
+    engine::{AttackTarget, Command, Simulator},
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    systems::SystemCommand,
+    tactics,
+    yields::Yields,
+};
+use std::sync::Arc;
+
+fn fixture() -> (Ruleset, Game) {
+    let mut r = stock_ruleset();
+    air::install_rules(&mut r);
+    for civ in r.civilizations.values_mut() {
+        civ.abilities = vec![Ability::KillYields {
+            per_strength: Yields {
+                gold: 10000,
+                ..Yields::ZERO
+            },
+        }];
+    }
+    for leader in r.leaders.values_mut() {
+        leader.abilities.clear();
+    }
+    let mut g = new_game(
+        &r,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    g.units = Default::default();
+    g.cities = Default::default();
+    g.districts = Default::default();
+    g.systems.air = Default::default();
+    for (_, p) in g.players.iter_mut() {
+        p.units.clear();
+        p.cities.clear();
+        p.visible
+            .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
+    }
+    for p in &mut g.board.plots {
+        *p = Plot {
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        };
+    }
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    (r, g)
+}
+fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId, hp: i32) -> UnitId {
+    let id = g.units.insert(Unit {
+        owner: PlayerId(owner),
+        kind: kind.into(),
+        plot,
+        hp,
+        movement: c6_sim::MovementPoints::from_whole(10),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    g.players.get_mut(PlayerId(owner)).unwrap().units.push(id);
+    id
+}
+fn city(g: &mut Game, owner: u32, plot: PlotId) -> CityId {
+    let id = g.cities.insert(City {
+        owner: PlayerId(owner),
+        founder: PlayerId(owner),
+        plot,
+        hp: 200,
+        walls: 100,
+        population: 4,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    g.players.get_mut(PlayerId(owner)).unwrap().cities.push(id);
+    let tile = g.board.get_mut(plot).unwrap();
+    tile.city = Some(id);
+    tile.owner = Some(PlayerId(owner));
+    id
+}
+fn sim(r: Ruleset, g: Game) -> Simulator {
+    Simulator {
+        rules: Arc::new(r),
+        game: g,
+    }
+}
+fn gold(g: &Game, owner: u32) -> i32 {
+    g.players.get(PlayerId(owner)).unwrap().gold
+}
+fn attack(a: UnitId, b: UnitId) -> Command {
+    Command::Attack {
+        attacker: a,
+        target: AttackTarget::Unit(b),
+    }
+}
+fn kill_count(g: &Game, owner: u32, kind: &str) -> u32 {
+    g.systems
+        .research_boosts
+        .players
+        .get(&PlayerId(owner))
+        .and_then(|p| p.kills_by_unit.get(kind))
+        .copied()
+        .unwrap_or(0)
+}
+fn execute(s: &mut Simulator, command: Command) {
+    s.execute(PlayerId(0), command).unwrap();
+}
+fn assert_clean(g: &Game, dead: UnitId) {
+    assert!(!g.units.contains(dead));
+    assert!(g.players.iter().all(|(_, p)| !p.units.contains(&dead)));
+    assert!(!g.systems.tactics.units.contains_key(&dead));
+    assert!(!g.systems.air.aircraft.contains_key(&dead));
+    assert!(
+        !g.flow
+            .pending_events
+            .iter()
+            .any(|e| matches!(e, c6_sim::engine::GameEvent::UnitKilled { .. }))
+    );
+}
+#[test]
+fn ordinary_melee_and_ranged_rewards_once_and_cleanup() {
+    for kind in ["warrior", "archer"] {
+        let (r, mut g) = fixture();
+        let to = g.board.neighbors(PlotId(0))[0];
+        let a = unit(&mut g, 0, kind, PlotId(0), 100);
+        let b = unit(&mut g, 1, "warrior", to, 1);
+        g.systems.tactics.promotion_levels.insert(b, 2);
+        let before = gold(&g, 0);
+        let moment = g.systems.environment.next_moment_event;
+        let mut s = sim(r, g);
+        execute(&mut s, attack(a, b));
+        assert_clean(&s.game, b);
+        assert_eq!(kill_count(&s.game, 0, kind), 1);
+        assert_eq!(gold(&s.game, 0), before + 2000);
+        assert_eq!(s.game.systems.environment.next_moment_event, moment + 1);
+        assert!(s.game.units.get(a).unwrap().experience > 0);
+        let state = serde_json::to_string(&s.game).unwrap();
+        assert!(s.execute(PlayerId(0), attack(a, b)).is_err());
+        assert_eq!(serde_json::to_string(&s.game).unwrap(), state);
+    }
+}
+#[test]
+fn retaliation_and_mutual_death_preserve_killer_facts_without_capture_rng() {
+    for defender_hp in [1, 100] {
+        let (r, mut g) = fixture();
+        let to = g.board.neighbors(PlotId(0))[0];
+        let a = unit(&mut g, 0, "eagle_warrior", PlotId(0), 1);
+        let b = unit(&mut g, 1, "eagle_warrior", to, defender_hp);
+        let before = [gold(&g, 0), gold(&g, 1)];
+        let moment = g.systems.environment.next_moment_event;
+        let mut expected = g.rng.clone();
+        expected.gameplay.below(13);
+        expected.gameplay.below(13);
+        let mut s = sim(r, g);
+        execute(&mut s, attack(a, b));
+        assert_clean(&s.game, a);
+        assert_eq!(kill_count(&s.game, 1, "eagle_warrior"), 1);
+        assert_eq!(gold(&s.game, 1), before[1] + 2800);
+        if defender_hp == 1 {
+            assert_clean(&s.game, b);
+            assert_eq!(kill_count(&s.game, 0, "eagle_warrior"), 1);
+            assert_eq!(gold(&s.game, 0), before[0] + 2800);
+            assert_eq!(s.game.systems.environment.next_moment_event, moment + 2);
+            assert_eq!(s.game.rng, expected); // Dead Eagle Warriors never roll to create builders.
+        } else {
+            assert!(s.game.units.get(b).unwrap().experience > 0);
+            assert_eq!(s.game.systems.environment.next_moment_event, moment + 1);
+        }
+    }
+}
+#[test]
+fn city_bombardment_death_and_survivor_xp() {
+    for hp in [1, 100] {
+        let (r, mut g) = fixture();
+        let to = g.board.neighbors(PlotId(0))[0];
+        let c = city(&mut g, 0, PlotId(0));
+        let b = unit(&mut g, 1, "warrior", to, hp);
+        let before = gold(&g, 0);
+        let moment = g.systems.environment.next_moment_event;
+        let mut expected = g.rng.clone();
+        expected.gameplay.below(13);
+        let mut s = sim(r, g);
+        execute(
+            &mut s,
+            Command::System(SystemCommand::Tactics(tactics::Command::CityRangedAttack {
+                city: c,
+                target: b,
+            })),
+        );
+        if hp == 1 {
+            assert_clean(&s.game, b);
+            assert_eq!(gold(&s.game, 0), before + 2000);
+            assert_eq!(s.game.systems.environment.next_moment_event, moment + 1);
+        } else {
+            assert_eq!(s.game.units.get(b).unwrap().experience, 2);
+            assert_eq!(gold(&s.game, 0), before);
+        }
+        assert_eq!(s.game.rng, expected);
+    }
+}
+#[test]
+fn city_retaliation_uses_city_owner_and_no_unit_capture_policy() {
+    let (r, mut g) = fixture();
+    let to = g.board.neighbors(PlotId(0))[0];
+    let c = city(&mut g, 1, to);
+    let a = unit(&mut g, 0, "eagle_warrior", PlotId(0), 1);
+    let before = gold(&g, 1);
+    let mut expected = g.rng.clone();
+    expected.gameplay.below(13);
+    expected.gameplay.below(13);
+    let mut s = sim(r, g);
+    execute(
+        &mut s,
+        Command::Attack {
+            attacker: a,
+            target: AttackTarget::City(c),
+        },
+    );
+    assert_clean(&s.game, a);
+    assert_eq!(gold(&s.game, 1), before + 2800);
+    assert_eq!(s.game.rng, expected);
+}
+#[test]
+fn support_melee_is_nonretaliatory_and_movement_destruction_uses_same_event() {
+    for movement in [false, true] {
+        let (r, mut g) = fixture();
+        let to = g.board.neighbors(PlotId(0))[0];
+        let a = unit(&mut g, 0, "warrior", PlotId(0), 100);
+        let b = unit(&mut g, 1, "battering_ram", to, 100);
+        let moment = g.systems.environment.next_moment_event;
+        let rng = g.rng.clone();
+        let mut s = sim(r, g);
+        execute(
+            &mut s,
+            if movement {
+                Command::MoveUnit { unit: a, to }
+            } else {
+                attack(a, b)
+            },
+        );
+        assert_clean(&s.game, b);
+        assert_eq!(s.game.units.get(a).unwrap().hp, 100);
+        assert_eq!(s.game.units.get(a).unwrap().plot, to);
+        assert_eq!(s.game.systems.environment.next_moment_event, moment + 1);
+        assert_eq!(kill_count(&s.game, 0, "warrior"), 1);
+        assert_eq!(s.game.rng, rng);
+    }
+}
+#[test]
+fn air_support_damage_is_fixed_and_guard_does_not_bypass_priority_target() {
+    for kind in ["fighter", "bomber"] {
+        let (mut r, mut g) = fixture();
+        city(&mut g, 0, PlotId(0));
+        r.units.get_mut(kind).unwrap().ranged = 500;
+        r.units.get_mut(kind).unwrap().bombard = 500;
+        let a = unit(&mut g, 0, kind, PlotId(0), 100);
+        let b = unit(&mut g, 1, "battering_ram", PlotId(3), 100);
+        let guard = unit(&mut g, 1, "warrior", PlotId(3), 100);
+        air::reconcile(&r, &mut g);
+        let moment = g.systems.environment.next_moment_event;
+        let rng = g.rng.clone();
+        let mut s = sim(r, g);
+        let command = Command::System(SystemCommand::Air(air::Command::Strike {
+            unit: a,
+            target: air::Target::Unit(b),
+        }));
+        execute(&mut s, command.clone());
+        assert_eq!(s.game.units.get(b).unwrap().hp, 35);
+        assert_eq!(s.game.units.get(guard).unwrap().hp, 100);
+        assert_eq!(s.game.systems.environment.next_moment_event, moment);
+        let a = s.game.units.get_mut(a).unwrap();
+        a.attacks_remaining = 1;
+        a.movement = c6_sim::MovementPoints::from_whole(10);
+        execute(&mut s, command);
+        assert_clean(&s.game, b);
+        assert_eq!(s.game.systems.environment.next_moment_event, moment + 1);
+        assert_eq!(kill_count(&s.game, 0, kind), 1);
+        assert_eq!(s.game.rng, rng);
+    }
+}
+#[test]
+fn air_strike_and_interception_rewards_belong_to_actual_killer() {
+    for intercepted in [false, true] {
+        let (r, mut g) = fixture();
+        city(&mut g, 0, PlotId(0));
+        city(&mut g, 1, PlotId(4));
+        let a = unit(
+            &mut g,
+            0,
+            "bomber",
+            PlotId(0),
+            if intercepted { 1 } else { 100 },
+        );
+        let target = unit(&mut g, 1, "warrior", PlotId(3), 1);
+        let interceptor = if intercepted {
+            Some(unit(&mut g, 1, "fighter", PlotId(4), 100))
+        } else {
+            None
+        };
+        air::reconcile(&r, &mut g);
+        if let Some(id) = interceptor {
+            air::apply(
+                &r,
+                &mut g,
+                PlayerId(1),
+                air::Command::Patrol {
+                    unit: id,
+                    plot: PlotId(3),
+                },
+            );
+        }
+        let before = [gold(&g, 0), gold(&g, 1)];
+        let moment = g.systems.environment.next_moment_event;
+        let mut expected = g.rng.clone();
+        expected.gameplay.below(13);
+        let mut s = sim(r, g);
+        execute(
+            &mut s,
+            Command::System(SystemCommand::Air(air::Command::Strike {
+                unit: a,
+                target: air::Target::Unit(target),
+            })),
+        );
+        if intercepted {
+            assert_clean(&s.game, a);
+            assert!(s.game.units.contains(target));
+            assert_eq!(kill_count(&s.game, 1, "fighter"), 1);
+            assert_eq!(
+                gold(&s.game, 1),
+                before[1] + s.rules.units["bomber"].melee * 100
+            );
+            assert!(s.game.units.get(interceptor.unwrap()).unwrap().experience > 0);
+        } else {
+            assert_clean(&s.game, target);
+            assert_eq!(kill_count(&s.game, 0, "bomber"), 1);
+            assert_eq!(gold(&s.game, 0), before[0] + 2000);
+            assert!(s.game.units.get(a).unwrap().experience > 0);
+        }
+        assert_eq!(s.game.systems.environment.next_moment_event, moment + 1);
+        assert_eq!(s.game.rng, expected);
+    }
+}
+
+#[test]
+fn city_actor_loyalty_callback_has_no_live_attacker_dependency() {
+    let (mut r, mut g) = fixture();
+    let civ = g.players.get(PlayerId(0)).unwrap().civilization.clone();
+    r.civilizations
+        .get_mut(&civ)
+        .unwrap()
+        .abilities
+        .push(Ability::Rule(
+            c6_sim::civilization::traits::Trait::SwiftHawk,
+        ));
+    let to = g.board.neighbors(PlotId(0))[0];
+    let c = city(&mut g, 0, PlotId(0));
+    let enemy_city = city(&mut g, 1, PlotId(4));
+    let target = unit(&mut g, 1, "warrior", to, 1);
+    g.cities.get_mut(enemy_city).unwrap().territory.insert(to);
+    g.cities.get_mut(enemy_city).unwrap().loyalty = 100;
+    let mut s = sim(r, g);
+    execute(
+        &mut s,
+        Command::System(SystemCommand::Tactics(tactics::Command::CityRangedAttack {
+            city: c,
+            target,
+        })),
+    );
+    assert_eq!(s.game.cities.get(enemy_city).unwrap().loyalty, 80);
+}
+#[test]
+fn mutual_death_preserves_mandekalu_owner_rewards_without_resurrection() {
+    let (mut r, mut g) = fixture();
+    for civ in r.civilizations.values_mut() {
+        civ.abilities.push(Ability::Rule(
+            c6_sim::civilization::traits::Trait::KillerCyrus,
+        ));
+    }
+    let to = g.board.neighbors(PlotId(0))[0];
+    let a = unit(&mut g, 0, "mandekalu_cavalry", PlotId(0), 1);
+    let b = unit(&mut g, 1, "mandekalu_cavalry", to, 1);
+    let before = [gold(&g, 0), gold(&g, 1)];
+    let strength = r.units["mandekalu_cavalry"].melee;
+    let mut s = sim(r, g);
+    execute(&mut s, attack(a, b));
+    assert_clean(&s.game, a);
+    assert_clean(&s.game, b);
+    for actor in 0..2 {
+        assert_eq!(
+            gold(&s.game, actor),
+            before[actor as usize] + strength * 200
+        );
+    }
+}
+#[test]
+fn naval_and_religious_promotion_yields_use_shared_defeat_callbacks() {
+    let (r, mut g) = fixture();
+    let to = g.board.neighbors(PlotId(0))[0];
+    for p in [PlotId(0), to] {
+        g.board.get_mut(p).unwrap().terrain = Terrain::Coast;
+    }
+    let a = unit(&mut g, 0, "privateer", PlotId(0), 100);
+    let b = unit(&mut g, 1, "galley", to, 1);
+    g.units
+        .get_mut(a)
+        .unwrap()
+        .promotions
+        .insert("boarding".into());
+    let before = gold(&g, 0);
+    let strength = r.units["galley"].melee;
+    let mut s = sim(r, g);
+    execute(&mut s, attack(a, b));
+    assert_clean(&s.game, b);
+    assert_eq!(gold(&s.game, 0), before + strength * 200);
+    let (r, mut g) = fixture();
+    let to = g.board.neighbors(PlotId(0))[0];
+    let a = unit(&mut g, 0, "nihang", PlotId(0), 100);
+    let b = unit(&mut g, 1, "warrior", to, 1);
+    g.units
+        .get_mut(a)
+        .unwrap()
+        .promotions
+        .insert("trehsool_mukh".into());
+    let faith = g.players.get(PlayerId(0)).unwrap().faith;
+    let mut s = sim(r, g);
+    execute(&mut s, attack(a, b));
+    assert_clean(&s.game, b);
+    assert_eq!(s.game.players.get(PlayerId(0)).unwrap().faith, faith + 1000);
+}
+
+#[test]
+fn anti_air_support_killer_gets_semantic_reward_without_promotion_xp() {
+    let (r, mut g) = fixture();
+    city(&mut g, 0, PlotId(0));
+    let a = unit(&mut g, 0, "bomber", PlotId(0), 1);
+    let target = unit(&mut g, 1, "warrior", PlotId(3), 100);
+    let aa = unit(&mut g, 1, "anti_air_gun", PlotId(4), 100);
+    air::reconcile(&r, &mut g);
+    let before = gold(&g, 1);
+    let mut s = sim(r, g);
+    execute(
+        &mut s,
+        Command::System(SystemCommand::Air(air::Command::Strike {
+            unit: a,
+            target: air::Target::Unit(target),
+        })),
+    );
+    assert_clean(&s.game, a);
+    assert_eq!(kill_count(&s.game, 1, "anti_air_gun"), 1);
+    assert_eq!(
+        gold(&s.game, 1),
+        before + s.rules.units["bomber"].melee * 100
+    );
+    assert_eq!(s.game.units.get(aa).unwrap().experience, 0);
+}
+#[test]
+fn spec_ops_support_priority_is_fixed_damage_and_support_cannot_initiate() {
+    let (mut r, mut g) = fixture();
+    let to = g.board.neighbors(PlotId(0))[0];
+    let a = unit(&mut g, 0, "spec_ops", PlotId(0), 100);
+    let b = unit(&mut g, 1, "battering_ram", to, 100);
+    unit(&mut g, 1, "warrior", to, 100);
+    r.units.get_mut("spec_ops").unwrap().ranged = 500;
+    let rng = g.rng.clone();
+    let mut s = sim(r, g);
+    execute(&mut s, attack(a, b));
+    assert_eq!(s.game.units.get(b).unwrap().hp, 35);
+    assert_eq!(s.game.rng, rng);
+    let (r, mut g) = fixture();
+    let to = g.board.neighbors(PlotId(0))[0];
+    let a = unit(&mut g, 0, "anti_air_gun", PlotId(0), 100);
+    let b = unit(&mut g, 1, "warrior", to, 100);
+    let mut s = sim(r, g);
+    let before = serde_json::to_string(&s.game).unwrap();
+    assert!(s.execute(PlayerId(0), attack(a, b)).is_err());
+    assert_eq!(serde_json::to_string(&s.game).unwrap(), before);
+}
+#[test]
+fn surviving_killer_heals_once_and_defeated_escort_detaches() {
+    let (mut r, mut g) = fixture();
+    let to = g.board.neighbors(PlotId(0))[0];
+    let civ = g.players.get(PlayerId(0)).unwrap().civilization.clone();
+    r.civilizations
+        .get_mut(&civ)
+        .unwrap()
+        .abilities
+        .push(Ability::Rule(
+            c6_sim::civilization::traits::Trait::KillerCyrus,
+        ));
+    let a = unit(&mut g, 0, "archer", PlotId(0), 50);
+    let b = unit(&mut g, 1, "warrior", to, 1);
+    let escort = unit(&mut g, 1, "builder", to, 100);
+    let link = tactics::Command::LinkEscort {
+        military: b,
+        civilian: escort,
+    };
+    tactics::validate(&r, &g, PlayerId(1), &link).unwrap();
+    tactics::apply(&r, &mut g, PlayerId(1), link);
+    let mut s = sim(r, g);
+    execute(&mut s, attack(a, b));
+    assert_clean(&s.game, b);
+    assert_eq!(s.game.units.get(a).unwrap().hp, 80);
+    assert_eq!(tactics::escort(&s.game, escort), None);
+}
+
+#[test]
+fn successful_eagle_capture_keeps_builder_and_has_one_capture_roll() {
+    let (r, mut g) = fixture();
+    let to = g.board.neighbors(PlotId(0))[0];
+    let a = unit(&mut g, 0, "eagle_warrior", PlotId(0), 100);
+    let b = unit(&mut g, 1, "warrior", to, 1);
+    g.rng.gameplay = c6_sim::rng::Rng::new(0);
+    let mut expected = g.rng.clone();
+    expected.gameplay.below(13);
+    expected.gameplay.below(13);
+    assert_eq!(expected.gameplay.below(200), Some(79)); // Below the 140/200 Eagle capture chance.
+    let mut s = sim(r, g);
+    execute(&mut s, attack(a, b));
+    assert_clean(&s.game, b);
+    let builders: Vec<_> = s
+        .game
+        .units
+        .iter()
+        .filter(|(_, u)| u.owner == PlayerId(0) && u.kind == "builder")
+        .collect();
+    assert_eq!(builders.len(), 1);
+    assert_eq!(builders[0].1.plot, to);
+    assert_eq!(s.game.units.get(a).unwrap().plot, to);
+    assert_eq!(s.game.rng, expected);
+}
+#[test]
+fn successful_mongol_capture_uses_freed_slot_and_holds_attacker_origin() {
+    let (mut r, mut g) = fixture();
+    let to = g.board.neighbors(PlotId(0))[0];
+    let civ = g.players.get(PlayerId(0)).unwrap().civilization.clone();
+    r.civilizations
+        .get_mut(&civ)
+        .unwrap()
+        .abilities
+        .push(Ability::Rule(
+            c6_sim::civilization::traits::Trait::MongolHorde,
+        ));
+    let a = unit(&mut g, 0, "horseman", PlotId(0), 100);
+    let b = unit(&mut g, 1, "horseman", to, 1);
+    g.rng.gameplay = c6_sim::rng::Rng::new(4);
+    let mut expected = g.rng.clone();
+    expected.gameplay.below(13);
+    expected.gameplay.below(13);
+    assert_eq!(expected.gameplay.below(100), Some(47));
+    let mut s = sim(r, g);
+    execute(&mut s, attack(a, b));
+    assert_clean(&s.game, b);
+    let captured: Vec<_> = s
+        .game
+        .units
+        .iter()
+        .filter(|(id, u)| *id != a && u.owner == PlayerId(0) && u.kind == "horseman")
+        .collect();
+    assert_eq!(captured.len(), 1);
+    let captured = captured[0].1;
+    assert_eq!(captured.plot, to);
+    assert_eq!(captured.hp, 50);
+    assert!(captured.movement.is_empty());
+    assert_eq!(s.game.units.get(a).unwrap().plot, PlotId(0));
+    assert_eq!(s.game.rng, expected);
+    assert_eq!(
+        s.game
+            .units
+            .iter()
+            .filter(|(_, u)| u.owner == PlayerId(0) && u.plot == to)
+            .count(),
+        1
+    );
+}

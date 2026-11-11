@@ -552,17 +552,23 @@ pub fn escort_movement(rules: &Ruleset, game: &Game, id: UnitId, base: i32) -> i
         })
 }
 pub fn on_kill(rules: &Ruleset, game: &mut Game, id: UnitId, victim: &Unit) {
+    if let Some(killer) = game.units.get(id).cloned() {
+        on_kill_snapshot(rules, game, &killer, victim);
+    }
+}
+/// Owner-level promotion rewards also apply to simultaneous combat defeats.
+pub(crate) fn on_kill_snapshot(rules: &Ruleset, game: &mut Game, killer: &Unit, victim: &Unit) {
+    let strength = rules.units.get(&victim.kind).map_or(0, |d| d.melee);
     if rules
         .units
         .get(&victim.kind)
         .is_some_and(|d| d.domain == Domain::Sea)
+        && killer.promotions.contains("boarding")
     {
-        on_naval_kill(game, id, rules.units[&victim.kind].melee);
+        game.players.get_mut(killer.owner).unwrap().gold += strength.max(0) * 100;
     }
-    if has(game, id, "trehsool_mukh") {
-        let owner = game.units.get(id).unwrap().owner;
-        game.players.get_mut(owner).unwrap().faith +=
-            rules.units.get(&victim.kind).map_or(0, |d| d.melee) * 50;
+    if killer.promotions.contains("trehsool_mukh") {
+        game.players.get_mut(killer.owner).unwrap().faith += strength * 50;
     }
 }
 pub fn ignores_wounded_penalty(game: &Game, id: UnitId) -> bool {

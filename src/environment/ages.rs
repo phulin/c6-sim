@@ -779,6 +779,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
         E::UnitKilled {
             actor,
             attacker,
+            killer,
             victim_owner,
             victim_kind,
             ..
@@ -793,9 +794,11 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                 .players
                 .get(*victim_owner)
                 .is_some_and(|p| p.kind == PlayerKind::Barbarian);
-            let giant_robot = attacker
-                .and_then(|id| game.units.get(id))
-                .is_some_and(|u| u.kind == "giant_death_robot");
+            let giant_robot = killer.as_ref().map(|k| k.kind.as_str()).or_else(|| {
+                attacker
+                    .and_then(|id| game.units.get(id))
+                    .map(|u| u.kind.as_str())
+            }) == Some("giant_death_robot");
             moments.push((
                 *actor,
                 HistoricMoment::UnitKilled {
