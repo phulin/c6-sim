@@ -1883,6 +1883,10 @@ fn install_units(r: &mut Ruleset) {
                 condition: crate::rules::StartMovementCondition::OpenTerrain,
                 amount: 2,
             }),
+            "war_cart" => Some(crate::rules::StartMovementBonus {
+                condition: crate::rules::StartMovementCondition::OpenTerrain,
+                amount: 1,
+            }),
             "berserker" => Some(crate::rules::StartMovementBonus {
                 condition: crate::rules::StartMovementCondition::EnemyTerritory,
                 amount: 2,

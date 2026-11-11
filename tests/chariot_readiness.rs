@@ -1,0 +1,312 @@
+use c6_sim::{
+    Command, MovementPoints as Mp, Simulator, action_space,
+    content::stock_ruleset,
+    ids::{PlayerId, PlotId, UnitId},
+    model::{Feature, Terrain, Unit},
+    query, readiness,
+    rules::{StartMovementBonus, StartMovementCondition},
+    setup::{GameConfig, new_game},
+    systems::SystemCommand,
+    tactics::Command as Tactical,
+    visibility,
+};
+use std::sync::Arc;
+
+const A: PlayerId = PlayerId(0);
+const B: PlayerId = PlayerId(1);
+
+fn fixture() -> Simulator {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.units = Default::default();
+    game.systems.npc.villages.clear();
+    game.systems.geography = Default::default();
+    game.board.river_edges.clear();
+    game.board.cliff_edges.clear();
+    for (_, p) in game.players.iter_mut() {
+        p.units.clear();
+        p.known_cliff_edges.clear();
+        p.visible.extend(game.board.ids());
+        p.discovered = p.visible.clone();
+        p.research.selected = Some("pottery".into());
+        p.civic_research.selected = Some("code_of_laws".into());
+    }
+    for tile in &mut game.board.plots {
+        *tile = Default::default();
+    }
+    Simulator {
+        rules: Arc::new(rules),
+        game,
+    }
+}
+fn add(s: &mut Simulator, kind: &str) -> UnitId {
+    let id = s.game.units.insert(Unit {
+        owner: A,
+        kind: kind.into(),
+        plot: PlotId(0),
+        hp: 100,
+        movement: Mp::ZERO,
+        movement_start: Some(Mp::ZERO),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    s.game.players.get_mut(A).unwrap().units.push(id);
+    id
+}
+fn activate(s: &mut Simulator) {
+    s.execute(A, Command::EndTurn).unwrap();
+    s.execute(B, Command::EndTurn).unwrap();
+    assert_eq!(s.game.active_player, A);
+}
+fn budget(s: &Simulator, id: UnitId) -> Mp {
+    s.game.units.get(id).unwrap().movement
+}
+fn step(s: &mut Simulator, id: UnitId, to: PlotId) {
+    visibility::refresh_visibility(&s.rules, &mut s.game);
+    let cmd = Command::MoveUnit { unit: id, to };
+    let observed = visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
+    assert!(action_space::from_observation(&s.rules, &observed).contains(&cmd));
+    assert!(s.decision().legal_commands.contains(&cmd));
+    s.execute(A, cmd).unwrap();
+}
+fn no_step(s: &mut Simulator, id: UnitId, to: PlotId) {
+    let cmd = Command::MoveUnit { unit: id, to };
+    let observed = visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
+    assert!(!action_space::from_observation(&s.rules, &observed).contains(&cmd));
+    assert!(!s.decision().legal_commands.contains(&cmd));
+    let before = s.snapshot_json().unwrap();
+    assert!(s.execute(A, cmd).is_err());
+    assert_eq!(before, s.snapshot_json().unwrap());
+}
+
+#[test]
+fn installed_chariots_receive_and_spend_conditional_budget_with_snapshot_and_rng() {
+    for (kind, base) in [("heavy_chariot", 2), ("war_cart", 3)] {
+        let mut s = fixture();
+        let id = add(&mut s, kind);
+        let definition = &s.rules.units[kind];
+        assert_eq!(definition.movement, base);
+        assert_eq!(
+            definition.start_movement_bonus,
+            Some(StartMovementBonus {
+                condition: StartMovementCondition::OpenTerrain,
+                amount: 1,
+            })
+        );
+        activate(&mut s);
+        assert_eq!(budget(&s, id), Mp::from_whole(base + 1));
+        assert_eq!(
+            query::unit_stats(&s.rules, &s.game, id).unwrap().movement,
+            Mp::from_whole(base)
+        );
+        step(&mut s, id, PlotId(1));
+        // A changed current tile cannot revoke the historical activation grant.
+        s.game.board.get_mut(PlotId(1)).unwrap().feature = Some(Feature::Woods);
+        let json = s.snapshot_json().unwrap();
+        let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
+        let rng = s.game.rng.clone();
+        for i in 2..=base + 1 {
+            step(&mut s, id, PlotId(i as u32));
+            step(&mut restored, id, PlotId(i as u32));
+        }
+        assert_eq!(
+            s.snapshot_json().unwrap(),
+            restored.snapshot_json().unwrap()
+        );
+        assert_eq!(
+            s.game.units.get(id).unwrap().movement_start,
+            Some(Mp::from_whole(base + 1))
+        );
+        no_step(&mut s, id, PlotId(base as u32 + 2));
+        assert_eq!(s.game.rng, rng);
+    }
+}
+
+#[test]
+fn closed_starts_never_refund_on_entry_and_next_turn_reevaluates() {
+    for (kind, base) in [("heavy_chariot", 2), ("war_cart", 3)] {
+        for (feature, hills) in [
+            (Some(Feature::Woods), false),
+            (Some(Feature::Rainforest), false),
+            (Some(Feature::Marsh), false),
+            (None, true),
+        ] {
+            let mut s = fixture();
+            let id = add(&mut s, kind);
+            let tile = s.game.board.get_mut(PlotId(0)).unwrap();
+            tile.feature = feature;
+            tile.hills = hills;
+            activate(&mut s);
+            assert_eq!(budget(&s, id), Mp::from_whole(base));
+            for i in 1..=base {
+                step(&mut s, id, PlotId(i as u32));
+            }
+            no_step(&mut s, id, PlotId(base as u32 + 1));
+            activate(&mut s);
+            assert_eq!(budget(&s, id), Mp::from_whole(base + 1));
+        }
+    }
+}
+
+#[test]
+fn capabilities_are_authoritative_and_do_not_leak_to_other_template_uniques() {
+    for (kind, base) in [("heavy_chariot", 2), ("war_cart", 3)] {
+        let mut s = fixture();
+        let id = add(&mut s, kind);
+        Arc::make_mut(&mut s.rules)
+            .units
+            .get_mut(kind)
+            .unwrap()
+            .start_movement_bonus = None;
+        activate(&mut s);
+        assert_eq!(budget(&s, id), Mp::from_whole(base));
+        Arc::make_mut(&mut s.rules)
+            .units
+            .get_mut(kind)
+            .unwrap()
+            .start_movement_bonus = Some(StartMovementBonus {
+            condition: StartMovementCondition::OpenTerrain,
+            amount: 3,
+        });
+        activate(&mut s);
+        assert_eq!(budget(&s, id), Mp::from_whole(base + 3));
+    }
+    let rules = stock_ruleset();
+    assert_eq!(
+        rules.units["maryannu_chariot_archer"]
+            .start_movement_bonus
+            .unwrap()
+            .amount,
+        2
+    );
+    assert!(rules.units["knight"].start_movement_bonus.is_none());
+    assert!(rules.units["mamluk"].start_movement_bonus.is_none());
+}
+
+#[test]
+fn logistics_and_escorts_use_chariot_activation_budget() {
+    for (kind, base) in [("heavy_chariot", 2), ("war_cart", 3)] {
+        for mobility in [None, Some(false), Some(true)] {
+            let mut s = fixture();
+            let id = add(&mut s, kind);
+            s.game
+                .players
+                .get_mut(A)
+                .unwrap()
+                .policies
+                .insert("logistics".into());
+            s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(A);
+            let peer = mobility.map(|lend| {
+                Arc::make_mut(&mut s.rules)
+                    .units
+                    .get_mut(kind)
+                    .unwrap()
+                    .escort_mobility = lend;
+                let peer = add(&mut s, "builder");
+                s.execute(
+                    A,
+                    Command::System(SystemCommand::Tactics(Tactical::LinkEscort {
+                        military: id,
+                        civilian: peer,
+                    })),
+                )
+                .unwrap();
+                peer
+            });
+            activate(&mut s);
+            let expected = if mobility == Some(false) { 3 } else { base + 2 };
+            assert_eq!(budget(&s, id), Mp::from_whole(expected));
+            for i in 1..=expected {
+                step(&mut s, id, PlotId(i as u32));
+            }
+            no_step(&mut s, id, PlotId(expected as u32 + 1));
+            if let Some(peer) = peer {
+                assert_eq!(budget(&s, peer), Mp::ZERO);
+                assert_eq!(
+                    s.game.units.get(peer).unwrap().plot,
+                    PlotId(expected as u32)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn land_only_profile_and_feature_approximations_remain_shared() {
+    for (kind, base) in [("heavy_chariot", 2), ("war_cart", 3)] {
+        let mut s = fixture();
+        let id = add(&mut s, kind);
+        let rng = s.game.rng.clone();
+        for feature in [
+            None,
+            Some(Feature::Floodplains),
+            Some(Feature::Oasis),
+            Some(Feature::Geothermal),
+        ] {
+            s.game.board.get_mut(PlotId(0)).unwrap().feature = feature;
+            assert_eq!(
+                readiness::movement_allowance(&s.rules, &s.game, id),
+                Mp::from_whole(base + 1)
+            );
+        }
+        s.game.units.get_mut(id).unwrap().embarked = true;
+        assert_eq!(
+            readiness::movement_allowance(&s.rules, &s.game, id),
+            Mp::from_whole(base)
+        );
+        s.game.units.get_mut(id).unwrap().embarked = false;
+        for terrain in [Terrain::Coast, Terrain::Ocean, Terrain::Mountain] {
+            s.game.board.get_mut(PlotId(0)).unwrap().terrain = terrain;
+            assert_eq!(
+                readiness::movement_allowance(&s.rules, &s.game, id),
+                Mp::from_whole(base)
+            );
+        }
+        assert_eq!(s.game.rng, rng);
+    }
+}
+
+#[test]
+fn generated_horse_camp_chariots_receive_same_deployment_readiness() {
+    use c6_sim::{
+        model::{Player, PlayerKind},
+        npc,
+    };
+    let mut s = fixture();
+    let owner = s.game.players.insert(Player {
+        kind: PlayerKind::Barbarian,
+        alive: true,
+        civilization: "barbarian".into(),
+        ..Default::default()
+    });
+    let home = PlotId(50);
+    npc::place_camp(&mut s.game, home).unwrap();
+    let turn = s.game.turn;
+    let camp = s.game.world.camps.get_mut(&home).unwrap();
+    camp.kind = npc::CampKind::Horse;
+    camp.next_spawn_turn = turn;
+    let rng = s.game.rng.clone();
+    npc::on_round(&s.rules, &mut s.game);
+    let (id, unit) = s
+        .game
+        .units
+        .iter()
+        .find(|(_, u)| u.owner == owner && u.kind == "heavy_chariot")
+        .unwrap();
+    assert_eq!(unit.movement, Mp::from_whole(3));
+    assert_eq!(unit.movement_start, Some(Mp::from_whole(3)));
+    assert_eq!(
+        readiness::movement_allowance(&s.rules, &s.game, id),
+        unit.movement
+    );
+    assert_eq!(s.game.rng, rng);
+}

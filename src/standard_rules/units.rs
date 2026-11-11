@@ -158,6 +158,12 @@ pub(super) fn install(rules: &mut Ruleset) {
                     }
                     modes
                 },
+                start_movement_bonus: (id == "heavy_chariot").then_some(
+                    crate::rules::StartMovementBonus {
+                        condition: crate::rules::StartMovementCondition::OpenTerrain,
+                        amount: 1,
+                    },
+                ),
                 name: name.into(),
                 era,
                 class,
