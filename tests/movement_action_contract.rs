@@ -34,6 +34,8 @@ fn fixture() -> (Simulator, UnitId) {
         player.cities.clear();
         player.met.clear();
     }
+    game.board.cliff_edges.clear();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     for tile in &mut game.board.plots {
         *tile = Plot {
             terrain: Terrain::Grassland,
@@ -41,6 +43,7 @@ fn fixture() -> (Simulator, UnitId) {
         };
     }
     game.board.river_edges.clear();
+    game.board.cliff_edges.clear();
     game.board.get_mut(TO).unwrap().owner = Some(OWNER);
     game.players
         .get_mut(OWNER)

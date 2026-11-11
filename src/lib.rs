@@ -65,6 +65,7 @@ pub mod production;
 pub mod unit_economy;
 pub mod unit_orders;
 
+pub mod cliffs;
 pub mod founding;
 
 pub mod formation_production;

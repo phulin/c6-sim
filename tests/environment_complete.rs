@@ -542,6 +542,8 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
             DisasterKind::Hurricane | DisasterKind::Storm => Terrain::Coast,
             _ => Terrain::Grassland,
         };
+        g.board.cliff_edges.clear();
+        for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
         for p in &mut g.board.plots {
             p.terrain = terrain;
             p.river = kind == DisasterKind::Flood;
@@ -900,6 +902,8 @@ fn bath_protects_connected_river_adds_city_faith_and_dam_only_stops_drought_food
     assert_eq!(g.cities.get(c).unwrap().population, 6);
     assert_eq!(g.systems.environment.hazards[&plot].fertility.faith, 100);
     assert_eq!(g.systems.environment.hazards[&plot].fertility.food, 50);
+    g.board.cliff_edges.clear();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     for tile in &mut g.board.plots {
         tile.terrain = Terrain::Grassland;
         tile.river = false;

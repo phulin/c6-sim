@@ -158,6 +158,7 @@ pub fn place_wonder(
             t.terrain = Terrain::Coast;
         }
     }
+    crate::cliffs::reconcile(&mut game.board);
     if d.habitat == Habitat::InlandLake {
         for p in &tiles {
             game.systems.geography.continents.remove(p);

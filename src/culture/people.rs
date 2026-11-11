@@ -378,6 +378,127 @@ pub(super) fn on_recruit(game: &mut Game, actor: PlayerId, d: &PersonDef, points
     );
 }
 
+pub(crate) fn person_is_admiral(person: &Person) -> bool {
+    roster()
+        .iter()
+        .any(|d| d.id == person.definition && d.class == Class::Admiral)
+}
+fn person_deck_edge(
+    rules: &Ruleset,
+    game: &Game,
+    person: &Person,
+    from: PlotId,
+    to: PlotId,
+) -> bool {
+    !person_is_admiral(person)
+        && !person.embarked(game)
+        && crate::bridges::land_edge(rules, game, from, to)
+}
+/// Common pure edge pricing for retained on-map people and observed decisions.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn person_surface_cost(
+    from: &Plot,
+    to: &Plot,
+    river: bool,
+    admiral: bool,
+    embarked: bool,
+    deck_edge: bool,
+    facility: bool,
+    shore_discount: bool,
+) -> crate::MovementPoints {
+    use crate::MovementPoints as Mp;
+    let from_water = crate::query::is_water(from) && embarked;
+    let to_water = crate::query::is_water(to) && !deck_edge;
+    if admiral {
+        return Mp::ONE;
+    }
+    if deck_edge {
+        let route = |p: &Plot| {
+            if crate::query::is_water(p) {
+                crate::RouteTier::Modern
+            } else if p.pillaged {
+                crate::RouteTier::None
+            } else {
+                p.road
+            }
+        };
+        return route(from).edge_cost(route(to), river).unwrap_or(Mp::ONE);
+    }
+    if from_water != to_water {
+        return Mp::from_whole(if facility || shore_discount { 1 } else { 3 });
+    }
+    if from_water || to_water {
+        return Mp::ONE;
+    }
+    person_step_cost(from, to, river)
+}
+pub fn person_move_cost(
+    rules: &Ruleset,
+    game: &Game,
+    index: u32,
+    to: PlotId,
+) -> crate::MovementPoints {
+    let invalid = crate::MovementPoints::from_whole(i32::MAX);
+    let Some(p) = game.systems.culture.people.get(index as usize) else {
+        return invalid;
+    };
+    let Some((from, _)) = p.position(game) else {
+        return invalid;
+    };
+    let Some((a, b)) = game.board.get(from).zip(game.board.get(to)) else {
+        return crate::MovementPoints::from_whole(i32::MAX);
+    };
+    let shore_discount = game.players.get(p.owner).is_some_and(|owner| {
+        crate::civilization::traits::has(rules, owner, crate::civilization::traits::Trait::Knarr)
+    });
+    person_surface_cost(
+        a,
+        b,
+        game.board.is_river_crossing(from, to),
+        person_is_admiral(p),
+        p.embarked(game),
+        person_deck_edge(rules, game, p, from, to),
+        crate::query::movement::embark_facility(game, a)
+            || crate::query::movement::embark_facility(game, b),
+        shore_discount,
+    )
+}
+/// Traversal retains deck versus underpass identity; teleportation is separate.
+pub fn move_person_step(
+    rules: &Ruleset,
+    game: &mut Game,
+    index: u32,
+    to: PlotId,
+    movement: crate::MovementPoints,
+) {
+    let p = &game.systems.culture.people[index as usize];
+    let (from, _) = p.position(game).expect("mobile person");
+    let embarked = !person_is_admiral(p)
+        && game.board.get(to).is_some_and(crate::query::is_water)
+        && (p.embarked(game) || !person_deck_edge(rules, game, p, from, to));
+    move_person_to(game, index, to, movement);
+    match &mut game.systems.culture.people[index as usize].location {
+        PersonLocation::OnMap {
+            embarked: retained, ..
+        } => *retained = embarked,
+        PersonLocation::Unit(id) => game.units.get_mut(*id).unwrap().embarked = embarked,
+        PersonLocation::Retired => unreachable!("mobile person"),
+    }
+}
+/// Forced loss of a land surface follows the existing bridge unit evacuation profile.
+pub(crate) fn embark_people_at(game: &mut Game, plot: PlotId) {
+    for p in &mut game.systems.culture.people {
+        if !person_is_admiral(p)
+            && let PersonLocation::OnMap {
+                plot: at, embarked, ..
+            } = &mut p.location
+            && *at == plot
+        {
+            *embarked = true;
+        }
+    }
+}
+
 pub fn can_move(rules: &Ruleset, game: &Game, actor: PlayerId, person: u32, to: PlotId) -> bool {
     let Some(p) = game.systems.culture.people.get(person as usize) else {
         return false;
@@ -385,12 +506,34 @@ pub fn can_move(rules: &Ruleset, game: &Game, actor: PlayerId, person: u32, to: 
     let Some((current, movement)) = p.on_map() else {
         return false;
     };
+    let admiral = person_is_admiral(p);
+    let transition = !admiral
+        && p.embarked(game)
+            != (game.board.get(to).is_some_and(crate::query::is_water)
+                && !person_deck_edge(rules, game, p, current, to));
     p.owner == actor
         && p.charges > 0
-        && movement.can_step(
-            person_move_cost(game, person, to),
-            crate::MovementPoints::from_whole(4),
-        )
+        && (transition && !movement.is_empty()
+            || movement.can_step(
+                person_move_cost(rules, game, person, to),
+                crate::MovementPoints::from_whole(4),
+            ))
+        && (!admiral || crate::canals::naval_edge(rules, game, current, to))
+        && (person_is_admiral(p)
+            || !crate::cliffs::surface_blocked(
+                game,
+                actor,
+                current,
+                to,
+                p.embarked(game),
+                game.board.get(to).is_some_and(crate::query::is_water)
+                    && !person_deck_edge(rules, game, p, current, to),
+            ))
+        && (person_is_admiral(p)
+            || p.embarked(game)
+            || !crate::bridges::deck(rules, game, current)
+            || game.board.get(to).is_some_and(crate::query::is_water)
+            || person_deck_edge(rules, game, p, current, to))
         && game.board.neighbors(current).contains(&to)
         && game
             .players
@@ -398,13 +541,15 @@ pub fn can_move(rules: &Ruleset, game: &Game, actor: PlayerId, person: u32, to: 
             .is_some_and(|a| a.visible.contains(&to))
         && game.board.get(to).is_some_and(|t| {
             t.terrain != Terrain::Mountain
-                && person_terrain_access(game, p, t)
+                && (person_deck_edge(rules, game, p, current, to)
+                    || person_terrain_access(game, p, t))
                 && (roster()
                     .iter()
                     .find(|d| d.id == p.definition)
                     .is_none_or(|d| d.class != Class::Admiral)
                     || crate::query::is_water(t)
-                    || t.city.is_some())
+                    || t.city.is_some()
+                    || crate::canals::naval_passage(rules, game, to))
                 && (t.owner.is_none_or(|o| o == actor)
                     || matches!(p.definition.as_str(), "matthew_perry" | "zhou_daguan")
                     || t.owner.is_some_and(|o| {
@@ -1993,25 +2138,6 @@ pub fn transfer_person_destination(game: &Game, person: u32, city: CityId) -> Op
         Some(c.plot)
     }
 }
-pub fn person_move_cost(game: &Game, person: u32, to: PlotId) -> crate::MovementPoints {
-    use crate::MovementPoints;
-    let invalid = MovementPoints::from_whole(i32::MAX);
-    let Some(p) = game.systems.culture.people.get(person as usize) else {
-        return invalid;
-    };
-    let Some(t) = game.board.get(to) else {
-        return invalid;
-    };
-    let Some((current, _)) = p.position(game) else {
-        return invalid;
-    };
-    let Some(from) = game.board.get(current) else {
-        return invalid;
-    };
-    let river = game.board.is_river_crossing(current, to);
-    person_step_cost(from, t, river)
-}
-
 pub(crate) fn person_step_cost(from: &Plot, to: &Plot, river: bool) -> crate::MovementPoints {
     crate::query::movement::route_edge_cost(from, to, river).unwrap_or_else(|| {
         crate::MovementPoints::from_whole(
@@ -2139,7 +2265,10 @@ pub fn on_hostile_person_entry_on_surface(
                     PersonLocation::Unit(id) => game.units.get(id).is_some_and(|u| {
                         crate::bridges::deck_unit(rules, &u.kind, u.embarked) == deck
                     }),
-                    _ => false,
+                    PersonLocation::OnMap { embarked, .. } => {
+                        (!person_is_admiral(p) && !embarked) == deck
+                    }
+                    PersonLocation::Retired => false,
                 })
                 && person_active(game, p)
                 && p.position(game).is_some_and(|(current, _)| current == plot)
@@ -2351,20 +2480,30 @@ pub enum PersonLocation {
     OnMap {
         plot: PlotId,
         movement: crate::MovementPoints,
+        /// Land-person transport surface, retained even on bridge Coast tiles.
+        /// Admirals are maritime units and always keep this false.
+        embarked: bool,
     },
     Unit(UnitId),
     Retired,
 }
 impl Person {
+    pub fn embarked(&self, game: &Game) -> bool {
+        match self.location {
+            PersonLocation::OnMap { embarked, .. } => embarked,
+            PersonLocation::Unit(id) => game.units.get(id).is_some_and(|u| u.embarked),
+            PersonLocation::Retired => false,
+        }
+    }
     pub fn on_map(&self) -> Option<(PlotId, crate::MovementPoints)> {
         match self.location {
-            PersonLocation::OnMap { plot, movement } => Some((plot, movement)),
+            PersonLocation::OnMap { plot, movement, .. } => Some((plot, movement)),
             _ => None,
         }
     }
     pub fn position(&self, game: &Game) -> Option<(PlotId, crate::MovementPoints)> {
         match self.location {
-            PersonLocation::OnMap { plot, movement } => Some((plot, movement)),
+            PersonLocation::OnMap { plot, movement, .. } => Some((plot, movement)),
             PersonLocation::Unit(id) => game.units.get(id).map(|u| (u.plot, u.movement)),
             PersonLocation::Retired => None,
         }
@@ -2385,16 +2524,22 @@ pub fn person_active(game: &Game, p: &Person) -> bool {
     }
 }
 pub fn move_person_to(game: &mut Game, index: u32, plot: PlotId, movement: crate::MovementPoints) {
+    let embarked = !person_is_admiral(&game.systems.culture.people[index as usize])
+        && game.board.get(plot).is_some_and(crate::query::is_water);
     match game.systems.culture.people[index as usize].location {
         PersonLocation::Unit(id) => {
             let u = game.units.get_mut(id).unwrap();
             u.mark_activity();
             u.plot = plot;
+            u.embarked = embarked;
             u.movement = movement;
         }
         PersonLocation::OnMap { .. } => {
-            game.systems.culture.people[index as usize].location =
-                PersonLocation::OnMap { plot, movement }
+            game.systems.culture.people[index as usize].location = PersonLocation::OnMap {
+                plot,
+                movement,
+                embarked,
+            }
         }
         PersonLocation::Retired => unreachable!("validated mobile person"),
     }

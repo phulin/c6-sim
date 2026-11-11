@@ -182,6 +182,16 @@ pub fn find_itinerary(
             }
             let tunnel = crate::movement::tunnel_portal(tile);
             for next_sea in modes(rules, game, next) {
+                if sea != next_sea
+                    && player
+                        .known_cliff_edges
+                        .get(&crate::cliffs::edge(plot, next))
+                        == Some(&true)
+                    && !crate::cliffs::harbor(game, actor, plot)
+                    && !crate::cliffs::harbor(game, actor, next)
+                {
+                    continue;
+                }
                 if !step_allowed(rules, game, actor, from, to, (plot, sea), (next, next_sea)) {
                     continue;
                 }

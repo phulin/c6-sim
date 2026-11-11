@@ -39,6 +39,7 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
         ],
     )
     .unwrap();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     g.board = Board::new(
         12,
         12,

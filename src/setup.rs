@@ -116,6 +116,7 @@ fn place_ocean_starts(rules: &Ruleset, game: &mut Game, land_starts: &[PlotId]) 
     while let Some(p) = frontier.pop_front() {
         for n in board.neighbors(p) {
             if steps[n.0 as usize] == u32::MAX
+                && !board.has_cliff(p, n)
                 && crate::query::is_water(board.get(n).unwrap())
                 && open(n)
             {
@@ -350,6 +351,7 @@ pub fn new_game_with_roster(
         }
         starts.push(p);
     }
+    crate::cliffs::generate(&mut board, &mut rng.map);
     if config.max_religions == Some(0) {
         return Err("religion limit must be positive".into());
     }
@@ -450,33 +452,39 @@ pub fn new_game_with_roster(
                 let charges = def
                     .charges
                     .saturating_add(crate::civilization::unit_charge_bonus(rules, player, kind));
-                crate::lifecycle::insert_unit(&mut game, Unit {
-                    owner,
-                    kind: kind.into(),
-                    plot: *start,
-                    hp: 100,
-                    movement: crate::MovementPoints::from_whole(def.movement),
-                    attacks_remaining: 1,
-                    charges,
-                    ..Unit::default()
-                });
+                crate::lifecycle::insert_unit(
+                    &mut game,
+                    Unit {
+                        owner,
+                        kind: kind.into(),
+                        plot: *start,
+                        hp: 100,
+                        movement: crate::MovementPoints::from_whole(def.movement),
+                        attacks_remaining: 1,
+                        charges,
+                        ..Unit::default()
+                    },
+                );
             }
         } else {
             let territory = std::iter::once(*start)
                 .chain(game.board.neighbors(*start))
                 .collect();
-            let city = crate::lifecycle::insert_city(&mut game, City {
-                owner,
-                founder: owner,
-                name: format!("City State {}", i + 1 - config.major_players as usize),
-                plot: *start,
-                population: 1,
-                territory,
-                hp: 200,
-                loyalty: 100,
-                founded_turn: 1,
-                ..City::default()
-            });
+            let city = crate::lifecycle::insert_city(
+                &mut game,
+                City {
+                    owner,
+                    founder: owner,
+                    name: format!("City State {}", i + 1 - config.major_players as usize),
+                    plot: *start,
+                    population: 1,
+                    territory,
+                    hp: 200,
+                    loyalty: 100,
+                    founded_turn: 1,
+                    ..City::default()
+                },
+            );
             let district = game.districts.insert(District {
                 city,
                 kind: "city_center".into(),
@@ -488,15 +496,18 @@ pub fn new_game_with_roster(
             t.city = Some(city);
             t.district = Some(district);
             crate::capital::city_founded(&mut game, owner, city);
-            crate::lifecycle::insert_unit(&mut game, Unit {
-                owner,
-                kind: "warrior".into(),
-                plot: *start,
-                hp: 100,
-                movement: crate::MovementPoints::from_whole(warrior.movement),
-                attacks_remaining: 1,
-                ..Unit::default()
-            });
+            crate::lifecycle::insert_unit(
+                &mut game,
+                Unit {
+                    owner,
+                    kind: "warrior".into(),
+                    plot: *start,
+                    hp: 100,
+                    movement: crate::MovementPoints::from_whole(warrior.movement),
+                    attacks_remaining: 1,
+                    ..Unit::default()
+                },
+            );
         }
     }
     if config.barbarians {
@@ -597,5 +608,69 @@ mod ocean_tests {
             place_ocean_starts(&rules, &mut custom, &[anchor]);
             assert_eq!(serde_json::to_string(&custom).unwrap(), before);
         }
+    }
+    #[test]
+    fn kupe_ocean_placement_requires_a_cliff_accessible_landing() {
+        let rules = Ruleset::stock();
+        let roster = [CivilizationSelection {
+            civilization: "maori".into(),
+            leader: "kupe".into(),
+        }];
+        let mut game = new_game_with_roster(
+            &rules,
+            GameConfig {
+                major_players: 1,
+                city_states: 0,
+                barbarians: false,
+                tribal_villages: false,
+                ..Default::default()
+            },
+            &roster,
+        )
+        .unwrap();
+        game.board = Board::new(
+            12,
+            12,
+            true,
+            Plot {
+                terrain: Terrain::Ocean,
+                ..Default::default()
+            },
+        );
+        let anchor = PlotId(0);
+        let island = PlotId(65);
+        game.board.get_mut(anchor).unwrap().terrain = Terrain::Grassland;
+        *game.board.get_mut(island).unwrap() = Plot {
+            hills: true,
+            ..Default::default()
+        };
+        for next in game.board.neighbors(island) {
+            game.board.get_mut(next).unwrap().terrain = Terrain::Coast;
+            assert!(game.board.set_cliff(island, next, true));
+        }
+        game.systems.geography.wonders.clear();
+        game.world.camps.clear();
+        game.systems.npc.villages.clear();
+        for (_, u) in game.units.iter_mut() {
+            u.plot = anchor;
+            u.embarked = false;
+        }
+        let rng = game.rng.clone();
+        place_ocean_starts(&rules, &mut game, &[anchor]);
+        assert!(
+            game.units
+                .iter()
+                .all(|(_, u)| u.plot == anchor && !u.embarked)
+        );
+        let exit = game.board.neighbors(island)[0];
+        game.board.set_cliff(island, exit, false);
+        place_ocean_starts(&rules, &mut game, &[anchor]);
+        assert!(
+            game.units
+                .iter()
+                .all(|(_, u)| u.embarked
+                    && game.board.get(u.plot).unwrap().terrain == Terrain::Ocean)
+        );
+        assert_eq!(game.rng, rng);
     }
 }

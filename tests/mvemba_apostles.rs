@@ -25,6 +25,7 @@ fn fixture(leader: &str) -> (Simulator, CityId, ReligionId) {
         },
     )
     .unwrap();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     game.board = Board::new(
         12,
         12,

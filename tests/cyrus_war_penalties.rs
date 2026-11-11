@@ -28,10 +28,13 @@ fn fixture(cyrus: bool) -> (Simulator, CityId, UnitId) {
     game.units = Default::default();
     game.cities = Default::default();
     game.districts = Default::default();
+    game.board.cliff_edges.clear();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     for tile in &mut game.board.plots {
         *tile = Plot::default();
     }
     game.board.river_edges.clear();
+    game.board.cliff_edges.clear();
     for (_, p) in game.players.iter_mut() {
         p.units.clear();
         p.cities.clear();

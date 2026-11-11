@@ -346,8 +346,18 @@ pub fn validate_state(game: &Game) -> Vec<String> {
                     person.charges <= max
                         && (person.charge_grants.is_empty() || d.class == Class::Engineer)
                         && match person.location {
-                            PersonLocation::OnMap { plot, .. } => {
-                                person.charges > 0 && game.board.get(plot).is_some()
+                            PersonLocation::OnMap { plot, embarked, .. } => {
+                                person.charges > 0
+                                    && game.board.get(plot).is_some_and(|tile| {
+                                        if d.class == Class::Admiral {
+                                            !embarked
+                                        } else if embarked {
+                                            crate::query::is_water(tile)
+                                        } else {
+                                            !crate::query::is_water(tile)
+                                                || game.world.wonder_sites.get(&plot).is_some_and(|s| s.status == crate::production::ConstructionStatus::Complete && matches!(s.layout, WonderLayout::Bridge {..}))
+                                        }
+                                    })
                             }
                             PersonLocation::Unit(unit) => {
                                 d.class == Class::Prophet

@@ -44,6 +44,8 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
         .unwrap();
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
+    sim.game.board.cliff_edges.clear();
+    for (_, player) in sim.game.players.iter_mut() { player.known_cliff_edges.clear(); }
     for tile in &mut sim.game.board.plots {
         tile.resource = None;
     }

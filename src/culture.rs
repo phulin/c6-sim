@@ -594,9 +594,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             move_person_to(game, person, plot, crate::MovementPoints::ZERO);
         }
         Command::MovePerson { person, to } => {
-            let cost = person_move_cost(game, person, to);
+            let cost = person_move_cost(rules, game, person, to);
             let movement = person_position(game, person).unwrap().1;
-            move_person_to(game, person, to, movement.spend(cost));
+            move_person_step(rules, game, person, to, movement.spend(cost));
         }
         Command::PurchaseNaturalist { city } => {
             let cost = naturalist_cost(rules, game, actor);
@@ -675,6 +675,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 charges,
                 location: linked_unit.map(PersonLocation::Unit).unwrap_or_else(|| {
                     PersonLocation::OnMap {
+                        embarked: false,
                         plot: game
                             .players
                             .get(actor)

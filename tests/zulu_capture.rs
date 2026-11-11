@@ -30,6 +30,8 @@ fn scenario(naval: bool, size: u8, civics: &[&str]) -> (Simulator, UnitId, CityI
         p.visible
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
     }
+    g.board.cliff_edges.clear();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     for p in &mut g.board.plots {
         p.terrain = Terrain::Grassland;
         p.feature = None;

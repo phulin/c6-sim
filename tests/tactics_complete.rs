@@ -27,6 +27,8 @@ fn fixture() -> (Ruleset, Game) {
         p.visible
             .extend((0..g.board.plots.len()).map(|i| PlotId(i as u32)));
     }
+    g.board.cliff_edges.clear();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     for t in &mut g.board.plots {
         t.terrain = Terrain::Grassland;
         t.feature = None;

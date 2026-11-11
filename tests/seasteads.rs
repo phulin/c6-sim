@@ -377,6 +377,7 @@ fn custom_definition_keys_and_modified_effects_are_authoritative_and_pure() {
 fn tiny_wrapped_boards_count_each_physical_neighbor_once() {
     let (sim, _, _, _, _) = fixture();
     let mut game = sim.game;
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     game.board = Board::new(1, 2, true, Plot::default());
     install(&mut game, PlotId(0), "seastead");
     install(&mut game, PlotId(1), "fishing_boats");

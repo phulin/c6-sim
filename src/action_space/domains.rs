@@ -106,6 +106,9 @@ fn observed_member_can_enter(
     plot: PlotId,
     active_traders: &BTreeSet<UnitId>,
 ) -> bool {
+    if crate::cliffs::observed_blocked(rules, o, id, unit, plot) {
+        return false;
+    }
     let Some(tile) = o.known_tiles.get(&plot) else {
         return true;
     };

@@ -373,7 +373,14 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         } else {
             r.path_index + 1
         };
-        if !path::step_allowed(
+        if crate::cliffs::surface_blocked(
+            game,
+            actor,
+            r.path[r.path_index],
+            r.path[next_index],
+            r.domain_at(game, r.path_index) == RouteDomain::Sea,
+            r.domain_at(game, next_index) == RouteDomain::Sea,
+        ) || !path::step_allowed(
             rules,
             game,
             actor,

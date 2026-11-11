@@ -21,6 +21,7 @@ fn fixture() -> (Ruleset, Game, CityId) {
         },
     )
     .unwrap();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     game.board = Board::new(12, 10, false, Plot::default());
     game.cities = Store::new();
     game.districts = Store::new();
@@ -44,6 +45,8 @@ fn fixture() -> (Ruleset, Game, CityId) {
     });
     game.players.get_mut(PlayerId(0)).unwrap().cities.push(city);
     game.players.get_mut(PlayerId(0)).unwrap().capital = Some(city);
+    game.board.cliff_edges.clear();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     for plot in &mut game.board.plots {
         plot.owner = Some(PlayerId(0));
     }
@@ -311,6 +314,8 @@ fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
         1
     );
     // Block every land deployment tile: the free army is retained as typed pending rewards.
+    g.board.cliff_edges.clear();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     for plot in &mut g.board.plots {
         plot.terrain = Terrain::Mountain;
     }
@@ -323,6 +328,8 @@ fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
         ordinary::pending_unit_grants(&restored, PlayerId(0)).len(),
         3
     );
+    restored.board.cliff_edges.clear();
+    for (_, player) in restored.players.iter_mut() { player.known_cliff_edges.clear(); }
     for plot in &mut restored.board.plots {
         plot.terrain = Terrain::Grassland;
     }

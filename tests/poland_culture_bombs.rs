@@ -82,6 +82,7 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
         },
     )
     .unwrap();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     g.board = Board::new(14, 10, false, Plot::default());
     g.units = Default::default();
     g.systems.geography.unit_gifts.clear();

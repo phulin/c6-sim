@@ -48,6 +48,8 @@ fn fixture() -> Simulator {
         player.discovered.clear();
         player.known_plots.clear();
     }
+    game.board.cliff_edges.clear();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     for tile in &mut game.board.plots {
         tile.terrain = Terrain::Grassland;
         tile.hills = false;

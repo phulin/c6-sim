@@ -452,15 +452,56 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
                 continue;
             };
             let edge = (current.min(to), current.max(to));
-            if let Some(from) = o.known_tiles.get(&current)
-                && !movement.can_step(
-                    super::people::person_step_cost(from, t, o.known_river_edges.contains(&edge)),
-                    crate::MovementPoints::from_whole(4),
-                )
+            let embarked = match p.location {
+                PersonLocation::OnMap { embarked, .. } => embarked,
+                _ => false,
+            };
+            let deck_edge = d.class != Class::Admiral
+                && !embarked
+                && crate::bridges::observed_land_edge(rules, o, current, to);
+            if d.class != Class::Admiral
+                && (crate::cliffs::observed_surface_blocked(
+                    o,
+                    current,
+                    to,
+                    embarked,
+                    crate::query::is_water(t) && !deck_edge,
+                ) || !embarked
+                    && crate::bridges::observed_deck(rules, o, current)
+                    && !crate::query::is_water(t)
+                    && !deck_edge)
             {
                 continue;
             }
-            let water = crate::query::is_water(t);
+            let transition =
+                d.class != Class::Admiral && embarked != (crate::query::is_water(t) && !deck_edge);
+            if let Some(from) = o.known_tiles.get(&current)
+                && !(transition && !movement.is_empty()
+                    || movement.can_step(
+                        super::people::person_surface_cost(
+                            from,
+                            t,
+                            o.known_river_edges.contains(&edge),
+                            d.class == Class::Admiral,
+                            embarked,
+                            deck_edge,
+                            o.embark_facilities.contains(&current)
+                                || o.embark_facilities.contains(&to),
+                            crate::civilization::traits::has(
+                                rules,
+                                &o.player,
+                                crate::civilization::traits::Trait::Knarr,
+                            ),
+                        ),
+                        crate::MovementPoints::from_whole(4),
+                    ))
+            {
+                continue;
+            }
+            if d.class == Class::Admiral && !crate::canals::observed_naval_edge(o, current, to) {
+                continue;
+            }
+            let water = crate::query::is_water(t) && !deck_edge;
             if t.terrain == Terrain::Mountain
                 || water
                     && d.class != Class::Admiral
@@ -468,7 +509,10 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
                 || t.terrain == Terrain::Ocean
                     && !o.player.technologies.contains("cartography")
                     && !(d.class == Class::Admiral && facts.naval_ocean_access)
-                || d.class == Class::Admiral && !water && t.city.is_none()
+                || d.class == Class::Admiral
+                    && !water
+                    && t.city.is_none()
+                    && !crate::canals::observed_naval_passage(rules, o, to)
             {
                 continue;
             }

@@ -26,11 +26,14 @@ fn fixture() -> (Ruleset, Game) {
     g.units = Default::default();
     g.systems.geography = Default::default();
     g.board.river_edges.clear();
+    g.board.cliff_edges.clear();
     for (_, p) in g.players.iter_mut() {
         p.units.clear();
         p.visible
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
     }
+    g.board.cliff_edges.clear();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     for p in &mut g.board.plots {
         p.terrain = Terrain::Grassland;
         p.feature = None;

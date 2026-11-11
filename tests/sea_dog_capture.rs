@@ -47,6 +47,8 @@ fn fixture() -> (Ruleset, Game) {
         p.visible
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
     }
+    g.board.cliff_edges.clear();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     for p in &mut g.board.plots {
         *p = Plot {
             terrain: Terrain::Coast,

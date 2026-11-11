@@ -114,6 +114,8 @@ pub struct Board {
     pub height: u32,
     pub wrap_x: bool,
     pub plots: Vec<crate::model::Plot>,
+    #[serde(default)]
+    pub cliff_edges: std::collections::BTreeSet<(PlotId, PlotId)>,
     pub river_edges: std::collections::BTreeSet<(PlotId, PlotId)>,
 }
 impl Board {
@@ -129,6 +131,7 @@ impl Board {
             wrap_x,
             plots: vec![plot; len],
             river_edges: Default::default(),
+            cliff_edges: Default::default(),
         }
     }
     pub fn geometry(&self) -> HexGeometry {
@@ -185,6 +188,23 @@ impl Board {
     }
     pub fn has_river(&self, id: PlotId) -> bool {
         self.river_edges.iter().any(|&(a, b)| a == id || b == id)
+    }
+    /// A physical shared shoreline edge; either endpoint order is accepted.
+    /// Invalid, nonadjacent and non-hill/Coast additions are rejected unchanged.
+    pub fn set_cliff(&mut self, a: PlotId, b: PlotId, present: bool) -> bool {
+        if !self.neighbors(a).contains(&b) || present && !crate::cliffs::eligible(self, a, b) {
+            return false;
+        }
+        let edge = crate::cliffs::edge(a, b);
+        if present {
+            self.cliff_edges.insert(edge);
+        } else {
+            self.cliff_edges.remove(&edge);
+        }
+        true
+    }
+    pub fn has_cliff(&self, a: PlotId, b: PlotId) -> bool {
+        self.cliff_edges.contains(&crate::cliffs::edge(a, b))
     }
     pub fn ids(&self) -> impl Iterator<Item = PlotId> + '_ {
         (0..self.plots.len()).map(|n| PlotId(n as u32))

@@ -21,6 +21,7 @@ fn fixture() -> (Ruleset, Game, CityId, DistrictId) {
         },
     )
     .unwrap();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     game.board = Board::new(8, 8, false, Plot::default());
     game.board.get_mut(PlotId(1)).unwrap().terrain = Terrain::Coast;
     let city = game.cities.insert(City {

@@ -596,6 +596,8 @@ fn original_destruction_by_founding_volcano_and_sea_rise_is_durable() {
 fn history_is_the_only_climate_count_authority_and_snapshot_mismatch_rejects() {
     let (mut sim, actor, _, builder, plot) = fixture();
     // This synthetic map declares all existing vegetation second-growth and one original.
+    sim.game.board.cliff_edges.clear();
+    for (_, player) in sim.game.players.iter_mut() { player.known_cliff_edges.clear(); }
     for tile in &mut sim.game.board.plots {
         tile.original_vegetation = OriginalVegetation::Absent;
     }

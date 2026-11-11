@@ -34,10 +34,13 @@ fn fixture() -> Simulator {
         player.visible.extend(game.board.ids());
         player.technologies.insert("shipbuilding".into());
     }
+    game.board.cliff_edges.clear();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     for plot in &mut game.board.plots {
         *plot = Default::default();
     }
     game.board.river_edges.clear();
+    game.board.cliff_edges.clear();
     Simulator::new(rules.into(), game).unwrap()
 }
 

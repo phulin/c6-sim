@@ -358,6 +358,8 @@ fn empty_world() -> (c6_sim::rules::Ruleset, Game) {
     for (_, p) in game.players.iter_mut() {
         p.units.clear();
     }
+    game.board.cliff_edges.clear();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     for plot in game.board.plots.iter_mut().take(20) {
         plot.terrain = Terrain::Grassland;
         plot.hills = false;

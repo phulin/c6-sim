@@ -271,6 +271,9 @@ pub(crate) fn prepare_step(
             {
                 return Err("movement participant cannot reach destination".into());
             }
+            if crate::cliffs::known_blocked(rules, game, member, to) {
+                return Err("known cliff blocks movement".into());
+            }
             if let Some(tile) = player.known_plots.get(&to) {
                 let capabilities = super::movement_capabilities(rules, game, member)
                     .ok_or("unknown movement capabilities")?;
@@ -645,6 +648,9 @@ pub fn observed_affordability(
             full(id, unit).map(|allowance| allowance.with_whole_bonus(delta)),
         )
     };
+    if crate::cliffs::observed_blocked(rules, observation, id, unit, to) {
+        return Affordability::Unaffordable;
+    }
     let own = cost(id, unit);
     let own_affordability = affordability(own, id, unit);
     let Some(tactics) = &observation.domains.tactics else {
@@ -656,7 +662,8 @@ pub fn observed_affordability(
     let Some(peer) = own_unit(escort) else {
         return own_affordability.and(Affordability::Unresolved);
     };
-    if peer.movement.is_empty()
+    if crate::cliffs::observed_blocked(rules, observation, escort, peer, to)
+        || peer.movement.is_empty()
         || geometry.distance(peer.plot, to) != Some(1)
             && !observed_tunnel(observation, peer.plot, to)
     {

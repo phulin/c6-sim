@@ -38,10 +38,13 @@ fn fixture() -> Simulator {
         player.units.clear();
         player.visible.extend(game.board.ids());
     }
+    game.board.cliff_edges.clear();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     for plot in &mut game.board.plots {
         *plot = Default::default();
     }
     game.board.river_edges.clear();
+    game.board.cliff_edges.clear();
     game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
     Simulator::new(rules.into(), game).unwrap()
 }

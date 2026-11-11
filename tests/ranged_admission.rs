@@ -28,6 +28,8 @@ fn fixture() -> (Simulator, UnitId, UnitId, PlotId) {
     for (_, p) in s.game.players.iter_mut() {
         p.units.clear();
     }
+    s.game.board.cliff_edges.clear();
+    for (_, player) in s.game.players.iter_mut() { player.known_cliff_edges.clear(); }
     for t in &mut s.game.board.plots {
         t.terrain = Terrain::Grassland;
         t.hills = false;

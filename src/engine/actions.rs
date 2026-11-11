@@ -255,6 +255,10 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 "target out of range",
             )?;
             if !ranged {
+                require(
+                    !crate::cliffs::blocked(rules, game, *attacker, plot),
+                    "cliff blocks land assault",
+                )?;
                 if crate::bridges::deck(rules, game, plot)
                     && let AttackTarget::Unit(target_id) = target
                 {

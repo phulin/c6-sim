@@ -30,6 +30,7 @@ fn fixture(civ: &str, leader: &str) -> (Ruleset, Game, PlayerId, CityId) {
         &roster,
     )
     .unwrap();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     game.board = Board::new(12, 12, false, Plot::default());
     let player = PlayerId(0);
     let ids: Vec<_> = game.units.ids().collect();

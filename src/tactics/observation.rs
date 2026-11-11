@@ -262,6 +262,9 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                             o.cities.iter().find(|(i, _)| i == id).unwrap().1.plot
                         }
                     };
+                    if !ranged && crate::cliffs::observed_blocked(rules, o, *id, u, plot) {
+                        return false;
+                    }
                     if !ranged
                         && crate::bridges::observed_deck(rules, o, plot)
                         && let crate::engine::AttackTarget::Unit(target_id) = target
@@ -420,7 +423,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 }
             }
         }
-        if military(rules, u) && !u.embarked && linked.is_none() {
+        if military(rules, u) && linked.is_none() {
             for (target, enemy) in &o.units {
                 if at_war(o, enemy.owner)
                     && (!crate::bridges::observed_deck(rules, o, enemy.plot)
@@ -428,6 +431,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                             == crate::bridges::deck_unit(rules, &enemy.kind, enemy.embarked))
                     && target_civilian(rules, &enemy.kind)
                     && distance(o, u.plot, enemy.plot).is_some_and(|d| d <= 1)
+                    && !crate::cliffs::observed_blocked(rules, o, *id, u, enemy.plot)
                     && !o.units.iter().any(|(other, v)| {
                         *other != *id
                             && v.plot == enemy.plot

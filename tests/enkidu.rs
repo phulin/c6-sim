@@ -23,6 +23,7 @@ fn fixture() -> (Ruleset, Game) {
         },
     )
     .unwrap();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     g.board = Board::new(20, 12, false, Plot::default());
     g.units = Default::default();
     for (_, p) in g.players.iter_mut() {

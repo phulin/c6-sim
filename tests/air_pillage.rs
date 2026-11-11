@@ -32,6 +32,8 @@ fn fixture() -> (Ruleset, Game, UnitId) {
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
         p.met.extend([PlayerId(0), PlayerId(1)]);
     }
+    g.board.cliff_edges.clear();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     for plot in &mut g.board.plots {
         *plot = Plot::default();
     }

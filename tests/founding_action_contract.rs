@@ -28,6 +28,7 @@ fn fixture() -> (Simulator, UnitId) {
     game.cities = Default::default();
     game.systems.geography = Default::default();
     game.board.river_edges.clear();
+    game.board.cliff_edges.clear();
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
         player.cities.clear();
@@ -36,6 +37,8 @@ fn fixture() -> (Simulator, UnitId) {
         player.discovered.clear();
         player.known_plots.clear();
     }
+    game.board.cliff_edges.clear();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     for tile in &mut game.board.plots {
         *tile = Plot {
             terrain: Terrain::Grassland,

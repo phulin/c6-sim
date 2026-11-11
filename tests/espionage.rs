@@ -27,6 +27,8 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
         p.cities.clear();
         p.capital = None;
     }
+    g.board.cliff_edges.clear();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     for p in &mut g.board.plots {
         *p = Plot::default();
     }

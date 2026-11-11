@@ -22,6 +22,7 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         },
     )
     .unwrap();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     g.board = Board::new(width, 1, false, Plot::default());
     g.units = Default::default();
     g.cities = Default::default();

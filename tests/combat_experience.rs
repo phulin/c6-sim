@@ -41,6 +41,8 @@ fn fixture(caesar: bool, opponent: PlayerKind) -> (Ruleset, Game) {
         g.players.get_mut(PlayerId(0)).unwrap().leader = "julius_caesar".into();
     }
     g.players.get_mut(PlayerId(1)).unwrap().kind = opponent;
+    g.board.cliff_edges.clear();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     for p in &mut g.board.plots {
         *p = Plot {
             terrain: Terrain::Grassland,

@@ -93,6 +93,12 @@ fn validate_board(rules: &Ruleset, game: &Game) -> Result<(), String> {
             && area as usize == b.plots.len(),
         "invalid board dimensions or plot count",
     )?;
+    for &(a, b) in &b.cliff_edges {
+        require(
+            a < b && crate::cliffs::eligible(&game.board, a, b),
+            "cliff edge must be canonical adjacent hills/Coast",
+        )?;
+    }
     let mut river_plots = BTreeSet::new();
     for &(a, z) in &b.river_edges {
         require(
@@ -256,6 +262,15 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
             require(
                 rules.policies.contains_key(k),
                 format!("unknown policy {k}"),
+            )?;
+        }
+        for &(a, b) in p.known_cliff_edges.keys() {
+            require(
+                a < b
+                    && game.board.neighbors(a).contains(&b)
+                    && p.known_plots.contains_key(&a)
+                    && p.known_plots.contains_key(&b),
+                "invalid remembered cliff edge",
             )?;
         }
         for (&plot, remembered) in &p.known_plots {

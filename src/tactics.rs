@@ -299,10 +299,10 @@ pub fn validate(
         }),
         Command::CaptureCivilian { unit, target } => ready(*unit).is_some_and(|u| {
             military(rules, u)
-                && !u.embarked
                 && escort(game, *unit).is_none()
                 && game.units.get(*target).is_some_and(|v| {
                     capturable_civilian(rules, game, *target)
+                        && !crate::cliffs::blocked(rules, game, *unit, v.plot)
                         && (!crate::bridges::deck(rules, game, v.plot)
                             || crate::bridges::deck_unit(rules, &u.kind, u.embarked)
                                 == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
@@ -454,8 +454,11 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::CaptureCivilian { unit, target } => {
             let plot = game.units.get(target).unwrap().plot;
             capture(rules, game, actor, target);
+            let embarked =
+                crate::bridges::embarked_after(rules, game, game.units.get(unit).unwrap(), plot);
             let u = game.units.get_mut(unit).unwrap();
             u.mark_activity();
+            u.embarked = embarked;
             u.plot = plot;
             u.movement = crate::MovementPoints::ZERO;
             events.extend(on_unit_enter(rules, game, unit));
@@ -1565,7 +1568,6 @@ pub fn promotion_level(game: &Game, id: UnitId) -> u32 {
 
 fn hostile_entry_kind(rules: &Ruleset, mover: &Unit, target_kind: &str) -> bool {
     military(rules, mover)
-        && !mover.embarked
         && target_kind != "spy"
         && target_kind != "trader"
         && rules.units.get(target_kind).is_some_and(|d| {
@@ -1587,6 +1589,12 @@ pub fn hostile_entry_allowed(rules: &Ruleset, game: &Game, mover: UnitId, target
         .zip(game.units.get(target))
         .is_some_and(|(u, v)| {
             crate::systems::is_at_war(game, u.owner, v.owner)
+                && (!u.embarked
+                    || game
+                        .board
+                        .get(v.plot)
+                        .is_some_and(|p| !crate::query::is_water(p)))
+                && !crate::cliffs::blocked(rules, game, mover, v.plot)
                 && hostile_entry_kind(rules, u, &v.kind)
         })
 }
@@ -1603,6 +1611,11 @@ pub fn hostile_entry_allowed_observed(
         .zip(o.units.iter().find(|(id, _)| *id == target).map(|(_, v)| v))
         .is_some_and(|(u, v)| {
             o.known_players.get(&v.owner).is_some_and(|p| p.at_war)
+                && (!u.embarked
+                    || o.known_tiles
+                        .get(&v.plot)
+                        .is_some_and(|p| !crate::query::is_water(p)))
+                && !crate::cliffs::observed_blocked(rules, o, mover, u, v.plot)
                 && hostile_entry_kind(rules, u, &v.kind)
         })
 }

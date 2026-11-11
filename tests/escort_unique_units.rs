@@ -33,6 +33,8 @@ fn fixture(water: bool) -> Simulator {
         p.technologies
             .extend(["shipbuilding".into(), "cartography".into()]);
     }
+    game.board.cliff_edges.clear();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     for p in &mut game.board.plots {
         p.terrain = if water {
             Terrain::Coast

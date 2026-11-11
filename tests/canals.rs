@@ -46,6 +46,11 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     sim.game.board.get_mut(old).unwrap().city = None;
     sim.game.cities.get_mut(city).unwrap().plot = center;
     sim.game.board.river_edges.clear();
+    sim.game.board.cliff_edges.clear();
+    sim.game.board.cliff_edges.clear();
+    for (_, player) in sim.game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for p in &mut sim.game.board.plots {
         *p = Plot {
             terrain: Terrain::Grassland,
@@ -470,6 +475,9 @@ fn ambiguous_ordinary_lots_enumerate_only_two_port_connections() {
 
 fn trade_arena(length: u32) -> (Ruleset, Game, PlayerId, CityId, CityId, UnitId, Vec<PlotId>) {
     let (rules, mut game, actor, _) = fixture();
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     game.board = Board::new(
         length,
         5,
@@ -786,4 +794,59 @@ fn ships_on_canals_keep_naval_movement_costs_and_zones_of_control() {
         plot,
         Domain::Sea
     ));
+}
+
+#[test]
+fn on_map_people_keep_land_canal_surface_and_admiral_maritime_passage() {
+    let (rules, mut game, actor, city) = fixture();
+    let plot = at(&game, at(&game, game.cities.get(city).unwrap().plot, 0), 0);
+    let ports = [at(&game, plot, 1), at(&game, plot, 4)];
+    for p in ports {
+        water(&mut game, p);
+    }
+    let selected = ordinary(&game, plot);
+    production::select(&rules, &mut game, city, selected).unwrap();
+    finish(&rules, &mut game, city);
+    let bank = at(&game, plot, 0);
+    game.board.get_mut(bank).unwrap().hills = true;
+    assert!(game.board.set_cliff(bank, ports[0], true));
+    let mut people = Vec::new();
+    for (key, position) in [("euclid", bank), ("gaius_duilius", ports[0])] {
+        let d = c6_sim::culture::roster()
+            .iter()
+            .find(|d| d.id == key)
+            .unwrap();
+        people.push(game.systems.culture.people.len() as u32);
+        game.systems.culture.people.push(c6_sim::culture::Person {
+            definition: key.into(),
+            owner: actor,
+            charges: c6_sim::culture::definition_charges(d),
+            location: c6_sim::culture::PersonLocation::OnMap {
+                plot: position,
+                movement: MovementPoints::from_whole(4),
+                embarked: false,
+            },
+            activations: 0,
+            charge_grants: Default::default(),
+        });
+    }
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .remove("shipbuilding");
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    for person in people {
+        let c = Command::System(c6_sim::systems::SystemCommand::Culture(
+            c6_sim::culture::Command::MovePerson { person, to: plot },
+        ));
+        assert_eq!(
+            c6_sim::culture::person_move_cost(&sim.rules, &sim.game, person, plot),
+            MovementPoints::ONE
+        );
+        assert!(sim.decision_frame().unwrap().action_space().contains(&c));
+        sim.execute(actor, c).unwrap();
+        assert!(!sim.game.systems.culture.people[person as usize].embarked(&sim.game));
+    }
 }

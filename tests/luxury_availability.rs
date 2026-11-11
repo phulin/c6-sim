@@ -437,6 +437,7 @@ fn manufactured_great_person_grant_is_independent_and_lease_safe() {
         owner: PlayerId(0),
         charges: culture::definition_charges(def),
         location: PersonLocation::OnMap {
+            embarked: false,
             plot,
             movement: MovementPoints::from_whole(4),
         },

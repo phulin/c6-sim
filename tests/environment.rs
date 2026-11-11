@@ -310,6 +310,8 @@ fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
     empty.units = Default::default();
     empty.cities = Default::default();
     empty.districts = Default::default();
+    empty.board.cliff_edges.clear();
+    for (_, player) in empty.players.iter_mut() { player.known_cliff_edges.clear(); }
     for plot in &mut empty.board.plots {
         *plot = Plot {
             owner: Some(p),

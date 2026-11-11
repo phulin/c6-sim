@@ -209,6 +209,7 @@ pub(crate) fn before_removal(rules: &Ruleset, game: &mut Game, plot: PlotId) {
     }) {
         return;
     }
+    crate::culture::embark_people_at(game, plot);
     for (_, unit) in game.units.iter_mut() {
         if unit.plot == plot
             && rules

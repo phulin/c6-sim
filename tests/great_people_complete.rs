@@ -20,6 +20,9 @@ fn fixture() -> (Ruleset, Game, CityId) {
         },
     )
     .unwrap();
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     g.board = Board::new(12, 12, false, Plot::default());
     g.cities = Store::new();
     g.districts = Store::new();
@@ -78,6 +81,7 @@ fn person(g: &mut Game, key: &str, plot: PlotId) -> u32 {
         owner: PlayerId(0),
         charges: culture::definition_charges(d),
         location: culture::PersonLocation::OnMap {
+            embarked: false,
             plot,
             movement: c6_sim::MovementPoints::from_whole(4),
         },
@@ -167,7 +171,9 @@ fn every_noncreator_can_activate_its_real_effect_family() {
             let key = r.wonders.keys().next().unwrap().clone();
             g.cities.get_mut(c).unwrap().production = Some(Production::Wonder {
                 kind: key,
-                plot: PlotId(66), layout: Default::default() });
+                plot: PlotId(66),
+                layout: Default::default(),
+            });
         }
         if effects
             .iter()
@@ -301,6 +307,7 @@ fn physical_travel_and_activation_reject_remote_city_and_replenish_on_turn() {
         c6_sim::MovementPoints::from_whole(3)
     );
     g.systems.culture.people[id as usize].location = culture::PersonLocation::OnMap {
+        embarked: false,
         plot: PlotId(65),
         movement: c6_sim::MovementPoints::from_whole(4),
     };
@@ -320,7 +327,9 @@ fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
     let id = person(&mut g, "imhotep", PlotId(65));
     let item = Production::Wonder {
         kind: "pyramids".into(),
-        plot: PlotId(66), layout: Default::default() };
+        plot: PlotId(66),
+        layout: Default::default(),
+    };
     let city = g.cities.get_mut(c).unwrap();
     city.production = Some(item.clone());
     city.production_bank
@@ -1036,6 +1045,10 @@ fn prophet_without_a_city_is_removed_and_recruited_history_survives() {
         let (rules, mut game, _) = fixture();
         game.cities = Store::new();
         game.districts = Store::new();
+        game.board.cliff_edges.clear();
+        for (_, player) in game.players.iter_mut() {
+            player.known_cliff_edges.clear();
+        }
         for plot in &mut game.board.plots {
             plot.city = None;
             plot.district = None;

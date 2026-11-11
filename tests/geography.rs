@@ -12,6 +12,7 @@ fn fixture() -> (Ruleset, Game, PlayerId) {
     let r = Ruleset::stock();
     let mut g = new_game(&r, GameConfig::default()).unwrap();
     let p = g.active_player;
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     g.board = Board::new(12, 12, false, Plot::default());
     g.units = Store::default();
     g.world.camps.clear();
@@ -46,6 +47,8 @@ fn tiles(g: &Game, k: NaturalWonder) -> BTreeSet<PlotId> {
 fn put(g: &mut Game, k: NaturalWonder) -> WonderId {
     let d = definition(k);
     let ts = tiles(g, k);
+    g.board.cliff_edges.clear();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     for t in &mut g.board.plots {
         t.terrain = match d.habitat {
             Habitat::Desert => Terrain::Desert,
@@ -439,6 +442,8 @@ fn astrology_and_foreign_trade_require_real_discovery_and_ocean_start_learns_fir
     g.players.get_mut(p).unwrap().visible.clear();
     assert!(has_boost(&r, &g, p, "astrology", false));
     let (r, mut g, p) = fixture();
+    g.board.cliff_edges.clear();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     for t in &mut g.board.plots {
         t.terrain = Terrain::Ocean;
     }

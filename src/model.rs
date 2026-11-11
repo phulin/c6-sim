@@ -152,6 +152,8 @@ pub struct Player {
     pub units: Vec<UnitId>,
     pub capital: Option<CityId>,
     pub capital_identity: Option<crate::capital::CapitalIdentity>,
+    #[serde(default, with = "crate::cliffs::knowledge_serde")]
+    pub known_cliff_edges: BTreeMap<(PlotId, PlotId), bool>,
     pub known_plots: BTreeMap<PlotId, Plot>,
     pub discovered: BTreeSet<PlotId>,
     pub visible: BTreeSet<PlotId>,

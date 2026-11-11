@@ -30,6 +30,7 @@ fn fixture() -> (Ruleset, Game, CityId, DistrictId) {
         },
     )
     .unwrap();
+    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     g.board = Board::new(12, 12, false, Plot::default());
     for id in g.units.ids().collect::<Vec<_>>() {
         g.units.remove(id);

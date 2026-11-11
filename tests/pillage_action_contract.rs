@@ -34,6 +34,8 @@ fn fixture() -> Simulator {
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
     }
+    game.board.cliff_edges.clear();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     for tile in &mut game.board.plots {
         *tile = Plot {
             terrain: Terrain::Grassland,

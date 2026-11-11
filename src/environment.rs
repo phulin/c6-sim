@@ -939,12 +939,14 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
                 }
                 crate::production::district_removed(game, did, &d);
             }
+            crate::culture::embark_people_at(game, id);
             crate::bridges::before_removal(rules, game, id);
             crate::production::wonder_site_removed(game, id);
             crate::npc::remove_camp(game, id);
             game.systems.npc.villages.remove(&id);
         }
     }
+    crate::cliffs::reconcile(&mut game.board);
     game.systems.environment.events.push(Event::SeaRise {
         turn: game.turn,
         phase,

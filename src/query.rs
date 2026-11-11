@@ -715,11 +715,12 @@ fn assess_entry(
     let Some(p) = game.board.get(to) else {
         return Entry::KnownBlock;
     };
-    if d.domain == Domain::Land
-        && !u.embarked
-        && crate::bridges::deck(rules, game, u.plot)
-        && !is_water(p)
-        && !crate::bridges::land_edge(rules, game, u.plot, to)
+    if crate::cliffs::blocked(rules, game, id, to)
+        || d.domain == Domain::Land
+            && !u.embarked
+            && crate::bridges::deck(rules, game, u.plot)
+            && !is_water(p)
+            && !crate::bridges::land_edge(rules, game, u.plot, to)
         || d.domain == Domain::Sea && !crate::canals::naval_edge(rules, game, u.plot, to)
         || !crate::geography::passable(game, to)
         || p.city

@@ -88,6 +88,9 @@ pub struct Observation {
     #[serde(default)]
     pub known_players: BTreeMap<PlayerId, KnownPlayerView>,
     #[serde(default)]
+    #[serde(with = "crate::cliffs::knowledge_serde")]
+    pub known_cliff_edges: BTreeMap<(PlotId, PlotId), bool>,
+    pub cliff_harbors: BTreeSet<PlotId>,
     pub known_river_edges: BTreeSet<(PlotId, PlotId)>,
     #[serde(default)]
     pub unit_movement: BTreeMap<UnitId, crate::query::MovementCapabilities>,
@@ -199,6 +202,14 @@ pub(crate) fn reveal_attempted_plot(
     player.discovered.insert(plot);
     player.visible.insert(plot);
     player.known_plots.insert(plot, known);
+    for next in game.board.neighbors(plot) {
+        if player.visible.contains(&next) {
+            let edge = crate::cliffs::edge(plot, next);
+            player
+                .known_cliff_edges
+                .insert(edge, game.board.has_cliff(plot, next));
+        }
+    }
 }
 
 /// Add satellite terrain without granting line of sight or updating stale intelligence.
@@ -357,6 +368,15 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
             .filter(|target| !game.players.get(id).unwrap().met.contains(target))
             .collect();
         if let Some(player) = game.players.get_mut(id) {
+            for &a in &visible {
+                for b in game.board.neighbors(a) {
+                    if a < b && visible.contains(&b) {
+                        player
+                            .known_cliff_edges
+                            .insert((a, b), game.board.has_cliff(a, b));
+                    }
+                }
+            }
             player.discovered.extend(visible.iter().copied());
             player.known_plots.extend(known);
             player.visible = visible;
@@ -476,6 +496,8 @@ fn observe_base(
                 })
             })
             .collect(),
+        known_cliff_edges: player.known_cliff_edges.clone(),
+        cliff_harbors: crate::cliffs::own_harbors(game, player_id),
         known_river_edges: game
             .board
             .river_edges

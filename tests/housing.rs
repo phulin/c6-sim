@@ -30,6 +30,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId, [PlotId; 3]) {
         },
     )
     .unwrap();
+    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     game.board = Board::new(12, 12, false, Plot::default());
     game.systems.geography.wonders.clear();
     let player = game.active_player;

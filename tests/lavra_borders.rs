@@ -88,6 +88,7 @@ fn person(sim: &mut Simulator, key: &str, plot: PlotId) -> u32 {
         owner: sim.game.active_player,
         charges: culture::definition_charges(definition),
         location: PersonLocation::OnMap {
+            embarked: false,
             plot,
             movement: c6_sim::MovementPoints::from_whole(4),
         },
@@ -421,6 +422,10 @@ fn corporation_consumes_merchant_once_even_with_multiple_unused_charges() {
         .collect();
     assert_eq!(plots.len(), 3);
     // Control every deposit of this resource in the scenario.
+    sim.game.board.cliff_edges.clear();
+    for (_, player) in sim.game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for tile in &mut sim.game.board.plots {
         if tile.resource.as_deref() == Some("tea") {
             tile.resource = None;
