@@ -255,16 +255,28 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
         .technologies
         .extend(["masonry".into(), "mining".into()]);
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    let cleared_before = vegetation_fixture::removed(&s.game);
     s.execute(
         actor,
         Command::SetProduction {
             city,
             production: Production::Wonder {
                 kind: "pyramids".into(),
-                plot, layout: Default::default() },
+                plot,
+                layout: Default::default(),
+            },
         },
     )
     .unwrap();
+    assert_eq!(vegetation_fixture::removed(&s.game), cleared_before + 1);
+    let tile = s.game.board.get(plot).unwrap();
+    assert!(tile.feature.is_none());
+    assert!(tile.improvement.is_none());
+    assert!(tile.wonder.is_none());
+    assert_eq!(
+        s.game.world.wonder_sites[&plot].status,
+        c6_sim::production::ConstructionStatus::Placed
+    );
     c6_sim::production::add(
         &s.rules,
         &mut s.game,
@@ -286,7 +298,6 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
         },
     )
     .unwrap();
-    let cleared_before = vegetation_fixture::removed(&s.game);
     s.execute(actor, Command::EndTurn).unwrap();
     assert_eq!(vegetation_fixture::removed(&s.game), cleared_before + 1);
     let tile = s.game.board.get(plot).unwrap();
@@ -294,6 +305,10 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
     assert!(tile.improvement.is_none());
     assert!(tile.feature.is_none());
     assert_eq!(s.game.world.wonders["pyramids"], city);
+    assert_eq!(
+        s.game.world.wonder_sites[&plot].status,
+        c6_sim::production::ConstructionStatus::Complete
+    );
     assert!(
         c6_sim::query::can_produce(
             &s.rules,
@@ -301,7 +316,9 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
             city,
             &Production::District {
                 kind: "campus".into(),
-                plot, layout: Default::default() }
+                plot,
+                layout: Default::default()
+            }
         )
         .is_err()
     );

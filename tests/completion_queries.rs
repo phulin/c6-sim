@@ -1023,7 +1023,9 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
     }
     let production = Production::Wonder {
         kind: "stonehenge".into(),
-        plot: site, layout: Default::default() };
+        plot: site,
+        layout: Default::default(),
+    };
     let command = Command::SetProduction { city, production };
     let mut sim = Simulator {
         rules: Arc::new(rules),
@@ -1107,6 +1109,22 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
     sim.game.cities.get_mut(city).unwrap().production = None;
     sim.game.board.get_mut(*resource_plot).unwrap().resource = None;
     reveal_construction_fixture(&mut sim.game, actor);
+    // A retained site resumes its admitted placement after losing adjacency.
+    assert_eq!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .availability(&command),
+        Some(&Availability::Known)
+    );
+    sim.validate(actor, &command).unwrap();
+    sim.execute(actor, command.clone()).unwrap();
+    assert_eq!(sim.game.world.wonder_sites[&site].city, city);
+
+    // Destroying the footprint makes this a fresh placement, so the original
+    // known adjacency requirement must reject discovery and execution again.
+    c6_sim::production::wonder_site_removed(&mut sim.game, site);
+    reveal_construction_fixture(&mut sim.game, actor);
     assert_eq!(
         sim.decision_frame()
             .unwrap()
@@ -1117,6 +1135,11 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
     assert!(
         matches!(sim.validate(actor, &command), Err(Error::Invalid(reason)) if reason.contains("AdjacentResource") && !reason.contains("unconfirmed"))
     );
+    let before = sim.snapshot_json().unwrap();
+    assert!(
+        matches!(sim.execute(actor, command), Err(Error::Invalid(reason)) if reason.contains("AdjacentResource") && !reason.contains("unconfirmed"))
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), before);
 }
 
 #[test]
