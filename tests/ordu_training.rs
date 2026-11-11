@@ -247,9 +247,12 @@ fn production_and_purchase_record_permanent_instruction_on_cavalry_only() {
                 movement(&sim, id),
                 c6_sim::MovementPoints::from_whole(sim.rules.units[kind].movement + bonus)
             );
-            if !purchased {
-                assert_eq!(u.movement, movement(&sim, id));
-            }
+            // This fixture deploys onto flat Grassland. Conditional chariot
+            // readiness adds to the initial budget, not permanent Ordu stats.
+            let start_bonus = i32::from(kind == "heavy_chariot");
+            let initial = movement(&sim, id).with_whole_bonus(start_bonus);
+            assert_eq!(u.movement, initial, "{kind} purchase={purchased}");
+            assert_eq!(u.movement_start, Some(initial));
         }
     }
 }
