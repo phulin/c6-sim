@@ -204,7 +204,9 @@ fn mali_production_desert_and_mine_effects_are_conditional() {
             c,
             &Production::District {
                 kind: "campus".into(),
-                plot, layout: Default::default() }
+                plot,
+                layout: Default::default()
+            }
         ),
         0
     );
@@ -441,7 +443,10 @@ fn marae_feature_yields_and_flight_tourism_need_active_building() {
         .unwrap()
         .technologies
         .insert("flight".into());
-    assert_eq!(c6_sim::ordinary_content::building_tourism(&rules, &g, c), 100);
+    assert_eq!(
+        c6_sim::ordinary_content::building_tourism(&rules, &g, c),
+        100
+    );
     g.districts.get_mut(d).unwrap().pillaged = true;
     assert_eq!(traits::contextual_plot_yields(&rules, &g, plot).culture, 0);
     assert_eq!(c6_sim::ordinary_content::building_tourism(&rules, &g, c), 0);
@@ -560,9 +565,7 @@ fn next_voyage_turn(sim: &mut Simulator) {
             .rules
             .technologies
             .keys()
-            .find(|k| {
-                query::can_research(&sim.rules, sim.game.players.get(player).unwrap(), k, false)
-            })
+            .find(|k| query::can_research(&sim.rules, &sim.game, player, k, false))
             .unwrap()
             .clone();
         sim.execute(player, Command::ChooseResearch { technology: key })
@@ -581,9 +584,7 @@ fn next_voyage_turn(sim: &mut Simulator) {
             .rules
             .civics
             .keys()
-            .find(|k| {
-                query::can_research(&sim.rules, sim.game.players.get(player).unwrap(), k, true)
-            })
+            .find(|k| query::can_research(&sim.rules, &sim.game, player, k, true))
             .unwrap()
             .clone();
         sim.execute(player, Command::ChooseCivic { civic: key })

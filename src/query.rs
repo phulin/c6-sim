@@ -796,20 +796,6 @@ pub fn requirements_met(player: &Player, r: &Requirements) -> bool {
             .as_ref()
             .is_none_or(|k| player.resources.get(k).is_some_and(|n| *n > 0))
 }
-/// Remaining cost at the base price for callers that have only a player view.
-pub fn research_cost(rules: &Ruleset, player: &Player, key: &str, civic: bool) -> Option<i32> {
-    let kind = crate::research::ResearchKind::from_civic(civic);
-    let definition = kind.definitions(rules).get(key)?;
-    Some(crate::research::remaining_at_price(
-        player,
-        kind,
-        key,
-        definition.cost,
-    ))
-}
-pub fn can_research(rules: &Ruleset, player: &Player, key: &str, civic: bool) -> bool {
-    crate::research::ResearchKind::from_civic(civic).available(rules, player, key)
-}
 pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
     match p {
         Production::Unit(k) => rules
@@ -1286,13 +1272,18 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
 }
 
 /// Remaining price after era pricing and the item's current investment.
-pub fn research_cost_in_game(
+pub fn research_cost(
     rules: &Ruleset,
     game: &Game,
     owner: PlayerId,
     key: &str,
     civic: bool,
 ) -> Option<i32> {
+    let kind = crate::research::ResearchKind::from_civic(civic);
+    let player = game.players.get(owner)?;
+    if !crate::research::layout::revealed(rules, game, kind, player, key) {
+        return None;
+    }
     crate::research::remaining_cost(
         rules,
         game,
@@ -1525,4 +1516,11 @@ pub fn luxury_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         })
         .map(|(key, count)| 1 + crate::congress::luxury_amenity_delta(game, key, *count))
         .sum()
+}
+
+/// Contextual eligibility; generated Future Era prerequisites are authoritative.
+pub fn can_research(rules: &Ruleset, game: &Game, owner: PlayerId, key: &str, civic: bool) -> bool {
+    game.players.get(owner).is_some_and(|p| {
+        crate::research::ResearchKind::from_civic(civic).available(rules, game, p, key)
+    })
 }

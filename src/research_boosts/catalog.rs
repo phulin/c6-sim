@@ -142,9 +142,7 @@ pub fn condition(key: &str, civic: bool) -> Condition {
             | "offworld_mission"
             | "predictive_systems"
             | "seasteads"
-            | "smart_materials" => {
-                ExternalOnly("spy; randomized future technology layout unsupported")
-            }
+            | "smart_materials" => ExternalOnly("spy"),
             "animal_husbandry" | "mining" | "pottery" | "future_tech" => {
                 Unavailable("no ordinary Eureka")
             }
@@ -212,9 +210,7 @@ pub fn condition(key: &str, civic: bool) -> Condition {
             | "future_civic"
             | "global_warming_mitigation"
             | "information_warfare"
-            | "smart_power_doctrine" => {
-                Unavailable("no ordinary Inspiration; randomized future layout unsupported")
-            }
+            | "smart_power_doctrine" => Unavailable("no ordinary Inspiration"),
             _ => Unavailable("no declared trigger for custom research"),
         }
     }

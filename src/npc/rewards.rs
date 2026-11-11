@@ -90,7 +90,7 @@ fn free_technologies(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Key> 
         .keys()
         .filter(|k| {
             !ResearchKind::Technology.completed(p, k)
-                && ResearchKind::Technology.available(rules, p, k)
+                && ResearchKind::Technology.available(rules, game, p, k)
         })
         .cloned()
         .collect()

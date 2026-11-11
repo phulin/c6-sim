@@ -64,7 +64,7 @@ fn changing_research_preserves_paused_work_and_replays_after_snapshot() {
         assert_eq!(track.invested("mining"), 300);
         assert_eq!(track.overflow, 0);
         assert_eq!(
-            query::research_cost_in_game(&run.rules, &run.game, actor, "pottery", false),
+            query::research_cost(&run.rules, &run.game, actor, "pottery", false),
             Some(run.rules.technologies["pottery"].cost - 500),
         );
         choose_tech(run, actor, "mining");
@@ -430,7 +430,7 @@ fn future_civic_spends_one_cycle_per_selection() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .extend(definition.prerequisites.clone());
+        .extend(sim.game.research_layout.civics[key].prerequisites.clone());
     research::credit_income(&sim.rules, &mut sim.game, actor, Civic, 2 * price + 13).unwrap();
     for cycle in 1..=2 {
         let report = sim

@@ -1,4 +1,6 @@
 //! Item-specific science and culture investment for the approximate simulator.
+pub mod layout;
+
 use std::{cmp::Ordering, collections::BTreeMap};
 
 use serde::{Deserialize, Serialize};
@@ -85,18 +87,21 @@ impl ResearchKind {
                 && self.track(player).additional_completions < u32::MAX)
     }
 
-    pub fn available(self, rules: &Ruleset, player: &Player, key: &str) -> bool {
+    pub fn available(self, rules: &Ruleset, game: &Game, player: &Player, key: &str) -> bool {
         self.can_invest(player, key)
-            && self.definitions(rules).get(key).is_some_and(|definition| {
-                definition
-                    .prerequisites
-                    .iter()
-                    .all(|prerequisite| self.completed(player, prerequisite))
-            })
+            && layout::resolve(rules, game, self, key)
+                .is_some_and(|node| node.prerequisites.iter().all(|p| self.completed(player, p)))
     }
 
-    pub(crate) fn can_select(self, rules: &Ruleset, player: &Player, key: &str) -> bool {
-        self.track(player).selected.as_deref() != Some(key) && self.available(rules, player, key)
+    pub(crate) fn can_select(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        player: &Player,
+        key: &str,
+    ) -> bool {
+        self.track(player).selected.as_deref() != Some(key)
+            && self.available(rules, game, player, key)
     }
 }
 
@@ -131,7 +136,8 @@ pub fn full_cost(rules: &Ruleset, game: &Game, kind: ResearchKind, key: &str) ->
         Ordering::Equal => 100,
         Ordering::Greater => 120,
     };
-    Some((i64::from(definition.cost) * percent / 100).clamp(1, i64::from(i32::MAX)) as i32)
+    let node = layout::resolve(rules, game, kind, key)?;
+    Some((i64::from(node.cost) * percent / 100).clamp(1, i64::from(i32::MAX)) as i32)
 }
 
 /// Current full price minus investment already committed to this item.
@@ -170,11 +176,12 @@ pub fn select(
     kind: ResearchKind,
     key: Key,
 ) -> Result<(), String> {
-    let player = game.players.get_mut(actor).ok_or("unknown player")?;
-    if !kind.can_select(rules, player, &key) {
+    let player = game.players.get(actor).ok_or("unknown player")?;
+    if !kind.can_select(rules, game, player, &key) {
         return Err("research unavailable".into());
     }
-    kind.track_mut(player).selected = Some(key);
+    kind.track_mut(game.players.get_mut(actor).unwrap())
+        .selected = Some(key);
     if kind.is_civic() && crate::congress::on_civic_selected(rules, game, actor) {
         return Ok(());
     }
@@ -200,7 +207,7 @@ pub fn credit_income(
             .overflow = available.min(i64::from(i32::MAX)) as i32;
         return Ok(());
     };
-    if !kind.available(rules, player, &key) {
+    if !kind.available(rules, game, player, &key) {
         return Err("selected research unavailable".into());
     }
     let remaining = remaining_cost(rules, game, actor, kind, &key).expect("known research");
@@ -261,7 +268,7 @@ pub fn grant_boost(
             player,
             crate::civilization::traits::Trait::EnumaAnuEnlil,
         );
-    let available = kind.available(rules, player, key);
+    let available = kind.available(rules, game, player, key);
     let remaining = remaining_cost(rules, game, actor, kind, key).expect("known research");
     let credit = ((i64::from(price) * i64::from(percent) / 100) as i32).min(remaining);
     let player = game.players.get_mut(actor).unwrap();
@@ -286,7 +293,7 @@ pub fn grant_boost(
     Ok(true)
 }
 
-pub(crate) fn validate_player(rules: &Ruleset, player: &Player) -> Result<(), String> {
+pub(crate) fn validate_player(rules: &Ruleset, game: &Game, player: &Player) -> Result<(), String> {
     for kind in ResearchKind::ALL {
         let track = kind.track(player);
         if track.overflow < 0 {
@@ -299,7 +306,7 @@ pub(crate) fn validate_player(rules: &Ruleset, player: &Player) -> Result<(), St
             return Err("repeatable research cannot be boosted".into());
         }
         if let Some(key) = &track.selected
-            && !kind.available(rules, player, key)
+            && !kind.available(rules, game, player, key)
         {
             return Err(format!("invalid selected research: {key}"));
         }

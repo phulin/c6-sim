@@ -27,6 +27,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
         "ruleset identity mismatch",
     )?;
     validate_rules(rules)?;
+    crate::research::layout::validate(rules, game)?;
     validate_board(rules, game)?;
     require(
         game.board.plots.iter().all(crate::vegetation::valid),
@@ -240,7 +241,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 || rules.governments.contains_key(&p.government),
             "unknown player government",
         )?;
-        crate::research::validate_player(rules, p)?;
+        crate::research::validate_player(rules, game, p)?;
         crate::space_race::validate_player(p)?;
         for k in p.technologies.iter().chain(&p.boosted_techs) {
             require(
@@ -578,14 +579,17 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             && rules.governments.contains_key("chiefdom"),
         "rules missing required starting definitions",
     )?;
-    for map in [&rules.technologies, &rules.civics] {
+    crate::research::layout::validate_config(rules)?;
+    for kind in crate::research::ResearchKind::ALL {
+        let map = kind.definitions(rules);
         for (key, def) in map {
             require(
                 def.cost > 0
-                    && def
-                        .prerequisites
-                        .iter()
-                        .all(|p| p != key && map.contains_key(p)),
+                    && (rules.future_layout.contains(kind, key)
+                        || def
+                            .prerequisites
+                            .iter()
+                            .all(|p| p != key && map.contains_key(p))),
                 "invalid research cost or prerequisite",
             )?;
         }

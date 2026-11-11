@@ -613,6 +613,8 @@ pub enum Phase {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Game {
+    /// Required authoritative setup facts; loading never regenerates these.
+    pub research_layout: crate::research::layout::Layout,
     #[serde(default)]
     pub map_size: MapSize,
     #[serde(default)]

@@ -81,14 +81,14 @@ const TECHNOLOGIES: &[Row] = &[
     ("satellites", "Satellites", Era::Information, 1850, &["advanced_flight", "rocketry"]),
     ("stealth_technology", "Stealth Technology", Era::Information, 1850, &["synthetic_materials"]),
     ("telecommunications", "Telecommunications", Era::Information, 1850, &["computers"]),
-    ("advanced_ai", "Advanced AI", Era::Future, 2200, &["computers"]),
-    ("advanced_power_cells", "Advanced Power Cells", Era::Future, 2200, &["nuclear_fusion"]),
-    ("cybernetics", "Cybernetics", Era::Future, 2200, &["robotics"]),
-    ("future_tech", "Future Tech", Era::Future, 2600, &["offworld_mission"]),
-    ("offworld_mission", "Offworld Mission", Era::Future, 2500, &["smart_materials"]),
-    ("predictive_systems", "Predictive Systems", Era::Future, 2200, &["guidance_systems"]),
-    ("seasteads", "Seasteads", Era::Future, 2200, &["plastics"]),
-    ("smart_materials", "Smart Materials", Era::Future, 2200, &["nanotechnology"]),
+    ("advanced_ai", "Advanced AI", Era::Future, 2200, &[]),
+    ("advanced_power_cells", "Advanced Power Cells", Era::Future, 2200, &[]),
+    ("cybernetics", "Cybernetics", Era::Future, 2200, &[]),
+    ("future_tech", "Future Tech", Era::Future, 2600, &[]),
+    ("offworld_mission", "Offworld Mission", Era::Future, 2500, &[]),
+    ("predictive_systems", "Predictive Systems", Era::Future, 2200, &[]),
+    ("seasteads", "Seasteads", Era::Future, 2200, &[]),
+    ("smart_materials", "Smart Materials", Era::Future, 2200, &[]),
 ];
 #[rustfmt::skip]
 const CIVICS: &[Row] = &[
@@ -147,14 +147,43 @@ const CIVICS: &[Row] = &[
     ("synthetic_technocracy", "Optimization Imperative", Era::Information, 3000, &["globalization", "social_media"]),
     ("social_media", "Social Media", Era::Information, 2880, &["space_race", "professional_sports"]),
     ("corporate_libertarianism", "Venture Politics", Era::Information, 3000, &["globalization", "social_media"]),
-    ("cultural_hegemony", "Cultural Hegemony", Era::Future, 3200, &["near_future_governance"]),
-    ("exodus_imperative", "Exodus Imperative", Era::Future, 3200, &["near_future_governance"]),
-    ("future_civic", "Future Civic", Era::Future, 3500, &["cultural_hegemony", "exodus_imperative", "global_warming_mitigation", "information_warfare", "smart_power_doctrine"]),
-    ("global_warming_mitigation", "Global Warming Mitigation", Era::Future, 3200, &["environmentalism"]),
-    ("information_warfare", "Information Warfare", Era::Future, 3200, &["near_future_governance"]),
-    ("smart_power_doctrine", "Smart Power Doctrine", Era::Future, 3200, &["near_future_governance"]),
+    ("cultural_hegemony", "Cultural Hegemony", Era::Future, 3200, &[]),
+    ("exodus_imperative", "Exodus Imperative", Era::Future, 3200, &[]),
+    ("future_civic", "Future Civic", Era::Future, 3500, &[]),
+    ("global_warming_mitigation", "Global Warming Mitigation", Era::Future, 3200, &[]),
+    ("information_warfare", "Information Warfare", Era::Future, 3200, &[]),
+    ("smart_power_doctrine", "Smart Power Doctrine", Era::Future, 3200, &[]),
 ];
 pub(super) fn install(rules: &mut Ruleset) {
+    use crate::research::layout::{Config, TrackConfig};
+    let keys = |items: &[&str]| items.iter().map(|k| (*k).into()).collect();
+    rules.future_layout = Config {
+        technologies: Some(TrackConfig {
+            members: keys(&[
+                "advanced_ai",
+                "advanced_power_cells",
+                "cybernetics",
+                "predictive_systems",
+                "seasteads",
+                "smart_materials",
+            ]),
+            entry_prerequisites: keys(&["nanotechnology", "nuclear_fusion", "robotics"]),
+            terminals: vec!["offworld_mission".into(), "future_tech".into()],
+            second_layer_cost: 10000,
+        }),
+        civics: Some(TrackConfig {
+            members: keys(&[
+                "cultural_hegemony",
+                "exodus_imperative",
+                "global_warming_mitigation",
+                "information_warfare",
+                "smart_power_doctrine",
+            ]),
+            entry_prerequisites: keys(&["near_future_governance"]),
+            terminals: vec!["future_civic".into()],
+            second_layer_cost: 10000,
+        }),
+    };
     for (target, rows) in [
         (&mut rules.technologies, TECHNOLOGIES),
         (&mut rules.civics, CIVICS),

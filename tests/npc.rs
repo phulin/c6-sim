@@ -90,7 +90,7 @@ fn found(sim: &mut Simulator, plot: PlotId) -> CityId {
 }
 
 #[test]
-fn ordinary_setup_seeds_villages_and_camps_with_only_map_rng() {
+fn ordinary_setup_seeds_map_objects_before_research_layout_rng() {
     let rules = Ruleset::stock();
     let cfg = GameConfig::default();
     let game = new_game(&rules, cfg.clone()).unwrap();
@@ -100,7 +100,12 @@ fn ordinary_setup_seeds_villages_and_camps_with_only_map_rng() {
     assert_eq!(game.systems.npc.villages, replay.systems.npc.villages);
     assert_eq!(game.world.camps, replay.world.camps);
     assert_eq!(game.rng, replay.rng);
-    assert_eq!(game.rng.gameplay, RngStreams::new(cfg.seed).gameplay);
+    let mut expected = RngStreams::new(cfg.seed).gameplay;
+    assert_eq!(
+        game.research_layout,
+        c6_sim::research::layout::generate(&rules, &mut expected).unwrap()
+    );
+    assert_eq!(game.rng.gameplay, expected);
     assert_eq!(game.rng.policy, RngStreams::new(cfg.seed).policy);
     for plot in game.world.camps.keys() {
         assert!(game.board.get(*plot).unwrap().improvement.is_none());

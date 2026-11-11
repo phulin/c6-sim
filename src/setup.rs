@@ -1,4 +1,5 @@
-//! Deterministic approximate world generation. Only the map RNG stream is consumed.
+//! Deterministic approximate setup. Map generation uses the map RNG; Future
+//! research layouts use gameplay RNG after existing setup generation.
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
 
@@ -353,6 +354,7 @@ pub fn new_game_with_roster(
         return Err("religion limit must be positive".into());
     }
     let mut game = Game {
+        research_layout: Default::default(),
         map_size: config.map_size,
         max_religions: config.max_religions,
         flow: crate::engine::Flow::default(),
@@ -537,6 +539,7 @@ pub fn new_game_with_roster(
     crate::environment::init_game(&mut game);
     crate::diplomacy::ensure_city_states(&mut game);
     crate::engine::initialize_first_activation(rules, &mut game);
+    game.research_layout = crate::research::layout::generate(rules, &mut game.rng.gameplay)?;
     Ok(game)
 }
 

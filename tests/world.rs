@@ -9,7 +9,7 @@ use c6_sim::{
 };
 
 #[test]
-fn seeded_setup_is_reproducible_and_uses_only_map_rng() {
+fn seeded_setup_is_reproducible_with_map_and_research_streams() {
     let rules = stock_ruleset();
     let config = GameConfig::default();
     let a = new_game(&rules, config.clone()).unwrap();
@@ -18,7 +18,9 @@ fn seeded_setup_is_reproducible_and_uses_only_map_rng() {
         serde_json::to_string(&a).unwrap(),
         serde_json::to_string(&b).unwrap()
     );
-    let streams = RngStreams::new(config.seed);
+    let mut streams = RngStreams::new(config.seed);
+    let layout = c6_sim::research::layout::generate(&rules, &mut streams.gameplay).unwrap();
+    assert_eq!(a.research_layout, layout);
     assert_eq!(a.rng.gameplay, streams.gameplay);
     assert_eq!(a.rng.policy, streams.policy);
     assert_ne!(a.rng.map, streams.map);
@@ -190,12 +192,11 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
     );
     game.players.get_mut(owner).unwrap().government = "monarchy".into();
     assert_eq!(query::housing(&rules, &game, city), housing + 2);
-    let player = game.players.get(owner).unwrap();
-    assert!(query::can_research(&rules, player, "pottery", false));
-    assert!(!query::can_research(&rules, player, "writing", false));
+    assert!(query::can_research(&rules, &game, owner, "pottery", false));
+    assert!(!query::can_research(&rules, &game, owner, "writing", false));
     let player = game.players.get_mut(owner).unwrap();
     player.technologies.insert("pottery".into());
-    assert!(query::can_research(&rules, player, "writing", false));
+    assert!(query::can_research(&rules, &game, owner, "writing", false));
 }
 
 #[test]

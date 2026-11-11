@@ -136,6 +136,8 @@ pub struct Observation {
 /// by `observe_with_rules`; `None` explicitly means the view was not requested.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DomainViews {
+    #[serde(default)]
+    pub research_layout: Option<crate::research::layout::View>,
     /// Derived current Appeal only for visible owned plots; absent means unassessed.
     #[serde(default)]
     pub derived_appeal: Option<BTreeMap<PlotId, i16>>,
@@ -632,6 +634,7 @@ pub fn observe_with_rules(
         rules, game, &view,
     ));
     view.domains = DomainViews {
+        research_layout: Some(crate::research::layout::observe(rules, game, &view.player)),
         derived_appeal: Some(
             view.visible
                 .iter()

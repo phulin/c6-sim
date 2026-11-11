@@ -428,11 +428,11 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             });
         }
         Command::ChooseResearch { technology } => require(
-            ResearchKind::Technology.can_select(rules, p, technology),
+            ResearchKind::Technology.can_select(rules, game, p, technology),
             "technology unavailable",
         ),
         Command::ChooseCivic { civic } => require(
-            ResearchKind::Civic.can_select(rules, p, civic),
+            ResearchKind::Civic.can_select(rules, game, p, civic),
             "civic unavailable",
         ),
         Command::AssignCitizen { city, plot, worked } => crate::city_economy::validate(
@@ -576,7 +576,7 @@ pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
             && kind
                 .definitions(rules)
                 .keys()
-                .any(|key| kind.available(rules, p, key))
+                .any(|key| kind.available(rules, game, p, key))
         {
             out.push(obligation);
         }

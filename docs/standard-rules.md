@@ -19,14 +19,11 @@ consulted on 2026-11-10. Standard Rules and Rise and Fall tabs were not combined
 with this profile. This includes the later ordinary NFP unit additions where the
 Gathering Storm Civilopedia lists them; optional game modes are separate.
 
-The actual GS Future Era technology/civic graph is randomized. Civilopedia omits
-those randomized prerequisites. This simulator deliberately uses a **fixed future
-graph**, defined in `src/standard_rules/research.rs`, to keep its research interface
-playable and deterministic. Those fixed links are simulation choices, not sourced
-GS prerequisites. Offworld Mission's fixed 2500 science base cost and its unique
-link to Future Tech are documented by the public technology list. The Future
-Civic graph is likewise a simulator choice and does not reproduce its repeatable
-native behavior. No graph-size assertion is used as evidence of gameplay completion.
+The Future Era now uses per-game randomized prerequisites and position-sensitive
+costs, persisted in `Game.research_layout`. Its generation algorithm is an explicit
+approximation constrained by public membership, cost tiers and terminal research;
+see [Future layout](future-layout.md) for rules, reveal behavior and limits.
+Future Tech and Future Civic remain repeatable external-policy choices.
 
 For API compatibility, IDs `wheel`, `drama_and_poetry`, `games_and_recreation`,
 `enlightenment`, and `opera_and_ballet` spell the corresponding public display

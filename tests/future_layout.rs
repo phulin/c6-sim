@@ -1,0 +1,434 @@
+use c6_sim::{
+    Simulator,
+    engine::Command,
+    model::Era,
+    query,
+    research::{
+        self,
+        ResearchKind::{self, Technology},
+        layout,
+    },
+    rng::Rng,
+    rules::{ResearchDef, Ruleset},
+    setup::{GameConfig, new_game},
+};
+use std::{collections::BTreeSet, sync::Arc};
+
+fn game(rules: &Ruleset, seed: u64) -> c6_sim::model::Game {
+    new_game(
+        rules,
+        GameConfig {
+            seed,
+            width: 24,
+            height: 16,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap()
+}
+fn sim(seed: u64) -> Simulator {
+    let rules = Arc::new(Ruleset::stock());
+    Simulator::new(rules.clone(), game(&rules, seed)).unwrap()
+}
+
+#[test]
+fn seed_changes_shape_edges_and_costs_while_preserving_public_constraints() {
+    let rules = Ruleset::stock();
+    let mut shapes = BTreeSet::new();
+    let mut graphs = BTreeSet::new();
+    for seed in 0..64 {
+        let mut rng = Rng::new(seed);
+        let generated = layout::generate(&rules, &mut rng).unwrap();
+        let mut replay = Rng::new(seed);
+        assert_eq!(generated, layout::generate(&rules, &mut replay).unwrap());
+        assert_eq!(rng, replay);
+        for kind in ResearchKind::ALL {
+            let nodes = generated.track(kind);
+            let config = rules.future_layout.track(kind).unwrap();
+            assert_eq!(nodes.len(), config.members.len() + config.terminals.len());
+            let mut shape: Vec<_> = nodes
+                .values()
+                .map(|n| (n.layer, n.prerequisites.len()))
+                .collect();
+            shape.sort();
+            shapes.insert((kind.is_civic(), shape));
+            for (key, node) in nodes {
+                assert!(!node.prerequisites.is_empty());
+                assert!(node.prerequisites.windows(2).all(|p| p[0] < p[1]));
+                for p in &node.prerequisites {
+                    assert!(kind.definitions(&rules).contains_key(p));
+                    if let Some(parent) = nodes.get(p) {
+                        assert!(parent.layer < node.layer);
+                    } else {
+                        assert!(config.entry_prerequisites.contains(p));
+                    }
+                }
+                if config.members.contains(key) {
+                    assert!(node.layer <= 1);
+                    assert_eq!(
+                        node.cost,
+                        kind.definitions(&rules)[key].cost + i32::from(node.layer) * 10000
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            generated.technologies["future_tech"].prerequisites,
+            ["offworld_mission"]
+        );
+        assert_eq!(generated.technologies["offworld_mission"].cost, 250000);
+        assert_eq!(generated.technologies["future_tech"].cost, 260000);
+        assert_eq!(generated.civics["future_civic"].cost, 350000);
+        graphs.insert(serde_json::to_string(&generated).unwrap());
+    }
+    assert!(graphs.len() > 50);
+    // Shape variation proves this isn't merely renaming vertices in a fixed graph.
+    assert!(shapes.len() > 12);
+}
+
+#[test]
+fn revealed_graph_controls_legal_selection_boost_cost_completion_and_repeats() {
+    let mut sim = sim(9);
+    let actor = sim.game.active_player;
+    sim.game.world.era = Era::Future;
+    for kind in ResearchKind::ALL {
+        let mut nodes: Vec<_> = sim
+            .game
+            .research_layout
+            .track(kind)
+            .iter()
+            .map(|(k, n)| (k.clone(), n.clone()))
+            .collect();
+        nodes.sort_by_key(|(k, n)| (n.layer, k.clone()));
+        for (key, node) in nodes {
+            assert_eq!(
+                kind.available(
+                    &sim.rules,
+                    &sim.game,
+                    sim.game.players.get(actor).unwrap(),
+                    &key
+                ),
+                node.prerequisites
+                    .iter()
+                    .all(|p| kind.completed(sim.game.players.get(actor).unwrap(), p))
+            );
+            for p in &node.prerequisites {
+                c6_sim::engine::grant_research(
+                    &sim.rules,
+                    &mut sim.game,
+                    actor,
+                    p,
+                    kind.is_civic(),
+                )
+                .unwrap();
+            }
+            assert!(query::can_research(
+                &sim.rules,
+                &sim.game,
+                actor,
+                &key,
+                kind.is_civic()
+            ));
+            assert_eq!(
+                query::research_cost(&sim.rules, &sim.game, actor, &key, kind.is_civic()),
+                Some(node.cost)
+            );
+            if !kind.is_civic() && key != "future_tech" {
+                assert!(
+                    research::grant_boost(&sim.rules, &mut sim.game, actor, &key, kind).unwrap()
+                );
+                assert_eq!(
+                    query::research_cost(&sim.rules, &sim.game, actor, &key, false),
+                    Some(node.cost * 60 / 100)
+                );
+            }
+            let remaining =
+                research::remaining_cost(&sim.rules, &sim.game, actor, kind, &key).unwrap();
+            let command = if kind.is_civic() {
+                Command::ChooseCivic { civic: key.clone() }
+            } else {
+                Command::ChooseResearch {
+                    technology: key.clone(),
+                }
+            };
+            sim.execute(actor, command).unwrap();
+            research::credit_income(&sim.rules, &mut sim.game, actor, kind, remaining).unwrap();
+            let player = sim.game.players.get(actor).unwrap();
+            assert!(kind.completed(player, &key));
+            assert!(kind.track(player).selected.is_none());
+        }
+        research::select(
+            &sim.rules,
+            &mut sim.game,
+            actor,
+            kind,
+            kind.repeatable_key().into(),
+        )
+        .unwrap();
+        let price =
+            research::full_cost(&sim.rules, &sim.game, kind, kind.repeatable_key()).unwrap();
+        research::credit_income(&sim.rules, &mut sim.game, actor, kind, price).unwrap();
+        assert_eq!(
+            kind.repeatable_completions(sim.game.players.get(actor).unwrap()),
+            2
+        );
+    }
+}
+
+#[test]
+fn observation_hides_future_facts_until_discovery_or_boost_without_rng() {
+    let mut sim = sim(81);
+    let actor = sim.game.active_player;
+    let rng = sim.game.rng.clone();
+    let initial = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    let initial_layout = initial.domains.research_layout.unwrap();
+    assert!(initial_layout.technologies.is_empty());
+    assert!(initial_layout.civics.is_empty());
+    assert_eq!(sim.game.rng, rng);
+    assert_eq!(
+        query::research_cost(&sim.rules, &sim.game, actor, "smart_materials", false),
+        None
+    );
+
+    let (key, node) = sim
+        .game
+        .research_layout
+        .technologies
+        .iter()
+        .find(|(_, n)| n.layer == 1)
+        .map(|(k, n)| (k.clone(), n.clone()))
+        .unwrap();
+    research::grant_boost(&sim.rules, &mut sim.game, actor, &key, Technology).unwrap();
+    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor)
+        .unwrap()
+        .domains
+        .research_layout
+        .unwrap();
+    let fact = &view.technologies[&key];
+    assert_eq!(fact.base_cost, node.cost);
+    assert!(fact.prerequisites.is_empty());
+    assert_eq!(fact.hidden_prerequisites, node.prerequisites.len());
+    assert!(!fact.available);
+    assert!(
+        !c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor)
+            .unwrap()
+            .action_choices
+            .unwrap()
+            .contains(&Command::ChooseResearch {
+                technology: key.clone()
+            })
+    );
+    for p in node.prerequisites {
+        c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &p, false).unwrap();
+    }
+    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert!(view.domains.research_layout.unwrap().technologies[&key].available);
+    assert!(
+        view.action_choices
+            .unwrap()
+            .contains(&Command::ChooseResearch { technology: key })
+    );
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn persisted_graph_and_rng_continue_without_regeneration_and_reject_corruption() {
+    let mut sim = sim(124);
+    let actor = sim.game.active_player;
+    sim.game.world.era = Era::Future;
+    let (key, node) = sim
+        .game
+        .research_layout
+        .technologies
+        .iter()
+        .find(|(_, n)| n.layer == 0)
+        .map(|(k, n)| (k.clone(), n.clone()))
+        .unwrap();
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .extend(node.prerequisites.clone());
+    research::select(&sim.rules, &mut sim.game, actor, Technology, key.clone()).unwrap();
+    research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 1234).unwrap();
+    let json = sim.snapshot_json().unwrap();
+    let mut loaded = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
+    assert_eq!(loaded.game.research_layout, sim.game.research_layout);
+    assert_eq!(loaded.game.rng, sim.game.rng);
+    for run in [&mut sim, &mut loaded] {
+        research::credit_income(
+            &run.rules,
+            &mut run.game,
+            actor,
+            Technology,
+            node.cost - 1234,
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        loaded.snapshot_json().unwrap(),
+        sim.snapshot_json().unwrap()
+    );
+    let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+    bad["game"]["research_layout"]["technologies"][&key]["prerequisites"] =
+        serde_json::json!([key]);
+    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &bad.to_string()).is_err());
+    bad["game"]
+        .as_object_mut()
+        .unwrap()
+        .remove("research_layout");
+    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &bad.to_string()).is_err());
+}
+
+#[test]
+fn explicit_custom_membership_removals_and_static_profiles_remain_authoritative() {
+    let mut rules = Ruleset::stock();
+    rules.technologies.insert(
+        "custom_future".into(),
+        ResearchDef {
+            name: "Custom".into(),
+            era: Era::Future,
+            cost: 98765,
+            prerequisites: vec!["mining".into()],
+            boost_description: String::new(),
+        },
+    );
+    let mut g = game(&rules, 12);
+    let actor = g.active_player;
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("mining".into());
+    assert!(query::can_research(
+        &rules,
+        &g,
+        actor,
+        "custom_future",
+        false
+    ));
+    assert_eq!(
+        layout::resolve(&rules, &g, Technology, "custom_future")
+            .unwrap()
+            .cost,
+        98765
+    );
+    rules
+        .future_layout
+        .technologies
+        .as_mut()
+        .unwrap()
+        .members
+        .insert("custom_future".into());
+    rules.technologies.remove("seasteads");
+    g.research_layout = layout::generate(&rules, &mut g.rng.gameplay).unwrap();
+    layout::validate(&rules, &g).unwrap();
+    assert!(g.research_layout.technologies.contains_key("custom_future"));
+    assert!(!g.research_layout.technologies.contains_key("seasteads"));
+    let saved_rules = rules.clone();
+    for key in rules
+        .future_layout
+        .technologies
+        .as_ref()
+        .unwrap()
+        .members
+        .clone()
+    {
+        rules.technologies.remove(&key);
+    }
+    rules.technologies.remove("offworld_mission");
+    g.research_layout = layout::generate(&rules, &mut g.rng.gameplay).unwrap();
+    layout::validate(&rules, &g).unwrap();
+    assert_eq!(g.research_layout.technologies.len(), 1);
+    assert!(
+        g.research_layout.technologies["future_tech"]
+            .prerequisites
+            .iter()
+            .all(|p| rules
+                .future_layout
+                .technologies
+                .as_ref()
+                .unwrap()
+                .entry_prerequisites
+                .contains(p))
+    );
+    rules = saved_rules;
+    rules.future_layout = Default::default();
+    g.research_layout = layout::generate(&rules, &mut g.rng.gameplay).unwrap();
+    assert!(g.research_layout.technologies.is_empty());
+    assert_eq!(
+        layout::resolve(&rules, &g, Technology, "custom_future")
+            .unwrap()
+            .prerequisites,
+        ["mining"]
+    );
+    assert!(Technology.available(&rules, &g, g.players.get(actor).unwrap(), "custom_future"));
+    assert_eq!(
+        layout::resolve(&rules, &g, Technology, "writing")
+            .unwrap()
+            .prerequisites,
+        rules.technologies["writing"].prerequisites
+    );
+}
+
+#[test]
+fn setup_layout_does_not_change_geography_starts_or_map_policy_streams() {
+    let rules = Ruleset::stock();
+    let generated = game(&rules, 403);
+    let mut static_rules = rules.clone();
+    static_rules.future_layout = Default::default();
+    let static_game = game(&static_rules, 403);
+    assert_eq!(
+        serde_json::to_string(&generated.board).unwrap(),
+        serde_json::to_string(&static_game.board).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_string(&generated.units).unwrap(),
+        serde_json::to_string(&static_game.units).unwrap()
+    );
+    assert_eq!(generated.rng.map, static_game.rng.map);
+    assert_eq!(generated.rng.policy, static_game.rng.policy);
+    let mut expected = static_game.rng.gameplay;
+    assert_eq!(
+        layout::generate(&rules, &mut expected).unwrap(),
+        generated.research_layout
+    );
+    assert_eq!(expected, generated.rng.gameplay);
+}
+
+#[test]
+fn invalid_custom_configuration_is_rejected_without_consuming_rng() {
+    let mut rules = Ruleset::stock();
+    let mut rng = Rng::new(44);
+    let before = rng.clone();
+    rules
+        .future_layout
+        .technologies
+        .as_mut()
+        .unwrap()
+        .terminals
+        .push("future_tech".into());
+    assert!(layout::generate(&rules, &mut rng).is_err());
+    assert_eq!(rng, before);
+    rules
+        .future_layout
+        .technologies
+        .as_mut()
+        .unwrap()
+        .terminals
+        .pop();
+    rules
+        .future_layout
+        .technologies
+        .as_mut()
+        .unwrap()
+        .entry_prerequisites
+        .insert("missing_anchor".into());
+    assert!(layout::generate(&rules, &mut rng).is_err());
+    assert_eq!(rng, before);
+}

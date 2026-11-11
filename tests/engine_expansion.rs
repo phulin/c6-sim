@@ -94,12 +94,7 @@ fn founding_purchase_boost_and_snapshot_use_identity_effects() {
     )
     .unwrap();
     assert_eq!(
-        c6_sim::query::research_cost(
-            &s.rules,
-            s.game.players.get(actor).unwrap(),
-            "pottery",
-            false
-        ),
+        c6_sim::query::research_cost(&s.rules, &s.game, actor, "pottery", false),
         Some(s.rules.technologies["pottery"].cost * 40 / 100)
     );
     let saved = s.snapshot_json().unwrap();
@@ -134,7 +129,9 @@ fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
         .unwrap();
     s.game.cities.get_mut(city).unwrap().production = Some(Production::District {
         kind: "campus".into(),
-        plot, layout: Default::default() });
+        plot,
+        layout: Default::default(),
+    });
     assert_eq!(
         c6_sim::query::production_yield(&s.rules, &s.game, city, 200),
         300
