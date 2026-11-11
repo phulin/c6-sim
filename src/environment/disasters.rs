@@ -210,14 +210,20 @@ pub fn submerge_phase(level: u8) -> u8 {
         _ => 7,
     }
 }
-pub fn record_feature_cleared(game: &mut Game) {
-    game.systems.environment.cleared_features =
-        game.systems.environment.cleared_features.saturating_add(1);
-}
 pub fn deforestation_percent(game: &Game) -> i32 {
-    let state = &game.systems.environment;
-    let cleared =
-        state.cleared_features.saturating_mul(100) / state.initial_removable_features.max(1);
+    use crate::model::OriginalVegetation;
+    let (initial, removed) =
+        game.board
+            .plots
+            .iter()
+            .fold((0u32, 0u32), |(initial, removed), tile| {
+                match tile.original_vegetation {
+                    OriginalVegetation::Absent => (initial, removed),
+                    OriginalVegetation::Intact(_) => (initial + 1, removed),
+                    OriginalVegetation::Removed(_) => (initial + 1, removed + 1),
+                }
+            });
+    let cleared = removed.saturating_mul(100) / initial.max(1);
     match cleared {
         0..=9 => 80,
         10..=24 => 100,

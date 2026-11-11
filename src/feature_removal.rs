@@ -1,5 +1,5 @@
 //! Independently authored approximate clearing profile; see docs/feature-removal.md.
-use crate::model::{Feature, Player};
+use crate::model::{Feature, Player, Plot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Removal {
@@ -27,6 +27,16 @@ pub(crate) fn definition(feature: Feature) -> Option<Removal> {
         },
         _ => return None,
     })
+}
+
+pub(crate) fn assess_plot(player: &Player, tile: &Plot) -> Result<Removal, &'static str> {
+    let feature = tile.feature.ok_or("feature removal unsupported")?;
+    let mut removal = assess(player, feature)?;
+    if feature == Feature::Woods && !crate::vegetation::old_growth(tile) {
+        removal.food = 0;
+        removal.production = 0;
+    }
+    Ok(removal)
 }
 
 pub(crate) fn assess(player: &Player, feature: Feature) -> Result<Removal, &'static str> {

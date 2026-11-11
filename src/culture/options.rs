@@ -849,7 +849,11 @@ fn parks(
                     c.territory.contains(p)
                         && o.known_tiles.get(p).is_some_and(|t| {
                             t.owner == Some(o.player_id)
-                                && t.appeal >= 2
+                                && o.domains
+                                    .derived_appeal
+                                    .as_ref()
+                                    .and_then(|values| values.get(p))
+                                    .is_some_and(|v| *v >= 2)
                                 && t.improvement.is_none()
                                 && t.wonder.is_none()
                                 && t.city.is_none()

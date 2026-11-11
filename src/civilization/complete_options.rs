@@ -163,18 +163,19 @@ pub fn action_options(r: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
                 }
             }
             if let Some(t) = o.known_tiles.get(&u.plot)
-                && (o.player.civics.contains("conservation")
-                    || has(r, &o.player, Trait::NineDragonRiverDelta)
-                        && o.player.civics.contains("medieval_faires"))
-                && t.owner == Some(o.player_id)
-                && t.feature.is_none()
-                && t.city.is_none()
-                && t.district.is_none()
-                && t.wonder.is_none()
-                && matches!(
-                    t.terrain,
-                    Terrain::Grassland | Terrain::Plains | Terrain::Tundra
+                && crate::vegetation::planting(
+                    r,
+                    o.player_id,
+                    &o.player,
+                    u,
+                    t,
+                    t.resource.as_deref(),
+                    o.domains
+                        .planting_sites
+                        .as_ref()
+                        .is_some_and(|ids| ids.contains(id)),
                 )
+                .is_ok()
             {
                 known.push(Command::PlantWoods { unit: *id });
             }

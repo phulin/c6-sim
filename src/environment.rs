@@ -129,8 +129,6 @@ pub struct State {
     pub next_moment_event: u64,
     pub pending_unit_rewards: BTreeMap<PlayerId, Vec<String>>,
     pub co2_per_point: i32,
-    pub initial_removable_features: u32,
-    pub cleared_features: u32,
     pub power_dispatch: BTreeMap<PlayerId, PowerDispatch>,
     pub reactor_age: BTreeMap<DistrictId, u32>,
     pub historic_moments: BTreeMap<PlayerId, BTreeSet<String>>,
@@ -172,17 +170,6 @@ pub fn init_game(game: &mut Game) {
         );
     }
     game.systems.environment.hazards = hazards;
-    game.systems.environment.initial_removable_features = game
-        .board
-        .plots
-        .iter()
-        .filter(|p| {
-            matches!(
-                p.feature,
-                Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
-            )
-        })
-        .count() as u32;
     // Custom dimensions use nearest stock map area; explicit setup may override.
     let area = game.board.width * game.board.height;
     game.systems.environment.co2_per_point = [
@@ -762,7 +749,7 @@ pub fn resolve_disaster(
                 p.improvement = None;
             }
             if kind != DisasterKind::ForestFire {
-                p.feature = None;
+                crate::vegetation::remove(p);
             }
         }
         let h = game.systems.environment.hazards.entry(id).or_default();
@@ -939,7 +926,7 @@ fn sea_rise(game: &mut Game, phase: u8) {
             h.drought_until = 0;
             h.fire_until = 0;
             p.terrain = Terrain::Coast;
-            p.feature = None;
+            crate::vegetation::remove(p);
             p.resource = None;
             p.improvement = None;
             p.wonder = None;

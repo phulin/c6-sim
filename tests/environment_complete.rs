@@ -1,3 +1,5 @@
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     environment::*,
     ids::*,
@@ -622,8 +624,7 @@ fn forest_fire_duration_and_snapshot_rng_are_stable() {
 fn public_climate_threshold_table_and_irreversible_sea_levels() {
     let (r, mut g, _, c, _) = fixture();
     g.systems.environment.co2_per_point = 250_000;
-    g.systems.environment.initial_removable_features = 100;
-    g.systems.environment.cleared_features = 10;
+    vegetation_fixture::neutral_climate(&mut g);
     for (points, phase) in [
         (0, 0),
         (1, 0),

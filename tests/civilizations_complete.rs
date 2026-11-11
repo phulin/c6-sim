@@ -386,7 +386,7 @@ fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
     )
     .unwrap();
     c6_sim::visibility::refresh_visibility(&r, &mut g);
-    let mut observed = c6_sim::visibility::observe(&r, &g, a).unwrap();
+    let mut observed = c6_sim::visibility::observe_with_rules(&r, &g, a).unwrap();
     observed.domains.civilization = Some(civ::observe(&g, a));
     let rng = g.rng.clone();
     let choices = civ::action_options(&r, &observed);
@@ -434,7 +434,7 @@ fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
         ..Default::default()
     });
     civ::spawn(&r, &mut g, barbarian, "warrior", PlotId(0));
-    let mut changed = c6_sim::visibility::observe(&r, &g, a).unwrap();
+    let mut changed = c6_sim::visibility::observe_with_rules(&r, &g, a).unwrap();
     changed.domains.civilization = Some(civ::observe(&g, a));
     assert_eq!(
         serde_json::to_value(civ::action_options(&r, &observed)).unwrap(),

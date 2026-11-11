@@ -1,4 +1,6 @@
 //! Public-documentation-based approximate charged worker operations.
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     MovementPoints, Simulator,
     engine::Command,
@@ -73,6 +75,13 @@ fn fixture(feature: Feature) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let p = sim.game.players.get_mut(actor).unwrap();
     p.units.push(builder);
     sim.game.board.get_mut(plot).unwrap().feature = Some(feature);
+    sim.game.board.get_mut(plot).unwrap().original_vegetation =
+        c6_sim::model::OriginalVegetation::Intact(match feature {
+            Feature::Woods => c6_sim::model::VegetationKind::Woods,
+            Feature::Rainforest => c6_sim::model::VegetationKind::Rainforest,
+            Feature::Marsh => c6_sim::model::VegetationKind::Marsh,
+            _ => unreachable!(),
+        });
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (sim, actor, city, builder, plot)
 }
@@ -457,7 +466,7 @@ fn district_purchase_records_only_new_destructive_sites() {
             kind: "campus".into(),
             plot,
         };
-        let before = sim.game.systems.environment.cleared_features;
+        let before = vegetation_fixture::removed(&sim.game);
         if placed {
             c6_sim::production::select(&sim.rules, &mut sim.game, city, item.clone()).unwrap();
         }
@@ -472,8 +481,8 @@ fn district_purchase_records_only_new_destructive_sites() {
         )
         .unwrap();
         assert_eq!(
-            sim.game.systems.environment.cleared_features,
-            before + u32::from(!vietnam)
+            vegetation_fixture::removed(&sim.game),
+            before + usize::from(!vietnam)
         );
         assert_eq!(
             sim.game.board.get(plot).unwrap().feature,

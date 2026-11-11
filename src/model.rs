@@ -85,11 +85,26 @@ pub enum Feature {
     Oasis,
     Geothermal,
 }
+/// Original clearable vegetation, independent of the current feature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VegetationKind {
+    Woods,
+    Rainforest,
+    Marsh,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OriginalVegetation {
+    #[default]
+    Absent,
+    Intact(VegetationKind),
+    Removed(VegetationKind),
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Plot {
     pub terrain: Terrain,
     pub hills: bool,
     pub feature: Option<Feature>,
+    pub original_vegetation: OriginalVegetation,
     pub resource: Option<Key>,
     pub river: bool,
     pub owner: Option<PlayerId>,

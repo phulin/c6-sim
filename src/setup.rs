@@ -533,6 +533,7 @@ pub fn new_game_with_roster(
     }
     game.systems.culture.initial_major_count = Some(config.major_players);
     crate::culture::initialize_people_races(&mut game);
+    crate::vegetation::initialize(&mut game);
     crate::environment::init_game(&mut game);
     crate::diplomacy::ensure_city_states(&mut game);
     crate::engine::initialize_first_activation(rules, &mut game);

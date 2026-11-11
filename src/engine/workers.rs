@@ -26,7 +26,7 @@ fn unrestricted(game: &Game, plot: PlotId) -> bool {
         && !crate::culture::protected_plot(game, plot)
         && !crate::air::fallout_at(game, plot)
 }
-fn revealed_resource<'a>(
+pub(crate) fn revealed_resource<'a>(
     rules: &Ruleset,
     game: &'a Game,
     actor: PlayerId,
@@ -415,7 +415,7 @@ fn assess_core(rules: &Ruleset, input: Input<'_>, command: &Command) -> Result<P
                 unit: *builder,
                 plot: u.plot,
                 feature,
-                removal: crate::feature_removal::assess(player, feature)?,
+                removal: crate::feature_removal::assess_plot(player, tile)?,
             })
         }
         _ => Err("not a worker command".into()),
@@ -663,6 +663,7 @@ impl Plan {
                     .cities
                     .iter()
                     .find(|(_, c)| c.owner == actor && c.territory.contains(&plot))
+                    .filter(|_| removal.food > 0 || removal.production > 0)
                     .map(|(id, _)| {
                         // Quote both yields before clearing, charge consumption or callbacks.
                         let food =
@@ -684,8 +685,7 @@ impl Plan {
                         );
                         (id, food, production, gold)
                     });
-                game.board.get_mut(plot).unwrap().feature = None;
-                crate::environment::record_feature_cleared(game);
+                crate::vegetation::remove(game.board.get_mut(plot).unwrap());
                 super::actions::consume_charge(rules, game, unit);
                 if let Some((id, food, production, gold)) = credit {
                     let p = game.players.get_mut(actor).unwrap();

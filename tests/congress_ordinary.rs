@@ -619,6 +619,9 @@ fn deforestation_pays_real_gold_and_blocks_builder_and_observed_placement_until_
     *game.board.get_mut(plot).unwrap() = Plot {
         owner: Some(ACTOR),
         feature: Some(Feature::Woods),
+        original_vegetation: c6_sim::model::OriginalVegetation::Intact(
+            c6_sim::model::VegetationKind::Woods,
+        ),
         ..Default::default()
     };
     game.cities.get_mut(id).unwrap().territory.insert(plot);

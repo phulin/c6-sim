@@ -1,3 +1,5 @@
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     engine::*,
     ids::*,
@@ -240,6 +242,8 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
     let tile = s.game.board.get_mut(plot).unwrap();
     tile.terrain = c6_sim::model::Terrain::Desert;
     tile.feature = Some(c6_sim::model::Feature::Woods);
+    tile.original_vegetation =
+        c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Woods);
     tile.improvement = Some(c6_sim::model::Improvement {
         kind: "farm".into(),
         pillaged: false,
@@ -283,12 +287,9 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
         },
     )
     .unwrap();
-    let cleared_before = s.game.systems.environment.cleared_features;
+    let cleared_before = vegetation_fixture::removed(&s.game);
     s.execute(actor, Command::EndTurn).unwrap();
-    assert_eq!(
-        s.game.systems.environment.cleared_features,
-        cleared_before + 1
-    );
+    assert_eq!(vegetation_fixture::removed(&s.game), cleared_before + 1);
     let tile = s.game.board.get(plot).unwrap();
     assert_eq!(tile.wonder.as_deref(), Some("pyramids"));
     assert!(tile.improvement.is_none());

@@ -1419,21 +1419,11 @@ pub(super) fn complete_production(
                         game.players.get(actor).unwrap(),
                         crate::civilization::traits::Trait::NineDragonRiverDelta,
                     );
-                    if !preserve_feature
-                        && game
-                            .board
-                            .get(plot)
-                            .and_then(|t| t.feature)
-                            .and_then(crate::feature_removal::definition)
-                            .is_some()
-                    {
-                        crate::environment::record_feature_cleared(game);
-                    }
                     let tile = game.board.get_mut(plot).unwrap();
                     tile.district = Some(id);
                     tile.improvement = None;
                     if !preserve_feature {
-                        tile.feature = None;
+                        crate::vegetation::remove(tile);
                     }
                     if tile.resource.as_ref().is_some_and(|key| {
                         rules.resources.get(key).is_some_and(|resource| {
@@ -1451,19 +1441,10 @@ pub(super) fn complete_production(
         Production::Wonder { kind, plot } => {
             game.world.wonders.insert(kind.clone(), city);
             crate::religion::wonder_completed(rules, game, city, &kind);
-            if game
-                .board
-                .get(plot)
-                .and_then(|t| t.feature)
-                .and_then(crate::feature_removal::definition)
-                .is_some()
-            {
-                crate::environment::record_feature_cleared(game);
-            }
             let tile = game.board.get_mut(plot).unwrap();
             tile.wonder = Some(kind.clone());
             tile.improvement = None;
-            tile.feature = None;
+            crate::vegetation::remove(tile);
             let req = &rules.wonders[&kind].requirements;
             let era = req
                 .technology
@@ -1608,7 +1589,7 @@ fn found_city(
     tile.city = Some(city);
     tile.district = Some(district);
     tile.improvement = None;
-    tile.feature = None;
+    crate::vegetation::remove(tile);
     crate::capital::city_founded(game, actor, city);
     remove_unit(rules, game, settler);
     assign_citizens(rules, game, city);

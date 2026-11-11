@@ -499,6 +499,7 @@ fn naturalists_cost_faith_and_parks_require_diamond_owned_land() {
     let cmd = Command::FoundPark { unit, city, plots };
     execute(&r, &mut g, cmd);
     assert!(g.units.get(unit).is_none());
-    assert_eq!(culture::tourism(&r, &g, actor), 1200);
+    // Current Appeal includes neighbor terrain and the owner's park bonus.
+    assert_eq!(culture::tourism(&r, &g, actor), 2000);
     assert!(culture::protected_plot(&g, plots[0]));
 }

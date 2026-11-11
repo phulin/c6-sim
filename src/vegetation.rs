@@ -1,0 +1,99 @@
+//! Durable vegetation history; independently authored approximation (docs/forestry.md).
+use crate::model::{Feature, Game, OriginalVegetation, Plot, VegetationKind};
+
+pub(crate) fn initial(feature: Option<Feature>) -> OriginalVegetation {
+    match feature {
+        Some(Feature::Woods) => OriginalVegetation::Intact(VegetationKind::Woods),
+        Some(Feature::Rainforest) => OriginalVegetation::Intact(VegetationKind::Rainforest),
+        Some(Feature::Marsh) => OriginalVegetation::Intact(VegetationKind::Marsh),
+        _ => OriginalVegetation::Absent,
+    }
+}
+/// Call only when creating a fresh map, never while importing snapshots.
+pub(crate) fn initialize(game: &mut Game) {
+    for tile in &mut game.board.plots {
+        tile.original_vegetation = initial(tile.feature);
+    }
+}
+pub(crate) fn old_growth(tile: &Plot) -> bool {
+    tile.feature == Some(Feature::Woods)
+        && tile.original_vegetation == OriginalVegetation::Intact(VegetationKind::Woods)
+}
+/// Automatic destruction and manual clearing share this history transition.
+pub(crate) fn remove(tile: &mut Plot) {
+    if let OriginalVegetation::Intact(kind) = tile.original_vegetation {
+        tile.original_vegetation = OriginalVegetation::Removed(kind);
+    }
+    tile.feature = None;
+}
+pub(crate) fn valid(tile: &Plot) -> bool {
+    match tile.original_vegetation {
+        OriginalVegetation::Intact(kind) => {
+            initial(tile.feature) == OriginalVegetation::Intact(kind)
+        }
+        _ => true,
+    }
+}
+
+/// Shared admission profile. Resource is the actor-revealed resource, never hidden truth.
+pub(crate) fn planting(
+    rules: &crate::rules::Ruleset,
+    actor: crate::ids::PlayerId,
+    player: &crate::model::Player,
+    unit: &crate::model::Unit,
+    tile: &Plot,
+    resource: Option<&str>,
+    ready_site: bool,
+) -> Result<(), String> {
+    use crate::civilization::traits::{Trait, has};
+    use crate::model::Terrain;
+    if unit.owner != actor
+        || unit.kind != "builder"
+        || unit.hp <= 0
+        || unit.charges == 0
+        || unit.movement.is_empty()
+        || !ready_site
+    {
+        return Err("a ready Builder at a visible permitted site is required".into());
+    }
+    if !(player.civics.contains("conservation")
+        || has(rules, player, Trait::NineDragonRiverDelta)
+            && player.civics.contains("medieval_faires"))
+    {
+        return Err("Woods planting civic not researched".into());
+    }
+    if tile.owner != Some(actor)
+        || tile.feature.is_some()
+        || resource.is_some()
+        || tile.city.is_some()
+        || tile.district.is_some()
+        || tile.wonder.is_some()
+        || tile.improvement.is_some()
+        || !matches!(
+            tile.terrain,
+            Terrain::Grassland | Terrain::Plains | Terrain::Tundra
+        )
+    {
+        return Err(
+            "Woods require an owned empty resource-free Grassland, Plains, or Tundra site".into(),
+        );
+    }
+    Ok(())
+}
+pub(crate) fn planting_ready_site(
+    game: &Game,
+    actor: crate::ids::PlayerId,
+    id: crate::ids::UnitId,
+) -> bool {
+    game.units.get(id).is_some_and(|u| {
+        u.owner == actor
+            && game
+                .players
+                .get(actor)
+                .is_some_and(|p| p.visible.contains(&u.plot))
+            && !crate::tactics::unit_pending(game, id)
+            && !crate::trade::is_active_trader(game, id)
+            && crate::geography::natural_wonder_at(game, u.plot).is_none()
+            && !crate::air::fallout_at(game, u.plot)
+    })
+}

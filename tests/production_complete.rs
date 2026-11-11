@@ -1,3 +1,5 @@
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     engine::{Command, Simulator},
     ids::*,
@@ -583,8 +585,7 @@ fn sea_rise_releases_destroyed_site_and_matching_order() {
     // Use the same calibrated climate scale for both sea rise thresholds.
     let climate = &mut game.systems.environment;
     climate.co2_per_point = 250_000;
-    climate.initial_removable_features = 100;
-    climate.cleared_features = 10;
+    vegetation_fixture::neutral_climate(&mut game);
     game.world.co2 = 750_000;
     c6_sim::environment::on_round(&rules, &mut game);
     assert!(game.systems.environment.hazards[&plot].flooded);

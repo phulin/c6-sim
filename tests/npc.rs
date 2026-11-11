@@ -1,3 +1,5 @@
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     engine::{AttackTarget, Command, Simulator},
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -41,6 +43,7 @@ fn blank() -> Simulator {
         tile.terrain = Terrain::Grassland;
         tile.hills = false;
         tile.feature = None;
+        tile.original_vegetation = c6_sim::model::OriginalVegetation::Absent;
         tile.resource = None;
     }
     unit(&mut game, PlayerId(1), "warrior", PlotId(359));
@@ -479,8 +482,7 @@ fn sea_rise_removes_sites_and_releases_camp_units_without_a_reward() {
     let actor = PlayerId(0);
     let gold = sim.game.players.get(actor).unwrap().gold;
     sim.game.systems.environment.co2_per_point = 250_000;
-    sim.game.systems.environment.initial_removable_features = 100;
-    sim.game.systems.environment.cleared_features = 10;
+    vegetation_fixture::neutral_climate(&mut sim.game);
     for plot in [camp, village] {
         sim.game
             .systems

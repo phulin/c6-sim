@@ -136,6 +136,13 @@ pub struct Observation {
 /// by `observe_with_rules`; `None` explicitly means the view was not requested.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DomainViews {
+    /// Derived current Appeal only for visible owned plots; absent means unassessed.
+    #[serde(default)]
+    pub derived_appeal: Option<BTreeMap<PlotId, i16>>,
+    /// Owned Builders whose current visible site permits planting work. Park membership
+    /// is allowed; this reveals no hidden resource or occupant identities.
+    #[serde(default)]
+    pub planting_sites: Option<BTreeSet<UnitId>>,
     /// Current Purchase button permissions, bounded to actor-known local lots
     /// adjacent to owned city territory. No hidden obstruction details are exposed.
     #[serde(default)]
@@ -625,6 +632,22 @@ pub fn observe_with_rules(
         rules, game, &view,
     ));
     view.domains = DomainViews {
+        derived_appeal: Some(
+            view.visible
+                .iter()
+                .copied()
+                .filter(|id| game.board.get(*id).is_some_and(|p| p.owner == Some(actor)))
+                .map(|id| (id, crate::geography::appeal_value(game, id)))
+                .collect(),
+        ),
+        planting_sites: Some(
+            view.units
+                .iter()
+                .filter(|(_, u)| u.owned.as_ref().is_some_and(|u| u.kind == "builder"))
+                .filter(|(id, _)| crate::vegetation::planting_ready_site(game, actor, *id))
+                .map(|(id, _)| *id)
+                .collect(),
+        ),
         tile_purchases: Some(crate::city_economy::purchase_permissions(
             rules, game, &view,
         )),

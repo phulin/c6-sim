@@ -167,29 +167,17 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
             }
         }
         Command::PlantWoods { unit: id } => {
-            let u = unit(*id)
-                .filter(|u| u.kind == "builder" && u.charges > 0)
-                .ok_or("a ready Builder charge is required")?;
+            let u = g.units.get(*id).ok_or("unknown unit")?;
             let t = g.board.get(u.plot).ok_or("unknown tile")?;
-            if !(p.civics.contains("conservation")
-                || has(r, p, Trait::NineDragonRiverDelta) && p.civics.contains("medieval_faires"))
-            {
-                return Err("Woods planting civic not researched".into());
-            }
-            if t.owner != Some(actor)
-                || t.feature.is_some()
-                || t.district.is_some()
-                || t.wonder.is_some()
-                || t.city.is_some()
-                || !matches!(
-                    t.terrain,
-                    Terrain::Grassland | Terrain::Plains | Terrain::Tundra
-                )
-            {
-                return Err(
-                    "Woods require an owned empty Grassland, Plains, or Tundra tile".into(),
-                );
-            }
+            crate::vegetation::planting(
+                r,
+                actor,
+                p,
+                u,
+                t,
+                crate::engine::workers::revealed_resource(r, g, actor, t),
+                crate::vegetation::planting_ready_site(g, actor, *id),
+            )?;
         }
         Command::RetireGeneral { unit: id, target } => {
             super::complete::validate_retirement(r, g, actor, *id, *target)?;

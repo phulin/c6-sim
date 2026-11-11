@@ -327,8 +327,7 @@ fn tourism_sources_in(
             let n = park
                 .plots
                 .iter()
-                .filter_map(|p| game.board.get(*p))
-                .map(|p| i64::from(p.appeal.max(0)) * 100)
+                .map(|p| i64::from(crate::geography::appeal_value(game, *p).max(0)) * 100)
                 .sum::<i64>();
             out.secular += n * i64::from(
                 crate::environment::park_tourism_percent(game, actor)
@@ -413,7 +412,7 @@ fn tourism_sources_in(
             } else {
                 match improvement.map(|i| i.kind.as_str()) {
                     Some("seaside_resort") => {
-                        i64::from(t.appeal.max(0))
+                        i64::from(crate::geography::appeal_value(game, id).max(0))
                             * 100
                             * if game
                                 .world

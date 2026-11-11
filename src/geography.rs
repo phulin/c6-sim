@@ -152,7 +152,7 @@ pub fn place_wonder(
     );
     for p in &tiles {
         let t = game.board.get_mut(*p).unwrap();
-        t.feature = None;
+        crate::vegetation::remove(t);
         // A wonder is a feature identity; retain its underlying terrain for beliefs and civ traits.
         if d.habitat == Habitat::InlandLake {
             t.terrain = Terrain::Coast;
@@ -734,7 +734,10 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
                 })
                 .count() as i32;
         }
-        if owner.civics.contains("conservation") && p.feature == Some(Feature::Woods) {
+        if crate::vegetation::old_growth(p)
+            && (owner.civics.contains("conservation")
+                || owner.civilization == "vietnam" && owner.civics.contains("medieval_faires"))
+        {
             score += 1;
         }
         if matches!(

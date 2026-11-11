@@ -28,6 +28,10 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     )?;
     validate_rules(rules)?;
     validate_board(rules, game)?;
+    require(
+        game.board.plots.iter().all(crate::vegetation::valid),
+        "intact vegetation history mismatches current feature",
+    )?;
     validate_players(rules, game)?;
     validate_entities(rules, game)?;
     validate_world(rules, game)?;

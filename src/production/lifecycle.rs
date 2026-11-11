@@ -137,25 +137,11 @@ pub(crate) fn apply_selection(
                 game.players.get(owner).unwrap(),
                 crate::civilization::traits::Trait::NineDragonRiverDelta,
             );
-            if !preserve_feature
-                && game.board.get(*plot).is_some_and(|p| {
-                    matches!(
-                        p.feature,
-                        Some(
-                            crate::model::Feature::Woods
-                                | crate::model::Feature::Rainforest
-                                | crate::model::Feature::Marsh
-                        )
-                    )
-                })
-            {
-                crate::environment::record_feature_cleared(game);
-            }
             let tile = game.board.get_mut(*plot).unwrap();
             tile.district = Some(id);
             tile.improvement = None;
             if !preserve_feature {
-                tile.feature = None;
+                crate::vegetation::remove(tile);
             }
             // Resource removal is restricted to bonus resources; the placement
             // validator remains responsible for strategic/luxury restrictions.

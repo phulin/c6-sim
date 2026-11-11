@@ -1,3 +1,5 @@
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     environment::*,
     ids::*,
@@ -154,8 +156,7 @@ fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
     let (rules, mut g, _, c) = fixture();
     // Pin Duel climate scaling and the neutral deforestation band.
     g.systems.environment.co2_per_point = 250_000;
-    g.systems.environment.initial_removable_features = 100;
-    g.systems.environment.cleared_features = 10;
+    vegetation_fixture::neutral_climate(&mut g);
     let center = g.cities.get(c).unwrap().plot;
     let plot = g.board.neighbors(center)[0];
     g.systems

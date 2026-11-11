@@ -141,7 +141,7 @@ pub(super) fn park_valid(
             c.territory.contains(p)
                 && game.board.get(*p).is_some_and(|t| {
                     t.owner == Some(actor)
-                        && t.appeal >= 2
+                        && crate::geography::appeal_value(game, *p) >= 2
                         && t.improvement.is_none()
                         && t.wonder.is_none()
                         && t.city.is_none()
