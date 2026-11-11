@@ -317,8 +317,17 @@ pub struct ImprovementOwnerChangeRule {
     pub remove_for_trait: Option<crate::civilization::traits::Trait>,
     pub remove_for_free_cities: bool,
 }
+/// Which improvement yield Flight converts to secular Tourism.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FlightTourismSource {
+    Culture,
+    Faith,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ImprovementDef {
+    /// Converts supported tile bonuses after Flight, within the owning city's workable radius.
+    #[serde(default)]
+    pub flight_tourism_source: Option<FlightTourismSource>,
     /// City-transfer consequences; plot-only border changes do not invoke this rule.
     #[serde(default)]
     pub owner_change: Option<ImprovementOwnerChangeRule>,
@@ -354,6 +363,7 @@ pub struct ImprovementDef {
 impl Default for ImprovementDef {
     fn default() -> Self {
         Self {
+            flight_tourism_source: None,
             owner_change: None,
             destination_route_yields: None,
             tourism: 0,

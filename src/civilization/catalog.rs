@@ -2851,6 +2851,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         r.improvements.insert(
             id.into(),
             ImprovementDef {
+                flight_tourism_source: None,
                 owner_change: None,
                 destination_route_yields: None,
                 tourism: 0,
@@ -2920,6 +2921,7 @@ fn install_generated_content(r: &mut Ruleset) {
         r.improvements.insert(
             id.into(),
             ImprovementDef {
+                flight_tourism_source: None,
                 owner_change: (id == "feitoria").then_some(
                     crate::rules::ImprovementOwnerChangeRule {
                         remove_for_trait: Some(super::traits::Trait::CasaIndia),

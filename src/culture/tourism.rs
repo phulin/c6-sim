@@ -432,6 +432,7 @@ fn tourism_sources_in(
                 .and_then(|i| rules.improvements.get(&i.kind))
                 .map_or(0, |d| d.tourism);
             let n = n
+                .saturating_add(i64::from(flight_improvement_tourism(rules, game, id)))
                 .saturating_add(i64::from(base_tourism))
                 .saturating_add(i64::from(
                     crate::query::improvement_adjacency::effects(rules, game, id).1,
@@ -470,6 +471,52 @@ fn tourism_sources_in(
     out.religious = out.religious * i64::from(global) / 100;
     out
 }
+/// Pure Flight conversion from the same tile composition used by citizen yields.
+/// Does not require a working citizen or continuing access to the construction unlock.
+fn flight_improvement_tourism(rules: &Ruleset, game: &Game, plot: PlotId) -> i32 {
+    use crate::rules::FlightTourismSource;
+    let Some(tile) = game.board.get(plot) else {
+        return 0;
+    };
+    let Some(source) = tile
+        .improvement
+        .as_ref()
+        .filter(|i| !i.pillaged && !tile.pillaged)
+        .and_then(|i| rules.improvements.get(&i.kind))
+        .and_then(|d| d.flight_tourism_source)
+    else {
+        return 0;
+    };
+    let Some(owner) = tile.owner.and_then(|id| game.players.get(id)) else {
+        return 0;
+    };
+    if !owner.technologies.contains("flight")
+        || crate::air::fallout_at(game, plot)
+        || crate::environment::flood_at(game, plot)
+        || crate::geography::natural_wonder_at(game, plot).is_some()
+        || tile.city.is_some()
+        || tile.district.is_some()
+        || tile.wonder.is_some()
+        || crate::production::wonder_site_reserved(game, plot)
+    {
+        return 0;
+    }
+    let Some(city) = owner.cities.iter().copied().find(|&id| {
+        game.cities.get(id).is_some_and(|c| {
+            Some(c.owner) == tile.owner
+                && c.territory.contains(&plot)
+                && game.board.distance(c.plot, plot).is_some_and(|d| d <= 3)
+        })
+    }) else {
+        return 0;
+    };
+    let component = |y: Yields| match source {
+        FlightTourismSource::Culture => y.culture,
+        FlightTourismSource::Faith => y.faith,
+    };
+    component(crate::query::flight_plot_yields(rules, game, city, plot)).max(0)
+}
+
 /// Kenzo Tange's city district tourism uses the authoritative adjacency query.
 fn adjacency_tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
     let mut total = 0i64;

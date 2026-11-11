@@ -1062,7 +1062,7 @@ pub fn advance_envoy_influence(rules: &Ruleset, game: &mut Game) {
 }
 /// Install independent public-content definitions; placement restrictions are queried separately.
 pub fn install_citystate_rules(rules: &mut Ruleset) {
-    use crate::rules::{ImprovementDef, Requirements, UnitClass, UnitDef};
+    use crate::rules::{FlightTourismSource, ImprovementDef, Requirements, UnitClass, UnitDef};
     for (key, name, yields, housing, amenities) in [
         (
             "monastery",
@@ -1170,6 +1170,11 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             .improvements
             .entry(key.into())
             .or_insert(ImprovementDef {
+                flight_tourism_source: match key {
+                    "alcazar" | "batey" | "moai" => Some(FlightTourismSource::Culture),
+                    "colossal_head" => Some(FlightTourismSource::Faith),
+                    _ => None,
+                },
                 tourism: 0,
                 adjacency_effects: Vec::new(),
                 forbidden_features: Vec::new(),

@@ -181,6 +181,11 @@ pub fn at_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {
 }
 
 pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
+    tile_yields_inner(rules, game, plot, false)
+}
+
+// Flight uses the same conditional bonuses, excluding intrinsic map yields.
+fn tile_yields_inner(rules: &Ruleset, game: &Game, plot: PlotId, flight: bool) -> Yields {
     let Some(p) = game.board.get(plot) else {
         return Yields::ZERO;
     };
@@ -213,6 +218,9 @@ pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
         return Yields::ZERO;
     }
     if crate::geography::natural_wonder_at(game, plot).is_some() {
+        if flight {
+            return Yields::ZERO;
+        }
         return crate::geography::tile_yields(rules, game, plot)
             + crate::civilization::traits::contextual_plot_yields(rules, game, plot);
     }
@@ -234,7 +242,9 @@ pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
         Some(Feature::Geothermal) => y.science += 100,
         _ => {}
     }
-    if let Some(r) = p.resource.as_ref().and_then(|k| rules.resources.get(k)) {
+    if flight {
+        y = Yields::ZERO;
+    } else if let Some(r) = p.resource.as_ref().and_then(|k| rules.resources.get(k)) {
         y += r.yields;
     }
     if let Some(i) = &p.improvement
@@ -259,8 +269,10 @@ pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
         y += crate::religion::plot_yields(rules, game, p.owner.unwrap(), plot);
     }
     y += crate::culture::corporation_tile_yields(game, plot);
-    y += crate::geography::tile_yields(rules, game, plot);
-    y += crate::environment::plot_yield_adjustment(game, plot);
+    if !flight {
+        y += crate::geography::tile_yields(rules, game, plot);
+        y += crate::environment::plot_yield_adjustment(game, plot);
+    }
     y += crate::civilization::traits::contextual_plot_yields(rules, game, plot);
     y
 }
@@ -1337,6 +1349,27 @@ pub fn trade_route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Y
 
 /// Tile output in the context of a city's citizen assignment.
 pub fn worked_plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Yields {
+    composed_plot_yields(rules, game, city, plot, false)
+}
+
+/// Improvement and external tile bonuses, before city-wide multipliers. Does not
+/// require a citizen assignment. The caller checks Flight, capability and range.
+pub(crate) fn flight_plot_yields(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    plot: PlotId,
+) -> Yields {
+    composed_plot_yields(rules, game, city, plot, true)
+}
+
+fn composed_plot_yields(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    plot: PlotId,
+    flight: bool,
+) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
@@ -1351,7 +1384,7 @@ pub fn worked_plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: Plot
     if crate::air::fallout_at(game, plot) || crate::environment::flood_at(game, plot) {
         return Yields::ZERO;
     }
-    tile_yields(rules, game, plot)
+    tile_yields_inner(rules, game, plot, flight)
         + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
         + crate::diplomacy::special_improvement_yields(rules, game, city, plot)
         + crate::ordinary_content::plot_yields(rules, game, city, plot)
