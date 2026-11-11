@@ -972,35 +972,47 @@ fn validate_extended_terms(
         }
     }
     for &target in &t.joint_wars {
-        if target == from
-            || target == to
-            || crate::congress::emergency_peace_locked(game, from, target)
-            || !game
-                .players
-                .get(from)
-                .is_some_and(|p| p.civics.contains("foreign_trade"))
+        if target == to {
+            return Err("joint war requires a third party".into());
+        }
+        validate_joint_war_commitment(game, from, target, joint_casus(game, t, from, to, target))?;
+    }
+    Ok(())
+}
+/// Participant-owned eligibility for one directional joint-war commitment.
+/// A proposal assesses its proposer only; the recipient is assessed at consent.
+/// Casus justification is coupled across the partners and checked separately.
+pub(super) fn validate_joint_war_commitment(
+    game: &Game,
+    participant: PlayerId,
+    target: PlayerId,
+    casus: CasusBelli,
+) -> Result<(), String> {
+    if target == participant
+        || crate::congress::emergency_peace_locked(game, participant, target)
+        || !game
+            .players
+            .get(participant)
+            .is_some_and(|p| p.civics.contains("foreign_trade"))
+    {
+        return Err(
+            "joint war requires Foreign Trade and a third party without an emergency peace lock"
+                .into(),
+        );
+    }
+    if !crate::systems::is_at_war(game, participant, target) {
+        if !contact(game, participant, target)
+            || game.players.get(target).is_some_and(|p| {
+                p.kind == PlayerKind::CityState && suzerain(game, target) == Some(participant)
+            })
+            || game
+                .diplomacy
+                .relation(participant, target)
+                .is_some_and(|r| r.friendship || r.alliance || r.peace_until > game.turn)
         {
-            return Err("joint war requires Foreign Trade and a third party".into());
+            return Err("joint war blocked by contact or treaty".into());
         }
-        if !crate::systems::is_at_war(game, from, target) {
-            if !contact(game, from, target)
-                || game.players.get(target).is_some_and(|p| {
-                    p.kind == PlayerKind::CityState && suzerain(game, target) == Some(from)
-                })
-                || game
-                    .diplomacy
-                    .relation(from, target)
-                    .is_some_and(|r| r.friendship || r.alliance || r.peace_until > game.turn)
-            {
-                return Err("joint war blocked by contact or treaty".into());
-            }
-            crate::civilization::complete::war_allowed(
-                game,
-                from,
-                target,
-                joint_casus(game, t, from, to, target),
-            )?;
-        }
+        crate::civilization::complete::war_allowed(game, participant, target, casus)?;
     }
     Ok(())
 }

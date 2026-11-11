@@ -24,6 +24,11 @@ pub struct DiplomacyEligibility {
     /// Historical observations without grants cannot advertise a confirmed response.
     #[serde(default)]
     pub pending_offer_responses: BTreeSet<u32>,
+    /// The observer's own admissible commitments. Partner civics, contacts and
+    /// treaties remain undisclosed and are rechecked only when accepting.
+    /// Missing historical context advertises no confirmed commitments.
+    #[serde(default)]
+    pub joint_war_commitments: Vec<JointWarOption>,
     pub peers: BTreeMap<PlayerId, DiplomaticPeer>,
     pub incidents: Vec<DiplomaticIncident>,
     pub defections: BTreeSet<CityId>,
@@ -89,6 +94,31 @@ pub(super) fn observe_eligibility(
             .enumerate()
             .filter(|(_, offer)| super::negotiation::pending_offer_response(game, actor, offer))
             .map(|(id, _)| id as u32)
+            .collect(),
+        joint_war_commitments: game
+            .players
+            .iter()
+            .filter(|(target, p)| {
+                *target != actor
+                    && p.alive
+                    && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState)
+                    && (game
+                        .players
+                        .get(actor)
+                        .is_some_and(|p| p.met.contains(target))
+                        || crate::systems::is_at_war(game, actor, *target))
+            })
+            .filter_map(|(target, _)| {
+                let casus: Vec<_> = CAUSES
+                    .iter()
+                    .copied()
+                    .filter(|&casus| {
+                        super::treaties::validate_joint_war_commitment(game, actor, target, casus)
+                            .is_ok()
+                    })
+                    .collect();
+                (!casus.is_empty()).then_some(JointWarOption { target, casus })
+            })
             .collect(),
         peers,
         incidents: state
@@ -909,19 +939,12 @@ fn deal_options(
                 .iter()
                 .any(|m| m.from == target && m.to == o.player_id && m.embassy);
         if clear && o.player.civics.contains("foreign_trade") {
-            let wars: Vec<_> = o
-                .known_players
+            let wars: Vec<_> = v
+                .eligibility
+                .joint_war_commitments
                 .iter()
-                .filter(|(id, p)| {
-                    **id != target
-                        && **id != o.player_id
-                        && p.alive
-                        && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState)
-                })
-                .map(|(&id, _)| JointWarOption {
-                    target: id,
-                    casus: CAUSES.to_vec(),
-                })
+                .filter(|option| option.target != target)
+                .cloned()
                 .collect();
             give.joint_wars = wars.clone();
             receive.joint_wars = wars;
