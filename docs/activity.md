@@ -13,3 +13,9 @@ Public sources consulted:
 - [Official Civilization VI manual](https://downloads.2kgames.com/civilization/vi/manuals/eu/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf), printed pp82–83: fortification increases over two turns; movement/attacks remove it; nonmilitary/mounted/naval/armored/air units use Sleep. [Text mirror](https://studylib.net/doc/28036658/civ-vi-25th-online-manual-eng). The stock profile treats siege as land ranged and armored as cavalry/GDR, preserving infantry eligibility. Religious ordinary fortification is excluded under the nonmilitary description; the independent improvement bonus remains available.
 - [Rome Gathering Storm guide](https://steamcommunity.com/sharedfiles/filedetails/?id=2244514508), Aftermath: a Legion repairing before movement/combat also heals. The activity fact preserves this distinction without treating arbitrary unspent movement as proof of rest.
 - [Civilopedia Fort](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_fort/): independent automatic fortification; [Fort reference](https://civilization.fandom.com/wiki/Fort_%28Civ6%29) notes religious occupants receive that benefit.
+
+
+Persistent [standing orders](unit-orders.md) are separate from this activity fact.
+Wake and attention resumption do not grant readiness or break rest. An explicit
+repair resumes policy attention while retaining its existing recovery and defense
+semantics; merely transporting a carried aircraft changes neither fact.

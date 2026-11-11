@@ -126,7 +126,7 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Hojo Tokimune | japan | Partial | Encampment/Holy Site/Theater Square +100% production; other Divine Wind effects unsupported. |
 | Tokugawa | japan | Registered | Bakuhan: domestic trade yields, international penalties, isolation tourism and capital loyalty; unsupported. |
 | Jayavarman VII | khmer | Registered | Monasteries of the King: Holy Site food/housing; river food and culture bombs; unsupported. |
-| Mvemba a Nzinga | kongo | Registered | Religious Convert: religion restrictions, majority religion beliefs and free Apostles; unsupported. |
+| Mvemba a Nzinga | kongo | Partial | Religion restrictions and majority-faith consumers; [completed-district Apostles](mvemba.md) use local faith and retained blocked grants. This does not certify every Religious Convert belief interaction. |
 | Nzinga Mbande | kongo | Registered | Queen of Ndongo and Matamba: home-continent yields and other-continent penalty; unsupported. |
 | Seondeok | korea | Registered | Hwarang: Governor promotion science/culture; unsupported. |
 | Sejong | korea | Registered | Hangul: culture upon first technology of each era; unsupported. |
@@ -154,7 +154,7 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Robert the Bruce | scotland | Registered | Bannockburn: liberation-war timing and temporary production/movement; unsupported. |
 | Tomyris | scythia | Registered | Killer of Cyrus: combat against wounded units and kill healing; unsupported. |
 | Philip II | spain | Registered | El Escorial: Inquisitor charges, inquisition strength and combat against other religions; unsupported. |
-| Gilgamesh | sumeria | Registered | Adventures of Enkidu: joint war rules, alliance experience and shared pillage rewards; unsupported. |
+| Gilgamesh | sumeria | Partial | Common-war alliance progress implemented. Shared combat experience/plunder and the allied-war declaration exception remain unsupported. |
 | Kristina | sweden | Registered | Minerva of the North: automatic theming and Queen's Bibliotheque; unsupported. |
 | Ba Trieu | vietnam | Registered | Drive Out the Aggressors: feature combat/movement doubled in own territory; unsupported. |
 | Shaka | zulu | Registered | Amabutho: earlier corps/armies and stronger formations; unsupported. |

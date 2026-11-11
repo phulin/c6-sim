@@ -106,7 +106,7 @@ owner and category. Patrol status is public for visible aircraft, while home-bas
 state remains private. Automatic interception readiness follows patrol status
 and surviving combat strength.
 
-Schema 16 snapshots also require the current mechanics fingerprint, revision 14.
+Schema 17 snapshots also require the current mechanics fingerprint, revision 16.
 An older revision is rejected even when its schema number matches, because its
 installed definitions or transition semantics differ.
 
@@ -288,3 +288,35 @@ bank and completion transition. The last-charge Pyramids regression tests this
 ordering directly. Automatic construction destruction records its physical
 clearing effect without granting chop rewards. These are local transitions and
 pure shared calculations, with no new persistent derived cache.
+
+
+Standing orders store policy intent on the unit, independently of activation
+activity, budgets and earned defense. `needs_orders` is derived attention.
+External policies can override waiting with an explicit legal action. Resuming
+attention does not imply rest-breaking activity: repairs and explicit spy orders
+clear intent without inventing movement, attack or recovery costs. NPC policy
+honors waiting in its ordinary/tactical choices, while major policy remains the
+random placeholder. Alert prepares borrowed sight facts once per observing unit
+and applies them to hostile candidates after visibility refresh; no persistent
+sight cache is maintained. Disband uses unit lifecycle removal and advances a
+terminal actor through the existing turn sequence without dead-actor upkeep.
+
+A plot's current feature and original vegetation history answer different
+questions. The feature supplies current yields, movement and adjacency; history
+supplies original versus planted Woods and once-only original loss. One restricted
+history enum replaces independently mutable global clearing counts. Setup records
+it after fresh map normalization; actual removal paths update it, ownership
+changes preserve it, and snapshot import never guesses it. Second-growth removal
+spends the action but grants no chop rewards. Shared planting assessment borrows
+local facts, including the chosen revealed-resource policy. Park eligibility,
+park Tourism, seaside Tourism and ordinary Appeal effects use the same derived
+current value; raw appeal modifiers are never overwritten with calculated totals.
+
+Religious unit grants are commitments independent of their source. Wonders and
+Mvemba district rewards share one queue and the normal city-origin constructor.
+A blocked district reward records its owner, source city and majority religion at
+completion; future city conversion does not rewrite that faith. Construction owns
+exactly-once completion delivery, so no second district-reward ledger is stored.
+The eventual unit uses the existing deployment, charge and external promotion
+paths. These explicit profiles and remaining source uncertainties are documented
+in [orders](unit-orders.md), [forestry](forestry.md) and [Mvemba](mvemba.md).

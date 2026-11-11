@@ -196,11 +196,11 @@ scope and approximate numerical/lifecycle profiles are in
 [feature removal](feature-removal.md). Registered civs, modes and all standard
 rules remain incomplete.
 
-## Next confirmed ordinary features
+## Unit-order and forestry findings
 
-Read-only review at `2b6b645` confirms the policy-facing unit-order gap. Sleep,
-Alert, Wake and Disband commands are absent; `Unit.asleep` is cleared in a few
-paths but never drives readiness. Fortify currently spends this activation's
+Read-only review at `2b6b645` confirmed the policy-facing unit-order gap. Sleep,
+Alert, Wake and Disband commands were absent; `Unit.asleep` was cleared in a few
+paths but never drove readiness. Fortify spent that activation's
 budget without representing a persistent waiting order. A small standing-order
 domain should own serialized intent and derived readiness, keeping budgets,
 activation activity and defensive accumulation separate. Alert must use the
@@ -218,10 +218,10 @@ Alert class eligibility (including based aircraft), loaded-carrier deletion and
 cargo consequences still need explicit public-source contracts before claiming
 complete unit-order coverage.
 
-Forestry already has `civilization::actions::Command::PlantWoods`; complete
-that action rather than add a second command. Current `Plot.feature` cannot
-distinguish original and planted Woods, so planting receives old-growth Appeal
-and later full chop rewards. [Conservation's Civilopedia entry](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_conservation/)
+The forestry review found an existing `civilization::actions::Command::PlantWoods`;
+it needed completion rather than a duplicate command. The prior `Plot.feature`
+could not distinguish original and planted Woods, so planting received old-growth
+Appeal and later full chop rewards. [Conservation's Civilopedia entry](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_conservation/)
 distinguishes old growth, and the [Woods reference](https://civilization.fandom.com/wiki/Woods_%28Civ6%29)
 states that clearing second-growth Woods gives no Production. Complete shared
 planting eligibility, durable origin/history, snapshot continuation, and all
@@ -233,3 +233,30 @@ need a documented profile rather than an inferred counter reset.
 The existing wonder completion path also retains resource objects while clearing
 its feature. These are concrete remaining development boundaries, not evidence
 that this batch completes construction, optional modes or all civilizations.
+
+
+These findings have implementations: `00a7d1c` introduces original vegetation
+history and connected Appeal consumers; `707810b` introduces persistent orders,
+Alert and lifecycle Disband; `a5f941e` separates attention resumption from activity
+for repair and spy orders. Their unresolved timing, loaded-carrier deletion,
+planting eligibility and climate interpretations remain in [orders](unit-orders.md)
+and [forestry](forestry.md). `1c71f70` also implements Mvemba's district Apostle
+grant through source-neutral religious unit commitments; remaining religion/leader
+coverage is explicit in [Mvemba](mvemba.md).
+
+## Next confirmed ordinary features
+
+Read-only actual-consumer review at `c38e4df` confirms two substantial leader
+gaps. Neither registration nor a `Rule` entry establishes an executed ability.
+
+| Leader | Complete missing gameplay outcome |
+|---|---|
+| Eleanor, Court of Love | No Great Work loyalty contribution or peaceful accession consumer exists. Derive current work pressure from surviving works and their cities' current owners within nine tiles; feed the shared loyalty breakdown/settlement. At zero loyalty, use one resolver for ordinary settlement and Foment Unrest, preserving transfer lifecycle and external acquisition decisions while skipping Free City status when appropriate. Pressure ties, cultural alliances and refusal need explicit profiles. |
+| Gilgamesh, Adventures with Enkidu | Existing common-war alliance growth does not supply shared combat XP or plunder. Add one allied/common-enemy assessment and source-event recipient selection for real combat and pillage routes, plus the declaration-grievance exception. Preserve later conquest grievances, current unit ownership, promotion/research callbacks and no recursive reward copying; resolve healing, multiple allies and nearest-unit ties explicitly. |
+
+Public sources: [Eleanor Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/civilizations/leader_eleanor_france/),
+[official Gathering Storm manual](https://cdn.2kgames.com/manuals/civilization-vi/gathering_storm/2KGMKT_CIV6_Gathering_Storm_PC_Online_Manual_V7_US.pdf),
+[Gilgamesh reference](https://civilization.fandom.com/wiki/Gilgamesh_%28Civ6%29)
+and [GS Sumeria guide](https://steamcommunity.com/sharedfiles/filedetails/?id=1905022232).
+These are implementation targets, not a claim that all other standard rules,
+civilizations or optional modes are complete.

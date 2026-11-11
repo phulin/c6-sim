@@ -13,7 +13,7 @@ with this release and old snapshots are rejected rather than silently migrated.
 The owned primitive action family advertises legal Sleep/Alert/Fortify/Wake and
 Disband commands. Waiting does not disable other legal commands: an external
 policy may explicitly move, attack, work, promote, upgrade, or issue a domain
-command. Existing activity/attack callbacks clear the order. Explicit escort
+command. Existing activity/attack callbacks clear the order. Explicit rest-preserving repairs and spy operational commands resume attention without marking activity or changing defense and allowances. Cosmetic naming and passive targets remain unchanged. Explicit escort
 link/unlink and ownership transfer also clear attention intent. Carried aircraft
 retain orders while their carrier moves: they have not flown. Wake clears intent
 only; it does not restore movement, attacks, charges, rest, or fortification.

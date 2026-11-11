@@ -12,7 +12,7 @@ Canonical schemas are public Rust fields in `src/model.rs` and `src/rules.rs`; a
 * All content keys are `type Key = String`. Ruleset owns ordered maps `units,technologies,civics,districts,buildings,improvements,resources,governments,policies,wonders,projects,beliefs` and `id,name`. Read `rules.rs` for exact definition fields. Requirements have `technology,civic,resource:Option<Key>`.
 * `Plot.wonder: Option<Key>` records physical wonder placement independently from improvements; `World.wonders: BTreeMap<Key,CityId>` indexes unique wonder ownership. Both must remain consistent through completion and capture.
 * Core `Player` owns civilization/leader/kind/alive, money, technology and civic `ResearchTrack`s, acquired and boosted sets, government/policies/era, city/unit rosters, current capital and capital identity, discovered/visible/known_plots/met, resources/envoys/religion/pantheon/governors/great_people_points, diplomatic favor/victory points, space-race phase and modifiers. Tourism ledgers belong to culture state. `known_plots` stores last-seen copies of Plot.
-* City owns territory, worked plots, selected production and `ProductionBank` with per-order investments/payments, focus, population/food, health/walls/loyalty, district IDs, housing/amenity bonuses, religious pressure/followers, occupation/founding state, project counts and modifiers. District owns city, kind, plot, construction state and cost, district-wide pillage, and a building inventory keyed by content with `Intact` and `Pillaged` statuses. Unit owns owner/kind/plot, hp, remaining movement and its activation grant, attacks, experience, permanent training experience/movement instruction, promotions/charges, fortification/asleep/embarked/religion/religious strength.
+* City owns territory, worked plots, selected production and `ProductionBank` with per-order investments/payments, focus, population/food, health/walls/loyalty, district IDs, housing/amenity bonuses, religious pressure/followers, occupation/founding state, project counts and modifiers. District owns city, kind, plot, construction state and cost, district-wide pillage, and a building inventory keyed by content with `Intact` and `Pillaged` statuses. Unit owns owner/kind/plot, hp, remaining movement and its activation grant, attacks, experience, permanent training experience/movement instruction, promotions/charges, activity, standing orders, defensive fortification, embarked state, religion and religious strength.
 * `Diplomacy::relation(a,b)` and `relation_mut(a,b)` use canonical undirected packed u64 pair keys; directional extensions belong in SystemsState. World owns the religion Store, wonder ownership, camps, climate/co2, winner and turn_limit. Congress and Great Person claim state belong to their domain systems.
 
 All yield/cost/progress/money fields use hundredths. Movement definitions and modifiers use whole values. Runtime budgets and costs use exact quarters and serialize as numeric movement points. Combat strength, health, population, housing, amenities, charges and religious pressure use whole values. Resource quantities use whole units. Definition costs must use `4000` for forty production, not `40`.
@@ -28,8 +28,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 16, matching installed definitions
-and mechanics revision 14. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 17, matching installed definitions
+and mechanics revision 16. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 
@@ -61,5 +61,26 @@ facts omit purchase commands and mark the CityEconomy action domain incomplete.
 `UnitDef.can_harvest_resources` declares current bonus-resource harvesting
 permission independently of ordinary construction. Stock Builders and Military
 Engineers enable it. It defaults to false when omitted from serialized definitions
-and is not earned military-maintenance state. These changes add no Game field;
-schema 16 remains current, while the rules/mechanics fingerprint changes.
+and is not earned military-maintenance state. That permission adds no Game field; the current snapshot contract is stated above.
+
+
+Schema 17 replaces `Unit.asleep` with `Unit.standing_order`, a
+`StandingOrder::{None, Sleep, Alert, Fortify}` intent. Public `Unit::needs_orders()`
+is policy attention; legal explicit commands remain available. Wake does not
+restore budgets or mark activity. `UnitDef.can_alert` is independent of ordinary
+fortification permission and defaults to false when omitted from definitions.
+
+`Plot.original_vegetation` is `OriginalVegetation::{Absent, Intact, Removed}`;
+the latter variants carry a restricted `VegetationKind`. `Plot.feature` remains
+current terrain truth. History initializes only for fresh maps and is never
+inferred during snapshot loading. Invalid intact/current-feature combinations
+reject. Independent environment clearing counters are removed; climate derives
+original/lost totals from plot history. `domains.derived_appeal` and
+`domains.planting_sites` are optional bounded observation facts for visible owned
+plots and owned Builders; absent context grants no dependent planting/park choice.
+Raw `Plot.appeal` remains a modifier, not the derived total.
+
+Religious state and observations use `pending_unit_grants`, replacing the
+wonder-specific queue name. `PendingReligiousUnit.religion` optionally records a
+committed district gift's completion-time faith. Referenced religions must exist;
+blocked deployment preserves the commitment and later promotion decisions.
