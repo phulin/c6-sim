@@ -73,3 +73,9 @@ independent of its flat defense. [Nearby-outpost quests](outpost-quests.md) have
 real entry/coastal-raid completion, ordinary envoy consequences, competing or
 neutral removal failure, and next-era replacement eligibility. Their radius,
 disclosure and other uncertain public-rule details follow the linked profiles.
+
+[Biosphère](biosphere.md) converts renewable generation, including documented
+city-level sources, into city-local Tourism. [Cultural dominance](cultural-dominance.md)
+now changes outgoing route Gold, offensive spy clocks and foreign citizen loyalty
+pressure. Threshold, stacking and community-reported edge cases follow explicit
+profiles; archaeological home-museum binding remains a confirmed standard-game gap.

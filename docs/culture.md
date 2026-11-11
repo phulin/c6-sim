@@ -20,7 +20,7 @@ Naturalists use a dedicated Faith purchase command, starting at 600 Faith with e
 
 Tourism is recorded separately for each rival. Visiting tourists floor each rival's contribution independently against a threshold based on the initial major-player count and game speed. Foreign visitors reduce the source civilization's domestic tourists. Victory requires visiting tourists to exceed every surviving rival's domestic tourists. Implemented sources include Great Works, era-scaled wonders, holy cities, parks, walls after Conservation, resorts and supported improvements. Modifiers include applicable policies, Printing, Computers, Environmentalism, governors, Great People, religious penalties, governments, directional Open Borders and outgoing trade routes. Rules-aware tourism queries additionally consume district adjacency for Kenzo Tange.
 
-Coverage remains bounded by the surrounding approximate systems. Archaeological history, additional building/power tourism integrations and mode-specific lifecycle details still need follow-up. The optional Corporation product flow currently reserves a product and asks for placement; replacing that simulator decision with automatic placement is pending. The presence of typed definitions and synthetic tests does not establish complete gameplay coverage or original-engine equivalence.
+Coverage remains bounded by the surrounding approximate systems. Archaeological history, home-museum binding and mode-specific lifecycle details still need follow-up. The optional Corporation product flow currently reserves a product and asks for placement; replacing that simulator decision with automatic placement is pending. The presence of typed definitions and synthetic tests does not establish complete gameplay coverage or original-engine equivalence.
 
 Public references consulted November 10, 2026:
 
@@ -32,3 +32,10 @@ Public references consulted November 10, 2026:
 Synthetic regressions cover class races, physical activation, charge grants, military auras and formations, named works, slot compatibility, swaps and cooldowns, museum theming and capture, separate tourism thresholds, excavation, park geometry and Rock Band decisions. They are simulator tests, not native comparisons.
 
 Thành districts convert their current Culture adjacency output into secular Tourism after their current owner researches Flight. The installed, serialized district capability also works with custom definitions; completed, unpillaged districts are required. The authoritative adjacency query includes applicable adjacency modifiers, while building Culture and city Culture multipliers are excluded. Computers, Environmentalism and rival modifiers then apply through the ordinary tourism source flow, independently of Kenzo Tange. This is an approximate public-reference implementation based on [Civilopedia: Thành](https://www.civilopedia.net/en-US/gathering-storm/districts/district_thanh/) and [Civilization Wiki: Thành](https://civilization.fandom.com/wiki/Th%C3%A0nh_%28Civ6%29), consulted November 11, 2026; those references describe Culture output and Culture adjacency respectively, without documenting every stacking or rounding case.
+
+[City-state improvements](citystate-flight.md) now share plot-yield composition
+for Flight conversion. [Biosphère](biosphere.md) converts current renewable
+generation into city-local Tourism independently of power demand. Current
+[cultural dominance](cultural-dominance.md) grants outgoing route Gold, faster
+offensive spy missions and increased foreign citizen pressure. Their public-source
+uncertainties and timing profiles remain explicit in the linked documents.

@@ -11,8 +11,8 @@ operations own identity and reference cleanup; bounded typed plans carry prepare
 transitions; pure queries derive current permissions and effects. Recent feature
 work has not established a need for ECS or a general scripting/event framework.
 When changing a legacy domain, move duplicated option/admission predicates into
-one borrowed assessment and prepare the operation from it. Espionage mission
-eligibility is a remaining example. This is incremental domain work rather than
+one borrowed assessment and prepare the operation from it. Movement, acquisition,
+espionage and ordinary combat use this pattern. This is incremental domain work rather than
 a prerequisite rewrite of every command. The checked runtime boundary and the
 preconditions on low-level mutators are stated in [the API contract](api-contract.md).
 
@@ -492,3 +492,17 @@ Flight conversion consumes shared pre-city-multiplier plot yields with intrinsic
 map yields excluded; ordinary citizens and tourism retain their own eligibility
 rules. See [fortification](alcazar-fortification.md), [Flight](citystate-flight.md)
 and [outpost quests](outpost-quests.md) for the approximate rule profiles.
+
+Ordinary combat shares staged admission between authoritative commands and
+observed choices. Cheap attacker, mode and target checks precede protection and
+traversal queries. Adapters supply permitted facts, while the common predicates
+retain uncertainty and explicit attack methods. No full-game clone or persistent
+index is needed. See [tactics](tactics.md).
+
+Renewable generation distinguishes installation and city-level sources from
+consumption. Power supply and [Biosphère Tourism](biosphere.md) consume that same
+generation, with their own range and demand rules. [Cultural dominance](cultural-dominance.md)
+is a directed derived relation used by trade, spy clocks and loyalty pressure.
+Bulk loyalty borrows one temporary set of tourist facts and reuses each city's
+pressure for its breakdown and revolt choice. No award ledger or stored status
+is added; existing active mission commitments retain their deadlines.

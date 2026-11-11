@@ -39,7 +39,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 24, matching installed definitions
-and mechanics revision 25. Older contracts reject explicitly. These JSON
+and mechanics revision 26. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -47,6 +47,15 @@ Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
 Use the camp lifecycle API to remove targets; direct public-container edits are
 trusted fixture construction. `ImprovementDef.automatic_fortification` and
 `flight_tourism_source` are immutable capabilities included in rules identity.
+
+`culture::culturally_dominates` derives current directed status; temporary
+`DominanceFacts` batches tourist queries without storing another authoritative
+counter. Owned ready spies expose defaultable `espionage::Observation.mission_turns`
+estimates. Started missions retain their recorded due dates.
+
+`environment::renewable_generation` reports source-specific current generation
+before demand clipping. Power and Biosphère Tourism share installation eligibility;
+conversion consumes the installed wonder capability and city-local generation.
 
 
 `Command::ImproveTile {builder,plot,improvement}` requires an explicit target.
