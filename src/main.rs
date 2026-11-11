@@ -221,12 +221,12 @@ fn run() -> Result<(), String> {
     let rules = Arc::new(stock_ruleset());
     if args.list_civilizations || args.list_leaders {
         println!(
-            "Approximate catalog: registered identities and partial abilities; no complete official-rules claim."
+            "Approximate catalog: registered identities and partial abilities; registration and declared entry counts do not establish execution coverage; no complete official-rules claim."
         );
         if args.list_civilizations {
             for (key, def) in &rules.civilizations {
                 println!(
-                    "{key}: {} | default leader={} | status={} | executable ability/modifier entries={} | unsupported={}",
+                    "{key}: {} | default leader={} | status={} | declared ability/modifier entries={} | unsupported={}",
                     def.name,
                     def.default_leader,
                     if def.abilities.is_empty() && def.modifiers.is_empty() {
@@ -242,7 +242,7 @@ fn run() -> Result<(), String> {
         if args.list_leaders {
             for (key, def) in &rules.leaders {
                 println!(
-                    "{key}: {} | civilizations={} | status={} | executable ability/modifier entries={} | unsupported={}",
+                    "{key}: {} | civilizations={} | status={} | declared ability/modifier entries={} | unsupported={}",
                     def.name,
                     def.civilizations.join(","),
                     if def.abilities.is_empty() && def.modifiers.is_empty() {

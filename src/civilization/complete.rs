@@ -169,6 +169,14 @@ pub fn install(r: &mut Ruleset) {
             l.abilities.push(Ability::Rule(ability));
         }
     }
+    // These descriptions predate the installed project and explicit rush consumers.
+    if let Some(l) = r.leaders.get_mut("yongle") {
+        l.unsupported.retain(|gap| !gap.starts_with("Lijia:"));
+    }
+    if let Some(l) = r.leaders.get_mut("qin_shi_huang") {
+        l.unsupported
+            .retain(|gap| gap != "The First Emperor: Builder wonder-rush action unsupported");
+    }
     if let Some(c) = r.civilizations.get_mut("poland") {
         c.unsupported
             .retain(|gap| !gap.starts_with("Golden Liberty:"));

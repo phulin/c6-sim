@@ -285,10 +285,6 @@ pub fn install(r: &mut Ruleset) {
             "Exalted Goddess: naval faith purchases and religious embarkation unsupported",
         ),
         (
-            "yongle",
-            "Lijia: food/faith/gold conversion projects unsupported",
-        ),
-        (
             "wilfrid_laurier",
             "Last Best West: tundra/snow placement exceptions and tile discounts unsupported",
         ),
