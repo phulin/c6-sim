@@ -207,8 +207,8 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                     "target unit is concealed",
                 )?;
                 require(
-                    rules.units[&game.units.get(*t).unwrap().kind].domain != Domain::Air,
-                    "aircraft require interception or base capture",
+                    crate::air::direct_target_allowed(rules, game, *attacker, *t),
+                    "aircraft require a ranged attack against an exposed patrol",
                 )?;
                 require(
                     !matches!(
@@ -1159,14 +1159,18 @@ fn combat(
                     false,
                     attacker.plot,
                 )
-                + crate::geography::combat_bonus_at(game, *t, u.plot)
-                + crate::geography::defense_bonus(game, u.plot)
-                + super::combat_context::terrain_defense(game, u.plot)
-                + super::combat_context::support(rules, game, *t)
-                + super::combat_context::class_modifier(rules, game, *t, id)
-                + crate::tactics::fortification_bonus(game, *t)
-                + crate::tactics::fort_defense_bonus(game, u.plot)
-                + crate::diplomacy::special_improvement_defense(game, u.plot)
+                + if rules.units[&u.kind].domain == Domain::Air {
+                    0
+                } else {
+                    crate::geography::combat_bonus_at(game, *t, u.plot)
+                        + crate::geography::defense_bonus(game, u.plot)
+                        + super::combat_context::terrain_defense(game, u.plot)
+                        + super::combat_context::support(rules, game, *t)
+                        + super::combat_context::class_modifier(rules, game, *t, id)
+                        + crate::tactics::fortification_bonus(game, *t)
+                        + crate::tactics::fort_defense_bonus(game, u.plot)
+                        + crate::diplomacy::special_improvement_defense(game, u.plot)
+                }
         }
         AttackTarget::City(c) => crate::tactics::city_defense_strength(rules, game, *c),
     };

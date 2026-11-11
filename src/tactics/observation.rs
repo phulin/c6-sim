@@ -215,7 +215,10 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                     at_war(o, v.owner)
                         && support_attack_allowed_observed(rules, o, *id, *target)
                         && rules.units.get(&v.kind).is_some_and(|d| {
-                            d.domain != Domain::Air
+                            (d.domain != Domain::Air
+                                || (ranged
+                                    && v.patrolling
+                                    && !crate::air::protected_patrol_observed(o, v.plot)))
                                 && !matches!(d.class, UnitClass::Civilian | UnitClass::Religious)
                         })
                         && distance(o, u.plot, v.plot).is_some_and(|n| n <= range)
@@ -475,6 +478,8 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 .iter()
                 .filter(|(_, u)| {
                     at_war(o, u.owner)
+                        && (rules.units[&u.kind].domain != Domain::Air
+                            || (u.patrolling && !crate::air::protected_patrol_observed(o, u.plot)))
                         && rules.units.get(&u.kind).is_some_and(|d| {
                             d.melee > 0
                                 && !matches!(

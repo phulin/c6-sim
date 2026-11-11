@@ -780,7 +780,6 @@ fn removing_an_airstrip_reconciles_aircraft_through_the_existing_lifecycle() {
         c6_sim::air::Aircraft {
             base: c6_sim::air::Base::Airstrip(plot),
             patrol: None,
-            intercepted: false,
         },
     );
     sim.execute(actor, remove_improvement(builder)).unwrap();

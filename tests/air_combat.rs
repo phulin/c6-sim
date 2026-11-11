@@ -1,0 +1,586 @@
+use c6_sim::{
+    air::{self, Command, Target},
+    content::stock_ruleset,
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+};
+fn fixture() -> (Ruleset, Game) {
+    let mut r = stock_ruleset();
+    air::install_rules(&mut r);
+    let mut g = new_game(
+        &r,
+        GameConfig {
+            major_players: 3,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    g.units = Default::default();
+    g.cities = Default::default();
+    g.districts = Default::default();
+    g.systems.air = Default::default();
+    for (_, p) in g.players.iter_mut() {
+        p.units.clear();
+        p.resources.insert("uranium".into(), 100);
+        p.cities.clear();
+        p.visible
+            .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
+    }
+    for p in &mut g.board.plots {
+        *p = Plot::default();
+    }
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    (r, g)
+}
+fn unit(g: &mut Game, owner: u32, kind: &str, plot: u32) -> UnitId {
+    let id = g.units.insert(Unit {
+        owner: PlayerId(owner),
+        kind: kind.into(),
+        plot: PlotId(plot),
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(10),
+        attacks_remaining: 1,
+        charges: 3,
+        ..Default::default()
+    });
+    g.players.get_mut(PlayerId(owner)).unwrap().units.push(id);
+    id
+}
+fn city(g: &mut Game, owner: u32, plot: u32) -> CityId {
+    let id = g.cities.insert(City {
+        owner: PlayerId(owner),
+        founder: PlayerId(owner),
+        plot: PlotId(plot),
+        population: 8,
+        hp: 200,
+        walls: 100,
+        ..Default::default()
+    });
+    g.players.get_mut(PlayerId(owner)).unwrap().cities.push(id);
+    g.board.get_mut(PlotId(plot)).unwrap().city = Some(id);
+    g.board.get_mut(PlotId(plot)).unwrap().owner = Some(PlayerId(owner));
+    id
+}
+fn order(unit: UnitId, target: UnitId) -> c6_sim::engine::Command {
+    c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(Command::Strike {
+        unit,
+        target: Target::Unit(target),
+    }))
+}
+fn advertised(r: &Ruleset, g: &Game, order: &c6_sim::engine::Command) -> bool {
+    let o = c6_sim::visibility::observe_with_rules(r, g, PlayerId(0)).unwrap();
+    c6_sim::action_space::from_observation(r, &o).contains(order)
+}
+fn patrol(g: &mut Game, id: UnitId, plot: u32) {
+    g.units.get_mut(id).unwrap().plot = PlotId(plot);
+    g.systems.air.aircraft.get_mut(&id).unwrap().patrol = Some(PlotId(plot));
+}
+#[test]
+fn dogfight_discovery_execution_and_snapshot_state() {
+    let (mut r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    city(&mut g, 1, 4);
+    let a = unit(&mut g, 0, "fighter", 0);
+    let d = unit(&mut g, 1, "fighter", 4);
+    air::reconcile(&r, &mut g);
+    patrol(&mut g, d, 3);
+    // Ranged strength must not drive a dogfight, and no base information is exposed.
+    r.units.get_mut("fighter").unwrap().ranged = 1000;
+    let before = g.rng.clone();
+    let cmd = order(a, d);
+    assert!(advertised(&r, &g, &cmd));
+    assert!(
+        air::legal_commands(&r, &g, PlayerId(0)).contains(&Command::Strike {
+            unit: a,
+            target: Target::Unit(d)
+        })
+    );
+    let view = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
+    assert!(
+        view.units
+            .iter()
+            .find(|(id, _)| *id == d)
+            .unwrap()
+            .1
+            .patrolling
+    );
+    assert!(!view.air.aircraft.contains_key(&d));
+    assert_eq!(before, g.rng);
+    let mut sim = c6_sim::engine::Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    sim.execute(PlayerId(0), cmd).unwrap();
+    for id in [a, d] {
+        assert!(sim.game.units.get(id).unwrap().hp < 100);
+    }
+    assert_eq!(sim.game.units.get(a).unwrap().attacks_remaining, 0);
+    assert_eq!(sim.game.rng.map, before.map);
+    assert_eq!(sim.game.rng.policy, before.policy);
+    let mut expected = before.gameplay;
+    for _ in 0..2 {
+        expected.below(13).unwrap();
+    }
+    assert_eq!(sim.game.rng.gameplay, expected);
+    // Restore the same pre-encounter input via serialized authoritative state.
+    let saved = serde_json::to_vec(&sim.game).unwrap();
+    let restored: Game = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(restored.rng, sim.game.rng);
+    assert_eq!(restored.systems.air.aircraft, sim.game.systems.air.aircraft);
+}
+#[test]
+fn ground_ranged_attacks_exposed_patrol_but_melee_and_based_targets_reject() {
+    let (r, mut g) = fixture();
+    city(&mut g, 1, 4);
+    let a = unit(&mut g, 0, "archer", 1);
+    let melee = unit(&mut g, 0, "warrior", 2);
+    let d = unit(&mut g, 1, "fighter", 4);
+    air::reconcile(&r, &mut g);
+    patrol(&mut g, d, 2);
+    let cmd = c6_sim::engine::Command::Attack {
+        attacker: a,
+        target: c6_sim::engine::AttackTarget::Unit(d),
+    };
+    assert!(advertised(&r, &g, &cmd));
+    let mut sim = c6_sim::engine::Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let before = sim.game.rng.clone();
+    let rejected = c6_sim::engine::Command::Attack {
+        attacker: melee,
+        target: c6_sim::engine::AttackTarget::Unit(d),
+    };
+    assert!(!advertised(&sim.rules, &sim.game, &rejected));
+    assert!(sim.execute(PlayerId(0), rejected).is_err());
+    assert_eq!(sim.game.rng, before);
+    sim.execute(PlayerId(0), cmd).unwrap();
+    assert!(sim.game.units.get(d).unwrap().hp < 100);
+    assert_eq!(sim.game.units.get(a).unwrap().hp, 100);
+    patrol(&mut sim.game, d, 4);
+    sim.game.systems.air.aircraft.get_mut(&d).unwrap().patrol = None;
+    assert!(!advertised(&sim.rules, &sim.game, &order(a, d)));
+}
+#[test]
+fn fighter_and_aa_are_distinct_and_depleted_patrol_intercepts_repeatedly() {
+    let (mut r, mut g) = fixture();
+    // Mild defense keeps the bomber and fighter alive through two attempts.
+    r.units.get_mut("bomber").unwrap().melee = 110;
+    r.units.get_mut("fighter").unwrap().melee = 100;
+    city(&mut g, 0, 0);
+    city(&mut g, 1, 4);
+    let a = unit(&mut g, 0, "bomber", 0);
+    let d = unit(&mut g, 1, "fighter", 4);
+    let target = unit(&mut g, 1, "tank", 3);
+    unit(&mut g, 1, "anti_air_gun", 2);
+    air::reconcile(&r, &mut g);
+    patrol(&mut g, d, 3);
+    g.units.get_mut(d).unwrap().movement = c6_sim::MovementPoints::ZERO;
+    g.units.get_mut(d).unwrap().attacks_remaining = 0;
+    let mut sim = c6_sim::engine::Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let before = sim.game.rng.clone();
+    sim.execute(PlayerId(0), order(a, target)).unwrap();
+    let mut expected = before.gameplay;
+    // AA damage, fighter damage, reciprocal fighter damage, surviving bomber strike.
+    for _ in 0..4 {
+        expected.below(13).unwrap();
+    }
+    assert_eq!(sim.game.rng.gameplay, expected);
+    let hp = sim.game.units.get(d).unwrap().hp;
+    assert!(hp < 100);
+    let u = sim.game.units.get_mut(a).unwrap();
+    u.hp = 100;
+    u.movement = c6_sim::MovementPoints::ONE;
+    u.attacks_remaining = 1;
+    sim.execute(PlayerId(0), order(a, target)).unwrap();
+    assert!(sim.game.units.get(d).is_none_or(|u| u.hp < hp));
+    assert_eq!(sim.game.units.get(a).unwrap().attacks_remaining, 0);
+}
+#[test]
+fn fighter_interception_diverts_ground_strike_and_hidden_interceptor_does_not_leak() {
+    let (r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    city(&mut g, 1, 4);
+    let a = unit(&mut g, 0, "fighter", 0);
+    let d = unit(&mut g, 1, "fighter", 4);
+    let target = unit(&mut g, 1, "tank", 3);
+    air::reconcile(&r, &mut g);
+    patrol(&mut g, d, 4);
+    // Hidden adjacent patrols affect resolution, not offered/admitted decisions.
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .visible
+        .remove(&PlotId(4));
+    let cmd = order(a, target);
+    assert!(advertised(&r, &g, &cmd));
+    let mut sim = c6_sim::engine::Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    sim.execute(PlayerId(0), cmd).unwrap();
+    assert_eq!(sim.game.units.get(target).unwrap().hp, 100);
+    assert_eq!(sim.game.units.get(a).unwrap().attacks_remaining, 0);
+    assert!(sim.game.units.get(d).unwrap().hp < 100);
+}
+#[test]
+fn visible_patrol_guards_underlying_unit_and_protected_city_hides_patrol_target() {
+    let (r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    city(&mut g, 1, 4);
+    let a = unit(&mut g, 0, "fighter", 0);
+    let b = unit(&mut g, 0, "bomber", 0);
+    // Give bomber its own base slot.
+    city(&mut g, 0, 1);
+    g.units.get_mut(b).unwrap().plot = PlotId(1);
+    let d = unit(&mut g, 1, "fighter", 4);
+    let target = unit(&mut g, 1, "tank", 3);
+    air::reconcile(&r, &mut g);
+    patrol(&mut g, d, 3);
+    assert!(!advertised(&r, &g, &order(a, target)));
+    assert!(advertised(&r, &g, &order(a, d)));
+    assert!(advertised(&r, &g, &order(b, target)));
+    assert!(!advertised(&r, &g, &order(b, d)));
+    patrol(&mut g, d, 4);
+    assert!(!advertised(&r, &g, &order(a, d)));
+    let before = serde_json::to_string(&g).unwrap();
+    let mut sim = c6_sim::engine::Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    assert!(sim.execute(PlayerId(0), order(a, d)).is_err());
+    assert_eq!(serde_json::to_string(&sim.game).unwrap(), before);
+}
+#[test]
+fn neutral_and_allied_aa_fire_but_nonhostile_fighters_do_not() {
+    for allied in [false, true] {
+        let (r, mut g) = fixture();
+        city(&mut g, 0, 0);
+        city(&mut g, 2, 4);
+        let a = unit(&mut g, 0, "bomber", 0);
+        let fighter = unit(&mut g, 2, "fighter", 4);
+        let target = unit(&mut g, 1, "tank", 3);
+        unit(&mut g, 2, "anti_air_gun", 2);
+        g.diplomacy.relation_mut(PlayerId(0), PlayerId(2)).alliance = allied;
+        air::reconcile(&r, &mut g);
+        patrol(&mut g, fighter, 3);
+        let cmd = order(a, target);
+        assert!(advertised(&r, &g, &cmd));
+        let mut sim = c6_sim::engine::Simulator {
+            rules: r.into(),
+            game: g,
+        };
+        sim.execute(PlayerId(0), cmd).unwrap();
+        assert!(sim.game.units.get(a).unwrap().hp < 100);
+        assert_eq!(sim.game.units.get(fighter).unwrap().hp, 100);
+        assert!(
+            !sim.game
+                .diplomacy
+                .relation(PlayerId(0), PlayerId(2))
+                .unwrap()
+                .at_war
+        );
+        // Basing remains an explicit ownership restriction, even with an alliance.
+        let foreign = sim.game.systems.air.aircraft[&fighter].base;
+        let u = sim.game.units.get_mut(a).unwrap();
+        u.movement = c6_sim::MovementPoints::ONE;
+        assert!(
+            air::validate(
+                &sim.rules,
+                &sim.game,
+                PlayerId(0),
+                &Command::Rebase {
+                    unit: a,
+                    base: foreign
+                }
+            )
+            .is_err()
+        );
+    }
+}
+#[test]
+fn dogfight_reciprocal_death_uses_each_killer_once() {
+    let (r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    city(&mut g, 1, 4);
+    let a = unit(&mut g, 0, "fighter", 0);
+    let d = unit(&mut g, 1, "fighter", 4);
+    air::reconcile(&r, &mut g);
+    patrol(&mut g, d, 3);
+    g.units.get_mut(a).unwrap().hp = 1;
+    g.units.get_mut(d).unwrap().hp = 1;
+    let mut sim = c6_sim::engine::Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    sim.execute(PlayerId(0), order(a, d)).unwrap();
+    assert!(!sim.game.units.contains(a) && !sim.game.units.contains(d));
+    for owner in [PlayerId(0), PlayerId(1)] {
+        let history = &sim.game.systems.research_boosts.players[&owner];
+        assert_eq!(
+            history.counters[&c6_sim::research_boosts::Historical::FighterKill],
+            1
+        );
+    }
+    assert!(!sim.game.systems.air.aircraft.contains_key(&a));
+    assert!(!sim.game.systems.air.aircraft.contains_key(&d));
+}
+#[test]
+fn naval_fire_targets_water_patrol_without_retaliation() {
+    let (r, mut g) = fixture();
+    city(&mut g, 1, 4);
+    let a = unit(&mut g, 0, "battleship", 1);
+    let d = unit(&mut g, 1, "fighter", 4);
+    air::reconcile(&r, &mut g);
+    patrol(&mut g, d, 2);
+    g.board.get_mut(PlotId(2)).unwrap().terrain = Terrain::Coast;
+    let cmd = c6_sim::engine::Command::Attack {
+        attacker: a,
+        target: c6_sim::engine::AttackTarget::Unit(d),
+    };
+    assert!(advertised(&r, &g, &cmd));
+    let mut sim = c6_sim::engine::Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    sim.execute(PlayerId(0), cmd).unwrap();
+    assert!(sim.game.units.get(d).unwrap().hp < 100);
+    assert_eq!(sim.game.units.get(a).unwrap().hp, 100);
+}
+#[test]
+fn strongest_interceptor_and_same_category_support_are_deterministic() {
+    let (mut r, mut g) = fixture();
+    r.units.get_mut("bomber").unwrap().melee = 110;
+    city(&mut g, 0, 0);
+    city(&mut g, 1, 4);
+    city(&mut g, 1, 5);
+    let a = unit(&mut g, 0, "bomber", 0);
+    let weak = unit(&mut g, 1, "biplane", 4);
+    let strong = unit(&mut g, 1, "fighter", 5);
+    let target = unit(&mut g, 1, "tank", 3);
+    air::reconcile(&r, &mut g);
+    patrol(&mut g, weak, 2);
+    patrol(&mut g, strong, 3);
+    let mut without = g.clone();
+    without.systems.air.aircraft.get_mut(&weak).unwrap().patrol = None;
+    without.units.get_mut(weak).unwrap().plot = PlotId(4);
+    let mut baseline = c6_sim::engine::Simulator {
+        rules: r.clone().into(),
+        game: without,
+    };
+    baseline.execute(PlayerId(0), order(a, target)).unwrap();
+    let mut sim = c6_sim::engine::Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    sim.execute(PlayerId(0), order(a, target)).unwrap();
+    assert_eq!(sim.game.units.get(weak).unwrap().hp, 100);
+    assert!(sim.game.units.get(strong).unwrap().hp < 100);
+    assert!(sim.game.units.get(a).unwrap().hp < baseline.game.units.get(a).unwrap().hp);
+}
+#[test]
+fn patrol_requires_owned_or_neutral_territory_even_with_alliance() {
+    let (r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    let a = unit(&mut g, 0, "fighter", 0);
+    air::reconcile(&r, &mut g);
+    g.board.get_mut(PlotId(2)).unwrap().owner = Some(PlayerId(2));
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(2)).alliance = true;
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .known_plots
+        .insert(PlotId(2), g.board.get(PlotId(2)).unwrap().clone());
+    let cmd = Command::Patrol {
+        unit: a,
+        plot: PlotId(2),
+    };
+    let before = g.rng.clone();
+    assert!(air::validate(&r, &g, PlayerId(0), &cmd).is_err());
+    assert!(!advertised(
+        &r,
+        &g,
+        &c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(cmd))
+    ));
+    assert_eq!(g.rng, before);
+    let neutral = Command::Patrol {
+        unit: a,
+        plot: PlotId(3),
+    };
+    assert!(air::validate(&r, &g, PlayerId(0), &neutral).is_ok());
+}
+#[test]
+fn low_health_surviving_bomber_keeps_ordinary_strike_and_uses_bombard() {
+    let (mut r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    let a = unit(&mut g, 0, "bomber", 0);
+    let target = unit(&mut g, 1, "tank", 3);
+    r.units.get_mut("bomber").unwrap().ranged = 1000;
+    air::reconcile(&r, &mut g);
+    g.units.get_mut(a).unwrap().hp = 20;
+    let mut sim = c6_sim::engine::Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    sim.execute(PlayerId(0), order(a, target)).unwrap();
+    assert!(sim.game.units.get(target).unwrap().hp < 100);
+    assert!(sim.game.units.get(target).unwrap().hp > 0);
+    assert_eq!(sim.game.units.get(a).unwrap().hp, 20);
+}
+fn aa_fixture() -> (Ruleset, Game, UnitId, UnitId, UnitId) {
+    let (mut r, mut g) = fixture();
+    r.units.get_mut("bomber").unwrap().melee = 110;
+    city(&mut g, 0, 0);
+    let bomber = unit(&mut g, 0, "bomber", 0);
+    let target = unit(&mut g, 1, "tank", 3);
+    let aa = unit(&mut g, 1, "mobile_sam", 3);
+    air::reconcile(&r, &mut g);
+    (r, g, bomber, target, aa)
+}
+fn bomber_hp_after(r: &Ruleset, g: Game, bomber: UnitId, target: UnitId) -> i32 {
+    let mut sim = c6_sim::engine::Simulator {
+        rules: r.clone().into(),
+        game: g,
+    };
+    sim.execute(PlayerId(0), order(bomber, target)).unwrap();
+    sim.game.units.get(bomber).unwrap().hp
+}
+#[test]
+fn aa_support_is_same_owner_adjacent_and_embarked_units_only_support() {
+    let (r, g, bomber, target, _) = aa_fixture();
+    let baseline = bomber_hp_after(&r, g.clone(), bomber, target);
+    // A foreign owner's AA cannot inflate the stronger interceptor.
+    let mut foreign = g.clone();
+    unit(&mut foreign, 2, "anti_air_gun", 2);
+    assert_eq!(bomber_hp_after(&r, foreign, bomber, target), baseline);
+    // Same-hex AA does not provide adjacency support.
+    let mut same_hex = g.clone();
+    unit(&mut same_hex, 1, "anti_air_gun", 3);
+    assert_eq!(bomber_hp_after(&r, same_hex, bomber, target), baseline);
+    let mut embarked = g.clone();
+    let helper = unit(&mut embarked, 1, "anti_air_gun", 2);
+    embarked.units.get_mut(helper).unwrap().embarked = true;
+    assert!(bomber_hp_after(&r, embarked, bomber, target) < baseline);
+    // Without a non-embarked AA, no AA encounter can begin.
+    let mut alone = g;
+    let main = alone
+        .units
+        .iter()
+        .find(|(_, u)| u.kind == "mobile_sam")
+        .unwrap()
+        .0;
+    alone.units.get_mut(main).unwrap().embarked = true;
+    assert_eq!(bomber_hp_after(&r, alone, bomber, target), 100);
+}
+#[test]
+fn strongest_selection_includes_only_each_owners_legitimate_support() {
+    let (r, mut g, bomber, target, main) = aa_fixture();
+    // Owner2's90-strength naval unit plus three adjacent embarked AA beats
+    // Owner1's unsupported100-strength SAM. Its XP identifies the selection.
+    let naval = unit(&mut g, 2, "destroyer", 3);
+    let adjacent: Vec<_> = g.board.neighbors(PlotId(3)).into_iter().take(3).collect();
+    for plot in adjacent {
+        let helper = unit(&mut g, 2, "anti_air_gun", plot.0);
+        g.units.get_mut(helper).unwrap().embarked = true;
+    }
+    let mut sim = c6_sim::engine::Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    sim.execute(PlayerId(0), order(bomber, target)).unwrap();
+    assert!(sim.game.units.get(naval).unwrap().experience > 0);
+    assert_eq!(sim.game.units.get(main).unwrap().experience, 0);
+}
+#[test]
+fn directly_targeted_aa_shares_support_and_gdr_upgrade_strength() {
+    let (r, mut g, bomber, _, aa) = aa_fixture();
+    g.units.get_mut(aa).unwrap().kind = "destroyer".into();
+    let target_hp = |game: Game| {
+        let mut sim = c6_sim::engine::Simulator {
+            rules: r.clone().into(),
+            game,
+        };
+        sim.execute(PlayerId(0), order(bomber, aa)).unwrap();
+        sim.game.units.get(aa).unwrap().hp
+    };
+    let baseline = target_hp(g.clone());
+    let mut support = g.clone();
+    let helper = unit(&mut support, 1, "anti_air_gun", 2);
+    support.units.get_mut(helper).unwrap().embarked = true;
+    assert!(target_hp(support) > baseline);
+    let mut foreign = g.clone();
+    unit(&mut foreign, 2, "anti_air_gun", 2);
+    assert_eq!(target_hp(foreign), baseline);
+    let mut same_hex = g.clone();
+    unit(&mut same_hex, 1, "anti_air_gun", 3);
+    assert_eq!(target_hp(same_hex), baseline);
+    // The upgraded GDR must strengthen both its interception and direct defense.
+    let (mut r, mut g, bomber, target, _) = aa_fixture();
+    let gdr = unit(&mut g, 1, "giant_death_robot", 3);
+    r.units.get_mut("bomber").unwrap().melee = 130;
+    r.units.get_mut("bomber").unwrap().bombard = 100;
+    let mut upgraded = g.clone();
+    upgraded
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .technologies
+        .insert("advanced_ai".into());
+    let mut low = c6_sim::engine::Simulator {
+        rules: r.clone().into(),
+        game: g,
+    };
+    let mut high = c6_sim::engine::Simulator {
+        rules: r.into(),
+        game: upgraded,
+    };
+    low.execute(PlayerId(0), order(bomber, gdr)).unwrap();
+    high.execute(PlayerId(0), order(bomber, gdr)).unwrap();
+    assert!(high.game.units.get(gdr).unwrap().hp > low.game.units.get(gdr).unwrap().hp);
+    assert!(high.game.units.get(bomber).unwrap().hp < low.game.units.get(bomber).unwrap().hp);
+    assert_eq!(high.game.units.get(target).unwrap().hp, 100);
+}
+
+#[test]
+fn interception_diverts_direct_dogfight_from_intended_patrol() {
+    let (mut r, mut g) = fixture();
+    r.units.get_mut("fighter").unwrap().melee = 110;
+    r.units.get_mut("jet_fighter").unwrap().melee = 120;
+    city(&mut g, 0, 0);
+    city(&mut g, 1, 4);
+    city(&mut g, 1, 5);
+    let attacker = unit(&mut g, 0, "fighter", 0);
+    let intended = unit(&mut g, 1, "fighter", 4);
+    let interceptor = unit(&mut g, 1, "jet_fighter", 5);
+    air::reconcile(&r, &mut g);
+    patrol(&mut g, intended, 3);
+    patrol(&mut g, interceptor, 2);
+    let cmd = order(attacker, intended);
+    let before = g.rng.clone();
+    assert!(advertised(&r, &g, &cmd));
+    assert_eq!(g.rng, before);
+    let mut sim = c6_sim::engine::Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    sim.execute(PlayerId(0), cmd).unwrap();
+    assert_eq!(sim.game.units.get(intended).unwrap().hp, 100);
+    assert!(sim.game.units.get(interceptor).unwrap().hp < 100);
+    let attacker = sim.game.units.get(attacker).unwrap();
+    assert!(attacker.hp < 100);
+    assert_eq!(attacker.attacks_remaining, 0);
+    assert_eq!(attacker.movement, c6_sim::MovementPoints::ZERO);
+    let mut expected = before;
+    // The intended target is excluded from interception; only the other fighter
+    // engages, drawing outgoing and reciprocal damage once each.
+    expected.gameplay.below(13).unwrap();
+    expected.gameplay.below(13).unwrap();
+    assert_eq!(sim.game.rng, expected);
+}

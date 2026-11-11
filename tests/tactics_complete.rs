@@ -451,7 +451,6 @@ fn air_promotions_change_only_applicable_strikes_and_replay() {
         Aircraft {
             base: Base::City(city),
             patrol: None,
-            intercepted: false,
         },
     );
     let to = g.board.neighbors(PlotId(0))[0];

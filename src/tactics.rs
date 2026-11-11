@@ -222,6 +222,7 @@ pub fn validate(
                     < 1 + crate::diplomacy::extra_city_ranged_attacks(game, *city)
                 && game.units.get(*target).is_some_and(|u| {
                     military(rules, u)
+                        && crate::air::ranged_target_allowed(rules, game, *target)
                         && crate::visibility::unit_visible(rules, game, actor, *target)
                         && crate::systems::is_at_war(game, actor, u.owner)
                         && game.board.distance(c.plot, u.plot).is_some_and(|d| d <= 2)

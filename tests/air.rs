@@ -116,7 +116,7 @@ fn capacity_rebase_carrier_transport_capture_and_snapshot() {
     assert!(!g.systems.air.aircraft.contains_key(&plane));
 }
 #[test]
-fn patrol_intercepts_once_and_queries_preserve_rng() {
+fn patrol_intercepts_and_queries_preserve_rng() {
     let (r, mut g) = fixture();
     city(&mut g, 0, 0);
     city(&mut g, 1, 4);
@@ -149,7 +149,6 @@ fn patrol_intercepts_once_and_queries_preserve_rng() {
     assert_ne!(before.gameplay, g.rng.gameplay);
     assert_eq!(before.map, g.rng.map);
     assert_eq!(before.policy, g.rng.policy);
-    assert!(g.systems.air.aircraft[&fighter].intercepted);
     use c6_sim::research_boosts::Historical::*;
     assert_eq!(history(&g, 0, AircraftUsedInCombat), 1);
     assert_eq!(history(&g, 1, AircraftUsedInCombat), 1);
@@ -158,7 +157,6 @@ fn patrol_intercepts_once_and_queries_preserve_rng() {
     assert!(g.units.contains(target));
     assert!(g.units.get(bomber).is_none_or(|u| u.hp < 100));
     air::on_player_turn(&r, &mut g, PlayerId(1));
-    assert!(!g.systems.air.aircraft[&fighter].intercepted);
 }
 #[test]
 fn antiair_is_automatic_without_policy_command() {

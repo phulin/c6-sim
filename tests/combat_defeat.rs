@@ -322,6 +322,9 @@ fn air_strike_and_interception_rewards_belong_to_actual_killer() {
         let moment = g.systems.environment.next_moment_event;
         let mut expected = g.rng.clone();
         expected.gameplay.below(13);
+        if intercepted {
+            expected.gameplay.below(13);
+        } // Simultaneous fighter retaliation.
         let mut s = sim(r, g);
         execute(
             &mut s,

@@ -205,8 +205,8 @@ pub(super) fn launch(
                 actor,
                 ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
             );
-            let damage = intercept(rules, game, actor, id, plot, &mut Vec::new());
-            intercepted = damage >= 50 || !game.units.contains(id);
+            intercept(rules, game, actor, id, plot, None, &mut Vec::new());
+            intercepted = !game.units.get(id).is_some_and(|u| u.hp >= 50);
             if let Some(u) = game.units.get_mut(id) {
                 u.movement = crate::MovementPoints::ZERO;
                 u.attacks_remaining -= 1;

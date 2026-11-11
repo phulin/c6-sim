@@ -43,6 +43,9 @@ pub struct UnitView {
     pub plot: PlotId,
     pub hp: i32,
     pub embarked: bool,
+    /// Visible deployment, without exposing the aircraft home base or orders.
+    #[serde(default)]
+    pub patrolling: bool,
     pub owned: Option<Unit>,
 }
 impl UnitView {
@@ -53,6 +56,7 @@ impl UnitView {
             plot: unit.plot,
             hp: unit.hp,
             embarked: unit.embarked,
+            patrolling: false,
             owned: (unit.owner == observer).then(|| unit.clone()),
         }
     }
@@ -492,7 +496,16 @@ pub fn observe_with_rules(
         .units
         .iter()
         .filter(|(id, _)| unit_visible(rules, game, actor, *id))
-        .map(|(id, u)| (id, UnitView::from_unit(u, actor)))
+        .map(|(id, u)| {
+            let mut unit = UnitView::from_unit(u, actor);
+            unit.patrolling = game
+                .systems
+                .air
+                .aircraft
+                .get(&id)
+                .is_some_and(|a| a.patrol.is_some());
+            (id, unit)
+        })
         .collect();
     let visible_owners: BTreeSet<_> = view
         .units
