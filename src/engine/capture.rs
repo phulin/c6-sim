@@ -50,7 +50,7 @@ pub(crate) fn apply(
         CaptureDisposition::Liberate => {
             let founder = game.cities.get(city).unwrap().founder;
             game.players.get_mut(founder).unwrap().alive = true;
-            super::transfer_city(game, city, founder).expect("liberation validated");
+            super::transfer_city(rules, game, city, founder).expect("liberation validated");
             let c = game.cities.get_mut(city).unwrap();
             c.occupied = false;
             c.loyalty = 100;

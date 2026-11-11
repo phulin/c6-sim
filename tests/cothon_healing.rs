@@ -216,7 +216,7 @@ fn physical_city_borders_and_current_owner_control_recovery() {
                     .insert(plot);
             }
             _ => {
-                transfer_city(&mut sim.game, city, OTHER).unwrap();
+                transfer_city(&sim.rules, &mut sim.game, city, OTHER).unwrap();
                 sim.game
                     .players
                     .get_mut(OWNER)

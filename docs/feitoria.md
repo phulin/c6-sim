@@ -1,0 +1,25 @@
+# Feitoria economic infrastructure
+
+This is an independent approximate simulator profile, based on public descriptions; it does not establish native Civ VI parity.
+
+The installed Feitoria definition provides +4 Gold and +1 Production on its host tile and a typed destination-route grant of the same amount. Ordinary worked-tile queries and city income consume the tile yields. Every operating Feitoria in the destination city's current territory with its current owner's tile ownership grants the route bonus to a foreign origin with installed Casa da Índia. The builder's identity and the host's civilization do not decide route income. Custom definitions can change or remove the grant; removing a definition removes its effect. Generic destination grants can specify a different origin trait or unrestricted origins.
+
+Grants stack additively before the existing origin route multipliers, including Casa da Índia's +50% to all yields. Thus each standard Feitoria contributes +6 Gold and +1.5 Production to a Portuguese route in this profile. This ordering is an explicit interpretation of the public all-yields wording, rather than a claim about original implementation order. No reward ledger or global cache is stored. Queries consume no RNG. A preview excludes hidden destination infrastructure and marks its yields incomplete whenever an installed eligible grant could be hidden. Existing route income is authoritative even when the sender cannot see the destination's current infrastructure.
+
+Nau creation consumes an ordinary charge and requires an empty Coast tile under the unit, foreign ownership and ordinary diplomatic border access, adjacent land (including Mountains), adjacent installed Bonus/Luxury resource, and no adjacent Feitoria, including pillaged Feitorias. Truth and fully visible action options share the same placement predicate. Partial neighborhoods remain conditional. Unclosed early borders count as ordinary access; explicit closed borders require the host's access permission. Lakes use this simulator's Coast representation; there is no separate lake flag. Existing Nau availability, two charges and movement consumption remain unchanged.
+
+Pillage suspends both tile and route bonuses; ordinary host worker repair restores them. Pillage is allowed but provides no reward, interpreting the wiki infobox's “Cannot be plundered” through the public guide's more specific “Feitorias do not yield anything to pillagers.” This means an action with no payout, rather than a forbidden action. The installed stock definition prevents host removal, while generic construction already rejects replacement of an improvement.
+
+City transfers take the immutable Ruleset (`engine::transfer_city(rules, game, city, owner)`) and apply each installed improvement's optional typed owner-change rule. The stock Feitoria remains on third-party capture, but is removed when the recipient has installed Casa da Índia or is the Free Cities faction. The matching public wiki describes removal on Portuguese capture or Free City conversion; using the installed civilization capability rather than a hardcoded player name is this simulator's definition-authority interpretation. Custom or removed rules immediately determine this consequence. Plot-only culture-bomb changes do not invoke the city-capture policy. Ordinary trade lifecycle cancels incompatible routes. Snapshots store improvements, ownership and active routes, never a previously awarded Feitoria bonus. Special flood/nuclear removal follows existing disaster paths; no claim is made that every destruction edge is complete.
+
+
+Sources (accessed 2026-11-11):
+
+- [Civilopedia Feitoria, Gathering Storm](https://www.civilopedia.net/en-US/gathering-storm/improvements/improvement_feitoria/) (direct fetch intermittently 403; matching public Civilopedia entry below was available).
+- [Civilopedia Feitoria, Rise and Fall](https://www.civilopedia.net/en-US/rise-and-fall/improvements/improvement_feitoria/): host/route yields, foreign access/resource placement, adjacent land, no adjacency and no removal.
+- [Civilopedia Portugal](https://www.civilopedia.net/en-US/standard-rules/civilizations/civilization_portugal/): Casa da Índia all-yields percentage.
+- [Public Feitoria wiki](https://civilization.fandom.com/wiki/Feitoria_%28Civ6%29): capture/Free City removal and pillage infobox.
+- [Zigzagzigal public clarifications](https://steamcommunity.com/sharedfiles/filedetails/?id=2544889936): no yield to pillagers.
+- [Official Portugal release announcement](https://store.steampowered.com/news/posts/?appids=353370%2C289070&enddate=1635440433): Feitoria route yields and Coast/Lake/adjacency constraints.
+
+Focused synthetic checks are in `tests/feitoria.rs`; they exercise construction charges, tile/city yields, actual route establishment and end-turn income, stacking, other civilizations, installed definitions, border/resource rejection, ordinary pillage/repair/removal, city transfer, reload, query purity and hidden previews. These do not imply complete official gameplay coverage.

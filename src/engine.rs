@@ -149,8 +149,13 @@ fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
 
 /// Transfer ownership while keeping authoritative membership and plot references coherent.
 /// Callers choose the recipient externally or through an explicit NPC system.
-pub fn transfer_city(game: &mut Game, city: CityId, new_owner: PlayerId) -> Result<(), String> {
-    crate::lifecycle::transfer_city(game, city, new_owner)
+pub fn transfer_city(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    new_owner: PlayerId,
+) -> Result<(), String> {
+    crate::lifecycle::transfer_city(rules, game, city, new_owner)
 }
 
 /// Complete the selected item when its investment and deployment permit it.

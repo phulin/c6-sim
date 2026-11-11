@@ -478,7 +478,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             game.systems.diplomacy.defections.remove(&city);
             game.systems.diplomacy.free_city_pressure.remove(&city);
             if accept {
-                crate::engine::transfer_city(game, city, actor).expect("validated city defection");
+                crate::engine::transfer_city(_rules, game, city, actor).expect("validated city defection");
                 let c = game.cities.get_mut(city).unwrap();
                 c.loyalty = 100;
                 c.occupied = false;
@@ -496,7 +496,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
                     .or_default()
                     .insert(actor);
                 if intent.kind == DefectionKind::CourtOfLove {
-                    ordinary_revolt(game, city);
+                    ordinary_revolt(_rules, game, city);
                     // Transfer clears ownership decisions; preserve the declined recipient.
                     game.systems
                         .diplomacy

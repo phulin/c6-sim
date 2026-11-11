@@ -169,10 +169,10 @@ fn pillage_conversion_and_capture_disconnect_only_the_affected_plant() {
     assert_eq!(effective_power(&r, &g, c).supplied, 2);
     assert_eq!(effective_power(&r, &g, neighbor).supplied, 2);
 
-    c6_sim::engine::transfer_city(&mut g, neighbor, other).unwrap();
+    c6_sim::engine::transfer_city(&r, &mut g, neighbor, other).unwrap();
     assert_eq!(effective_power(&r, &g, c).supplied, 0);
     assert_eq!(effective_power(&r, &g, neighbor).supplied, 0);
-    c6_sim::engine::transfer_city(&mut g, neighbor, p).unwrap();
+    c6_sim::engine::transfer_city(&r, &mut g, neighbor, p).unwrap();
     assert_eq!(effective_power(&r, &g, neighbor).supplied, 0);
     assert_eq!(g.players.get(p).unwrap().resources["coal"], 1);
     assert_eq!(g.players.get(other).unwrap().resources["coal"], 9);

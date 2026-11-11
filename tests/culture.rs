@@ -190,7 +190,7 @@ fn works_validate_slots_swaps_and_theming() {
     g.turn += 10;
     execute(&r, &mut g, move_to_palace);
     assert!(!culture::themed(&g, city, "art_museum"));
-    c6_sim::engine::transfer_city(&mut g, city, PlayerId(1)).unwrap();
+    c6_sim::engine::transfer_city(&r, &mut g, city, PlayerId(1)).unwrap();
     assert!(g.systems.culture.destroyed_works.contains(&0));
     assert_eq!(culture::tourism(&r, &g, PlayerId(0)), 0);
     assert_eq!(culture::tourism(&r, &g, PlayerId(1)), 400);

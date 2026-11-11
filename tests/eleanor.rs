@@ -132,9 +132,9 @@ fn actual_work_creation_move_distance_and_settlement_for_both_civilizations() {
         culture::validate(&rules, &game, E, &command).unwrap();
         culture::apply(&rules, &mut game, E, command);
         assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, 0);
-        c6_sim::engine::transfer_city(&mut game, far, FOREIGN).unwrap();
+        c6_sim::engine::transfer_city(&rules, &mut game, far, FOREIGN).unwrap();
         assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, 0);
-        c6_sim::engine::transfer_city(&mut game, far, E).unwrap();
+        c6_sim::engine::transfer_city(&rules, &mut game, far, E).unwrap();
         let command = CultureCommand::MoveWork {
             work: 0,
             to: Slot {
@@ -146,9 +146,9 @@ fn actual_work_creation_move_distance_and_settlement_for_both_civilizations() {
         culture::validate(&rules, &game, E, &command).unwrap();
         culture::apply(&rules, &mut game, E, command);
         assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, -1);
-        c6_sim::engine::transfer_city(&mut game, near, FOREIGN).unwrap();
+        c6_sim::engine::transfer_city(&rules, &mut game, near, FOREIGN).unwrap();
         assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, 0);
-        c6_sim::engine::transfer_city(&mut game, near, E).unwrap();
+        c6_sim::engine::transfer_city(&rules, &mut game, near, E).unwrap();
         assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, -1);
         culture::on_city_removed(&mut game, near);
         // The authoritative lifecycle hook destroys hosted works on razing.
@@ -302,7 +302,7 @@ fn dead_recipient_and_captured_pending_city_invalidate_responses() {
     );
     d::validate_state(&rules, &game).unwrap();
     game.players.get_mut(E).unwrap().alive = true;
-    c6_sim::engine::transfer_city(&mut game, target, RIVAL).unwrap();
+    c6_sim::engine::transfer_city(&rules, &mut game, target, RIVAL).unwrap();
     assert!(!game.systems.diplomacy.defections.contains_key(&target));
     assert!(
         d::validate(
@@ -550,7 +550,7 @@ fn resolved_or_replaced_pending_ownership_is_never_retampered_by_reconciliation(
             respond(&rules, &mut game, true, target);
             E
         } else {
-            c6_sim::engine::transfer_city(&mut game, target, RIVAL).unwrap();
+            c6_sim::engine::transfer_city(&rules, &mut game, target, RIVAL).unwrap();
             RIVAL
         };
         assert!(!game.systems.diplomacy.defections.contains_key(&target));
@@ -618,7 +618,7 @@ fn court_decline_and_invalid_offer_reuse_inactive_free_city_identity_across_cycl
             assert_eq!(sim.game.active_player, free);
             // Real ownership transfer empties the faction. Explicitly restore an
             // inactive-faction fixture; capture does not mark Free Cities dead.
-            c6_sim::engine::transfer_city(&mut game, target, FOREIGN).unwrap();
+            c6_sim::engine::transfer_city(&rules, &mut game, target, FOREIGN).unwrap();
             assert!(game.players.get(free).unwrap().cities.is_empty());
             game.players.get_mut(free).unwrap().alive = false;
             game.players.get_mut(E).unwrap().alive = true;

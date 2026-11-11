@@ -238,7 +238,7 @@ fn failed_attack_and_peaceful_transfer_do_not_award() {
     capture(&mut s, id, city);
     assert_eq!(s.game.cities.get(city).unwrap().owner, PlayerId(1));
     assert_eq!(tactics::formation(&s.game, id), 1);
-    c6_sim::engine::transfer_city(&mut s.game, city, PlayerId(0)).unwrap();
+    c6_sim::engine::transfer_city(&s.rules, &mut s.game, city, PlayerId(0)).unwrap();
     assert_eq!(tactics::formation(&s.game, id), 1);
 }
 #[test]

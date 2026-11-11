@@ -298,7 +298,7 @@ fn pillage_placed_district_and_capture_use_current_physical_source() {
         .ids()
         .find(|p| *p != sim.game.active_player)
         .unwrap();
-    c6_sim::engine::transfer_city(&mut sim.game, city, new_owner).unwrap();
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, new_owner).unwrap();
     assert_eq!(terrain_science(&sim, city), 200);
     assert_eq!(
         unit_production_breakdown(&sim.rules, &sim.game, city, "galley", 100)

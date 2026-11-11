@@ -267,7 +267,7 @@ fn captured_marae_uses_current_owner_flight_and_replaces_amphitheater_benefits()
     own(&mut g, city, &[PlotId(66)]);
     g.board.get_mut(PlotId(66)).unwrap().feature = Some(Feature::Marsh);
     fly(&mut g, PlayerId(0));
-    engine::transfer_city(&mut g, city, PlayerId(1)).unwrap();
+    engine::transfer_city(&r, &mut g, city, PlayerId(1)).unwrap();
     assert_eq!(culture::tourism_sources(&r, &g, PlayerId(0)).secular, 0);
     assert_eq!(culture::tourism_sources(&r, &g, PlayerId(1)).secular, 0);
     fly(&mut g, PlayerId(1));

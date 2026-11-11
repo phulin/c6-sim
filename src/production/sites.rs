@@ -249,7 +249,7 @@ mod tests {
         };
         super::super::select(&rules, &mut game, city, target.clone()).unwrap();
         super::super::add(&rules, &mut game, city, 100).unwrap();
-        crate::lifecycle::transfer_city(&mut game, city, recipient).unwrap();
+        crate::lifecycle::transfer_city(&rules, &mut game, city, recipient).unwrap();
         assert!(game.cities.get(city).unwrap().production.is_none());
         assert_eq!(
             game.cities

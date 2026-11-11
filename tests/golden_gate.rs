@@ -261,7 +261,7 @@ fn water_channel_and_embarked_arrival_stay_water_and_capture_keeps_axis() {
         .find(|(p, _)| *p != actor)
         .unwrap()
         .0;
-    engine::transfer_city(&mut sim.game, city, recipient).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, city, recipient).unwrap();
     assert!(bridges::land_edge(&rules, &sim.game, ends[0], plot));
     assert_eq!(
         production::wonder_layout(&sim.game, plot),
@@ -722,7 +722,7 @@ fn hidden_foreign_layout_does_not_admit_a_guessed_nonembarking_move() {
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     finish(&rules, &mut game, city);
     let recipient = game.players.iter().find(|(p, _)| *p != actor).unwrap().0;
-    engine::transfer_city(&mut game, city, recipient).unwrap();
+    engine::transfer_city(&rules, &mut game, city, recipient).unwrap();
     game.diplomacy
         .relations
         .entry(Diplomacy::key(actor, recipient))

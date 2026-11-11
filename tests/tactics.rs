@@ -213,7 +213,7 @@ fn buildings_pillaged_before_district_and_persist_repair() {
     assert_eq!(sim.game.rng, before);
     let mut g = sim.game;
     assert!(g.districts.get(d).unwrap().pillaged);
-    c6_sim::engine::transfer_city(&mut g, c, actor).unwrap();
+    c6_sim::engine::transfer_city(&rules, &mut g, c, actor).unwrap();
     assert!(!c6_sim::engine::grant_building(&rules, &mut g, c, "library").unwrap());
     let b = unit(&mut g, 0, "builder", 0);
     for target in [

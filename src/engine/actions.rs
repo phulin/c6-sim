@@ -1281,7 +1281,7 @@ fn combat(
                         events.push(format!("Barbarians razed city {}", c.0));
                     }
                 } else {
-                    super::transfer_city(game, c, attacker.owner).expect("combat owners validated");
+                    super::transfer_city(rules, game, c, attacker.owner).expect("combat owners validated");
                     let population = crate::civilization::complete::conquest_population(
                         rules,
                         game,

@@ -196,6 +196,9 @@ pub fn action_options(r: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
             _ => Vec::new(),
         };
         for (kind, plot) in candidates {
+            if kind == "feitoria" && !r.improvements.contains_key(kind) {
+                continue;
+            }
             let cmd = Command::CreateInfrastructure {
                 unit: *id,
                 kind: kind.into(),
@@ -240,37 +243,29 @@ pub fn action_options(r: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
                     known.push(cmd)
                 }
                 "qhapaq_nan" if t.terrain == Terrain::Mountain => known.push(cmd),
-                "feitoria"
-                    if t.terrain == Terrain::Coast
-                        && t.owner.is_some_and(|owner| {
-                            owner != o.player_id && !view.hostile_owners.contains(&owner)
-                        }) =>
-                {
+                "feitoria" if t.terrain == Terrain::Coast => {
                     let adjacent = neighbors(o, plot);
-                    if adjacent.iter().any(|id| {
-                        o.visible.contains(id)
-                            && o.known_tiles.get(id).is_some_and(|t| {
-                                t.improvement.as_ref().is_some_and(|i| i.kind == "feitoria")
-                            })
-                    }) {
+                    let borders = t
+                        .owner
+                        .and_then(|owner| o.known_players.get(&owner))
+                        .is_some_and(|owner| owner.open_borders && !owner.at_war);
+                    if !borders
+                        || t.owner == Some(o.player_id)
+                        || !r.improvements.contains_key("feitoria")
+                    {
                         continue;
                     }
-                    let has_resource = adjacent
-                        .iter()
-                        .any(|id| o.known_tiles.get(id).is_some_and(|t| t.resource.is_some()));
-                    let has_land = adjacent.iter().any(|id| {
-                        o.known_tiles.get(id).is_some_and(|t| {
-                            !matches!(
-                                t.terrain,
-                                Terrain::Mountain | Terrain::Coast | Terrain::Ocean
-                            )
-                        })
-                    });
-                    let current = o.visible.contains(&plot)
-                        && adjacent.iter().all(|id| o.visible.contains(id));
-                    if current && has_resource && has_land {
-                        known.push(cmd);
-                    } else if !current {
+                    if adjacent.iter().all(|id| o.visible.contains(id)) {
+                        if crate::civilization::actions::feitoria_site(
+                            r,
+                            o.player_id,
+                            t,
+                            adjacent.iter().filter_map(|id| o.known_tiles.get(id)),
+                            borders,
+                        ) {
+                            known.push(cmd);
+                        }
+                    } else {
                         conditional.push(cmd);
                     }
                 }

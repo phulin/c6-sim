@@ -1129,7 +1129,7 @@ pub(super) fn activate(
                     let cs = citystate(game, &target).unwrap();
                     let cities = game.players.get(cs).unwrap().cities.clone();
                     for c in cities {
-                        crate::engine::transfer_city(game, c, actor).unwrap();
+                        crate::engine::transfer_city(rules, game, c, actor).unwrap();
                         *game
                             .systems
                             .culture

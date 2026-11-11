@@ -243,7 +243,7 @@ fn operation_and_installed_definition_control_training_not_current_owner() {
         tactics::training_movement_bonus(&sim.rules, &sim.game, city, "galley"),
         1
     );
-    engine::transfer_city(&mut sim.game, city, PlayerId(1)).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
     engine::transfer_unit(&sim.rules, &mut sim.game, trained, PlayerId(1)).unwrap();
     assert_eq!(
         tactics::training_movement_bonus(&sim.rules, &sim.game, city, "galley"),
@@ -373,8 +373,8 @@ fn loyalty_uses_city_continent_current_capital_operation_capture_and_snapshot() 
         diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).districts,
         0
     );
-    engine::transfer_city(&mut sim.game, city, PlayerId(1)).unwrap();
-    engine::transfer_city(&mut sim.game, capital, PlayerId(1)).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, capital, PlayerId(1)).unwrap();
     sim.game.players.get_mut(PlayerId(1)).unwrap().capital = Some(capital);
     assert_eq!(
         diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).districts,

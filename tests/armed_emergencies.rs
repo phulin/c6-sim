@@ -687,7 +687,7 @@ fn eliminated_invitee_does_not_block_or_supply_tie_break_and_dead_contributor_is
     c::record_emergency_contribution(&mut game, PlayerId(2), PlayerId(0), 5);
     let favor = game.players.get(PlayerId(2)).unwrap().diplomatic_favor;
     game.players.get_mut(PlayerId(2)).unwrap().alive = false;
-    c6_sim::engine::transfer_city(&mut game, capital, PlayerId(1)).unwrap();
+    c6_sim::engine::transfer_city(&rules, &mut game, capital, PlayerId(1)).unwrap();
     c::on_round(&rules, &mut game);
     assert!(game.systems.congress.competitions[index].resolved);
     assert!(
@@ -706,7 +706,7 @@ fn stale_proposal_and_duplicate_response_rejections_preserve_serialized_state() 
     let (rules, mut game) = fixture();
     let capital = city(&mut game, 0, 200);
     c::nuclear_used(&mut game, PlayerId(0), &[PlayerId(1)]);
-    c6_sim::engine::transfer_city(&mut game, capital, PlayerId(2)).unwrap();
+    c6_sim::engine::transfer_city(&rules, &mut game, capital, PlayerId(2)).unwrap();
     let before = serde_json::to_string(&game).unwrap();
     assert!(
         c::validate(
@@ -718,7 +718,7 @@ fn stale_proposal_and_duplicate_response_rejections_preserve_serialized_state() 
         .is_err()
     );
     assert_eq!(before, serde_json::to_string(&game).unwrap());
-    c6_sim::engine::transfer_city(&mut game, capital, PlayerId(0)).unwrap();
+    c6_sim::engine::transfer_city(&rules, &mut game, capital, PlayerId(0)).unwrap();
     let index = propose(&rules, &mut game, 1, 0);
     decision(
         &rules,
@@ -820,7 +820,7 @@ fn failed_citystate_trade_reward_applies_only_to_routes_to_the_occupied_city() {
         .unwrap()
         .envoys
         .insert(PlayerId(4), 1);
-    c6_sim::engine::transfer_city(&mut game, occupied, PlayerId(0)).unwrap();
+    c6_sim::engine::transfer_city(&rules, &mut game, occupied, PlayerId(0)).unwrap();
     c::city_captured(&mut game, occupied, PlayerId(4), PlayerId(0));
     let index = propose(&rules, &mut game, 1, 0);
     join_all(&rules, &mut game, index);
@@ -853,12 +853,12 @@ fn military_healing_prize_reaches_activation_recovery_in_target_territory() {
     let (rules, mut game) = fixture();
     let liberated = city(&mut game, 1, 10);
     city(&mut game, 0, 200);
-    c6_sim::engine::transfer_city(&mut game, liberated, PlayerId(0)).unwrap();
+    c6_sim::engine::transfer_city(&rules, &mut game, liberated, PlayerId(0)).unwrap();
     c::city_captured(&mut game, liberated, PlayerId(1), PlayerId(0));
     let index = propose(&rules, &mut game, 1, 0);
     join_all(&rules, &mut game, index);
     c::record_emergency_contribution(&mut game, PlayerId(1), PlayerId(0), 5);
-    c6_sim::engine::transfer_city(&mut game, liberated, PlayerId(1)).unwrap();
+    c6_sim::engine::transfer_city(&rules, &mut game, liberated, PlayerId(1)).unwrap();
     c::on_round(&rules, &mut game);
     let u = unit(&mut game, 1, "warrior", 2);
     game.units.get_mut(u).unwrap().hp = 40;
@@ -1181,7 +1181,7 @@ fn stationary_units_follow_capture_claim_and_raze_owner_changes_without_reviving
             game.units.get(own).unwrap().movement,
             MovementPoints::from_whole(3)
         );
-        c6_sim::engine::transfer_city(&mut game, captured, PlayerId(1)).unwrap();
+        c6_sim::engine::transfer_city(&rules, &mut game, captured, PlayerId(1)).unwrap();
         assert_eq!(
             game.units.get(own).unwrap().movement,
             MovementPoints::from_whole(2)

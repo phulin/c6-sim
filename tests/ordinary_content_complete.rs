@@ -377,7 +377,7 @@ fn capture_uses_current_ownership_for_persistent_wonder_effects() {
     let (r, mut g, c) = fixture();
     completion(&mut g, &r, c, "hanging_gardens", PlotId(2));
     assert_eq!(ordinary::growth_percent(&r, &g, c), 15);
-    engine::transfer_city(&mut g, c, PlayerId(1)).unwrap();
+    engine::transfer_city(&r, &mut g, c, PlayerId(1)).unwrap();
     assert_eq!(ordinary::wonder_effects(&r, &g, PlayerId(0)).count(), 0);
     assert_eq!(ordinary::growth_percent(&r, &g, c), 15);
 }

@@ -1005,7 +1005,7 @@ fn old_capture_gossip_does_not_reveal_a_later_hidden_recapture() {
     );
     assert_eq!(d::observe(&r, &g, PlayerId(2)).conquests.len(), 1);
     g.turn = 1;
-    c6_sim::engine::transfer_city(&mut g, c, PlayerId(1)).unwrap();
+    c6_sim::engine::transfer_city(&r, &mut g, c, PlayerId(1)).unwrap();
     d::on_game_event(
         &r,
         &mut g,

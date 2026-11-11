@@ -197,7 +197,7 @@ fn ordinary_build_snapshot_naval_path_pillage_repair_and_capture() {
         .find(|(p, _)| *p != actor)
         .unwrap()
         .0;
-    engine::transfer_city(&mut sim.game, city, recipient).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, city, recipient).unwrap();
     assert!(canals::naval_passage(&rules, &sim.game, plot));
 }
 #[test]

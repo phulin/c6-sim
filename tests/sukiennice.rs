@@ -120,7 +120,7 @@ fn delta(r: &Ruleset, g: &Game, id: TradeRouteId) -> Yields {
     trade::route_yields(r, g, route) - trade::route_yields(&without_effects(r), g, route)
 }
 fn foreign(r: &Ruleset, g: &mut Game, city: CityId) {
-    c6_sim::engine::transfer_city(g, city, PlayerId(1)).unwrap();
+    c6_sim::engine::transfer_city(r, g, city, PlayerId(1)).unwrap();
     let plot = g.cities.get(city).unwrap().plot;
     let known = g.board.get(plot).unwrap().clone();
     g.players
@@ -223,7 +223,7 @@ fn captured_building_benefits_non_polish_owner_and_roundtrips() {
     let (r, mut g, a, b, u) = fixture(5);
     install(&mut g, a);
     let id = start(&r, &mut g, u, b);
-    c6_sim::engine::transfer_city(&mut g, a, PlayerId(1)).unwrap();
+    c6_sim::engine::transfer_city(&r, &mut g, a, PlayerId(1)).unwrap();
     assert!(!g.trade_routes.contains(id));
     let destination = city(&mut g, PlayerId(1), PlotId(2));
     let trader = g.units.insert(Unit {

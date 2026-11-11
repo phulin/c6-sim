@@ -2851,6 +2851,8 @@ fn install_infrastructure(r: &mut Ruleset) {
         r.improvements.insert(
             id.into(),
             ImprovementDef {
+                owner_change: None,
+                destination_route_yields: None,
                 tourism: 0,
                 adjacency_effects: Vec::new(),
                 forbidden_features: Vec::new(),
@@ -2918,21 +2920,43 @@ fn install_generated_content(r: &mut Ruleset) {
         r.improvements.insert(
             id.into(),
             ImprovementDef {
+                owner_change: (id == "feitoria").then_some(
+                    crate::rules::ImprovementOwnerChangeRule {
+                        remove_for_trait: Some(super::traits::Trait::CasaIndia),
+                        remove_for_free_cities: true,
+                    },
+                ),
+                destination_route_yields: (id == "feitoria").then(|| {
+                    crate::rules::DestinationRouteYield {
+                        origin_trait: Some(super::traits::Trait::CasaIndia),
+                        foreign_only: true,
+                        yields: y(0, 1, 4, 0, 0, 0),
+                    }
+                }),
                 tourism: 0,
                 adjacency_effects: Vec::new(),
                 forbidden_features: Vec::new(),
                 work_target: Default::default(),
-                disallow_adjacent_same_kind: false,
+                disallow_adjacent_same_kind: id == "feitoria",
                 can_pillage: true,
-                can_remove: true,
+                can_remove: id != "feitoria",
                 workable: true,
                 name: name.into(),
-                valid_terrains: vec![
-                    Terrain::Grassland,
-                    Terrain::Plains,
-                    Terrain::Mountain,
-                    Terrain::Coast,
-                ],
+                yields: if id == "feitoria" {
+                    y(0, 1, 4, 0, 0, 0)
+                } else {
+                    Yields::ZERO
+                },
+                valid_terrains: if id == "feitoria" {
+                    vec![Terrain::Coast]
+                } else {
+                    vec![
+                        Terrain::Grassland,
+                        Terrain::Plains,
+                        Terrain::Mountain,
+                        Terrain::Coast,
+                    ]
+                },
                 requirements: req(tech, civic),
                 ..ImprovementDef::default()
             },

@@ -248,9 +248,9 @@ pub fn loyalty_growth_percent(game: &Game, city: CityId) -> i32 {
 pub(crate) fn revolt_at_zero(rules: &Ruleset, game: &mut Game, id: CityId) -> bool {
     let pressure = citizen_pressure(game, id);
     let recipient = crate::civilization::court_love::recipient(rules, game, id, &pressure);
-    resolve_revolt(game, id, recipient)
+    resolve_revolt(rules, game, id, recipient)
 }
-fn resolve_revolt(game: &mut Game, id: CityId, recipient: Option<PlayerId>) -> bool {
+fn resolve_revolt(rules: &Ruleset, game: &mut Game, id: CityId, recipient: Option<PlayerId>) -> bool {
     let Some(city) = game.cities.get(id).filter(|c| c.loyalty == 0) else {
         return false;
     };
@@ -270,9 +270,9 @@ fn resolve_revolt(game: &mut Game, id: CityId, recipient: Option<PlayerId>) -> b
         );
         return true;
     }
-    ordinary_revolt(game, id)
+    ordinary_revolt(rules, game, id)
 }
-pub(super) fn ordinary_revolt(game: &mut Game, id: CityId) -> bool {
+pub(super) fn ordinary_revolt(rules: &Ruleset, game: &mut Game, id: CityId) -> bool {
     let Some(city) = game.cities.get(id).filter(|city| city.loyalty == 0) else {
         return false;
     };
@@ -301,7 +301,7 @@ pub(super) fn ordinary_revolt(game: &mut Game, id: CityId) -> bool {
     // zero-city faction supplied by a fixture or restored state. Transfer and
     // the normal turn roster both require its recipient to be alive.
     game.players.get_mut(free).unwrap().alive = true;
-    if crate::engine::transfer_city(game, id, free).is_ok() {
+    if crate::engine::transfer_city(rules, game, id, free).is_ok() {
         let city = game.cities.get_mut(id).unwrap();
         city.loyalty = 50;
         city.occupied = false;
@@ -340,7 +340,7 @@ fn reconcile_defections(
                 .cities
                 .get(city)
                 .is_some_and(|c| c.owner == intent.previous_owner && c.loyalty == 0)
-            && ordinary_revolt(game, city)
+            && ordinary_revolt(rules, game, city)
         {
             transferred.insert(city);
             events.push(format!(
@@ -433,7 +433,7 @@ pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             }
             continue;
         }
-        if resolve_revolt(game, id, direct) {
+        if resolve_revolt(rules, game, id, direct) {
             events.push(format!(
                 "City {} rebelled at the loyalty decision boundary",
                 id.0

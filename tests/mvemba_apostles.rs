@@ -351,14 +351,14 @@ fn blocked_reward_keeps_completion_faith_and_survives_city_transfer() {
     let target = item(&sim, city, "mbanza");
     complete(&mut sim, city, target);
     assert_eq!(sim.game.systems.religion.pending_unit_grants.len(), 1);
-    engine::transfer_city(&mut sim.game, city, PlayerId(1)).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
     religion::on_player_turn(&sim.rules, &mut sim.game, PlayerId(0));
     assert_eq!(apostles(&sim).len(), 1);
     assert_eq!(
         sim.game.systems.religion.pending_unit_grants[0].owner,
         PlayerId(0)
     );
-    engine::transfer_city(&mut sim.game, city, PlayerId(0)).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(0)).unwrap();
     sim.game.units.get_mut(blockers[1]).unwrap().plot = PlotId(1);
     religion::on_player_turn(&sim.rules, &mut sim.game, PlayerId(0));
     assert_eq!(apostles(&sim).len(), 2);
@@ -389,8 +389,8 @@ fn repairs_and_city_ownership_changes_do_not_repeat_rewards() {
         &mut vec![]
     ));
     assert!(!sim.game.districts.get(district).unwrap().pillaged);
-    engine::transfer_city(&mut sim.game, city, PlayerId(1)).unwrap();
-    engine::transfer_city(&mut sim.game, city, PlayerId(0)).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(0)).unwrap();
     religion::on_player_turn(&sim.rules, &mut sim.game, PlayerId(0));
     assert_eq!(apostles(&sim).len(), 1);
 }

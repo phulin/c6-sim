@@ -223,6 +223,45 @@ pub fn bilateral_trade_yields(
             out.destination.gold += 100 * count;
         }
     }
+    let grants = |definition: &crate::rules::ImprovementDef| {
+        definition
+            .destination_route_yields
+            .as_ref()
+            .filter(|grant| {
+                (!grant.foreign_only || foreign)
+                    && grant
+                        .origin_trait
+                        .is_none_or(|ability| has(r, sender, ability))
+            })
+            .map(|grant| grant.yields)
+    };
+    if r.improvements
+        .values()
+        .any(|definition| grants(definition).is_some())
+    {
+        out.origin_complete &= viewer.is_none_or(|observer| {
+            observer == b.owner
+                || g.players
+                    .get(observer)
+                    .is_some_and(|p| b.territory.iter().all(|id| p.visible.contains(id)))
+        });
+        for id in &b.territory {
+            let visible = viewer.is_none_or(|observer| {
+                observer == b.owner
+                    || g.players
+                        .get(observer)
+                        .is_some_and(|p| p.visible.contains(id))
+            });
+            if visible
+                && let Some(tile) = g.board.get(*id)
+                && tile.owner == Some(b.owner)
+                && let Some(improvement) = tile.improvement.as_ref().filter(|i| !i.pillaged)
+                && let Some(definition) = r.improvements.get(&improvement.kind)
+            {
+                out.origin += grants(definition).unwrap_or(Yields::ZERO);
+            }
+        }
+    }
     if foreign && has(r, recipient, Trait::MediterraneanBride) {
         out.origin.food += 200;
         out.destination.gold += 200;

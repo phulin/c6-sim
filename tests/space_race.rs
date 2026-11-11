@@ -532,7 +532,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
     assert_eq!(production::progress(&sim.game, city), progress);
 
     let other = sim.game.players.ids().find(|p| *p != actor).unwrap();
-    transfer_city(&mut sim.game, city, other).unwrap();
+    transfer_city(&sim.rules, &mut sim.game, city, other).unwrap();
     assert_eq!(
         environment::effective_power(&sim.rules, &sim.game, city).demand,
         12

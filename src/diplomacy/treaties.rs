@@ -503,7 +503,7 @@ pub(super) fn accept_offer(rules: &Ruleset, game: &mut Game, agreement: u32, off
                 *v = v.saturating_sub(2000).max(0);
             }
         }
-        apply_extended_terms(&declaration_exemptions, game, from, to, &terms, until);
+        apply_extended_terms(rules, &declaration_exemptions, game, from, to, &terms, until);
         let r = game.diplomacy.relation_mut(from, to);
         if terms.peace {
             r.at_war = false;
@@ -1047,6 +1047,7 @@ pub(super) fn validate_joint_war_commitment(
     Ok(())
 }
 fn apply_extended_terms(
+    rules: &Ruleset,
     declaration_exemptions: &BTreeMap<(PlayerId, PlayerId), bool>,
     game: &mut Game,
     from: PlayerId,
@@ -1077,7 +1078,7 @@ fn apply_extended_terms(
         );
     }
     for &city in &t.cities {
-        crate::engine::transfer_city(game, city, to).expect("validated city transfer");
+        crate::engine::transfer_city(rules, game, city, to).expect("validated city transfer");
         game.cities.get_mut(city).unwrap().occupied = false;
     }
     for work in &t.great_works {

@@ -379,7 +379,7 @@ fn capture_follows_current_owner_and_outside_city_activations_do_not_borrow_lavr
     let (mut sim, city, _, theater) = fixture();
     let actor = sim.game.active_player;
     let other = PlayerId(1);
-    engine::transfer_city(&mut sim.game, city, other).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, city, other).unwrap();
     let plot = sim.game.districts.get(theater).unwrap().plot;
     let size = sim.game.cities.get(city).unwrap().territory.len();
     // An old owner's person cannot receive territory by activating in a captured city.

@@ -284,7 +284,7 @@ fn operational_building_required_and_existing_instruction_is_durable() {
     let d = sim.game.districts.get_mut(district).unwrap();
     d.construction = ConstructionStatus::Complete;
     d.buildings.set_pillaged("ordu", false);
-    engine::transfer_city(&mut sim.game, city, PlayerId(1)).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
     assert!(
         sim.game
             .districts

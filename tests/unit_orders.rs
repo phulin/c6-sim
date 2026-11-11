@@ -1038,7 +1038,7 @@ fn last_loaded_carrier_removes_cargo_before_terminal_elimination() {
     let (carrier, cargo) = load_carrier(&mut sim, 2, true);
     let cities = sim.game.players.get(OWNER).unwrap().cities.clone();
     for city in cities {
-        c6_sim::engine::transfer_city(&mut sim.game, city, PlayerId(1)).unwrap();
+        c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
     }
     let report = sim
         .execute(OWNER, Command::DisbandUnit { unit: carrier })

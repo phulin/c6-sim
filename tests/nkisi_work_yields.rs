@@ -225,7 +225,7 @@ fn moves_capture_and_custom_trait_definitions_follow_current_owner_and_location(
     let foreign = PlayerId(1);
     g.players.get_mut(foreign).unwrap().civilization = "rome".into();
     g.players.get_mut(foreign).unwrap().leader = "trajan".into();
-    engine::transfer_city(&mut g, city, foreign).unwrap();
+    engine::transfer_city(&r, &mut g, city, foreign).unwrap();
     assert_eq!(culture::city_yields(&r, &g, city).faith, 400);
     assert_eq!(g.systems.culture.works[0].location.city, city);
     let mut custom = r.civilizations["rome"].clone();

@@ -307,7 +307,24 @@ pub struct ImprovementAdjacencyEffect {
     pub tourism: i32,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DestinationRouteYield {
+    pub origin_trait: Option<crate::civilization::traits::Trait>,
+    pub foreign_only: bool,
+    pub yields: Yields,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ImprovementOwnerChangeRule {
+    pub remove_for_trait: Option<crate::civilization::traits::Trait>,
+    pub remove_for_free_cities: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ImprovementDef {
+    /// City-transfer consequences; plot-only border changes do not invoke this rule.
+    #[serde(default)]
+    pub owner_change: Option<ImprovementOwnerChangeRule>,
+    /// Additive origin yields per operating destination tile, before route multipliers.
+    #[serde(default)]
+    pub destination_route_yields: Option<DestinationRouteYield>,
     /// Base Tourism in hundredths for an operating improvement.
     #[serde(default)]
     pub tourism: i32,
@@ -337,6 +354,8 @@ pub struct ImprovementDef {
 impl Default for ImprovementDef {
     fn default() -> Self {
         Self {
+            owner_change: None,
+            destination_route_yields: None,
             tourism: 0,
             adjacency_effects: Vec::new(),
             forbidden_features: Vec::new(),

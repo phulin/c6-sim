@@ -27,7 +27,7 @@ pub fn plunder(kind: &str, district: bool) -> Option<Plunder> {
         }
     } else {
         match kind {
-            "route" => None,
+            "route" | "feitoria" => None,
             "farm" | "fishing_boats" | "fishery" | "fort" | "roman_fort" | "pa"
             | "terrace_farm" | "polder" | "kampung" | "stepwell" | "outback_station"
             | "mekewap" | "cahokia_mounds" | "hacienda" => Healing(50),
@@ -39,9 +39,7 @@ pub fn plunder(kind: &str, district: bool) -> Option<Plunder> {
             | "solar_farm" | "wind_farm" | "offshore_wind_farm" | "geothermal_plant"
             | "seaside_resort" | "ski_resort" | "airstrip" | "missile_silo" | "chateau"
             | "golf_course" | "ice_hockey_rink" | "open_air_museum" | "pairidaeza" | "batey"
-            | "chemamull" | "seastead" | "feitoria" | "industry" | "corporation" | "city_park" => {
-                Gold(50)
-            }
+            | "chemamull" | "seastead" | "industry" | "corporation" | "city_park" => Gold(50),
             _ => return Option::None,
         }
     })
@@ -110,7 +108,7 @@ pub fn pillage_reward(
         Plunder::Science(n) => yields.science = scaled_pillage_amount(rules, game, actor, n),
         Plunder::Culture(n) => yields.culture = scaled_pillage_amount(rules, game, actor, n),
         Plunder::Healing(n) => healing = n,
-        Plunder::None => {}
+        Plunder::None => return Some((Yields::ZERO, 0)),
     }
     if kind != "route" {
         let faith = crate::ordinary_content::chapel_pillage_faith(rules, game, actor, district);

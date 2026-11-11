@@ -442,7 +442,7 @@ fn operating_status_repair_capture_and_snapshot_rederive_both_bonuses() {
         c6_sim::ordinary_content::ordinary_building_amenities(&sim.rules, &sim.game, city),
         1
     );
-    transfer_city(&mut sim.game, city, PlayerId(1)).unwrap();
+    transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
     let tech = sim.rules.resources["iron"]
         .reveal_technology
         .clone()

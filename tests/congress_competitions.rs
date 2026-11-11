@@ -570,7 +570,7 @@ fn only_explicit_liberation_grants_favor_for_city_states_and_major_cities() {
         game.players.get_mut(founder).unwrap().kind = kind;
         start(&rules, &mut game, ScoredKind::NobelPeace);
         let city = game.players.get(founder).unwrap().cities[0];
-        engine::transfer_city(&mut game, city, actor).unwrap();
+        engine::transfer_city(&rules, &mut game, city, actor).unwrap();
         let favor = game.players.get(actor).unwrap().diplomatic_favor;
         let mut sim = c6_sim::Simulator {
             rules: std::sync::Arc::new(rules),

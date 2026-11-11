@@ -326,7 +326,7 @@ fn city_transfer_recalls_trader_and_releases_owner_bound_state() {
     );
 
     let rng = serde_json::to_value(&game.rng).unwrap();
-    c6_sim::engine::transfer_city(&mut game, origin, recipient).unwrap();
+    c6_sim::engine::transfer_city(&rules, &mut game, origin, recipient).unwrap();
 
     assert_eq!(serde_json::to_value(&game.rng).unwrap(), rng);
     assert!(!game.trade_routes.contains(route));

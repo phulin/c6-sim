@@ -593,7 +593,7 @@ fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
         query::production_yield(&sim.rules, &sim.game, own, 100),
         150
     );
-    engine::transfer_city(&mut sim.game, own, FOREIGN).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, own, FOREIGN).unwrap();
     sim.game.cities.get_mut(own).unwrap().production =
         Some(Production::Building("custom_barrier".into()));
     assert_eq!(
@@ -617,7 +617,7 @@ fn captured_unfinished_harbor_uses_new_owner_at_completion() {
     let (mut sim, own, _, _) = fixture();
     let empty = neutral(&sim);
     select(&mut sim, own, harbor("harbor"));
-    engine::transfer_city(&mut sim.game, own, FOREIGN).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, own, FOREIGN).unwrap();
     production::select(&sim.rules, &mut sim.game, own, harbor("harbor")).unwrap();
     finish(&mut sim, own);
     assert_eq!(sim.game.board.get(empty).unwrap().owner, None);
@@ -719,7 +719,7 @@ fn whole_city_capture_retains_the_park_for_its_new_owner() {
         city: foreign,
         plots,
     });
-    engine::transfer_city(&mut sim.game, foreign, DUTCH).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, foreign, DUTCH).unwrap();
     assert_eq!(sim.game.systems.culture.parks.len(), 1);
     assert_eq!(culture::park_amenities(&sim.game, foreign), 200);
     assert!(

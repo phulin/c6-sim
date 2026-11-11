@@ -139,28 +139,18 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
                         && p.civics.contains("foreign_trade")
                         && t.terrain == Terrain::Mountain
                 }
-                ("feitoria", "nau") => {
-                    t.terrain == Terrain::Coast
-                        && t.owner
-                            .is_some_and(|o| o != actor && !crate::systems::is_at_war(g, actor, o))
-                        && g.board
-                            .neighbors(u.plot)
-                            .iter()
-                            .any(|id| g.board.get(*id).is_some_and(|t| t.resource.is_some()))
-                        && g.board.neighbors(u.plot).iter().any(|id| {
-                            g.board.get(*id).is_some_and(|t| {
-                                !matches!(
-                                    t.terrain,
-                                    Terrain::Mountain | Terrain::Coast | Terrain::Ocean
-                                )
-                            })
-                        })
-                        && !g.board.neighbors(u.plot).iter().any(|id| {
-                            g.board.get(*id).is_some_and(|t| {
-                                t.improvement.as_ref().is_some_and(|i| i.kind == "feitoria")
-                            })
-                        })
-                }
+                ("feitoria", "nau") => feitoria_site(
+                    r,
+                    actor,
+                    t,
+                    g.board
+                        .neighbors(*plot)
+                        .iter()
+                        .filter_map(|id| g.board.get(*id)),
+                    t.owner.is_some_and(|owner| {
+                        crate::diplomacy::has_open_borders(r, g, owner, actor)
+                    }),
+                ),
                 _ => false,
             };
             if !valid {
@@ -316,4 +306,40 @@ pub fn legal_commands(r: &Ruleset, g: &Game, actor: PlayerId) -> Vec<Command> {
         }
     }
     out
+}
+
+/// Shared truth/observation placement predicate. Observers call only with current
+/// neighbor facts; incomplete neighborhoods remain conditional rather than legal.
+pub(crate) fn feitoria_site<'a>(
+    r: &Ruleset,
+    actor: PlayerId,
+    tile: &Plot,
+    adjacent: impl Iterator<Item = &'a Plot>,
+    open_borders: bool,
+) -> bool {
+    if !r.improvements.contains_key("feitoria")
+        || tile.terrain != Terrain::Coast
+        || !tile.owner.is_some_and(|owner| owner != actor)
+        || !open_borders
+    {
+        return false;
+    }
+    let mut resource = false;
+    let mut land = false;
+    for tile in adjacent {
+        if tile
+            .improvement
+            .as_ref()
+            .is_some_and(|i| i.kind == "feitoria")
+        {
+            return false;
+        }
+        resource |= tile
+            .resource
+            .as_ref()
+            .and_then(|key| r.resources.get(key))
+            .is_some_and(|d| matches!(d.class, ResourceClass::Bonus | ResourceClass::Luxury));
+        land |= !matches!(tile.terrain, Terrain::Coast | Terrain::Ocean);
+    }
+    resource && land
 }

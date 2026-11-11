@@ -610,7 +610,7 @@ fn conquest_clears_envoys_and_liberation_restores_era_suzerainty() {
     let c = g.players.get(cs).unwrap().capital.unwrap();
     g.players.get_mut(actor).unwrap().envoys.insert(cs, 8);
     g.players.get_mut(PlayerId(1)).unwrap().envoys.insert(cs, 7);
-    c6_sim::engine::transfer_city(&mut g, c, actor).unwrap();
+    c6_sim::engine::transfer_city(&r, &mut g, c, actor).unwrap();
     d::on_citystate_event(
         &r,
         &mut g,
@@ -622,7 +622,7 @@ fn conquest_clears_envoys_and_liberation_restores_era_suzerainty() {
     );
     assert_eq!(d::suzerain(&g, cs), None);
     assert!(!g.players.get(actor).unwrap().envoys.contains_key(&cs));
-    c6_sim::engine::transfer_city(&mut g, c, cs).unwrap();
+    c6_sim::engine::transfer_city(&r, &mut g, c, cs).unwrap();
     g.world.era = Era::Renaissance;
     d::on_citystate_event(
         &r,

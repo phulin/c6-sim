@@ -145,6 +145,7 @@ pub(crate) fn insert_city(game: &mut Game, city: City) -> CityId {
 }
 
 pub(crate) fn transfer_city(
+    rules: &Ruleset,
     game: &mut Game,
     city: CityId,
     recipient: PlayerId,
@@ -174,6 +175,26 @@ pub(crate) fn transfer_city(
     crate::capital::city_gained(game, recipient, city);
     crate::production::owner_changed(game, city);
     claim_territory(game, city, recipient);
+    // Infrastructure remains for ordinary third-party capture. Definitions may
+    // remove it for an acquiring civilization capability or Free City conversion.
+    let recipient = game.players.get(recipient).unwrap();
+    let remove: Vec<_> = game.cities.get(city).unwrap().territory.iter().copied()
+        .filter(|id| {
+            game.board.get(*id)
+                .and_then(|tile| tile.improvement.as_ref())
+                .and_then(|improvement| rules.improvements.get(&improvement.kind))
+                .and_then(|definition| definition.owner_change.as_ref())
+                .is_some_and(|rule| {
+                    rule.remove_for_free_cities && recipient.kind == PlayerKind::FreeCities
+                        || rule.remove_for_trait.is_some_and(|ability| {
+                            crate::civilization::traits::has(rules, recipient, ability)
+                        })
+                })
+        })
+        .collect();
+    for plot in remove {
+        game.board.get_mut(plot).unwrap().improvement = None;
+    }
     clear_ownership_decisions(game, city);
     Ok(())
 }

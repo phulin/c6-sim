@@ -284,12 +284,12 @@ fn lifecycle_profile_uses_current_owner_installed_definitions_and_no_rng() {
     d.buildings.set_pillaged("custom_hall", false);
     assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 4);
     // Changing ownership moves the derived bonus only if the recipient has Dido.
-    engine::transfer_city(&mut game, cities[0], PlayerId(1)).unwrap();
+    engine::transfer_city(&rules, &mut game, cities[0], PlayerId(1)).unwrap();
     assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 1);
     assert_eq!(query::trade_capacity(&rules, &game, PlayerId(1)), 1);
     game.players.get_mut(PlayerId(1)).unwrap().leader = "dido".into();
     assert_eq!(query::trade_capacity(&rules, &game, PlayerId(1)), 4);
-    engine::transfer_city(&mut game, cities[0], ACTOR).unwrap();
+    engine::transfer_city(&rules, &mut game, cities[0], ACTOR).unwrap();
     assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 4);
     game.districts
         .get_mut(plaza)
