@@ -19,17 +19,31 @@ pub(super) fn within(o: &Observation, center: PlotId, radius: u32) -> BTreeSet<P
 }
 pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Observation) {
     use crate::city_economy::Command as C;
-    let discount = crate::ordinary_content::plot_purchase_discount_for_player(rules, &o.player);
-    let progress = crate::city_economy::research_progress_percent(rules, &o.player);
     let mountains = crate::civilization::traits::can_work_mountains(rules, &o.player);
     let mut known = Vec::new();
-    let mut conditional = Vec::new();
+    if o.domains.tile_purchases.is_none() {
+        super::observe::missing(
+            out,
+            ActionDomain::CityEconomy,
+            "Current tile purchase permissions are missing",
+        );
+    }
     for (city, view) in &o.cities {
         let Some(c) = &view.owned else {
             continue;
         };
         if c.owner != o.player_id {
             continue;
+        }
+        if let Some(lots) = o.domains.tile_purchases.as_ref().and_then(|p| p.get(city)) {
+            for (plot, assessment) in lots {
+                if assessment.cost.is_some_and(|cost| cost <= o.player.gold) {
+                    known.push(C::BuyTile {
+                        city: *city,
+                        plot: *plot,
+                    });
+                }
+            }
         }
         let state = o.city_economy.cities.get(city);
         let locked = state.map_or(0, |s| s.locked_tiles.len());
@@ -39,34 +53,6 @@ pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Obser
         for plot in within(o, c.plot, 3) {
             if plot == c.plot {
                 continue;
-            }
-            let connected = neighbors(o, plot).iter().any(|p| {
-                c.territory.contains(p)
-                    && o.known_tiles
-                        .get(p)
-                        .is_some_and(|t| t.owner == Some(o.player_id))
-            });
-            let eligible = o.known_tiles.get(&plot).is_none_or(|t| {
-                t.owner.is_none() && t.city.is_none() && t.district.is_none() && t.wonder.is_none()
-            });
-            if connected
-                && eligible
-                && let Some(distance) = distance(o, c.plot, plot)
-            {
-                let cost = crate::city_economy::tile_cost_for_facts(
-                    progress,
-                    distance,
-                    state.map_or(0, |s| s.purchased_tiles),
-                    discount,
-                );
-                if o.player.gold >= cost {
-                    let command = C::BuyTile { city: *city, plot };
-                    if o.visible.contains(&plot) && o.known_tiles.contains_key(&plot) {
-                        known.push(command);
-                    } else {
-                        conditional.push(command);
-                    }
-                }
             }
             if c.territory.contains(&plot)
                 && o.known_tiles.get(&plot).is_some_and(|t| {
@@ -130,16 +116,6 @@ pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Obser
         out.push(
             ActionFamily::CityEconomy(known),
             Availability::Known,
-            vec![],
-        );
-    }
-    if !conditional.is_empty() {
-        out.push(
-            ActionFamily::CityEconomy(conditional),
-            Availability::Conditional {
-                reason: "Tile ownership or development may have changed outside current sight"
-                    .into(),
-            },
             vec![],
         );
     }

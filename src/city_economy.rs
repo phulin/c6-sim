@@ -80,6 +80,79 @@ pub fn tile_cost_for_facts(progress: i32, distance: u32, bought: u32, discount: 
     let gold = ((50 + 15 * (distance - 1) + 5 * bought) * (100 + progress) / 100 / 5) * 5;
     (gold * i64::from((100 - discount).max(0))).min(i32::MAX as i64) as i32
 }
+/// Current Purchase button permission for one actor-known local city lot.
+/// A blocked lot discloses no owner, development, identity or obstruction detail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PurchaseAssessment {
+    pub cost: Option<i32>,
+}
+
+struct PreparedPurchase {
+    city: CityId,
+    plot: PlotId,
+    cost: i32,
+}
+
+fn prepare_purchase(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city: CityId,
+    plot: PlotId,
+) -> Result<PreparedPurchase, String> {
+    owned_city(game, actor, city)?;
+    let cost = tile_purchase_cost(rules, game, city, plot)
+        .ok_or("tile must be unowned, connected to this city and within three tiles")?;
+    if game.players.get(actor).is_none_or(|p| p.gold < cost) {
+        return Err("insufficient gold".into());
+    }
+    Ok(PreparedPurchase { city, plot, cost })
+}
+
+/// Bounded permissions for known lots adjacent to an owned city's territory.
+/// Unknown and remote plots cannot be probed through this observation surface.
+pub(crate) fn purchase_permissions(
+    rules: &Ruleset,
+    game: &Game,
+    observation: &crate::visibility::Observation,
+) -> BTreeMap<CityId, BTreeMap<PlotId, PurchaseAssessment>> {
+    observation
+        .cities
+        .iter()
+        .filter_map(|(city, view)| {
+            let c = view
+                .owned
+                .as_ref()
+                .filter(|c| c.owner == observation.player_id)?;
+            let lots: BTreeSet<_> = c
+                .territory
+                .iter()
+                .flat_map(|p| game.board.neighbors(*p))
+                .filter(|p| {
+                    observation.known_tiles.contains_key(p)
+                        && !c.territory.contains(p)
+                        && game
+                            .board
+                            .distance(c.plot, *p)
+                            .is_some_and(|d| d > 0 && d <= 3)
+                })
+                .collect();
+            Some((
+                *city,
+                lots.into_iter()
+                    .map(|plot| {
+                        let cost =
+                            prepare_purchase(rules, game, observation.player_id, *city, plot)
+                                .ok()
+                                .map(|p| p.cost);
+                        (plot, PurchaseAssessment { cost })
+                    })
+                    .collect(),
+            ))
+        })
+        .collect()
+}
+
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
@@ -88,12 +161,7 @@ pub fn validate(
 ) -> Result<(), String> {
     match *command {
         Command::BuyTile { city, plot } => {
-            owned_city(game, actor, city)?;
-            let cost = tile_purchase_cost(rules, game, city, plot)
-                .ok_or("tile must be unowned, connected to this city and within three tiles")?;
-            if game.players.get(actor).is_none_or(|p| p.gold < cost) {
-                return Err("insufficient gold".into());
-            }
+            prepare_purchase(rules, game, actor, city, plot)?;
         }
         Command::LockTile { city, plot, locked } => {
             let c = owned_city(game, actor, city)?;
@@ -151,10 +219,10 @@ pub fn validate(
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: Command) -> Vec<String> {
     let city = match command {
         Command::BuyTile { city, plot } => {
-            let cost =
-                tile_purchase_cost(rules, game, city, plot).expect("validated tile purchase");
-            game.players.get_mut(actor).unwrap().gold -= cost;
-            claim(game, city, plot);
+            let purchase =
+                prepare_purchase(rules, game, actor, city, plot).expect("validated tile purchase");
+            game.players.get_mut(actor).unwrap().gold -= purchase.cost;
+            claim(game, purchase.city, purchase.plot);
             let s = game.systems.city_economy.cities.entry(city).or_default();
             s.purchased_tiles = s.purchased_tiles.saturating_add(1);
             city

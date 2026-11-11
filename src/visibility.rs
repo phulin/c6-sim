@@ -136,6 +136,12 @@ pub struct Observation {
 /// by `observe_with_rules`; `None` explicitly means the view was not requested.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DomainViews {
+    /// Current Purchase button permissions, bounded to actor-known local lots
+    /// adjacent to owned city territory. No hidden obstruction details are exposed.
+    #[serde(default)]
+    pub tile_purchases:
+        Option<BTreeMap<CityId, BTreeMap<PlotId, crate::city_economy::PurchaseAssessment>>>,
+
     /// Current UI permission for actor-known air bases. None means not assessed.
     /// It reveals access/free-slot eligibility, never hidden occupant identities.
     #[serde(default)]
@@ -619,6 +625,9 @@ pub fn observe_with_rules(
         rules, game, &view,
     ));
     view.domains = DomainViews {
+        tile_purchases: Some(crate::city_economy::purchase_permissions(
+            rules, game, &view,
+        )),
         air_rebase: Some(crate::air::rebase_permissions(rules, game, &view)),
         ordinary_content: if view.player.kind == PlayerKind::Major {
             Some(crate::ordinary_content::policy_loadout(rules, game, actor)?)
