@@ -680,7 +680,7 @@ fn removal_uses_installed_work_capability_and_known_site_facts() {
         pillaged: false,
     });
     sim.game.units.get_mut(builder).unwrap().kind = "legion".into();
-    sim.game.units.get_mut(builder).unwrap().charges = 0;
+    sim.game.units.get_mut(builder).unwrap().charges = 1;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let action = remove_improvement(builder);
     let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
@@ -704,7 +704,7 @@ fn removal_uses_installed_work_capability_and_known_site_facts() {
         .movement = MovementPoints::ZERO;
     assert!(!action_space::from_observation(&sim.rules, &spent).contains(&action));
     sim.execute(actor, action).unwrap();
-    assert_eq!(sim.game.units.get(builder).unwrap().charges, 0);
+    assert_eq!(sim.game.units.get(builder).unwrap().charges, 1);
 }
 
 #[test]
