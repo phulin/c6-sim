@@ -607,6 +607,16 @@ fn recompute_with_secular(city: &mut City, secular: i32) {
         .collect();
 }
 fn pressure(game: &mut Game, city: CityId, religion: ReligionId, amount: i32, remove_percent: i32) {
+    pressure_by(game, city, religion, amount, remove_percent, None);
+}
+fn pressure_by(
+    game: &mut Game,
+    city: CityId,
+    religion: ReligionId,
+    amount: i32,
+    remove_percent: i32,
+    converter: Option<PlayerId>,
+) {
     effects::initialize_population(game, city);
     let secular = game.systems.religion.secular_pressure[&city];
     let before = game.cities.get(city).and_then(majority);
@@ -619,9 +629,17 @@ fn pressure(game: &mut Game, city: CityId, religion: ReligionId, amount: i32, re
     let entry = c.religious_pressure.entry(religion).or_default();
     *entry = entry.saturating_add(amount).max(0);
     recompute_with_secular(c, secular);
-    notify_majority_changed(game, city, before);
+    notify_majority_changed_by(game, city, before, converter);
 }
 fn notify_majority_changed(game: &mut Game, city: CityId, before: Option<ReligionId>) {
+    notify_majority_changed_by(game, city, before, None);
+}
+fn notify_majority_changed_by(
+    game: &mut Game,
+    city: CityId,
+    before: Option<ReligionId>,
+    converter: Option<PlayerId>,
+) {
     let Some(religion) = game.cities.get(city).and_then(majority) else {
         return;
     };
@@ -631,7 +649,7 @@ fn notify_majority_changed(game: &mut Game, city: CityId, before: Option<Religio
         crate::engine::emit_game_event(
             game,
             crate::engine::GameEvent::ReligionConverted {
-                actor: founder,
+                actor: converter.unwrap_or(founder),
                 city,
                 religion,
             },
@@ -641,6 +659,8 @@ fn notify_majority_changed(game: &mut Game, city: CityId, before: Option<Religio
         && game.systems.religion.converted.insert((religion, city))
         && let Some(founder) = game.world.religions.get(religion).map(|r| r.founder)
     {
+        // Exodus belongs to the founded faith's existing first-conversion hook.
+        // Semantic converter attribution (e.g. Fez) above does not transfer it.
         crate::environment::religion_converted(game, founder, city);
         if has(game, religion, "religious_unity") {
             let owner = game.cities.get(city).unwrap().owner;

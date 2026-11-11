@@ -459,6 +459,36 @@ impl HistoricMoment {
     }
 }
 pub fn historic_moment(game: &mut Game, actor: PlayerId, moment: HistoricMoment) {
+    record_historic_moment(game, actor, moment, true);
+}
+
+/// Capture already settled the founded-faith first-conversion dedication hook.
+/// Record the base conversion moment through the same recurrence/multiplier kernel.
+pub(crate) fn conversion_moment_after_dedication(
+    game: &mut Game,
+    actor: PlayerId,
+    city: CityId,
+    holy_city: bool,
+    during_war: bool,
+) {
+    record_historic_moment(
+        game,
+        actor,
+        HistoricMoment::ReligionConversion {
+            city,
+            holy_city,
+            during_war,
+        },
+        false,
+    );
+}
+
+fn record_historic_moment(
+    game: &mut Game,
+    actor: PlayerId,
+    moment: HistoricMoment,
+    include_declared_dedication: bool,
+) {
     if !game
         .players
         .get(actor)
@@ -541,7 +571,10 @@ pub fn historic_moment(game: &mut Game, actor: PlayerId, moment: HistoricMoment)
             .players
             .get(actor)
             .is_some_and(|p| p.civilization == "georgia");
-    if normal && dedication.is_some_and(|d| e.is_some_and(|e| e.dedications.contains(&d))) {
+    if include_declared_dedication
+        && normal
+        && dedication.is_some_and(|d| e.is_some_and(|e| e.dedications.contains(&d)))
+    {
         points += dedication_points;
     }
     if let HistoricMoment::UnitKilled {
@@ -1136,15 +1169,18 @@ pub(super) fn claim_unit_reward(
     };
     rewards.remove(index);
     let d = &rules.units[kind];
-    crate::lifecycle::insert_unit(game, Unit {
-        owner: actor,
-        kind: kind.into(),
-        plot,
-        hp: 100,
-        movement: crate::MovementPoints::from_whole(d.movement),
-        attacks_remaining: 1,
-        ..Default::default()
-    });
+    crate::lifecycle::insert_unit(
+        game,
+        Unit {
+            owner: actor,
+            kind: kind.into(),
+            plot,
+            hp: 100,
+            movement: crate::MovementPoints::from_whole(d.movement),
+            attacks_remaining: 1,
+            ..Default::default()
+        },
+    );
     vec![format!("claimed {kind} reward")]
 }
 

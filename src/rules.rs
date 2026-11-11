@@ -99,6 +99,11 @@ pub struct StartMovementBonus {
     /// Positive whole movement points; checked with base movement at admission.
     pub amount: i32,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReligiousSupportStrength {
+    pub range: u32,
+    pub strength: i32,
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
     /// Explicit permission to use ordinary defensive fortification.
@@ -114,6 +119,12 @@ pub struct UnitDef {
     /// Contextual support for other units, including a different unit on this hex.
     #[serde(default)]
     pub support_aura: Option<UnitSupportAura>,
+    /// Non-stacking combat bonus for a living same-owner Religious-class unit nearby.
+    #[serde(default)]
+    pub religious_support_strength: Option<ReligiousSupportStrength>,
+    /// Military captures with this unit on/adjacent convert to its owner's current empire faith.
+    #[serde(default)]
+    pub converts_captured_city: bool,
     /// Water-to-land steps have zero movement price; embarkation is unaffected.
     #[serde(default)]
     pub free_disembark: bool,
@@ -298,6 +309,8 @@ pub struct BuildingDef {
 pub enum ImprovementAdjacencySource {
     Improvement(Key),
     Feature(Feature),
+    /// Completed, unpillaged district, including replacements of this family.
+    District(Key),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImprovementAdjacencyEffect {
@@ -323,6 +336,27 @@ pub enum FlightTourismSource {
     Culture,
     Faith,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Plunder {
+    Gold(i32),
+    Faith(i32),
+    Science(i32),
+    Culture(i32),
+    Healing(i32),
+    None,
+}
+
+/// Context evaluated from the current plot owner and installed definition.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ImprovementEffect {
+    ForeignCapitalContinentYields(Yields),
+    CivicYields {
+        civic: Key,
+        yields: Yields,
+    },
+    /// One bonus per city, using the strongest adjacent operating source.
+    ForeignOriginalCapitalContinentCityLoyalty(i32),
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ImprovementDef {
     /// Occupants immediately receive two turns (+6) of fortification while operating.
@@ -342,8 +376,16 @@ pub struct ImprovementDef {
     pub tourism: i32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adjacency_effects: Vec<ImprovementAdjacencyEffect>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<ImprovementEffect>,
+    /// Installed plunder overrides the legacy ordinary-kind table.
+    #[serde(default)]
+    pub pillage_reward: Option<Plunder>,
     #[serde(default)]
     pub forbidden_features: Vec<Feature>,
+    /// Checked against actor-revealed resources, so unrevealed deposits do not leak.
+    #[serde(default)]
+    pub requires_resource_free: bool,
     #[serde(default)]
     pub work_target: WorkTarget,
     #[serde(default)]
@@ -372,7 +414,10 @@ impl Default for ImprovementDef {
             destination_route_yields: None,
             tourism: 0,
             adjacency_effects: Vec::new(),
+            effects: Vec::new(),
+            pillage_reward: None,
             forbidden_features: Vec::new(),
+            requires_resource_free: false,
             work_target: WorkTarget::UnderUnit,
             disallow_adjacent_same_kind: false,
             can_pillage: true,

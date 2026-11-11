@@ -17,10 +17,27 @@ pub fn strength(
     let Some(def) = r.units.get(&u.kind) else {
         return 0;
     };
+    let religious_support = def
+        .religious_support_strength
+        .filter(|effect| {
+            g.units.iter().any(|(other, source)| {
+                other != id
+                    && source.owner == u.owner
+                    && source.hp > 0
+                    && g.board
+                        .distance(u.plot, source.plot)
+                        .is_some_and(|d| d <= effect.range)
+                    && r.units
+                        .get(&source.kind)
+                        .is_some_and(|d| d.class == UnitClass::Religious)
+            })
+        })
+        .map_or(0, |effect| effect.strength);
     let battle = if attacking { target } else { u.plot };
     let tile = g.board.get(battle);
     let enemy = opponent.and_then(|id| g.units.get(id));
-    let mut bonus = general_aura(r, g, id)
+    let mut bonus = religious_support
+        + general_aura(r, g, id)
         + g.systems.civilization.units.get(&id).map_or(0, |s| {
             s.permanent_strength
                 + if attacking && tile.is_some_and(|t| t.district.is_some()) {
@@ -229,17 +246,6 @@ pub fn strength(
         "de_zeven_provincien" => {
             if attacking && tile.is_some_and(|t| t.district.is_some()) {
                 bonus += 7;
-            }
-        }
-        "conquistador" => {
-            if g.units.iter().any(|(_, v)| {
-                v.owner == u.owner
-                    && g.board.distance(u.plot, v.plot).is_some_and(|d| d <= 1)
-                    && r.units
-                        .get(&v.kind)
-                        .is_some_and(|d| d.class == UnitClass::Religious)
-            }) {
-                bonus += 10;
             }
         }
         "mountie" => {
@@ -521,12 +527,10 @@ pub fn full_city_damage(r: &Ruleset, g: &Game, id: UnitId, city: CityId) -> bool
         return false;
     };
     has(r, p, Trait::Porphyrogennetos)
-        && r.units
-            .get(&u.kind)
-            .is_some_and(|d| {
-                d.domain == Domain::Land
-                    && matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
-            })
+        && r.units.get(&u.kind).is_some_and(|d| {
+            d.domain == Domain::Land
+                && matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
+        })
         && p.religion.is_some()
         && g.cities
             .get(city)

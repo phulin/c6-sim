@@ -103,7 +103,9 @@ pub fn trade_yields(r: &Ruleset, g: &Game, origin: CityId, destination: CityId) 
         out.faith += 50 * resource_count;
     }
     if has(r, p, Trait::TreasureFleet)
-        && crate::geography::continent(g, a.plot) != crate::geography::continent(g, b.plot)
+        && crate::geography::continent(g, a.plot)
+            .zip(crate::geography::continent(g, b.plot))
+            .is_some_and(|(a, b)| a != b)
     {
         out += y(0, 2, 6, 0, 0, 4);
     }

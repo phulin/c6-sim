@@ -103,8 +103,11 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 {
                     spawn(r, g, actor, &key, c.plot);
                 }
-                if owns(r, g, actor, Trait::TreasureFleet) && foreign {
-                    spawn(r, g, actor, "builder", c.plot);
+                if owns(r, g, actor, Trait::TreasureFleet)
+                    && crate::geography::original_capital_continent(g, actor)
+                        .is_some_and(|home| home != continent)
+                {
+                    crate::ordinary_content::grant_units(r, g, actor, city, "builder", 1);
                 }
             }
             if owns(r, g, actor, Trait::RoadsRome) {
@@ -532,6 +535,16 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             let Some(c) = g.cities.get(city).cloned() else {
                 return log;
             };
+            // Public GS guides also report the colonial Builder on military
+            // acquisition. Every recapture is a new grant; peaceful transfers and
+            // disposition choices never enter this military event boundary.
+            if owns(r, g, actor, Trait::TreasureFleet)
+                && crate::geography::continent(g, c.plot)
+                    .zip(crate::geography::original_capital_continent(g, actor))
+                    .is_some_and(|(continent, home)| continent != home)
+            {
+                crate::ordinary_content::grant_units(r, g, actor, city, "builder", 1);
+            }
             if owns(r, g, actor, Trait::HellenisticFusion) {
                 let districts: Vec<_> = c
                     .districts

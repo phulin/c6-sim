@@ -354,19 +354,6 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                         }),
                 );
             }
-            "mission" => {
-                let foreign = !same_home_continent(g, owner, id);
-                out += y(
-                    i32::from(foreign),
-                    i32::from(foreign),
-                    0,
-                    adjacent_district("campus")
-                        + adjacent_district("holy_site")
-                        + 2 * i32::from(p.civics.contains("cultural_heritage")),
-                    0,
-                    2 * i32::from(foreign),
-                );
-            }
             "ziggurat" => {
                 out += y(
                     0,
@@ -895,7 +882,8 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
     if has(r, p, Trait::TreasureFleet)
         && matches!(item, Production::District { .. })
         && crate::geography::continent(g, c.plot)
-            != crate::geography::original_capital_continent(g, c.owner)
+            .zip(crate::geography::original_capital_continent(g, c.owner))
+            .is_some_and(|(continent, home)| continent != home)
     {
         n += 25;
     }

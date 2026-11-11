@@ -128,3 +128,11 @@ query for combat. Founded faith, majority faith and a unit's carried faith have
 distinct roles. Rival fractional pressure is cleared by full removal; existing
 charges, action costs, retirement and RNG ordering remain in their domains.
 General religious and combat arithmetic remains approximate.
+
+[Spain content](spain-content.md) uses definition-owned Mission yields,
+adjacency, loyalty, placement and pillage rewards, plus Conquistador support and
+military-conversion capabilities. Capture keeps immutable faith/war facts,
+credits the converter separately from the faith founder, and shares ordinary
+grant/deferred-unit and historic-moment kernels. Ordinary-source uncertainties
+and shared simulation limits remain explicit. Further work prioritizes shared
+rules and ordinary content available to all civilizations.

@@ -37,6 +37,18 @@ pub fn effects(rules: &Ruleset, game: &Game, plot: PlotId) -> (Yields, i32) {
                     .as_ref()
                     .is_some_and(|i| !i.pillaged && &i.kind == kind),
                 ImprovementAdjacencySource::Feature(feature) => source.feature == Some(*feature),
+                ImprovementAdjacencySource::District(family) => source
+                    .district
+                    .and_then(|id| game.districts.get(id))
+                    .is_some_and(|d| {
+                        crate::production::district_operational(d)
+                            && crate::civilization::is_kind(
+                                rules,
+                                crate::civilization::ContentKind::District,
+                                &d.kind,
+                                family,
+                            )
+                    }),
             };
             if matches {
                 yields += effect.yields;
@@ -45,4 +57,78 @@ pub fn effects(rules: &Ruleset, game: &Game, plot: PlotId) -> (Yields, i32) {
         }
     }
     (yields, tourism)
+}
+
+/// Current-owner research and capital conditions; captured improvements retain
+/// their installed effects without retaining their builder's civilization.
+pub fn context_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
+    use crate::rules::ImprovementEffect;
+    let Some(tile) = game.board.get(plot) else {
+        return Yields::ZERO;
+    };
+    let Some(owner) = tile.owner else {
+        return Yields::ZERO;
+    };
+    let Some(player) = game.players.get(owner) else {
+        return Yields::ZERO;
+    };
+    let Some(def) = tile
+        .improvement
+        .as_ref()
+        .filter(|i| !i.pillaged)
+        .and_then(|i| rules.improvements.get(&i.kind))
+    else {
+        return Yields::ZERO;
+    };
+    def.effects.iter().fold(Yields::ZERO, |sum, effect| {
+        sum + match effect {
+            ImprovementEffect::ForeignCapitalContinentYields(yields)
+                if crate::geography::continent(game, plot)
+                    .zip(crate::geography::current_capital_continent(game, owner))
+                    .is_some_and(|(continent, home)| continent != home) =>
+            {
+                *yields
+            }
+            ImprovementEffect::CivicYields { civic, yields } if player.civics.contains(civic) => {
+                *yields
+            }
+            _ => Yields::ZERO,
+        }
+    })
+}
+
+/// Strongest operating adjacent source, once per city and independent of work.
+/// Only a plot owned by this city owner can support its Loyalty. The city's
+/// location, rather than the improvement's location, selects the home continent.
+pub fn city_loyalty(rules: &Ruleset, game: &Game, city: crate::ids::CityId) -> i32 {
+    use crate::rules::ImprovementEffect;
+    let Some(city) = game.cities.get(city) else {
+        return 0;
+    };
+    if !crate::geography::continent(game, city.plot)
+        .zip(crate::geography::original_capital_continent(
+            game, city.owner,
+        ))
+        .is_some_and(|(continent, home)| continent != home)
+    {
+        return 0;
+    }
+    game.board
+        .neighbors(city.plot)
+        .into_iter()
+        .filter_map(|plot| game.board.get(plot))
+        .filter(|tile| {
+            tile.owner == Some(city.owner)
+                && tile.city.is_none()
+                && tile.district.is_none()
+                && tile.wonder.is_none()
+        })
+        .filter_map(|tile| tile.improvement.as_ref().filter(|i| !i.pillaged))
+        .filter_map(|i| rules.improvements.get(&i.kind))
+        .flat_map(|def| &def.effects)
+        .filter_map(|effect| match effect {
+            ImprovementEffect::ForeignOriginalCapitalContinentCityLoyalty(amount) => Some(*amount),
+            _ => None,
+        })
+        .fold(0, i32::max)
 }

@@ -61,7 +61,7 @@ fn grant_unit(
     crate::formation_production::grant(rules, game, id, key);
     true
 }
-fn grant_units(
+pub(crate) fn grant_units(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,

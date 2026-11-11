@@ -789,3 +789,93 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.hp = (u.hp + heal).min(100);
 }
+
+/// No-majority military conversion removes organized faith. It creates no
+/// invented unit religion and leaves the ordinary secular pressure authority.
+fn clear_city_religion(game: &mut Game, city: CityId) {
+    if !game.cities.contains(city) {
+        return;
+    }
+    initialize_population(game, city);
+    let c = game.cities.get_mut(city).unwrap();
+    c.religious_pressure.clear();
+    let secular = game.systems.religion.secular_pressure[&city];
+    recompute_with_secular(c, secular);
+}
+
+/// Ephemeral military-conversion context captured before ownership/population changes.
+/// It is not serialized and never becomes unit-faith provenance.
+pub(crate) struct MilitaryCaptureConversion {
+    actor: PlayerId,
+    city: CityId,
+    religion: Option<ReligionId>,
+    before: Option<ReligionId>,
+    during_war: bool,
+    holy_city: bool,
+}
+
+pub(crate) fn prepare_military_capture_conversion(
+    game: &Game,
+    actor: PlayerId,
+    city: CityId,
+) -> MilitaryCaptureConversion {
+    MilitaryCaptureConversion {
+        actor,
+        city,
+        religion: empire_majority(game, actor),
+        before: game.cities.get(city).and_then(majority),
+        during_war: game
+            .cities
+            .get(city)
+            .is_some_and(|c| crate::systems::is_at_war(game, actor, c.owner)),
+        holy_city: game
+            .world
+            .religions
+            .iter()
+            .any(|(_, r)| r.holy_city == Some(city)),
+    }
+}
+
+/// Conversion follows the shared military capture kernel. Public GS descriptions
+/// establish the war conversion moment, not an ordinary foreign-spread promise
+/// violation on a now-owned city. Do not manufacture active-spread diplomacy.
+pub(crate) fn apply_military_capture_conversion(
+    game: &mut Game,
+    context: MilitaryCaptureConversion,
+) {
+    let MilitaryCaptureConversion {
+        actor,
+        city,
+        religion,
+        before,
+        during_war,
+        holy_city,
+    } = context;
+    let Some(religion) = religion else {
+        clear_city_religion(game, city);
+        return;
+    };
+    // The converter may follow somebody else's founded religion. Preserve belief
+    // ownership, but credit semantic conversion/Fez to the actor doing the capture.
+    initialize_population(game, city);
+    let secular = game.systems.religion.secular_pressure[&city];
+    pressure_by(
+        game,
+        city,
+        religion,
+        secular.saturating_mul(2).saturating_add(1000),
+        100,
+        Some(actor),
+    );
+    if before != Some(religion)
+        && game.cities.get(city).and_then(majority) == Some(religion)
+        && game
+            .players
+            .get(actor)
+            .is_some_and(|p| p.religion == Some(religion))
+    {
+        crate::environment::conversion_moment_after_dedication(
+            game, actor, city, holy_city, during_war,
+        );
+    }
+}

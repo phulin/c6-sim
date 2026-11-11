@@ -2,7 +2,7 @@
 //! Unmodeled traits are data, never substituted with an unrelated generic bonus.
 use crate::{
     civilization::{Ability, CivilizationDef, ContentKind, LeaderDef, UniqueContent},
-    model::Terrain,
+    model::{Feature, Terrain},
     modifier::{Condition, Effect, Modifier, Target},
     rules::*,
     yields::Yields,
@@ -815,6 +815,20 @@ pub fn register(r: &mut Ruleset) {
     install_infrastructure(r);
     install_generated_content(r);
     crate::civilization::traits::install(r);
+    // Remove catalog-era blanket gaps now covered by ordinary Spain consumers.
+    // Retain concrete public-source/profile uncertainties rather than claiming native parity.
+    if let Some(spain) = r.civilizations.get_mut("spain") {
+        spain.unsupported.retain(|gap| {
+            !gap.starts_with("Treasure Fleet:")
+                && !gap.starts_with("Unique unit base statistics and availability")
+                && !gap.starts_with("Unique infrastructure beyond explicitly registered")
+        });
+        spain.unsupported.extend([
+            "Spain uses shared approximate trade, combat, religion and turn kernels; native equivalence is unsupported".into(),
+            "Conquistador nearby religious support uses a same-owner profile; allied/enemy eligibility is not established by the public sources".into(),
+            "Treasure Fleet capture Builder recurrence and Conquistador military-conversion promise/emergency boundaries use the explicit public-source profile in docs/spain-content.md".into(),
+        ]);
+    }
 }
 
 fn install_traits(r: &mut Ruleset) {
@@ -1040,7 +1054,7 @@ fn install_traits(r: &mut Ruleset) {
         ),
         (
             "spain",
-            "Treasure Fleet: early fleets/armadas, intercontinental trade multiplier and colonial Builder/district bonuses unsupported",
+            "Treasure Fleet uses simulator trade/formation/founding kernels; native equivalence is not claimed",
         ),
         (
             "ottoman",
@@ -2026,6 +2040,12 @@ fn install_units(r: &mut Ruleset) {
             combat_strength: 4,
             religious_strength: 4,
         });
+        d.religious_support_strength =
+            (id == "conquistador").then_some(crate::rules::ReligiousSupportStrength {
+                range: 1,
+                strength: 10,
+            });
+        d.converts_captured_city = id == "conquistador";
         d.free_disembark = id == "redcoat";
         d.move_and_fire = id == "domrey";
         d.exerts_zone_of_control = id == "domrey";
@@ -2804,8 +2824,8 @@ fn install_infrastructure(r: &mut Ruleset) {
             "mission",
             "Mission",
             "spain",
+            "education",
             "",
-            "exploration",
             0,
             0,
             0,
@@ -2857,7 +2877,10 @@ fn install_infrastructure(r: &mut Ruleset) {
                 destination_route_yields: None,
                 tourism: 0,
                 adjacency_effects: Vec::new(),
+                effects: Vec::new(),
+                pillage_reward: None,
                 forbidden_features: Vec::new(),
+                requires_resource_free: false,
                 work_target: Default::default(),
                 disallow_adjacent_same_kind: false,
                 can_pillage: true,
@@ -2879,6 +2902,35 @@ fn install_infrastructure(r: &mut Ruleset) {
         );
         unique(r, id, ContentKind::Improvement, civ, "", "");
     }
+    // Ordinary Mission mechanics belong to its installed definition, including after transfer.
+    let mission = r.improvements.get_mut("mission").unwrap();
+    mission.requires_resource_free = true;
+    mission.pillage_reward = Some(crate::tactics::Plunder::Faith(25));
+    mission.forbidden_features = vec![
+        Feature::Woods,
+        Feature::Rainforest,
+        Feature::Marsh,
+        Feature::Floodplains,
+        Feature::Oasis,
+        Feature::Geothermal,
+        Feature::Reef,
+    ];
+    mission.adjacency_effects = ["campus", "holy_site"]
+        .into_iter()
+        .map(|family| crate::rules::ImprovementAdjacencyEffect {
+            source: crate::rules::ImprovementAdjacencySource::District(family.into()),
+            yields: y(0, 0, 0, 1, 0, 0),
+            tourism: 0,
+        })
+        .collect();
+    mission.effects = vec![
+        crate::rules::ImprovementEffect::ForeignCapitalContinentYields(y(1, 1, 0, 0, 0, 2)),
+        crate::rules::ImprovementEffect::CivicYields {
+            civic: "cultural_heritage".into(),
+            yields: y(0, 0, 0, 2, 0, 0),
+        },
+        crate::rules::ImprovementEffect::ForeignOriginalCapitalContinentCityLoyalty(2),
+    ];
     for c in r.civilizations.values_mut() {
         c.unsupported.push("Unique infrastructure beyond explicitly registered contextual trait rules: remaining conditional adjacency, special placement, tourism, regional effects, scaling and special actions remain unsupported".into());
     }
@@ -2939,7 +2991,10 @@ fn install_generated_content(r: &mut Ruleset) {
                 }),
                 tourism: 0,
                 adjacency_effects: Vec::new(),
+                effects: Vec::new(),
+                pillage_reward: None,
                 forbidden_features: Vec::new(),
+                requires_resource_free: false,
                 work_target: Default::default(),
                 disallow_adjacent_same_kind: id == "feitoria",
                 can_pillage: true,

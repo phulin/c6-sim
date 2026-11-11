@@ -355,6 +355,9 @@ fn assess_core(rules: &Ruleset, input: Input<'_>, command: &Command) -> Result<P
             if tile.improvement.is_some() {
                 return Err("plot already improved".into());
             }
+            if d.requires_resource_free && resource.is_some() {
+                return Err("improvement requires a resource-free plot".into());
+            }
             if tile
                 .feature
                 .is_some_and(|f| d.forbidden_features.contains(&f))

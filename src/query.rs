@@ -253,6 +253,7 @@ fn tile_yields_inner(rules: &Ruleset, game: &Game, plot: PlotId, flight: bool) -
     {
         y += def.yields;
         y += improvement_adjacency::effects(rules, game, plot).0;
+        y += improvement_adjacency::context_yields(rules, game, plot);
     }
     if p.city.is_some() {
         y.food = y.food.max(200);

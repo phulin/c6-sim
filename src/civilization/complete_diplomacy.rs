@@ -143,7 +143,8 @@ pub fn loyalty(r: &Ruleset, g: &Game, id: CityId) -> i32 {
     let Some(p) = g.players.get(c.owner) else {
         return 0;
     };
-    let mut n = if foreign_founded_bombard_city(r, g, id) {
+    let mut n = crate::query::improvement_adjacency::city_loyalty(r, g, id);
+    n += if foreign_founded_bombard_city(r, g, id) {
         4
     } else {
         0

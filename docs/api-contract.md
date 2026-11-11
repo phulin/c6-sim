@@ -39,7 +39,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 28, matching installed definitions
-and mechanics revision 36. Older contracts reject explicitly. These JSON
+and mechanics revision 37. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -135,6 +135,17 @@ uses its installed trait for full removal, including rival fractional pressure,
 and compares nonempty empire majorities for its existing +5 combat bonus.
 Charges, lifecycle and the general pressure model retain their existing owners.
 No new Game fields are added. See [Philip II](philip-inquisition.md).
+
+Mechanics revision 37 adds installed improvement context effects, district-family
+adjacency, resource-free placement and pillage rewards. `Plunder` is a rules data
+type reexported by tactics; explicit zero reward remains a supported pillage
+transition, while a missing reward contract can reject. Resource checks use actor
+knowledge and do not invalidate retained improvements after strategic revelation.
+Unit definitions own nearby religious support and capture conversion capability.
+Capture snapshots faith/war/holy-city facts before the shared transfer kernel,
+then applies religion effects with actual converter credit and separate founder
+consequences. The existing first-conversion dedication and base moment recorder
+award once each. No Game fields or RNG draws are added. See [Spain](spain-content.md).
 
 
 `Command::ImproveTile {builder,plot,improvement}` requires an explicit target.

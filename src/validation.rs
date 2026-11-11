@@ -673,12 +673,25 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     }
     for d in rules.improvements.values() {
         validate_requirements(rules, &d.requirements)?;
-        for effect in &d.adjacency_effects {
-            if let crate::rules::ImprovementAdjacencySource::Improvement(key) = &effect.source {
+        for effect in &d.effects {
+            if let crate::rules::ImprovementEffect::CivicYields { civic, .. } = effect {
                 require(
+                    rules.civics.contains_key(civic),
+                    "unknown improvement effect civic",
+                )?;
+            }
+        }
+        for effect in &d.adjacency_effects {
+            match &effect.source {
+                crate::rules::ImprovementAdjacencySource::Improvement(key) => require(
                     rules.improvements.contains_key(key),
                     "unknown adjacency improvement",
-                )?;
+                )?,
+                crate::rules::ImprovementAdjacencySource::District(key) => require(
+                    rules.districts.contains_key(key),
+                    "unknown adjacency district",
+                )?,
+                crate::rules::ImprovementAdjacencySource::Feature(_) => {}
             }
         }
         for k in &d.valid_resources {

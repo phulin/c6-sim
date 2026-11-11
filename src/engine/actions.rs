@@ -1176,6 +1176,8 @@ fn combat(
                         events.push(format!("Barbarians razed city {}", c.0));
                     }
                 } else {
+                    let capture_conversion =
+                        crate::civilization::conquest::capture_conversion(rules, game, id, c);
                     super::transfer_city(rules, game, c, attacker.owner)
                         .expect("combat owners validated");
                     let population = crate::civilization::complete::conquest_population(
@@ -1205,6 +1207,10 @@ fn combat(
                     normalize_followers(game, c);
                     advance = true;
                     crate::civilization::conquest::on_military_city_capture(rules, game, id, c);
+                    if let Some(conversion) = capture_conversion {
+                        crate::religion::apply_military_capture_conversion(game, conversion);
+                    }
+
                     crate::congress::city_captured(game, c, owner, attacker.owner);
                     emit_game_event(
                         game,

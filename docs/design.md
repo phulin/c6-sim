@@ -593,3 +593,13 @@ share the pure empire-majority query. Purge uses unit faith and an installed
 trait, while combat compares empires. This replaces a leader-name fallback and
 an incorrect founded-faith comparison without storing another religion ledger.
 See [Philip II](philip-inquisition.md).
+
+Improvement identity does not supply hidden behavior. Installed effects own
+contextual yields, district adjacency, city loyalty and plunder; shared placement
+uses current actor knowledge. Unit capabilities similarly own nearby religious
+support and military conversion. Capture prepares immutable pre-transfer facts
+and applies domain consequences after the existing ownership kernel. Converter
+credit, founder effects and first-conversion dedication are separate recipients
+and responsibilities, with one historic-moment recorder rather than score
+rollback. Colonial unit grants use the existing deferred acquisition path.
+See [Spain](spain-content.md) for the public-source profiles.

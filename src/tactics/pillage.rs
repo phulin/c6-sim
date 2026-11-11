@@ -1,15 +1,7 @@
 //! Gathering Storm pillage rewards. No random selection or hidden policy decisions.
 use super::*;
+pub use crate::rules::Plunder;
 use crate::yields::Yields;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Plunder {
-    Gold(i32),
-    Faith(i32),
-    Science(i32),
-    Culture(i32),
-    Healing(i32),
-    None,
-}
 /// Base amounts at Standard speed, before research progress and Raid/Total War.
 /// Unique replacements inherit their family's entry at the caller boundary.
 pub fn plunder(kind: &str, district: bool) -> Option<Plunder> {
@@ -31,9 +23,9 @@ pub fn plunder(kind: &str, district: bool) -> Option<Plunder> {
             "farm" | "fishing_boats" | "fishery" | "fort" | "roman_fort" | "pa"
             | "terrace_farm" | "polder" | "kampung" | "stepwell" | "outback_station"
             | "mekewap" | "cahokia_mounds" | "hacienda" => Healing(50),
-            "quarry" | "plantation" | "alcazar" | "colossal_head" | "kurgan" | "mission"
-            | "monastery" | "mahavihara" | "moai" | "nazca_line" | "nubian_pyramid"
-            | "rock_hewn_church" | "sphinx" | "ziggurat" => Faith(25),
+            "quarry" | "plantation" | "alcazar" | "colossal_head" | "kurgan" | "monastery"
+            | "mahavihara" | "moai" | "nazca_line" | "nubian_pyramid" | "rock_hewn_church"
+            | "sphinx" | "ziggurat" => Faith(25),
             "great_wall" => Gold(100),
             "mine" | "lumber_mill" | "pasture" | "camp" | "oil_well" | "offshore_oil_rig"
             | "solar_farm" | "wind_farm" | "offshore_wind_farm" | "geothermal_plant"
@@ -102,7 +94,12 @@ pub fn pillage_reward(
     } else {
         kind
     };
-    match plunder(reward_kind, district)? {
+    let reward = if district {
+        plunder(reward_kind, true)
+    } else {
+        improvement_plunder(rules, kind)
+    };
+    match reward? {
         Plunder::Gold(n) => yields.gold = scaled_pillage_amount(rules, game, actor, n),
         Plunder::Faith(n) => yields.faith = scaled_pillage_amount(rules, game, actor, n),
         Plunder::Science(n) => yields.science = scaled_pillage_amount(rules, game, actor, n),
@@ -199,6 +196,14 @@ pub(super) fn world_district_target_allowed(
         })
 }
 
+fn improvement_plunder(rules: &Ruleset, kind: &str) -> Option<Plunder> {
+    rules
+        .improvements
+        .get(kind)
+        .and_then(|d| d.pillage_reward)
+        .or_else(|| plunder(base_kind(rules, kind), false))
+}
+
 pub(crate) fn improvement_target_allowed(rules: &Ruleset, tile: &Plot) -> bool {
     tile.improvement.as_ref().is_some_and(|i| {
         !i.pillaged
@@ -206,7 +211,7 @@ pub(crate) fn improvement_target_allowed(rules: &Ruleset, tile: &Plot) -> bool {
                 .improvements
                 .get(&i.kind)
                 .is_none_or(|d| d.can_pillage)
-            && plunder(base_kind(rules, &i.kind), false).is_some()
+            && improvement_plunder(rules, &i.kind).is_some()
     })
 }
 
