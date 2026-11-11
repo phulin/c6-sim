@@ -173,139 +173,16 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             target,
             mode,
         } => {
-            let u = own_unit(game, actor, *attacker)?;
-            let d = rules.units.get(&u.kind).ok_or("unknown attacker kind")?;
-            require(u.kind != "spy", "use Espionage commands for spies")?;
-            require(d.domain != Domain::Air, "use Air commands for aircraft")?;
-            let (owner, plot, _) = target_data(game, target)?;
-            require(
-                owner != actor && query::at_war(game, actor, owner),
-                "target must be at war",
+            own_unit(game, actor, *attacker)?;
+            let assessment = crate::tactics::combat_assessment::Assessment::actor(
+                rules, game, actor, *attacker,
             )?;
-            require(p.visible.contains(&plot), "target is not visible")?;
-            if let AttackTarget::Unit(t) = target {
-                require(
-                    crate::tactics::support_attack_allowed(rules, game, *attacker, *t),
-                    "support is protected by its military defender",
-                )?;
-                require(
-                    crate::visibility::unit_visible(rules, game, actor, *t),
-                    "target unit is concealed",
-                )?;
-                require(
-                    crate::air::direct_target_allowed(rules, game, *attacker, *t, *mode),
-                    "aircraft require a ranged attack against an exposed patrol",
-                )?;
-                require(
-                    !matches!(
-                        rules.units[&game.units.get(*t).unwrap().kind].class,
-                        crate::rules::UnitClass::Religious | crate::rules::UnitClass::Civilian
-                    ),
-                    "use CaptureCivilian for civilians or theological combat for religious units",
-                )?;
-            }
-            require(
-                !u.movement.is_empty() && u.attacks_remaining > 0,
-                "unit cannot attack",
-            )?;
-            require(
-                d.attack_modes.contains(mode),
-                "unit does not support attack mode",
-            )?;
-            let stats = query::unit_stats(rules, game, *attacker).unwrap();
-            require(
-                match mode {
-                    AttackMode::Melee => stats.melee,
-                    AttackMode::Ranged => stats.ranged,
-                    AttackMode::Bombard => stats.bombard,
-                } > 0,
-                "attack mode has no strength",
-            )?;
-            let ranged = *mode != AttackMode::Melee;
-            if ranged && query::unit_stats(rules, game, *attacker).unwrap().range <= 2 {
-                match crate::geography::actor_line_of_sight(game, actor, u.plot, plot) {
-                    crate::geography::Sight::Clear => {}
-                    crate::geography::Sight::Blocked => return Err("ranged target obscured".into()),
-                    crate::geography::Sight::Unconfirmed => {
-                        return Err("ranged line of sight unconfirmed".into());
-                    }
+            match assessment.attack(*mode, target)? {
+                crate::geography::Sight::Clear => {}
+                crate::geography::Sight::Blocked => return Err("ranged target obscured".into()),
+                crate::geography::Sight::Unconfirmed => {
+                    return Err("ranged line of sight unconfirmed".into());
                 }
-            }
-            require(
-                crate::tactics::can_attack_after_moving(rules, game, *attacker),
-                "unit cannot attack after moving",
-            )?;
-            require(
-                (d.melee > 0 || ranged)
-                    && !matches!(
-                        d.class,
-                        crate::rules::UnitClass::Support
-                            | crate::rules::UnitClass::Civilian
-                            | crate::rules::UnitClass::Religious
-                    ),
-                "unit cannot initiate military combat",
-            )?;
-            require(
-                game.board.distance(u.plot, plot).is_some_and(|n| {
-                    n <= if ranged {
-                        query::unit_stats(rules, game, *attacker).unwrap().range
-                    } else {
-                        1
-                    }
-                }),
-                "target out of range",
-            )?;
-            if !ranged {
-                require(
-                    !crate::cliffs::blocked(rules, game, *attacker, plot),
-                    "cliff blocks land assault",
-                )?;
-                if crate::bridges::deck(rules, game, plot)
-                    && let AttackTarget::Unit(target_id) = target
-                {
-                    let enemy = game.units.get(*target_id).ok_or("unknown target")?;
-                    let arriving_deck = d.domain == Domain::Land
-                        && !crate::bridges::embarked_after(rules, game, u, plot);
-                    require(
-                        arriving_deck
-                            == crate::bridges::deck_unit(rules, &enemy.kind, enemy.embarked),
-                        "melee target is on the other bridge surface",
-                    )?;
-                }
-                let capabilities = query::movement_capabilities(rules, game, *attacker)
-                    .ok_or("unknown movement capabilities")?;
-                require(
-                    capabilities.domain != Domain::Land
-                        || u.embarked
-                        || !crate::bridges::deck(rules, game, u.plot)
-                        || game.board.get(plot).is_some_and(query::is_water)
-                        || crate::bridges::land_edge(rules, game, u.plot, plot),
-                    "land attack does not follow the bridge connection",
-                )?;
-                require(
-                    capabilities.domain != Domain::Sea
-                        || crate::canals::naval_edge(rules, game, u.plot, plot),
-                    "naval attack does not follow the Canal connection",
-                )?;
-                require(
-                    game.board.get(plot).is_some_and(|tile| {
-                        (capabilities.domain == Domain::Land
-                            && !u.embarked
-                            && crate::bridges::land_edge(rules, game, u.plot, plot))
-                            || query::terrain_entry_allowed_with_passage(
-                                &capabilities,
-                                tile,
-                                crate::canals::naval_passage(rules, game, plot),
-                            )
-                    }),
-                    "melee target terrain is impassable",
-                )?;
-            }
-            if matches!(target, AttackTarget::City(_)) && ranged {
-                require(
-                    target_data(game, target)?.2 > 1,
-                    "ranged attacks cannot capture cities",
-                )?;
             }
             return Ok(PreparedAction::Attack {
                 attacker: *attacker,

@@ -343,7 +343,7 @@ pub fn can_attack_after_moving(rules: &Ruleset, game: &Game, id: UnitId) -> bool
         near_support(game, id, &["supply_convoy"], 1),
     )
 }
-fn attack_after_movement(
+pub(super) fn attack_after_movement(
     d: &crate::rules::UnitDef,
     u: &Unit,
     allowance: Option<crate::MovementPoints>,

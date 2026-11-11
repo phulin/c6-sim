@@ -931,6 +931,7 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         .retain(|id| game.cities.get(*id).is_some_and(|c| c.owner != actor));
     cleanup(game);
 }
+pub(crate) mod combat_assessment;
 mod observation;
 pub use observation::{action_options, concealed, reveals_concealed};
 mod cities;
@@ -1661,6 +1662,15 @@ pub fn support_attack_allowed_observed(
     let Some((_, v)) = o.units.iter().find(|(id, _)| *id == target) else {
         return false;
     };
+    support_attack_allowed_view(rules, o, u, v)
+}
+/// Borrowed-view adapter for enumeration, which already holds both unit views.
+fn support_attack_allowed_view(
+    rules: &Ruleset,
+    o: &crate::visibility::Observation,
+    u: &Unit,
+    v: &crate::visibility::UnitView,
+) -> bool {
     !rules
         .units
         .get(&v.kind)
