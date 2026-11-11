@@ -65,3 +65,11 @@ and city-states use the modeled ordinary budget; official Barbarian/Free City
 financial behavior remains unresolved. [Hanno’s naval grant](hanno-grant.md) now
 respects installed civilization availability/replacements; era-based progression
 and deterministic equal-era ties remain documented simulator choices.
+
+[City-state improvement Flight tourism](citystate-flight.md) includes Alcázar,
+Batey, Colossal Head and Moai through shared conditional plot yields.
+[Alcázar fortification](alcazar-fortification.md) uses a declared automatic stance
+independent of its flat defense. [Nearby-outpost quests](outpost-quests.md) have
+real entry/coastal-raid completion, ordinary envoy consequences, competing or
+neutral removal failure, and next-era replacement eligibility. Their radius,
+disclosure and other uncertain public-rule details follow the linked profiles.

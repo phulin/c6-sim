@@ -477,3 +477,18 @@ sovereign treasury. This is an explicit simulator profile, not a verified native
 exemption. Hanno’s naval gift resolves installed civilization availability
 before either admission or expenditure; no default foreign unique is fabricated.
 [Gift progression](hanno-grant.md) records the remaining era-selection inference.
+
+Schema 24 records failed city-state quest history separately from successful
+completion. A nearby-outpost request retains its physical target plot. Central
+camp removal invalidates the request before plot reuse; successful clearing
+preserves only the clearer until its semantic event grants the ordinary envoy.
+The clearing producer owns removal, rewards and immediate callbacks, queuing its
+fact last to preserve existing consequence order. Neither a second reward
+registry nor camp generation IDs are needed for this lifecycle.
+
+Improvement definitions independently declare automatic fortification and Flight
+tourism sources. Automatic fortification does not derive from flat defense.
+Flight conversion consumes shared pre-city-multiplier plot yields with intrinsic
+map yields excluded; ordinary citizens and tourism retain their own eligibility
+rules. See [fortification](alcazar-fortification.md), [Flight](citystate-flight.md)
+and [outpost quests](outpost-quests.md) for the approximate rule profiles.
