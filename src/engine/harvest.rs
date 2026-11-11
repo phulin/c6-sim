@@ -161,6 +161,7 @@ pub(super) fn prepare_removal(
 impl RemovalPlan {
     pub(super) fn apply(self, game: &mut Game, events: &mut Vec<String>) {
         game.board.get_mut(self.plot).unwrap().improvement = None;
+        game.units.get_mut(self.builder).unwrap().mark_activity();
         game.units.get_mut(self.builder).unwrap().movement = crate::MovementPoints::ZERO;
         events.push("Removed improvement".into());
     }

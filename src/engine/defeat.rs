@@ -131,6 +131,7 @@ pub(crate) fn resolve(
                 crate::engine::create_unit(rules, game, killer.actor, &victim.kind, plot);
             let unit = game.units.get_mut(captured).unwrap();
             unit.hp = 50;
+            unit.mark_activity();
             unit.movement = crate::MovementPoints::ZERO;
             unit.movement_start = Some(crate::MovementPoints::ZERO);
             unit.attacks_remaining = 0;

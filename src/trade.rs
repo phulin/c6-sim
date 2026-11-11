@@ -212,6 +212,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let plot = game.cities.get(city).unwrap().plot;
             crate::tactics::detach_unit(rules, game, trader);
             let u = game.units.get_mut(trader).unwrap();
+            u.mark_activity();
             u.plot = plot;
             u.movement = crate::MovementPoints::ZERO;
             u.asleep = false;
@@ -224,6 +225,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let from = origin(game, actor, trader).unwrap();
             let path = find_path(rules, game, actor, from, destination).unwrap();
             crate::tactics::detach_unit(rules, game, trader);
+            game.units.get_mut(trader).unwrap().mark_activity();
             game.units.get_mut(trader).unwrap().movement = crate::MovementPoints::ZERO;
             game.trade_routes.insert(TradeRoute {
                 owner: actor,
@@ -294,6 +296,7 @@ fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
             u.plot = plot;
             u.embarked = false;
         }
+        u.mark_activity();
         u.movement = crate::MovementPoints::ZERO;
     }
 }
@@ -367,6 +370,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
             .get(plot)
             .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean));
         let u = game.units.get_mut(r.trader).unwrap();
+        u.mark_activity();
         u.plot = plot;
         u.embarked = water;
         u.movement = crate::MovementPoints::ZERO;
@@ -594,6 +598,7 @@ pub fn plunder(
     }
     let amount = (100_i64 * i64::from((100 + percent).max(0))).min(i64::from(i32::MAX)) as i32;
     game.players.get_mut(actor).unwrap().gold += amount;
+    game.units.get_mut(unit).unwrap().mark_activity();
     game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
     crate::lifecycle::remove_unit(rules, game, r.trader);
     vec![format!("Trade route plundered for {} Gold", amount / 100)]

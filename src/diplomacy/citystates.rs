@@ -1209,6 +1209,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             });
     }
     rules.units.entry("nihang".into()).or_insert(UnitDef {
+        can_fortify: true,
         worker: Default::default(),
         attack_modes: vec![crate::rules::AttackMode::Melee],
         name: "Nihang".into(),

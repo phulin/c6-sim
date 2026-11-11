@@ -411,6 +411,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let b = state_mut(game).bands.get_mut(&unit).unwrap();
             b.promotions.insert(promotion);
             b.offered.clear();
+            game.units.get_mut(unit).unwrap().mark_activity();
             game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
         }
         Command::Concert { unit } => {
@@ -520,6 +521,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 if stars >= 5 {
                     b.level = b.level.saturating_add(1).min(4);
                 }
+                game.units.get_mut(unit).unwrap().mark_activity();
                 game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
                 if stars >= 5 {
                     offer(game, unit);

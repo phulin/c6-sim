@@ -114,6 +114,7 @@ pub(super) fn promote(rules: &Ruleset, game: &mut Game, id: UnitId, key: String)
     if key == "orator" {
         u.charges += 2;
     }
+    u.mark_activity();
     u.movement = crate::MovementPoints::ZERO;
     let actor = u.owner;
     game.systems
@@ -237,6 +238,7 @@ pub(super) fn condemn(rules: &Ruleset, game: &mut Game, m: UnitId, r: UnitId) {
     remove_unit(rules, game, r);
     let a = game.units.get_mut(m).unwrap();
     a.attacks_remaining -= 1;
+    a.mark_attack();
     a.movement = crate::MovementPoints::ZERO;
 }
 /// Pilgrim is a one-time reward upon reaching a natural wonder; call after movement/upkeep.

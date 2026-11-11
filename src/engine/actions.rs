@@ -295,6 +295,10 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
         }
         Command::SkipUnit { unit } | Command::FortifyUnit { unit } => {
             let u = own_unit(game, actor, *unit)?;
+            require(
+                !matches!(cmd, Command::FortifyUnit { .. }) || rules.units[&u.kind].can_fortify,
+                "unit cannot fortify",
+            )?;
             require(!u.movement.is_empty(), "unit has no movement")
         }
         Command::PromoteUnit { .. } => {
@@ -605,6 +609,7 @@ pub(super) fn apply(
             let u = game.units.get_mut(unit).unwrap();
             u.inherited_worker = workers::capabilities(rules, u);
             u.kind = plan.target.into();
+            u.mark_activity();
             u.movement = crate::MovementPoints::ZERO;
             u.attacks_remaining = 0;
             crate::tactics::on_unit_created(rules, game, unit);
@@ -636,6 +641,7 @@ fn apply_move(
             embarked,
         } => {
             let u = game.units.get_mut(unit).unwrap();
+            u.mark_activity();
             u.plot = to;
             u.movement = remaining;
             u.movement_start = allowance;
@@ -665,10 +671,12 @@ fn apply_move(
             events.push(format!("Unit {} moved to {}", unit.0, to.0));
         }
         query::movement::StepPlan::Stop { escort } => {
+            game.units.get_mut(unit).unwrap().mark_activity();
             game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
             if let Some(other) = escort
                 && let Some(peer) = game.units.get_mut(other)
             {
+                peer.mark_activity();
                 peer.movement = crate::MovementPoints::ZERO;
             }
             crate::visibility::reveal_attempted_plot(rules, game, actor, to);
@@ -699,6 +707,7 @@ fn apply_legacy(
             u.promotions
                 .insert(format!("veteran_{}", u.promotions.len() + 1));
             u.hp = (u.hp + 50).min(100);
+            u.mark_activity();
             u.movement = crate::MovementPoints::ZERO;
             events.push(format!("Unit {} promoted", unit.0));
         }
@@ -810,6 +819,7 @@ pub(super) fn construction_effects(
 pub(super) fn consume_charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.charges -= 1;
+    u.mark_activity();
     u.movement = crate::MovementPoints::ZERO;
     if u.charges == 0 && !workers::capabilities(rules, u).survives_last_charge {
         remove_unit(rules, game, id);
@@ -1020,7 +1030,7 @@ fn combat(
                         + super::combat_context::terrain_defense(game, u.plot)
                         + super::combat_context::support(rules, game, *t)
                         + super::combat_context::class_modifier(rules, game, *t, id)
-                        + crate::tactics::fortification_bonus(game, *t)
+                        + crate::tactics::fortification_bonus(rules, game, *t)
                         + crate::tactics::fort_defense_bonus(game, u.plot)
                         + crate::diplomacy::special_improvement_defense(game, u.plot)
                 }
@@ -1107,6 +1117,7 @@ fn combat(
         .unwrap_or(0);
     let u = game.units.get_mut(id).unwrap();
     u.hp -= retaliation;
+    u.mark_attack();
     u.movement = if expert_extra {
         attacker.movement
     } else if moves_after {

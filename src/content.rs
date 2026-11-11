@@ -1312,6 +1312,14 @@ pub fn stock_ruleset() -> Ruleset {
         rules.units.insert(
             id.into(),
             UnitDef {
+                can_fortify: matches!(
+                    class,
+                    UnitClass::Melee
+                        | UnitClass::Ranged
+                        | UnitClass::AntiCavalry
+                        | UnitClass::Recon
+                        | UnitClass::Siege
+                ),
                 worker: crate::rules::WorkerCapabilities {
                     remove_improvements: false,
                     repair: matches!(id, "builder" | "military_engineer"),

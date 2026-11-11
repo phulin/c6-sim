@@ -820,6 +820,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             if retain {
                 let u = game.units.get_mut(unit).unwrap();
                 u.charges -= 1;
+                u.mark_activity();
                 u.movement = crate::MovementPoints::ZERO;
             } else {
                 consume_unit(rules, game, unit);
@@ -831,6 +832,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
 fn consume_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.charges -= 1;
+    u.mark_activity();
     u.movement = crate::MovementPoints::ZERO;
     if u.charges == 0 {
         crate::lifecycle::remove_unit(rules, game, id);

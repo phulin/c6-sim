@@ -131,6 +131,7 @@ fn levy_has_real_cost_stable_identity_and_returns_without_rng() {
         experience: 21,
         movement: c6_sim::MovementPoints::ONE,
         attacks_remaining: 2,
+        activity: c6_sim::model::UnitActivity::Idle,
         fortified: true,
         fortified_turns: 2,
         ..Unit::default()

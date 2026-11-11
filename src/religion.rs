@@ -538,6 +538,7 @@ pub fn validate(
 fn charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.charges -= 1;
+    u.mark_activity();
     u.movement = crate::MovementPoints::ZERO;
     if u.charges == 0 {
         remove_unit(rules, game, id);
@@ -913,11 +914,13 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 let u = game.units.get_mut(attacker).unwrap();
                 u.hp -= retaliation;
                 u.attacks_remaining -= 1;
+                u.mark_attack();
                 u.movement = crate::MovementPoints::ZERO;
             }
             game.units.get_mut(defender).unwrap().hp -= damage;
             if game.units.get(defender).unwrap().hp <= 0 && game.units.get(attacker).unwrap().hp > 0
             {
+                game.units.get_mut(attacker).unwrap().mark_activity();
                 game.units.get_mut(attacker).unwrap().plot = b.plot;
             }
             for (id, loser, winner) in [(attacker, &a, &b), (defender, &b, &a)] {

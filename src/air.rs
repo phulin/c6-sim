@@ -365,6 +365,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::Rebase { unit, base } => {
             let plot = base_info(rules, game, base).unwrap().1;
             let u = game.units.get_mut(unit).unwrap();
+            u.mark_activity();
             u.plot = plot;
             u.movement = crate::MovementPoints::ZERO;
             let a = game.systems.air.aircraft.get_mut(&unit).unwrap();
@@ -372,6 +373,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             a.patrol = None;
         }
         Command::Patrol { unit, plot } => {
+            game.units.get_mut(unit).unwrap().mark_activity();
             game.units.get_mut(unit).unwrap().plot = plot;
             game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
             game.systems.air.aircraft.get_mut(&unit).unwrap().patrol = Some(plot);
@@ -379,6 +381,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::ReturnToBase { unit } => {
             let base = game.systems.air.aircraft[&unit].base;
             let plot = base_info(rules, game, base).unwrap().1;
+            game.units.get_mut(unit).unwrap().mark_activity();
             game.units.get_mut(unit).unwrap().plot = plot;
             game.systems.air.aircraft.get_mut(&unit).unwrap().patrol = None;
         }
@@ -395,6 +398,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             // Admission is complete: spend the initiating order even when intercepted or diverted.
             let u = game.units.get_mut(unit).unwrap();
             u.attacks_remaining -= 1;
+            u.mark_attack();
             u.movement = crate::MovementPoints::ZERO;
             let interception = intercept(
                 rules,
@@ -614,7 +618,8 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                     continue;
                 }
                 *count += 1;
-                if a.patrol.is_none() {
+                if a.patrol.is_none() && u.plot != p {
+                    // Carried aircraft have not flown: transport does not break their rest.
                     game.units.get_mut(id).unwrap().plot = p
                 } else if matches!(a.base, Base::Carrier(_))
                     && !game
@@ -622,6 +627,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                         .distance(p, u.plot)
                         .is_some_and(|d| d <= rules.units[&u.kind].movement.max(0) as u32)
                 {
+                    game.units.get_mut(id).unwrap().mark_activity();
                     game.units.get_mut(id).unwrap().plot = p;
                     game.systems.air.aircraft.get_mut(&id).unwrap().patrol = None;
                 }
@@ -1152,6 +1158,7 @@ fn evacuate_airstrip_access(rules: &Ruleset, game: &mut Game, base: Base) {
             .min();
         if let Some((_, destination, plot)) = destination {
             let u = game.units.get_mut(id).unwrap();
+            u.mark_activity();
             u.plot = plot;
             u.movement = crate::MovementPoints::ZERO;
             let a = game.systems.air.aircraft.get_mut(&id).unwrap();

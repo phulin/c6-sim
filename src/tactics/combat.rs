@@ -707,11 +707,14 @@ pub fn fort_defense_bonus(game: &Game, plot: PlotId) -> i32 {
             }),
     )
 }
-pub fn fortification_bonus(game: &Game, id: UnitId) -> i32 {
+pub fn fortification_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let Some(u) = game.units.get(id) else {
         return 0;
     };
-    let ordinary = if u.fortified {
+    let ordinary = if rules.units.get(&u.kind).is_some_and(|d| d.can_fortify)
+        && u.fortified
+        && u.activity == crate::model::UnitActivity::Idle
+    {
         3 * i32::from(u.fortified_turns.min(2))
     } else {
         0

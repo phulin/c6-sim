@@ -79,9 +79,10 @@ fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &
         let movement = movement_allowance(rules, game, id);
         let attacks = crate::tactics::attacks_per_turn(game, id);
         if game.turn > 1 {
-            recover_unit(rules, game, id, movement, attacks);
+            recover_unit(rules, game, id);
         }
         let unit = game.units.get_mut(id).unwrap();
+        unit.activity = crate::model::UnitActivity::Idle;
         unit.reset_movement(movement);
         unit.attacks_remaining = attacks;
     }
@@ -177,7 +178,7 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
             ProductionResolution::NotReady | ProductionResolution::Completed => {}
         }
     }
-    settle_fortification(game, actor);
+    settle_fortification(rules, game, actor);
     let mut maintenance = crate::unit_economy::total_gold_maintenance(rules, game, actor);
     for (_, d) in game.districts.iter() {
         if game.cities.get(d.city).is_some_and(|c| c.owner == actor) {
@@ -196,23 +197,20 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
     crate::space_race::settle_expedition(game, actor, expedition_speed);
 }
 
-fn settle_fortification(game: &mut Game, actor: PlayerId) {
+fn settle_fortification(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let units = &game.players.get(actor).unwrap().units;
     for &id in units {
         let unit = game.units.get_mut(id).unwrap();
-        if unit.fortified {
+        if unit.fortified
+            && unit.activity == crate::model::UnitActivity::Idle
+            && rules.units[&unit.kind].can_fortify
+        {
             unit.fortified_turns = unit.fortified_turns.saturating_add(1).min(2);
         }
     }
 }
 
-fn recover_unit(
-    rules: &Ruleset,
-    game: &mut Game,
-    id: UnitId,
-    movement: crate::MovementPoints,
-    attacks: u32,
-) {
+fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
     crate::religion::on_unit_turn(rules, game, id);
     let actor = game.units.get(id).unwrap().owner;
     let can_heal = game
@@ -252,8 +250,8 @@ fn recover_unit(
         + crate::geography::healing_bonus(game, id)
         + crate::congress::emergency_healing(game, actor, unit.plot);
     let unit = game.units.get_mut(id).unwrap();
-    let rested = unit.has_full_movement(movement) && unit.attacks_remaining == attacks;
-    if can_heal && (rested || unit.fortified || active_heal) {
+    let rested = unit.activity == crate::model::UnitActivity::Idle;
+    if can_heal && (rested || active_heal) {
         // The district changes recovery amount, not the need to spend a turn
         // resting (or have an explicit capability that allows active healing).
         unit.hp = if full_heal && (rested || active_heal) {

@@ -744,9 +744,12 @@ fn monastery_healing_checks_friendly_tile_and_prior_attack_before_turn_refresh()
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).alliance = true;
     let rng = g.rng.clone();
     g.units.get_mut(id).unwrap().attacks_remaining = 0;
+    g.units.get_mut(id).unwrap().activity = c6_sim::model::UnitActivity::Attacked;
     religion::on_unit_turn(&r, &mut g, id);
     assert_eq!(g.units.get(id).unwrap().hp, 50);
     g.units.get_mut(id).unwrap().attacks_remaining = 1;
+    // Existing monastery recovery permits movement, but never an attack.
+    g.units.get_mut(id).unwrap().activity = c6_sim::model::UnitActivity::Active;
     religion::on_unit_turn(&r, &mut g, id);
     assert_eq!(g.units.get(id).unwrap().hp, 65);
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).alliance = false;
@@ -1072,4 +1075,44 @@ fn active_spread_reports_actual_actor_when_converting_a_holy_city() {
     religion::apply(&r, &mut g, actor, spread);
     assert_eq!(religion::majority(g.cities.get(b).unwrap()), Some(faith));
     assert!(g.systems.congress.opportunities.iter().any(|o|matches!(o.kind,EmergencyKind::Religious{city,victim,aggressor,religion}if city==b&&victim==PlayerId(1)&&aggressor==actor&&religion==faith)));
+}
+
+#[test]
+fn religious_defender_receives_independent_fort_automatic_fortification() {
+    let (r, mut plain, a, b) = fixture();
+    let faith = found(&r, &mut plain, a);
+    let rival = plain.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        name: "Rival".into(),
+        holy_city: Some(b),
+        ..Default::default()
+    });
+    let attacker = add_unit(
+        &mut plain,
+        PlayerId(0),
+        PlotId(10),
+        "apostle",
+        Some(faith),
+        3,
+    );
+    let defender = add_unit(
+        &mut plain,
+        PlayerId(1),
+        PlotId(11),
+        "apostle",
+        Some(rival),
+        3,
+    );
+    let mut fortified = plain.clone();
+    fortified.board.get_mut(PlotId(11)).unwrap().improvement = Some(Improvement {
+        kind: "fort".into(),
+        pillaged: false,
+    });
+    assert!(!r.units["apostle"].can_fortify);
+    let command = Command::TheologicalCombat { attacker, defender };
+    religion::apply(&r, &mut plain, PlayerId(0), command.clone());
+    religion::apply(&r, &mut fortified, PlayerId(0), command);
+    assert!(fortified.units.get(defender).unwrap().hp > plain.units.get(defender).unwrap().hp);
+    assert!(fortified.units.get(attacker).unwrap().hp < plain.units.get(attacker).unwrap().hp);
+    assert_eq!(plain.rng, fortified.rng);
 }

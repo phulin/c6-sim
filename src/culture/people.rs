@@ -2164,6 +2164,7 @@ pub fn on_hostile_person_entry(
     for (id, owner) in prophets {
         if let Some(to) = retreat_destination(game, owner, plot) {
             let unit = game.units.get_mut(id).unwrap();
+            unit.mark_activity();
             unit.plot = to;
             unit.movement = crate::MovementPoints::ZERO;
             events.push("great prophet retreated".into());
@@ -2367,6 +2368,7 @@ pub fn move_person_to(game: &mut Game, index: u32, plot: PlotId, movement: crate
     match game.systems.culture.people[index as usize].location {
         PersonLocation::Unit(id) => {
             let u = game.units.get_mut(id).unwrap();
+            u.mark_activity();
             u.plot = plot;
             u.movement = movement;
         }

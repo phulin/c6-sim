@@ -104,6 +104,7 @@ pub(crate) fn transfer_unit(
     let state = game.units.get_mut(unit).unwrap();
     state.owner = recipient;
     if matches!(transfer, UnitTransfer::Exhaust) {
+        state.mark_activity();
         state.movement = crate::MovementPoints::ZERO;
         state.attacks_remaining = 0;
         state.fortified = false;

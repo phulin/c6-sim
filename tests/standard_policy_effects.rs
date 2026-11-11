@@ -351,6 +351,7 @@ fn twilight_valor_keeps_turn_recovery_inside_own_territory() {
             kind: "warrior".into(),
             plot,
             hp: 40,
+            activity: c6_sim::model::UnitActivity::Idle,
             fortified: true,
             ..Unit::default()
         });

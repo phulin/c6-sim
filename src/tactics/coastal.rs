@@ -76,6 +76,7 @@ pub(super) fn apply(
         PillageTarget::TribalVillage => {
             let reward = crate::npc::collect_village(rules, game, id, plot)
                 .expect("validated coastal village collection");
+            game.units.get_mut(id).unwrap().mark_activity();
             game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
             return vec![format!("Tribal village reward: {reward:?}")];
         }
@@ -84,6 +85,7 @@ pub(super) fn apply(
         }
         PillageTarget::Civilian(target) => {
             capture(rules, game, actor, target);
+            game.units.get_mut(id).unwrap().mark_activity();
             game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
         }
         target => apply_pillage(rules, game, actor, id, plot, target, false),

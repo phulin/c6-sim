@@ -208,12 +208,14 @@ pub(super) fn launch(
             intercept(rules, game, actor, id, plot, None, &mut Vec::new());
             intercepted = !game.units.get(id).is_some_and(|u| u.hp >= 50);
             if let Some(u) = game.units.get_mut(id) {
+                u.mark_attack();
                 u.movement = crate::MovementPoints::ZERO;
                 u.attacks_remaining -= 1;
             }
         }
         Launcher::NuclearSubmarine(id) => {
             let u = game.units.get_mut(id).unwrap();
+            u.mark_attack();
             u.movement = crate::MovementPoints::ZERO;
             u.attacks_remaining -= 1;
         }

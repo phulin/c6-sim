@@ -334,6 +334,9 @@ pub(super) fn tactical_strength(
     let mut n = u
         .religion
         .map_or(0, |r| crate::congress::religious_combat_modifier(game, r));
+    if defending {
+        n += crate::tactics::fortification_bonus(rules, game, id);
+    }
     let adjacent = game
         .units
         .iter()
@@ -681,11 +684,8 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
     }
     let owner = u.owner;
     let plot = u.plot;
-    let not_attacked = u.attacks_remaining > 0;
-    let stationary = crate::query::unit_stats(rules, game, id)
-        .is_some_and(|stats| u.has_full_movement(stats.movement))
-        || u.asleep
-        || u.fortified;
+    let not_attacked = u.activity != crate::model::UnitActivity::Attacked;
+    let stationary = u.activity == crate::model::UnitActivity::Idle;
     let holy = if stationary && not_attacked {
         game.districts
             .iter()

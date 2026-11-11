@@ -410,6 +410,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
         Command::Jump { unit, to } => {
             let u = game.units.get_mut(unit).unwrap();
+            u.mark_activity();
             u.plot = to;
             u.movement = crate::MovementPoints::ZERO;
             u.fortified = false;
@@ -436,6 +437,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let plot = game.units.get(target).unwrap().plot;
             capture(rules, game, actor, target);
             let u = game.units.get_mut(unit).unwrap();
+            u.mark_activity();
             u.plot = plot;
             u.movement = crate::MovementPoints::ZERO;
             events.extend(on_unit_enter(rules, game, unit));
@@ -499,6 +501,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .training_movement_bonus
                 .max(source.training_movement_bonus);
             dest.hp = (dest.hp + source.hp + 1) / 2;
+            dest.mark_activity();
             dest.movement = crate::MovementPoints::ZERO;
             let credits = free_promotion_count(game, unit).max(free_promotion_count(game, other));
             if credits > 0 {
@@ -555,6 +558,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let level = promotion_level(game, unit).saturating_add(1);
             game.systems.tactics.promotion_levels.insert(unit, level);
             let u = game.units.get_mut(unit).unwrap();
+            u.mark_activity();
             u.promotions.insert(promotion);
             u.hp = (u.hp + 50).min(100);
             if ends_movement {
@@ -675,6 +679,7 @@ fn apply_pillage(
     if repair {
         u.movement = crate::MovementPoints::ZERO;
     } else {
+        u.mark_activity();
         u.movement = u
             .movement
             .spend(crate::MovementPoints::from_whole(pillage_cost));
@@ -901,6 +906,7 @@ pub fn move_escort(
         .get(to)
         .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean));
     if let Some(v) = game.units.get_mut(other) {
+        v.mark_activity();
         v.plot = to;
         v.embarked = water
             && rules
@@ -1416,6 +1422,7 @@ pub fn clear_outpost(rules: &Ruleset, game: &mut Game, id: UnitId, plot: PlotId)
     }
     let gold = 50 * crate::environment::speed_percent(game) as i32;
     game.players.get_mut(actor).unwrap().gold += gold;
+    game.units.get_mut(id).unwrap().mark_activity();
     game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
     crate::religion::on_barbarian_camp_cleared(game, actor, id);
     crate::research_boosts::record(

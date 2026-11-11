@@ -209,6 +209,7 @@ pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Ve
     } = plan;
     let bomber = game.units.get_mut(unit).expect("prepared bomber");
     bomber.attacks_remaining -= 1;
+    bomber.mark_attack();
     bomber.movement = crate::MovementPoints::ZERO;
     let mut events = Vec::new();
     if blocked {

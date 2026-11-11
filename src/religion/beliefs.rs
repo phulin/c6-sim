@@ -147,6 +147,7 @@ pub fn install_rules(rules: &mut Ruleset) {
     rules.units.insert(
         "warrior_monk".into(),
         UnitDef {
+            can_fortify: true,
             worker: Default::default(),
             attack_modes: vec![crate::rules::AttackMode::Melee],
             name: "Warrior Monk".into(),

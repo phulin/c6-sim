@@ -164,7 +164,7 @@ fn spawn(
             }) && !game.units.iter().any(|(_, u)| u.plot == *p)
         })?;
     let id = crate::engine::create_unit(rules, game, owner, &key, plot);
-    if role == Role::Guardian {
+    if role == Role::Guardian && rules.units[&key].can_fortify {
         game.units.get_mut(id).unwrap().fortified = true;
     }
     game.systems.npc.units.insert(id, CampUnit { home, role });

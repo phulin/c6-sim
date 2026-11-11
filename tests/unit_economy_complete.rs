@@ -300,6 +300,7 @@ fn add_unit(
         hp: 50,
         movement: c6_sim::MovementPoints::from_whole(sim.rules.units[kind].movement),
         attacks_remaining: 1,
+        activity: c6_sim::model::UnitActivity::Idle,
         fortified: true,
         ..Default::default()
     });

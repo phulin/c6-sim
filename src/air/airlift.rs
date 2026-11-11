@@ -403,6 +403,7 @@ pub(super) fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Command> {
 pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<String> {
     if plan.blocked {
         for id in plan.members() {
+            game.units.get_mut(id).unwrap().mark_activity();
             game.units
                 .get_mut(id)
                 .expect("prepared airlift unit")

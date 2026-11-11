@@ -85,6 +85,9 @@ pub struct UnitSupportAura {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
+    /// Explicit permission to use ordinary defensive fortification.
+    #[serde(default)]
+    pub can_fortify: bool,
     #[serde(default)]
     pub worker: WorkerCapabilities,
     /// Installed ordinary attack capabilities, independent of defensive strengths.

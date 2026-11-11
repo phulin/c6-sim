@@ -406,6 +406,14 @@ impl<const N: usize> From<[Key; N]> for BuildingInventory {
         keys.into_iter().collect()
     }
 }
+/// Authoritative action history for the current activation, independent of readiness.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnitActivity {
+    #[default]
+    Idle,
+    Active,
+    Attacked,
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Unit {
     /// Earned charged maintenance retained through upgrades.
@@ -427,6 +435,9 @@ pub struct Unit {
     pub training_movement_bonus: i32,
     pub promotions: BTreeSet<Key>,
     pub charges: u32,
+    /// Rest-breaking action performed since the last activation began. Budget grants do not clear it.
+    #[serde(default)]
+    pub activity: UnitActivity,
     pub fortified: bool,
     #[serde(default)]
     pub fortified_turns: u8,
@@ -436,6 +447,19 @@ pub struct Unit {
     pub embarked: bool,
 }
 impl Unit {
+    pub(crate) fn mark_activity(&mut self) {
+        if self.activity == UnitActivity::Idle {
+            self.activity = UnitActivity::Active;
+        }
+        self.fortified = false;
+        self.fortified_turns = 0;
+    }
+
+    pub(crate) fn mark_attack(&mut self) {
+        self.mark_activity();
+        self.activity = UnitActivity::Attacked;
+    }
+
     /// Set an explicit new activation allowance. Costs change only the remainder.
     pub(crate) fn reset_movement(&mut self, allowance: crate::MovementPoints) {
         self.movement = allowance;
@@ -535,4 +559,27 @@ pub struct Game {
     pub world: World,
     pub rng: RngStreams,
     pub systems: crate::systems::SystemsState,
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::{Unit, UnitActivity};
+    use crate::MovementPoints;
+    #[test]
+    fn allowance_resets_are_not_activity_resets() {
+        let mut unit = Unit::default();
+        unit.reset_movement(MovementPoints::from_whole(4));
+        assert_eq!(unit.activity, UnitActivity::Idle);
+        unit.fortified = true;
+        unit.fortified_turns = 2;
+        unit.mark_activity();
+        unit.reset_movement(MovementPoints::from_whole(4));
+        assert_eq!(unit.activity, UnitActivity::Active);
+        assert!(!unit.fortified);
+        assert_eq!(unit.fortified_turns, 0);
+        unit.mark_attack();
+        unit.mark_activity();
+        unit.reset_movement(MovementPoints::from_whole(4));
+        assert_eq!(unit.activity, UnitActivity::Attacked);
+    }
 }

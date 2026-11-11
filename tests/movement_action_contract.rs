@@ -167,6 +167,10 @@ fn hidden_border_grants_do_not_change_actor_choices_and_obstruction_stops() {
         MovementResult::Stopped
     );
     assert_eq!(
+        closed.game.units.get(unit).unwrap().activity,
+        c6_sim::model::UnitActivity::Active
+    );
+    assert_eq!(
         open.execute(ACTOR, command(unit))
             .unwrap()
             .movement

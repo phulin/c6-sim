@@ -150,8 +150,8 @@ fn spent_movement_and_attacks_need_rest_but_explicit_active_healing_survives() {
         (true, false, false, false, 40),
         (false, true, false, false, 40),
         (true, true, false, false, 40),
-        // Preserve ordinary fortified recovery but do not grant the full-rest bonus.
-        (true, false, true, false, 55),
+        // A stale stance cannot grant recovery after activity.
+        (true, false, true, false, 40),
         (true, true, false, true, 100),
     ] {
         let (mut sim, _, _, plot) = fixture();
@@ -163,6 +163,13 @@ fn spent_movement_and_attacks_need_rest_but_explicit_active_healing_survives() {
         if attacks {
             u.attacks_remaining = 0;
         }
+        u.activity = if attacks {
+            c6_sim::model::UnitActivity::Attacked
+        } else if movement {
+            c6_sim::model::UnitActivity::Active
+        } else {
+            c6_sim::model::UnitActivity::Idle
+        };
         u.fortified = fortified;
         if active {
             u.promotions.insert("deck_crews".into());

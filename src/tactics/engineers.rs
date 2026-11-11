@@ -182,6 +182,7 @@ pub(super) fn apply(
     if work != EngineerWork::Railroad {
         game.units.get_mut(id).unwrap().charges -= 1;
     }
+    game.units.get_mut(id).unwrap().mark_activity();
     game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
     if game.units.get(id).unwrap().charges == 0 {
         remove_unit(rules, game, id);
