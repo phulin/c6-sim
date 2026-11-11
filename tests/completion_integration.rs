@@ -113,16 +113,9 @@ fn overlapping_capture_dispositions_resolve_in_order_after_resume() {
         .unwrap()
         .0;
     sim.execute(actor, founding).unwrap();
-    let city = sim.game.players.get(actor).unwrap().cities[0];
-    let warrior = *sim
-        .game
-        .players
-        .get(actor)
-        .unwrap()
-        .units
-        .iter()
-        .next()
-        .unwrap();
+    let player = sim.game.players.get(actor).unwrap();
+    let city = player.cities[0];
+    let warrior = player.units[0];
     let civilian = sim.game.units.insert(captured_unit);
     sim.game
         .players
