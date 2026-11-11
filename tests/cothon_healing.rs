@@ -151,7 +151,7 @@ fn spent_movement_and_attacks_need_rest_but_explicit_active_healing_survives() {
         (false, true, false, false, 40),
         (true, true, false, false, 40),
         // Preserve ordinary fortified recovery but do not grant the full-rest bonus.
-        (true, false, true, false, 60),
+        (true, false, true, false, 55),
         (true, true, false, true, 100),
     ] {
         let (mut sim, _, _, plot) = fixture();
@@ -225,7 +225,7 @@ fn physical_city_borders_and_current_owner_control_recovery() {
         assert_eq!(
             sim.game.units.get(ship).unwrap().hp,
             match scenario {
-                0 | 3 => 60,
+                0 | 3 => 55,
                 4 => 100,
                 _ => 40,
             }
@@ -259,7 +259,7 @@ fn pillage_incomplete_district_missing_definition_and_removed_capability_disable
             }
         }
         activate(&mut sim, OWNER);
-        assert_eq!(sim.game.units.get(ship).unwrap().hp, 60);
+        assert_eq!(sim.game.units.get(ship).unwrap().hp, 55);
     }
 }
 
@@ -275,7 +275,7 @@ fn custom_installed_capability_works_without_identity_and_land_does_not_receive_
     let land = unit(&mut sim, OWNER, "warrior", plot, 40);
     activate(&mut sim, OWNER);
     assert_eq!(sim.game.units.get(ship).unwrap().hp, 100);
-    assert_eq!(sim.game.units.get(land).unwrap().hp, 60);
+    assert_eq!(sim.game.units.get(land).unwrap().hp, 55);
 }
 
 #[test]

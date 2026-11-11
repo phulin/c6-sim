@@ -223,13 +223,8 @@ fn recover_unit(
         .is_none_or(|a| a.patrol.is_none());
     let unit = game.units.get(id).unwrap();
     let territory = game.board.get(unit.plot).and_then(|p| p.owner);
-    let heal_base = if territory == Some(actor) {
-        20
-    } else if territory.is_some_and(|p| query::at_war(game, actor, p)) {
-        5
-    } else {
-        10
-    };
+    let territory_class = crate::territory::from_game(game, actor, territory);
+    let heal_base = crate::territory::healing_base(game, actor, unit.plot);
     let sea = rules
         .units
         .get(&unit.kind)
@@ -245,7 +240,7 @@ fn recover_unit(
                 effect == &crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
             }))
         && (!sea
-            || territory == Some(actor)
+            || territory_class.is_friendly()
             || crate::geography::healing_bonus(game, id) >= 100
             || (crate::tactics::heals_neutral_sea(game, id)
                 || crate::civilization::complete::heals_neutral_sea(rules, game, id)));

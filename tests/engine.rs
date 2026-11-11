@@ -461,7 +461,8 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         s.game.units.get(warrior).unwrap().movement,
         c6_sim::MovementPoints::from_whole(base + 1)
     );
-    assert_eq!(s.game.units.get(purchased).unwrap().hp, 100);
+    // The purchased unit is on ordinary friendly land, not an urban district.
+    assert_eq!(s.game.units.get(purchased).unwrap().hp, 95);
     s.execute(actor, Command::SetPolicies { policies: vec![] })
         .unwrap();
     assert_eq!(

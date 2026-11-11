@@ -20,10 +20,9 @@ pub fn observed_upgrades(rules: &Ruleset, view: &Observation) -> Vec<Command> {
                 return None;
             }
             let friendly_territory = view.visible.contains(&unit.plot)
-                && view
-                    .known_tiles
-                    .get(&unit.plot)
-                    .is_some_and(|tile| tile.owner == Some(view.player_id));
+                && view.known_tiles.get(&unit.plot).is_some_and(|tile| {
+                    crate::territory::from_observation(view, tile.owner).is_friendly()
+                });
             plan_upgrade(rules, unit, &view.player, friendly_territory, facts)
                 .ok()
                 .map(|_| Command::UpgradeUnit { unit: *id })

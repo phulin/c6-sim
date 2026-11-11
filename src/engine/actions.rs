@@ -302,10 +302,12 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
         }
         Command::UpgradeUnit { unit } => {
             let u = own_unit(game, actor, *unit)?;
-            let friendly = game
-                .board
-                .get(u.plot)
-                .is_some_and(|tile| tile.owner == Some(actor));
+            let friendly = crate::territory::from_game(
+                game,
+                actor,
+                game.board.get(u.plot).and_then(|tile| tile.owner),
+            )
+            .is_friendly();
             let facts = crate::unit_economy::adapter::upgrade_facts(game, *unit);
             return crate::unit_economy::plan_upgrade(rules, u, p, friendly, facts)
                 .map(|plan| PreparedAction::Upgrade { unit: *unit, plan });

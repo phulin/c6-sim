@@ -1,0 +1,399 @@
+use c6_sim::{
+    Command, GameConfig, Simulator,
+    diplomacy::{Alliance, AllianceKind},
+    ids::{PlayerId, UnitId},
+    model::{Diplomacy, Governor, PlayerKind},
+    rules::Ruleset,
+    setup::new_game,
+    territory::{self, Territory},
+    unit_economy,
+    visibility::{observe_with_rules, refresh_visibility},
+};
+use std::sync::Arc;
+
+fn fixture() -> (Simulator, PlayerId, PlayerId, PlayerId, UnitId) {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 1,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    let peer = sim
+        .game
+        .players
+        .iter()
+        .find(|(id, p)| *id != actor && p.kind == PlayerKind::Major)
+        .unwrap()
+        .0;
+    let cs = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, p)| p.kind == PlayerKind::CityState)
+        .unwrap()
+        .0;
+    let unit = sim
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|id| sim.game.units.get(*id).unwrap().kind == "warrior")
+        .unwrap();
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.met.extend([peer, cs]);
+    p.gold = 100_000;
+    p.resources.insert("iron".into(), 100);
+    p.technologies.insert("iron_working".into());
+    (sim, actor, peer, cs, unit)
+}
+fn alliance(sim: &mut Simulator, a: PlayerId, b: PlayerId) {
+    sim.game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(a, b),
+        Alliance {
+            a,
+            b,
+            kind: AllianceKind::Research,
+            experience: 0,
+            until: sim.game.turn + 30,
+            boost_elapsed: 0,
+        },
+    );
+    sim.game.diplomacy.relation_mut(a, b).alliance = true;
+}
+fn place(sim: &mut Simulator, unit: UnitId, owner: PlayerId) {
+    let plot = sim.game.units.get(unit).unwrap().plot;
+    sim.game.board.get_mut(plot).unwrap().owner = Some(owner);
+    refresh_visibility(&sim.rules, &mut sim.game);
+}
+fn offered(sim: &Simulator, actor: PlayerId, unit: UnitId) -> bool {
+    let before = sim.snapshot_json().unwrap();
+    let view = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    let result =
+        unit_economy::observed_upgrades(&sim.rules, &view).contains(&Command::UpgradeUnit { unit });
+    assert_eq!(
+        before,
+        sim.snapshot_json().unwrap(),
+        "query must not mutate state or RNG"
+    );
+    result
+}
+#[test]
+fn classification_conflicts_and_unowned_capabilities_are_explicit() {
+    let (a, b) = (PlayerId(0), PlayerId(1));
+    assert_eq!(
+        territory::classify(a, Some(a), true, true, true),
+        Territory::Home
+    );
+    assert_eq!(
+        territory::classify(a, Some(b), true, true, true),
+        Territory::Hostile
+    );
+    assert_eq!(
+        territory::classify(a, None, true, true, true),
+        Territory::Neutral
+    );
+    assert_eq!(
+        territory::classify(a, Some(b), false, false, false),
+        Territory::Rival
+    );
+}
+#[test]
+fn alliance_upgrade_and_snapshot_use_active_timer_not_relationship_marker() {
+    let (mut sim, a, b, _, u) = fixture();
+    place(&mut sim, u, b);
+    {
+        let relation = sim.game.diplomacy.relation_mut(a, b);
+        relation.friendship = true;
+        relation.open_borders = true;
+        relation.alliance = true;
+    }
+    assert!(!offered(&sim, a, u));
+    alliance(&mut sim, a, b);
+    assert!(offered(&sim, a, u));
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert!(offered(&restored, a, u));
+    restored
+        .execute(a, Command::UpgradeUnit { unit: u })
+        .unwrap();
+    assert_eq!(restored.game.units.get(u).unwrap().kind, "swordsman");
+    sim.game
+        .systems
+        .diplomacy
+        .alliances
+        .get_mut(&Diplomacy::key(a, b))
+        .unwrap()
+        .until = sim.game.turn;
+    assert!(!offered(&sim, a, u));
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(a, Command::UpgradeUnit { unit: u }).is_err());
+    assert_eq!(before, sim.snapshot_json().unwrap());
+}
+#[test]
+fn war_overrides_stale_alliance_in_truth_and_public_view() {
+    let (mut sim, a, b, _, u) = fixture();
+    place(&mut sim, u, b);
+    alliance(&mut sim, a, b);
+    sim.game.diplomacy.relation_mut(a, b).at_war = true;
+    assert_eq!(
+        territory::from_game(&sim.game, a, Some(b)),
+        Territory::Hostile
+    );
+    assert!(!offered(&sim, a, u));
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(a, Command::UpgradeUnit { unit: u }).is_err());
+    assert_eq!(before, sim.snapshot_json().unwrap());
+}
+#[test]
+fn suzerainty_rechecks_threshold_tie_loss_and_virtual_envoys() {
+    let (mut sim, a, b, cs, u) = fixture();
+    place(&mut sim, u, cs);
+    sim.game.players.get_mut(a).unwrap().envoys.insert(cs, 2);
+    assert!(!offered(&sim, a, u));
+    sim.game.players.get_mut(a).unwrap().envoys.insert(cs, 3);
+    assert!(offered(&sim, a, u));
+    sim.game.players.get_mut(b).unwrap().envoys.insert(cs, 3);
+    assert!(!offered(&sim, a, u));
+    sim.game.players.get_mut(b).unwrap().envoys.insert(cs, 4);
+    assert!(!offered(&sim, a, u));
+    // Established Amani contributes two virtual envoys at her city-state.
+    let city = sim.game.players.get(cs).unwrap().cities[0];
+    sim.game
+        .players
+        .get_mut(a)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "amani".into(),
+            city: Some(city),
+            established_turn: sim.game.turn,
+            ..Default::default()
+        });
+    assert_eq!(c6_sim::diplomacy::effective_envoys(&sim.game, a, cs), 5);
+    assert!(offered(&sim, a, u));
+    sim.game.players.get_mut(a).unwrap().governors.clear();
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(a, Command::UpgradeUnit { unit: u }).is_err());
+    assert_eq!(before, sim.snapshot_json().unwrap());
+}
+#[test]
+fn observed_adapter_needs_no_foreign_private_state_or_unrelated_relationships() {
+    let (mut sim, a, b, _, u) = fixture();
+    place(&mut sim, u, b);
+    alliance(&mut sim, a, b);
+    let view = observe_with_rules(&sim.rules, &sim.game, a).unwrap();
+    assert_eq!(
+        territory::from_observation(&view, Some(b)),
+        Territory::Friendly
+    );
+    assert!(
+        view.domains
+            .diplomacy
+            .as_ref()
+            .unwrap()
+            .alliances
+            .values()
+            .all(|alliance| alliance.partner(a).is_some())
+    );
+    assert!(
+        view.units
+            .iter()
+            .filter(|(_, unit)| unit.owner != a)
+            .all(|(_, unit)| unit.owned.is_none())
+    );
+    let mut absent = view.clone();
+    absent.domains.diplomacy = None;
+    assert_eq!(
+        territory::from_observation(&absent, Some(b)),
+        Territory::Rival
+    );
+    assert!(
+        !unit_economy::observed_upgrades(&sim.rules, &absent)
+            .contains(&Command::UpgradeUnit { unit: u })
+    );
+}
+
+#[test]
+fn healing_profile_separates_friendly_urban_unowned_and_rival_sites() {
+    let (mut sim, a, b, cs, u) = fixture();
+    let plot = sim.game.units.get(u).unwrap().plot;
+    place(&mut sim, u, a);
+    assert_eq!(territory::healing_base(&sim.game, a, plot), 15);
+    place(&mut sim, u, b);
+    assert_eq!(territory::healing_base(&sim.game, a, plot), 5);
+    alliance(&mut sim, a, b);
+    assert_eq!(territory::healing_base(&sim.game, a, plot), 15);
+    let district = sim.game.districts.insert(c6_sim::model::District {
+        kind: "campus".into(),
+        construction: c6_sim::production::ConstructionStatus::Placed,
+        ..Default::default()
+    });
+    sim.game.board.get_mut(plot).unwrap().district = Some(district);
+    assert_eq!(territory::healing_base(&sim.game, a, plot), 15);
+    sim.game.districts.get_mut(district).unwrap().construction =
+        c6_sim::production::ConstructionStatus::Complete;
+    assert_eq!(territory::healing_base(&sim.game, a, plot), 20);
+    sim.game.diplomacy.relation_mut(a, b).at_war = true;
+    assert_eq!(territory::healing_base(&sim.game, a, plot), 5);
+    sim.game.board.get_mut(plot).unwrap().owner = None;
+    assert_eq!(territory::healing_base(&sim.game, a, plot), 10);
+    sim.game.board.get_mut(plot).unwrap().district = None;
+    place(&mut sim, u, cs);
+    sim.game.players.get_mut(a).unwrap().envoys.insert(cs, 3);
+    assert_eq!(territory::healing_base(&sim.game, a, plot), 15);
+    let center = sim
+        .game
+        .cities
+        .get(sim.game.players.get(cs).unwrap().cities[0])
+        .unwrap()
+        .plot;
+    assert_eq!(territory::healing_base(&sim.game, a, center), 20);
+    sim.game.players.get_mut(b).unwrap().envoys.insert(cs, 3);
+    assert_eq!(territory::healing_base(&sim.game, a, center), 5);
+}
+
+fn recover_next_activation(sim: &mut Simulator, actor: PlayerId, cs: PlayerId) {
+    sim.game.turn = 2;
+    sim.game.active_player = cs;
+    let cities = sim.game.players.get(cs).unwrap().cities.clone();
+    {
+        let p = sim.game.players.get_mut(cs).unwrap();
+        p.research.selected = Some("pottery".into());
+        p.civic_research.selected = Some("code_of_laws".into());
+    }
+    for city in cities {
+        sim.execute(
+            cs,
+            Command::SetProduction {
+                city,
+                production: c6_sim::model::Production::Unit("scout".into()),
+            },
+        )
+        .unwrap();
+    }
+    sim.execute(cs, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, actor);
+}
+#[test]
+fn ordinary_naval_recovery_accepts_allied_and_suzerain_water_not_open_borders() {
+    for owner_cs in [false, true] {
+        for friendly in [false, true] {
+            let (mut sim, a, b, cs, u) = fixture();
+            let owner = if owner_cs { cs } else { b };
+            place(&mut sim, u, owner);
+            let plot = sim.game.units.get(u).unwrap().plot;
+            sim.game.board.get_mut(plot).unwrap().terrain = c6_sim::model::Terrain::Coast;
+            let unit = sim.game.units.get_mut(u).unwrap();
+            unit.kind = "galley".into();
+            unit.hp = 40;
+            unit.movement = c6_sim::MovementPoints::from_whole(sim.rules.units["galley"].movement);
+            sim.game.diplomacy.relation_mut(a, owner).open_borders = true;
+            if friendly {
+                if owner_cs {
+                    sim.game.players.get_mut(a).unwrap().envoys.insert(cs, 3);
+                } else {
+                    alliance(&mut sim, a, b);
+                }
+            }
+            let movement = c6_sim::query::unit_stats(&sim.rules, &sim.game, u)
+                .unwrap()
+                .movement;
+            sim.game.units.get_mut(u).unwrap().movement = movement;
+            sim.game.units.get_mut(u).unwrap().movement_start = Some(movement);
+            recover_next_activation(&mut sim, a, cs);
+            assert_eq!(
+                sim.game.units.get(u).unwrap().hp,
+                if friendly { 55 } else { 40 },
+                "citystate={owner_cs}, friendly={friendly}"
+            );
+        }
+    }
+}
+#[test]
+fn land_recovery_uses_current_diplomacy_and_new_numeric_profile() {
+    for (owner_kind, expected) in [(0, 55), (1, 55), (2, 50), (3, 45)] {
+        let (mut sim, a, b, cs, u) = fixture();
+        let plot = sim.game.units.get(u).unwrap().plot;
+        sim.game.units.get_mut(u).unwrap().hp = 40;
+        match owner_kind {
+            0 => place(&mut sim, u, a),
+            1 => {
+                place(&mut sim, u, b);
+                alliance(&mut sim, a, b);
+            }
+            2 => sim.game.board.get_mut(plot).unwrap().owner = None,
+            _ => {
+                place(&mut sim, u, b);
+                sim.game.diplomacy.relation_mut(a, b).open_borders = true;
+            }
+        }
+        recover_next_activation(&mut sim, a, cs);
+        assert_eq!(
+            sim.game.units.get(u).unwrap().hp,
+            expected,
+            "case {owner_kind}"
+        );
+    }
+}
+
+#[test]
+fn outside_home_healing_policy_stays_home_only_even_in_friendly_land() {
+    for home in [false, true] {
+        let (mut sim, a, b, cs, u) = fixture();
+        place(&mut sim, u, if home { a } else { b });
+        alliance(&mut sim, a, b);
+        sim.game
+            .players
+            .get_mut(a)
+            .unwrap()
+            .policies
+            .insert("twilight_valor".into());
+        sim.game.units.get_mut(u).unwrap().hp = 40;
+        recover_next_activation(&mut sim, a, cs);
+        assert_eq!(
+            sim.game.units.get(u).unwrap().hp,
+            if home { 55 } else { 40 }
+        );
+    }
+}
+
+#[test]
+fn alliance_expiry_before_recovery_removes_naval_healing() {
+    let (mut sim, a, b, cs, u) = fixture();
+    place(&mut sim, u, b);
+    alliance(&mut sim, a, b);
+    let plot = sim.game.units.get(u).unwrap().plot;
+    sim.game.board.get_mut(plot).unwrap().terrain = c6_sim::model::Terrain::Coast;
+    {
+        let unit = sim.game.units.get_mut(u).unwrap();
+        unit.kind = "galley".into();
+        unit.hp = 40;
+    }
+    let movement = c6_sim::query::unit_stats(&sim.rules, &sim.game, u)
+        .unwrap()
+        .movement;
+    sim.game.units.get_mut(u).unwrap().movement = movement;
+    sim.game.units.get_mut(u).unwrap().movement_start = Some(movement);
+    // Recovery starts on round 3; stale relationship flag must not retain access.
+    sim.game
+        .systems
+        .diplomacy
+        .alliances
+        .get_mut(&Diplomacy::key(a, b))
+        .unwrap()
+        .until = 3;
+    recover_next_activation(&mut sim, a, cs);
+    assert_eq!(sim.game.units.get(u).unwrap().hp, 40);
+}
