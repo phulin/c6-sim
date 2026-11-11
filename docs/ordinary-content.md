@@ -235,8 +235,8 @@ allocation, terrain/feature distribution and absence of lake terrain remain
 independently authored simulator approximations. Existing resources without
 placement alternatives retain their earlier coarse terrain-only distribution.
 
-No Game state or snapshot schema changed. New catalog/placement metadata changes
-the rules fingerprint, so snapshots require the same installed definitions.
+Catalog and placement metadata participate in the rules fingerprint. Snapshots
+require the current simulator schema and the same installed definitions.
 Custom serialized definitions without `placement` deserialize with the legacy
 behavior.
 

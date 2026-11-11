@@ -36,7 +36,7 @@ A flat plot vector and dense entity stores favor locality; commands update only 
 
 Domain state lives in `SystemsState` or directly on the entity it describes. Culture owns great person claims and tourism ledgers. Unsupported legacy command aliases reject, and no duplicate proposal, governor timer or Congress ballot state remains in the shared systems layer.
 
-Commands validate before mutation. Authoritative transitions emit concrete `GameEvent` facts into `Game.flow`; a small fixed resolver applies semantic consequences, reconciles entities, refreshes knowledge and resolves one-time research triggers before publishing the next decision. Human-readable report strings do not control rules. Pending capture and civilian disposition choices remain serialized external decisions. Snapshot schema 7 adds typed outposts, scout and raider assignments, and tribal villages. Snapshot schema 8 stores one typed space race phase per player, including expedition distance and the permanent orbital station count. Snapshot schema 9 adds repeatable research completions. Schema 10 stores each player’s first-settlement plot, domination claim and independent current seat. Schema 11 stores each district’s installed buildings in a content-key ordered map with intact or pillaged status. A district-wide pillage suspends operation without changing individual building statuses. Construction and grants treat pillaged buildings as installed. Ordinary building effects and slots require an operational district and intact building. Score counts all installed buildings. Maintenance and existing construction milestones use individual building status independently of district-wide pillage. The reader checks the schema version and immutable rules identity before restoring a game. Version 10 snapshots are rejected.
+Commands validate before mutation. Authoritative transitions emit concrete `GameEvent` facts into `Game.flow`; a small fixed resolver applies semantic consequences, reconciles entities, refreshes knowledge and resolves one-time research triggers before publishing the next decision. Human-readable report strings do not control rules. Pending capture and civilian disposition choices remain serialized external decisions. Snapshot schema 7 adds typed outposts, scout and raider assignments, and tribal villages. Snapshot schema 8 stores one typed space race phase per player, including expedition distance and the permanent orbital station count. Snapshot schema 9 adds repeatable research completions. Schema 10 stores each player’s first-settlement plot, domination claim and independent current seat. Schema 11 stores each district’s installed buildings in a content-key ordered map with intact or pillaged status. A district-wide pillage suspends operation without changing individual building statuses. Construction and grants treat pillaged buildings as installed. Ordinary building effects and slots require an operational district and intact building. Score counts all installed buildings. Maintenance and existing construction milestones use individual building status independently of district-wide pillage. Schema 13 links both directional treaty baskets to the accepted offer that created their agreement. The reader checks the current schema version and immutable rules identity before restoring a game. Earlier schemas are rejected.
 
 `CityView` and `UnitView` contain visible public facts and an optional exact owned entity. `observe_with_rules` adds each domain's redacted view. Its optional domain fields distinguish an unrequested view from a known empty collection. `Simulator::decision_frame` bundles one actor observation with the action space derived from it. Both supplied policies consume that frame, and sampling advances only their private policy RNG. The compatibility `Decision` also exposes deterministic representatives from the same action space. The rule-free `observe` conservatively exposes owned units. `observe_with_rules` applies the shared concealment predicate for foreign units.
 
@@ -64,6 +64,31 @@ An action assessment consumes the facts that the actor may use and distinguishes
 
 The lifecycle module owns unit and city insertion, removal and reassignment. These operations update structural links and retire live references such as routes, escorts, governors and occupation decisions in a fixed order. Capture, levy and other callers choose their rule-specific outcomes. Air-base loss resolves during the rules-aware reconciliation checkpoint. District inventory distinguishes installation, building damage and whether the district can operate.
 
-Installed policy definitions supply eligibility and effects from the validated ruleset. Installed wonder definitions supply placement, ordinary effects and completion grants. The snapshot fingerprint covers these definitions and a mechanics revision. Snapshot schema 12 records per-wonder builder charge grants and rejects older schemas. Unit production and housing accept typed, source-tagged contributions and own applicability, stacking and rounding. Housing uses the same evaluation for the whole display value, fractional growth calculation and optional source breakdown. Stateful abilities use their domain transitions.
+Installed policy definitions supply eligibility and effects from the validated ruleset. Installed wonder definitions supply placement, ordinary effects and completion grants. The snapshot fingerprint covers these definitions and a mechanics revision. Snapshot schema 12 introduced per-wonder builder charge grants. The current schema 13 also records accepted agreement identities, and the mechanics revision prevents resuming snapshots under changed transition rules. Unit production and housing accept typed, source-tagged contributions and own applicability, stacking and rounding. Housing uses the same evaluation for the whole display value, fractional growth calculation and optional source breakdown. Stateful abilities use their domain transitions.
 
 Keep the typed stores and ordered iteration. Batch derived work within a decision frame or settlement when callers share inputs. Existing frame and power timings provide examples of this approach. Consider persistent indexes only when a representative measurement identifies a repeated scan and the owning transition can maintain its invariants.
+
+
+Shared resource queries own physical connections, domestic luxury sources,
+available copies and export capacity. Strategic stockpiles and explicit grants
+remain stored balances. Luxury leases are commitments in the accepted agreement,
+so source loss, imports, exports and expiry derive current availability without
+transferring fictitious permanent stock. Both directional treaty baskets carry
+their accepted offer identity. Interruption cancels that agreement, and supply
+allocation follows actual acceptance order. Resource definitions own generation
+eligibility through terrain, feature and hill alternatives.
+
+Military defeat has a single transition that retains immutable killer and victim
+facts, applies direct rewards, removes the defeated entity and dispatches semantic
+consequences. Damage, encounter experience and battle accounting belong to the
+encounter. Surviving-unit healing and capture eligibility remain distinct from
+owner rewards. Attack method distinguishes ordinary ranged fire, bombardment,
+air combat and city fire independently of the unit's promotion class.
+
+Contextual movement adjusts the budget and granted allowance before paying the
+prepared step's cost and applying stops. Emergency start and resolution reconcile
+their grant changes, including deadline cleanup. Plot ownership changes use one
+lifecycle operation that adjusts stationed units while callers retain the rules
+for city territory membership. The operation covers conquest, razing, border
+claims and culture bombs. These transitions maintain existing authoritative
+movement facts without introducing a persistent query cache.
