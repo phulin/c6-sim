@@ -185,7 +185,7 @@ pub fn venue(game: &Game, unit: UnitId) -> Option<Venue> {
         .and_then(|d| game.districts.get(d))
         .filter(|d| !d.pillaged)
     {
-        let has_building = |keys: &[&str]| keys.iter().any(|k| d.building_operational(*k));
+        let has_building = |keys: &[&str]| keys.iter().any(|k| d.building_operational(k));
         let level = match d.kind.as_str() {
             "theater_square" if has(Promotion::GlamRock) => 2,
             "entertainment_complex" if has(Promotion::ArenaRock) => 2,
