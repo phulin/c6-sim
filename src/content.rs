@@ -1312,6 +1312,7 @@ pub fn stock_ruleset() -> Ruleset {
         rules.units.insert(
             id.into(),
             UnitDef {
+                support_aura: None,
                 free_disembark: false,
                 naval_prize_capture: false,
                 knockback: false,

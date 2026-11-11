@@ -877,7 +877,19 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 &b,
                 Some(a.owner),
             );
-            let delta = strength(&a) + civ_a - civ_b
+            let aura_a = crate::unit_auras::strength_bonus(
+                rules,
+                game,
+                attacker,
+                crate::unit_auras::Strength::Religious,
+            );
+            let aura_b = crate::unit_auras::strength_bonus(
+                rules,
+                game,
+                defender,
+                crate::unit_auras::Strength::Religious,
+            );
+            let delta = strength(&a) + civ_a - civ_b + aura_a - aura_b
                 + strength_bonus(rules, game, &a)
                 + tactical_strength(rules, game, attacker, defender, false)
                 + crate::diplomacy::alliance_religious_combat_bonus(

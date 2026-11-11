@@ -1951,6 +1951,12 @@ fn install_units(r: &mut Ruleset) {
             "war_cart" => d.class = UnitClass::HeavyCavalry,
             _ => {}
         }
+        d.support_aura = (id == "tagma").then_some(UnitSupportAura {
+            range: 1,
+            recipient_domain: Domain::Land,
+            combat_strength: 4,
+            religious_strength: 4,
+        });
         d.free_disembark = id == "redcoat";
         d.move_and_fire = id == "domrey";
         d.exerts_zone_of_control = id == "domrey";

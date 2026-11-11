@@ -378,14 +378,7 @@ pub fn strength(
     }) {
         bonus -= 5;
     }
-    if g.units.iter().any(|(_, v)| {
-        v.owner == u.owner
-            && v.kind == "tagma"
-            && v.plot != u.plot
-            && g.board.distance(u.plot, v.plot).is_some_and(|d| d <= 1)
-    }) {
-        bonus += 4;
-    }
+    bonus += crate::unit_auras::strength_bonus(r, g, id, crate::unit_auras::Strength::Combat);
     if u.kind == "llanero" {
         bonus += 2 * g
             .units

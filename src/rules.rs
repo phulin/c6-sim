@@ -68,8 +68,19 @@ pub enum UnitAcquisition {
     PurchaseOnly,
     GrantedOnly,
 }
+/// Bounded same-owner support aura; overlapping sources use the strongest effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnitSupportAura {
+    pub range: u32,
+    pub recipient_domain: Domain,
+    pub combat_strength: i32,
+    pub religious_strength: i32,
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
+    /// Contextual support for other units, including a different unit on this hex.
+    #[serde(default)]
+    pub support_aura: Option<UnitSupportAura>,
     /// Water-to-land steps have zero movement price; embarkation is unaffected.
     #[serde(default)]
     pub free_disembark: bool,

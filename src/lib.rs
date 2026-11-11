@@ -64,3 +64,5 @@ pub mod unit_economy;
 pub mod founding;
 
 pub mod formation_production;
+
+pub mod unit_auras;
