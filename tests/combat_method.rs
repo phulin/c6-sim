@@ -1,0 +1,325 @@
+//! Public-rule profile: ranged-defense promotions exclude bombard damage.
+//! Fighter strikes use ranged strength; bomber strikes use bombard strength.
+//! See docs/tactics.md for public references; these are simulator regressions.
+use c6_sim::{
+    air,
+    content::stock_ruleset,
+    engine::{AttackTarget, Command, Simulator},
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    tactics::{self, AttackMethod, CombatContext},
+};
+use std::sync::Arc;
+
+fn fixture() -> (Ruleset, Game) {
+    let mut rules = stock_ruleset();
+    air::install_rules(&mut rules);
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.units = Default::default();
+    for (_, p) in game.players.iter_mut() {
+        p.units.clear();
+        p.visible
+            .extend((0..game.board.plots.len()).map(|n| PlotId(n as u32)));
+    }
+    for p in &mut game.board.plots {
+        p.terrain = Terrain::Grassland;
+        p.feature = None;
+        p.hills = false;
+        p.owner = None;
+    }
+    game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    (rules, game)
+}
+fn unit(rules: &Ruleset, game: &mut Game, owner: u32, kind: &str, plot: PlotId) -> UnitId {
+    let id = game.units.insert(Unit {
+        owner: PlayerId(owner),
+        kind: kind.into(),
+        plot,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(rules.units[kind].movement),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    game.players
+        .get_mut(PlayerId(owner))
+        .unwrap()
+        .units
+        .push(id);
+    id
+}
+fn city(game: &mut Game, owner: u32, plot: PlotId) -> CityId {
+    let id = game.cities.insert(City {
+        owner: PlayerId(owner),
+        founder: PlayerId(owner),
+        plot,
+        hp: 200,
+        walls: 100,
+        population: 3,
+        ..Default::default()
+    });
+    game.players
+        .get_mut(PlayerId(owner))
+        .unwrap()
+        .cities
+        .push(id);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.city = Some(id);
+    tile.owner = Some(PlayerId(owner));
+    id
+}
+#[test]
+fn ranged_defense_depends_on_method_not_attacker_class() {
+    let (rules, mut game) = fixture();
+    let to = game.board.neighbors(PlotId(0))[0];
+    // Deliberately retain a siege-class opponent throughout: the encounter
+    // method, rather than that class, controls ranged-defense promotions.
+    let enemy = unit(&rules, &mut game, 0, "catapult", PlotId(0));
+    for (kind, promotion, bonus) in [
+        ("warrior", "tortoise", 10),
+        ("heavy_chariot", "barding", 7),
+        ("galley", "reinforced_hull", 10),
+    ] {
+        let defender = unit(&rules, &mut game, 1, kind, to);
+        game.units
+            .get_mut(defender)
+            .unwrap()
+            .promotions
+            .insert(promotion.into());
+        for method in [
+            AttackMethod::Melee,
+            AttackMethod::Ranged,
+            AttackMethod::Bombard,
+            AttackMethod::CityRanged,
+            AttackMethod::AirRanged,
+            AttackMethod::AirBombard,
+            AttackMethod::AirInterception,
+            AttackMethod::AntiAir,
+        ] {
+            let context = CombatContext {
+                attacking: false,
+                method,
+                opponent: Some(enemy),
+                target_city: None,
+                from: PlotId(0),
+                to,
+            };
+            let expected = if matches!(
+                method,
+                AttackMethod::Ranged | AttackMethod::CityRanged | AttackMethod::AirRanged
+            ) {
+                bonus
+            } else {
+                0
+            };
+            assert_eq!(
+                tactics::combat_modifier(&rules, &game, defender, &context),
+                expected,
+                "{promotion}: {method:?}"
+            );
+            assert_eq!(
+                tactics::combat_modifier(
+                    &rules,
+                    &game,
+                    defender,
+                    &CombatContext {
+                        attacking: true,
+                        ..context
+                    }
+                ),
+                0
+            );
+        }
+    }
+}
+#[test]
+fn city_attack_method_and_target_city_are_distinct() {
+    let (rules, mut game) = fixture();
+    let id = unit(&rules, &mut game, 0, "archer", PlotId(0));
+    game.units
+        .get_mut(id)
+        .unwrap()
+        .promotions
+        .insert("emplacement".into());
+    let context = CombatContext {
+        attacking: false,
+        method: AttackMethod::Ranged,
+        target_city: Some(CityId(999)),
+        opponent: None,
+        from: PlotId(1),
+        to: PlotId(0),
+    };
+    assert_eq!(tactics::combat_modifier(&rules, &game, id, &context), 0);
+    assert_eq!(
+        tactics::combat_modifier(
+            &rules,
+            &game,
+            id,
+            &CombatContext {
+                method: AttackMethod::CityRanged,
+                target_city: None,
+                ..context
+            }
+        ),
+        10
+    );
+    let enemy = unit(&rules, &mut game, 1, "archer", PlotId(1));
+    game.units.get_mut(id).unwrap().promotions.clear();
+    game.units
+        .get_mut(id)
+        .unwrap()
+        .promotions
+        .insert("battlecry".into());
+    assert_eq!(
+        tactics::combat_modifier(
+            &rules,
+            &game,
+            id,
+            &CombatContext {
+                method: AttackMethod::Bombard,
+                opponent: Some(enemy),
+                ..context
+            }
+        ),
+        7,
+        "Battlecry targets promotion class, not attack method"
+    );
+}
+#[test]
+fn normal_unit_orders_distinguish_ranged_bombard_and_naval_ranged() {
+    for (attacker_kind, defender_kind, promotion, protects, naval) in [
+        ("archer", "warrior", "tortoise", true, false),
+        ("catapult", "warrior", "tortoise", false, false),
+        ("warrior", "warrior", "tortoise", false, false),
+        ("quadrireme", "galley", "reinforced_hull", true, true),
+    ] {
+        let (mut rules, mut game) = fixture();
+        let to = game.board.neighbors(PlotId(0))[0];
+        if naval {
+            for plot in [PlotId(0), to] {
+                game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+            }
+        }
+        let def = rules.units.get_mut(attacker_kind).unwrap();
+        def.melee = 40;
+        if def.ranged > 0 {
+            def.ranged = 40;
+        }
+        if def.bombard > 0 {
+            def.bombard = 40;
+        }
+        rules.units.get_mut(defender_kind).unwrap().melee = 40;
+        let attacker = unit(&rules, &mut game, 0, attacker_kind, PlotId(0));
+        let defender = unit(&rules, &mut game, 1, defender_kind, to);
+        let mut plain = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        let mut promoted = Simulator {
+            rules: plain.rules.clone(),
+            game: plain.game.clone(),
+        };
+        promoted
+            .game
+            .units
+            .get_mut(defender)
+            .unwrap()
+            .promotions
+            .insert(promotion.into());
+        let before = plain.game.rng.clone();
+        plain.decision();
+        assert_eq!(before, plain.game.rng);
+        let command = Command::Attack {
+            attacker,
+            target: AttackTarget::Unit(defender),
+        };
+        plain.execute(PlayerId(0), command.clone()).unwrap();
+        promoted.execute(PlayerId(0), command).unwrap();
+        let hp = |s: &Simulator| s.game.units.get(defender).unwrap().hp;
+        if protects {
+            assert!(hp(&promoted) > hp(&plain), "{attacker_kind}");
+        } else {
+            assert_eq!(hp(&promoted), hp(&plain), "{attacker_kind}");
+        }
+        assert_eq!(plain.game.rng, promoted.game.rng);
+    }
+}
+#[test]
+fn city_fire_applies_ranged_and_city_specific_defenses() {
+    for (kind, promotion) in [("warrior", "tortoise"), ("archer", "emplacement")] {
+        let (rules, mut game) = fixture();
+        let to = game.board.neighbors(PlotId(0))[0];
+        let city = city(&mut game, 0, PlotId(0));
+        game.systems
+            .tactics
+            .strongest_ranged
+            .insert(PlayerId(0), 40);
+        let defender = unit(&rules, &mut game, 1, kind, to);
+        let mut promoted = game.clone();
+        promoted
+            .units
+            .get_mut(defender)
+            .unwrap()
+            .promotions
+            .insert(promotion.into());
+        let command = tactics::Command::CityRangedAttack {
+            city,
+            target: defender,
+        };
+        tactics::validate(&rules, &game, PlayerId(0), &command).unwrap();
+        tactics::apply(&rules, &mut game, PlayerId(0), command.clone());
+        tactics::apply(&rules, &mut promoted, PlayerId(0), command);
+        assert!(promoted.units.get(defender).unwrap().hp > game.units.get(defender).unwrap().hp);
+        assert_eq!(game.rng, promoted.rng);
+    }
+}
+#[test]
+fn air_orders_use_fighter_ranged_and_bomber_bombard_methods() {
+    for (kind, protects) in [("fighter", true), ("bomber", false)] {
+        let (mut rules, mut game) = fixture();
+        let to = game.board.neighbors(PlotId(0))[0];
+        city(&mut game, 0, PlotId(0));
+        let def = rules.units.get_mut(kind).unwrap();
+        if def.ranged > 0 {
+            def.ranged = 40;
+        }
+        if def.bombard > 0 {
+            def.bombard = 40;
+        }
+        rules.units.get_mut("warrior").unwrap().melee = 40;
+        let aircraft = unit(&rules, &mut game, 0, kind, PlotId(0));
+        let defender = unit(&rules, &mut game, 1, "warrior", to);
+        air::reconcile(&rules, &mut game);
+        let mut promoted = game.clone();
+        promoted
+            .units
+            .get_mut(defender)
+            .unwrap()
+            .promotions
+            .insert("tortoise".into());
+        let command = air::Command::Strike {
+            unit: aircraft,
+            target: air::Target::Unit(defender),
+        };
+        air::validate(&rules, &game, PlayerId(0), &command).unwrap();
+        air::apply(&rules, &mut game, PlayerId(0), command.clone());
+        air::apply(&rules, &mut promoted, PlayerId(0), command);
+        let hp = |g: &Game| g.units.get(defender).unwrap().hp;
+        if protects {
+            assert!(hp(&promoted) > hp(&game), "{kind}");
+        } else {
+            assert_eq!(hp(&promoted), hp(&game), "{kind}");
+        }
+        assert_eq!(game.rng, promoted.rng);
+    }
+}

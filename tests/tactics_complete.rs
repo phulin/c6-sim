@@ -6,7 +6,7 @@ use c6_sim::{
     rules::{Ruleset, UnitClass},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
-    tactics::{self, CombatContext, Command, EngineerWork, PillageTarget},
+    tactics::{self, AttackMethod, CombatContext, Command, EngineerWork, PillageTarget},
 };
 use std::sync::Arc;
 fn fixture() -> (Ruleset, Game) {
@@ -154,7 +154,7 @@ fn conditional_promotions_do_not_leak_to_other_targets() {
     ]);
     let ctx = CombatContext {
         attacking: true,
-        ranged: true,
+        method: AttackMethod::Ranged,
         target_city: None,
         opponent: Some(enemy),
         from: PlotId(0),
@@ -489,7 +489,7 @@ fn gdr_automatic_tech_effects_require_the_owner_technology() {
     let enemy = unit(&mut g, 1, "warrior", to);
     let ctx = CombatContext {
         attacking: true,
-        ranged: true,
+        method: AttackMethod::Ranged,
         target_city: Some(CityId(999)),
         opponent: None,
         from: PlotId(0),

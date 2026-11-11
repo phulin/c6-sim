@@ -349,8 +349,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
         Command::CityRangedAttack { city, target } => {
             let city_plot = game.cities.get(city).unwrap().plot;
-            let strength = city_ranged_strength(rules, game, city);
             let defender = game.units.get(target).unwrap();
+            let strength = city_ranged_strength(rules, game, city)
+                + crate::congress::emergency_city_strike_bonus(game, actor, defender.owner);
             let defense = crate::query::unit_stats(rules, game, target).unwrap().melee
                 + combat_modifier(
                     rules,
@@ -358,7 +359,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                     target,
                     &CombatContext {
                         attacking: false,
-                        ranged: true,
+                        method: AttackMethod::CityRanged,
                         target_city: Some(city),
                         opponent: None,
                         from: city_plot,

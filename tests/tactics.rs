@@ -307,7 +307,10 @@ fn formation_unlock_bonus_and_escort_cleanup() {
         .insert("nationalism".into());
     act(&r, &mut g, cmd);
     assert!(!g.units.contains(b));
-    assert_eq!(tactics::combat_bonus(&r, &g, a, None, true, false), 10);
+    assert_eq!(
+        tactics::combat_bonus(&r, &g, a, None, true, tactics::AttackMethod::Melee),
+        10
+    );
     let c = unit(&mut g, 0, "builder", 0);
     act(
         &r,
@@ -337,8 +340,14 @@ fn class_promotions_are_explicit_and_conditional() {
             promotion: "tortoise".into(),
         },
     );
-    assert_eq!(tactics::combat_bonus(&r, &g, a, Some(b), false, true), 10);
-    assert_eq!(tactics::combat_bonus(&r, &g, a, Some(b), true, false), 0);
+    assert_eq!(
+        tactics::combat_bonus(&r, &g, a, Some(b), false, tactics::AttackMethod::Ranged),
+        10
+    );
+    assert_eq!(
+        tactics::combat_bonus(&r, &g, a, Some(b), true, tactics::AttackMethod::Melee),
+        0
+    );
     g.units.get_mut(a).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
     g.units.get_mut(a).unwrap().experience = 50;
     assert!(
@@ -481,7 +490,10 @@ fn army_merges_three_and_uses_seventeen_strength() {
     g.units.get_mut(a).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
     act(&r, &mut g, Command::FormFormation { unit: a, other: c });
     assert_eq!(tactics::formation(&g, a), 3);
-    assert_eq!(tactics::combat_bonus(&r, &g, a, None, true, false), 17);
+    assert_eq!(
+        tactics::combat_bonus(&r, &g, a, None, true, tactics::AttackMethod::Melee),
+        17
+    );
     assert_eq!(g.units.len(), 1);
 }
 #[test]

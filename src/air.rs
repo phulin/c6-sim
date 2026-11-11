@@ -332,7 +332,11 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 let defender_owner = target_info(game, &target).unwrap().0;
                 let ctx = crate::tactics::CombatContext {
                     attacking: true,
-                    ranged: true,
+                    method: if fighter {
+                        crate::tactics::AttackMethod::AirRanged
+                    } else {
+                        crate::tactics::AttackMethod::AirBombard
+                    },
                     target_city: match target {
                         Target::City(c) => Some(c),
                         _ => None,
@@ -508,6 +512,11 @@ fn intercept(
             .aircraft
             .get(&id)
             .filter(|a| a.patrol.is_some() && !a.intercepted);
+        let method = if patrol.is_some() {
+            crate::tactics::AttackMethod::AirInterception
+        } else {
+            crate::tactics::AttackMethod::AntiAir
+        };
         let strength = patrol.map_or_else(
             || aa_strength(rules, u),
             |_| crate::query::unit_stats(rules, game, id).unwrap().melee,
@@ -531,7 +540,7 @@ fn intercept(
                     id,
                     &crate::tactics::CombatContext {
                         attacking: true,
-                        ranged: true,
+                        method,
                         target_city: None,
                         opponent: Some(attacker),
                         from: u.plot,
@@ -543,12 +552,14 @@ fn intercept(
         };
         if strength > 0
             && game.board.distance(u.plot, plot).is_some_and(|d| d <= 1)
-            && best.is_none_or(|(_, s)| strength > s)
+            && best.is_none_or(|(_, s, _)| strength > s)
         {
-            best = Some((id, strength));
+            best = Some((id, strength, method));
         }
     }
-    let Some((id, strength)) = best else { return 0 };
+    let Some((id, strength, method)) = best else {
+        return 0;
+    };
     let Some(u) = game.units.get(attacker) else {
         return 0;
     };
@@ -562,7 +573,7 @@ fn intercept(
             attacker,
             &crate::tactics::CombatContext {
                 attacking: false,
-                ranged: true,
+                method,
                 target_city: None,
                 opponent: Some(id),
                 from: plot,

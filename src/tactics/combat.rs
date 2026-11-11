@@ -1,9 +1,40 @@
 //! Conditional promotion effects and support auras. All queries are pure.
 use super::*;
+/// The method used by the initiating side, shared by both sides of an encounter.
+/// Unit promotion class is separate: naval ranged fire is Ranged, not Bombard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttackMethod {
+    Melee,
+    Ranged,
+    Bombard,
+    CityRanged,
+    AirRanged,
+    AirBombard,
+    AirInterception,
+    AntiAir,
+}
+impl AttackMethod {
+    /// Ranged-defense promotions protect against ordinary unit/city fire and fighter strikes,
+    /// not siege/air bombardment, interception, or anti-air fire.
+    pub fn is_ranged(self) -> bool {
+        matches!(self, Self::Ranged | Self::CityRanged | Self::AirRanged)
+    }
+    /// Derive an ordinary unit order's method from its effective attack strengths.
+    /// Dedicated air orders provide their method explicitly.
+    pub fn unit_attack(ranged: i32, bombard: i32) -> Self {
+        if bombard > 0 && bombard >= ranged {
+            Self::Bombard
+        } else if ranged > 0 {
+            Self::Ranged
+        } else {
+            Self::Melee
+        }
+    }
+}
 #[derive(Clone, Copy, Debug)]
 pub struct CombatContext {
     pub attacking: bool,
-    pub ranged: bool,
+    pub method: AttackMethod,
     pub target_city: Option<CityId>,
     pub opponent: Option<UnitId>,
     pub from: PlotId,
@@ -58,10 +89,10 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             {
                 7
             }
-            "tortoise" if !ctx.attacking && ctx.ranged => 10,
+            "tortoise" if !ctx.attacking && ctx.method.is_ranged() => 10,
             "zweihander" if class == Some(UnitClass::AntiCavalry) => 7,
             "urban_warfare" if district => 10,
-            "volley" if ctx.attacking && ctx.ranged && land => 5,
+            "volley" if ctx.attacking && ctx.method.is_ranged() && land => 5,
             "garrison"
                 if own_tile.is_some_and(|p| {
                     p.district.is_some()
@@ -71,9 +102,13 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             {
                 10
             }
-            "arrow_storm" if ctx.attacking && ctx.ranged && (land || sea) => 7,
-            "incendiaries" if ctx.attacking && ctx.ranged && ctx.target_city.is_some() => 7,
-            "emplacement" if !ctx.attacking && ctx.target_city.is_some() => 10,
+            "arrow_storm" if ctx.attacking && ctx.method.is_ranged() && (land || sea) => 7,
+            "incendiaries"
+                if ctx.attacking && ctx.method.is_ranged() && ctx.target_city.is_some() =>
+            {
+                7
+            }
+            "emplacement" if !ctx.attacking && ctx.method == AttackMethod::CityRanged => 10,
             "echelon" if cavalry => 5,
             "thrust" if class == Some(UnitClass::Melee) => 5,
             "schiltron" if !ctx.attacking && class == Some(UnitClass::Melee) => 10,
@@ -97,7 +132,7 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             }
             "spiking_the_guns" if class == Some(UnitClass::Siege) => 7,
             "charge" if ctx.attacking && enemy.is_some_and(|e| e.fortified) => 10,
-            "barding" if !ctx.attacking && ctx.ranged => 7,
+            "barding" if !ctx.attacking && ctx.method.is_ranged() => 7,
             "marauding" if enemy.is_some() && district => 7,
             "rout" if enemy.is_some_and(|e| e.hp < 100) => 5,
             "armor_piercing" if class == Some(UnitClass::HeavyCavalry) => 7,
@@ -143,7 +178,7 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
                 7
             }
             "embolon" | "line_of_battle" if sea => 7,
-            "reinforced_hull" if !ctx.attacking && ctx.ranged => 10,
+            "reinforced_hull" if !ctx.attacking && ctx.method.is_ranged() => 10,
             "convoy" if escort(game, id).is_some() || formation(game, id) > 1 => 10,
             "creeping_attack" if class == Some(UnitClass::NavalRaider) => 14,
             "bombardment" if ctx.attacking && ctx.target_city.is_some() => 7,
@@ -177,7 +212,26 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
     {
         bonus += 10;
     }
-    bonus + policy_combat_modifier(rules, game, id, ctx)
+    let emergency = rules
+        .units
+        .get(&u.kind)
+        .filter(|d| {
+            !matches!(
+                d.class,
+                UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
+            )
+        })
+        .and_then(|_| {
+            enemy.map(|u| u.owner).or_else(|| {
+                ctx.target_city
+                    .and_then(|id| game.cities.get(id))
+                    .map(|c| c.owner)
+            })
+        })
+        .map_or(0, |owner| {
+            crate::congress::emergency_combat_bonus(game, u.owner, owner)
+        });
+    bonus + policy_combat_modifier(rules, game, id, ctx) + emergency
 }
 pub fn combat_bonus(
     rules: &Ruleset,
@@ -185,7 +239,7 @@ pub fn combat_bonus(
     id: UnitId,
     opponent: Option<UnitId>,
     attacking: bool,
-    ranged: bool,
+    method: AttackMethod,
 ) -> i32 {
     let from = game.units.get(id).map_or(PlotId(0), |u| u.plot);
     let to = opponent
@@ -198,7 +252,7 @@ pub fn combat_bonus(
             id,
             &CombatContext {
                 attacking,
-                ranged,
+                method,
                 target_city: None,
                 opponent,
                 from,
@@ -585,7 +639,9 @@ pub fn policy_combat_modifier(
                     CombatCondition::All => true,
                     CombatCondition::MeleeAttack => {
                         ctx.attacking
-                            && (!ctx.ranged || def.class == UnitClass::Recon)
+                            && (ctx.method == AttackMethod::Melee
+                                || (ctx.method == AttackMethod::Ranged
+                                    && def.class == UnitClass::Recon))
                             && u.kind != "warrior_monk"
                     }
                     CombatCondition::Barbarians => owner

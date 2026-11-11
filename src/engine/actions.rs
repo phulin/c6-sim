@@ -1063,7 +1063,8 @@ fn combat(
 ) {
     let attacker = game.units.get(id).unwrap().clone();
     let def = query::unit_stats(rules, game, id).unwrap();
-    let ranged = def.ranged.max(def.bombard) > 0;
+    let method = crate::tactics::AttackMethod::unit_attack(def.ranged, def.bombard);
+    let ranged = method != crate::tactics::AttackMethod::Melee;
     let (_, plot, _) = target_data(game, &target).unwrap();
     let opponent = match target {
         AttackTarget::Unit(t) => Some(t),
@@ -1075,7 +1076,7 @@ fn combat(
     };
     let attack_ctx = crate::tactics::CombatContext {
         attacking: true,
-        ranged,
+        method,
         target_city,
         opponent,
         from: attacker.plot,
@@ -1118,7 +1119,7 @@ fn combat(
                     *t,
                     &crate::tactics::CombatContext {
                         attacking: false,
-                        ranged,
+                        method,
                         target_city: None,
                         opponent: Some(id),
                         from: attacker.plot,
