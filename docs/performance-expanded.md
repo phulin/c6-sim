@@ -1960,12 +1960,53 @@ latest resolved undertaking once per pair/kind and preserves original callback
 order rather than repeatedly scanning the complete history per row. These are
 behavior and structural checks; no controlled speedup is claimed.
 
-A release build and the seven unfiltered games plus army/worker query probes
-are running against this exact production pin. Logs:
-`/tmp/c6sim-feature-replays-fa0y8qbq`; metadata
-`c6sim-release-5884f73bf3f9`. The build and the named50/kupe50 games have passed;
-the remaining cases have not yet been claimed. CLI SHA-256:
-`a3155ec05e7f40e2f432bdd9513e5f8a681830a42d5fd93fab8e485756c31950`.
-The older release tables above remain measurements of their own source pins.
-Full official gameplay, civilization/leader abilities and optional modes remain
-incomplete; these checks do not establish original-engine equivalence.
+Release validation at this same production pin passed all seven unfiltered games
+and both query probes. Build command: `cargo build --locked --release --bin
+c6-sim --example expansion_bench --example worker_query_bench`; Cargo default
+release profile, `CARGO_INCREMENTAL=0`, shared target and metadata
+`c6sim-release-5884f73bf3f9`. Logs: `/tmp/c6sim-feature-replays-fa0y8qbq`.
+CLI SHA-256: `a3155ec05e7f40e2f432bdd9513e5f8a681830a42d5fd93fab8e485756c31950`.
+Army probe SHA-256: `be51842b1b0d79f36ac0b21598e5afb177e571bde780a93817e832d93c127cd2`.
+Worker probe SHA-256: `32017a5c5c916460c14c3a608a206f7f45df555f1c2adbee4d23301ed017a5bc`.
+
+All games finished with Score at their requested limits. Seed, board dimensions,
+rosters, NPC configuration and CLI flags match the seven-case checkpoint above;
+no case was filtered or shortened.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,476 | 61 | 35.766 | 209.0 |
+| kupe50 | 50 | 7,364 | 53 | 35.011 | 210.3 |
+| named150 | 150 | 24,815 | 111 | 173.357 | 143.1 |
+| unique100 | 100 | 16,189 | 81 | 89.644 | 180.6 |
+| districts100 | 100 | 15,957 | 77 | 88.842 | 179.6 |
+| formations100 | 100 | 16,220 | 77 | 88.819 | 182.6 |
+| dual100 | 100 | 16,282 | 84 | 94.904 | 171.6 |
+
+The army probe passed state/RNG assertions with 200 iterations. Microseconds per
+operation:
+
+| Board | Added / total units | Frame | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3508.0 | 46.9 | 195.0 | 3551.8 | 3845.9 |
+| 24×16 | 128 / 145 | 5318.0 | 102.0 | 1530.3 | 3647.7 | 3141.1 |
+| 36×24 | 0 / 17 | 3730.9 | 114.3 | 236.4 | 5681.7 | 3961.3 |
+| 36×24 | 128 / 145 | 5913.4 | 148.2 | 2159.6 | 6055.5 | 3893.3 |
+
+The worker probe passed state/snapshot/RNG and choice/admission assertions with
+100 iterations. Microseconds per operation:
+
+| Builders | Total units | Builders with choices | Work choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 11746.841 | 2371.943 | NA |
+| 8 | 11 | 8 | 149 | 12709.975 | 3307.705 | 0.980 |
+| 24 | 27 | 24 | 448 | 14496.230 | 4727.944 | 1.417 |
+
+The release cases overlapped off-tree anarchy debug development on the shared
+host; no controlled speedup is claimed. Random self-play and these query probes
+do not systematically exercise populated museums, foreign promise histories or
+tier-four governments; focused action/turn fixtures establish the listed feature
+behavior. Anarchy is excluded from both this source and these results. The older
+release tables remain measurements of their own source pins. Full official
+gameplay, civilization/leader abilities and optional modes remain incomplete;
+these checks do not establish original-engine equivalence.
