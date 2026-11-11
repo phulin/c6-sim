@@ -1189,3 +1189,132 @@ Original/planted Woods history, source-conflicting chop amounts, some wonder
 site/resource behavior, persistent unit orders, and other civ/mode gaps remain
 explicit. These results verify the implemented simulator, not original-engine
 parity or completion of the full game objective.
+
+
+## Standing orders, vegetation history and Mvemba district gifts
+
+Final production source `55221133e56470b2e3105c1fa0bcf2f14da0f98e` contains
+`00a7d1c` forestry/original vegetation, `707810b` standing orders/local Alert/
+Disband, `1c71f70` Mvemba's district Apostles and religious commitments, and
+`a5f941e` separate attention resumption for explicit repairs and spy operations.
+Snapshots require schema **17**, installed definitions and mechanics revision
+**16**. Profile limits remain in [forestry](forestry.md),
+[orders](unit-orders.md) and [Mvemba](mvemba.md); these are independent public-
+description rules, not native parity or full game coverage.
+
+Final validation passed **1,035 tests across 115 targets**, zero failures and
+ignored tests; zero doctests; strict all-target Clippy. Commands:
+
+```sh
+cargo test --locked --all-targets
+cargo test --locked --doc
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked --release --bin c6-sim --example expansion_bench --example worker_query_bench
+```
+
+Selective committed Cargo inputs were exported temporarily and removed after
+completion; builds shared Cargo output with `CARGO_INCREMENTAL=0`, debug checks
+also `CARGO_PROFILE_DEV_DEBUG=0`. Final metadata was
+`-C metadata=c6sim-final-55221133e564` and
+`-C metadata=c6sim-release-55221133e564`. CLI SHA-256:
+`20d2a6461446088ee95b64fdfd0d0511c5250faeb0e00b017b094d7daafb736d`.
+Documentation-only descendants retain these production inputs unchanged.
+
+Initial integrated source `4e0373c229f529de310ccae12b60e7ffed5b5cd3`
+(schema17/mechanics15) ran the complete `--all-targets --no-fail-fast`
+diagnostic: 1,021 passed, 12 failed, zero ignored across 115 targets. Eleven
+failures rejected synthetic terrain rewrites that retained incompatible original
+vegetation history; one expected raw-modifier park Tourism (1,200) rather than
+its derived current Appeal (2,200). The failed targets were capital_identity,
+dual_attack_choice, escort_unique_units, seasteads, tactics, tactics_complete,
+tagma_aura and tourism_complete. `57cd44f` records the semantic fixture updates;
+72 focused tests and matching Clippy passed. No validator relaxation or snapshot
+repair was introduced. The worker probe likewise declares intended original
+history while preparing its synthetic sites (`4e0373c`).
+
+That initial source's CLI SHA-256 was
+`897bfcec3bb6152fc81cf9cad5c4d8dc4bce2e1b5bf635e2582657165f61e246`.
+All seven requested replay cases and both probes passed at that source, despite
+the separate old-fixture diagnostic failure. The first script did not reach
+its doctest or Clippy stages. Final mechanics16 additionally fixes the identified
+attention contract: repair and explicit spy commands clear waiting intent without
+setting activity or changing defense/allowances. New command-level tests prove
+rest/recovery and mission behavior. The final full checks and release batch use
+the committed revised source above.
+
+Alert reuses a temporary borrowed sight context per observer. A targeted debug
+probe compared repeated public `unit_spots` preparation with a prepared matrix
+and actual reconciliation: 96 Alert observers, 192 distant hostile targets,
+three passes, 55,296 tested observer-target pairs. Repeated preparation took
+1,643,563µs; prepared matrix 20,180µs; actual reconciliation 33,816µs. All pair
+counts were zero and orders unchanged. This isolates eliminated repeated full
+unit-stat queries; it is not a release or whole-engine speedup measurement,
+a dense visible-LOS workload, or evidence for a persistent spatial index. The
+retained probe/log are `/tmp/c6sim-alert-density-probe.rs` and
+`/tmp/c6sim-orders-density-probe.log`. Functional order/visibility tests and
+normal release probes remain separate evidence.
+
+
+All seven final release cases completed at their requested round limits. Each
+uses seed 1, 24×16, four majors, two city-states, barbarians enabled, one game,
+`--benchmark --json`; substitute the roster and round limit in this command:
+
+```sh
+target/release/c6-sim --seed 1 --turns 100 --width 24 --height 16 --players 4 --civilizations persia,byzantium,england,rome --city-states 2 --barbarians true --games 1 --benchmark --json
+```
+
+| Roster | Rounds | Actions | Seconds | Actions/s | Score winner | Cities | Units |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rome, Russia, Korea, Japan | 50 | 7,488 | 31.78 | 235.61 | 0 | 6 | 69 |
+| Māori, Russia, Korea, Japan | 50 | 6,655 | 25.32 | 262.84 | 3 | 5 | 40 |
+| Rome, Russia, Korea, Japan | 150 | 24,779 | 141.00 | 175.73 | 0 | 6 | 104 |
+| Mongolia, Portugal, Ottomans, Poland | 100 | 16,135 | 77.86 | 207.24 | 0 | 6 | 75 |
+| Khmer, Phoenicia, Vietnam, Kongo | 100 | 16,198 | 78.84 | 205.46 | 0 | 6 | 76 |
+| England, Zulu, Poland, Mongolia | 100 | 16,122 | 77.22 | 208.79 | 0 | 6 | 76 |
+| Persia, Byzantium, England, Rome | 100 | 16,254 | 78.04 | 208.28 | 0 | 6 | 77 |
+
+All retained seven player records. Each CLI game-result summary matches its
+mechanics15 counterpart, including action count, winner and entity counts; no
+command-by-command trace or full endpoint-state comparison was recorded. These
+single shared-host timings overlapped debug checks for earlier cases. Changed
+menus alter trajectories, and random major policy may explicitly override waiting
+or disband eligible units. This is neither a controlled full-game speedup nor an
+official-rules completeness measurement. Host/compiler remain rustc 1.98.1,
+LLVM 22.1.8, Linux 6.8.0-31-generic x86_64 and the 12-vCPU AMD EPYC 7642 KVM guest.
+
+Both probes completed after all seven final replays:
+
+```sh
+target/release/examples/expansion_bench 200
+target/release/examples/worker_query_bench 100
+```
+
+Army-query microseconds per operation, 200 iterations and fewer snapshot/reload
+calls; legal counts are now 40/192/40/209 after adding unit orders. Pure queries
+preserve full state and RNG; visibility refresh also preserves RNG:
+
+| Board | Added / total units | Frame | Compatibility decision plus rules-aware observation | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 3,223.5 | 4,522.1 | 43.4 | 141.8 | 3,430.2 | 3,389.5 |
+| 24×16 | 128 / 145 | 3,722.1 | 5,432.7 | 52.8 | 1,066.1 | 3,466.5 | 2,774.3 |
+| 36×24 | 0 / 17 | 3,373.8 | 4,987.1 | 97.5 | 161.1 | 5,685.0 | 3,462.2 |
+| 36×24 | 128 / 145 | 3,945.6 | 5,953.5 | 109.6 | 1,461.6 | 5,739.8 | 3,496.9 |
+
+Worker-query microseconds per operation, 100 iterations plus three warmups:
+
+| Builders | Total units | Builders with choices | Construction choices | Frame | Observe | Validate one order |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 10,151.0 | 2,253.8 | — |
+| 8 | 11 | 8 | 149 | 11,895.0 | 3,414.5 | 0.955 |
+| 24 | 27 | 24 | 448 | 13,964.2 | 4,744.5 | 0.912 |
+
+The worker workload remains a synthetic all-research local land fixture, not a
+reachable economy, marine/mountain development, full-turn workload or dense
+late-game airfield/Alert network. It validates every construction choice and
+checks deterministic queries/full state/RNG outside timing. Planting, original
+versus second-growth credits, actual park creation/planting/Tourism, seaside and
+Appeal-yield effects, removal/climate paths, terminal Disband, local/concealed
+Alert, NPC waiting and blocked Mvemba faith commitments have focused command-level
+fixtures beyond these replay states. No persistent query cache, spatial index or
+whole-Game copy was added. Loaded-carrier Disband, documented timing/climate
+profiles, other civ abilities and optional modes remain outside complete support.
