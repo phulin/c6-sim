@@ -46,8 +46,9 @@ See [ordinary Gathering Storm definitions](standard-rules.md),
 for current content and explicit unsupported branches.
 
 Yields and monetary/research/production costs use hundredths: warrior production
-cost `4000` means 40 production. Movement, strength, housing, amenities, population,
-charges and percentage modifiers use whole integers. City-center minimum tile
+cost `4000` means 40 production. Movement definitions use whole points; runtime
+movement budgets and costs use exact quarters. Strength, housing, amenities,
+population, charges and percentage modifiers use whole integers. City-center minimum tile
 yields and freshwater housing are derived by the city query, so the city-center
 district definition contributes zero additional base yield or housing.
 
@@ -60,10 +61,13 @@ placement rule, passive modifier or special action.
 
 The [standard-rules profile](standard-rules.md) documents sourced research costs,
 direct prerequisites, building alternatives/exclusions, districts and ordinary
-improvement research yields. Future research remains a deliberately fixed graph.
-[Research triggers](research-boosts.md) adds typed, executable conditions and
-persistent event history; requirements dependent on unimplemented natural-wonder,
-continent, alliance-level, casus-belli or Rock Band systems stay unavailable.
+improvement research yields. [Future research](future-layout.md) uses a generated,
+persisted per-game layout under the documented sampling profile.
+[Research triggers](research-boosts.md) add typed, executable conditions and
+persistent event history, including current geography and the
+[ordinary alliance, casus-belli and Rock Band consumers](ordinary-boosts.md).
+Each trigger still requires an implemented gameplay consumer; catalog metadata
+alone does not establish support.
 Policies, wonders and unique abilities still have partial modifier coverage.
 
 The executable domain boundaries are described in [coverage](coverage.md), with
@@ -71,8 +75,9 @@ separate documentation for [city economy](city-economy.md), [tactics](tactics.md
 [air and nuclear operations](air.md), [diplomacy and loyalty](diplomacy.md),
 [environment and eras](environment.md), [espionage](espionage.md) and
 [Congress](congress.md). Their presence establishes supported simulator paths,
-not complete official rules. Official scenarios, optional game modes, full
-promotion trees and native save compatibility remain outside this profile.
+not complete official rules. Ordinary promotion trees have executable consumers,
+with conditional effects bounded by the tactics profile. Official scenarios,
+optional game modes and native save compatibility remain unsupported or incomplete.
 
 ## Public references
 

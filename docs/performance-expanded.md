@@ -1779,3 +1779,58 @@ speedup is claimed. All evidence is independent public-description regression,
 not original-engine comparison or native parity. City-state improvement Flight
 tourism and Alcázar automatic fortification are tested off-tree next-batch work,
 excluded from this checkpoint. Full official gameplay coverage remains incomplete.
+
+
+## City-state quests, combat assessment and culture checkpoint
+
+Validated production source: `0fee69653d00ccc8321ca4e5d20d7e6f4a40cfc3`
+on `main`, snapshot schema 24 and mechanics revision 26. This includes
+city-state improvement Flight conversion, definition-owned automatic
+fortification, nearby-outpost quest success/failure lifecycle, shared staged
+combat admission, Biosphère renewable-generation Tourism and cultural-dominance
+trade/spy/loyalty rewards. Major policies remain random; NPC policies are explicit.
+All rules are independently authored from knowledge/public descriptions, with
+source uncertainty documented in their owning feature pages.
+
+`cargo test --locked --all-targets --no-fail-fast` passed **1,294 tests across
+145 targets**, zero failed or ignored. `cargo test --locked --doc` passed with
+zero doctests. `cargo clippy --locked --all-targets -- -D warnings` passed.
+Logs: `/tmp/c6sim-final-check-w514z6jw`. The committed Cargo/src/examples/tests
+export was removed after completion. Shared output used `CARGO_INCREMENTAL=0`,
+`CARGO_PROFILE_DEV_DEBUG=0` and `-C metadata=c6sim-final-0fee69653d00`.
+Compiler: rustc 1.98.1 (`48a229ceaefd4985c50990b14116b6d856af0985`),
+x86_64-unknown-linux-gnu, LLVM 22.1.8; shared host exposes 12 AMD EPYC 7642 CPUs.
+
+The initial combined run at `cc29f6a58f819aa98bdcfe0b0ba2aeaf21bc407f`
+passed 1,291 tests and failed two Winged Hussar discovery assertions across the
+same 145 targets (`/tmp/c6sim-final-check-_7ztlqil`). It stopped before doctests
+and Clippy. Shared melee admission had incorrectly treated missing observed
+terrain as definite impassability. `0fee696` retains complete authoritative
+entry checks and preserves conditional sparse observations. Both original
+Winged Hussar assertions remain unchanged; the additional sparse-knowledge
+regression verifies conditional offers, known blockers and atomic authoritative
+rejection. The earlier city-state-only source `02f4065` also passed all 1,277
+tests/142 targets, doctests and strict Clippy (`/tmp/c6sim-final-check-xn5xna02`).
+These closed debug outputs were reclaimed for disk headroom; source commits and
+result logs remain intact.
+
+Release validation is **in progress**, not a passing result. The runner at this
+same production pin is `/tmp/c6sim-feature-replays-zpnevypc`: default release
+build of CLI, `expansion_bench` and `worker_query_bench`; metadata
+`c6sim-release-0fee69653d00`. It runs the existing seven unshortened seed-1,
+24×16, four-major/two-city-state/barbarian games (`--games 1 --benchmark --json`)
+followed by the army probe with 200 iterations and worker probe with 100.
+Case rosters/limits remain named50 (Rome/Russia/Korea/Japan, 50), kupe50
+(Maori/Russia/Korea/Japan, 50), named150 (Rome/Russia/Korea/Japan, 150),
+unique100 (Mongolia/Portugal/Ottoman/Poland, 100), districts100
+(Khmer/Phoenicia/Vietnam/Kongo, 100), formations100
+(England/Zulu/Poland/Mongolia, 100), and dual100
+(Persia/Byzantium/England/Rome, 100). Build and each actual result are retained
+in that directory; completion and executable hashes must be recorded after the
+runner finishes. No timing or replay success is inferred here.
+
+These tests exercise internal rules, discovery/admission, state/RNG continuity
+and real turn effects; they do not certify every official civilization clause,
+source-conflicting profile, optional mode or full-game equivalence. Archaeologist
+home affiliation/capacity is a prepared off-tree next feature and is excluded
+from this production checkpoint. Full official gameplay coverage remains incomplete.
