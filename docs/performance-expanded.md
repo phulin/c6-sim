@@ -280,6 +280,14 @@ actions in 50 rounds in 31.59 seconds (240.30 actions/s). Player 1 won by Score,
 with six cities and 61 units on the final board. The Palace yields change the
 match trajectory, so this timing measures the resulting workload as played.
 
+With fractional movement at `48abc74b06737a4e349d09fb7752e43430aee67d`, the
+same workload exited with status 2 after 28.74 seconds. The policy chose a
+Stonehenge placement that failed the adjacent-Stone requirement at execution.
+The CLI emitted no terminal outcome or accepted-action count. The pinned
+diagnostic replay identified the choice after 7,181 accepted actions on turn
+46. Russia attempted to build Stonehenge on plot 227 in city 3. Three adjacent
+plots were undiscovered, and none of the adjacent plots contained Stone.
+
 ## Late-game power queries
 
 The `late_power_bench` example builds twelve cities in four power-plant regions
