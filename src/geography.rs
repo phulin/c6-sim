@@ -1200,22 +1200,19 @@ pub fn merge_unit_effects(game: &mut Game, survivor: UnitId, consumed: UnitId) {
     // The surviving unit's own visit identity controls whether the formation may revisit Lysefjord.
     game.systems.geography.fjord_visits.remove(&consumed);
 }
-/// Capital-continent identity follows the original capital even after its capture.
+/// The first capital's continent survives conquest, relocation, and razing.
 pub fn original_capital_continent(game: &Game, actor: PlayerId) -> Option<ContinentId> {
-    let original = game
-        .cities
-        .iter()
-        .find(|(_, c)| c.founder == actor && c.capital)
-        .map(|(_, c)| c.plot);
-    original
+    let player = game.players.get(actor)?;
+    player
+        .capital_identity
+        .map(|identity| identity.first_founded_plot)
         .or_else(|| {
-            game.players
-                .get(actor)
-                .and_then(|p| p.capital)
-                .and_then(|c| game.cities.get(c))
+            player
+                .capital
+                .and_then(|id| game.cities.get(id))
                 .map(|c| c.plot)
         })
-        .and_then(|p| continent(game, p))
+        .and_then(|plot| continent(game, plot))
         .or_else(|| {
             game.systems
                 .geography
@@ -1223,6 +1220,11 @@ pub fn original_capital_continent(game: &Game, actor: PlayerId) -> Option<Contin
                 .get(&actor)
                 .and_then(|k| k.home_continent)
         })
+}
+
+pub(crate) fn current_capital_continent(game: &Game, actor: PlayerId) -> Option<ContinentId> {
+    let city = game.cities.get(game.players.get(actor)?.capital?)?;
+    continent(game, city.plot)
 }
 fn family<'a>(rules: &'a Ruleset, key: &'a str) -> &'a str {
     rules

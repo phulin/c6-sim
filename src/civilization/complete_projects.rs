@@ -40,7 +40,15 @@ pub fn validate_project(r: &Ruleset, g: &Game, city: CityId, kind: &str) -> Resu
         "lijia_food" | "lijia_faith" | "lijia_gold" => has(r, p, Trait::Yongle),
         "court_festival" => has(r, p, Trait::Magnificences),
         "carnival" | "water_carnival" => has(r, p, Trait::Amazon),
-        "move_capital" => has(r, p, Trait::FounderCarthage) && p.capital != Some(city),
+        "move_capital" => has(r, p, Trait::FounderCarthage)
+            && c.founder == c.owner
+            && p.capital != Some(city)
+            && p.capital_identity.is_some()
+            && !p.cities.iter().copied().filter(|id| *id != city).any(|id| {
+                g.cities.get(id).is_some_and(|other| {
+                    matches!(other.production.as_ref(), Some(Production::Project(key)) if key == "move_capital")
+                })
+            }),
         _ => true,
     };
     if allowed {
@@ -49,7 +57,7 @@ pub fn validate_project(r: &Ruleset, g: &Game, city: CityId, kind: &str) -> Resu
         Err("project unavailable to this identity or capital".into())
     }
 }
-pub fn project_completed(r: &Ruleset, g: &mut Game, actor: PlayerId, city: CityId, kind: &str) {
+pub fn project_completed(r: &Ruleset, g: &mut Game, actor: PlayerId, _city: CityId, kind: &str) {
     match kind {
         "court_festival" => {
             let copies = g
@@ -98,38 +106,6 @@ pub fn project_completed(r: &Ruleset, g: &mut Game, actor: PlayerId, city: CityI
                 Class::Musician,
             ] {
                 *p.great_people_points.entry(class.key().into()).or_default() += cost / 5;
-            }
-        }
-        "move_capital" => {
-            let old = g.players.get(actor).and_then(|p| p.capital);
-            if let Some(old) = old {
-                for id in g.cities.get(old).unwrap().districts.clone() {
-                    if let Some(d) = g.districts.get_mut(id) {
-                        d.buildings.remove("palace");
-                    }
-                }
-                g.cities.get_mut(old).unwrap().capital = false;
-            }
-            g.players.get_mut(actor).unwrap().capital = Some(city);
-            g.cities.get_mut(city).unwrap().capital = true;
-            if let Some(id) = g
-                .cities
-                .get(city)
-                .unwrap()
-                .districts
-                .iter()
-                .copied()
-                .find(|id| {
-                    g.districts
-                        .get(*id)
-                        .is_some_and(|d| d.kind == "city_center")
-                })
-            {
-                g.districts
-                    .get_mut(id)
-                    .unwrap()
-                    .buildings
-                    .insert("palace".into());
             }
         }
         _ => {}

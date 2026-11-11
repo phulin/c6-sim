@@ -767,7 +767,7 @@ fn deal_options(
             .filter(|(id, c)| {
                 c.owned.is_some()
                     && c.owner == o.player_id
-                    && !c.capital
+                    && !c.protected_capital
                     && o.player.capital != Some(*id)
                     && c.hp >= 200
                     && !v.eligibility.pending_dispositions.contains(id)

@@ -18,7 +18,7 @@ pub(crate) fn validate(
     }
     match choice {
         CaptureDisposition::Keep => Ok(()),
-        CaptureDisposition::Raze if !c.capital => Ok(()),
+        CaptureDisposition::Raze if !crate::capital::is_protected(game, city) => Ok(()),
         CaptureDisposition::Liberate if c.founder != actor && game.players.contains(c.founder) => {
             Ok(())
         }
@@ -65,9 +65,16 @@ pub(crate) fn apply(
 /// Historical observations remain in fog of war until the observer sees the plots again.
 pub fn raze(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), String> {
     let c = game.cities.get(city).ok_or("unknown city")?;
-    if c.capital {
+    if crate::capital::is_protected(game, city) {
         return Err("original capital cannot be razed".into());
     }
+    let owner = c.owner;
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .cities
+        .retain(|id| *id != city);
+    crate::capital::city_lost(game, owner, city);
     crate::trade::city_removed(game, city);
     crate::culture::on_city_removed(game, city);
     let c = game.cities.remove(city).unwrap();
@@ -91,10 +98,6 @@ pub fn raze(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), String
         }
     }
     for (_, p) in game.players.iter_mut() {
-        p.cities.retain(|id| *id != city);
-        if p.capital == Some(city) {
-            p.capital = p.cities.first().copied();
-        }
         for g in &mut p.governors {
             if g.city == Some(city) {
                 g.city = None;

@@ -214,9 +214,18 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 format!("player {}: duplicate or invalid unit membership", id.0),
             )?;
         }
-        // Capital references preserve the original capital after conquest.
         if let Some(city) = p.capital {
-            require(game.cities.contains(city), "missing capital city")?;
+            require(p.cities.contains(&city), "current capital must be owned")?;
+        }
+        if let Some(identity) = p.capital_identity {
+            require(
+                game.board.get(identity.first_founded_plot).is_some(),
+                "invalid first capital plot",
+            )?;
+            require(
+                game.cities.contains(identity.domination_city),
+                "missing domination capital",
+            )?;
         }
         require(
             (matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities)

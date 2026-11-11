@@ -501,12 +501,18 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
             && !crate::ordinary_content::grievances_do_not_decay(game, g.offender)
         {
             let occupation = |owner, founder| {
-                game.cities
-                    .iter()
-                    .filter(|(_, c)| c.owner == owner && c.founder == founder)
-                    .map(|(_, c)| if c.capital { 3 } else { 1 })
-                    .max()
-                    .unwrap_or(0)
+                if crate::capital::domination_city(game, founder)
+                    .and_then(|city| game.cities.get(city))
+                    .is_some_and(|city| city.owner == owner)
+                {
+                    3
+                } else {
+                    i32::from(
+                        game.cities
+                            .iter()
+                            .any(|(_, city)| city.owner == owner && city.founder == founder),
+                    )
+                }
             };
             let rate = 10 - game.world.era as i32 - occupation(g.offender, g.victim)
                 + occupation(g.victim, g.offender)

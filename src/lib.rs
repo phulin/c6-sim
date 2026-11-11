@@ -32,6 +32,7 @@ pub mod tactics;
 pub mod standard_rules;
 
 pub mod air;
+pub mod capital;
 pub mod city_economy;
 
 pub mod congress;

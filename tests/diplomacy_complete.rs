@@ -589,8 +589,8 @@ fn reciprocal_great_work_exchange_uses_vacated_slots_atomically() {
     let (r, mut g) = fixture();
     let a = city(&mut g, 0, 0, 5);
     let b = city(&mut g, 1, 1, 6);
-    for id in [a, b] {
-        g.cities.get_mut(id).unwrap().capital = true;
+    for (owner, city) in [(PlayerId(0), a), (PlayerId(1), b)] {
+        g.players.get_mut(owner).unwrap().capital = Some(city);
     }
     let slot_a = Slot {
         city: a,

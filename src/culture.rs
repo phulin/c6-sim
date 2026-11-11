@@ -228,7 +228,7 @@ fn owned(game: &Game, actor: PlayerId, city: CityId) -> bool {
 }
 fn building(game: &Game, city: CityId, key: &str) -> bool {
     if key == "palace" {
-        return game.cities.get(city).is_some_and(|c| c.capital);
+        return crate::capital::has_palace(game, city);
     }
     if game.world.wonders.get(key) == Some(&city) {
         return true;

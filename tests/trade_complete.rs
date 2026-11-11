@@ -75,7 +75,6 @@ fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     });
     let c = g.cities.get_mut(id).unwrap();
     c.districts.push(center);
-    c.capital = capital;
     g.board.get_mut(plot).unwrap().city = Some(id);
     g.board.get_mut(plot).unwrap().district = Some(center);
     g.board.get_mut(plot).unwrap().owner = Some(owner);

@@ -137,7 +137,7 @@ Leader “Registered” rows still use their civilization’s available mechanic
 | Suleiman (Muhtesem) | ottoman | Registered | The Magnificent: Golden Age science/culture and non-Golden combat bonus; unsupported. |
 | Cyrus | persia | Registered | Fall of Babylon: surprise-war movement and occupation rules; unsupported. |
 | Nader Shah | persia | Registered | Sword of Persia: full-health combat and conquered-city domestic route yields; unsupported. |
-| Dido | phoenicia | Registered | Founder of Carthage: capital relocation, Government Plaza capacity and Cothon Settlers; unsupported. |
+| Dido | phoenicia | Partial | [Move Capital](capital-identity.md) moves the Palace and an owned domination claim. The Government Plaza adds district production and some trade capacity. |
 | Jadwiga | poland | Registered | Lithuanian Union: culture-bomb conversion, Holy Site adjacency and relic yields; unsupported. |
 | Joao III | portugal | Registered | Porta do Cerco: sight, city-state open borders and meet-civilization trade capacity; unsupported. |
 | Trajan | rome | Partial | Free Monument in founded cities (ancient-start scope). |

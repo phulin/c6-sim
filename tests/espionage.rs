@@ -38,7 +38,6 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
         plot: PlotId(0),
         population: 5,
         loyalty: 100,
-        capital: true,
         hp: 200,
         ..Default::default()
     });
@@ -48,7 +47,6 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
         plot: PlotId(5),
         population: 5,
         loyalty: 100,
-        capital: true,
         hp: 200,
         ..Default::default()
     });

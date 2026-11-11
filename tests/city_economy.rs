@@ -94,7 +94,8 @@ fn food_threshold_and_half_housing_growth_boundaries() {
     assert_eq!(economy::growth_threshold(1), 1500);
     assert_eq!(economy::growth_threshold(2), 2400);
     assert_eq!(economy::growth_threshold(3), 3382);
-    let (rules, mut game, _, city) = fixture();
+    let (rules, mut game, actor, city) = fixture();
+    game.players.get_mut(actor).unwrap().capital = None;
     let center = game.cities.get(city).unwrap().plot;
     game.board.get_mut(center).unwrap().river = false;
     for plot in game.board.neighbors(center) {
@@ -240,6 +241,7 @@ fn center_is_automatic_once_and_population_yields_use_fractional_rates() {
     p.policies.clear();
     p.government.clear();
     p.modifiers.clear();
+    p.capital = None;
     let c = game.cities.get_mut(city).unwrap();
     c.districts.clear();
     c.modifiers.clear();

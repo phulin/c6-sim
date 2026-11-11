@@ -41,7 +41,6 @@ fn fixture() -> (Ruleset, Game, CityId) {
         founder: PlayerId(0),
         plot: PlotId(65),
         population: 15,
-        capital: true,
         territory: [PlotId(65)].into(),
         ..City::default()
     });

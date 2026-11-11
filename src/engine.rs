@@ -7,7 +7,7 @@ pub(crate) use knowledge::observed_primitive_choices;
 mod events;
 pub use events::{Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event};
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
-pub const SNAPSHOT_VERSION: u32 = 9;
+pub const SNAPSHOT_VERSION: u32 = 10;
 mod commands;
 mod turn;
 use crate::{
@@ -167,9 +167,7 @@ pub fn transfer_city(game: &mut Game, city: CityId, new_owner: PlayerId) -> Resu
         .get_mut(old_owner)
         .ok_or("missing previous owner")?;
     old.cities.retain(|c| *c != city);
-    if old.capital == Some(city) {
-        old.capital = old.cities.first().copied();
-    }
+    crate::capital::city_lost(game, old_owner, city);
     for (_, p) in game.players.iter_mut() {
         for g in &mut p.governors {
             if g.city == Some(city) {
@@ -178,16 +176,13 @@ pub fn transfer_city(game: &mut Game, city: CityId, new_owner: PlayerId) -> Resu
             }
         }
     }
-    let new = game.players.get_mut(new_owner).unwrap();
-    new.cities.push(city);
-    if new.capital.is_none() {
-        new.capital = Some(city);
-    }
+    game.players.get_mut(new_owner).unwrap().cities.push(city);
     crate::environment::disconnect_city_power(game, old_owner, city);
     let c = game.cities.get_mut(city).unwrap();
     c.owner = new_owner;
     c.governor = None;
     c.worked_plots.clear();
+    crate::capital::city_gained(game, new_owner, city);
     crate::production::owner_changed(game, city);
     for p in territory {
         game.board.get_mut(p).unwrap().owner = Some(new_owner);

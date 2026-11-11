@@ -1,6 +1,5 @@
 use super::*;
 /// All satisfied conditions in deterministic player/condition order.
-/// Original capital ownership survives conquest through City.capital/founder.
 pub fn victories(game: &Game) -> Vec<Victory> {
     let majors: Vec<_> = game
         .players
@@ -8,25 +7,24 @@ pub fn victories(game: &Game) -> Vec<Victory> {
         .filter(|(_, p)| p.kind == PlayerKind::Major)
         .collect();
     let competing = majors.len() >= 2;
+    let domination_owner = majors.first().and_then(|(_, p)| {
+        let owner = game.cities.get(p.capital_identity?.domination_city)?.owner;
+        majors
+            .iter()
+            .all(|(_, p)| {
+                p.capital_identity
+                    .and_then(|identity| game.cities.get(identity.domination_city))
+                    .is_some_and(|city| city.owner == owner)
+            })
+            .then_some(owner)
+    });
     let mut result = vec![];
     for &(id, p) in &majors {
         if !p.alive {
             continue;
         }
         let mut won = Vec::new();
-        let original_capitals: Vec<_> = majors
-            .iter()
-            .filter_map(|(founder, _)| {
-                game.cities
-                    .iter()
-                    .filter(|(_, c)| c.capital && c.founder == *founder)
-                    .min_by_key(|(city, c)| (c.founded_turn, *city))
-            })
-            .collect();
-        if competing
-            && original_capitals.len() == majors.len()
-            && original_capitals.iter().all(|(_, c)| c.owner == id)
-        {
+        if competing && domination_owner == Some(id) {
             won.push(VictoryKind::Domination);
         }
         if p.space_race.has_arrived() {

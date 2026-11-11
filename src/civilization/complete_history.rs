@@ -24,7 +24,7 @@ pub(crate) fn settle_recurring_yields(r: &Ruleset, g: &mut Game, actor: PlayerId
     let Some(p) = g.players.get(actor).cloned() else {
         return;
     };
-    if has(r, &p, Trait::Kupe) && p.cities.is_empty() {
+    if has(r, &p, Trait::Kupe) && p.capital_identity.is_none() {
         reward(r, g, actor, y(0, 0, 0, 2, 2, 0));
     }
     if has(r, &p, Trait::FoundingFathers) {
@@ -61,7 +61,12 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 }
             }
             if owns(r, g, actor, Trait::Kupe)
-                && g.players.get(actor).is_some_and(|p| p.cities.len() == 1)
+                && g.players
+                    .get(actor)
+                    .and_then(|p| p.capital_identity)
+                    .is_some_and(|identity| {
+                        identity.first_founded_plot == c.plot && identity.domination_city == city
+                    })
             {
                 spawn(r, g, actor, "builder", c.plot);
             }

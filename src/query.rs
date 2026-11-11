@@ -73,7 +73,7 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     total += crate::diplomacy::citystate_housing(game, city_id, total);
     total += crate::diplomacy::special_improvement_housing(game, city_id);
     total += crate::culture::corporation_housing(game, city_id);
-    total += city.housing_bonus;
+    total += city.housing_bonus + i32::from(crate::capital::has_palace(game, city_id));
     total += crate::city_economy::improvement_housing_hundredths(rules, game, city_id) / 100;
     for id in &city.districts {
         if let Some(d) = game.districts.get(*id)
@@ -110,7 +110,7 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(city) = game.cities.get(city) else {
         return 0;
     };
-    let mut total = city.amenities_bonus;
+    let mut total = city.amenities_bonus + 2 * i32::from(crate::capital::has_palace(game, city_id));
     total += luxury_amenities(rules, game, city_id);
     for id in &city.districts {
         if let Some(d) = game.districts.get(*id)
@@ -265,6 +265,15 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
         return Yields::ZERO;
     };
     let mut y = worked_plot_yields(rules, game, id, c.plot);
+    if crate::capital::has_palace(game, id) {
+        y += Yields {
+            production: 200,
+            gold: 500,
+            science: 200,
+            culture: 100,
+            ..Yields::ZERO
+        };
+    }
     for p in crate::city_economy::citizen_tiles(rules, game, id) {
         y += worked_plot_yields(rules, game, id, p);
     }
@@ -941,7 +950,10 @@ pub(crate) fn city_context<'a>(game: &'a Game, city: &City) -> Context<'a> {
         technologies: player.map(|p| &p.technologies),
         civics: player.map(|p| &p.civics),
         at_war: game.players.ids().any(|id| at_war(game, city.owner, id)),
-        capital: city.capital,
+        capital: player
+            .and_then(|p| p.capital)
+            .and_then(|id| game.cities.get(id))
+            .is_some_and(|capital| capital.plot == city.plot),
         population: city.population,
         ..Context::default()
     }

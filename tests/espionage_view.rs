@@ -37,7 +37,6 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
         founder: a,
         plot: PlotId(0),
         population: 5,
-        capital: true,
         hp: 200,
         ..Default::default()
     });
@@ -46,7 +45,6 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
         founder: b,
         plot: PlotId(5),
         population: 5,
-        capital: true,
         hp: 200,
         ..Default::default()
     });

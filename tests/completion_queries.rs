@@ -785,7 +785,6 @@ fn construction_fixture() -> (Ruleset, Game, PlayerId, CityId) {
     let center = PlotId(65);
     let id = city(&mut game, actor, center);
     game.cities.get_mut(id).unwrap().population = 7;
-    game.cities.get_mut(id).unwrap().capital = true;
     let district = game.districts.insert(District {
         city: id,
         plot: center,

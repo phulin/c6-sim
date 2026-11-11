@@ -391,8 +391,8 @@ fn barbarian_auto_razes_nonoriginal_even_if_it_is_the_current_seat() {
     let target = found(&mut sim, PlotId(110));
     let actor = PlayerId(0);
     sim.game.players.get_mut(actor).unwrap().capital = Some(target);
-    assert!(sim.game.cities.get(original).unwrap().capital);
-    assert!(!sim.game.cities.get(target).unwrap().capital);
+    assert!(c6_sim::capital::is_protected(&sim.game, original));
+    assert!(!c6_sim::capital::is_protected(&sim.game, target));
     let barb = barbarian(&mut sim.game);
     let from = sim.game.board.neighbors(PlotId(110))[0];
     let attacker = unit(&mut sim.game, barb, "warrior", from);

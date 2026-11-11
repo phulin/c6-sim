@@ -26,7 +26,6 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
             owner: actor,
             founder: actor,
             plot,
-            capital: true,
             population: 5,
             loyalty: 100,
             territory: [plot].into(),

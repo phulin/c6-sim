@@ -378,7 +378,6 @@ fn add_city(
         plot,
         name: format!("City {}", plot.0),
         population: 3,
-        capital,
         loyalty: 100,
         hp: 200,
         territory: [plot].into(),
@@ -386,8 +385,15 @@ fn add_city(
     });
     let p = game.players.get_mut(owner).unwrap();
     p.cities.push(id);
-    if capital && owner == founder {
-        p.capital = Some(id);
+    if capital {
+        if owner == founder {
+            p.capital = Some(id);
+        }
+        game.players.get_mut(founder).unwrap().capital_identity =
+            Some(c6_sim::capital::CapitalIdentity {
+                first_founded_plot: plot,
+                domination_city: id,
+            });
     }
     let tile = game.board.get_mut(plot).unwrap();
     tile.city = Some(id);
@@ -554,7 +560,11 @@ fn ensure_trade_center(game: &mut Game, city: CityId) {
     game.cities.get_mut(city).unwrap().territory.insert(plot);
     if capital {
         game.players.get_mut(owner).unwrap().capital = Some(city);
-        game.cities.get_mut(city).unwrap().capital = true;
+        game.players.get_mut(owner).unwrap().capital_identity =
+            Some(c6_sim::capital::CapitalIdentity {
+                first_founded_plot: plot,
+                domination_city: city,
+            });
     }
 }
 fn returning_trade_fixture(

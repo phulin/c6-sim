@@ -665,7 +665,7 @@ pub fn housing(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             })
             .count() as i32;
     }
-    if has(r, p, Trait::Kupe) && c.capital {
+    if has(r, p, Trait::Kupe) && crate::capital::has_palace(g, id) {
         out += 3;
     }
     out
@@ -676,7 +676,7 @@ pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
         return 0;
     };
     let mut out = super::complete::amenities(r, g, id);
-    if has(r, p, Trait::Kupe) && c.capital {
+    if has(r, p, Trait::Kupe) && crate::capital::has_palace(g, id) {
         out += 1;
     }
     if has(r, p, Trait::Mayab) {
@@ -699,7 +699,7 @@ pub fn can_work_mountains(r: &Ruleset, p: &Player) -> bool {
     has(r, p, Trait::Mita)
 }
 pub fn founding_population(r: &Ruleset, p: &Player) -> u32 {
-    if has(r, p, Trait::Kupe) && p.cities.is_empty() {
+    if has(r, p, Trait::Kupe) && p.capital_identity.is_none() {
         2
     } else {
         1

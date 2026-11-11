@@ -106,7 +106,7 @@ pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 
         + wall_bonus
         + 2 * districts
         + 3 * i32::from(game.board.get(c.plot).is_some_and(|t| t.hills))
-        + 3 * i32::from(buildings.contains(&"palace"))
+        + 3 * i32::from(crate::capital::has_palace(game, city))
         + crate::diplomacy::combat_bonus(game, city)
         + envoy_bonus
         + policy

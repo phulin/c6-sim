@@ -39,7 +39,6 @@ fn fixture() -> (Ruleset, Game, CityId) {
         plot: PlotId(65),
         population: 10,
         territory: tiles,
-        capital: true,
         loyalty: 100,
         ..City::default()
     });
@@ -607,11 +606,15 @@ fn dark_cards_use_world_era_and_capital_effects_use_current_capital_identity() {
     let former = g.cities.insert(City {
         owner: PlayerId(0),
         founder: PlayerId(1),
-        capital: true,
         plot: PlotId(3),
         ..City::default()
     });
     g.players.get_mut(PlayerId(0)).unwrap().cities.push(former);
+    g.players.get_mut(PlayerId(1)).unwrap().capital_identity =
+        Some(c6_sim::capital::CapitalIdentity {
+            first_founded_plot: PlotId(3),
+            domination_city: former,
+        });
     policies(&mut g, &["god_king"]);
     assert_eq!(ordinary::city_yields(&r, &g, c).gold, 100);
     assert_eq!(ordinary::city_yields(&r, &g, former).gold, 0);

@@ -260,7 +260,6 @@ fn completed_trade_routes_stop_income_and_keep_the_live_trader() {
         });
         let c = game.cities.get_mut(city).unwrap();
         c.districts.push(center);
-        c.capital = capital;
         if capital {
             game.players.get_mut(owner).unwrap().capital = Some(city);
         }

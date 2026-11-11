@@ -490,7 +490,6 @@ fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_
         owner: p,
         founder: p,
         plot: home,
-        capital: true,
         ..Default::default()
     });
     g.players.get_mut(p).unwrap().capital = Some(c);

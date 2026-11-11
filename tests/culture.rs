@@ -32,7 +32,6 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId) {
         founder: actor,
         plot,
         population: 3,
-        capital: true,
         territory: [plot].into(),
         ..City::default()
     });
@@ -191,9 +190,10 @@ fn works_validate_slots_swaps_and_theming() {
     g.turn += 10;
     execute(&r, &mut g, move_to_palace);
     assert!(!culture::themed(&g, city, "art_museum"));
-    g.cities.get_mut(city).unwrap().owner = PlayerId(1);
+    c6_sim::engine::transfer_city(&mut g, city, PlayerId(1)).unwrap();
+    assert!(g.systems.culture.destroyed_works.contains(&0));
     assert_eq!(culture::tourism(&g, PlayerId(0)), 0);
-    assert_eq!(culture::tourism(&g, PlayerId(1)), 600);
+    assert_eq!(culture::tourism(&g, PlayerId(1)), 400);
     assert!(
         culture::validate(
             &r,

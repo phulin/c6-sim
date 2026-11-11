@@ -611,7 +611,7 @@ pub(super) fn apply(
         Command::Attack { attacker, target } => combat(rules, game, attacker, target, &mut events),
         Command::FoundCity { settler, name } => {
             let plot = game.units.get(settler).unwrap().plot;
-            let capital = game.players.get(actor).unwrap().capital.is_none();
+            let first_city = game.players.get(actor).unwrap().capital_identity.is_none();
             let mut territory: BTreeSet<_> = game
                 .board
                 .neighbors(plot)
@@ -642,7 +642,6 @@ pub(super) fn apply(
                 ),
                 hp: 200,
                 loyalty: 100,
-                capital,
                 territory: territory.clone(),
                 founded_turn: game.turn,
                 ..City::default()
@@ -654,7 +653,7 @@ pub(super) fn apply(
                 buildings: civilization::founding_buildings(
                     rules,
                     game.players.get(actor).unwrap(),
-                    capital,
+                    first_city,
                 )
                 .into_iter()
                 .collect(),
@@ -669,11 +668,8 @@ pub(super) fn apply(
             tile.district = Some(district);
             tile.improvement = None;
             tile.feature = None;
-            let p = game.players.get_mut(actor).unwrap();
-            p.cities.push(city);
-            if capital {
-                p.capital = Some(city);
-            }
+            game.players.get_mut(actor).unwrap().cities.push(city);
+            crate::capital::city_founded(game, actor, city);
             remove_unit(game, settler);
             assign_citizens(rules, game, city);
             if game
@@ -1247,7 +1243,7 @@ fn combat(
                     .get(attacker.owner)
                     .is_some_and(|p| p.kind == PlayerKind::Barbarian);
                 if barbarian {
-                    if !game.cities.get(c).unwrap().capital {
+                    if !crate::capital::is_protected(game, c) {
                         super::capture::raze(rules, game, c).expect("non-capital city");
                         // The ruined plot no longer provides a city tile for a ship.
                         advance = rules.units[&attacker.kind].domain != Domain::Sea;
@@ -1488,6 +1484,9 @@ pub(super) fn complete_production(
                 .expect("valid production bank");
             if let Some(project) = crate::space_race::SpaceProject::from_key(&k) {
                 crate::space_race::complete_project(rules, game, actor, project);
+            }
+            if k == "move_capital" {
+                crate::capital::move_capital(game, actor, city);
             }
             events.push(format!("Completed project {k}"));
         }

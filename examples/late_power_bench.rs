@@ -87,7 +87,6 @@ fn fixture(rules: &Ruleset) -> Game {
                 population: 12,
                 hp: 200,
                 loyalty: 100,
-                capital,
                 founded_turn: 1,
                 completed_projects: [(SpaceProject::TerrestrialLaser.key().into(), stations)]
                     .into(),
@@ -97,6 +96,10 @@ fn fixture(rules: &Ruleset) -> Game {
             owner.cities.push(city);
             if capital {
                 owner.capital = Some(city);
+                owner.capital_identity = Some(c6_sim::capital::CapitalIdentity {
+                    first_founded_plot: plot,
+                    domination_city: city,
+                });
             }
             let neighbors = game.board.neighbors(plot);
             let mut industry = vec!["factory"];

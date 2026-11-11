@@ -102,7 +102,7 @@ pub fn city_condition(
             has_building(rules, game, city, a) || has_building(rules, game, city, b)
         }
         CityCondition::ForeignContinent => crate::geography::continent(game, c.plot)
-            .zip(crate::geography::original_capital_continent(game, c.owner))
+            .zip(crate::geography::current_capital_continent(game, c.owner))
             .is_some_and(|(a, b)| a != b),
     }
 }
@@ -289,7 +289,9 @@ pub fn city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
             }
             WonderEffect::GovernorForeignContinentPercent(y)
                 if city_condition(rules, game, city, CityCondition::Governor)
-                    && city_condition(rules, game, city, CityCondition::ForeignContinent) =>
+                    && crate::geography::continent(game, c.plot)
+                        .zip(crate::geography::original_capital_continent(game, c.owner))
+                        .is_some_and(|(a, b)| a != b) =>
             {
                 out += y
             }

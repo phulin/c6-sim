@@ -922,7 +922,7 @@ fn validate_extended_terms(
                         .filter_map(|k| rules.buildings.get(k))
                         .map(|b| b.defense)
                         .sum::<i32>()
-                || c.capital
+                || crate::capital::is_protected(game, *city)
                 || game
                     .players
                     .get(from)

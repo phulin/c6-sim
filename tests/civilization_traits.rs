@@ -45,7 +45,6 @@ fn fixture(civ: &str, leader: &str) -> (Ruleset, Game, PlayerId, CityId) {
         population: 4,
         hp: 200,
         loyalty: 100,
-        capital: true,
         ..City::default()
     });
     let center = game.districts.insert(District {

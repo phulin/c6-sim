@@ -850,7 +850,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                 *actor,
                 HistoricMoment::CityConquered {
                     city: *city,
-                    capital: game.cities.get(*city).is_some_and(|c| c.capital),
+                    capital: crate::capital::has_foreign_major_claim(game, *actor, *city),
                 },
             ));
         }

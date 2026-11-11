@@ -364,7 +364,6 @@ pub fn new_game_with_roster(
                 territory,
                 hp: 200,
                 loyalty: 100,
-                capital: true,
                 founded_turn: 1,
                 ..City::default()
             });
@@ -381,9 +380,8 @@ pub fn new_game_with_roster(
             let t = game.board.get_mut(*start).unwrap();
             t.city = Some(city);
             t.district = Some(district);
-            let player = game.players.get_mut(owner).unwrap();
-            player.cities.push(city);
-            player.capital = Some(city);
+            game.players.get_mut(owner).unwrap().cities.push(city);
+            crate::capital::city_founded(&mut game, owner, city);
             let id = game.units.insert(Unit {
                 owner,
                 kind: "warrior".into(),

@@ -13,11 +13,14 @@ pub struct CityView {
     pub population: u32,
     pub hp: i32,
     pub walls: i32,
+    /// Whether this city is its current owner's seat.
     pub capital: bool,
+    /// Whether this city has a protected capital claim.
+    pub protected_capital: bool,
     pub owned: Option<City>,
 }
 impl CityView {
-    fn new(city: &City, observer: PlayerId) -> Self {
+    fn new(game: &Game, id: CityId, city: &City, observer: PlayerId) -> Self {
         Self {
             owner: city.owner,
             founder: city.founder,
@@ -26,7 +29,8 @@ impl CityView {
             population: city.population,
             hp: city.hp,
             walls: city.walls,
-            capital: city.capital,
+            capital: crate::capital::is_current(game, id),
+            protected_capital: crate::capital::is_protected(game, id),
             owned: (city.owner == observer).then(|| city.clone()),
         }
     }
@@ -343,7 +347,7 @@ pub fn observe(game: &Game, player_id: PlayerId) -> Result<Observation, String> 
         .cities
         .iter()
         .filter(|(_, c)| c.owner == player_id || player.visible.contains(&c.plot))
-        .map(|(id, c)| (id, CityView::new(c, player_id)))
+        .map(|(id, c)| (id, CityView::new(game, id, c, player_id)))
         .collect();
     let units = game
         .units
