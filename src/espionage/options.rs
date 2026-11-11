@@ -6,6 +6,13 @@ pub fn action_options(_rules: &Ruleset, o: &crate::visibility::Observation) -> V
     if !o.player.alive || o.player.kind != PlayerKind::Major {
         return vec![];
     }
+    // Index observer-known city hosts once, with current visible/owned facts taking precedence.
+    let mut hosts: BTreeMap<_, _> = o
+        .known_tiles
+        .values()
+        .filter_map(|p| p.city.map(|city| (city, p.owner)))
+        .collect();
+    hosts.extend(o.cities.iter().map(|(city, c)| (*city, Some(c.owner))));
     let mut out = Vec::new();
     let mut add = |commands: Vec<Command>,
                    conditional: bool,
@@ -32,6 +39,7 @@ pub fn action_options(_rules: &Ruleset, o: &crate::visibility::Observation) -> V
         if s.owner != o.player_id {
             continue;
         }
+        let assessment = assessment::Assessment::observed(o, spy, &hosts);
         if matches!(s.status, MissionState::EscapeChoice { .. }) {
             add(
                 [
@@ -70,21 +78,10 @@ pub fn action_options(_rules: &Ruleset, o: &crate::visibility::Observation) -> V
                 );
             }
             add(
-                o.cities
+                hosts
                     .iter()
-                    .filter(|(_, c)| !o.espionage.barred_hosts.contains(&c.owner))
+                    .filter(|(_, owner)| assessment.travel(true, **owner).is_ok())
                     .map(|(city, _)| *city)
-                    .chain(
-                        o.known_tiles
-                            .values()
-                            .filter(|p| {
-                                p.owner
-                                    .is_none_or(|owner| !o.espionage.barred_hosts.contains(&owner))
-                            })
-                            .filter_map(|p| p.city),
-                    )
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
                     .map(|city| Command::Travel { spy, city })
                     .collect(),
                 true,
@@ -92,89 +89,36 @@ pub fn action_options(_rules: &Ruleset, o: &crate::visibility::Observation) -> V
             );
         }
         if let MissionState::Ready { city, owner } = s.status {
-            let kind = o
-                .known_players
-                .get(&owner)
-                .map_or(PlayerKind::Major, |p| p.kind);
-            let active_here = |mission, district| {
-                o.espionage.agents.values().any(|agent| {
-                matches!(agent.status, MissionState::Active { city: host, mission: active, district: guarded, due, .. }
-                    if host == city && active == mission && due > o.turn && (mission != Mission::Counterspy || guarded == district))
-            })
-            };
-            if o.espionage.barred_hosts.contains(&owner) {
-                continue;
-            }
-            if owner == o.player_id {
-                if o.espionage
-                    .prohibited_missions
-                    .contains(&Mission::Counterspy)
-                {
-                    continue;
-                }
-                add(
-                    std::iter::once(None)
-                        .chain(
-                            o.owned_districts
-                                .iter()
-                                .filter(|(_, d)| {
-                                    d.city == city
-                                        && d.kind != "city_center"
-                                        && crate::production::district_operational(d)
-                                })
-                                .map(|(id, _)| Some(*id)),
-                        )
-                        .filter(|district| !active_here(Mission::Counterspy, *district))
-                        .map(|district| Command::Start {
-                            spy,
-                            mission: Mission::Counterspy,
-                            district,
-                        })
-                        .collect(),
-                    false,
-                    vec![],
-                );
-            } else {
-                let relation = o
-                    .domains
-                    .diplomacy
-                    .as_ref()
-                    .and_then(|d| d.eligibility.peers.get(&owner));
-                let own_suzerain = o.domains.diplomacy.as_ref().is_some_and(|d| {
-                    d.governors_citystates.city_states.iter().any(|state| {
-                        state.player == owner && state.known_suzerain == Some(o.player_id)
-                    })
-                });
-                let mut starts = Vec::new();
-                for definition in MISSIONS {
-                    let mission = definition.mission;
-                    if !host_allows_mission(o.player_id, owner, kind, mission)
-                        || o.espionage.prohibited_missions.contains(&mission)
-                        || mission == Mission::FomentUnrest
-                            && relation.is_some_and(|p| p.relation.friendship)
-                        || mission == Mission::FabricateScandal && own_suzerain
-                        || active_here(mission, None)
-                    {
-                        continue;
-                    }
-                    if let Some(kind) = definition.district {
-                        starts.extend(s.intel.iter().filter(|i| i.kind == kind).map(|i| {
-                            Command::Start {
-                                spy,
-                                mission,
-                                district: Some(i.district),
-                            }
-                        }));
-                    } else {
+            let mut starts = Vec::new();
+            for definition in MISSIONS {
+                // Enumerate the definition's target shape; the assessment owns permission.
+                let candidates = std::iter::once(None)
+                    .filter(|_| definition.district.is_none())
+                    .chain(
+                        o.owned_districts
+                            .iter()
+                            .filter(|(_, d)| {
+                                definition.mission == Mission::Counterspy && d.city == city
+                            })
+                            .map(|(id, _)| Some(*id)),
+                    )
+                    .chain(
+                        s.intel
+                            .iter()
+                            .filter(|d| definition.district == Some(d.kind.as_str()))
+                            .map(|d| Some(d.district)),
+                    );
+                for district in candidates {
+                    if assessment.start(definition.mission, district).is_ok() {
                         starts.push(Command::Start {
                             spy,
-                            mission,
-                            district: None,
+                            mission: definition.mission,
+                            district,
                         });
                     }
                 }
-                add(starts, true, vec![]);
             }
+            add(starts, owner != o.player_id, vec![]);
         }
     }
     add(

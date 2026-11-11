@@ -84,6 +84,7 @@ pub(super) enum PreparedAction<'r, C> {
     Work(workers::Plan),
     Harvest(harvest::Plan<'r>),
     RemoveImprovement(harvest::RemovalPlan),
+    Espionage(crate::espionage::Plan),
     Legacy(C),
 }
 
@@ -489,6 +490,9 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             let plan = crate::air::prepare_airlift(rules, game, actor, *unit, *airport, *plot)?;
             return Ok(PreparedAction::Airlift { plan });
         }
+        Command::System(crate::systems::SystemCommand::Espionage(cmd)) => {
+            return crate::espionage::prepare(rules, game, actor, cmd).map(PreparedAction::Espionage);
+        }
         Command::System(cmd) => crate::systems::validate(rules, game, actor, cmd),
         Command::EndTurn => require(
             obligations(rules, game, actor).is_empty(),
@@ -670,6 +674,9 @@ pub(super) fn apply(
         PreparedAction::Work(plan) => plan.apply(rules, game, actor, &mut events),
         PreparedAction::Harvest(plan) => plan.apply(rules, game, actor, &mut events),
         PreparedAction::RemoveImprovement(plan) => plan.apply(game, &mut events),
+        PreparedAction::Espionage(plan) => {
+            events.extend(crate::espionage::apply_plan(rules, game, actor, plan));
+        }
         PreparedAction::Legacy(command) => apply_legacy(rules, game, actor, command, &mut events),
     }
     AppliedAction { events, movement }

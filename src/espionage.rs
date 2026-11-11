@@ -1,5 +1,6 @@
 //! Approximate espionage with external mission, escape and promotion decisions.
 mod additional_effects;
+mod assessment;
 mod context;
 mod experience;
 mod mechanics;
@@ -373,6 +374,15 @@ pub fn validate(
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
+    prepare(rules, game, actor, cmd).map(|_| ())
+}
+
+pub(crate) fn prepare(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<Plan, String> {
     if !game
         .players
         .get(actor)
@@ -388,7 +398,7 @@ pub fn validate(
             .get(spy)
             .is_some_and(|s| matches!(s.status,MissionState::Captured{captor} if captor==actor))
         {
-            Ok(())
+            Ok(Plan::Decision(cmd.clone()))
         } else {
             Err("not your prisoner".into())
         };
@@ -407,68 +417,36 @@ pub fn validate(
     let s = game.systems.espionage.spies.get(&id);
     match cmd {
         Command::Travel { city, .. } => {
-            if !known_city(game, actor, *city) {
-                return Err("known city required".into());
-            }
-            let c = game.cities.get(*city).unwrap();
-            if !allowed_host(game, actor, c.owner) {
-                return Err("spy cannot deploy to this host".into());
-            }
-            if s.is_some_and(|s| {
-                !matches!(s.status, MissionState::Home | MissionState::Ready { .. })
-            }) {
-                return Err("spy is busy".into());
-            }
+            assessment::Assessment::truth(game, actor, id).travel(
+                known_city(game, actor, *city),
+                game.cities.get(*city).map(|c| c.owner),
+            )?;
+            let owner = game.cities.get(*city).unwrap().owner;
+            let due = game
+                .turn
+                .saturating_add(travel_duration(game, actor, s, owner != actor));
+            return Ok(Plan::Travel {
+                spy: id,
+                city: *city,
+                owner,
+                due,
+            });
         }
         Command::Start {
             mission, district, ..
         } => {
-            let s = s.ok_or("deploy spy first")?;
-            let MissionState::Ready { city, owner } = s.status else {
-                return Err("spy must be established".into());
-            };
-            if game.cities.get(city).is_none_or(|c| c.owner != owner) {
-                return Err("city control changed".into());
-            }
-            let kind = game.players.get(owner).ok_or("missing host")?.kind;
-            if !allowed_host(game, actor, owner)
-                || !host_allows_mission(actor, owner, kind, *mission)
-                || !crate::congress::mission_allowed(game, *mission)
-                || *mission == Mission::FomentUnrest
-                    && game
-                        .diplomacy
-                        .relation(actor, owner)
-                        .is_some_and(|r| r.friendship)
-                || *mission == Mission::FabricateScandal
-                    && crate::diplomacy::suzerain(game, owner) == Some(actor)
-            {
-                return Err("mission unavailable for this host".into());
-            }
-            if game.systems.espionage.spies.iter().any(|(&other, spy)| {
-                other != id && spy.owner == actor
-                    && matches!(spy.status, MissionState::Active { city: host, mission: active, district: guarded, due, .. }
-                        if host == city && active == *mission && due > game.turn
-                        && (*mission != Mission::Counterspy || guarded == *district))
-            }) {
-                return Err("mission already assigned in this city".into());
-            }
-            if *mission == Mission::Counterspy {
-                if district.is_some_and(|id| {
-                    game.districts.get(id).is_none_or(|d| {
-                        d.city != city || !crate::production::district_operational(d)
-                    })
-                }) {
-                    return Err("own functioning district required".into());
-                }
-            } else if let Some(kind) = mission_def(*mission).district {
-                if !district
-                    .is_some_and(|id| s.intel.iter().any(|d| d.district == id && d.kind == kind))
-                {
-                    return Err("reconnoitered mission district required".into());
-                }
-            } else if district.is_some() {
-                return Err("mission does not target a district".into());
-            }
+            let (city, owner) =
+                assessment::Assessment::truth(game, actor, id).start(*mission, *district)?;
+            let duration = mission_duration(rules, game, s.unwrap(), *mission);
+            return Ok(Plan::Start {
+                spy: id,
+                city,
+                owner,
+                mission: *mission,
+                district: *district,
+                duration,
+                due: game.turn.saturating_add(duration),
+            });
         }
         Command::Recall { .. } => {
             if s.is_none_or(|s| {
@@ -503,7 +481,7 @@ pub fn validate(
         }
         Command::Release { .. } => unreachable!(),
     }
-    Ok(())
+    Ok(Plan::Decision(cmd.clone()))
 }
 fn fresh(owner: PlayerId) -> Spy {
     Spy {
@@ -526,39 +504,81 @@ pub(crate) fn return_home(game: &mut Game, spy: UnitId) {
     game.systems.espionage.siphon_turns.remove(&spy);
 }
 
+/// Prepared against the current game and consumed immediately by the engine.
+/// Only mission commitments need payloads; other decisions retain their command.
+pub(crate) enum Plan {
+    Travel {
+        spy: UnitId,
+        city: CityId,
+        owner: PlayerId,
+        due: u32,
+    },
+    Start {
+        spy: UnitId,
+        city: CityId,
+        owner: PlayerId,
+        mission: Mission,
+        district: Option<DistrictId>,
+        duration: u32,
+        due: u32,
+    },
+    Decision(Command),
+}
+
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
-    match cmd {
-        Command::Travel { spy, city } => {
+    let plan = prepare(rules, game, actor, &cmd).expect("espionage command must be validated");
+    apply_plan(rules, game, actor, plan)
+}
+
+pub(crate) fn apply_plan(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    plan: Plan,
+) -> Vec<String> {
+    match plan {
+        Plan::Travel {
+            spy,
+            city,
+            owner,
+            due,
+        } => {
             game.units.get_mut(spy).unwrap().resume_attention();
             initialize(game, spy, actor);
-            let owner = game.cities.get(city).unwrap().owner;
-            let s = &game.systems.espionage.spies[&spy];
-            let due =
-                game.turn
-                    .saturating_add(travel_duration(game, actor, Some(s), owner != actor));
             return_home(game, spy);
             game.systems.espionage.spies.get_mut(&spy).unwrap().status =
                 MissionState::Traveling { city, owner, due };
         }
-        Command::Start {
+        Plan::Start {
             spy,
+            city,
+            owner,
             mission,
             district,
+            duration,
+            due,
         } => {
             game.units.get_mut(spy).unwrap().resume_attention();
-            let s = &game.systems.espionage.spies[&spy];
-            let (city, owner) = location(&s.status).unwrap();
-            let duration = mission_duration(rules, game, s, mission);
             game.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::Active {
                 city,
                 owner,
                 mission,
                 district,
-                due: game.turn.saturating_add(duration),
+                due,
             };
             if mission == Mission::SiphonFunds {
                 game.systems.espionage.siphon_turns.insert(spy, duration);
             }
+        }
+        Plan::Decision(cmd) => apply_decision(rules, game, actor, cmd),
+    }
+    vec!["espionage decision applied".into()]
+}
+
+fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) {
+    match cmd {
+        Command::Travel { .. } | Command::Start { .. } => {
+            unreachable!("mission commitment requires plan")
         }
         Command::Recall { spy } => {
             game.units.get_mut(spy).unwrap().resume_attention();
@@ -604,7 +624,6 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             }
         }
     }
-    vec!["espionage decision applied".into()]
 }
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
     let mut out = vec![];
