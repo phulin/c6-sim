@@ -2246,6 +2246,9 @@ fn install_infrastructure(r: &mut Ruleset) {
             }
             .into();
         }
+        if id == "marae" {
+            d.maintenance = 0;
+        }
         if id == "ordu" {
             d.cavalry_training_movement = 1;
         }

@@ -457,7 +457,7 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     let Some(owner) = p.owner.and_then(|o| g.players.get(o)) else {
         return Yields::ZERO;
     };
-    let mut out = infrastructure_yields(g, id) + super::complete::plot_yields(r, g, id);
+    let mut out = infrastructure_yields(r, g, id) + super::complete::plot_yields(r, g, id);
     let improvement = p.improvement.as_ref().filter(|i| !i.pillaged);
     if has(r, owner, Trait::SongsOfJeli) && improvement.is_some_and(|i| i.kind == "mine") {
         out += y(0, -1, 4, 0, 0, 0);
@@ -878,12 +878,6 @@ fn plot_city(g: &Game, id: PlotId) -> Option<(CityId, &City)> {
         .iter()
         .find(|(_, c)| c.owner == owner && c.territory.contains(&id))
 }
-fn active_building(g: &Game, c: &City, kind: &str) -> bool {
-    c.districts
-        .iter()
-        .filter_map(|id| g.districts.get(*id))
-        .any(|d| d.building_operational(kind))
-}
 fn terrain_diversity(g: &Game, owner: PlayerId) -> i32 {
     if let Some(history) = g
         .systems
@@ -912,7 +906,7 @@ fn terrain_diversity(g: &Game, owner: PlayerId) -> i32 {
     }
     seen.len() as i32
 }
-fn infrastructure_yields(g: &Game, id: PlotId) -> Yields {
+fn infrastructure_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     let Some(p) = g.board.get(id) else {
         return Yields::ZERO;
     };
@@ -931,18 +925,14 @@ fn infrastructure_yields(g: &Game, id: PlotId) -> Yields {
             _ => {}
         }
     }
-    if (p.feature.is_some()
-        || crate::geography::natural_wonder_at(g, id)
-            .is_some_and(|(_, kind)| crate::geography::definition(kind).passable))
-        && p.terrain != Terrain::Mountain
-        && let Some((_, c)) = plot_city(g, id)
-        && active_building(g, c, "marae")
-    {
-        out += y(0, 0, 0, 0, 1, 1);
+    if let Some((city, _)) = plot_city(g, id) {
+        out += crate::ordinary_content::building_feature_plot_yields(r, g, city, id);
     }
     out
 }
-/// Infrastructure tourism includes owned unworked tiles. Values use hundredths like all tourism.
+/// Improvement tourism includes owned unworked tiles, in hundredths.
+/// Building-provided tile tourism is evaluated by `ordinary_content::building_tourism`
+/// with the installed rules definitions.
 pub fn plot_tourism(g: &Game, id: PlotId) -> i32 {
     let Some(p) = g.board.get(id) else { return 0 };
     let Some(owner) = p.owner.and_then(|id| g.players.get(id)) else {
@@ -957,13 +947,6 @@ pub fn plot_tourism(g: &Game, id: PlotId) -> i32 {
             "open_air_museum" => out += 200 * terrain_diversity(g, p.owner.unwrap()),
             _ => {}
         }
-    }
-    if owner.technologies.contains("flight")
-        && (p.feature.is_some() || crate::geography::natural_wonder_at(g, id).is_some())
-        && let Some((_, c)) = plot_city(g, id)
-        && active_building(g, c, "marae")
-    {
-        out += 100;
     }
     out
 }

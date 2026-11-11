@@ -436,16 +436,16 @@ fn marae_feature_yields_and_flight_tourism_need_active_building() {
         100
     );
     assert_eq!(traits::contextual_plot_yields(&rules, &g, plot).faith, 100);
-    assert_eq!(traits::plot_tourism(&g, plot), 0);
+    assert_eq!(c6_sim::ordinary_content::building_tourism(&rules, &g, c), 0);
     g.players
         .get_mut(p)
         .unwrap()
         .technologies
         .insert("flight".into());
-    assert_eq!(traits::plot_tourism(&g, plot), 100);
+    assert_eq!(c6_sim::ordinary_content::building_tourism(&rules, &g, c), 100);
     g.districts.get_mut(d).unwrap().pillaged = true;
     assert_eq!(traits::contextual_plot_yields(&rules, &g, plot).culture, 0);
-    assert_eq!(traits::plot_tourism(&g, plot), 0);
+    assert_eq!(c6_sim::ordinary_content::building_tourism(&rules, &g, c), 0);
 }
 #[test]
 fn chemamull_appeal_placement_rounding_and_flight_are_real_yields() {

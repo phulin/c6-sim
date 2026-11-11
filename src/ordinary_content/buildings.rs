@@ -16,6 +16,10 @@ pub enum BuildingEffect {
     RegionalAmenities { radius: u32, amount: i32 },
     TourismPopulation { population: u32, amount: i32 },
     CoastalWonderTourism(i32),
+    /// Tile yields apply to passable ordinary features and passable natural-wonder tiles.
+    PassableFeatureYields(Yields),
+    /// Per owned feature/natural-wonder tile, including impassable and unworked tiles.
+    FeatureTourismAfterFlight(i32),
     ResourceStockpileCapacity(i32),
     SciencePerCoastLakePair(i32),
     StrategicAccumulationPerLocalType(i32),
@@ -156,6 +160,17 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
         }
     }
     for (key, effects) in [
+        (
+            "marae",
+            vec![
+                PassableFeatureYields(Yields {
+                    culture: 100,
+                    faith: 100,
+                    ..Yields::ZERO
+                }),
+                FeatureTourismAfterFlight(100),
+            ],
+        ),
         ("navigation_school", vec![SciencePerCoastLakePair(100)]),
         (
             "grand_bazaar",
@@ -253,6 +268,44 @@ pub fn ordinary_building_yields(rules: &Ruleset, game: &Game, city: CityId) -> Y
                     .sum::<i32>()
             }
             _ => {}
+        }
+    }
+    out
+}
+/// Marae-style feature yields, also exposed through the contextual tile query.
+/// Ordinary features, volcanic-soil hazard metadata and natural-wonder footprints
+/// retain their distinct state representations. Volcano tiles are impassable;
+/// ice is not represented by the simulator.
+pub fn building_feature_plot_yields(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    plot: PlotId,
+) -> Yields {
+    let Some(c) = game.cities.get(city) else {
+        return Yields::ZERO;
+    };
+    let Some(p) = game.board.get(plot) else {
+        return Yields::ZERO;
+    };
+    let hazard = game.systems.environment.hazards.get(&plot);
+    if p.owner != Some(c.owner)
+        || !c.territory.contains(&plot)
+        || !crate::geography::natural_wonder_at(game, plot).map_or_else(
+            || {
+                (p.feature.is_some() || hazard.is_some_and(|h| h.volcanic_soil))
+                    && !hazard.is_some_and(|h| h.volcano)
+                    && p.terrain != Terrain::Mountain
+            },
+            |(_, kind)| crate::geography::definition(kind).passable,
+        )
+    {
+        return Yields::ZERO;
+    }
+    let mut out = Yields::ZERO;
+    for effect in building_effects(rules, game, city) {
+        if let PassableFeatureYields(yields) = effect {
+            out += yields;
         }
     }
     out
@@ -411,6 +464,30 @@ pub fn building_tourism(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     building_effects(rules, game, city)
         .map(|e| match e {
             TourismPopulation { population, amount } if c.population >= population => amount,
+            FeatureTourismAfterFlight(amount)
+                if game
+                    .players
+                    .get(c.owner)
+                    .is_some_and(|p| p.technologies.contains("flight")) =>
+            {
+                c.territory
+                    .iter()
+                    .filter(|&&plot| {
+                        game.board.get(plot).is_some_and(|p| {
+                            p.owner == Some(c.owner)
+                                && (p.feature.is_some()
+                                    || crate::geography::natural_wonder_at(game, plot).is_some()
+                                    || game
+                                        .systems
+                                        .environment
+                                        .hazards
+                                        .get(&plot)
+                                        .is_some_and(|h| h.volcano || h.volcanic_soil))
+                        })
+                    })
+                    .count() as i32
+                    * amount
+            }
             CoastalWonderTourism(n) => {
                 game.world
                     .wonders

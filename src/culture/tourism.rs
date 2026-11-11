@@ -418,6 +418,9 @@ fn tourism_sources_in(
         })
         .sum::<i64>();
     for &city in p.cities.iter().filter(|&&city| included(city)) {
+        if owned(game, actor, city) {
+            out.secular += i64::from(crate::ordinary_content::building_tourism(rules, game, city));
+        }
         out.secular += i64::from(crate::congress::competition_tourism(rules, game, city));
     }
     let global =
