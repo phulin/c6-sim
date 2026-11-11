@@ -478,6 +478,8 @@ impl ResourceDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GovernmentDef {
+    #[serde(default)]
+    pub abilities: GovernmentAbilities,
     pub name: String,
     pub military_slots: u32,
     pub economic_slots: u32,
@@ -485,6 +487,29 @@ pub struct GovernmentDef {
     pub wildcard_slots: u32,
     pub requirements: Requirements,
     pub modifiers: Vec<Modifier>,
+}
+/// Bounded city/project/resource abilities supplied by the installed government.
+/// Percentages add to their existing yield category before its integer rounding.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GovernmentAbilities {
+    pub unit_combat: Option<GovernmentUnitCombat>,
+    pub power_per_city: u32,
+    pub project_production_percent: i32,
+    pub tourism_percent: i32,
+    /// Hundredths of Culture, per operational specialty district.
+    pub culture_per_specialty_district: i32,
+    pub production_districts: Vec<Key>,
+    pub production_percent_per_district: i32,
+    /// Additional stock per revealed, connected, correctly improved deposit.
+    pub strategic_accumulation_per_improved_deposit: i32,
+}
+/// Installed unit eligibility for an inherent government combat adjustment.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GovernmentUnitCombat {
+    pub strength: i32,
+    pub classes: Vec<UnitClass>,
+    pub excluded_units: Vec<Key>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PolicySlot {

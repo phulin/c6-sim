@@ -2107,26 +2107,33 @@ fn add_governments(r: &mut Ruleset) {
         (
             "digital_democracy",
             "Digital Democracy",
-            "near_future_governance",
+            "digital_democracy",
+            1,
             1,
             3,
-            2,
-            4,
-            Effect::YieldPercent(Yields {
-                culture: 20,
-                ..Yields::ZERO
-            }),
+            5,
+            Effect::Amenities(2),
         ),
         (
             "synthetic_technocracy",
             "Synthetic Technocracy",
-            "near_future_governance",
-            3,
-            3,
+            "synthetic_technocracy",
             1,
             3,
+            1,
+            5,
+            Effect::FlatYields(Yields::ZERO),
+        ),
+        (
+            "corporate_libertarianism",
+            "Corporate Libertarianism",
+            "corporate_libertarianism",
+            3,
+            1,
+            1,
+            5,
             Effect::YieldPercent(Yields {
-                science: 20,
+                science: -10,
                 ..Yields::ZERO
             }),
         ),
@@ -2146,6 +2153,43 @@ fn add_governments(r: &mut Ruleset) {
                 wildcard_slots: wildcard,
                 requirements: requirements("", civic, ""),
                 modifiers: vec![modifier(target, effect)],
+                abilities: match id {
+                    "synthetic_technocracy" => GovernmentAbilities {
+                        power_per_city: 3,
+                        project_production_percent: 30,
+                        tourism_percent: -10,
+                        ..Default::default()
+                    },
+                    "digital_democracy" => GovernmentAbilities {
+                        culture_per_specialty_district: 200,
+                        unit_combat: Some(GovernmentUnitCombat {
+                            strength: -3,
+                            classes: vec![
+                                UnitClass::Melee,
+                                UnitClass::Ranged,
+                                UnitClass::AntiCavalry,
+                                UnitClass::LightCavalry,
+                                UnitClass::HeavyCavalry,
+                                UnitClass::Siege,
+                                UnitClass::Recon,
+                                UnitClass::NavalMelee,
+                                UnitClass::NavalRanged,
+                                UnitClass::NavalRaider,
+                                UnitClass::AirFighter,
+                                UnitClass::AirBomber,
+                            ],
+                            excluded_units: vec!["warrior_monk".into()],
+                        }),
+                        ..Default::default()
+                    },
+                    "corporate_libertarianism" => GovernmentAbilities {
+                        production_districts: vec!["commercial_hub".into(), "encampment".into()],
+                        production_percent_per_district: 10,
+                        strategic_accumulation_per_improved_deposit: 1,
+                        ..Default::default()
+                    },
+                    _ => GovernmentAbilities::default(),
+                },
             },
         );
     }

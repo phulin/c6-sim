@@ -320,7 +320,7 @@ fn installed_custom_effects_and_extra_renewables_are_authoritative() {
         (
             sources.installations,
             sources.cardiff,
-            sources.synthetic_technocracy,
+            sources.government,
             sources.aerospace_contractors
         ),
         (6, 18, 9, 9)

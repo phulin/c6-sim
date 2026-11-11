@@ -835,20 +835,20 @@ pub struct RenewableGeneration {
     /// Subset of installations whose location can generate Tourism.
     pub tourism_installations: u32,
     pub cardiff: u32,
-    pub synthetic_technocracy: u32,
+    pub government: u32,
     pub aerospace_contractors: u32,
 }
 impl RenewableGeneration {
     pub fn total(self) -> u32 {
         self.installations
             .saturating_add(self.cardiff)
-            .saturating_add(self.synthetic_technocracy)
+            .saturating_add(self.government)
             .saturating_add(self.aerospace_contractors)
     }
     pub fn tourism(self) -> u32 {
         self.tourism_installations
             .saturating_add(self.cardiff)
-            .saturating_add(self.synthetic_technocracy)
+            .saturating_add(self.government)
             .saturating_add(self.aerospace_contractors)
     }
 }
@@ -876,15 +876,8 @@ pub fn renewable_generation(rules: &Ruleset, game: &Game, city: CityId) -> Renew
     out.cardiff = crate::diplomacy::citystate_power(game, city);
     out.aerospace_contractors =
         crate::ordinary_content::spaceport_resource_and_power(rules, game, city);
-    out.synthetic_technocracy = if game
-        .players
-        .get(c.owner)
-        .is_some_and(|p| p.government == "synthetic_technocracy")
-    {
-        3
-    } else {
-        0
-    };
+    out.government =
+        crate::government::abilities(rules, game, c.owner).map_or(0, |a| a.power_per_city);
     let percent = crate::ordinary_content::wonder_effects(rules, game, c.owner)
         .fold(100i64, |sum, (_, _, effect)| match effect {
             crate::ordinary_content::WonderEffect::PowerYieldPercent(n) => {
@@ -898,7 +891,7 @@ pub fn renewable_generation(rules: &Ruleset, game: &Game, city: CityId) -> Renew
     out.installations = scale(out.installations);
     out.tourism_installations = scale(out.tourism_installations);
     out.cardiff = scale(out.cardiff);
-    out.synthetic_technocracy = scale(out.synthetic_technocracy);
+    out.government = scale(out.government);
     out.aerospace_contractors = scale(out.aerospace_contractors);
     out
 }

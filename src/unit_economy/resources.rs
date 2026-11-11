@@ -22,6 +22,8 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
     let Some(player) = game.players.get(actor).filter(|player| player.alive) else {
         return income;
     };
+    let government = crate::government::abilities(rules, game, actor)
+        .map_or(0, |a| a.strategic_accumulation_per_improved_deposit);
     let accumulation: Vec<_> = ordinary_content::active_policy_effects(rules, game, actor)
         .filter_map(|effect| match effect {
             PolicyEffect::ResourceAccumulation(keys, amount) => Some((keys, amount)),
@@ -36,7 +38,7 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
         let governor = crate::diplomacy::strategic_extraction_bonus(game, id);
         let competition = crate::congress::resource_accumulation_bonus(rules, game, id);
         for &plot in &city.territory {
-            let Some(_tile) = game
+            let Some(tile) = game
                 .board
                 .get(plot)
                 .filter(|tile| tile.owner == Some(actor))
@@ -62,7 +64,19 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
                 .filter(|(keys, _)| keys.iter().any(|candidate| candidate == key))
                 .map(|(_, amount)| *amount)
                 .sum::<i32>();
+            // A covered deposit is connected, but has no extracting improvement.
+            let government = if tile.improvement.as_ref().is_some_and(|i| !i.pillaged)
+                && tile.city.is_none()
+                && tile.district.is_none()
+                && tile.wonder.is_none()
+                && crate::resources::connected_deposit(rules, tile).is_some()
+            {
+                government
+            } else {
+                0
+            };
             let amount = base
+                + government
                 + governor
                 + policies
                 + crate::civilization::complete::resource_accumulation_bonus(

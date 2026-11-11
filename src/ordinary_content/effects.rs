@@ -60,16 +60,6 @@ pub fn city_condition<K: AsRef<str>>(
     let Some(c) = game.cities.get(city) else {
         return false;
     };
-    let specialty = || {
-        c.districts
-            .iter()
-            .filter_map(|d| game.districts.get(*d))
-            .filter(|d| {
-                crate::production::district_operational(d)
-                    && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
-            })
-            .count() as u32
-    };
     let district = |k: &str| {
         c.districts
             .iter()
@@ -90,7 +80,7 @@ pub fn city_condition<K: AsRef<str>>(
             .players
             .get(c.owner)
             .is_some_and(|p| p.capital == Some(city)),
-        CityCondition::SpecialtyDistricts(n) => specialty() >= *n,
+        CityCondition::SpecialtyDistricts(n) => specialty_district_count(rules, game, city) >= *n,
         CityCondition::PopulationAtLeast(n) => c.population >= *n,
         CityCondition::PopulationAtMost(n) => c.population <= *n,
         CityCondition::Garrison => game.units.iter().any(|(_, u)| {
@@ -133,6 +123,22 @@ fn suzerains(game: &Game, actor: PlayerId) -> i32 {
 fn times(y: Yields, n: i32) -> Yields {
     y.scale_percent(n.saturating_mul(100))
 }
+/// Completed, unpillaged specialty districts, including installed unique districts.
+pub fn specialty_district_count(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
+    game.cities
+        .get(city)
+        .into_iter()
+        .flat_map(|c| &c.districts)
+        .filter_map(|id| game.districts.get(*id))
+        .filter(|d| {
+            crate::production::district_operational(d)
+                && rules
+                    .districts
+                    .get(&d.kind)
+                    .is_some_and(|def| def.specialty)
+        })
+        .count() as u32
+}
 pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
@@ -151,15 +157,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                 }
             }
             PolicyEffect::CulturePerSpecialtyDistrict(n) => {
-                out.culture += n * c
-                    .districts
-                    .iter()
-                    .filter_map(|d| game.districts.get(*d))
-                    .filter(|d| {
-                        crate::production::district_operational(d)
-                            && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
-                    })
-                    .count() as i32
+                out.culture += n * specialty_district_count(rules, game, city) as i32
             }
             PolicyEffect::GovernorCitizenYields(y)
                 if city_condition(rules, game, city, &CityCondition::<Key>::Governor) =>

@@ -340,12 +340,14 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     y += crate::diplomacy::citystate_extra_city_yields(rules, game, id);
     y += crate::religion::city_yields(rules, game, id);
     y += crate::ordinary_content::city_yields(rules, game, id);
+    y.culture += crate::government::city_culture(rules, game, id);
     y += crate::civilization::traits::city_yields(rules, game, id);
     y += crate::culture::city_yields(rules, game, id);
     y += crate::environment::city_yield_adjustment(rules, game, id);
     let context = city_context(game, c);
     let mut percent = crate::civilization::traits::city_yield_percent_by_type(rules, game, id)
         + crate::ordinary_content::city_yield_percent(rules, game, id);
+    percent.production += crate::government::city_production_percent(rules, game, id);
     percent.science +=
         crate::culture::corporation_city_bonus(game, id, crate::culture::IndustryBonus::Science);
     percent.culture +=
@@ -526,7 +528,8 @@ pub(crate) fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) ->
         unit_class: Some(class),
         ..Context::default()
     };
-    let mut strength = aura_strength
+    let mut strength = crate::government::unit_combat_strength(rules, game, id)
+        + aura_strength
         + crate::unit_economy::shortage_strength(rules, game, id)
         + retired_strength
         + crate::tactics::formation_strength(rules, game, id)
@@ -1300,7 +1303,10 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
     if matches!(p, Production::Project(_)) {
         let completions = crate::research::ResearchKind::Technology.repeatable_completions(player);
         let bonus = (5 * completions).min(i32::MAX as u64) as i32;
-        percent = percent.saturating_add(bonus);
+        percent = percent.saturating_add(bonus).saturating_add(
+            crate::government::abilities(rules, game, c.owner)
+                .map_or(0, |a| a.project_production_percent),
+        );
     }
     apply_percent(base, percent)
 }

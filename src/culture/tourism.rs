@@ -460,18 +460,9 @@ fn tourism_sources_in(
         }
         out.secular += i64::from(crate::congress::competition_tourism(rules, game, city));
     }
-    let global =
-        100 + if p.technologies.contains("computers") {
-            25
-        } else {
-            0
-        } + if p.civics.contains("environmentalism") {
-            25
-        } else {
-            0
-        };
-    out.secular = out.secular * i64::from(global) / 100;
-    out.religious = out.religious * i64::from(global) / 100;
+    let global = global_tourism_percent(rules, game, actor);
+    out.secular = out.secular * i64::from(global.max(0)) / 100;
+    out.religious = out.religious * i64::from(global.max(0)) / 100;
     out
 }
 /// Pure Flight conversion from the same tile composition used by citizen yields.
@@ -520,6 +511,25 @@ fn flight_improvement_tourism(rules: &Ruleset, game: &Game, plot: PlotId) -> i32
     component(crate::query::flight_plot_yields(rules, game, city, plot)).max(0)
 }
 
+/// Apply empire bonuses together, once per source, before rival modifiers.
+fn global_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    let Some(p) = game.players.get(actor) else {
+        return 100;
+    };
+    (100 + crate::government::tourism_percent(rules, game, actor)
+        + if p.technologies.contains("computers") {
+            25
+        } else {
+            0
+        }
+        + if p.civics.contains("environmentalism") {
+            25
+        } else {
+            0
+        })
+    .max(0)
+}
+
 /// Kenzo Tange's city district tourism uses the authoritative adjacency query.
 fn adjacency_tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
     let mut total = 0i64;
@@ -541,18 +551,7 @@ fn adjacency_tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
                 + yields.faith
                 + yields.gold / 2,
         ) * i64::from(multiplier);
-        let p = game.players.get(actor).unwrap();
-        n = n * i64::from(
-            100 + if p.technologies.contains("computers") {
-                25
-            } else {
-                0
-            } + if p.civics.contains("environmentalism") {
-                25
-            } else {
-                0
-            },
-        ) / 100;
+        n = n * i64::from(global_tourism_percent(rules, game, actor)) / 100;
         total += n;
     }
     total
