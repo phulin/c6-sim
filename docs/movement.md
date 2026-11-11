@@ -60,3 +60,18 @@ escort and changing movement stats preserve the current remainder. Upgrade,
 formation, and ownership transfer retain their existing exhaustion effects.
 Entering a fresh activation resets the budget. Restoring a snapshot preserves
 the current remainder and its recorded allowance. [Pillaging](https://www.civilopedia.net/en-US/gathering-storm/concepts/combat_13/)
+
+Redcoat's definition owns `free_disembark`. Movement profiles carry separate
+embark and disembark prices, so installing that capability on another unit
+changes its landing price without granting free embarkation. The public
+[Civilopedia Redcoat entry](https://www.civilopedia.net/en-US/rise-and-fall/units/unit_english_redcoat/)
+says “No disembark cost.” This simulator interprets that as a zero-price whole
+water-to-land step, including hills, features and river surcharges. Roads and
+facilities do not increase that price. That terrain interaction is an explicit
+approximate profile choice; public text does not establish every interaction.
+Existing civilization and Amphibious discounts remain symmetric unless the
+unit definition grants free landing. A positive remaining budget is still
+required; zone of control may exhaust it, occupancy still blocks entry, and a
+hidden obstruction still stops and exhausts the attempt. Escorts use the larger
+member price and both budgets, so an ordinary companion can consume the pair's
+movement even when the Redcoat's own landing price is zero.

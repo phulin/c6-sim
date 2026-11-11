@@ -1951,6 +1951,7 @@ fn install_units(r: &mut Ruleset) {
             "war_cart" => d.class = UnitClass::HeavyCavalry,
             _ => {}
         }
+        d.free_disembark = id == "redcoat";
         d.move_and_fire = id == "domrey";
         d.exerts_zone_of_control = id == "domrey";
         d.cavalry_training = id == "keshig";

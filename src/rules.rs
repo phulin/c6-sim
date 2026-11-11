@@ -70,6 +70,9 @@ pub enum UnitAcquisition {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UnitDef {
+    /// Water-to-land steps have zero movement price; embarkation is unaffected.
+    #[serde(default)]
+    pub free_disembark: bool,
     /// Chance to claim an adjacent naval unit defeated by an initiated attack.
     #[serde(default)]
     pub naval_prize_capture: bool,

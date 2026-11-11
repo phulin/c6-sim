@@ -1,0 +1,394 @@
+use c6_sim::{
+    Command, MovementPoints as Mp, RouteTier, Simulator, action_space,
+    content::stock_ruleset,
+    engine::MovementResult,
+    ids::{PlayerId, PlotId, UnitId},
+    model::{Feature, Terrain, Unit},
+    query,
+    setup::{GameConfig, new_game},
+    tactics, visibility,
+};
+
+const ACTOR: PlayerId = PlayerId(0);
+const RIVAL: PlayerId = PlayerId(1);
+const FROM: PlotId = PlotId(0);
+const TO: PlotId = PlotId(1);
+
+fn fixture() -> Simulator {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.units = Default::default();
+    game.systems.geography = Default::default();
+    game.systems.npc.villages.clear();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+        player.visible.extend(game.board.ids());
+        player.technologies.insert("shipbuilding".into());
+    }
+    for plot in &mut game.board.plots {
+        *plot = Default::default();
+    }
+    game.board.river_edges.clear();
+    Simulator::new(rules.into(), game).unwrap()
+}
+
+fn unit(sim: &mut Simulator, kind: &str, at: PlotId, owner: PlayerId, budget: Mp) -> UnitId {
+    let id = sim.game.units.insert(Unit {
+        owner,
+        kind: kind.into(),
+        plot: at,
+        hp: 100,
+        movement: budget,
+        movement_start: Some(Mp::from_whole(sim.rules.units[kind].movement)),
+        embarked: sim.game.board.get(at).unwrap().terrain == Terrain::Coast,
+        charges: 2,
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+fn landing(kind: &str, budget: Mp) -> (Simulator, UnitId) {
+    let mut sim = fixture();
+    sim.game.board.get_mut(FROM).unwrap().terrain = Terrain::Coast;
+    let id = unit(&mut sim, kind, FROM, ACTOR, budget);
+    (sim, id)
+}
+
+fn check_step(sim: &mut Simulator, id: UnitId, price: Mp, remainder: Mp) {
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let command = Command::MoveUnit { unit: id, to: TO };
+    let before = sim.snapshot_json().unwrap();
+    let rng = sim.game.rng.clone();
+    assert_eq!(
+        query::movement_cost(&sim.rules, &sim.game, id, TO).unwrap(),
+        price
+    );
+    sim.validate(ACTOR, &command).unwrap();
+    let view = sim.decision_frame().unwrap();
+    assert!(view.action_space().contains(&command));
+    assert!(action_space::from_observation(&sim.rules, view.observation()).contains(&command));
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
+    assert!(
+        restored
+            .decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    let restored_outcome = restored
+        .execute(ACTOR, command.clone())
+        .unwrap()
+        .movement
+        .unwrap();
+    let outcome = sim.execute(ACTOR, command).unwrap().movement.unwrap();
+    assert_eq!(
+        serde_json::to_value(restored_outcome).unwrap(),
+        serde_json::to_value(&outcome).unwrap()
+    );
+    assert_eq!(outcome.result, MovementResult::Moved { to: TO });
+    assert_eq!(outcome.remaining, Some(remainder));
+    assert!(!sim.game.units.get(id).unwrap().embarked);
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn free_landing_ignores_destination_surcharges_and_preserves_partial_budget() {
+    for terrain in [None, Some(Feature::Woods), Some(Feature::Marsh)] {
+        for road in [RouteTier::None, RouteTier::Railroad] {
+            let budget = Mp::from_quarters(1);
+            let (mut sim, id) = landing("redcoat", budget);
+            let tile = sim.game.board.get_mut(TO).unwrap();
+            tile.hills = true;
+            tile.feature = terrain;
+            tile.road = road;
+            sim.game.board.get_mut(FROM).unwrap().road = road;
+            sim.game.board.set_river(FROM, TO, true);
+            check_step(&mut sim, id, Mp::ZERO, budget);
+        }
+    }
+}
+
+#[test]
+fn definition_owns_directional_capability_and_embarkation_still_spends() {
+    let (mut sim, id) = landing("warrior", Mp::ONE);
+    std::sync::Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("warrior")
+        .unwrap()
+        .free_disembark = true;
+    check_step(&mut sim, id, Mp::ZERO, Mp::ONE);
+    let command = Command::MoveUnit { unit: id, to: FROM };
+    assert_eq!(
+        query::movement_cost(&sim.rules, &sim.game, id, FROM).unwrap(),
+        Mp::from_whole(3)
+    );
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    sim.execute(ACTOR, command).unwrap();
+    assert!(sim.game.units.get(id).unwrap().embarked);
+    assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
+    let (mut sim, id) = landing("redcoat", Mp::ONE);
+    std::sync::Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("redcoat")
+        .unwrap()
+        .free_disembark = false;
+    check_step(&mut sim, id, Mp::from_whole(3), Mp::ZERO);
+}
+
+#[test]
+fn ordinary_and_amphibious_transitions_keep_their_prices() {
+    for (kind, amphibious, price) in [
+        ("warrior", false, 3),
+        ("warrior", true, 1),
+        ("redcoat", true, 0),
+    ] {
+        let (mut sim, id) = landing(kind, Mp::from_whole(2));
+        if amphibious {
+            sim.game
+                .units
+                .get_mut(id)
+                .unwrap()
+                .promotions
+                .insert("amphibious".into());
+        }
+        check_step(
+            &mut sim,
+            id,
+            Mp::from_whole(price),
+            Mp::from_whole((2 - price).max(0)),
+        );
+    }
+}
+
+#[test]
+fn escort_uses_larger_member_cost_and_zero_budget_blocks_even_free_landing() {
+    let (mut sim, id) = landing("redcoat", Mp::ONE);
+    let peer = unit(&mut sim, "builder", FROM, ACTOR, Mp::ONE);
+    tactics::apply(
+        &sim.rules,
+        &mut sim.game,
+        ACTOR,
+        tactics::Command::LinkEscort {
+            military: id,
+            civilian: peer,
+        },
+    );
+    check_step(&mut sim, id, Mp::from_whole(3), Mp::ZERO);
+    assert_eq!(sim.game.units.get(peer).unwrap().movement, Mp::ZERO);
+    for escort in [false, true] {
+        let (mut sim, id) = landing("redcoat", Mp::ZERO);
+        if escort {
+            let peer = unit(&mut sim, "builder", FROM, ACTOR, Mp::ONE);
+            std::sync::Arc::make_mut(&mut sim.rules)
+                .units
+                .get_mut("builder")
+                .unwrap()
+                .free_disembark = true;
+            tactics::apply(
+                &sim.rules,
+                &mut sim.game,
+                ACTOR,
+                tactics::Command::LinkEscort {
+                    military: id,
+                    civilian: peer,
+                },
+            );
+            sim.game.units.get_mut(id).unwrap().movement = Mp::ZERO;
+        }
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let command = Command::MoveUnit { unit: id, to: TO };
+        let before = sim.snapshot_json().unwrap();
+        assert!(sim.validate(ACTOR, &command).is_err());
+        assert!(
+            !sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(&command)
+        );
+        assert!(sim.execute(ACTOR, command).is_err());
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+    }
+}
+
+#[test]
+fn free_landing_respects_zoc_and_visible_occupancy() {
+    let (mut sim, id) = landing("redcoat", Mp::ONE);
+    let enemy = sim
+        .game
+        .board
+        .neighbors(TO)
+        .into_iter()
+        .find(|&p| p != FROM)
+        .unwrap();
+    unit(&mut sim, "warrior", enemy, RIVAL, Mp::from_whole(2));
+    sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    check_step(&mut sim, id, Mp::ZERO, Mp::ZERO);
+    let (mut sim, id) = landing("redcoat", Mp::ONE);
+    unit(&mut sim, "warrior", TO, RIVAL, Mp::from_whole(2));
+    sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let command = Command::MoveUnit { unit: id, to: TO };
+    assert!(sim.validate(ACTOR, &command).is_err());
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+}
+
+#[test]
+fn concealed_impassable_landing_stops_instead_of_becoming_free_movement() {
+    let (mut sim, id) = landing("redcoat", Mp::ONE);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    sim.game.players.get_mut(ACTOR).unwrap().visible.remove(&TO);
+    let mut blocked = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+    blocked.game.board.get_mut(TO).unwrap().terrain = Terrain::Mountain;
+    assert_eq!(
+        serde_json::to_value(sim.decision_frame().unwrap().observation()).unwrap(),
+        serde_json::to_value(blocked.decision_frame().unwrap().observation()).unwrap()
+    );
+    let command = Command::MoveUnit { unit: id, to: TO };
+    assert!(
+        blocked
+            .decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    blocked.validate(ACTOR, &command).unwrap();
+    let rng = blocked.game.rng.clone();
+    let outcome = blocked.execute(ACTOR, command).unwrap().movement.unwrap();
+    assert_eq!(outcome.result, MovementResult::Stopped);
+    assert_eq!(outcome.remaining, Some(Mp::ZERO));
+    assert_eq!(blocked.game.units.get(id).unwrap().plot, FROM);
+    assert_eq!(blocked.game.rng, rng);
+}
+
+#[test]
+fn facility_landing_keeps_free_and_ordinary_prices_distinct() {
+    for (kind, price, remainder) in [
+        ("redcoat", Mp::ZERO, Mp::ONE),
+        ("warrior", Mp::ONE, Mp::ZERO),
+    ] {
+        let (mut sim, id) = landing(kind, Mp::ONE);
+        let settler = unit(&mut sim, "settler", PlotId(2), ACTOR, Mp::from_whole(2));
+        sim.execute(
+            ACTOR,
+            Command::FoundCity {
+                settler,
+                name: "Port".into(),
+            },
+        )
+        .unwrap();
+        let city = sim.game.players.get(ACTOR).unwrap().cities[0];
+        let district = sim.game.districts.insert(c6_sim::model::District {
+            city,
+            kind: "harbor".into(),
+            plot: TO,
+            construction: c6_sim::production::ConstructionStatus::Complete,
+            ..Default::default()
+        });
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .push(district);
+        sim.game.board.get_mut(TO).unwrap().district = Some(district);
+        check_step(&mut sim, id, price, remainder);
+    }
+}
+
+#[test]
+fn stock_redcoat_embarkation_and_two_free_escort_members() {
+    let (mut sim, id) = landing("redcoat", Mp::from_quarters(3));
+    sim.game.board.get_mut(FROM).unwrap().terrain = Terrain::Grassland;
+    sim.game.board.get_mut(TO).unwrap().terrain = Terrain::Coast;
+    sim.game.units.get_mut(id).unwrap().embarked = false;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let command = Command::MoveUnit { unit: id, to: TO };
+    assert_eq!(
+        query::movement_cost(&sim.rules, &sim.game, id, TO).unwrap(),
+        Mp::from_whole(3)
+    );
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    sim.execute(ACTOR, command).unwrap();
+    assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
+    assert!(sim.game.units.get(id).unwrap().embarked);
+
+    for initiator_is_peer in [false, true] {
+        let (mut sim, id) = landing("redcoat", Mp::from_quarters(3));
+        std::sync::Arc::make_mut(&mut sim.rules)
+            .units
+            .get_mut("builder")
+            .unwrap()
+            .free_disembark = true;
+        let peer = unit(&mut sim, "builder", FROM, ACTOR, Mp::from_quarters(3));
+        tactics::apply(
+            &sim.rules,
+            &mut sim.game,
+            ACTOR,
+            tactics::Command::LinkEscort {
+                military: id,
+                civilian: peer,
+            },
+        );
+        check_step(
+            &mut sim,
+            if initiator_is_peer { peer } else { id },
+            Mp::ZERO,
+            Mp::from_quarters(3),
+        );
+        for member in [id, peer] {
+            let unit = sim.game.units.get(member).unwrap();
+            assert_eq!((unit.plot, unit.movement), (TO, Mp::from_quarters(3)));
+        }
+    }
+}
+
+#[test]
+fn civilization_discounts_remain_symmetric() {
+    for (civilization, leader, kind) in [
+        ("norway", "harald_hardrada", "warrior"),
+        ("phoenicia", "dido", "settler"),
+        ("indonesia", "gitarja", "missionary"),
+    ] {
+        let (mut sim, id) = landing(kind, Mp::from_whole(2));
+        let player = sim.game.players.get_mut(ACTOR).unwrap();
+        player.civilization = civilization.into();
+        player.leader = leader.into();
+        assert_eq!(
+            query::movement_cost(&sim.rules, &sim.game, id, TO).unwrap(),
+            Mp::ONE
+        );
+        sim.game.board.get_mut(FROM).unwrap().terrain = Terrain::Grassland;
+        sim.game.board.get_mut(TO).unwrap().terrain = Terrain::Coast;
+        assert_eq!(
+            query::movement_cost(&sim.rules, &sim.game, id, TO).unwrap(),
+            Mp::ONE
+        );
+    }
+}

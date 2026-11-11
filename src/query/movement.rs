@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 /// Cost rules known to the unit's owner, independent of destination state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MovementCostProfile {
-    transition_cost: Option<MovementPoints>,
+    embark_cost: Option<MovementPoints>,
+    disembark_cost: Option<MovementPoints>,
     #[serde(default)]
     land_transition: bool,
     affected_by_zone_of_control: bool,
@@ -24,14 +25,20 @@ pub fn cost_profile(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Movement
     let unit = game.units.get(id)?;
     let definition = rules.units.get(&unit.kind)?;
     let class = definition.class;
+    let transition_cost = crate::civilization::complete::embark_movement_cost(rules, game, id)
+        .map(MovementPoints::from_whole)
+        .or_else(|| {
+            unit.promotions
+                .contains("amphibious")
+                .then_some(MovementPoints::ONE)
+        });
     Some(MovementCostProfile {
-        transition_cost: crate::civilization::complete::embark_movement_cost(rules, game, id)
-            .map(MovementPoints::from_whole)
-            .or_else(|| {
-                unit.promotions
-                    .contains("amphibious")
-                    .then_some(MovementPoints::ONE)
-            }),
+        embark_cost: transition_cost,
+        disembark_cost: if definition.free_disembark {
+            Some(MovementPoints::ZERO)
+        } else {
+            transition_cost
+        },
         land_transition: definition.domain == Domain::Land && class != UnitClass::GiantDeathRobot,
         affected_by_zone_of_control: !crate::tactics::ignores_zoc(game, id)
             && !matches!(
@@ -136,8 +143,12 @@ fn step_cost(
     let to_water = super::is_water(step.to);
     let transition = profile.land_transition && from_water != to_water;
     let price = if transition {
-        profile
-            .transition_cost
+        let directional_cost = if to_water {
+            profile.embark_cost
+        } else {
+            profile.disembark_cost
+        };
+        directional_cost
             .unwrap_or_else(|| MovementPoints::from_whole(if step.embark_facility { 1 } else { 3 }))
     } else if from_water || to_water {
         MovementPoints::ONE
