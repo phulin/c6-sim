@@ -70,7 +70,12 @@ pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Obser
             }
             if c.territory.contains(&plot)
                 && o.known_tiles.get(&plot).is_some_and(|t| {
-                    crate::query::workable_plot_from_facts(o.player_id, t, mountains)
+                    crate::query::workable_plot_from_facts_with_rules(
+                        rules,
+                        o.player_id,
+                        t,
+                        mountains,
+                    )
                 })
             {
                 let was_locked = state.is_some_and(|s| s.locked_tiles.contains(&plot));

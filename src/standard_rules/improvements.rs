@@ -44,6 +44,25 @@ fn yields(y: [i32; 6]) -> Yields {
 }
 
 pub(super) fn install(rules: &mut Ruleset) {
+    rules
+        .improvements
+        .entry("ski_resort".into())
+        .or_insert_with(|| crate::rules::ImprovementDef {
+            name: "Ski Resort".into(),
+            tourism: 400,
+            amenities: 1,
+            valid_terrains: vec![crate::model::Terrain::Mountain],
+            requirements: crate::rules::Requirements {
+                civic: Some("professional_sports".into()),
+                ..Default::default()
+            },
+            work_target: crate::rules::WorkTarget::AdjacentOrUnderUnit,
+            disallow_adjacent_same_kind: true,
+            can_pillage: false,
+            can_remove: false,
+            workable: false,
+            ..Default::default()
+        });
     for (id, tech) in [
         ("fort", "siege_tactics"),
         ("airstrip", "flight"),

@@ -15,7 +15,7 @@ pub fn is_passable_land(plot: &Plot) -> bool {
 }
 
 pub fn workable_plots(game: &Game, city: CityId) -> Vec<PlotId> {
-    workable_plots_inner(game, city, false)
+    workable_plots_inner(None, game, city, false)
 }
 pub fn workable_plots_with_rules(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> {
     let mountains = game
@@ -23,9 +23,14 @@ pub fn workable_plots_with_rules(rules: &Ruleset, game: &Game, city: CityId) -> 
         .get(city)
         .and_then(|c| game.players.get(c.owner))
         .is_some_and(|p| crate::civilization::traits::can_work_mountains(rules, p));
-    workable_plots_inner(game, city, mountains)
+    workable_plots_inner(Some(rules), game, city, mountains)
 }
-fn workable_plots_inner(game: &Game, city: CityId, mountains: bool) -> Vec<PlotId> {
+fn workable_plots_inner(
+    rules: Option<&Ruleset>,
+    game: &Game,
+    city: CityId,
+    mountains: bool,
+) -> Vec<PlotId> {
     let Some(city) = game.cities.get(city) else {
         return Vec::new();
     };
@@ -34,10 +39,12 @@ fn workable_plots_inner(game: &Game, city: CityId, mountains: bool) -> Vec<PlotI
         .copied()
         .filter(|p| {
             game.board.distance(city.plot, *p).is_some_and(|d| d <= 3)
-                && game
-                    .board
-                    .get(*p)
-                    .is_some_and(|p| workable_plot_from_facts(city.owner, p, mountains))
+                && game.board.get(*p).is_some_and(|p| match rules {
+                    Some(rules) => {
+                        workable_plot_from_facts_with_rules(rules, city.owner, p, mountains)
+                    }
+                    None => workable_plot_from_facts(city.owner, p, mountains),
+                })
         })
         .collect()
 }
@@ -49,7 +56,23 @@ pub fn workable_plot_from_facts(owner: PlayerId, plot: &Plot, can_work_mountains
         && !plot
             .improvement
             .as_ref()
-            .is_some_and(|i| i.kind == "nazca_line")
+            .is_some_and(|i| matches!(i.kind.as_str(), "nazca_line" | "ski_resort"))
+}
+
+/// Rules-aware tile workability, including custom improvement permissions.
+pub fn workable_plot_from_facts_with_rules(
+    rules: &Ruleset,
+    owner: PlayerId,
+    plot: &Plot,
+    can_work_mountains: bool,
+) -> bool {
+    plot.owner == Some(owner)
+        && (can_work_mountains || plot.terrain != Terrain::Mountain)
+        && plot.district.is_none()
+        && plot.wonder.is_none()
+        && !plot.improvement.as_ref().is_some_and(|i| {
+            i.kind == "nazca_line" || rules.improvements.get(&i.kind).is_some_and(|d| !d.workable)
+        })
 }
 
 pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
