@@ -2849,3 +2849,55 @@ and their integrated callers at the actual committed source, including the
 root version bump. The frozen941 failures remain historical failures. Release
 games and query probes are a separate pending check at this same source pin.
 No complete official gameplay, native parity or controlled speedup claim follows.
+
+The release batch at the same frozen002 source also passed: all seven unfiltered
+games, army query probe (200 iterations), and worker query probe (100). Logs:
+`/tmp/c6sim-feature-replays-baluj08p`, metadata
+`c6sim-release-002fd3d74f36`. The build remained locked release/optimized,
+incremental 0, with the existing seed1, 24×16, four-major/two-city-state,
+barbarians-enabled case commands and unchanged rosters/limits. All games
+finished with Score at their requested limit. Executable SHA-256s:
+
+- CLI: `e7389c270da404e520de5b21de60c7db41346ec329c53d7546c266472fb7c061`.
+- Army probe: `93f1d92283ab640348d3f77f4c8028e5a0d5c039b810f2735b09350886aa657f`.
+- Worker probe: `f8c7018484df540752c9ba5564b6b62e4b6df8b6667503889354afe02b444097`.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,312 | 58 | 38.054 | 192.1 |
+| kupe50 | 50 | 7,318 | 52 | 38.427 | 190.4 |
+| named150 | 150 | 23,875 | 97 | 161.429 | 147.9 |
+| unique100 | 100 | 15,787 | 92 | 95.653 | 165.0 |
+| districts100 | 100 | 15,871 | 79 | 93.143 | 170.4 |
+| formations100 | 100 | 15,872 | 85 | 96.999 | 163.6 |
+| dual100 | 100 | 15,847 | 78 | 92.964 | 170.5 |
+
+Army probe, microseconds per operation:
+
+| Board | Added / total units | Frame | Observe | Refresh | Snapshot | Clean reload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 6590.6 | 51.3 | 196.5 | 3497.7 | 3447.8 |
+| 24×16 | 128 / 145 | 10427.9 | 67.7 | 1523.0 | 3679.6 | 3225.6 |
+| 36×24 | 0 / 17 | 6607.6 | 106.2 | 238.3 | 6011.6 | 4176.4 |
+| 36×24 | 128 / 145 | 10964.9 | 150.2 | 2401.7 | 6322.7 | 4109.0 |
+
+Worker probe, microseconds per operation:
+
+| Builders | Total units | Builders with choices | Work choices | Frame | Observe | Validate one |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3 | 0 | 0 | 12175.411 | 2933.578 | NA |
+| 8 | 11 | 8 | 149 | 13620.530 | 4091.702 | 2.230 |
+| 24 | 27 | 24 | 448 | 16002.987 | 5760.479 | 1.989 |
+
+The worker fixture now explicitly selects a complete stock policy loadout after
+its all-research setup, before timing and snapshot baseline. No cases, commands
+or assertions were removed, and setup consumes no random draw. This measurement
+therefore has a disclosed fixture change; it does not repair or relabel the
+frozen941 failure. Army fixtures are unchanged, including initial empty cards.
+The army frame increase persists at roughly 6.6/10.4 ms on 24×16 versus
+3.4/5.5 ms before political configuration. This is an unresolved performance
+concern; shared-host/compiler overlap prevents a controlled causal comparison.
+The political owner is investigating repeated query work without changing
+legality, fixtures or storing a new mutable cache. These finite replays/probes
+verify only the implemented approximate profile, not complete official rules.
+
