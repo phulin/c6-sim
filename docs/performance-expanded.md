@@ -3666,3 +3666,40 @@ seven-case release and army200/worker100 observations retain that original
 return-memory work remain separate unintegrated candidates, excluded from
 this validation. Complete official gameplay and native equivalence remain
 unproven; these are checks of the independently authored simulator profile.
+
+## Governor return memory: focused validation
+
+The candidate based on `a27e1d12355ffd952ed71a4f7120aaa8871a4d47` passed
+**159 tests across ten targets**, including six new command/round scenarios,
+and strict library plus new-target Clippy. All eight governors exercise their
+3/5-round thresholds and return behavior; cases cover partial stays,
+displacement, promotions, neutralization, lifecycle reset, snapshots, query/RNG
+purity, immediate versus established effects, Amani and hidden foreign history.
+The final privacy regression retains a known historical city while removing
+current visibility, then checks both observation paths across unseen transfer
+and removal; an earlier test covered only unknown IDs and was strengthened.
+
+The first compiler/API migration failure and six initial fixture-admission
+failures remain in their original logs. The latter came from removing setup
+units while retaining their geography grants; preserving initial registries
+fixed the fixture without changing production guards. Earlier passing candidate
+identities remain distinct from the final corrected test source.
+
+Final logs: `/tmp/c6sim-governor-memory-review2-tests.log` and
+`/tmp/c6sim-governor-memory-review2-clippy.log`. Root verified 21 changed blobs,
+197 compiled local inputs, 162 dependency source inputs, 75 compiler outputs,
+164 fingerprints and 19 logs/input manifests, plus the full patch and two-file
+review delta. Artifacts: `/tmp/c6sim-governor-memory.{patch,report.md,hashes.json}`;
+final inventory SHA-256
+`969944b0a339cc0b11cf54d8afa64e083d57adb259ff99fab9e46ea6d3f7c95e`.
+Builds used shared target/jobs2/incremental0/dev+test-debug0, export-only
+`autobins = false` immediately after `[package]`, and metadata
+`c6sim-governor-memory-06e3bd5`. Temporary source/helpers were removed after
+checks; no agent full/CLI/release execution occurred.
+
+Root's integration advances mechanics51 while retaining schema34; the scoped
+candidate was compiled with its actual mechanics50 identity before that explicit
+version edit. Integrated full/release/probe validation is pending, to include
+the separate fortification feature. Prior a27 full and 06e3 release observations
+exclude governor-memory behavior. Numerical return/partial-stay/ownership rules
+remain the documented simulator profile, not native or full-game equivalence.

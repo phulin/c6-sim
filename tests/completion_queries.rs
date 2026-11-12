@@ -272,6 +272,7 @@ fn governor_district_currency_is_local_and_requires_establishment() {
         city: Some(city_id),
         promotions: ["contractor".into()].into(),
         established_turn: game.turn + 1,
+        established_departures: Default::default(),
     });
     assert!(query::purchase_cost(&rules, &game, a, city_id, &item, false).is_none());
     game.turn += 1;

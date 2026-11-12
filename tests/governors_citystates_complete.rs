@@ -360,6 +360,7 @@ fn promoted_queries_require_establishment_and_actual_context() {
             city: Some(c),
             promotions: ["contractor".into(), "renewable_subsidizer".into()].into(),
             established_turn: 5,
+            established_departures: Default::default(),
         });
     assert_eq!(d::district_purchase_currency(&g, c), None);
     g.turn = 5;
@@ -521,6 +522,7 @@ fn governor_effect_families_read_city_context() {
                 .map(|p| p.key().into())
                 .collect(),
             established_turn: 0,
+            established_departures: Default::default(),
         }];
     };
     assign(&mut g, GovernorKind::Magnus);

@@ -428,6 +428,9 @@ fn observe_base(
     player_id: PlayerId,
 ) -> Result<Observation, String> {
     let mut player = game.players.get(player_id).ok_or("unknown player")?.clone();
+    let mut governors = std::mem::take(&mut player.governors);
+    crate::diplomacy::filter_observed_governor_history(&mut governors, &player);
+    player.governors = governors;
     for key in rules
         .resources
         .keys()

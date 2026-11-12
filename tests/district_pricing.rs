@@ -323,6 +323,7 @@ fn governor(game: &mut Game, actor: PlayerId, city: CityId, faith: bool) {
             city: Some(city),
             promotions: promotions.into_iter().collect(),
             established_turn: game.turn,
+            established_departures: Default::default(),
         });
     game.cities.get_mut(city).unwrap().governor = Some(kind.into());
 }

@@ -788,6 +788,7 @@ fn governor_recovery_keeps_promotions_and_requires_external_reassignment() {
             city: Some(away),
             promotions: ["local_informants".into()].into(),
             established_turn: 0,
+            established_departures: Default::default(),
         });
     g.cities.get_mut(away).unwrap().governor = Some("amani".into());
     establish(&r, &mut g, spy, away);

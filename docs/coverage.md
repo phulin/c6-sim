@@ -211,3 +211,9 @@ Fez source/history, passive base moments, holy recurrence and component-wise
 Taj eligibility retain explicit public-source interpretations. Shared government
 content is documented above; these additions do not certify complete religion
 or government coverage.
+
+[Governor return memory](governor-establishment.md) now preserves fully
+established departure history, derives decaying return delays and shares
+displacement/neutralization/ownership cleanup. Major decisions remain external;
+fogged foreign history is withheld. The numerical decay law is an explicit
+approximate profile because the public description supplies no formula.

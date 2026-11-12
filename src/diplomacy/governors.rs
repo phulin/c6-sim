@@ -1,4 +1,69 @@
 use super::*;
+impl Governor {
+    /// Approximate return delay using this governor's kind and remembered departures.
+    /// Unknown governor kinds have no defined delay. Eligibility and neutralization
+    /// recovery must be checked separately. This query requires authoritative history:
+    /// owner observations omit fogged foreign history, whose absence is not a full-delay quote.
+    pub fn return_establishment_delay(&self, city: CityId, turn: u32) -> Option<u32> {
+        let kind = GovernorKind::from_key(&self.kind)?;
+        Some(self.return_delay_for_kind(city, turn, kind))
+    }
+
+    fn return_delay_for_kind(&self, city: CityId, turn: u32, kind: GovernorKind) -> u32 {
+        let full_delay = kind.establishment();
+        self.established_departures
+            .get(&city)
+            .map_or(full_delay, |&departure| {
+                turn.saturating_sub(departure).min(full_delay)
+            })
+    }
+}
+
+/// Owner-only history filtered using the actor's existing knowledge and visibility,
+/// without consulting live foreign city ownership or capital state.
+pub(crate) fn observed_governors(player: &Player) -> Vec<Governor> {
+    let mut governors = player.governors.clone();
+    filter_observed_governor_history(&mut governors, player);
+    governors
+}
+
+pub(crate) fn filter_observed_governor_history(governors: &mut [Governor], player: &Player) {
+    if governors
+        .iter()
+        .all(|governor| governor.established_departures.is_empty())
+    {
+        return;
+    }
+    let known: std::collections::BTreeSet<_> = player
+        .cities
+        .iter()
+        .copied()
+        .chain(
+            player
+                .known_plots
+                .iter()
+                .filter(|(plot, _)| player.visible.contains(*plot))
+                .filter_map(|(_, plot)| plot.city),
+        )
+        .collect();
+    for governor in governors {
+        governor
+            .established_departures
+            .retain(|city, _| known.contains(city));
+    }
+}
+
+/// All ordinary departures retain only completed stays. Interrupted partial
+/// stays leave any earlier city's timestamp unchanged; they earn no new credit.
+fn depart_governor(governor: &mut Governor, turn: u32) -> Option<CityId> {
+    let city = governor.city.take()?;
+    if governor.established_turn <= turn {
+        governor.established_departures.insert(city, turn);
+    }
+    governor.established_turn = 0;
+    Some(city)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum GovernorKind {
     Victor,
@@ -21,6 +86,9 @@ impl GovernorKind {
         Self::Reyna,
         Self::Ibrahim,
     ];
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.key() == key)
+    }
     pub fn key(self) -> &'static str {
         match self {
             Self::Victor => "victor",
@@ -311,8 +379,7 @@ pub(super) fn unassign_city_governor(
     if let Some(p) = game.players.get_mut(actor) {
         for g in &mut p.governors {
             if g.city == Some(city) && g.kind != except.key() {
-                g.city = None;
-                g.established_turn = 0;
+                depart_governor(g, game.turn);
             }
         }
     }
@@ -398,13 +465,16 @@ pub(super) fn assign_governor(
         .iter_mut()
         .find(|g| g.kind == kind.key())
         .unwrap();
-    if let Some(old) = g.city.and_then(|id| game.cities.get_mut(id))
+    if let Some(old) = depart_governor(g, game.turn).and_then(|id| game.cities.get_mut(id))
         && old.owner == actor
     {
         old.governor = None;
     }
     g.city = city;
-    g.established_turn = city.map_or(0, |_| game.turn.saturating_add(kind.establishment()));
+    g.established_turn = city.map_or(0, |city| {
+        game.turn
+            .saturating_add(g.return_delay_for_kind(city, game.turn, kind))
+    });
     if let Some(c) = city.and_then(|id| game.cities.get_mut(id))
         && c.owner == actor
     {
@@ -440,7 +510,7 @@ pub(crate) fn neutralize_assigned_governor(
     else {
         return false;
     };
-    let Some(city) = governor.city.take() else {
+    let Some(city) = depart_governor(governor, game.turn) else {
         return false;
     };
     governor.established_turn = game.turn.saturating_add(turns);
@@ -587,12 +657,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     modify_city_yields(rules, game, city, Yields::ZERO)
 }
 /// Run once after ordinary city yields. Percentage effects include their own flat additions.
-pub fn modify_city_yields(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    mut base: Yields,
-) -> Yields {
+pub fn modify_city_yields(rules: &Ruleset, game: &Game, city: CityId, mut base: Yields) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return base;
     };

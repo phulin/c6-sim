@@ -1,0 +1,525 @@
+//! Command/round acceptance of the documented approximate profile, not native parity.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
+use c6_sim::{
+    Command, Simulator,
+    content::stock_ruleset,
+    diplomacy::{self as d, Command as Diplomatic, GovernorKind, Promotion},
+    ids::*,
+    model::*,
+    setup::{GameConfig, new_game},
+    systems::SystemCommand,
+};
+use std::sync::Arc;
+const A: PlayerId = PlayerId(0);
+const B: PlayerId = PlayerId(1);
+fn fixture() -> (Simulator, [CityId; 3]) {
+    let mut rules = stock_ruleset();
+    rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
+    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (_, player) in game.players.iter_mut() {
+        player.gold = 1_000_000;
+        player.governor_titles = 20;
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+        player.met.extend([A, B]);
+    }
+    let cities = [(A, PlotId(0)), (A, PlotId(10)), (B, PlotId(50))].map(|(owner, plot)| {
+        let city = game.cities.insert(City {
+            owner,
+            founder: owner,
+            plot,
+            population: 5,
+            hp: 200,
+            loyalty: 100,
+            amenities_bonus: 20,
+            territory: [plot].into(),
+            ..Default::default()
+        });
+        let center = game.districts.insert(District {
+            city,
+            kind: "city_center".into(),
+            plot,
+            ..Default::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(center);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.city = Some(city);
+        tile.owner = Some(owner);
+        tile.district = Some(center);
+        tile.terrain = Terrain::Grassland;
+        tile.feature = None;
+        tile.resource = None;
+        let player = game.players.get_mut(owner).unwrap();
+        player.cities.push(city);
+        player.capital.get_or_insert(city);
+        city
+    });
+    (Simulator::new(Arc::new(rules), game).unwrap(), cities)
+}
+fn act(s: &mut Simulator, command: Diplomatic) {
+    s.execute(A, Command::System(SystemCommand::Diplomacy(command)))
+        .unwrap();
+}
+fn assign(s: &mut Simulator, kind: GovernorKind, city: Option<CityId>) {
+    act(s, Diplomatic::AssignGovernor { kind, city });
+}
+fn appoint(s: &mut Simulator, kind: GovernorKind, city: CityId) {
+    act(s, Diplomatic::AppointGovernor { kind, city });
+}
+fn governor(s: &Simulator, kind: GovernorKind) -> &Governor {
+    s.game
+        .players
+        .get(A)
+        .unwrap()
+        .governors
+        .iter()
+        .find(|g| g.kind == kind.key())
+        .unwrap()
+}
+fn rounds(s: &mut Simulator, rounds: u32) {
+    let until = s.game.turn + rounds;
+    while s.game.turn < until || s.game.active_player != A {
+        let actor = s.game.active_player;
+        configuration_fixture::repair(s, actor);
+        let cities = s.game.players.get(actor).unwrap().cities.clone();
+        for city in cities {
+            if s.game.cities.get(city).unwrap().production.is_none() {
+                s.execute(
+                    actor,
+                    Command::SetProduction {
+                        city,
+                        production: Production::Unit("scout".into()),
+                    },
+                )
+                .unwrap();
+            }
+        }
+        s.execute(actor, Command::EndTurn).unwrap();
+    }
+}
+#[test]
+fn thresholds_returns_effects_and_promotions_use_real_rounds() {
+    for kind in GovernorKind::ALL {
+        let (mut s, [home, other, _]) = fixture();
+        if kind == GovernorKind::Ibrahim {
+            let p = s.game.players.get_mut(A).unwrap();
+            p.civilization = "ottoman".into();
+            p.leader = "suleiman".into();
+        }
+        appoint(&mut s, kind, home);
+        let threshold = kind.establishment();
+        rounds(&mut s, threshold - 1);
+        assert!(d::established_governor(&s.game, home).is_none());
+        rounds(&mut s, 1);
+        assert!(d::established_governor(&s.game, home).is_some());
+        if kind == GovernorKind::Magnus {
+            assert_eq!(d::harvest_percent(&s.game, home), 50);
+        }
+        if kind == GovernorKind::Liang {
+            assert_eq!(d::builder_charges(&s.game, home), 1);
+        }
+        let rng = s.game.rng.clone();
+        assign(&mut s, kind, Some(other));
+        if kind == GovernorKind::Magnus {
+            assert_eq!(d::harvest_percent(&s.game, home), 0);
+        }
+        if kind == GovernorKind::Liang {
+            assert_eq!(d::builder_charges(&s.game, home), 0);
+        }
+        assert!(d::established_governor(&s.game, home).is_none());
+        assert_eq!(
+            governor(&s, kind)
+                .return_establishment_delay(home, s.game.turn)
+                .unwrap(),
+            0
+        );
+        assign(&mut s, kind, Some(home));
+        assert!(d::established_governor(&s.game, home).is_some());
+        assert_eq!(s.game.rng, rng);
+        assign(&mut s, kind, None);
+        rounds(&mut s, 1);
+        assign(&mut s, kind, Some(home));
+        assert_eq!(governor(&s, kind).established_turn, s.game.turn + 1);
+        let promotion = Promotion::ALL
+            .into_iter()
+            .find(|p| p.kind() == kind && p.prerequisites().is_empty())
+            .unwrap();
+        let deadline = governor(&s, kind).established_turn;
+        act(&mut s, Diplomatic::PromoteGovernor { kind, promotion });
+        assert_eq!(governor(&s, kind).established_turn, deadline);
+        rounds(&mut s, 1);
+        assert!(d::established_governor(&s.game, home).is_some());
+        assign(&mut s, kind, None);
+        rounds(&mut s, threshold);
+        assign(&mut s, kind, Some(home));
+        assert_eq!(governor(&s, kind).established_turn, s.game.turn + threshold);
+    }
+}
+#[test]
+fn interrupted_stays_displacement_and_multi_city_history() {
+    let (mut s, [home, other, _]) = fixture();
+    let kind = GovernorKind::Pingala;
+    appoint(&mut s, kind, home);
+    rounds(&mut s, 2);
+    assign(&mut s, kind, Some(other));
+    assert!(governor(&s, kind).established_departures.is_empty());
+    assign(&mut s, kind, Some(home));
+    assert_eq!(governor(&s, kind).established_turn, s.game.turn + 5);
+    rounds(&mut s, 5);
+    appoint(&mut s, GovernorKind::Magnus, home);
+    assert_eq!(governor(&s, kind).city, None);
+    assert_eq!(
+        governor(&s, kind).established_departures[&home],
+        s.game.turn
+    );
+    assign(&mut s, kind, Some(other));
+    rounds(&mut s, 5);
+    assign(&mut s, kind, Some(home));
+    assert_eq!(governor(&s, kind).established_departures.len(), 2);
+    let old = governor(&s, kind).established_departures[&home];
+    rounds(&mut s, 1);
+    assign(&mut s, kind, None);
+    assert_eq!(governor(&s, kind).established_departures[&home], old);
+    assert_eq!(governor(&s, GovernorKind::Magnus).city, None);
+    assert!(
+        governor(&s, GovernorKind::Magnus)
+            .established_departures
+            .contains_key(&home)
+    );
+}
+#[test]
+fn snapshots_queries_rejected_commands_and_legacy_history() {
+    let (mut s, [home, _, _]) = fixture();
+    let kind = GovernorKind::Liang;
+    appoint(&mut s, kind, home);
+    rounds(&mut s, 5);
+    assign(&mut s, kind, None);
+    let json = s.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
+    rounds(&mut s, 1);
+    rounds(&mut restored, 1);
+    assign(&mut s, kind, Some(home));
+    assign(&mut restored, kind, Some(home));
+    assert_eq!(
+        s.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
+    let before = s.snapshot_json().unwrap();
+    assert!(
+        s.execute(
+            A,
+            Command::System(SystemCommand::Diplomacy(Diplomatic::AssignGovernor {
+                kind,
+                city: Some(home)
+            }))
+        )
+        .is_err()
+    );
+    let observation = c6_sim::visibility::observe(&s.rules, &s.game, A).unwrap();
+    let g = &observation.player.governors[0];
+    assert_eq!(g.return_establishment_delay(home, s.game.turn).unwrap(), 1);
+    assert_eq!(s.snapshot_json().unwrap(), before);
+    // Governor's compatibility contract independently of snapshot registry layout.
+    let mut value = serde_json::to_value(governor(&s, kind)).unwrap();
+    value
+        .as_object_mut()
+        .unwrap()
+        .remove("established_departures");
+    let old: Governor = serde_json::from_value(value).unwrap();
+    assert!(old.established_departures.is_empty());
+    assert_eq!(old.established_turn, governor(&s, kind).established_turn);
+    fn strip_history(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("established_departures");
+                for value in fields.values_mut() {
+                    strip_history(value);
+                }
+            }
+            serde_json::Value::Array(values) => {
+                for value in values {
+                    strip_history(value);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut legacy: serde_json::Value = serde_json::from_str(&before).unwrap();
+    strip_history(&mut legacy);
+    let legacy = Simulator::from_snapshot_json(s.rules.clone(), &legacy.to_string()).unwrap();
+    assert!(governor(&legacy, kind).established_departures.is_empty());
+    assert_eq!(
+        governor(&legacy, kind).established_turn,
+        governor(&s, kind).established_turn
+    );
+
+    // Full current snapshots still validate remembered city/timestamp identities.
+    let mut invalid = s.game.clone();
+    invalid.players.get_mut(A).unwrap().governors[0]
+        .established_departures
+        .insert(home, s.game.turn + 1);
+    assert!(Simulator::new(s.rules.clone(), invalid).is_err());
+    let mut invalid = s.game.clone();
+    invalid.players.get_mut(A).unwrap().governors[0]
+        .established_departures
+        .insert(CityId(u32::MAX), s.game.turn);
+    assert!(Simulator::new(s.rules.clone(), invalid).is_err());
+    assert_eq!(
+        Governor::default().return_establishment_delay(home, s.game.turn),
+        None
+    );
+}
+#[test]
+fn transfer_while_elsewhere_removal_and_recapture_reset_memory() {
+    let (mut s, [home, other, _]) = fixture();
+    let kind = GovernorKind::Victor;
+    appoint(&mut s, kind, home);
+    rounds(&mut s, 3);
+    assign(&mut s, kind, Some(other));
+    c6_sim::engine::transfer_city(&s.rules, &mut s.game, home, B).unwrap();
+    assert!(
+        !governor(&s, kind)
+            .established_departures
+            .contains_key(&home)
+    );
+    c6_sim::engine::transfer_city(&s.rules, &mut s.game, home, A).unwrap();
+    assign(&mut s, kind, Some(home));
+    assert_eq!(governor(&s, kind).established_turn, s.game.turn + 3);
+    rounds(&mut s, 3);
+    assign(&mut s, kind, Some(other));
+    s.game.systems.pending_captures.insert(
+        home,
+        c6_sim::systems::PendingCapture {
+            captor: A,
+            previous_owner: B,
+        },
+    );
+    s.execute(
+        A,
+        Command::System(SystemCommand::ResolveCapturedCity {
+            city: home,
+            disposition: c6_sim::systems::CaptureDisposition::Raze,
+        }),
+    )
+    .unwrap();
+    assert!(
+        !governor(&s, kind)
+            .established_departures
+            .contains_key(&home)
+    );
+    Simulator::new(s.rules.clone(), s.game.clone()).unwrap();
+}
+
+#[test]
+fn amani_foreign_envoys_war_recall_and_hidden_history() {
+    let (mut s, [_, _, foreign]) = fixture();
+    s.game.players.get_mut(B).unwrap().kind = PlayerKind::CityState;
+    let plot = s.game.cities.get(foreign).unwrap().plot;
+    let known = s.game.board.get(plot).unwrap().clone();
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .known_plots
+        .insert(plot, known);
+    appoint(&mut s, GovernorKind::Amani, foreign);
+    rounds(&mut s, 4);
+    assert_eq!(d::effective_envoys(&s.game, A, B), 0);
+    rounds(&mut s, 1);
+    assert_eq!(d::effective_envoys(&s.game, A, B), 2);
+    assign(&mut s, GovernorKind::Amani, None);
+    assert_eq!(d::effective_envoys(&s.game, A, B), 0);
+    assign(&mut s, GovernorKind::Amani, Some(foreign));
+    assert_eq!(d::effective_envoys(&s.game, A, B), 2);
+    act(
+        &mut s,
+        Diplomatic::DeclareWar {
+            target: B,
+            casus_belli: d::CasusBelli::Surprise,
+        },
+    );
+    assert_eq!(governor(&s, GovernorKind::Amani).city, None);
+    assert_eq!(
+        governor(&s, GovernorKind::Amani).established_departures[&foreign],
+        s.game.turn
+    );
+    assert_eq!(d::effective_envoys(&s.game, A, B), 0);
+    Simulator::new(s.rules.clone(), s.game.clone()).unwrap();
+    let json = s.snapshot_json().unwrap();
+    Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
+    // Both observation paths agree, using existing actor knowledge/visibility.
+    let exposed_history = |s: &Simulator| {
+        let base = c6_sim::visibility::observe(&s.rules, &s.game, A).unwrap();
+        let domain = d::observe_governors_citystates(&s.rules, &s.game, A);
+        assert_eq!(
+            base.player.governors[0].established_departures,
+            domain.governors[0].established_departures
+        );
+        base.player.governors[0].established_departures.clone()
+    };
+    let historical = s.game.players.get(A).unwrap().known_plots[&plot].clone();
+    s.game.players.get_mut(A).unwrap().visible.insert(plot);
+    assert!(exposed_history(&s).contains_key(&foreign));
+    // Unknown IDs are withheld, even if the actor's visible set contains the plot.
+    s.game.players.get_mut(A).unwrap().known_plots.remove(&plot);
+    assert!(exposed_history(&s).is_empty());
+    // Preserve the historically known city but remove current visibility. The old
+    // known-only filter would expose this entry and fail the following assertion.
+    let player = s.game.players.get_mut(A).unwrap();
+    player.known_plots.insert(plot, historical);
+    player.visible.remove(&plot);
+    assert_eq!(player.known_plots[&plot].city, Some(foreign));
+    assert!(!player.visible.contains(&plot));
+    let before_history = exposed_history(&s);
+    assert!(before_history.is_empty());
+    assert!(
+        governor(&s, GovernorKind::Amani)
+            .established_departures
+            .contains_key(&foreign)
+    );
+    let hidden = s.snapshot_json().unwrap();
+    // An unseen ownership cycle changes authoritative history but not its exposed map.
+    let recipient = s.game.players.insert(Player {
+        alive: true,
+        kind: PlayerKind::FreeCities,
+        ..Default::default()
+    });
+    c6_sim::engine::transfer_city(&s.rules, &mut s.game, foreign, recipient).unwrap();
+    assert!(
+        governor(&s, GovernorKind::Amani)
+            .established_departures
+            .is_empty()
+    );
+    assert_eq!(
+        s.game.players.get(A).unwrap().known_plots[&plot].city,
+        Some(foreign)
+    );
+    assert_eq!(exposed_history(&s), before_history);
+    // The same invariant holds for unseen removal while the real timestamp still exists.
+    let mut removed = Simulator::from_snapshot_json(s.rules.clone(), &hidden).unwrap();
+    removed.game.systems.pending_captures.insert(
+        foreign,
+        c6_sim::systems::PendingCapture {
+            captor: B,
+            previous_owner: A,
+        },
+    );
+    let command = SystemCommand::ResolveCapturedCity {
+        city: foreign,
+        disposition: c6_sim::systems::CaptureDisposition::Raze,
+    };
+    c6_sim::systems::validate(&removed.rules, &removed.game, B, &command).unwrap();
+    c6_sim::systems::apply(&removed.rules, &mut removed.game, B, command);
+    assert!(
+        governor(&removed, GovernorKind::Amani)
+            .established_departures
+            .is_empty()
+    );
+    assert_eq!(
+        removed.game.players.get(A).unwrap().known_plots[&plot].city,
+        Some(foreign)
+    );
+    assert_eq!(exposed_history(&removed), before_history);
+}
+
+#[test]
+fn neutralization_preserves_history_but_requires_recovery_then_external_assignment() {
+    use c6_sim::espionage::{self as e, Mission, MissionState};
+    let (mut s, [home, _, away]) = fixture();
+    appoint(&mut s, GovernorKind::Victor, home);
+    rounds(&mut s, 3);
+    let spy = s.game.units.insert(Unit {
+        owner: B,
+        kind: "spy".into(),
+        plot: s.game.cities.get(away).unwrap().plot,
+        hp: 100,
+        ..Default::default()
+    });
+    s.game.players.get_mut(B).unwrap().units.push(spy);
+    s.game
+        .players
+        .get_mut(B)
+        .unwrap()
+        .civics
+        .insert("diplomatic_service".into());
+    s.game.systems.espionage.spies.insert(
+        spy,
+        e::Spy {
+            status: MissionState::Ready {
+                city: home,
+                owner: A,
+            },
+            owner: B,
+            level: 0,
+            promotions: Default::default(),
+            promotion_pending: false,
+            sources_until: 0,
+            promotion_offers: Default::default(),
+            intel: Vec::new(),
+        },
+    );
+    let command = e::Command::Start {
+        spy,
+        mission: Mission::NeutralizeGovernor,
+        district: None,
+    };
+    e::validate(&s.rules, &s.game, B, &command).unwrap();
+    e::apply(&s.rules, &mut s.game, B, command);
+    let due = match s.game.systems.espionage.spies[&spy].status {
+        MissionState::Active { due, .. } => due,
+        _ => unreachable!(),
+    };
+    while s.game.turn + 1 < due {
+        rounds(&mut s, 1);
+    }
+    s.game.rng.gameplay = (0..1000)
+        .map(c6_sim::rng::Rng::new)
+        .find(|rng| {
+            let mut rng = rng.clone();
+            rng.below(100).unwrap() < 5 && rng.below(100).unwrap() >= 20
+        })
+        .unwrap();
+    rounds(&mut s, 2);
+    let g = governor(&s, GovernorKind::Victor);
+    assert!(g.city.is_none());
+    assert_eq!(g.established_departures[&home], due);
+    let recovery = g.established_turn;
+    let before = s.snapshot_json().unwrap();
+    assert!(
+        s.execute(
+            A,
+            Command::System(SystemCommand::Diplomacy(Diplomatic::AssignGovernor {
+                kind: GovernorKind::Victor,
+                city: Some(home)
+            }))
+        )
+        .is_err()
+    );
+    assert_eq!(s.snapshot_json().unwrap(), before);
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &before).unwrap();
+    let remaining = recovery - s.game.turn;
+    rounds(&mut s, remaining);
+    rounds(&mut restored, remaining);
+    assert_eq!(
+        s.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
+    assert!(governor(&s, GovernorKind::Victor).city.is_none());
+    assign(&mut s, GovernorKind::Victor, Some(home));
+    assert_eq!(
+        governor(&s, GovernorKind::Victor).established_turn,
+        s.game.turn + 3
+    );
+}

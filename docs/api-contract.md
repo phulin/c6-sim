@@ -405,3 +405,15 @@ uses existing cleanup. Unsupported automatic Free Cities transfers reject at
 state/admission boundaries, including due spy unrest. See
 [ownership normalization](captured-infrastructure.md) for removal, research,
 unfinished-site and reserve profiles; conversion is not construction.
+
+Mechanics51 retains schema34 and adds optional
+`Governor.established_departures: BTreeMap<CityId, u32>`. Departure timestamps
+are the sole return-memory authority; current assignment/establishment and
+neutralization recovery keep their existing deadlines. The immutable
+`return_establishment_delay(city, turn)` derives the governor kind's threshold
+and returns `None` for unknown kinds. Structural validation checks remembered
+city identities and timestamps. Otherwise compatible values omitting history
+default empty, without reconstructing past tenure; snapshot envelope identity
+checks still apply. Filtered observations omit fogged foreign memory, so an
+absent foreign entry is not an authoritative full-delay quote. See
+[governor establishment](governor-establishment.md) for the numerical profile.

@@ -258,6 +258,7 @@ fn resumed_and_purchased_districts_complete_once() {
             promotions: ["harbormaster", "tax_collector", "contractor"]
                 .map(str::to_owned)
                 .into(),
+            established_departures: Default::default(),
         });
     sim.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
     let target = item(&sim, city, "mbanza");

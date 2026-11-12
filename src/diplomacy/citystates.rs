@@ -2382,7 +2382,7 @@ pub fn observe_governors_citystates(
         })
         .collect();
     GovernorCitystateObservation {
-        governors: p.governors.clone(),
+        governors: observed_governors(p),
         city_states,
         loyalty: loyalty_breakdowns(
             rules,

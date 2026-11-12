@@ -946,6 +946,7 @@ fn governor_district_purchase_grants_once_without_requiring_building_purchase_pr
             "contractor".into(),
         ]
         .into(),
+        established_departures: Default::default(),
     });
     s.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
     s.game.players.get_mut(a).unwrap().gold = 1_000_000;

@@ -866,3 +866,18 @@ no due mission avoid a graph/world scan. No whole-Game clone or generic rollback
 layer is added. Schema34/mechanics50 binds WorkLocation and transitions. The
 specific removal and uncertain transfer/reserve profiles are documented in
 [captured infrastructure](captured-infrastructure.md).
+
+## Governor departure memory
+
+A governor remembers completed stays with one city-to-departure-round map.
+Return delay is a pure query of that history, its kind and the global round;
+there is no second credit ledger or per-round decay update. One departure helper
+serves moves, displacement and neutralization. Recovery eligibility remains
+separate from return credit, and no destination is selected automatically.
+Ownership changes/removal clear that city's history across all players.
+
+Owner observations filter foreign memory through existing knowledge and current
+actor visibility, avoiding inference from hidden capture/removal. Empty history
+returns before scanning known plots. Assignment-based effects and established
+abilities retain distinct gates. Mechanics51/schema34 and the approximate
+numerical choices are documented in [governor establishment](governor-establishment.md).

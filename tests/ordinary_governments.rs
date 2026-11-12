@@ -352,6 +352,7 @@ fn assigned_vs_established_governor_and_population_clauses() {
             city: Some(c),
             established_turn: s.game.turn + 5,
             promotions: Default::default(),
+            established_departures: Default::default(),
         });
     let base = query::city_yields(&s.rules, &s.game, c).gold;
     s.game.players.get_mut(PlayerId(0)).unwrap().governors[0].established_turn = s.game.turn;
@@ -940,6 +941,7 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
                 city: Some(c),
                 established_turn: s.game.turn,
                 promotions: promotions.into_iter().map(Into::into).collect(),
+                established_departures: Default::default(),
             });
         district(&mut s, c, p[0], "suguba");
         let plot = p

@@ -358,6 +358,7 @@ fn claim_territory(game: &mut Game, city: CityId, owner: PlayerId) {
 fn clear_governors(game: &mut Game, city: CityId) {
     for (_, player) in game.players.iter_mut() {
         for governor in &mut player.governors {
+            governor.established_departures.remove(&city);
             if governor.city == Some(city) {
                 governor.city = None;
                 governor.established_turn = 0;

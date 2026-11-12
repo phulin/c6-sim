@@ -241,6 +241,7 @@ fn district_purchase_uses_the_advertised_placed_site_and_locked_cost() {
         ]
         .into(),
         established_turn: game.turn,
+        established_departures: Default::default(),
     });
     game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
     let plot = game
@@ -320,6 +321,7 @@ fn new_district_faith_purchase_uses_the_operational_suguba_discount() {
         ]
         .into(),
         established_turn: game.turn,
+        established_departures: Default::default(),
     });
     let c = game.cities.get_mut(city).unwrap();
     c.governor = Some("moksha".into());

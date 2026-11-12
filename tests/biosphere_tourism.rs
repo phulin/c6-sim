@@ -160,6 +160,7 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
             city: Some(c),
             promotions: ["renewable_subsidizer".into()].into(),
             established_turn: s.game.turn,
+            established_departures: Default::default(),
         });
     assert_eq!(tourism(&s, c), 36);
     assert_eq!(diplomacy::renewable_extra_power(&s.game, c), 4);

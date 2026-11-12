@@ -805,6 +805,7 @@ fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
         city: Some(c),
         promotions: ["grants".into()].into(),
         established_turn: 0,
+        established_departures: Default::default(),
     });
     let points = culture::great_people_points_per_turn(&r, &g, actor);
     assert_eq!(points[&Class::Scientist], 800);

@@ -191,6 +191,9 @@ pub struct Governor {
     pub city: Option<CityId>,
     pub promotions: BTreeSet<Key>,
     pub established_turn: u32,
+    /// Fully established departures, keyed by city; defaults empty when omitted.
+    #[serde(default)]
+    pub established_departures: BTreeMap<CityId, u32>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct City {

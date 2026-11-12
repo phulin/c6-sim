@@ -1091,6 +1091,31 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
                     return Err("city governor marker disagrees with assignment".into());
                 }
             }
+            for (&city, &departure) in &g.established_departures {
+                let remembered = game
+                    .cities
+                    .get(city)
+                    .ok_or("missing remembered governor city")?;
+                if departure > game.turn {
+                    return Err("future governor departure".into());
+                }
+                // War does not erase prior peaceful tenure. Ownership changes do.
+                let allowed = remembered.owner == actor
+                    || (kind == GovernorKind::Amani
+                        && game
+                            .players
+                            .get(remembered.owner)
+                            .is_some_and(|p| p.kind == PlayerKind::CityState))
+                    || (kind == GovernorKind::Ibrahim
+                        && p.leader == "suleiman"
+                        && game
+                            .players
+                            .get(remembered.owner)
+                            .is_some_and(|p| p.kind == PlayerKind::Major));
+                if !allowed {
+                    return Err("invalid remembered governor city ownership".into());
+                }
+            }
             for promotion in &g.promotions {
                 if !Promotion::ALL
                     .iter()
