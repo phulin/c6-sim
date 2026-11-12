@@ -3640,3 +3640,29 @@ shared target/jobs2/incremental0/dev+test-debug0 and metadata
 released. Full integrated test/doc/all-target Clippy retry is pending. The
 release results above retain their actual unchanged 06e3 production identity;
 no duplicate release batch is needed for these test/documentation changes.
+
+## Captured infrastructure: full contract validation
+
+Committed fixture-only descendant
+`a27e1d12355ffd952ed71a4f7120aaa8871a4d47` passed **1,633 tests across 171
+targets**, zero failed or ignored, documentation tests (zero), and strict
+all-target Clippy. The five frozen 06e3 failures now pass under the final
+recipient/base identity contract, with the ordinary building roles and physical
+history assertions described above. No production guard or rule was changed
+to obtain this result.
+
+Logs: `/tmp/c6sim-final-check-7ny3ghhs/{tests,docs,clippy}.log`; SHA-256 values
+respectively `6c5960b2639ddbd3d895548d7c2f47932a286f88d259285d8464f03d452fe77b`,
+`6f3bc29d28b2a5b91bafa09c40b633911d97f9a477cea610384cca4efd674e7d`,
+and `96668ae4626b74f10a44d852392ec75c9510ccc128b1a989cdb70bc8b938bcd0`.
+The locked committed-source root procedure used shared target/jobs2/
+incremental0/dev-debug0 and metadata `c6sim-final-a27e1d12355f`. Its temporary
+selective source export was removed after success. Closed generated debug
+outputs were reclaimed afterward; committed source and canonical logs remain.
+
+Production remains byte-identical to 06e3, schema34/mechanics50. The passing
+seven-case release and army200/worker100 observations retain that original
+06e3 source/executable identity. Fortification combat/recovery and governor
+return-memory work remain separate unintegrated candidates, excluded from
+this validation. Complete official gameplay and native equivalence remain
+unproven; these are checks of the independently authored simulator profile.
