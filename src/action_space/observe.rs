@@ -159,6 +159,20 @@ pub fn from_observation(rules: &Ruleset, o: &crate::visibility::Observation) -> 
         .extend(crate::espionage::action_options(rules, o));
     super::trade::add_trade(&mut out, rules, o);
     if let Some(facts) = &o.construction {
+        if facts.trader_capacity_available.is_none()
+            && rules.units.values().any(|def| def.can_trade)
+            && o.cities.iter().any(|(_, c)| {
+                c.owned
+                    .as_ref()
+                    .is_some_and(|city| city.owner == o.player_id)
+            })
+        {
+            missing(
+                &mut out,
+                ActionDomain::Primitive,
+                "Owned Trader acquisition capacity context is missing",
+            );
+        }
         out.families
             .extend(crate::query::construction::observed_production_options(
                 rules, o,

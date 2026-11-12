@@ -118,6 +118,9 @@ pub struct CityConstructionFacts {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConstructionFacts {
+    /// Owner-wide acquisition fact; absent imported context fails closed.
+    #[serde(default)]
+    pub trader_capacity_available: Option<bool>,
     pub cities: BTreeMap<CityId, CityConstructionFacts>,
     pub protected_plots: BTreeSet<PlotId>,
     /// Owned and currently visible physical reservations, including inactive orders.
@@ -352,6 +355,13 @@ fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
 /// This never calls can_produce/can_purchase or validates a spatial target.
 pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> ConstructionFacts {
     let mut facts = placement_facts(game, actor);
+    // All ordinary unit choices share this one owner-wide fact, independent of city count.
+    if rules.units.values().any(|def| def.can_trade) {
+        facts.trader_capacity_available = Some(
+            super::owned_trader_count(rules, game, actor)
+                < super::trade_capacity(rules, game, actor),
+        );
+    }
     for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
         let items: Vec<_> = rules
             .units
@@ -1442,6 +1452,14 @@ fn eligibility(
                 _ => {}
             }
             gate(cf.unit_recruitment.get(k), unknown)?;
+            // Selected orders finish even if capacity falls. Switching away retains the
+            // bank but resuming is a new selection; simultaneous orders do not reserve slots.
+            if d.can_trade
+                && !matches!(method, AcquisitionMethod::Production)
+                && facts.trader_capacity_available != Some(true)
+            {
+                return Err("trader capacity reached".into());
+            }
             if d.class == UnitClass::Religious
                 || matches!(k.as_str(), "great_prophet" | "naturalist" | "warrior_monk")
             {
@@ -1870,6 +1888,16 @@ fn truth_acquisition_assessment(
         cf.district_purchase = district_purchase_terms(rules, game, city);
     }
     let mut facts = placement_facts(game, c.owner);
+    // Unrelated construction and automatic production continuation need no capacity scan.
+    if !matches!(method, AcquisitionMethod::Production)
+        && matches!(item, Production::Unit(order)
+            if rules.units.get(order.as_str()).is_some_and(|def| def.can_trade))
+    {
+        facts.trader_capacity_available = Some(
+            super::owned_trader_count(rules, game, c.owner)
+                < super::trade_capacity(rules, game, c.owner),
+        );
+    }
     facts.protected_plots.extend(
         c.territory
             .iter()

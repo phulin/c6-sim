@@ -100,6 +100,7 @@ fn persisted_advanced_state_is_json_safe() {
 fn legal_targets_do_not_reveal_hidden_foreign_cities() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
+    game.players.get_mut(actor).unwrap().civics.insert("foreign_trade".into());
     let other = PlayerId(1);
     let a = game.cities.insert(City {
         owner: actor,
@@ -729,6 +730,7 @@ fn trade_capacity_modifiers_change_command_eligibility() {
     use c6_sim::modifier::{Condition, Effect, Modifier, Target};
     let (rules, mut game) = empty_world();
     let actor = PlayerId(0);
+    game.players.get_mut(actor).unwrap().civics.insert("foreign_trade".into());
     let origin = add_city(&mut game, actor, actor, PlotId(0), true);
     let destination = add_city(&mut game, actor, actor, PlotId(4), false);
     let _ = returning_trade_fixture(&mut game, actor, origin, destination);

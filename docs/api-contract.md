@@ -360,3 +360,13 @@ Culture factors apply once before civic credit, without changing local border
 growth or instant rewards. Settlement and installment budgets share the fixed
 Gold query. See [city-state policy income](citystate-policy-income.md) for scope,
 ordering and remaining modifier-composition limits.
+
+Mechanics47 retains Game schema32 and uses installed
+`BuildingEffect::CityTradeCapacity` for nonstacking ordinary city sources.
+The initial slot requires installed, completed Foreign Trade. Ordinary new
+trade-capable unit selection/resumption/purchase counts all owned trade-capable
+units; route establishment continues to count active routes. Existing routes and
+selected production follow the explicit continuation profile.
+`ConstructionFacts.trader_capacity_available` is an optional owner-wide fact;
+missing imported context omits affected choices and marks the primitive domain
+incomplete. See [ordinary trade capacity](ordinary-trade-capacity.md).

@@ -128,6 +128,13 @@ borders. ISA retains its national Science path and instant rewards retain their
 separate credits. Real/virtual envoy distinctions, settlement order and remaining
 Pericles/Kilwa composition follow explicit simulator profiles.
 
+[Ordinary trade capacity](ordinary-trade-capacity.md) now comes from operational
+Market/Lighthouse-family buildings, with one ordinary source per city and the
+initial slot gated by Foreign Trade. New Trader acquisition counts idle and active
+owned trade-capable units; route starts retain their active-route limit. Capacity
+loss preserves existing Traders/routes and snapshots. Mixed pillage and selected
+production continuation retain explicit public-source interpretations.
+
 [Basil's cavalry city damage](basil-city-damage.md) now reaches ordinary melee
 combat: matching-current-majority cities take normal wall and HP damage from
 qualifying land cavalry. It retains the shared combat/RNG/capture pipeline;

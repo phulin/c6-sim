@@ -3303,3 +3303,33 @@ performance claim. These cases do not deliberately stress large city-state
 policy counts; focused/full tests establish the changed settlement boundaries.
 The next trade-capacity implementation is off-tree and excluded from this pin.
 Full official gameplay remains incomplete; no native comparison was performed.
+
+## Ordinary trade capacity: focused validation
+
+Candidate patch
+`b3ad86ddc421def940325edf69108a94b59420e46f9e09cf1395a685b882d0aa`
+passed **125 tests across ten related targets** and strict scoped library/test
+Clippy. New tests execute completion, purchase, targeted pillage, repair, capture,
+initial civic grants, nonstacking/replacement/custom definitions, acquisition,
+production continuation, overcapacity routes and snapshots. Existing world,
+Sukiennice, Dido and two systems fixtures retain their outcome assertions with
+the intended Foreign Trade prerequisite or corrected building-based capacity.
+
+Root review removed unrelated construction capacity calculations and whole-world
+unit/city scans from the new helpers. Owner indexes and demand-only acquisition
+facts now bound that work. Missing imported capacity facts also mark the primitive
+domain incomplete, while known full capacity is ordinary unavailability. The
+125-test/strict result is from the final source including both review changes.
+
+Root verified all 196 compiled local inputs, ten test executables plus the
+library, nine log hashes, patch and report before its mechanics47/doc edits.
+Artifacts: `/tmp/c6sim-ordinary-trade-capacity.{patch,report.md,hashes.json}`.
+Final logs: `/tmp/c6sim-trade-capacity-boundary-tests.log` and
+`/tmp/c6sim-trade-capacity-boundary-clippy.log`. Shared target/jobs2/incremental0/
+dev+test-debug0, temporary `autobins=false` before all builds, metadata
+`c6sim-trade-capacity-fe9b16f`. Temporary sources removed. No agent full/CLI/
+release/probe/native run. Earlier intermediate results remain separately labeled.
+
+Integrated full/release/probe checks will cover this change and the next shared
+specialist feature together; the preceding fe9 results cover neither. Selected
+production and mixed-pillage behavior remain documented simulator profiles.

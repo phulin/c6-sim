@@ -46,6 +46,7 @@ fn fixture() -> (Ruleset, Game, Vec<CityId>, DistrictId) {
     }
     for (_, p) in game.players.iter_mut() {
         p.units.clear();
+        p.civics.insert("foreign_trade".into());
     }
     game.players.get_mut(ACTOR).unwrap().civics.extend([
         "state_workforce".into(),

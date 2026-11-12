@@ -375,6 +375,8 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
         .next()
         .map(|(id, c)| (id, c.owner))
         .unwrap();
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 0);
+    game.players.get_mut(owner).unwrap().civics.insert("foreign_trade".into());
     assert_eq!(query::trade_capacity(&rules, &game, owner), 1);
     // A synthetic global modifier isolates accumulation from named policy balance.
     game.players
@@ -444,13 +446,13 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
     tile.district = Some(district);
     tile.owner = Some(owner);
     tile.terrain = Terrain::Grassland;
-    // The district grants capacity once; its market does not grant a second route.
+    // The installed Market supplies the city slot; an empty district supplies none.
     assert_eq!(query::trade_capacity(&rules, &game, owner), 5);
     game.districts.get_mut(district).unwrap().pillaged = true;
     assert_eq!(query::trade_capacity(&rules, &game, owner), 4);
     game.districts.get_mut(district).unwrap().pillaged = false;
     game.districts.get_mut(district).unwrap().buildings = Default::default();
-    assert_eq!(query::trade_capacity(&rules, &game, owner), 5);
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 4);
     rules
         .wonders
         .get_mut("pyramids")
@@ -462,14 +464,14 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
             effect: Effect::TradeCapacity(4),
         });
     game.world.wonders.insert("pyramids".into(), city);
-    assert_eq!(query::trade_capacity(&rules, &game, owner), 9);
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 8);
     game.world.wonders.clear();
     game.players.get_mut(owner).unwrap().modifiers.clear();
     game.players.get_mut(owner).unwrap().policies.clear();
     game.players.get_mut(owner).unwrap().government = "chiefdom".into();
     game.players.get_mut(owner).unwrap().government_history = c6_sim::government::initial_history(&game.players.get_mut(owner).unwrap().government);
     game.players.get_mut(owner).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &game.players.get_mut(owner).unwrap().government);
-    assert_eq!(query::trade_capacity(&rules, &game, owner), 2);
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 1);
     game.players
         .get_mut(owner)
         .unwrap()
@@ -479,13 +481,13 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
             condition: Condition::HasTechnology("pottery".into()),
             effect: Effect::TradeCapacity(3),
         });
-    assert_eq!(query::trade_capacity(&rules, &game, owner), 2);
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 1);
     game.players
         .get_mut(owner)
         .unwrap()
         .technologies
         .insert("pottery".into());
-    assert_eq!(query::trade_capacity(&rules, &game, owner), 5);
+    assert_eq!(query::trade_capacity(&rules, &game, owner), 4);
 }
 
 #[test]

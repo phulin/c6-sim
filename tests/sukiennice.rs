@@ -359,7 +359,8 @@ fn inherited_market_yields_points_slot_and_capacity_stay_shared() {
     );
     assert_eq!(c6_sim::city_economy::specialist_slots(&r, &g, d), 1);
     assert_eq!(c6_sim::city_economy::specialist_slots(&r, &market, d), 1);
-    // Capacity currently belongs to operating commercial districts in the shared approximation.
+    // The inherited Market capability supplies one operational city slot.
+    assert_eq!(c6_sim::query::trade_capacity(&r, &g, PlayerId(0)), 2);
     assert_eq!(
         c6_sim::query::trade_capacity(&r, &g, PlayerId(0)),
         c6_sim::query::trade_capacity(&r, &market, PlayerId(0))

@@ -1201,6 +1201,20 @@ pub fn deployment_plot(rules: &Ruleset, game: &Game, city: CityId, key: &str) ->
     construction::truth_deployment(rules, game, city, key)
 }
 
+/// Every owned installed trade-capable unit occupies acquisition capacity, idle or active.
+/// Explicit grants use their own source rules; this does not constrain the spawn factory.
+pub fn owned_trader_count(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
+    game.players
+        .get(actor)
+        .into_iter()
+        .flat_map(|player| &player.units)
+        .filter_map(|id| game.units.get(*id))
+        .filter(|unit| {
+            unit.owner == actor && rules.units.get(&unit.kind).is_some_and(|def| def.can_trade)
+        })
+        .count()
+}
+
 /// Empire trade capacity; global sources apply once, local building/wonder sources once per instance.
 pub fn trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
     let Some(player) = game.players.get(actor) else {
@@ -1223,28 +1237,17 @@ pub fn trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
             }
         })
         .sum();
-    let cities = game
-        .cities
-        .iter()
-        .filter(|(_, city)| city.owner == actor)
-        .filter(|(_, city)| {
-            city.districts
-                .iter()
-                .filter_map(|id| game.districts.get(*id))
-                .any(|d| {
-                    crate::production::district_operational(d)
-                        && ["commercial_hub", "harbor"].iter().any(|base| {
-                            civilization::is_kind(rules, ContentKind::District, &d.kind, base)
-                        })
-                })
-        })
-        .count();
-    (1 + bonus
+    // Foreign Trade supplies the initial slot only while its civic is installed and completed.
+    let initial = i64::from(
+        rules.civics.contains_key("foreign_trade") && player.civics.contains("foreign_trade"),
+    );
+    (initial
+        + bonus
         + crate::culture::trade_capacity_bonus(game, actor) as i64
         + crate::congress::trade_capacity_bonus(game, actor) as i64
         + crate::civilization::complete::trade_capacity_bonus(rules, game, actor) as i64
         + crate::ordinary_content::trade_capacity_bonus(rules, game, actor) as i64
-        + cities as i64)
+        + crate::ordinary_content::building_trade_capacity(rules, game, actor) as i64)
         .max(0) as usize
 }
 

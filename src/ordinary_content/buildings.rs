@@ -3,6 +3,8 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum BuildingEffect {
+    /// Strongest operating source per city; ordinary Market/Lighthouse slots do not stack.
+    CityTradeCapacity(u32),
     MaximumLoyaltyCulture(i32),
     Loyalty(i32),
     FarmBonusResourceFood(i32),
@@ -15,8 +17,14 @@ pub enum BuildingEffect {
     RainforestMarshScience(i32),
     CoastalResourceReefScience(i32),
     CoastalResourceProduction(i32),
-    RegionalAmenities { radius: u32, amount: i32 },
-    TourismPopulation { population: u32, amount: i32 },
+    RegionalAmenities {
+        radius: u32,
+        amount: i32,
+    },
+    TourismPopulation {
+        population: u32,
+        amount: i32,
+    },
     CoastalWonderTourism(i32),
     /// Tile yields apply to passable ordinary features and passable natural-wonder tiles.
     PassableFeatureYields(Yields),
@@ -26,7 +34,10 @@ pub enum BuildingEffect {
     SciencePerCoastLakePair(i32),
     StrategicAccumulationPerLocalType(i32),
     AmenitiesPerLocalLuxuryType(i32),
-    OriginTradeYields { scope: TradeScope, yields: Yields },
+    OriginTradeYields {
+        scope: TradeScope,
+        yields: Yields,
+    },
     RiverRequired,
     OnePerCity,
 }
@@ -50,8 +61,12 @@ const BUILDING_ABILITIES: &[BuildingAbility] = &[
         effects: &[FreshwaterPlotFood(100)],
     },
     BuildingAbility {
+        key: "market",
+        effects: &[CityTradeCapacity(1)],
+    },
+    BuildingAbility {
         key: "lighthouse",
-        effects: &[CoastFood(100), CoastalCityHousing(2)],
+        effects: &[CoastFood(100), CoastalCityHousing(2), CityTradeCapacity(1)],
     },
     BuildingAbility {
         key: "shipyard",
@@ -246,6 +261,26 @@ pub fn building_effects<'a>(
 ) -> impl Iterator<Item = BuildingEffect> + 'a {
     operating_definitions(rules, game, city).flat_map(|(_, d)| d.effects.iter().copied())
 }
+/// Capacity follows current ownership and operational installed definitions, including foreign uniques.
+pub fn building_trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
+    game.players
+        .get(actor)
+        .into_iter()
+        .flat_map(|player| &player.cities)
+        .copied()
+        .filter(|city| game.cities.get(*city).is_some_and(|c| c.owner == actor))
+        .map(|city| {
+            building_effects(rules, game, city)
+                .filter_map(|effect| match effect {
+                    CityTradeCapacity(n) => Some(n as usize),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0)
+        })
+        .sum()
+}
+
 pub fn ordinary_building_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;

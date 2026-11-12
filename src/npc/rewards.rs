@@ -105,13 +105,7 @@ fn reward_unit(
 ) -> Option<Grant> {
     let p = game.players.get(actor)?;
     if family == "trader"
-        && game
-            .units
-            .iter()
-            .filter(|(_, u)| {
-                u.owner == actor && rules.units.get(&u.kind).is_some_and(|d| d.can_trade)
-            })
-            .count()
+        && crate::query::owned_trader_count(rules, game, actor)
             >= crate::query::trade_capacity(rules, game, actor)
     {
         return None;

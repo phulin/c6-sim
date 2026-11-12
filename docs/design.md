@@ -784,3 +784,21 @@ grants stay on their existing research-credit paths. This changes no Game fields
 mechanics46 retains schema32. Ordering, custom local channels and remaining
 percent-composition limits are explicit in
 [city-state policy income](citystate-policy-income.md).
+
+## Trade capacity and acquisition
+
+Ordinary building definitions declare a city trade-capacity capability. The
+strongest operating source in each owned city contributes once, so Market and
+Lighthouse do not stack. Current installed inventory and operational state supply
+completion, pillage, repair and capture behavior without a second capacity ledger.
+The existing civilization and global sources retain their separate semantics.
+
+Owned unit membership supplies a shared trade-capable unit count for new ordinary
+acquisition and NPC reward eligibility. Active routes remain the establishment
+limit; losing capacity does not cancel routes or remove Traders. Observation
+construction facts carry one optional owner-wide acquisition permission. Missing
+facts stay explicit, and unrelated construction checks do not calculate capacity.
+New selections and resumptions check the limit; already selected production may
+finish without a reservation ledger. This documented continuation profile changes
+no Game fields. Mechanics47 retains schema32; see
+[ordinary trade capacity](ordinary-trade-capacity.md).
