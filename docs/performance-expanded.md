@@ -3362,3 +3362,47 @@ full/CLI/release/probe/native run.
 Root's mechanics48 and installed specialist fields change rules identity without
 changing Game schema32. Combined committed full/release/probe checks for this
 feature and trade capacity remain pending. Full official gameplay is incomplete.
+
+## Trade capacity and specialists: integrated validation
+
+Production source `b72642b60f051882725acf3bae138f2ce4909391`
+(schema32/mechanics48) passed **1,601 tests across 169 targets**, zero failed or
+ignored, doc tests (zero), and strict all-target Clippy. This jointly validates
+trade-capacity source 9a and the specialist feature. Logs:
+`/tmp/c6sim-final-check-bpi_8q8r/{tests,docs,clippy}.log`; metadata
+`c6sim-final-b72642b60f05`. Locked commands, committed selective export, shared
+target/jobs2/incremental0/dev-debug0 follow the existing root procedure. Temporary
+sources were removed after terminal success; closed generated debug outputs were
+then reclaimed. No extra broad-fixture migrations or production followups were
+needed for this combined source.
+
+Release build, all seven unfiltered unchanged cases, army200 and worker100 passed
+at the same source pin. Logs: `/tmp/c6sim-feature-replays-sgetj6uc`; metadata
+`c6sim-release-b72642b60f05`. Every game finished with Score at its requested
+limit. Work counts changed in five longer trajectories; cases were not filtered,
+shortened or forced to match the old trajectories. Executable SHA-256s:
+
+- CLI: `8a74f09434373d6ba3f36e3df8cf995cb4a1ac854f141b40cbe4b0c4abdf0fcd`.
+- Army: `f45f88bd16342d11f7789d7ca29e44d2581e6b3977050f583cb1f6ea355e1bd5`.
+- Worker: `594418db6e87ee7cbb606c8fb7487e8b1ffc788295eb224505deee38f66327eb`.
+
+| Case | Rounds | Commands | Final units | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,312 | 58 | 37.715 |
+| kupe50 | 50 | 7,318 | 52 | 37.219 |
+| named150 | 150 | 23,886 | 100 | 161.482 |
+| unique100 | 100 | 15,767 | 73 | 91.239 |
+| districts100 | 100 | 15,951 | 82 | 92.953 |
+| formations100 | 100 | 15,898 | 76 | 94.999 |
+| dual100 | 100 | 15,697 | 79 | 90.036 |
+
+Army decision-frame microseconds were 4103.368/6717.417 (24×16, 0/128 added)
+and 4306.426/7412.846 (36×24), with unchanged command counts. Worker frames were
+12013.472/13404.955/15461.429 microseconds for 0/8/24 Builders and 0/149/448 work
+choices. Both probes passed query/admission/state/RNG assertions; raw logs retain
+all columns and the previously disclosed worker stock-policy setup remains.
+Shared-host/compiler overlap and changed trajectory work prevent a controlled
+causal speed comparison. These probes do not stress large specialist inventories;
+focused/full tests cover the new assignment and settlement behavior. District
+pricing remains off-tree and excluded. Full official gameplay is incomplete;
+no original-engine comparison was performed.
