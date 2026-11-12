@@ -21,6 +21,62 @@ pub use upkeep::{
     total_gold_maintenance, validate,
 };
 
+/// Definition/research availability, independent of funds, stock and deployment.
+/// No successor suppression is inferred from the upgrade graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnitAvailability {
+    pub owned_identity: bool,
+    pub unlocked: bool,
+    pub hard_obsolete: bool,
+    pub acquisition: crate::rules::UnitAcquisition,
+}
+impl UnitAvailability {
+    pub fn can_acquire(self) -> bool {
+        self.owned_identity && self.unlocked && !self.hard_obsolete
+    }
+    pub fn can_train(self) -> bool {
+        self.can_acquire() && self.acquisition == crate::rules::UnitAcquisition::Trainable
+    }
+    /// Missing unlocks, funds, stock and deployment space are never permanent.
+    pub fn permanently_unavailable(self) -> bool {
+        !self.owned_identity || self.hard_obsolete
+    }
+}
+
+/// Shared immutable lifecycle kernel for every civilization and editable unit.
+/// Identity authority remains `civilization::content_available`; replacements
+/// are evaluated using their own definitions, never the replaced base's unlock.
+pub fn availability(rules: &Ruleset, player: &Player, kind: &str) -> Option<UnitAvailability> {
+    let def = rules.units.get(kind)?;
+    Some(UnitAvailability {
+        owned_identity: crate::civilization::content_available(
+            rules,
+            player,
+            crate::civilization::ContentKind::Unit,
+            kind,
+        ),
+        unlocked: def
+            .requirements
+            .technology
+            .as_ref()
+            .is_none_or(|k| player.technologies.contains(k))
+            && def
+                .requirements
+                .civic
+                .as_ref()
+                .is_none_or(|k| player.civics.contains(k)),
+        hard_obsolete: def
+            .obsolete_technology
+            .as_ref()
+            .is_some_and(|k| player.technologies.contains(k))
+            || def
+                .obsolete_civic
+                .as_ref()
+                .is_some_and(|k| player.civics.contains(k)),
+        acquisition: def.acquisition,
+    })
+}
+
 /// Quantities are whole resources. Gold costs elsewhere are in hundredths.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitResourceCost {

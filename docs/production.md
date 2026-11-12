@@ -32,8 +32,14 @@ pillage and repair](https://www.civilopedia.net/en-US/gathering-storm/concepts/c
 When another city completes a wonder, losing investments are canceled and half
 their work becomes overflow. During turn upkeep, the simulator may migrate a
 selected unit to its eligible direct successor if it can pay the additional
-strategic cost. An independently invested successor or insufficient stock leaves
-the existing order in place. [Wonder race
+strategic cost, checking the successor's own shared availability. An independently
+invested successor or insufficient stock leaves an available existing order in
+place. If the old kind is unavailable, failure to migrate clears only selection
+and retains its exact work and historical payment for external reselection.
+Research callbacks and round reconciliation also handle unavailable selections;
+replayed callbacks cannot migrate an available result again. This timing and the
+existing additional-payment accounting are simulator approximations; see
+[unit availability](unit-availability.md). [Wonder race
 rules](https://civilization.fandom.com/wiki/Wonder_%28Civ6%29). [Unit
 obsolescence](https://civilization.fandom.com/wiki/Unit_%28Civ6%29).
 

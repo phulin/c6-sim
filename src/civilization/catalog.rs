@@ -1936,6 +1936,9 @@ fn install_units(r: &mut Ruleset) {
             .get(base)
             .unwrap_or_else(|| panic!("unique unit {id} requires template {base}"))
             .clone();
+        // Template stats do not establish a unique unit's hard cutoff.
+        d.obsolete_technology = None;
+        d.obsolete_civic = None;
         d.name = name.into();
         d.knockback = id == "winged_hussar";
         d.cost = cost * 100;

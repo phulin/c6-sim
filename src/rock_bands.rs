@@ -398,6 +398,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 },
             );
             offer(game, unit);
+            crate::diplomacy::on_unit_acquired(rules, game, actor, "rock_band");
         }
         Command::Name { unit, name } => state_mut(game).bands.get_mut(&unit).unwrap().name = name,
         Command::Promote { unit, promotion } => {
@@ -582,6 +583,7 @@ pub fn install_rules(rules: &mut Ruleset) {
         UnitDef {
             worker: Default::default(),
             name: "Rock Band".into(),
+            acquisition: crate::rules::UnitAcquisition::Specialized,
             class: UnitClass::Civilian,
             movement: 4,
             sight: 2,

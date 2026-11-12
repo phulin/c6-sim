@@ -616,6 +616,7 @@ pub(super) fn apply(
             u.attacks_remaining = 0;
             crate::tactics::on_unit_created(rules, game, unit);
             crate::query::reconcile_escort_allowances(rules, game, previous);
+            crate::diplomacy::on_unit_acquired(rules, game, actor, plan.target);
             events.push(format!("Unit {} upgraded", unit.0));
         }
         PreparedAction::Work(plan) => plan.apply(rules, game, actor, &mut events),

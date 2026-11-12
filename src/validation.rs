@@ -622,6 +622,15 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     }
     for (key, d) in &rules.units {
         require(
+            d.obsolete_technology
+                .as_ref()
+                .is_none_or(|k| rules.technologies.contains_key(k))
+                && d.obsolete_civic
+                    .as_ref()
+                    .is_none_or(|k| rules.civics.contains_key(k)),
+            format!("invalid unit obsolescence research: {key}"),
+        )?;
+        require(
             d.start_movement_bonus.is_none_or(|bonus| {
                 let domain = match bonus.condition {
                     crate::rules::StartMovementCondition::CoastalWaters => {

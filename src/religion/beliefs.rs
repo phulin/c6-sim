@@ -129,6 +129,11 @@ pub fn install_rules(rules: &mut Ruleset) {
             UnitDef {
                 worker: Default::default(),
                 name: name.into(),
+                acquisition: if kind == "great_prophet" {
+                    crate::rules::UnitAcquisition::GrantedOnly
+                } else {
+                    crate::rules::UnitAcquisition::PurchaseOnly
+                },
                 class: if kind == "great_prophet" {
                     UnitClass::Civilian
                 } else {
@@ -151,6 +156,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             worker: Default::default(),
             attack_modes: vec![crate::rules::AttackMode::Melee],
             name: "Warrior Monk".into(),
+            acquisition: crate::rules::UnitAcquisition::PurchaseOnly,
             class: UnitClass::Melee,
             era: Era::Medieval,
             faith_cost: 20000,

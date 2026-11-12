@@ -1,0 +1,893 @@
+//! Independent approximate public-reference availability; no native parity claim.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
+use c6_sim::{
+    Command, Simulator,
+    civilization::{CivilizationSelection, ContentKind, UniqueContent},
+    diplomacy::{self as d, Quest},
+    engine::{self, Currency, GameEvent},
+    ids::{CityId, PlayerId},
+    model::{District, Production, UnitFormation, UnitOrder},
+    production, query,
+    rules::{Ruleset, UnitAcquisition},
+    setup::{GameConfig, new_game_with_roster},
+    systems::SystemCommand,
+    unit_economy,
+    visibility::{observe_with_rules, refresh_visibility},
+};
+use std::sync::Arc;
+
+fn fixture() -> (Simulator, PlayerId, CityId, PlayerId) {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 1,
+            city_states: 1,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+        &[CivilizationSelection {
+            civilization: "america".into(),
+            leader: rules.civilizations["america"].default_leader.clone(),
+        }],
+    )
+    .unwrap();
+    let mut s = Simulator::new(rules, game).unwrap();
+    let actor = s.game.active_player;
+    let settler = s
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|id| s.game.units.get(*id).unwrap().kind == "settler")
+        .unwrap();
+    s.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: "Capital".into(),
+        },
+    )
+    .unwrap();
+    let city = s.game.players.get(actor).unwrap().cities[0];
+    let cs = PlayerId(1);
+    s.game.players.get_mut(actor).unwrap().met.insert(cs);
+    s.game.players.get_mut(cs).unwrap().met.insert(actor);
+    s.game.players.get_mut(actor).unwrap().envoys.clear();
+    s.game.systems.environment.hazards.clear();
+    configuration_fixture::repair(&mut s, actor);
+    (s, actor, city, cs)
+}
+fn available(s: &Simulator, actor: PlayerId, kind: &str) -> unit_economy::UnitAvailability {
+    unit_economy::availability(&s.rules, s.game.players.get(actor).unwrap(), kind).unwrap()
+}
+fn quest_command(actor: PlayerId, kind: &str) -> d::Command {
+    d::Command::IssueQuest {
+        target: actor,
+        quest: Quest::TrainUnit(kind.into()),
+    }
+}
+fn issue(s: &mut Simulator, actor: PlayerId, cs: PlayerId, kind: &str) {
+    s.game.active_player = cs;
+    s.execute(
+        cs,
+        Command::System(SystemCommand::Diplomacy(quest_command(actor, kind))),
+    )
+    .unwrap();
+    s.game.active_player = actor;
+}
+fn observed(s: &Simulator, actor: PlayerId, command: &Command) -> bool {
+    let view = observe_with_rules(&s.rules, &s.game, actor).unwrap();
+    query::construction::observed_production_options(&s.rules, &view)
+        .iter()
+        .any(|family| family.choices.contains(command))
+}
+fn unlock(s: &mut Simulator, actor: PlayerId, kind: &str) {
+    let def = &s.rules.units[kind];
+    let player = s.game.players.get_mut(actor).unwrap();
+    player
+        .technologies
+        .extend(def.requirements.technology.clone());
+    player.civics.extend(def.requirements.civic.clone());
+    player.gold = 10_000_000;
+    for key in s.rules.resources.keys() {
+        player.resources.insert(key.clone(), 100);
+    }
+}
+fn cutoff(s: &mut Simulator, actor: PlayerId, kind: &str) -> (String, bool) {
+    let def = &s.rules.units[kind];
+    let player = s.game.players.get_mut(actor).unwrap();
+    if let Some(key) = &def.obsolete_technology {
+        player.technologies.insert(key.clone());
+        (key.clone(), false)
+    } else {
+        let key = def.obsolete_civic.clone().unwrap();
+        player.civics.insert(key.clone());
+        (key, true)
+    }
+}
+fn emit(s: &mut Simulator, actor: PlayerId, key: String, civic: bool) {
+    d::on_citystate_event(
+        &s.rules,
+        &mut s.game,
+        &GameEvent::ResearchCompleted { actor, key, civic },
+    );
+}
+
+#[test]
+fn explicit_stock_cutoffs_gate_production_purchase_and_observed_commands_atomically() {
+    for kind in [
+        "warrior",
+        "heavy_chariot",
+        "archer",
+        "battering_ram",
+        "siege_tower",
+    ] {
+        let (mut s, actor, city, _) = fixture();
+        unlock(&mut s, actor, kind);
+        let item = Production::Unit(kind.into());
+        assert!(
+            query::can_produce(&s.rules, &s.game, city, &item).is_ok(),
+            "{kind}"
+        );
+        assert!(
+            query::can_purchase(&s.rules, &s.game, city, &item, false).is_ok(),
+            "{kind}"
+        );
+        cutoff(&mut s, actor, kind);
+        for command in [
+            Command::SetProduction {
+                city,
+                production: item.clone(),
+            },
+            Command::Purchase {
+                city,
+                item: item.clone(),
+                currency: Currency::Gold,
+            },
+        ] {
+            let before = s.snapshot_json().unwrap();
+            assert!(!observed(&s, actor, &command), "{kind}");
+            assert!(s.execute(actor, command).is_err(), "{kind}");
+            assert_eq!(
+                s.snapshot_json().unwrap(),
+                before,
+                "state including RNG: {kind}"
+            );
+        }
+    }
+}
+
+#[test]
+fn all_installed_cutoffs_are_data_driven_and_references_validate() {
+    let (s, actor, _, _) = fixture();
+    for (kind, def) in &s.rules.units {
+        let mut player = s.game.players.get(actor).unwrap().clone();
+        if let Some(key) = &def.obsolete_technology {
+            assert!(s.rules.technologies.contains_key(key));
+            player.technologies.insert(key.clone());
+            assert!(
+                unit_economy::availability(&s.rules, &player, kind)
+                    .unwrap()
+                    .hard_obsolete
+            );
+        }
+        if let Some(key) = &def.obsolete_civic {
+            assert!(s.rules.civics.contains_key(key));
+            player.civics.insert(key.clone());
+            assert!(
+                unit_economy::availability(&s.rules, &player, kind)
+                    .unwrap()
+                    .hard_obsolete
+            );
+        }
+    }
+    for civic in [false, true] {
+        let mut rules = (*s.rules).clone();
+        let def = rules.units.get_mut("scout").unwrap();
+        if civic {
+            def.obsolete_civic = Some("not_registered".into());
+        } else {
+            def.obsolete_technology = Some("not_registered".into());
+        }
+        assert!(
+            c6_sim::validation::validate_game(&rules, &s.game)
+                .unwrap_err()
+                .contains("obsolescence")
+        );
+    }
+}
+
+#[test]
+fn custom_cutoffs_are_independent_or_conditions_and_serde_defaults_are_unknown() {
+    let (s, actor, _, _) = fixture();
+    let mut rules = (*s.rules).clone();
+    let mut def = rules.units["scout"].clone();
+    def.obsolete_technology = Some("pottery".into());
+    def.obsolete_civic = Some("craftsmanship".into());
+    def.upgrades_to = None;
+    rules.units.insert("custom_unit".into(), def);
+    for civic in [false, true] {
+        let mut player = s.game.players.get(actor).unwrap().clone();
+        player.technologies.remove("pottery");
+        player.civics.remove("craftsmanship");
+        assert!(
+            !unit_economy::availability(&rules, &player, "custom_unit")
+                .unwrap()
+                .hard_obsolete
+        );
+        if civic {
+            player.civics.insert("craftsmanship".into());
+        } else {
+            player.technologies.insert("pottery".into());
+        }
+        assert!(
+            unit_economy::availability(&rules, &player, "custom_unit")
+                .unwrap()
+                .hard_obsolete
+        );
+    }
+    let mut json = serde_json::to_value(&rules.units["custom_unit"]).unwrap();
+    json.as_object_mut().unwrap().remove("obsolete_technology");
+    json.as_object_mut().unwrap().remove("obsolete_civic");
+    let def: c6_sim::rules::UnitDef = serde_json::from_value(json).unwrap();
+    assert!(def.obsolete_technology.is_none() && def.obsolete_civic.is_none());
+    assert!(s.rules.units["eagle_warrior"].obsolete_technology.is_none());
+}
+
+#[test]
+fn quest_offers_use_actual_identity_unlock_and_trainability_without_affordability() {
+    let (mut s, actor, city, cs) = fixture();
+    let rules = Arc::make_mut(&mut s.rules);
+    let mut replacement = rules.units["swordsman"].clone();
+    replacement.requirements.technology = None;
+    replacement.requirements.civic = Some("feudalism".into());
+    replacement.obsolete_technology = None;
+    replacement.obsolete_civic = None;
+    rules.units.insert("custom_replacement".into(), replacement);
+    rules.unique_content.insert(
+        "custom_replacement".into(),
+        UniqueContent {
+            constructible: true,
+            kind: ContentKind::Unit,
+            civilization: Some("america".into()),
+            leader: None,
+            replaces: Some("swordsman".into()),
+        },
+    );
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("iron_working".into());
+    assert!(!available(&s, actor, "swordsman").owned_identity);
+    assert!(!available(&s, actor, "custom_replacement").unlocked);
+    let offers = d::observe(&s.rules, &s.game, cs).eligibility.quest_offers;
+    for kind in [
+        "swordsman",
+        "custom_replacement",
+        "legion",
+        "comandante_general",
+    ] {
+        assert!(!offers[&actor].contains(&Quest::TrainUnit(kind.into())));
+        assert!(
+            d::validate(&s.rules, &s.game, cs, &quest_command(actor, kind)).is_err(),
+            "{kind}"
+        );
+    }
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("feudalism".into());
+    assert!(
+        d::observe(&s.rules, &s.game, cs).eligibility.quest_offers[&actor]
+            .contains(&Quest::TrainUnit("custom_replacement".into()))
+    );
+    assert!(available(&s, actor, "custom_replacement").can_train());
+    assert!(
+        d::validate(
+            &s.rules,
+            &s.game,
+            cs,
+            &quest_command(actor, "custom_replacement")
+        )
+        .is_ok()
+    );
+    assert!(
+        query::can_produce(
+            &s.rules,
+            &s.game,
+            city,
+            &Production::Unit("custom_replacement".into())
+        )
+        .is_err()
+    );
+    Arc::make_mut(&mut s.rules)
+        .units
+        .get_mut("custom_replacement")
+        .unwrap()
+        .acquisition = UnitAcquisition::PurchaseOnly;
+    assert!(
+        d::validate(
+            &s.rules,
+            &s.game,
+            cs,
+            &quest_command(actor, "custom_replacement")
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn hard_stop_cancels_once_without_envoys_or_same_era_reissue() {
+    for kind in [
+        "warrior",
+        "heavy_chariot",
+        "archer",
+        "battering_ram",
+        "siege_tower",
+    ] {
+        let (mut s, actor, _, cs) = fixture();
+        unlock(&mut s, actor, kind);
+        issue(&mut s, actor, cs, kind);
+        let rng = serde_json::to_string(&s.game.rng).unwrap();
+        let (key, civic) = cutoff(&mut s, actor, kind);
+        emit(&mut s, actor, key.clone(), civic);
+        emit(&mut s, actor, key, civic);
+        d::on_round(&s.rules, &mut s.game);
+        assert!(
+            !s.game.systems.diplomacy.city_states[&cs]
+                .quests
+                .contains_key(&actor)
+        );
+        assert!(
+            s.game
+                .systems
+                .diplomacy
+                .quest_failed_era
+                .contains(&(cs, actor, s.game.world.era))
+        );
+        assert!(!s.game.systems.diplomacy.quest_completed_era.contains(&(
+            cs,
+            actor,
+            s.game.world.era
+        )));
+        assert_eq!(
+            s.game
+                .players
+                .get(actor)
+                .unwrap()
+                .envoys
+                .get(&cs)
+                .copied()
+                .unwrap_or(0),
+            0
+        );
+        assert!(d::validate(&s.rules, &s.game, cs, &quest_command(actor, "scout")).is_err());
+        assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
+    }
+}
+
+#[test]
+fn missing_unlock_stock_funds_and_spawn_never_prove_permanent_quest_failure() {
+    let (mut s, actor, city, cs) = fixture();
+    unlock(&mut s, actor, "swordsman");
+    issue(&mut s, actor, cs, "swordsman");
+    let player = s.game.players.get_mut(actor).unwrap();
+    player.technologies.remove("iron_working");
+    player.resources.clear();
+    player.gold = 0;
+    let center = s.game.cities.get(city).unwrap().plot;
+    for plot in std::iter::once(center).chain(s.game.board.neighbors(center)) {
+        s.game.board.get_mut(plot).unwrap().terrain = c6_sim::model::Terrain::Ocean;
+    }
+    emit(&mut s, actor, "pottery".into(), false);
+    d::on_round(&s.rules, &mut s.game);
+    assert_eq!(
+        s.game.systems.diplomacy.city_states[&cs].quests.get(&actor),
+        Some(&Quest::TrainUnit("swordsman".into()))
+    );
+    assert!(!available(&s, actor, "swordsman").permanently_unavailable());
+}
+
+#[test]
+fn imported_hidden_identity_quests_fail_on_reconciliation() {
+    for kind in ["legion", "comandante_general"] {
+        let (mut s, actor, _, cs) = fixture();
+        s.game
+            .systems
+            .diplomacy
+            .city_states
+            .get_mut(&cs)
+            .unwrap()
+            .quests
+            .insert(actor, Quest::TrainUnit(kind.into()));
+        d::on_round(&s.rules, &mut s.game);
+        assert!(
+            s.game
+                .systems
+                .diplomacy
+                .quest_failed_era
+                .contains(&(cs, actor, s.game.world.era))
+        );
+    }
+}
+
+#[test]
+fn researched_successor_is_not_permanent_obsolescence_with_or_without_stock() {
+    let (mut s, actor, city, cs) = fixture();
+    issue(&mut s, actor, cs, "warrior");
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("iron_working".into());
+    for iron in [20, 0] {
+        s.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .resources
+            .insert("iron".into(), iron);
+        assert!(available(&s, actor, "warrior").can_train());
+        assert!(
+            query::can_produce(&s.rules, &s.game, city, &Production::Unit("warrior".into()))
+                .is_ok()
+        );
+        emit(&mut s, actor, "iron_working".into(), false);
+        assert_eq!(
+            s.game.systems.diplomacy.city_states[&cs].quests.get(&actor),
+            Some(&Quest::TrainUnit("warrior".into()))
+        );
+    }
+}
+
+#[test]
+fn blocked_obsolete_selection_keeps_exact_receipt_work_and_snapshot() {
+    for separately_invested in [false, true] {
+        let (mut s, actor, city, _) = fixture();
+        let rules = Arc::make_mut(&mut s.rules);
+        rules
+            .units
+            .get_mut("swordsman")
+            .unwrap()
+            .obsolete_technology = Some("pottery".into());
+        unlock(&mut s, actor, "swordsman");
+        let item = Production::Unit("swordsman".into());
+        production::select(&s.rules, &mut s.game, city, item.clone()).unwrap();
+        production::add(&s.rules, &mut s.game, city, 123).unwrap();
+        let original = serde_json::to_value(
+            s.game
+                .cities
+                .get(city)
+                .unwrap()
+                .production_bank
+                .investment(&item),
+        )
+        .unwrap();
+        s.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .extend(["pottery".into(), "apprenticeship".into()]);
+        s.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .resources
+            .insert("iron".into(), 0);
+        if separately_invested {
+            s.game
+                .cities
+                .get_mut(city)
+                .unwrap()
+                .production_bank
+                .investments
+                .push(production::ProductionInvestment {
+                    item: Production::Unit("man_at_arms".into()),
+                    invested: 77,
+                    upfront_resources: [("iron".into(), 20)].into(),
+                    started_turn: 0,
+                });
+            s.game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .resources
+                .insert("iron".into(), 100);
+        } else {
+            // Change successor material to require a genuinely additional payment.
+            Arc::make_mut(&mut s.rules)
+                .units
+                .get_mut("man_at_arms")
+                .unwrap()
+                .resource_cost
+                .as_mut()
+                .unwrap()
+                .resource = "niter".into();
+            s.game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .resources
+                .insert("niter".into(), 0);
+        }
+        assert!(production::refresh_obsolete(&s.rules, &mut s.game, city).unwrap());
+        assert!(s.game.cities.get(city).unwrap().production.is_none());
+        assert_eq!(
+            serde_json::to_value(
+                s.game
+                    .cities
+                    .get(city)
+                    .unwrap()
+                    .production_bank
+                    .investment(&item)
+            )
+            .unwrap(),
+            original
+        );
+        let before = s.snapshot_json().unwrap();
+        assert!(production::select(&s.rules, &mut s.game, city, item.clone()).is_err());
+        assert_eq!(s.snapshot_json().unwrap(), before);
+        let restored = Simulator::from_snapshot_json(s.rules.clone(), &before).unwrap();
+        assert_eq!(restored.snapshot_json().unwrap(), before);
+    }
+}
+
+#[test]
+fn existing_migration_keeps_formation_work_and_historical_payment() {
+    let (mut s, actor, city, _) = fixture();
+    let center = s.game.cities.get(city).unwrap().plot;
+    let plot = s.game.board.neighbors(center)[0];
+    let district = s.game.districts.insert(District {
+        city,
+        kind: "encampment".into(),
+        plot,
+        buildings: [
+            "barracks".into(),
+            "armory".into(),
+            "military_academy".into(),
+        ]
+        .into(),
+        ..Default::default()
+    });
+    s.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+    s.game.board.get_mut(plot).unwrap().district = Some(district);
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("nationalism".into());
+    unlock(&mut s, actor, "swordsman");
+    let old = Production::Unit(UnitOrder::new("swordsman", UnitFormation::CorpsOrFleet));
+    let next = Production::Unit(UnitOrder::new("man_at_arms", UnitFormation::CorpsOrFleet));
+    production::select(&s.rules, &mut s.game, city, old.clone()).unwrap();
+    production::add(&s.rules, &mut s.game, city, 123).unwrap();
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("apprenticeship".into());
+    let stock = s.game.players.get(actor).unwrap().resources.clone();
+    assert!(production::refresh_obsolete(&s.rules, &mut s.game, city).unwrap());
+    let c = s.game.cities.get(city).unwrap();
+    assert_eq!(c.production, Some(next.clone()));
+    assert!(c.production_bank.investment(&old).is_none());
+    let entry = c.production_bank.investment(&next).unwrap();
+    assert_eq!(entry.invested, 123);
+    assert_eq!(entry.upfront_resources["iron"], 40);
+    assert_eq!(s.game.players.get(actor).unwrap().resources, stock);
+}
+
+#[test]
+fn existing_obsolete_field_unit_survives_and_upgrades_normally() {
+    let (mut s, actor, _, _) = fixture();
+    unlock(&mut s, actor, "swordsman");
+    let unit = s
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|id| s.game.units.get(*id).unwrap().kind == "warrior")
+        .unwrap();
+    let city = s.game.players.get(actor).unwrap().cities[0];
+    let center = s.game.cities.get(city).unwrap().plot;
+    s.game.units.get_mut(unit).unwrap().plot = center;
+    s.game.board.get_mut(center).unwrap().owner = Some(actor);
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("gunpowder".into());
+    production::reconcile_unit_availability(&s.rules, &mut s.game, Some(actor));
+    assert_eq!(s.game.units.get(unit).unwrap().kind, "warrior");
+    refresh_visibility(&s.rules, &mut s.game);
+    s.execute(actor, Command::UpgradeUnit { unit }).unwrap();
+    assert_eq!(s.game.units.get(unit).unwrap().kind, "swordsman");
+}
+
+#[test]
+fn real_research_event_clears_blocked_selection_before_next_policy_decision() {
+    let (mut s, actor, city, cs) = fixture();
+    issue(&mut s, actor, cs, "warrior");
+    production::select(
+        &s.rules,
+        &mut s.game,
+        city,
+        Production::Unit("warrior".into()),
+    )
+    .unwrap();
+    production::add(&s.rules, &mut s.game, city, 123).unwrap();
+    engine::grant_research(&s.rules, &mut s.game, actor, "gunpowder", false).unwrap();
+    let unit = s.game.players.get(actor).unwrap().units[0];
+    s.execute(actor, Command::SkipUnit { unit }).unwrap();
+    assert!(s.game.cities.get(city).unwrap().production.is_none());
+    assert_eq!(
+        s.game
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .invested(&Production::Unit("warrior".into())),
+        123
+    );
+    assert!(
+        !s.game.systems.diplomacy.city_states[&cs]
+            .quests
+            .contains_key(&actor)
+    );
+}
+
+#[test]
+fn replayed_research_reconciliation_does_not_repeat_migration_or_payment() {
+    let (mut s, actor, city, _) = fixture();
+    unlock(&mut s, actor, "swordsman");
+    let rules = Arc::make_mut(&mut s.rules);
+    rules
+        .units
+        .get_mut("swordsman")
+        .unwrap()
+        .obsolete_technology = Some("pottery".into());
+    // Make the first migration need a different material while retaining old iron.
+    rules
+        .units
+        .get_mut("man_at_arms")
+        .unwrap()
+        .resource_cost
+        .as_mut()
+        .unwrap()
+        .resource = "niter".into();
+    let old = Production::Unit("swordsman".into());
+    production::select(&s.rules, &mut s.game, city, old).unwrap();
+    production::add(&s.rules, &mut s.game, city, 321).unwrap();
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .extend(["pottery".into(), "apprenticeship".into()]);
+    production::reconcile_unit_availability(&s.rules, &mut s.game, Some(actor));
+    let next = Production::Unit("man_at_arms".into());
+    let c = s.game.cities.get(city).unwrap();
+    assert_eq!(c.production, Some(next.clone()));
+    let receipt = &c
+        .production_bank
+        .investment(&next)
+        .unwrap()
+        .upfront_resources;
+    assert_eq!(receipt["iron"], 20);
+    assert_eq!(receipt["niter"], 20);
+    let before = s.snapshot_json().unwrap();
+    production::reconcile_unit_availability(&s.rules, &mut s.game, Some(actor));
+    assert_eq!(s.snapshot_json().unwrap(), before);
+    assert_eq!(s.game.players.get(actor).unwrap().resources["niter"], 80);
+}
+
+#[test]
+fn specialized_acquisition_modes_do_not_leak_into_train_unit_offers() {
+    let (mut s, actor, _, cs) = fixture();
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .extend(["cold_war".into(), "conservation".into()]);
+    for kind in [
+        "missionary",
+        "apostle",
+        "inquisitor",
+        "guru",
+        "great_prophet",
+        "warrior_monk",
+        "rock_band",
+        "naturalist",
+        "nihang",
+    ] {
+        assert!(!available(&s, actor, kind).can_train(), "{kind}");
+        assert!(
+            d::validate(&s.rules, &s.game, cs, &quest_command(actor, kind)).is_err(),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn specialized_purchase_uses_domain_action_and_existing_exact_kind_quest_completes_once() {
+    let (mut s, actor, city, cs) = fixture();
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("cold_war".into());
+    s.game.players.get_mut(actor).unwrap().faith = 1_000_000;
+    configuration_fixture::repair(&mut s, actor);
+    let item = Production::Unit("rock_band".into());
+    for command in [
+        Command::SetProduction {
+            city,
+            production: item.clone(),
+        },
+        Command::Purchase {
+            city,
+            item: item.clone(),
+            currency: Currency::Gold,
+        },
+        Command::Purchase {
+            city,
+            item,
+            currency: Currency::Faith,
+        },
+    ] {
+        let before = s.snapshot_json().unwrap();
+        assert!(!observed(&s, actor, &command));
+        assert!(s.execute(actor, command).is_err());
+        assert_eq!(s.snapshot_json().unwrap(), before);
+    }
+    // Historical/imported requests may predate the corrected offer filter.
+    s.game
+        .systems
+        .diplomacy
+        .city_states
+        .get_mut(&cs)
+        .unwrap()
+        .quests
+        .insert(actor, Quest::TrainUnit("rock_band".into()));
+    let command = c6_sim::rock_bands::Command::Purchase {
+        city,
+        name: "The Policies".into(),
+    };
+    c6_sim::rock_bands::validate(&s.rules, &s.game, actor, &command).unwrap();
+    s.execute(actor, Command::System(SystemCommand::RockBand(command)))
+        .unwrap();
+    assert!(
+        s.game
+            .units
+            .iter()
+            .any(|(_, unit)| unit.owner == actor && unit.kind == "rock_band")
+    );
+    assert_eq!(s.game.players.get(actor).unwrap().envoys.get(&cs), Some(&1));
+    d::on_unit_acquired(&s.rules, &mut s.game, actor, "rock_band");
+    d::on_unit_acquired(&s.rules, &mut s.game, actor, "rock_band");
+    assert_eq!(s.game.players.get(actor).unwrap().envoys.get(&cs), Some(&1));
+}
+
+#[test]
+fn actual_production_purchase_and_upgrade_fulfill_exact_kind_once() {
+    for method in ["production", "purchase", "upgrade"] {
+        let (mut s, actor, city, cs) = fixture();
+        let kind = if method == "upgrade" {
+            "swordsman"
+        } else {
+            "scout"
+        };
+        unlock(&mut s, actor, kind);
+        issue(&mut s, actor, cs, kind);
+        let item = Production::Unit(kind.into());
+        match method {
+            "production" => {
+                production::select(&s.rules, &mut s.game, city, item.clone()).unwrap();
+                production::add(&s.rules, &mut s.game, city, s.rules.units[kind].cost).unwrap();
+                assert!(engine::complete_city_production(
+                    &s.rules,
+                    &mut s.game,
+                    city,
+                    &mut Vec::new()
+                ));
+                let unit = s.game.players.get(actor).unwrap().units[0];
+                s.execute(actor, Command::SkipUnit { unit }).unwrap();
+            }
+            "purchase" => {
+                s.execute(
+                    actor,
+                    Command::Purchase {
+                        city,
+                        item,
+                        currency: Currency::Gold,
+                    },
+                )
+                .unwrap();
+            }
+            "upgrade" => {
+                let center = s.game.cities.get(city).unwrap().plot;
+                let unit = s
+                    .game
+                    .players
+                    .get(actor)
+                    .unwrap()
+                    .units
+                    .iter()
+                    .copied()
+                    .find(|id| s.game.units.get(*id).unwrap().kind == "warrior")
+                    .unwrap();
+                s.game.units.get_mut(unit).unwrap().plot = center;
+                s.execute(actor, Command::UpgradeUnit { unit }).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            s.game.players.get(actor).unwrap().envoys.get(&cs),
+            Some(&1),
+            "{method}"
+        );
+        d::on_unit_acquired(&s.rules, &mut s.game, actor, kind);
+        d::on_unit_acquired(&s.rules, &mut s.game, actor, kind);
+        assert_eq!(
+            s.game.players.get(actor).unwrap().envoys.get(&cs),
+            Some(&1),
+            "{method}"
+        );
+    }
+}
+
+#[test]
+fn canonical_round_reconciles_imported_unavailable_production_and_quest() {
+    let (mut s, actor, city, cs) = fixture();
+    issue(&mut s, actor, cs, "warrior");
+    let item = Production::Unit("warrior".into());
+    production::select(&s.rules, &mut s.game, city, item.clone()).unwrap();
+    production::add(&s.rules, &mut s.game, city, 123).unwrap();
+    cutoff(&mut s, actor, "warrior");
+    // Imported/manual research has no event; the round orchestrator reconciles it.
+    c6_sim::systems::on_round(&s.rules, &mut s.game);
+    assert!(s.game.cities.get(city).unwrap().production.is_none());
+    assert_eq!(
+        s.game
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .invested(&item),
+        123
+    );
+    assert!(
+        s.game
+            .systems
+            .diplomacy
+            .quest_failed_era
+            .contains(&(cs, actor, s.game.world.era))
+    );
+}

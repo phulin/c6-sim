@@ -48,6 +48,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     events.extend(crate::espionage::on_round(rules, game));
     events.extend(crate::city_economy::on_round(rules, game));
     events.extend(crate::culture::on_round(rules, game));
+    crate::production::reconcile_unit_availability(rules, game, None);
     events.extend(crate::diplomacy::on_round(rules, game));
     events.extend(crate::environment::on_round(rules, game));
     events.extend(crate::npc::on_round(rules, game));

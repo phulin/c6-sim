@@ -2901,3 +2901,28 @@ The political owner is investigating repeated query work without changing
 legality, fixtures or storing a new mutable cache. These finite replays/probes
 verify only the implemented approximate profile, not complete official rules.
 
+## Shared unit availability focused validation
+
+The independent unit-availability patch
+`79b38dadfbd3167dca1027b6d50c176e870fd983b3cc22d9bd0cccf6a791a51e`
+is based on committed002, excludes root version/docs changes and passes its
+scoped checks. Before the final orchestration-only move, **164 tests/12 targets**
+and scoped strict Clippy passed. After moving production round reconciliation
+from diplomacy into the round orchestrator and adding its regression, the final
+**30 tests/2 targets** (17 availability, 13 production) and strict library/two-target
+Clippy passed. These are distinct source-stage results, not a claim of a final
+12-target rerun. Root verified all 21 changed files and all 357 actual source/build
+inputs before its mechanics43/doc edits. Report, logs and hashes:
+`/tmp/c6sim-ordinary-unit-availability.report.md`,
+`/tmp/c6sim-ordinary-unit-availability.hashes.json`. Metadata
+`c6sim-unit-availability-002fd3d`; jobs2, incremental/dev/test debug0, temporary
+`autobins = false` only, no agent CLI/release/full/probe run.
+
+The old all-research Warrior-purchase fixture now checks a non-obsolete Scout
+and explicit Warrior absence. The Swordsman payment fixture unlocks its actual
+owner-specific target while preserving all receipt/resume assertions. No stock
+cutoff is disabled. Initial compatibility failures remain in the recorded logs.
+The 28 sourced hard stops, 37 unconfirmed rows, specialized-acquisition boundaries,
+real acquisition callbacks, banked payments and replay safety have focused tests.
+Integrated committed-source checks remain required; full official rules, soft
+successor suppression and exact conversion/payment behavior remain incomplete.

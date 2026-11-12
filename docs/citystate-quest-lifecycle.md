@@ -53,10 +53,13 @@ barrier; dead issuers still cannot offer quests. Outpost requests retain their t
 plot identity and central removal/queued clearing contract; a war before the queued
 clear prevents its reward, and stale callbacks cannot consume a different objective.
 
-Permanent unit obsolescence cancellation remains unsupported: `UnitDef` does not
-provide authoritative obsolete metadata. Unit requests currently use exact unit
-keys and can include foreign replacements or units whose prerequisites are not
-met. No cancellation is inferred from successor technologies, temporary resource
-shortages, affordability, or a World Era change. Great-person exhaustion and other
-arbitrary impossible objectives likewise need their own established availability
-rules. These limits do not make ordinary incomplete requests expire with eras.
+[Unit availability](unit-availability.md) now filters TrainUnit offers to actual
+owner-available, unlocked, trainable and non-obsolete kinds, without demanding
+current funds, strategic stock or deployment space. Requests use exact kind keys.
+ResearchCompleted and round reconciliation fail requests only for an explicit
+hard cutoff or identity exclusion, through the canonical matching failure path.
+Missing unlocks and temporary acquisition failures never cancel a request. Stock
+coverage remains partial and resource-sensitive successor suppression is
+unsupported. Great-person exhaustion and other arbitrary impossible objectives
+still need their own established availability rules. These limits do not make
+ordinary incomplete requests expire with eras.

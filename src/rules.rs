@@ -70,6 +70,8 @@ pub enum UnitAcquisition {
     Trainable,
     PurchaseOnly,
     GrantedOnly,
+    /// Creation requires its domain action rather than generic production/purchase.
+    Specialized,
 }
 /// Explicit ordinary attack choices; defensive melee strength grants no attack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +186,12 @@ pub struct UnitDef {
     pub can_trade: bool,
     pub can_spread_religion: bool,
     pub upgrades_to: Option<Key>,
+    /// Explicit permanent acquisition cutoff; independent of upgrade lineage.
+    #[serde(default)]
+    pub obsolete_technology: Option<Key>,
+    /// Either researched cutoff blocks new production and purchases.
+    #[serde(default)]
+    pub obsolete_civic: Option<Key>,
     pub requirements: Requirements,
 }
 /// Charged work is separate from ordinary improvement construction.

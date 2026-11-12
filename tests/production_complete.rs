@@ -77,16 +77,6 @@ fn switching_keeps_independent_investments_and_overflow_is_consumed_once() {
 #[test]
 fn insufficient_start_stock_is_atomic_and_resuming_never_charges_again() {
     let (rules, mut game, actor, city) = fixture();
-    game.players
-        .get_mut(actor)
-        .unwrap()
-        .technologies
-        .extend(rules.technologies.keys().cloned());
-    game.players
-        .get_mut(actor)
-        .unwrap()
-        .civics
-        .extend(rules.civics.keys().cloned());
     let key = c6_sim::civilization::replacement_for(
         &rules,
         game.players.get(actor).unwrap(),
@@ -94,6 +84,13 @@ fn insufficient_start_stock_is_atomic_and_resuming_never_charges_again() {
         "swordsman",
     )
     .to_owned();
+    // Unlock this owner's actual unit without researching its later hard stop.
+    let definition = &rules.units[&key];
+    let player = game.players.get_mut(actor).unwrap();
+    player
+        .technologies
+        .extend(definition.requirements.technology.clone());
+    player.civics.extend(definition.requirements.civic.clone());
     let target = Production::Unit(key.clone().into());
     game.players
         .get_mut(actor)

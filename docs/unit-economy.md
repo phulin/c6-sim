@@ -37,3 +37,10 @@ merged formations. Purchases pay independently while preserving the trained
 copy's progress. Free duplicate-production rewards carry the completed order's
 formation and remain pending with it if no deployment slot exists. [Formation
 resource and maintenance rules](https://civilization.fandom.com/wiki/Unit_%28Civ6%29).
+
+[Unit availability](unit-availability.md) applies editable technology/civic hard
+stops to new training and purchases independently of funds and strategic stock.
+Existing field units and their separate upgrade rules survive. Research-sensitive
+soft suppression remains unsupported; queued successor migration retains the
+existing approximate payment profile and clears only unavailable selections when
+migration cannot proceed, preserving historical investment and payments.

@@ -2037,9 +2037,47 @@ pub(crate) fn invalidate_outpost_quests(game: &mut Game, plot: PlotId, clearer: 
         fail_quest(game, cs, recipient, &quest);
     }
 }
+/// Only identity exclusion and explicit hard cutoffs prove irreversible failure.
+/// Missing unlocks and current acquisition affordability never cancel a quest.
+pub(super) fn reconcile_train_unit_quests(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: Option<PlayerId>,
+) {
+    let failed: Vec<_> = game
+        .systems
+        .diplomacy
+        .city_states
+        .iter()
+        .flat_map(|(&cs, state)| {
+            state
+                .quests
+                .iter()
+                .filter_map(|(&recipient, quest)| {
+                    let Quest::TrainUnit(kind) = quest else {
+                        return None;
+                    };
+                    if actor.is_some_and(|actor| actor != recipient) {
+                        return None;
+                    }
+                    game.players
+                        .get(recipient)
+                        .and_then(|player| crate::unit_economy::availability(rules, player, kind))
+                        .is_some_and(|available| available.permanently_unavailable())
+                        .then(|| (cs, recipient, quest.clone()))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for (cs, recipient, quest) in failed {
+        fail_quest(game, cs, recipient, &quest);
+    }
+}
+
 fn complete_event_quests(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
     use crate::engine::GameEvent;
     if let GameEvent::ResearchCompleted { actor, key, civic } = event {
+        reconcile_train_unit_quests(rules, game, Some(*actor));
         let quest = if *civic {
             Quest::BoostCivic(key.clone())
         } else {

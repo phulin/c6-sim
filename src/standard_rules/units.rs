@@ -201,4 +201,41 @@ pub(super) fn install(rules: &mut Ruleset) {
             },
         );
     }
+    // Public per-unit infobox cutoffs; absent entries remain unconfirmed.
+    for (kind, technology) in [
+        ("slinger", "machinery"),
+        ("warrior", "gunpowder"),
+        ("spearman", "metal_casting"),
+        ("swordsman", "replaceable_parts"),
+        ("horseman", "synthetic_materials"),
+        ("heavy_chariot", "combustion"),
+        ("archer", "ballistics"),
+        ("catapult", "steel"),
+        ("crossbowman", "advanced_ballistics"),
+        ("knight", "composites"),
+        ("pikeman", "composites"),
+        ("musketman", "advanced_ballistics"),
+        ("bombard", "guidance_systems"),
+        ("field_cannon", "telecommunications"),
+        ("infantry", "satellites"),
+        ("galley", "steam_power"),
+        ("quadrireme", "steel"),
+        ("caravel", "combined_arms"),
+        ("frigate", "lasers"),
+        ("privateer", "lasers"),
+        ("courser", "synthetic_materials"),
+        ("cuirassier", "combustion"),
+        ("pike_and_shot", "combined_arms"),
+        ("man_at_arms", "gunpowder"),
+        ("trebuchet", "steel"),
+        ("line_infantry", "replaceable_parts"),
+    ] {
+        rules.units.get_mut(kind).unwrap().obsolete_technology = Some(technology.into());
+    }
+    for (kind, civic) in [
+        ("battering_ram", "civil_engineering"),
+        ("siege_tower", "civil_engineering"),
+    ] {
+        rules.units.get_mut(kind).unwrap().obsolete_civic = Some(civic.into());
+    }
 }

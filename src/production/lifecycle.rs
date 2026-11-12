@@ -211,6 +211,10 @@ pub(crate) fn blocked_project_order(rules: &Ruleset, game: &Game, city: CityId) 
 
 /// Shared entry point for turn production, chops, engineers and project grants.
 pub fn add(rules: &Ruleset, game: &mut Game, city: CityId, amount: i32) -> Result<(), String> {
+    if amount < 0 {
+        return Err("negative production credit".into());
+    }
+    reconcile_city_unit_availability(rules, game, city)?;
     let blocked = blocked_project_order(rules, game, city);
     let c = game.cities.get_mut(city).ok_or("unknown production city")?;
     let selected = c
@@ -374,10 +378,31 @@ pub fn sabotage(game: &mut Game, city: CityId) {
     }
 }
 
-/// Public unit replacement is deterministic rules migration, never a policy
-/// selection. Only an unambiguous unlocked direct successor is considered.
-/// Distinct previously invested successors are left for the external policy.
+/// Preserve the existing deterministic successor migration and payment profile.
+/// If migration cannot proceed and the current kind is unavailable, clear only
+/// selection. Its banked work and historical payment require external reselection.
 pub fn refresh_obsolete(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<bool, String> {
+    if migrate_successor(rules, game, city)? {
+        return Ok(true);
+    }
+    let c = game.cities.get(city).ok_or("unknown production city")?;
+    let Some(Production::Unit(order)) = c.production.as_ref() else {
+        return Ok(false);
+    };
+    let player = game
+        .players
+        .get(c.owner)
+        .ok_or("unknown production owner")?;
+    let available = crate::unit_economy::availability(rules, player, order.as_str())
+        .ok_or("unknown production unit")?;
+    if available.can_train() {
+        return Ok(false);
+    }
+    game.cities.get_mut(city).unwrap().production = None;
+    Ok(true)
+}
+
+fn migrate_successor(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<bool, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
     let Some(Production::Unit(key)) = c.production.as_ref() else {
         return Ok(false);
@@ -447,6 +472,47 @@ pub fn refresh_obsolete(rules: &Ruleset, game: &mut Game, city: CityId) -> Resul
     c.production_bank.investments.push(investment);
     c.production = Some(target);
     Ok(true)
+}
+
+/// Reconcile only newly unavailable orders here. Ordinary turn settlement owns
+/// opportunistic migration of still-available orders. Replayed research callbacks
+/// cannot advance a second successor or charge its payment again.
+fn reconcile_city_unit_availability(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+) -> Result<(), String> {
+    let c = game.cities.get(city).ok_or("unknown production city")?;
+    if let Some(Production::Unit(order)) = &c.production {
+        let player = game
+            .players
+            .get(c.owner)
+            .ok_or("unknown production owner")?;
+        let available = crate::unit_economy::availability(rules, player, order.as_str())
+            .ok_or("unknown production unit")?;
+        if !available.can_train() {
+            refresh_obsolete(rules, game, city)?;
+        }
+    }
+    Ok(())
+}
+
+/// Research events and imported/manual-state round reconciliation share this path.
+pub fn reconcile_unit_availability(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: Option<crate::ids::PlayerId>,
+) {
+    let cities: Vec<_> = game
+        .cities
+        .iter()
+        .filter(|(_, c)| actor.is_none_or(|actor| actor == c.owner))
+        .map(|(city, _)| city)
+        .collect();
+    for city in cities {
+        reconcile_city_unit_availability(rules, game, city)
+            .expect("valid unit production selection and investment");
+    }
 }
 
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {

@@ -165,6 +165,9 @@ pub(super) fn dispatch_event(
     event: GameEvent,
     trace: &mut Vec<String>,
 ) {
+    if let GameEvent::ResearchCompleted { actor, .. } = &event {
+        crate::production::reconcile_unit_availability(rules, game, Some(*actor));
+    }
     crate::congress::on_event(rules, game, &event);
     trace.extend(crate::ordinary_content::on_event(rules, game, &event));
     crate::culture::on_great_people_event(rules, game, &event);

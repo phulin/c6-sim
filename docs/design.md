@@ -704,3 +704,25 @@ Schema 32/mechanics 42 preserves the new suspension set and rejects older
 contracts. Unit obsolescence remains a separate shared availability dependency;
 temporary shortages are not treated as permanent impossibility. See
 [ordinary quest lifecycle](citystate-quest-lifecycle.md).
+
+
+## Unit availability and acquisition boundaries
+
+Installed unit definitions distinguish unlock research, explicit hard-stop
+research, acquisition mode and upgrade lineage. Identity substitution remains
+owned by civilization content availability; a template's stats do not establish
+its unique replacement's hard stop. One pure unit-domain assessment supplies
+these facts to construction and quest admission, independently of stock, funds,
+formation facilities and deployment space. No mutable availability cache is kept.
+
+Production preserves its existing deterministic successor migration and payment
+accounting. When an unavailable order cannot migrate, only the selected commitment
+is cleared; exact work and historical receipts remain in the bank. Production
+reconciliation runs from research and the round orchestrator; diplomacy owns only
+quest outcomes. Matching acquisition callbacks cover funded field upgrades and
+dedicated Rock Band purchases as well as production, ordinary purchases and levy.
+Specialized acquisition definitions prevent generic zero-cost construction or
+purchase from bypassing a domain's dedicated action. Rules identity changes at
+mechanics43 without adding a new Game schema. The 28 sourced ordinary cutoffs,
+37 unconfirmed rows, unchanged direct field-upgrade semantics and soft successor
+suppression limits are explicit in [unit availability](unit-availability.md).

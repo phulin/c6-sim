@@ -39,7 +39,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 32, matching installed definitions
-and mechanics revision 42. Older contracts reject explicitly. These JSON
+and mechanics revision 43. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -321,3 +321,13 @@ canonical city-loss boundary. Fresh-state defaults do not migrate previous
 snapshots or reconstruct missing war history. See
 [quest lifecycle](citystate-quest-lifecycle.md) for the supported profile and
 remaining unit-availability limitations.
+
+`UnitDef.obsolete_technology` and `obsolete_civic` are optional immutable research
+keys. Either researched cutoff blocks new generic acquisition.
+`unit_economy::availability` separates identity, unlock, cutoff and acquisition
+mode; `UnitAcquisition::Specialized` requires the owning domain action.
+Acquisition and TrainUnit offers share these facts, while affordability remains
+separate. Production owns migration and retained payments; research/round
+orchestration invokes it without transferring queue ownership to diplomacy.
+Game schema32 remains unchanged; mechanics43 and installed rules identity reject
+previous transition contracts. See [unit availability](unit-availability.md).

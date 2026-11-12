@@ -313,7 +313,10 @@ fn eligible_quest_kind(
                     .is_some_and(|p| crate::research::ResearchKind::Civic.can_receive_boost(p, k))
         }
         Quest::RecruitGreatPerson(_) => true,
-        Quest::TrainUnit(k) => rules.units.contains_key(k),
+        Quest::TrainUnit(k) => game.players.get(*target).is_some_and(|player| {
+            crate::unit_economy::availability(rules, player, k)
+                .is_some_and(|available| available.can_train())
+        }),
         Quest::ConvertReligion => game
             .players
             .get(*target)
@@ -523,7 +526,8 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             game.systems.diplomacy.defections.remove(&city);
             game.systems.diplomacy.free_city_pressure.remove(&city);
             if accept {
-                crate::engine::transfer_city(_rules, game, city, actor).expect("validated city defection");
+                crate::engine::transfer_city(_rules, game, city, actor)
+                    .expect("validated city defection");
                 let c = game.cities.get_mut(city).unwrap();
                 c.loyalty = 100;
                 c.occupied = false;
@@ -874,6 +878,7 @@ pub fn on_player_turn(_rules: &Ruleset, _game: &mut Game, _actor: PlayerId) -> V
 }
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     ensure_city_states(game);
+    reconcile_train_unit_quests(rules, game, None);
     let mut events = reconcile_luxury_leases(rules, game);
     events.extend(expire_and_pay(game));
     advance_alliances(rules, game);

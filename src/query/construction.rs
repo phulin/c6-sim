@@ -874,8 +874,10 @@ fn district_placement_inner(
         return Ok(Some(*id));
     }
     if crate::ordinary_content::government_plaza_district(rules, kind)
-        && map.districts.values().any(|d| player.cities.contains(&d.city)
-            && crate::ordinary_content::government_plaza_district(rules, d.kind))
+        && map.districts.values().any(|d| {
+            player.cities.contains(&d.city)
+                && crate::ordinary_content::government_plaza_district(rules, d.kind)
+        })
     {
         return Err("Government Plaza already present in empire".into());
     }
@@ -1425,6 +1427,9 @@ fn eligibility(
         Production::Unit(k) => {
             let d = rules.units.get(k.as_str()).ok_or("unknown unit")?;
             match (d.acquisition, method) {
+                (UnitAcquisition::Specialized, _) => {
+                    return Err("unit requires its specialized acquisition action".into());
+                }
                 (UnitAcquisition::GrantedOnly, _) => {
                     return Err("unit requires its explicit grant or recruitment action".into());
                 }
@@ -1445,8 +1450,16 @@ fn eligibility(
                         .into(),
                 );
             }
-            if !civilization::content_available(rules, player, ContentKind::Unit, k.as_str()) {
+            let available =
+                unit_economy::availability(rules, player, k.as_str()).ok_or("unknown unit")?;
+            if !available.owned_identity {
                 return Err("unit unavailable to this civilization".into());
+            }
+            if available.hard_obsolete {
+                return Err("unit permanently obsolete".into());
+            }
+            if !available.unlocked {
+                return Err("unit research requirements missing".into());
             }
             if d.can_found && (player.kind != PlayerKind::Major || c.population < 2) {
                 return Err("settler requires major civilization and population two".into());
