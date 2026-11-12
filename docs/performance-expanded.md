@@ -3261,3 +3261,45 @@ the override. No agent release/full/probe/native run occurred.
 The preceding e641 full/release checks exclude this change. Integrated committed
 full/release/probe validation remains pending. These focused checks establish
 simulator behavior, not complete official gameplay or original-engine parity.
+
+## National city-state policy income: integrated validation
+
+Production source `fe9b16f28129db45349d11a9a371262c5eff435d`
+(schema32/mechanics46) passed **1,578 tests across 167 targets**, zero failed or
+ignored, doc tests (zero), and strict all-target Clippy. Logs:
+`/tmp/c6sim-final-check-czc_1c5z/{tests,docs,clippy}.log`; metadata
+`c6sim-final-fe9b16f28129`. Locked commands, committed selective export, shared
+target/jobs2/incremental0/dev-debug0 match the existing root procedure. Temporary
+sources were removed on terminal success; closed generated debug outputs were
+reclaimed afterward, preserving source pins and logs.
+
+The release build, all seven unfiltered unchanged games, army200 and worker100
+passed at the same source pin. Logs:
+`/tmp/c6sim-feature-replays-v7uem0rl`; metadata
+`c6sim-release-fe9b16f28129`. All games finished with Score at their requested
+limits, with unchanged command and final-unit counts from e641. Executable hashes:
+
+- CLI: `95bd5c0b4059fb63b0c68e3cb9545839ad4d2a6b8eb64bb1e4ef7bc84def6519`.
+- Army: `8f3794b964c96bff9a0d976f49c7ea000048eea7d8fe1ffdb6339dccc2328d86`.
+- Worker: `8a0b8cd9080d8bb58ef1a64fb65e8d87fb7de02d768f4757299ab1f2829ebb56`.
+
+| Case | Rounds | Commands | Final units | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,312 | 58 | 37.614 |
+| kupe50 | 50 | 7,318 | 52 | 37.338 |
+| named150 | 150 | 23,875 | 97 | 161.494 |
+| unique100 | 100 | 15,787 | 92 | 94.430 |
+| districts100 | 100 | 15,871 | 79 | 91.940 |
+| formations100 | 100 | 15,872 | 85 | 96.132 |
+| dual100 | 100 | 15,847 | 78 | 91.826 |
+
+Army decision-frame microseconds were 3950.586/6223.465 (24×16, 0/128 added)
+and 4183.310/6927.307 (36×24), with unchanged command counts. Worker frames were
+11923.999/13482.551/16853.614 microseconds for 0/8/24 Builders and 0/149/448 work
+choices. Raw logs retain all measurement columns. Both probes passed their
+query/admission/state/RNG assertions. The existing disclosed worker stock-policy
+setup remains. Shared-host/compiler overlap prevents a controlled causal
+performance claim. These cases do not deliberately stress large city-state
+policy counts; focused/full tests establish the changed settlement boundaries.
+The next trade-capacity implementation is off-tree and excluded from this pin.
+Full official gameplay remains incomplete; no native comparison was performed.
