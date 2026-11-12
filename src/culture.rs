@@ -72,8 +72,18 @@ pub enum WorkKind {
     Relic,
     Product,
 }
+/// Immutable stock-catalog eligibility; rewards remain separate effects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ActivationSite {
+    #[default]
+    Ordinary,
+    FriendlyForeignCampus,
+    OwnedTheaterWithArtifacts,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PersonDef {
+    #[serde(default)]
+    pub activation_site: ActivationSite,
     pub id: String,
     pub name: String,
     pub class: Class,
@@ -253,6 +263,13 @@ fn building(game: &Game, city: CityId, key: &str) -> bool {
     })
 }
 pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
+    city_slots(game, city, false)
+}
+/// Physical inventory survives a building's temporary pillage status.
+pub(super) fn inventory_slots(game: &Game, city: CityId) -> Vec<Slot> {
+    city_slots(game, city, true)
+}
+fn city_slots(game: &Game, city: CityId, include_pillaged: bool) -> Vec<Slot> {
     let mut out = vec![];
     for (key, n) in [
         (
@@ -321,7 +338,16 @@ pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
             },
         ),
     ] {
-        if building(game, city, key) {
+        if building(game, city, key)
+            || (include_pillaged
+                && game.cities.get(city).is_some_and(|c| {
+                    c.districts.iter().any(|id| {
+                        game.districts
+                            .get(*id)
+                            .is_some_and(|d| d.buildings.is_installed(key))
+                    })
+                }))
+        {
             for index in 0..n {
                 out.push(Slot {
                     city,

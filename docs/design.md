@@ -744,3 +744,26 @@ planner; failed final funding preserves Game and RNG. This adds no serialized
 Game field or mutable graph cache. Mechanics44 retains schema32. The inferred
 contiguous-unlock rule and remaining production/suppression limitations are
 explicit in [field progression](unit-progression.md).
+
+
+## Contextual Great Person retirement
+
+Immutable compiled Person definitions own a typed site capability separately from
+reward effects. Mead's friendly foreign Campus and Leakey's owned artifact-bearing
+Theater Square use one pure current-site predicate. Authoritative and observation
+adapters resolve that physical site from their available facts, with installed
+district replacement metadata providing family identity. Culture-local query
+facts cover only visible sites beneath the actor's contextual people; they do not
+require a tactics view or expose foreign artifact counts. Contextual target
+enumeration is the current Plot/District/City triple, without a world-site search.
+
+Logical inventory capacity and currently operating yield slots share a canonical
+capacity table but differ on temporary building pillage. Leakey's requirement and
+science reward use the same valid current local artifact inventory, excluding
+destroyed works and removed locations. The retirement pipeline distinguishes the
+actor receiving a reward from the site owner. Production completion follows only
+production-credit effects; a foreign research retirement cannot complete the
+host's queued order. Queries derive eligibility afresh without persisting a cache.
+The roster is compiled content outside serialized Ruleset/Game, so mechanics45
+binds the changed semantics while schema32 remains. See
+[Scientist activation sites](scientist-activation-sites.md).

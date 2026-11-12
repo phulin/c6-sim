@@ -273,6 +273,59 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                 index: 0,
             });
         }
+        match d.activation_site {
+            culture::ActivationSite::FriendlyForeignCampus => {
+                let host = PlayerId(1);
+                let foreign = g.cities.insert(City {
+                    owner: host,
+                    founder: host,
+                    plot: PlotId(66),
+                    territory: [plot, PlotId(66)].into(),
+                    ..City::default()
+                });
+                g.players.get_mut(host).unwrap().cities.push(foreign);
+                let site = g.districts.insert(District {
+                    city: foreign,
+                    kind: "campus".into(),
+                    plot,
+                    ..District::default()
+                });
+                g.cities.get_mut(foreign).unwrap().districts.push(site);
+                g.board.get_mut(plot).unwrap().district = Some(site);
+                g.systems
+                    .diplomacy
+                    .treaties
+                    .push(c6_sim::diplomacy::Treaty {
+                        agreement: 0,
+                        from: host,
+                        to: PlayerId(0),
+                        until: g.turn + 30,
+                        terms: c6_sim::diplomacy::Terms {
+                            open_borders: true,
+                            ..Default::default()
+                        },
+                    });
+                target = Target::District(site);
+            }
+            culture::ActivationSite::OwnedTheaterWithArtifacts => {
+                let site = district(&g, c, "theater_square");
+                g.board.get_mut(plot).unwrap().district = Some(site);
+                g.systems.culture.works.push(culture::Work {
+                    name: "Current city artifact".into(),
+                    creator: "fixture_other".into(),
+                    kind: WorkKind::Artifact,
+                    era: Era::Ancient,
+                    origin: PlayerId(1),
+                    location: Slot {
+                        city: c,
+                        building: "palace".into(),
+                        index: 0,
+                    },
+                });
+                target = Target::District(site);
+            }
+            culture::ActivationSite::Ordinary => {}
+        }
         let id = person(&mut g, &d.id, plot);
         let before = g.systems.culture.people[id as usize].charges;
         let cmd = Command::Activate { person: id, target };

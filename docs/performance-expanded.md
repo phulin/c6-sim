@@ -3160,3 +3160,35 @@ by focused/full tests; the optimized seven-game/probe observations remain tied
 to584. This distinction is deliberate and does not imply replay validation or
 performance measurements forafc. Scientist-site implementation remains off-tree
 and is excluded from this passing source pin. Full official rules remain incomplete.
+
+## Contextual Scientist activation sites: focused validation
+
+The corrected site candidate
+`ad289fe7bb71a17b8d4c4e151eb5dddb1415f8f790f48f871f816c355adf6e85`
+passed **77 tests across seven focused targets** and strict scoped library/test
+Clippy. Eleven new tests cover physical-site/alias checks, access direction,
+Campus replacements, installed-family metadata edits, current artifact inventory,
+pillage, actor/host reward separation, foreign production protection, decisions,
+query/rejection/RNG purity and snapshots. Generic noncreator fixture assertions
+remain; typed setup supplies the newly required contexts.
+
+The initial76-test source used legacy hardcoded family aliases. Root review
+required the new current-site path to use installed Ruleset replacement metadata;
+a parameterized custom/edited-family test now catches that distinction. Earlier
+source-stage results remain separate, not promoted to the corrected candidate.
+Report and exact inputs: `/tmp/c6sim-scientist-activation-sites.report.md`,
+`/tmp/c6sim-scientist-activation-sites.hashes.json`; root verified all eight changed
+paths and 192 source/manifest inputs before its mechanics45/doc edits. Source-map
+SHA-256: `bcd00008cc23611fc49e5dcc2fef112535cc2223c358b27daf9d0cb3fc9e4f05`.
+Shared target/jobs2, incremental/dev/test debug0, temporary `autobins=false`;
+metadata `c6sim-scientist-sites-afcfaf7`. Final logs:
+`/tmp/c6sim-scientist-sites-final-focused.log`,
+`/tmp/c6sim-scientist-sites-clippy.log`. Temporary exports removed after terminal
+checks. No agent full/CLI/release/probe/native run.
+
+The compiled roster metadata is not serialized Ruleset/Game state; mechanics45
+binds these transition changes without expanding schema32. Public friendship,
+ownership and pillage ambiguities follow the linked explicit simulator profile.
+The earlier afc full result and584 release exclude this new code; integrated
+committed full/release/probe checks remain required. Standard-game completion
+and native parity are not claimed.

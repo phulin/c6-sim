@@ -39,7 +39,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 32, matching installed definitions
-and mechanics revision 44. Older contracts reject explicitly. These JSON
+and mechanics revision 45. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -340,3 +340,14 @@ earlier affordable fallback. Existing execution and exact final-kind acquisition
 callbacks run once. Mechanics44 keeps Game schema32. See
 [field progression](unit-progression.md) for the inferred public-reference policy
 and remaining acquisition/production limitations.
+
+Compiled `PersonDef.activation_site` metadata separates retirement eligibility
+from reward effects. Contextual Scientist options use culture-local facts for the
+visible district physically under the owned person; foreign artifact inventories
+are excluded. Authoritative and observation preflight share the typed predicate
+and installed district-family metadata. Plot/District/City aliases must identify
+that same site. Logical installed inventory survives temporary building pillage.
+Reward-only retirement does not flush unrelated city production. These compiled
+roster/transition changes require mechanics45; Game schema32 remains. See
+[Scientist sites](scientist-activation-sites.md) for supported access and ownership
+profiles and public-source limitations.

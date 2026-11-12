@@ -618,6 +618,116 @@ fn effects(d: &PersonDef) -> Vec<PersonEffect> {
     }
 }
 
+/// Bounded owner-safe facts for the district physically underneath a person.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ActivationSiteContext {
+    pub district: DistrictId,
+    pub city: CityId,
+    pub owner: PlayerId,
+    pub plot: PlotId,
+    pub family: String,
+    pub operational: bool,
+    pub friendly_foreign: bool,
+    /// Owned inventory only; foreign inventories are never observed here.
+    pub artifacts: usize,
+}
+pub(super) fn activation_site_context(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+) -> Option<ActivationSiteContext> {
+    let district = game.board.get(plot)?.district?;
+    let d = game.districts.get(district).filter(|d| d.plot == plot)?;
+    let owner = game.cities.get(d.city)?.owner;
+    let relation = crate::territory::from_game(game, actor, Some(owner));
+    let explicit_borders =
+        game.systems.diplomacy.treaties.iter().any(|t| {
+            t.from == owner && t.to == actor && t.until > game.turn && t.terms.open_borders
+        });
+    Some(ActivationSiteContext {
+        district,
+        city: d.city,
+        owner,
+        plot,
+        family: ["campus", "theater_square"]
+            .into_iter()
+            .find(|family| {
+                crate::civilization::is_kind(
+                    rules,
+                    crate::civilization::ContentKind::District,
+                    &d.kind,
+                    family,
+                )
+            })
+            .unwrap_or(&d.kind)
+            .into(),
+        operational: crate::production::district_operational(d),
+        friendly_foreign: owner != actor
+            && relation != crate::territory::Territory::Hostile
+            && (relation == crate::territory::Territory::Friendly || explicit_borders),
+        artifacts: if owner == actor {
+            city_artifacts(game, actor, d.city)
+        } else {
+            0
+        },
+    })
+}
+fn city_artifacts(game: &Game, actor: PlayerId, city: CityId) -> usize {
+    if !owned(game, actor, city) {
+        return 0;
+    }
+    let available_slots = inventory_slots(game, city);
+    game.systems
+        .culture
+        .works
+        .iter()
+        .enumerate()
+        .filter(|(index, work)| {
+            work.location.city == city
+                && work.kind == WorkKind::Artifact
+                && !game
+                    .systems
+                    .culture
+                    .destroyed_works
+                    .contains(&(*index as u32))
+                && available_slots.contains(&work.location)
+                && accepts(&work.location, work.kind)
+        })
+        .count()
+}
+/// Shared by authoritative preflight and observation-only enumeration.
+pub(super) fn contextual_site_allows(
+    requirement: ActivationSite,
+    actor: PlayerId,
+    current: PlotId,
+    target: &Target,
+    site: Option<&ActivationSiteContext>,
+) -> bool {
+    let Some(site) = site else {
+        return false;
+    };
+    if site.plot != current || !site.operational {
+        return false;
+    }
+    let same_site = match target {
+        Target::Plot(p) => *p == site.plot,
+        Target::District(d) => *d == site.district,
+        Target::City(c) => *c == site.city,
+        _ => false,
+    };
+    same_site
+        && match requirement {
+            ActivationSite::FriendlyForeignCampus => {
+                site.owner != actor && site.family == "campus" && site.friendly_foreign
+            }
+            ActivationSite::OwnedTheaterWithArtifacts => {
+                site.owner == actor && site.family == "theater_square" && site.artifacts > 0
+            }
+            ActivationSite::Ordinary => false,
+        }
+}
+
 pub fn required_district(d: &PersonDef) -> Option<&'static str> {
     match d.id.as_str() {
         "joseph_paxton" => return Some("entertainment_complex"),
@@ -672,6 +782,15 @@ pub(super) fn can_activate(
     let Some(d) = roster().iter().find(|d| d.id == p.definition) else {
         return false;
     };
+    if d.activation_site != ActivationSite::Ordinary {
+        return contextual_site_allows(
+            d.activation_site,
+            actor,
+            current,
+            target,
+            activation_site_context(rules, game, actor, current).as_ref(),
+        );
+    }
     let Some(plot) = activation_plot(game, d, target) else {
         return false;
     };
@@ -812,6 +931,7 @@ pub(super) fn activate(
     d: &PersonDef,
     target: Target,
 ) {
+    let mut production_credited = false;
     let completion_city = target_city(game, &target);
     if let Ability::Works(works) = &d.ability {
         let (name, kind) = works[p.activations as usize].clone();
@@ -832,8 +952,21 @@ pub(super) fn activate(
             location,
         });
     } else {
-        let plot = activation_plot(game, d, &target).unwrap();
-        let city = target_city(game, &target);
+        let site = if d.activation_site == ActivationSite::Ordinary {
+            None
+        } else {
+            activation_site_context(rules, game, actor, p.on_map().unwrap().0)
+        };
+        let plot = if d.activation_site == ActivationSite::Ordinary {
+            activation_plot(game, d, &target).unwrap()
+        } else {
+            p.on_map().unwrap().0
+        };
+        let city = if d.activation_site == ActivationSite::Ordinary {
+            target_city(game, &target)
+        } else {
+            site.as_ref().map(|s| s.city)
+        };
         for effect in effects(d) {
             match effect {
                 PersonEffect::Boost {
@@ -906,15 +1039,10 @@ pub(super) fn activate(
                 PersonEffect::Yield(y) => grant_yields(rules, game, actor, y),
                 PersonEffect::AdjacentScience { feature, amount } => {
                     let count = match feature {
-                        ScienceFeature::Artifact => game
-                            .systems
-                            .culture
-                            .works
-                            .iter()
-                            .filter(|w| {
-                                Some(w.location.city) == city && w.kind == WorkKind::Artifact
-                            })
-                            .count(),
+                        ScienceFeature::Artifact => site.as_ref().map_or_else(
+                            || city.map_or(0, |c| city_artifacts(game, actor, c)),
+                            |site| site.artifacts,
+                        ),
                         _ => game
                             .board
                             .neighbors(plot)
@@ -950,12 +1078,14 @@ pub(super) fn activate(
                     amount,
                     early_double,
                 } => {
+                    production_credited = true;
                     let c = city.unwrap();
                     let double=early_double&&game.cities.get(c).and_then(|c|c.production.as_ref()).is_some_and(|p|matches!(p,Production::Wonder{kind,..} if rules.wonders.get(kind).is_some_and(|w|w.requirements.technology.as_ref().and_then(|k|rules.technologies.get(k)).is_none_or(|d|d.era<=Era::Classical)&&w.requirements.civic.as_ref().and_then(|k|rules.civics.get(k)).is_none_or(|d|d.era<=Era::Classical))));
                     crate::production::add(rules, game, c, amount * if double { 2 } else { 1 })
                         .expect("validated wonder commitment");
                 }
                 PersonEffect::TreasuryWonder => {
+                    production_credited = true;
                     let c = city.unwrap();
                     let max = game.players.get(actor).unwrap().gold / 2;
                     let remaining = game
@@ -974,6 +1104,7 @@ pub(super) fn activate(
                     crate::production::add(rules, game, c, n).expect("validated wonder commitment");
                 }
                 PersonEffect::ProjectProduction(n) => {
+                    production_credited = true;
                     crate::production::add(rules, game, city.unwrap(), n)
                         .expect("validated project commitment");
                 }
@@ -1234,7 +1365,7 @@ pub(super) fn activate(
             }
         }
     }
-    if let Some(city) = completion_city {
+    if let Some(city) = completion_city.filter(|_| production_credited) {
         let mut trace = vec![];
         crate::engine::complete_city_production(rules, game, city, &mut trace);
     }
@@ -1491,6 +1622,11 @@ pub fn observe_people(game: &Game, actor: PlayerId) -> PeopleObservation {
 
 pub(super) fn complete_definition(d: &mut PersonDef) {
     use PersonEffect::*;
+    d.activation_site = match d.id.as_str() {
+        "margaret_mead" => ActivationSite::FriendlyForeignCampus,
+        "mary_leakey" => ActivationSite::OwnedTheaterWithArtifacts,
+        _ => ActivationSite::Ordinary,
+    };
     let b = |k: &str| Boost {
         technology: k.into(),
         complete_if_boosted: false,
@@ -1997,11 +2133,15 @@ fn activation_plot(game: &Game, d: &PersonDef, target: &Target) -> Option<PlotId
                 .map(|d| d.plot)
                 .or(Some(city.plot))
         }
-        Target::City(_) => required_district(d)
-            .and_then(|kind| target_district(game, target, kind))
-            .and_then(|id| game.districts.get(id))
-            .map(|d| d.plot)
-            .or_else(|| target_plot(game, target)),
+        Target::City(_) => (match d.activation_site {
+            ActivationSite::FriendlyForeignCampus => Some("campus"),
+            ActivationSite::OwnedTheaterWithArtifacts => Some("theater_square"),
+            ActivationSite::Ordinary => required_district(d),
+        })
+        .and_then(|kind| target_district(game, target, kind))
+        .and_then(|id| game.districts.get(id))
+        .map(|d| d.plot)
+        .or_else(|| target_plot(game, target)),
         _ => target_plot(game, target),
     }
 }

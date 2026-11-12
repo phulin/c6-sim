@@ -25,6 +25,9 @@ pub struct CultureActionFacts {
     pub religion_limit: usize,
     pub work_placed_turn: BTreeMap<u32, u32>,
     pub slot_plots: Vec<(Slot, PlotId)>,
+    /// Only currently visible sites underneath the observer's contextual people.
+    #[serde(default)]
+    pub activation_sites: BTreeMap<PlotId, ActivationSiteContext>,
     pub parks: Vec<Park>,
     pub sites: BTreeMap<PlotId, Site>,
     pub naval_ocean_access: bool,
@@ -34,8 +37,31 @@ pub struct CultureActionFacts {
 pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureActionFacts {
     let player = game.players.get(actor);
     CultureActionFacts {
+        activation_sites: game
+            .systems
+            .culture
+            .people
+            .iter()
+            .filter(|p| {
+                p.owner == actor
+                    && roster().iter().any(|d| {
+                        d.id == p.definition && d.activation_site != ActivationSite::Ordinary
+                    })
+            })
+            .filter_map(|p| p.on_map().map(|(plot, _)| plot))
+            .filter(|plot| player.is_some_and(|p| p.visible.contains(plot)))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|plot| {
+                people::activation_site_context(rules, game, actor, plot).map(|s| (plot, s))
+            })
+            .collect(),
         archaeologist_homes: {
-            let homes: Vec<_> = game.systems.culture.archaeologist_museum.iter()
+            let homes: Vec<_> = game
+                .systems
+                .culture
+                .archaeologist_museum
+                .iter()
                 .filter(|(id, city)| {
                     game.units.get(**id).is_some_and(|u| u.owner == actor)
                         && owned(game, actor, **city)
@@ -46,7 +72,8 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
                 BTreeMap::new()
             } else {
                 let vacancies = museum_vacancies(game);
-                homes.into_iter()
+                homes
+                    .into_iter()
                     .filter(|(_, city)| vacancies.get(city).is_some_and(|n| *n > 0))
                     .map(|(id, city)| {
                         (
@@ -335,6 +362,17 @@ fn activation(
     let Some((current, movement)) = p.on_map() else {
         return false;
     };
+    if d.activation_site != ActivationSite::Ordinary {
+        return !movement.is_empty()
+            && p.charges > 0
+            && people::contextual_site_allows(
+                d.activation_site,
+                o.player_id,
+                current,
+                t,
+                facts.activation_sites.get(&current),
+            );
+    }
     let Some(plot) = target_plot(o, facts, d, t) else {
         return false;
     };
@@ -586,44 +624,58 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
         if linked {
             continue;
         }
-        let mut targets = vec![Target::Plot(current)];
-        targets.extend(
-            o.cities
-                .iter()
-                .filter(|(_, c)| c.owned.is_some() || o.visible.contains(&c.plot))
-                .map(|(id, _)| Target::City(*id)),
-        );
-        targets.extend(
-            o.owned_districts
-                .iter()
-                .filter(|(_, d)| d.plot == current)
-                .map(|(id, _)| Target::District(*id)),
-        );
-        if let Some(tactics) = &o.domains.tactics {
+        let targets = if d.activation_site != ActivationSite::Ordinary {
+            facts
+                .activation_sites
+                .get(&current)
+                .map_or_else(Vec::new, |site| {
+                    vec![
+                        Target::Plot(current),
+                        Target::District(site.district),
+                        Target::City(site.city),
+                    ]
+                })
+        } else {
+            let mut targets = vec![Target::Plot(current)];
             targets.extend(
-                tactics
-                    .visible_districts
+                o.cities
                     .iter()
-                    .filter(|(id, d)| {
-                        d.plot == current
-                            && !o.owned_districts.iter().any(|(owned, _)| owned == *id)
-                    })
+                    .filter(|(_, c)| c.owned.is_some() || o.visible.contains(&c.plot))
+                    .map(|(id, _)| Target::City(*id)),
+            );
+            targets.extend(
+                o.owned_districts
+                    .iter()
+                    .filter(|(_, d)| d.plot == current)
                     .map(|(id, _)| Target::District(*id)),
             );
-        }
-        targets.extend(
-            facts
-                .slot_plots
-                .iter()
-                .filter(|(_, p)| *p == current)
-                .map(|(s, _)| Target::Slot(s.clone())),
-        );
-        targets.extend(
-            o.units
-                .iter()
-                .filter(|(_, u)| u.owned.is_some() && distance(o, current, u.plot) <= 1)
-                .map(|(id, _)| Target::Unit(*id)),
-        );
+            if let Some(tactics) = &o.domains.tactics {
+                targets.extend(
+                    tactics
+                        .visible_districts
+                        .iter()
+                        .filter(|(id, d)| {
+                            d.plot == current
+                                && !o.owned_districts.iter().any(|(owned, _)| owned == *id)
+                        })
+                        .map(|(id, _)| Target::District(*id)),
+                );
+            }
+            targets.extend(
+                facts
+                    .slot_plots
+                    .iter()
+                    .filter(|(_, p)| *p == current)
+                    .map(|(s, _)| Target::Slot(s.clone())),
+            );
+            targets.extend(
+                o.units
+                    .iter()
+                    .filter(|(_, u)| u.owned.is_some() && distance(o, current, u.plot) <= 1)
+                    .map(|(id, _)| Target::Unit(*id)),
+            );
+            targets
+        };
         for target in targets {
             if activation(rules, o, view, facts, p, d, &target) {
                 let cmd = Command::Activate {

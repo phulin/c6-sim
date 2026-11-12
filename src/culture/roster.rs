@@ -5,6 +5,7 @@ pub fn roster() -> &'static [PersonDef] {
     ROSTER.get_or_init(|| {
         let mut definitions = vec![
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "artemisia".into(),
                 name: "Artemisia".into(),
                 class: Class::Admiral,
@@ -14,6 +15,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "aryabhata".into(),
                 name: "Aryabhata".into(),
                 class: Class::Scientist,
@@ -23,6 +25,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "bhasa".into(),
                 name: "Bhasa".into(),
                 class: Class::Writer,
@@ -35,6 +38,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "boudica".into(),
                 name: "Boudica".into(),
                 class: Class::General,
@@ -44,6 +48,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "colaeus".into(),
                 name: "Colaeus".into(),
                 class: Class::Merchant,
@@ -53,6 +58,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "confucius".into(),
                 name: "Confucius".into(),
                 class: Class::Prophet,
@@ -62,6 +68,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "euclid".into(),
                 name: "Euclid".into(),
                 class: Class::Scientist,
@@ -71,6 +78,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "gaius_duilius".into(),
                 name: "Gaius Duilius".into(),
                 class: Class::Admiral,
@@ -80,6 +88,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "hannibal_barca".into(),
                 name: "Hannibal Barca".into(),
                 class: Class::General,
@@ -89,6 +98,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "hanno_the_navigator".into(),
                 name: "Hanno the Navigator".into(),
                 class: Class::Admiral,
@@ -98,6 +108,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "homer".into(),
                 name: "Homer".into(),
                 class: Class::Writer,
@@ -110,6 +121,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "hypatia".into(),
                 name: "Hypatia".into(),
                 class: Class::Scientist,
@@ -119,6 +131,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "john_the_baptist".into(),
                 name: "John the Baptist".into(),
                 class: Class::Prophet,
@@ -128,6 +141,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "laozi".into(),
                 name: "Laozi".into(),
                 class: Class::Prophet,
@@ -137,6 +151,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "marcus_licinius_crassus".into(),
                 name: "Marcus Licinius Crassus".into(),
                 class: Class::Merchant,
@@ -146,6 +161,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "ovid".into(),
                 name: "Ovid".into(),
                 class: Class::Writer,
@@ -158,6 +174,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "qu_yuan".into(),
                 name: "Qu Yuan".into(),
                 class: Class::Writer,
@@ -170,6 +187,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "siddhartha_gautama".into(),
                 name: "Siddhartha Gautama".into(),
                 class: Class::Prophet,
@@ -179,6 +197,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "simon_peter".into(),
                 name: "Simon Peter".into(),
                 class: Class::Prophet,
@@ -188,6 +207,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "sun_tzu".into(),
                 name: "Sun Tzu".into(),
                 class: Class::General,
@@ -197,6 +217,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "themistocles".into(),
                 name: "Themistocles".into(),
                 class: Class::Admiral,
@@ -206,6 +227,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "trung_trac".into(),
                 name: "Trung Trac".into(),
                 class: Class::General,
@@ -215,6 +237,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "valmiki".into(),
                 name: "Valmiki".into(),
                 class: Class::Writer,
@@ -227,6 +250,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "zhang_heng".into(),
                 name: "Zhang Heng".into(),
                 class: Class::Scientist,
@@ -236,6 +260,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "zhang_qian".into(),
                 name: "Zhang Qian".into(),
                 class: Class::Merchant,
@@ -245,6 +270,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "zoroaster".into(),
                 name: "Zoroaster".into(),
                 class: Class::Prophet,
@@ -254,6 +280,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "abu_al_qasim_al_zahrawi".into(),
                 name: "Abu al-Qasim al-Zahrawi".into(),
                 class: Class::Scientist,
@@ -263,6 +290,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "adi_shankara".into(),
                 name: "Adi Shankara".into(),
                 class: Class::Prophet,
@@ -272,6 +300,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "aethelflaed".into(),
                 name: "Æthelflæd".into(),
                 class: Class::General,
@@ -281,6 +310,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "bi_sheng".into(),
                 name: "Bi Sheng".into(),
                 class: Class::Engineer,
@@ -290,6 +320,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "bodhidharma".into(),
                 name: "Bodhidharma".into(),
                 class: Class::Prophet,
@@ -299,6 +330,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "el_cid".into(),
                 name: "El Cid".into(),
                 class: Class::General,
@@ -308,6 +340,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "geoffrey_chaucer".into(),
                 name: "Geoffrey Chaucer".into(),
                 class: Class::Writer,
@@ -320,6 +353,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "hildegard_of_bingen".into(),
                 name: "Hildegard of Bingen".into(),
                 class: Class::Scientist,
@@ -329,6 +363,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "himerios".into(),
                 name: "Himerios".into(),
                 class: Class::Admiral,
@@ -338,6 +373,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "ibn_fadlan".into(),
                 name: "Ibn Fadlan".into(),
                 class: Class::Merchant,
@@ -347,6 +383,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "imhotep".into(),
                 name: "Imhotep".into(),
                 class: Class::Engineer,
@@ -356,6 +393,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "irenaeus".into(),
                 name: "Irenaeus".into(),
                 class: Class::Prophet,
@@ -365,6 +403,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "irene_of_athens".into(),
                 name: "Irene of Athens".into(),
                 class: Class::Merchant,
@@ -374,6 +413,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "isidore_of_miletus".into(),
                 name: "Isidore of Miletus".into(),
                 class: Class::Engineer,
@@ -383,6 +423,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "james_of_st_george".into(),
                 name: "James of St. George".into(),
                 class: Class::Engineer,
@@ -392,6 +433,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "leif_erikson".into(),
                 name: "Leif Erikson".into(),
                 class: Class::Admiral,
@@ -401,6 +443,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "li_bai".into(),
                 name: "Li Bai".into(),
                 class: Class::Writer,
@@ -413,6 +456,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "marco_polo".into(),
                 name: "Marco Polo".into(),
                 class: Class::Merchant,
@@ -422,6 +466,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "murasaki_shikibu".into(),
                 name: "Murasaki Shikibu".into(),
                 class: Class::Writer,
@@ -434,6 +479,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "o_no_yasumaro".into(),
                 name: "O no Yasumaro".into(),
                 class: Class::Prophet,
@@ -443,6 +489,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "omar_khayyam".into(),
                 name: "Omar Khayyam".into(),
                 class: Class::Scientist,
@@ -452,6 +499,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "piero_de_bardi".into(),
                 name: "Piero de' Bardi".into(),
                 class: Class::Merchant,
@@ -461,6 +509,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "rajendra_chola".into(),
                 name: "Rajendra Chola".into(),
                 class: Class::Admiral,
@@ -470,6 +519,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "rumi".into(),
                 name: "Rumi".into(),
                 class: Class::Writer,
@@ -482,6 +532,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "songtsan_gampo".into(),
                 name: "Songtsan Gampo".into(),
                 class: Class::Prophet,
@@ -491,6 +542,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "timur".into(),
                 name: "Timur".into(),
                 class: Class::General,
@@ -500,6 +552,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "zheng_he".into(),
                 name: "Zheng He".into(),
                 class: Class::Admiral,
@@ -509,6 +562,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "ana_nzinga".into(),
                 name: "Amina".into(),
                 class: Class::General,
@@ -518,6 +572,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "andrey_rublev".into(),
                 name: "Andrei Rublev".into(),
                 class: Class::Artist,
@@ -534,6 +589,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "donatello".into(),
                 name: "Donatello".into(),
                 class: Class::Artist,
@@ -553,6 +609,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "emilie_du_chatelet".into(),
                 name: "Emilie du Chatelet".into(),
                 class: Class::Scientist,
@@ -562,6 +619,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "ferdinand_magellan".into(),
                 name: "Ferdinand Magellan".into(),
                 class: Class::Admiral,
@@ -571,6 +629,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "filippo_brunelleschi".into(),
                 name: "Filippo Brunelleschi".into(),
                 class: Class::Engineer,
@@ -580,6 +639,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "francis_drake".into(),
                 name: "Francis Drake".into(),
                 class: Class::Admiral,
@@ -589,6 +649,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "francis_of_assisi".into(),
                 name: "Francis of Assisi".into(),
                 class: Class::Prophet,
@@ -598,6 +659,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "galileo_galilei".into(),
                 name: "Galileo Galilei".into(),
                 class: Class::Scientist,
@@ -607,6 +669,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "giovanni_de_medici".into(),
                 name: "Giovanni de' Medici".into(),
                 class: Class::Merchant,
@@ -616,6 +679,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "gustavus_adolphus".into(),
                 name: "Gustavus Adolphus".into(),
                 class: Class::General,
@@ -625,6 +689,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "haji_huud".into(),
                 name: "Haji Huud".into(),
                 class: Class::Prophet,
@@ -634,6 +699,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "hieronymus_bosch".into(),
                 name: "Hieronymus Bosch".into(),
                 class: Class::Artist,
@@ -656,6 +722,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "ibn_khaldun".into(),
                 name: "Ibn Khaldun".into(),
                 class: Class::Scientist,
@@ -665,6 +732,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "isaac_newton".into(),
                 name: "Isaac Newton".into(),
                 class: Class::Scientist,
@@ -674,6 +742,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "jakob_fugger".into(),
                 name: "Jakob Fugger".into(),
                 class: Class::Merchant,
@@ -683,6 +752,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "joan_of_arc".into(),
                 name: "Jeanne d'Arc".into(),
                 class: Class::General,
@@ -692,6 +762,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "kamal_ud_din_behzad".into(),
                 name: "Kamāl ud-Dīn Behzād".into(),
                 class: Class::Artist,
@@ -714,6 +785,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "leonardo_da_vinci".into(),
                 name: "Leonardo da Vinci".into(),
                 class: Class::Engineer,
@@ -723,6 +795,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "madhva_acharya".into(),
                 name: "Madhva Acharya".into(),
                 class: Class::Prophet,
@@ -732,6 +805,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "margaret_cavendish".into(),
                 name: "Margaret Cavendish".into(),
                 class: Class::Writer,
@@ -747,6 +821,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "marie_catherine_d_aulnoy".into(),
                 name: "Marie-Catherine d'Aulnoy".into(),
                 class: Class::Writer,
@@ -759,6 +834,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "martin_luther".into(),
                 name: "Martin Luther".into(),
                 class: Class::Prophet,
@@ -768,6 +844,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "michelangelo".into(),
                 name: "Michelangelo".into(),
                 class: Class::Artist,
@@ -784,6 +861,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "miguel_de_cervantes".into(),
                 name: "Miguel de Cervantes".into(),
                 class: Class::Writer,
@@ -799,6 +877,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "mimar_sinan".into(),
                 name: "Mimar Sinan".into(),
                 class: Class::Engineer,
@@ -808,6 +887,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "niccolo_machiavelli".into(),
                 name: "Niccolò Machiavelli".into(),
                 class: Class::Writer,
@@ -820,6 +900,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "raja_todar_mal".into(),
                 name: "Raja Todar Mal".into(),
                 class: Class::Merchant,
@@ -829,6 +910,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "santa_cruz".into(),
                 name: "Santa Cruz".into(),
                 class: Class::Admiral,
@@ -838,6 +920,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "thomas_aquinas".into(),
                 name: "Thomas Aquinas".into(),
                 class: Class::Prophet,
@@ -847,6 +930,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "william_shakespeare".into(),
                 name: "William Shakespeare".into(),
                 class: Class::Writer,
@@ -859,6 +943,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "yi_sun_sin".into(),
                 name: "Yi Sun-sin".into(),
                 class: Class::Admiral,
@@ -868,6 +953,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "zhou_daguan".into(),
                 name: "Zhou Daguan".into(),
                 class: Class::Merchant,
@@ -877,6 +963,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "ada_lovelace".into(),
                 name: "Ada Lovelace".into(),
                 class: Class::Engineer,
@@ -886,6 +973,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "adam_smith".into(),
                 name: "Adam Smith".into(),
                 class: Class::Merchant,
@@ -895,6 +983,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "alexander_pushkin".into(),
                 name: "Alexander Pushkin".into(),
                 class: Class::Writer,
@@ -907,6 +996,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "antonio_vivaldi".into(),
                 name: "Antonio Vivaldi".into(),
                 class: Class::Musician,
@@ -919,6 +1009,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "charles_darwin".into(),
                 name: "Charles Darwin".into(),
                 class: Class::Scientist,
@@ -928,6 +1019,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "ching_shih".into(),
                 name: "Ching Shih".into(),
                 class: Class::Admiral,
@@ -937,6 +1029,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "dandara".into(),
                 name: "Dandara".into(),
                 class: Class::General,
@@ -946,6 +1039,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "dimitrie_cantemir".into(),
                 name: "Dimitrie Cantemir".into(),
                 class: Class::Musician,
@@ -959,6 +1053,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "dmitri_mendeleev".into(),
                 name: "Dmitri Mendeleev".into(),
                 class: Class::Scientist,
@@ -968,6 +1063,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "edgar_allen_poe".into(),
                 name: "Edgar Allan Poe".into(),
                 class: Class::Writer,
@@ -980,6 +1076,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "el_greco".into(),
                 name: "El Greco".into(),
                 class: Class::Artist,
@@ -999,6 +1096,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "gustave_eiffel".into(),
                 name: "Gustave Eiffel".into(),
                 class: Class::Engineer,
@@ -1008,6 +1106,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "hasegawa_tohaku".into(),
                 name: "Hasegawa Tōhaku".into(),
                 class: Class::Artist,
@@ -1024,6 +1123,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "horatio_nelson".into(),
                 name: "Horatio Nelson".into(),
                 class: Class::Admiral,
@@ -1033,6 +1133,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "james_watt".into(),
                 name: "James Watt".into(),
                 class: Class::Engineer,
@@ -1042,6 +1143,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "james_young".into(),
                 name: "James Young".into(),
                 class: Class::Scientist,
@@ -1051,6 +1153,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "jane_austen".into(),
                 name: "Jane Austen".into(),
                 class: Class::Writer,
@@ -1063,6 +1166,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "johann_sebastian_bach".into(),
                 name: "Johann Sebastian Bach".into(),
                 class: Class::Musician,
@@ -1075,6 +1179,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "johann_wolfgang_von_goethe".into(),
                 name: "Johann Wolfgang von Goethe".into(),
                 class: Class::Writer,
@@ -1087,6 +1192,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "john_jacob_astor".into(),
                 name: "John Jacob Astor".into(),
                 class: Class::Merchant,
@@ -1096,6 +1202,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "john_spilsbury".into(),
                 name: "John Spilsbury".into(),
                 class: Class::Merchant,
@@ -1105,6 +1212,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "laskarina_bouboulina".into(),
                 name: "Laskarina Bouboulina".into(),
                 class: Class::Admiral,
@@ -1114,6 +1222,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "ludwig_van_beethoven".into(),
                 name: "Ludwig van Beethoven".into(),
                 class: Class::Musician,
@@ -1129,6 +1238,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "mary_shelley".into(),
                 name: "Mary Shelley".into(),
                 class: Class::Writer,
@@ -1141,6 +1251,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "napoleon_bonaparte".into(),
                 name: "Napoleon Bonaparte".into(),
                 class: Class::General,
@@ -1150,6 +1261,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "qiu_ying".into(),
                 name: "Qiu Ying".into(),
                 class: Class::Artist,
@@ -1169,6 +1281,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "rani_lakshmibai".into(),
                 name: "Rani Lakshmibai".into(),
                 class: Class::General,
@@ -1178,6 +1291,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "rembrandt_van_rijn".into(),
                 name: "Rembrandt van Rijn".into(),
                 class: Class::Artist,
@@ -1191,6 +1305,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "simon_bolivar".into(),
                 name: "José de San Martín".into(),
                 class: Class::General,
@@ -1200,6 +1315,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "titian".into(),
                 name: "Titian".into(),
                 class: Class::Artist,
@@ -1219,6 +1335,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "wolfgang_amadeus_mozart".into(),
                 name: "Wolfgang Amadeus Mozart".into(),
                 class: Class::Musician,
@@ -1231,6 +1348,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "yatsuhashi_kengyo".into(),
                 name: "Yatsuhashi Kengyo".into(),
                 class: Class::Musician,
@@ -1243,6 +1361,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "alan_turing".into(),
                 name: "Alan Turing".into(),
                 class: Class::Scientist,
@@ -1252,6 +1371,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "albert_einstein".into(),
                 name: "Albert Einstein".into(),
                 class: Class::Scientist,
@@ -1261,6 +1381,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "alfred_nobel".into(),
                 name: "Alfred Nobel".into(),
                 class: Class::Scientist,
@@ -1270,6 +1391,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "alvar_aalto".into(),
                 name: "Alvar Aalto".into(),
                 class: Class::Engineer,
@@ -1279,6 +1401,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "angelica_kauffman".into(),
                 name: "Angelica Kauffman".into(),
                 class: Class::Artist,
@@ -1301,6 +1424,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "antonio_carlos_gomez".into(),
                 name: "Antônio Carlos Gomes".into(),
                 class: Class::Musician,
@@ -1313,6 +1437,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "beatrix_potter".into(),
                 name: "Beatrix Potter".into(),
                 class: Class::Writer,
@@ -1325,6 +1450,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "emily_dickinson".into(),
                 name: "Emily Dickinson".into(),
                 class: Class::Writer,
@@ -1337,6 +1463,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "f_scott_fitzgerald".into(),
                 name: "F. Scott Fitzgerald".into(),
                 class: Class::Writer,
@@ -1349,6 +1476,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "franz_liszt".into(),
                 name: "Franz Liszt".into(),
                 class: Class::Musician,
@@ -1364,6 +1492,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "franz_von_hipper".into(),
                 name: "Franz von Hipper".into(),
                 class: Class::Admiral,
@@ -1373,6 +1502,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "frederic_chopin".into(),
                 name: "Frederic Chopin".into(),
                 class: Class::Musician,
@@ -1385,6 +1515,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "james_joyce".into(),
                 name: "James Joyce".into(),
                 class: Class::Writer,
@@ -1397,6 +1528,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "jang_seung_eop".into(),
                 name: "Jang Seung-eop".into(),
                 class: Class::Artist,
@@ -1416,6 +1548,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "joaquim_marques_lisboa".into(),
                 name: "Joaquim Marques Lisboa".into(),
                 class: Class::Admiral,
@@ -1425,6 +1558,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "john_monash".into(),
                 name: "John Monash".into(),
                 class: Class::General,
@@ -1434,6 +1568,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "john_rockefeller".into(),
                 name: "John Rockefeller".into(),
                 class: Class::Merchant,
@@ -1443,6 +1578,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "katsushika_hokusai".into(),
                 name: "Katsushika Hokusai".into(),
                 class: Class::Artist,
@@ -1465,6 +1601,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "leo_tolstoy".into(),
                 name: "Leo Tolstoy".into(),
                 class: Class::Writer,
@@ -1477,6 +1614,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "liu_tianhua".into(),
                 name: "Liu Tianhua".into(),
                 class: Class::Musician,
@@ -1489,6 +1627,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "marina_raskova".into(),
                 name: "Marina Raskova".into(),
                 class: Class::General,
@@ -1498,6 +1637,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "mark_twain".into(),
                 name: "Mark Twain".into(),
                 class: Class::Writer,
@@ -1510,6 +1650,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "mary_katherine_goddard".into(),
                 name: "Mary Katherine Goddard".into(),
                 class: Class::Merchant,
@@ -1519,6 +1660,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "matthew_perry".into(),
                 name: "Matthew Perry".into(),
                 class: Class::Admiral,
@@ -1528,6 +1670,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "nikola_tesla".into(),
                 name: "Nikola Tesla".into(),
                 class: Class::Engineer,
@@ -1537,6 +1680,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "peter_ilyich_tchaikovsky".into(),
                 name: "Peter Ilyich Tchaikovsky".into(),
                 class: Class::Musician,
@@ -1549,6 +1693,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "robert_goddard".into(),
                 name: "Robert Goddard".into(),
                 class: Class::Engineer,
@@ -1558,6 +1703,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "samori_ture".into(),
                 name: "Samori Touré".into(),
                 class: Class::General,
@@ -1567,6 +1713,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "sarah_breedlove".into(),
                 name: "Sarah Breedlove".into(),
                 class: Class::Merchant,
@@ -1576,6 +1723,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "scott_joplin".into(),
                 name: "Scott Joplin".into(),
                 class: Class::Musician,
@@ -1589,6 +1737,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "shah_jahan".into(),
                 name: "Shah Jahān".into(),
                 class: Class::Engineer,
@@ -1598,6 +1747,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "sofonisba_anguissola".into(),
                 name: "Sofonisba Anguissola".into(),
                 class: Class::Artist,
@@ -1617,6 +1767,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "stamford_raffles".into(),
                 name: "Stamford Raffles".into(),
                 class: Class::Merchant,
@@ -1626,6 +1777,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "togo_heihachiro".into(),
                 name: "Togo Heihachiro".into(),
                 class: Class::Admiral,
@@ -1635,6 +1787,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "tupac_amaru".into(),
                 name: "Tupac Amaru".into(),
                 class: Class::General,
@@ -1644,6 +1797,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "antonin_dvorak".into(),
                 name: "Antonin Dvorak".into(),
                 class: Class::Musician,
@@ -1662,6 +1816,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "chester_nimitz".into(),
                 name: "Chester Nimitz".into(),
                 class: Class::Admiral,
@@ -1671,6 +1826,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "clara_schumann".into(),
                 name: "Clara Schumann".into(),
                 class: Class::Musician,
@@ -1683,6 +1839,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "claude_monet".into(),
                 name: "Claude Monet".into(),
                 class: Class::Artist,
@@ -1702,6 +1859,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "douglas_macarthur".into(),
                 name: "Douglas MacArthur".into(),
                 class: Class::General,
@@ -1711,6 +1869,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "dwight_eisenhower".into(),
                 name: "Dwight Eisenhower".into(),
                 class: Class::General,
@@ -1720,6 +1879,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "edmonia_lewis".into(),
                 name: "Edmonia Lewis".into(),
                 class: Class::Artist,
@@ -1739,6 +1899,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "erwin_schrodinger".into(),
                 name: "Erwin Schrödinger".into(),
                 class: Class::Scientist,
@@ -1748,6 +1909,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "georgy_zhukov".into(),
                 name: "Georgy Zhukov".into(),
                 class: Class::General,
@@ -1757,6 +1919,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "grace_hopper".into(),
                 name: "Grace Hopper".into(),
                 class: Class::Admiral,
@@ -1766,6 +1929,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "helena_rubinstein".into(),
                 name: "Helena Rubinstein".into(),
                 class: Class::Merchant,
@@ -1775,6 +1939,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "hg_wells".into(),
                 name: "H.G. Wells".into(),
                 class: Class::Writer,
@@ -1787,6 +1952,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "janaki_ammal".into(),
                 name: "Janaki Ammal".into(),
                 class: Class::Scientist,
@@ -1796,6 +1962,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "jane_drew".into(),
                 name: "Jane Drew".into(),
                 class: Class::Engineer,
@@ -1805,6 +1972,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "john_a_roebling".into(),
                 name: "John Roebling".into(),
                 class: Class::Engineer,
@@ -1814,6 +1982,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "juventino_rosas".into(),
                 name: "Juventino Rosas".into(),
                 class: Class::Musician,
@@ -1826,6 +1995,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "levi_strauss".into(),
                 name: "Levi Strauss".into(),
                 class: Class::Merchant,
@@ -1835,6 +2005,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "liliuokalani".into(),
                 name: "Lili'uokalani".into(),
                 class: Class::Musician,
@@ -1847,6 +2018,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "margaret_mead".into(),
                 name: "Margaret Mead".into(),
                 class: Class::Scientist,
@@ -1856,6 +2028,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "marie_anne_collot".into(),
                 name: "Marie-Anne Collot".into(),
                 class: Class::Artist,
@@ -1878,6 +2051,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "mary_leakey".into(),
                 name: "Mary Leakey".into(),
                 class: Class::Scientist,
@@ -1887,6 +2061,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "melitta_bentz".into(),
                 name: "Melitta Bentz".into(),
                 class: Class::Merchant,
@@ -1896,6 +2071,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "rabindranath_tagore".into(),
                 name: "Rabindranath Tagore".into(),
                 class: Class::Writer,
@@ -1908,6 +2084,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "sergei_korolev".into(),
                 name: "Sergei Korolev".into(),
                 class: Class::Engineer,
@@ -1917,6 +2094,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "sergey_gorshkov".into(),
                 name: "Sergei Gorshkov".into(),
                 class: Class::Admiral,
@@ -1926,6 +2104,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "sudirman".into(),
                 name: "Sudirman".into(),
                 class: Class::General,
@@ -1935,6 +2114,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "vincent_van_gogh".into(),
                 name: "Vincent van Gogh".into(),
                 class: Class::Artist,
@@ -1951,6 +2131,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "abdus_salam".into(),
                 name: "Abdus Salam".into(),
                 class: Class::Scientist,
@@ -1960,6 +2141,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "ahmad_shah_massoud".into(),
                 name: "Ahmad Shah Massoud".into(),
                 class: Class::General,
@@ -1969,6 +2151,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "amrita_sher_gil".into(),
                 name: "Amrita Sher-Gil".into(),
                 class: Class::Artist,
@@ -1982,6 +2165,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "boris_orlovsky".into(),
                 name: "Boris Orlovsky".into(),
                 class: Class::Artist,
@@ -1998,6 +2182,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "carl_sagan".into(),
                 name: "Carl Sagan".into(),
                 class: Class::Scientist,
@@ -2007,6 +2192,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "charles_correa".into(),
                 name: "Charles Correa".into(),
                 class: Class::Engineer,
@@ -2016,6 +2202,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "clancy_fernando".into(),
                 name: "Clancy Fernando".into(),
                 class: Class::Admiral,
@@ -2025,6 +2212,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "estee_lauder".into(),
                 name: "Estée Lauder".into(),
                 class: Class::Merchant,
@@ -2034,6 +2222,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "gabriela_mistral".into(),
                 name: "Gabriela Mistral".into(),
                 class: Class::Writer,
@@ -2052,6 +2241,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "gauhar_jaan".into(),
                 name: "Gauhar Jaan".into(),
                 class: Class::Musician,
@@ -2064,6 +2254,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "gustav_klimt".into(),
                 name: "Gustav Klimt".into(),
                 class: Class::Artist,
@@ -2083,6 +2274,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "jamsetji_tata".into(),
                 name: "Jamsetji Tata".into(),
                 class: Class::Merchant,
@@ -2092,6 +2284,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "joseph_paxton".into(),
                 name: "Joseph Paxton".into(),
                 class: Class::Engineer,
@@ -2101,6 +2294,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "karel_capek".into(),
                 name: "Karel Capek".into(),
                 class: Class::Writer,
@@ -2116,6 +2310,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "kenzo_tange".into(),
                 name: "Kenzo Tange".into(),
                 class: Class::Engineer,
@@ -2125,6 +2320,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "mary_cassatt".into(),
                 name: "Mary Cassatt".into(),
                 class: Class::Artist,
@@ -2141,6 +2337,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "masaru_ibuka".into(),
                 name: "Masaru Ibuka".into(),
                 class: Class::Merchant,
@@ -2150,6 +2347,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "mykola_leontovych".into(),
                 name: "Mykola Leontovych".into(),
                 class: Class::Musician,
@@ -2162,6 +2360,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "stephanie_kwolek".into(),
                 name: "Stephanie Kwolek".into(),
                 class: Class::Scientist,
@@ -2171,6 +2370,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "vijaya_wimalaratne".into(),
                 name: "Vijaya Wimalaratne".into(),
                 class: Class::General,
@@ -2180,6 +2380,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "wassily_kandinsky".into(),
                 name: "Wassily Kandinsky".into(),
                 class: Class::Artist,
@@ -2193,6 +2394,7 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
             PersonDef {
+                activation_site: ActivationSite::Ordinary,
                 id: "wernher_von_braun".into(),
                 name: "Wernher von Braun".into(),
                 class: Class::Engineer,
