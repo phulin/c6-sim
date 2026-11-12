@@ -3008,3 +3008,15 @@ and outer per-candidate catalog checks remain explicit. No additional mutable
 cache, case filtering or admission relaxation was introduced. The passing
 replays/probes do not repair the frozen full-suite fixture failure or prove
 complete official rules.
+
+The same unit-feature owner checked the Golden Gate fixture correction:
+**14/14 tests and strict library/target Clippy passed**. The sole changed line
+uses Scout for the production interruption; the later field Warrior and every
+bridge/work/snapshot/movement assertion remain. Patch SHA-256:
+`1ad5f9b9dec36adb2c29ac4e1ab0d3370b2e2b74594ea99da12e8f92caf07dd6`.
+Root verified the changed file and 355 actual input hashes before integration.
+Report/log inventory: `/tmp/c6sim-unit-availability-contract.report.md` and
+`/tmp/c6sim-unit-availability-contract.hashes.json`; shared target/jobs2,
+incremental/dev/test debug0, temporary `autobins = false`, metadata
+`c6sim-unit-contract-f38fa2e`. The frozenf38 full failure remains recorded; the
+next combined committed check must establish the integrated result.
