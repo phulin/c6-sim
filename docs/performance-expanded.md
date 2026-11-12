@@ -3192,3 +3192,45 @@ ownership and pillage ambiguities follow the linked explicit simulator profile.
 The earlier afc full result and584 release exclude this new code; integrated
 committed full/release/probe checks remain required. Standard-game completion
 and native parity are not claimed.
+
+## Contextual Scientist sites: integrated validation
+
+Production source `e641ed459fbb0a032465aadc49d4707a512e1fa4`
+(schema32/mechanics45) passed **1,564 tests across 166 targets, zero failed or
+ignored**, doc tests (zero), and strict all-target Clippy. Logs:
+`/tmp/c6sim-final-check-e3o_f5w2/{tests,docs,clippy}.log`; metadata
+`c6sim-final-e641ed459fbb`, locked commands, committed selective export, shared
+target/incremental0/dev-debug0. Temporary sources removed after completion.
+
+The optimized release build, all seven unfiltered unchanged games, army200 and
+worker100 also passed. Logs: `/tmp/c6sim-feature-replays-7p498s0r`; metadata
+`c6sim-release-e641ed459fbb`. Source includes both preceding stock-policy data
+corrections, corrected Scientist family metadata and the root mechanics bump.
+All games finished with Score at their requested limits; no filtering/shortening.
+Executable SHA-256s:
+
+- CLI: `a6cebc5cb7cf2349ea59f9d2cb39dacdc75232ed4f0592d0b8bfc9bf60018137`.
+- Army: `a734ffffe16c4290e20ecf99555ca2033864eebd0a6646c7f8843222aa409626`.
+- Worker: `7a4064368dcc4d5624fc50f4d052c9724f82574e0c820714ba8c6d883a681159`.
+
+| Case | Rounds | Commands | Final units | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,312 | 58 | 37.453 |
+| kupe50 | 50 | 7,318 | 52 | 36.981 |
+| named150 | 150 | 23,875 | 97 | 159.768 |
+| unique100 | 100 | 15,787 | 92 | 93.720 |
+| districts100 | 100 | 15,871 | 79 | 91.717 |
+| formations100 | 100 | 15,872 | 85 | 95.440 |
+| dual100 | 100 | 15,847 | 78 | 91.352 |
+
+Army decision-frame microseconds: 4109.025/6339.627 (24×16, 0/128 added),
+4310.634/7319.035 (36×24), with unchanged command counts. Worker frames were
+12898.138/13587.510/16543.019 microseconds for 0/8/24 Builders and 0/149/448
+work choices; raw logs retain all observation/validation/snapshot columns.
+Both probes passed their query/admission/state/RNG assertions. The prior disclosed
+stock-policy worker setup remains. These fixtures do not contain contextual
+Scientists or stress large Artifact inventories; focused/full tests supply those
+behavior checks, and these timings are not Scientist-specific cost measurements.
+Shared-host/compiler overlap prevents a controlled causal performance claim.
+National city-state policy income work is off-tree and excluded. Full official
+gameplay remains incomplete; these are independent simulator checks.
