@@ -353,6 +353,7 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
         alive: true,
         ..Default::default()
     });
+    c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, city_state);
     sim.game
         .players
         .get_mut(OWNER)
@@ -444,11 +445,13 @@ fn losing_last_cityless_major_unit_eliminates_before_next_activation() {
 }
 
 fn npc_owner(sim: &mut Simulator, kind: c6_sim::model::PlayerKind) -> PlayerId {
-    sim.game.players.insert(c6_sim::model::Player {
+    let owner = sim.game.players.insert(c6_sim::model::Player {
         kind,
         alive: true,
         ..Default::default()
-    })
+    });
+    c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, owner);
+    owner
 }
 fn open_plot(sim: &Simulator) -> PlotId {
     sim.game

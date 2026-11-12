@@ -139,6 +139,7 @@ fn cs(s: &mut Simulator, envoys: u32) -> PlayerId {
         ..Default::default()
     });
     s.game.players.get_mut(A).unwrap().envoys.insert(id, envoys);
+    c6_sim::district_pricing::refresh(&s.rules, &mut s.game, id);
     id
 }
 fn income(s: &Simulator) -> Yields {

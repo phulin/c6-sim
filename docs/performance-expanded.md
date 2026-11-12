@@ -3438,3 +3438,73 @@ Integrated committed full/release/probe validation remains pending. The prior
 b726 results exclude district pricing. Historical refresh, first-family fresh
 purchase and retained foreign-unique behavior are explicit simulator profiles;
 full official gameplay remains incomplete.
+
+## District pricing: frozen integrated results
+
+Production source `a40c4ea07428853a7ca5d200565fca1f31c8a574`
+(schema33/mechanics49) completed the full no-fail-fast test run with **1,600
+passing and 14 failing tests across 170 targets**, zero ignored. All 14 failures
+were `Snapshot("missing or malformed district pricing history")` in four targets:
+bankruptcy, citystate_policy_income, outpost_quests and shared_conversion_rules.
+Their synthetic helpers append players after setup without registering the new
+owner's required history. Original assertions remain pending scoped fixture
+repair; no production divergence was established by these failures. Raw frozen
+log: `/tmp/c6sim-final-check-libluln1/tests.log`, metadata
+`c6sim-final-a40c4ea07428`, locked committed-source root procedure. **Doc tests
+and all-target Clippy were not run** because the script stops after a failed
+test stage. The prior scoped Clippy pass is not a substitute for those checks.
+
+The release build, all seven unfiltered unchanged cases, army200 and worker100
+passed at this same source pin. Logs:
+`/tmp/c6sim-feature-replays-52u_bu2i`; metadata
+`c6sim-release-a40c4ea07428`. Every game finished with Score at its requested
+limit, with the same command/unit counts as b726. Executable SHA-256s:
+
+- CLI: `09aff07ab6a3316f88ed1e54da698c561c4f1835ceee233f6e2f55e478f87e46`.
+- Army: `c69abff3a0c67ed51e23e0f1ed20bdf34aef0fbbcafa9dddcf1c95ab55596e61`.
+- Worker: `fba9b00f2275ecac1be3c91faecf54c3fbf5f47707dcf3f1abc164f2d2804455`.
+
+| Case | Rounds | Commands | Final units | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,312 | 58 | 37.029 |
+| kupe50 | 50 | 7,318 | 52 | 37.182 |
+| named150 | 150 | 23,886 | 100 | 158.328 |
+| unique100 | 100 | 15,767 | 73 | 92.648 |
+| districts100 | 100 | 15,951 | 82 | 92.043 |
+| formations100 | 100 | 15,898 | 76 | 92.847 |
+| dual100 | 100 | 15,697 | 79 | 89.456 |
+
+Army decision-frame microseconds were 3906.838/6194.556 (24×16, 0/128 added)
+and 4328.123/7040.589 (36×24). Worker frames were
+12542.424/14079.010/16103.618 microseconds for 0/8/24 Builders and 0/149/448 work
+choices. Probe command counts and query/admission/state/RNG assertions passed;
+raw logs retain all columns and the disclosed worker stock-policy setup remains.
+Shared-host/compiler overlap prevents a controlled speed claim. These cases do
+not force a large discounted district empire; focused pricing tests supply those
+mechanical checks. Temporary root exports were removed, then closed generated
+debug outputs reclaimed; source pins and actual logs remain. Capture-normalization
+work is off-tree and excluded. Full official gameplay is incomplete; no native
+comparison was performed.
+
+## District pricing: explicit fixture-owner registration
+
+The four failing target helpers now refresh pricing only for newly appended NPC
+or city-state owners. Existing owners' delayed/zero history and every original
+test assertion remain unchanged. Fez setup accepts the actual Ruleset explicitly.
+The patch changes only bankruptcy, citystate_policy_income, outpost_quests and
+shared_conversion_rules test fixtures; production sources are unchanged.
+
+Candidate
+`cfd1732d6f5612c03e8b7e03e9bcb25a8544c50f2c09ec5774f445ed3ffce6bb`
+passed **60 tests across those four targets plus district_pricing**, including
+all 14 frozen restore failures, and scoped strict Clippy. Root verified 191
+compiled inputs, including all 183 production inputs byte-equal to a40, five
+executables, three logs and 12 depfile/fingerprint pairs before integration.
+Artifacts: `/tmp/c6sim-district-pricing-contract.{patch,report.md,hashes.json}`;
+inventory SHA-256
+`92b04c93ae65d9f5c6b3c43756cd195e0ed19d353d0b68fac2a32a50b02efeeb`.
+Shared target/jobs2/incremental0/dev+test-debug0, temporary `autobins=false`,
+metadata `c6sim-district-pricing-contract-a40c4ea`; source export removed.
+Root full/doc/all-target Clippy retry remains pending. The a40 seven-case release
+and probe results above remain tied to that unchanged production source; they
+are not relabeled as a new executable run for fixture-only changes.

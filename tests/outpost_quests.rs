@@ -81,12 +81,13 @@ fn fixture() -> Simulator {
     )
     .unwrap();
     s.game.players.get_mut(CS).unwrap().kind = PlayerKind::CityState;
-    s.game.players.insert(Player {
+    let barbarian = s.game.players.insert(Player {
         kind: PlayerKind::Barbarian,
         alive: true,
         civilization: "barbarian".into(),
         ..Default::default()
     });
+    c6_sim::district_pricing::refresh(&s.rules, &mut s.game, barbarian);
     for a in [A, B, CS] {
         for b in [A, B, CS] {
             if a != b {

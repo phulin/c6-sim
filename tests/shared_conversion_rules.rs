@@ -127,7 +127,7 @@ fn religions(g: &mut Game) -> [ReligionId; 3] {
         id
     })
 }
-fn fez(g: &mut Game, owner: PlayerId) -> PlayerId {
+fn fez(rules: &Ruleset, g: &mut Game, owner: PlayerId) -> PlayerId {
     let cs = g.players.insert(Player {
         kind: PlayerKind::CityState,
         alive: true,
@@ -146,6 +146,7 @@ fn fez(g: &mut Game, owner: PlayerId) -> PlayerId {
         },
     );
     g.players.get_mut(owner).unwrap().envoys.insert(cs, 3);
+    c6_sim::district_pricing::refresh(rules, g, cs);
     cs
 }
 fn missionary(g: &mut Game, owner: PlayerId, city: CityId, religion: ReligionId) -> UnitId {
@@ -197,7 +198,7 @@ fn end(s: &mut Simulator) {
 fn foreign_faith_spread_separates_converter_beliefs_quest_and_dedication() {
     let (r, mut g, c) = scenario();
     let f = religions(&mut g);
-    let cs = fez(&mut g, A);
+    let cs = fez(&r, &mut g, A);
     // This city-state has a quest for B's founded faith and a decoy A quest.
     c6_sim::engine::transfer_city(&r, &mut g, c[2], cs).unwrap();
     g.systems.diplomacy.city_states.get_mut(&cs).unwrap().quests =
@@ -257,7 +258,7 @@ fn first_actor_history_survives_no_suzerainty_anarchy_and_multiple_actors() {
     for anarchy in [false, true] {
         let (r, mut g, c) = scenario();
         let f = religions(&mut g);
-        let cs = fez(&mut g, A);
+        let cs = fez(&r, &mut g, A);
         if anarchy {
             let p = g.players.get_mut(A).unwrap();
             p.government_history.insert(p.government.clone(), 2);
@@ -330,7 +331,7 @@ fn war_and_holy_moments_stack_recur_and_preserve_component_taj_profile() {
     for taj in [false, true] {
         let (r, mut g, c) = scenario();
         let f = religions(&mut g);
-        fez(&mut g, A);
+        fez(&r, &mut g, A);
         g.world.religions.get_mut(f[2]).unwrap().holy_city = Some(c[2]);
         g.diplomacy.relation_mut(A, C).at_war = true;
         if taj {
@@ -407,7 +408,7 @@ fn war_and_holy_moments_stack_recur_and_preserve_component_taj_profile() {
 fn passive_end_round_conversion_credits_founder_without_actor_or_emergency() {
     let (r, mut g, c) = scenario();
     let f = religions(&mut g);
-    fez(&mut g, B);
+    fez(&r, &mut g, B);
     faith(&mut g, c[0], f[1], 10000);
     g.world.religions.get_mut(f[2]).unwrap().holy_city = Some(c[2]);
     // Six citizens cross majority when pressure increases from 420 to 421.
@@ -449,7 +450,7 @@ fn passive_end_round_conversion_credits_founder_without_actor_or_emergency() {
 fn removal_foreign_faith_and_forced_conversion_do_not_invent_spread_offenses() {
     let (r, mut g, c) = scenario();
     let f = religions(&mut g);
-    fez(&mut g, A);
+    fez(&r, &mut g, A);
     g.world.religions.get_mut(f[2]).unwrap().holy_city = Some(c[0]);
     {
         let city = g.cities.get_mut(c[0]).unwrap();
@@ -575,7 +576,7 @@ fn actual_spread_alone_breaks_promises_and_creates_holy_emergency() {
 fn defender_victory_credits_winners_owner_and_replays_gameplay_rng() {
     let (r, mut g, c) = scenario();
     let f = religions(&mut g);
-    fez(&mut g, B);
+    fez(&r, &mut g, B);
     // Fight on ordinary land adjacent to C's city, where B's faith is just below majority.
     faith(&mut g, c[2], f[1], 300);
     let defender_plot = g.board.neighbors(g.cities.get(c[2]).unwrap().plot)[0];
@@ -634,7 +635,7 @@ fn defender_victory_credits_winners_owner_and_replays_gameplay_rng() {
 fn loss_and_regain_of_fez_cannot_replay_an_earned_conversion() {
     let (r, mut g, c) = scenario();
     let f = religions(&mut g);
-    let cs = fez(&mut g, A);
+    let cs = fez(&r, &mut g, A);
     let u = missionary(&mut g, A, c[2], f[1]);
     let mut s = Simulator {
         rules: Arc::new(r),
@@ -689,7 +690,7 @@ fn loss_and_regain_of_fez_cannot_replay_an_earned_conversion() {
 fn condemnation_preserves_surviving_faith_rewards_without_fez_or_spread() {
     let (r, mut g, c) = scenario();
     let f = religions(&mut g);
-    fez(&mut g, A);
+    fez(&r, &mut g, A);
     {
         let city = g.cities.get_mut(c[0]).unwrap();
         city.religious_pressure = [(f[1], 600), (f[2], 200)].into();
@@ -741,7 +742,7 @@ fn condemnation_preserves_surviving_faith_rewards_without_fez_or_spread() {
 fn existing_taxis_combat_pressure_uses_shared_transition_kernel() {
     let (r, mut g, c) = scenario();
     let f = religions(&mut g);
-    fez(&mut g, A);
+    fez(&r, &mut g, A);
     g.players.get_mut(A).unwrap().civilization = "byzantium".into();
     g.players.get_mut(A).unwrap().leader = "basil_ii".into();
     faith(&mut g, c[2], f[0], 300);
