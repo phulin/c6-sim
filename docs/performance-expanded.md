@@ -3564,3 +3564,79 @@ Temporary source export removed. No agent full/CLI/release/probe/native run.
 Integrated committed full/release/probe checks remain pending. Prior c377 full
 and a40 release observations exclude this transition/location change. Native
 equivalence and full official gameplay remain incomplete.
+
+## Captured infrastructure: integrated run and contract failures
+
+Production source `06e3bd5a2c5e1d557704187ade7898663892b7a4`, schema34 /
+mechanics50, completed the locked all-target no-fail-fast run with **1,628
+passing tests and five failures across 171 targets**, zero ignored. Logs:
+`/tmp/c6sim-final-check-fcw7yv3e/tests.log`, SHA-256
+`b07f3ddfd38f051b2956c92de5380671ab6bce72e8208f7940765430f57b2221`.
+Documentation tests and all-target Clippy were **not run** after these failures.
+The existing root committed-source procedure used shared target/jobs2/
+incremental0/dev-debug0 and metadata `c6sim-final-06e3bd5a2c5e`; its temporary
+source export was removed after terminal failure. Only the closed generated
+outputs were reclaimed afterward; source and logs remain.
+
+The five failures were former foreign-unique retention assumptions in
+`district_pricing`, `grand_bazaar`, `lavra_borders`, `ordinary_trade_capacity`
+and `sukiennice`. Common transfer now converts their installed identities to
+the recipient's replacement or base definition. The raw failures remain in the
+log; `/tmp/c6sim-capture-full-first-divergences.txt` summarizes them. A narrow
+test-contract correction is being validated without changing production rules.
+The failed run is not relabeled as passing.
+
+The same production source passed the unchanged **seven release games,
+army-query 200-iteration probe and worker-query 100-iteration probe**. Logs:
+`/tmp/c6sim-feature-replays-cdipzdf6`. Locked release CLI and both examples used
+the shared target, incremental0 and metadata `c6sim-release-06e3bd5a2c5e`.
+Executable hashes were recorded before execution:
+
+- CLI: `fde2486280d95d421c3224c0334bea27c1b02ff6413cd439425802bbf907f7ee`.
+- Army probe: `41d389518d3506558039cc9066a0ac927c85f4fbb160edbea25f87d7d7b7f29c`.
+- Worker probe: `451790839db20d0e5a2c07c25aee69a54d09d617d4eb1632a96daf916845576f`.
+
+All games used seed1, 24×16, four majors, two city-states, barbarians enabled,
+one game, benchmark and JSON output, with the existing roster/turn arguments:
+
+| Case | Turns | Commands | Final units | Wall seconds |
+| --- | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,312 | 58 | 37.67 |
+| kupe50 | 50 | 7,318 | 52 | 37.27 |
+| named150 | 150 | 23,886 | 100 | 160.25 |
+| unique100 | 100 | 15,767 | 73 | 93.80 |
+| districts100 | 100 | 15,951 | 82 | 92.69 |
+| formations100 | 100 | 15,898 | 76 | 94.26 |
+| dual100 | 100 | 15,697 | 79 | 89.67 |
+
+Each finished at its configured score limit. Command and unit counts match the
+prior a40 trajectories. This does not measure dense ownership conversions or
+prove rule equivalence. Army decision-frame times for 0/128 added units were
+4,046.811/6,253.867 microseconds at 24×16 and 4,424.521/6,833.682 at 36×24.
+Worker frames for 0/8/24 Builders were 12,258.032/14,285.687/16,019.375
+microseconds, with 0/149/448 legal work choices. All probe assertions passed.
+Concurrent development and shared-host load preclude a causal performance
+conclusion. Full official gameplay remains incomplete; the forthcoming
+fortification and governor-memory features are excluded from this source.
+
+The five-target fixture follow-up passed **46 tests**, zero failed or ignored,
+and strict library plus all five affected-test Clippy. It changes only the five
+regression functions and narrow trait documentation: pricing retains physical
+identity, damage and locked cost; Bank/Market retain their ordinary income,
+Merchant points and specialist slots; Lavra has a real Russian return-transfer
+positive case; final Market pillage/repair/removal retains capacity behavior;
+route cancellation, establishment and serialized continuation remain exercised.
+Production, schema and mechanics are unchanged.
+
+Root verified six changed blobs, 191 compiled local inputs (all 184 production
+inputs equal to 06e3), seven depfiles, two library fingerprints, three library
+artifacts, five executed binaries and five logs before integration. Artifacts:
+`/tmp/c6sim-capture-contract.{patch,report.md,hashes.json}`; inventory SHA-256
+`78d9a2a6a435db0180db96f89585a13dc5e2c2c3bc169093a7d52f073829e473`.
+Final logs: `/tmp/c6sim-capture-contract-final-tests.log` and
+`/tmp/c6sim-capture-contract-final-clippy.log`. Export-only `autobins=false`,
+shared target/jobs2/incremental0/dev+test-debug0 and metadata
+`c6sim-capture-contract-06e3bd5`; temporary export removed and cache ownership
+released. Full integrated test/doc/all-target Clippy retry is pending. The
+release results above retain their actual unchanged 06e3 production identity;
+no duplicate release batch is needed for these test/documentation changes.

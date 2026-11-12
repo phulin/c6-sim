@@ -487,6 +487,7 @@ fn preserve_thanh_government_receipts_and_captured_unique_families_use_installed
     rules.districts.insert("seowon".into(), seowon);
     game.districts.get_mut(site).unwrap().kind = "seowon".into();
     game.districts.get_mut(site).unwrap().pillaged = true;
+    let physical = game.districts.get(site).unwrap().clone();
     let other = game.players.ids().find(|id| *id != actor).unwrap();
     c6_sim::engine::transfer_city(&rules, &mut game, cities[0], other).unwrap();
     assert_eq!(
@@ -498,7 +499,14 @@ fn preserve_thanh_government_receipts_and_captured_unique_families_use_installed
     );
     assert_eq!(pricing::context(&rules, &game, other).unwrap().completed, 1);
     assert_eq!(pricing::context(&rules, &game, actor).unwrap().completed, 0);
-    assert_eq!(game.districts.get(site).unwrap().kind, "seowon");
+    let captured = game.districts.get(site).unwrap();
+    assert_eq!(captured.kind, "campus");
+    assert_eq!(captured.city, cities[0]);
+    assert_eq!(captured.plot, physical.plot);
+    assert_eq!(captured.construction, ConstructionStatus::Complete);
+    assert_eq!(captured.construction_cost, physical.construction_cost);
+    assert!(captured.pillaged);
+    assert_eq!(game.board.get(physical.plot).unwrap().district, Some(site));
     c6_sim::engine::transfer_city(&rules, &mut game, cities[0], actor).unwrap();
     assert_eq!(pricing::context(&rules, &game, actor).unwrap().completed, 1);
     // Remove the recipient's unlock: retained physical district no longer contributes.
@@ -518,6 +526,12 @@ fn preserve_thanh_government_receipts_and_captured_unique_families_use_installed
     assert!(!context.unlocked.contains("campus"));
     assert_eq!(context.completed, 0);
     assert!(context.copies.is_empty());
+    // Losing count eligibility never removes/heals/reprices the inherited site.
+    let retained = game.districts.get(site).unwrap();
+    assert_eq!(retained.kind, "campus");
+    assert_eq!(retained.construction_cost, physical.construction_cost);
+    assert!(retained.pillaged);
+    assert_eq!(game.board.get(physical.plot).unwrap().district, Some(site));
 }
 
 #[test]

@@ -310,6 +310,10 @@ fn captured_foreign_unique_follows_current_owner_and_disabled_state() {
             .set_pillaged("sukiennice", pillaged);
         assert_eq!(capacity(&r, &g), if pillaged { 1 } else { 2 });
         engine::transfer_city(&r, &mut g, a, PlayerId(1)).unwrap();
+        let inventory = &g.districts.get(d).unwrap().buildings;
+        assert!(inventory.is_installed("market"));
+        assert!(!inventory.is_installed("sukiennice"));
+        assert_eq!(inventory.is_pillaged("market"), pillaged);
         assert_eq!(capacity(&r, &g), 1);
         assert_eq!(
             query::trade_capacity(&r, &g, PlayerId(1)),
@@ -319,16 +323,20 @@ fn captured_foreign_unique_follows_current_owner_and_disabled_state() {
             .get_mut(d)
             .unwrap()
             .buildings
-            .set_pillaged("sukiennice", false);
+            .set_pillaged("market", false);
+        assert!(
+            g.districts
+                .get(d)
+                .unwrap()
+                .buildings
+                .is_unpillaged("market")
+        );
         assert_eq!(query::trade_capacity(&r, &g, PlayerId(1)), 2);
-        g.districts
-            .get_mut(d)
-            .unwrap()
-            .buildings
-            .remove("sukiennice");
+        g.districts.get_mut(d).unwrap().buildings.remove("market");
         assert_eq!(query::trade_capacity(&r, &g, PlayerId(1)), 1);
     }
 }
+
 #[test]
 fn idle_traders_fill_acquisition_capacity_but_can_establish_and_change_origin() {
     let (r, mut g, a, b, trader) = fixture(8);

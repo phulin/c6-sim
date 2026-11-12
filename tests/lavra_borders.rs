@@ -376,17 +376,25 @@ fn prophet_foundation_rewards_once_and_linked_removal_does_not_duplicate_it() {
 }
 #[test]
 fn capture_follows_current_owner_and_outside_city_activations_do_not_borrow_lavra() {
-    let (mut sim, city, _, theater) = fixture();
+    let (mut sim, city, lavra, theater) = fixture();
     let actor = sim.game.active_player;
     let other = PlayerId(1);
+    let russian_leader = sim.rules.civilizations["russia"].default_leader.clone();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civilization = "russia".into();
+    player.leader = russian_leader;
+    let player = sim.game.players.get_mut(other).unwrap();
+    player.civilization = "rome".into();
+    player.leader = "trajan".into();
     engine::transfer_city(&sim.rules, &mut sim.game, city, other).unwrap();
+    assert_eq!(sim.game.districts.get(lavra).unwrap().kind, "holy_site");
     let plot = sim.game.districts.get(theater).unwrap().plot;
     let size = sim.game.cities.get(city).unwrap().territory.len();
     // An old owner's person cannot receive territory by activating in a captured city.
     culture::on_person_expenditure(&sim.rules, &mut sim.game, actor, plot);
     assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size);
     culture::on_person_expenditure(&sim.rules, &mut sim.game, other, plot);
-    assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size + 1);
+    assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size);
     let outside = sim
         .game
         .board
@@ -394,6 +402,23 @@ fn capture_follows_current_owner_and_outside_city_activations_do_not_borrow_lavr
         .find(|p| sim.game.board.get(*p).unwrap().owner.is_none())
         .unwrap();
     culture::on_person_expenditure(&sim.rules, &mut sim.game, other, outside);
+    assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size);
+    // A real transfer back to Russia restores the surviving recipient Lavra,
+    // without granting territory during conversion itself.
+    engine::transfer_city(&sim.rules, &mut sim.game, city, actor).unwrap();
+    assert_eq!(sim.game.districts.get(lavra).unwrap().kind, "lavra");
+    assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size);
+    culture::on_person_expenditure(&sim.rules, &mut sim.game, other, plot);
+    assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size);
+    culture::on_person_expenditure(&sim.rules, &mut sim.game, actor, plot);
+    assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size + 1);
+    let outside = sim
+        .game
+        .board
+        .ids()
+        .find(|p| sim.game.board.get(*p).unwrap().owner.is_none())
+        .unwrap();
+    culture::on_person_expenditure(&sim.rules, &mut sim.game, actor, outside);
     assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size + 1);
 }
 

@@ -443,6 +443,22 @@ fn operating_status_repair_capture_and_snapshot_rederive_both_bonuses() {
         1
     );
     transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
+    assert!(
+        sim.game
+            .districts
+            .get(district)
+            .unwrap()
+            .buildings
+            .is_unpillaged("bank")
+    );
+    assert!(
+        !sim.game
+            .districts
+            .get(district)
+            .unwrap()
+            .buildings
+            .is_installed("grand_bazaar")
+    );
     let tech = sim.rules.resources["iron"]
         .reveal_technology
         .clone()
@@ -456,18 +472,53 @@ fn operating_status_repair_capture_and_snapshot_rederive_both_bonuses() {
     assert!(!unit_economy::resource_income(&sim.rules, &sim.game, actor).contains_key("iron"));
     assert_eq!(
         unit_economy::resource_income(&sim.rules, &sim.game, PlayerId(1))["iron"],
-        3
+        2
     );
     assert_eq!(
         c6_sim::ordinary_content::ordinary_building_amenities(&sim.rules, &sim.game, city),
-        1
+        0
     );
+    let assert_bank_roles = |sim: &mut Simulator| {
+        let district_state = sim.game.districts.get(district).unwrap();
+        assert_eq!(district_state.construction, ConstructionStatus::Complete);
+        assert!(district_state.buildings.is_unpillaged("bank"));
+        assert!(!district_state.buildings.is_installed("grand_bazaar"));
+        let gold = query::city_yields(&sim.rules, &sim.game, city).gold;
+        let points = culture::city_great_people_points(&sim.rules, &sim.game, city)
+            [&culture::Class::Merchant];
+        let slots = city_economy::specialist_slots(&sim.rules, &sim.game, district);
+        sim.game
+            .districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .remove("bank");
+        assert!(gold > query::city_yields(&sim.rules, &sim.game, city).gold);
+        assert_eq!(
+            points
+                - culture::city_great_people_points(&sim.rules, &sim.game, city)
+                    [&culture::Class::Merchant],
+            100
+        );
+        assert_eq!(
+            slots - city_economy::specialist_slots(&sim.rules, &sim.game, district),
+            1
+        );
+        sim.game
+            .districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .install("bank".into());
+    };
+    assert_bank_roles(&mut sim);
     let snapshot = sim.snapshot_json().unwrap();
-    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+    assert_bank_roles(&mut restored);
     assert_eq!(
         unit_economy::resource_income(&restored.rules, &restored.game, PlayerId(1))["iron"],
-        3
+        2
     );
     assert_eq!(
         query::amenities(&restored.rules, &restored.game, city),
