@@ -2942,3 +2942,24 @@ Metadata `c6sim-policy-perf-002fd3d`, jobs2, incremental/dev/test debug0 and
 temporary `autobins=false` only. The feature owner ran no benchmark. Final
 combined committed-source checks and existing probes will measure actual cost;
 no speedup is claimed from source inspection.
+
+## Unit availability and policy-query integration: initial full result
+
+Frozen production source `f38fa2ec64b5136bb571ea80f44c3cd791994936`
+(schema32/mechanics43) completed all-target tests with **1,536 passed, one failed,
+162 targets, zero ignored**. Exit101; doc tests and all-target Clippy were not
+run after that failure. Canonical log:
+`/tmp/c6sim-final-check-_zvirxbo/tests.log`; metadata
+`c6sim-final-f38fa2ec64b5`. Locked command, committed selective export and
+shared-target/incremental0/dev-debug0 environment match the preceding root check.
+
+The sole failure is
+`golden_gate::build_selected_span_roads_snapshot_no_embark_and_observed_movement`,
+`tests/golden_gate.rs:184`: its all-research bridge fixture attempts Warrior
+production only to interrupt/resume the bridge commitment. The new shared
+hard-stop rule correctly rejects that order as permanently obsolete. The same
+feature owner is checking a resource-free eligible Scout interruption instead,
+retaining every bridge/work/snapshot/movement assertion and the later existing
+field Warrior. No runtime obsolescence relaxation or case removal is proposed.
+This frozen result remains a failure. The release/probe batch is independently
+running at the same source; it cannot turn this test result into a passing check.
