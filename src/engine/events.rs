@@ -168,6 +168,11 @@ pub(super) fn dispatch_event(
     if let GameEvent::ResearchCompleted { actor, .. } = &event {
         crate::production::reconcile_unit_availability(rules, game, Some(*actor));
     }
+    let research_actor = if let GameEvent::ResearchCompleted { actor, .. } = &event {
+        Some(*actor)
+    } else {
+        None
+    };
     crate::congress::on_event(rules, game, &event);
     trace.extend(crate::ordinary_content::on_event(rules, game, &event));
     crate::culture::on_great_people_event(rules, game, &event);
@@ -176,6 +181,9 @@ pub(super) fn dispatch_event(
     trace.extend(crate::diplomacy::on_game_event(rules, game, &event));
     trace.extend(crate::diplomacy::on_citystate_event(rules, game, &event));
     trace.extend(crate::civilization::traits::on_event(rules, game, event));
+    if let Some(actor) = research_actor {
+        crate::district_pricing::refresh(rules, game, actor);
+    }
 }
 
 fn reconcile_entities(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {

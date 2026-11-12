@@ -638,22 +638,9 @@ pub fn research_progress_percent(rules: &Ruleset, player: &Player) -> i32 {
     let civic = player.civics.len() as u64 * 100 / rules.civics.len().max(1) as u64;
     tech.max(civic).min(100) as i32
 }
-/// Specialty districts use base*(1+9*max(tech fraction,civic fraction)).
-/// Discount/placement lock rules are not modeled here.
+/// Shared fresh production quote; physical district sites retain their placement cost.
 pub fn district_cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Option<i32> {
-    let c = game.cities.get(city)?;
-    let p = game.players.get(c.owner)?;
-    district_cost_for_player(rules, p, kind)
-}
-
-pub(crate) fn district_cost_for_player(rules: &Ruleset, p: &Player, kind: &str) -> Option<i32> {
-    let d = rules.districts.get(kind)?;
-    Some(if d.specialty {
-        (i64::from(d.cost) * (100 + 9 * i64::from(research_progress_percent(rules, p))) / 100)
-            .min(i32::MAX as i64) as i32
-    } else {
-        d.cost
-    })
+    crate::district_pricing::cost(rules, game, city, kind, false)
 }
 pub fn specialty_district_cap(population: u32) -> usize {
     (1 + population.saturating_sub(1) / 3) as usize

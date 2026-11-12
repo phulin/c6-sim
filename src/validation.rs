@@ -78,6 +78,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     )?;
     let errors = crate::culture::validate_state(game);
     require(errors.is_empty(), errors.join("; "))?;
+    crate::district_pricing::validate(game)?;
     Ok(())
 }
 
@@ -904,6 +905,12 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             exists(key) && u.replaces.as_ref().is_none_or(|k| exists(k)),
             "unique content definition missing",
         )?;
+        if u.kind == ContentKind::District {
+            require(
+                crate::district_pricing::family(rules, key).is_some(),
+                "cyclic district replacement",
+            )?;
+        }
         require(
             u.civilization
                 .as_ref()

@@ -1672,6 +1672,7 @@ fn found_city(
         );
     }
     crate::religion::on_city_founded(game, city);
+    crate::district_pricing::refresh(rules, game, actor);
     emit_game_event(game, GameEvent::CityFounded { actor, city });
     events.push(format!("Founded {name}"));
 }

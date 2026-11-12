@@ -143,6 +143,14 @@ deterministic assignment clamps and repairs preserve external reassignment.
 Public power clauses and prerequisite-pillage behavior follow the documented
 profile; this does not establish complete city-economy equivalence.
 
+[District pricing](district-pricing.md) now separates scaling from population
+capacity, adds underrepresentation discounts and preserves existing placement
+locks across suspension, research and ownership changes. Engineering/Neighborhood
+and Thành scale independently; Spaceport remains flat. Required research-refreshed
+history and owner construction context support consistent production/purchase
+quotes and snapshots. Refresh timing, first-copy purchase and research rounding
+remain explicit community-source interpretations; capture conversion is separate.
+
 [Basil's cavalry city damage](basil-city-damage.md) now reaches ordinary melee
 combat: matching-current-majority cities take normal wall and HP damage from
 qualifying land cavalry. It retains the shared combat/RNG/capture pipeline;

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SystemsState {
+    pub district_pricing: crate::district_pricing::State,
     #[serde(default)]
     pub bankruptcy: crate::bankruptcy::State,
     #[serde(default)]

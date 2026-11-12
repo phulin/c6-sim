@@ -96,10 +96,23 @@ pub(super) fn truth_district_purchase_cost(
     item: &Production,
     currency: Currency,
 ) -> Option<i32> {
-    district_purchase_terms(rules, game, city)?.cost(
-        super::production_cost_in_city(rules, game, city, item)?,
-        currency,
-    )
+    let Production::District { kind, plot, .. } = item else {
+        return None;
+    };
+    let locked = game
+        .cities
+        .get(city)?
+        .districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .find(|d| {
+            d.kind == *kind && d.plot == *plot && d.construction == ConstructionStatus::Placed
+        });
+    let price = match locked {
+        Some(d) => d.construction_cost,
+        None => crate::district_pricing::cost(rules, game, city, kind, true)?,
+    };
+    district_purchase_terms(rules, game, city)?.cost(price, currency)
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -118,6 +131,8 @@ pub struct CityConstructionFacts {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConstructionFacts {
+    #[serde(default)]
+    pub district_pricing: Option<crate::district_pricing::Context>,
     /// Owner-wide acquisition fact; absent imported context fails closed.
     #[serde(default)]
     pub trader_capacity_available: Option<bool>,
@@ -355,6 +370,7 @@ fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
 /// This never calls can_produce/can_purchase or validates a spatial target.
 pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> ConstructionFacts {
     let mut facts = placement_facts(game, actor);
+    facts.district_pricing = crate::district_pricing::context(rules, game, actor);
     // All ordinary unit choices share this one owner-wide fact, independent of city count.
     if rules.units.values().any(|def| def.can_trade) {
         facts.trader_capacity_available = Some(
@@ -759,6 +775,9 @@ pub(crate) fn confirm_spatial_acquisition(
             .collect(),
     };
     let mut facts = placement_facts(game, c.owner);
+    if matches!(item, Production::District { .. }) {
+        facts.district_pricing = crate::district_pricing::context(rules, game, c.owner);
+    }
     if crate::culture::protected_plot(game, site) {
         facts.protected_plots.insert(site);
     }
@@ -1051,9 +1070,18 @@ fn assess_district_purchase(
                 .ok_or("placed district cost unavailable")?,
         )
     } else {
-        let construction_cost =
-            crate::city_economy::district_cost_for_player(context.rules, context.player, kind)
-                .ok_or("district construction cost unavailable")?;
+        let construction_cost = crate::district_pricing::quote(
+            context.rules,
+            context
+                .facts
+                .district_pricing
+                .as_ref()
+                .filter(|price| price.actor == context.city.owner)
+                .ok_or("district pricing context unavailable")?,
+            kind,
+            true,
+        )
+        .ok_or("district construction cost unavailable")?;
         (
             DistrictPurchaseSite::New {
                 plot,
@@ -1888,6 +1916,9 @@ fn truth_acquisition_assessment(
         cf.district_purchase = district_purchase_terms(rules, game, city);
     }
     let mut facts = placement_facts(game, c.owner);
+    if matches!(item, Production::District { .. }) {
+        facts.district_pricing = crate::district_pricing::context(rules, game, c.owner);
+    }
     // Unrelated construction and automatic production continuation need no capacity scan.
     if !matches!(method, AcquisitionMethod::Production)
         && matches!(item, Production::Unit(order)
@@ -2081,6 +2112,17 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
     let Some(facts) = o.construction.as_ref() else {
         return Vec::new();
     };
+    // Validate imported empire context once, never once per city/plot candidate.
+    let invalid_facts = (!facts
+        .district_pricing
+        .as_ref()
+        .is_some_and(|context| context.valid_for(rules, &o.player, o.player_id)))
+    .then(|| {
+        let mut facts = facts.clone();
+        facts.district_pricing = None;
+        facts
+    });
+    let facts = invalid_facts.as_ref().unwrap_or(facts);
     let Some(map) = observed_map(o) else {
         return Vec::new();
     };

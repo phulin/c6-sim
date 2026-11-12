@@ -2553,6 +2553,8 @@ fn install_infrastructure(r: &mut Ruleset) {
         if id == "thanh" {
             d.flight_culture_adjacency_tourism = true;
             d.specialty = false;
+            d.discount_count = false;
+            d.discount = crate::district_pricing::Discount::None;
             d.population_required = 0;
         }
         if matches!(id, "copacabana" | "cothon" | "royal_navy_dockyard") {

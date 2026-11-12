@@ -227,6 +227,9 @@ pub(crate) fn transfer_city(
     for (actor, slots) in previous_slots {
         crate::government::slots_changed(rules, game, actor, slots);
     }
+    crate::district_pricing::refresh(rules, game, old_owner);
+    let recipient = game.cities.get(city).unwrap().owner;
+    crate::district_pricing::refresh(rules, game, recipient);
     Ok(())
 }
 
@@ -318,6 +321,7 @@ pub fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), S
     crate::espionage::reconcile(rules, game);
     let _ = crate::air::reconcile(rules, game);
     crate::government::slots_changed(rules, game, owner, previous_slots);
+    crate::district_pricing::refresh(rules, game, owner);
     Ok(())
 }
 

@@ -726,6 +726,9 @@ fn add_districts(r: &mut Ruleset) {
         r.districts.insert(
             id.into(),
             DistrictDef {
+                research_scaling: false,
+                discount_count: false,
+                discount: crate::district_pricing::Discount::None,
                 specialist_yields: None,
                 naval_passage: false,
                 land_formation_training: false,

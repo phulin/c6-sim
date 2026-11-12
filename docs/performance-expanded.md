@@ -3406,3 +3406,35 @@ causal speed comparison. These probes do not stress large specialist inventories
 focused/full tests cover the new assignment and settlement behavior. District
 pricing remains off-tree and excluded. Full official gameplay is incomplete;
 no original-engine comparison was performed.
+
+## District pricing: focused validation
+
+Candidate patch
+`2f4861e16e72f12138b73177dec214b28fa799e5743d95005e7ed2f0aefc53a8`
+passed **57 tests across five related targets**, including 13 new pricing tests,
+and strict scoped library/test Clippy. Tests execute reservations, fractional
+thresholds, deferred/free/unlocking/repeat research refresh, fresh/Ready/restore
+boundaries, both-currency new/placed purchases, retained investment and locks,
+observed affordability, missing/invalid context, cycle rejection, owner changes,
+custom definitions and complete-state/RNG atomicity.
+
+Root review required explicit replacement-cycle rejection, once-only initialization
+that preserves Ready history, and observable incompleteness for missing/invalid
+pricing facts. The final 57-test/strict checks include those changes. Canonical
+validation checks both rules and historical owner coverage. Root verified all
+191 compiled local inputs, five final executables, eight logs, 12 depfiles and
+12 fingerprints before its schema33/mechanics49/documentation edits.
+Artifacts: `/tmp/c6sim-district-pricing.{patch,report.md,hashes.json}`;
+inventory SHA-256
+`875d244aef004f93fcbe37b78049d8d6aeaf6d8edd6754b3da961a149c6c5792`.
+Final logs: `/tmp/c6sim-district-pricing-review-related.log` and
+`/tmp/c6sim-district-pricing-review-clippy.log`. Initial exhaustive-constructor
+compile failure and intermediate results remain separately recorded. Shared
+target/jobs2/incremental0/dev+test-debug0, temporary `autobins=false` before the
+first build, metadata `c6sim-district-pricing-b72642b`; source export removed.
+No agent full/CLI/release/probe/native run.
+
+Integrated committed full/release/probe validation remains pending. The prior
+b726 results exclude district pricing. Historical refresh, first-family fresh
+purchase and retained foreign-unique behavior are explicit simulator profiles;
+full official gameplay remains incomplete.

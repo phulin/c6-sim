@@ -557,6 +557,7 @@ pub fn new_game_with_roster(
     crate::diplomacy::ensure_city_states(&mut game);
     crate::engine::initialize_first_activation(rules, &mut game);
     game.research_layout = crate::research::layout::generate(rules, &mut game.rng.gameplay)?;
+    crate::district_pricing::initialize(rules, &mut game);
     Ok(game)
 }
 

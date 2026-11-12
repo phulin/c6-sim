@@ -16,7 +16,7 @@ pub use events::{
     CombatKiller, Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event,
 };
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
-pub const SNAPSHOT_VERSION: u32 = 32;
+pub const SNAPSHOT_VERSION: u32 = 33;
 mod commands;
 mod turn;
 use crate::{
@@ -42,11 +42,17 @@ struct Snapshot {
     game: Game,
 }
 impl Simulator {
-    pub fn new(rules: Arc<Ruleset>, game: Game) -> Result<Self, Error> {
+    pub fn new(rules: Arc<Ruleset>, mut game: Game) -> Result<Self, Error> {
         if game.schema_version != SNAPSHOT_VERSION || game.ruleset_id != rules.id {
             return Err(Error::Snapshot(
                 "schema or ruleset identity mismatch".into(),
             ));
+        }
+        if matches!(
+            game.systems.district_pricing,
+            crate::district_pricing::State::Uninitialized
+        ) {
+            crate::district_pricing::initialize(&rules, &mut game);
         }
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
         Ok(Self { rules, game })
@@ -78,6 +84,14 @@ impl Simulator {
             || snapshot.rules_digest != rules_digest(&rules)?
         {
             return Err(Error::Snapshot("snapshot format or rules mismatch".into()));
+        }
+        if matches!(
+            snapshot.game.systems.district_pricing,
+            crate::district_pricing::State::Uninitialized
+        ) {
+            return Err(Error::Snapshot(
+                "uninitialized district pricing history".into(),
+            ));
         }
         Self::new(rules, snapshot.game)
     }
@@ -140,7 +154,7 @@ fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
     let bytes = serde_json::to_vec(rules).map_err(|e| Error::Snapshot(e.to_string()))?;
     let mut hash = 0xcbf29ce484222325u64;
     // Bind snapshots to the mechanics revision as well as installed definitions.
-    for b in b"c6-sim/rules/mechanics/v48\0".iter().copied().chain(bytes) {
+    for b in b"c6-sim/rules/mechanics/v49\0".iter().copied().chain(bytes) {
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x100000001b3);
     }

@@ -379,3 +379,14 @@ assignment and observation choices; operational local bonuses reach ordinary
 city yields once. Repair does not restore clamped assignments automatically.
 See [city economy](city-economy.md) for current stock families and power/lifecycle
 interpretations. Rules identity includes the installed fields and mechanics.
+
+Schema33/mechanics49 adds required `systems.district_pricing` history. Fresh setup
+initializes it; explicitly fresh typed `State::Uninitialized` fixtures can enter
+through `Simulator::new`. Snapshot restore rejects missing/uninitialized history
+and incomplete owner coverage, preserving valid zero/delayed totals. Prior
+snapshot identities are incompatible; history is not reconstructed on restore.
+`DistrictDef.research_scaling`, `discount_count`, and typed `discount` separate
+pricing from population capacity. `District.construction_cost` remains the sole
+existing-site price. Owner construction facts project fresh pricing context;
+missing/invalid context marks choices incomplete and omits fresh purchases.
+See [district pricing](district-pricing.md) for timing and purchase profiles.

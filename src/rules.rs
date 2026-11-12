@@ -249,6 +249,15 @@ pub struct ResearchDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DistrictDef {
+    /// Research-progress price multiplier, independent of specialty population capacity.
+    #[serde(default)]
+    pub research_scaling: bool,
+    /// Contributes an unlocked family and physical completed/placed copies.
+    #[serde(default)]
+    pub discount_count: bool,
+    /// Installed receipt reduction; count membership alone grants no reduction.
+    #[serde(default)]
+    pub discount: crate::district_pricing::Discount,
     /// Baseline local yield per assigned citizen; None disables specialists.
     #[serde(default)]
     pub specialist_yields: Option<Yields>,

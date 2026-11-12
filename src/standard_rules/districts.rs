@@ -40,6 +40,20 @@ pub(super) fn install(rules: &mut Ruleset) {
                 amenities: if id == "water_park" { 1 } else { 0 },
                 ..DistrictDef::default()
             });
+        definition.research_scaling = id != "spaceport";
+        definition.discount_count = !matches!(
+            id,
+            "aqueduct" | "dam" | "canal" | "neighborhood" | "spaceport"
+        );
+        definition.discount = match id {
+            "preserve" | "aqueduct" | "dam" | "canal" | "neighborhood" | "spaceport" => {
+                crate::district_pricing::Discount::None
+            }
+            "government_plaza" | "diplomatic_quarter" => {
+                crate::district_pricing::Discount::Government
+            }
+            _ => crate::district_pricing::Discount::Ordinary,
+        };
         definition.name = name.into();
         definition.cost = cost * 100;
         definition.requirements = Requirements {

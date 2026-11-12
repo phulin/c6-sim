@@ -818,3 +818,26 @@ they are separate from powered flat building output and regional effects.
 Capacity loss clamps assignments in the established lock/district order; repair
 and growth leave reassignment to the external policy. No Game counter or cache is
 added. Mechanics48 retains schema32; see [city economy](city-economy.md).
+
+## District prices and historical eligibility
+
+Population capacity and price progression are independent district capabilities.
+Installed definitions declare research scaling, discount-count membership and
+receipt type; unique definitions inherit these once. The pricing domain counts
+actual owner-unlocked families and current physical copies through owned indexes.
+Reservations count even when production switches away. Cyclic replacement graphs
+reject at the rules boundary and cannot invent a price family.
+
+The completed total at the last configured refresh is historical gameplay state,
+stored once under Game systems. Research completion and the documented city
+membership boundaries refresh affected owners; generic reconciliation does not.
+New setup initializes history, while Ready zero/delayed values survive restore.
+Missing or uninitialized current-version snapshot history rejects explicitly.
+
+Truth and observed fresh purchase quotes share one owner context; imported
+context is checked once before spatial expansion. Missing/invalid context stays
+explicit. Existing physical sites keep `District.construction_cost`, including
+suspended investment and placed purchases. No second price-lock ledger, permission
+cache or production queue owner is added. Schema33/mechanics49 binds the required
+history and new rules; community timing and first-purchase interpretations remain
+explicit in [district pricing](district-pricing.md).
