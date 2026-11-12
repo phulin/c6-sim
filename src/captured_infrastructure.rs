@@ -399,6 +399,10 @@ pub(crate) fn apply(rules: &Ruleset, game: &mut Game, plan: Plan) -> BTreeMap<St
         d.buildings.rekey(&site.buildings);
         building_keys.extend(site.buildings);
     }
+    let ids = game.cities.get(plan.city).unwrap().districts.clone();
+    for id in ids {
+        crate::fortifications::initialize_district(rules, game, id);
+    }
     let state = game.cities.get_mut(plan.city).unwrap();
     // This is the complete preflighted surviving bank, with original receipts,
     // start turns and work. No zip/truncation or collision-merging can occur.

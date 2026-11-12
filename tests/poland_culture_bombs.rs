@@ -60,6 +60,8 @@ fn district(
         city,
         plot,
         kind: kind.into(),
+        fortification: matches!(kind, "encampment" | "ikanda" | "thanh" | "oppidum")
+            .then(Default::default),
         construction,
         construction_cost: 100,
         ..Default::default()
@@ -290,7 +292,8 @@ fn encampment_waits_for_actual_completion_and_does_not_repeat() {
     let faith = religion(&mut sim.game, POLAND, own, "Polish faith");
     let item = Production::District {
         kind: "encampment".into(),
-        plot: TRIGGER, layout: Default::default() };
+        plot: TRIGGER, layout: Default::default(),
+    };
     assert!(
         sim.game
             .cities
@@ -348,7 +351,8 @@ fn bomb_destroys_unfinished_sites_and_only_their_investment() {
     );
     let incomplete = Production::District {
         kind: "campus".into(),
-        plot: STOLEN, layout: Default::default() };
+        plot: STOLEN, layout: Default::default(),
+    };
     let wonder_plot = sim
         .game
         .board
@@ -359,7 +363,8 @@ fn bomb_destroys_unfinished_sites_and_only_their_investment() {
     claim(&mut sim.game, foreign, wonder_plot);
     let wonder = Production::Wonder {
         kind: "pyramids".into(),
-        plot: wonder_plot, layout: Default::default() };
+        plot: wonder_plot, layout: Default::default(),
+    };
     let unrelated = Production::Unit("warrior".into());
     let c = sim.game.cities.get_mut(foreign).unwrap();
     c.production = Some(incomplete.clone());

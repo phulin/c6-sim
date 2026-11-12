@@ -12,6 +12,28 @@ fn base_melee(rules: &Ruleset, game: &Game, id: UnitId, u: &Unit) -> i32 {
         .unwrap_or_else(|| rules.units.get(&u.kind).map_or(0, |d| d.melee))
         + formation_base_strength(game, id)
 }
+pub(crate) fn empire_melee_baseline(rules: &Ruleset, game: &Game, owner: PlayerId) -> i32 {
+    game.units
+        .iter()
+        .filter(|(_, u)| {
+            u.owner == owner
+                && rules
+                    .units
+                    .get(&u.kind)
+                    .is_some_and(|d| d.domain != Domain::Air)
+        })
+        .map(|(id, u)| base_melee(rules, game, id, u))
+        .max()
+        .unwrap_or(0)
+        .max(
+            game.systems
+                .tactics
+                .strongest_melee
+                .get(&owner)
+                .copied()
+                .unwrap_or(0),
+        )
+}
 pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
@@ -71,7 +93,7 @@ pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 
                 .unwrap_or(k)
         })
         .collect();
-    let wall_bonus = if c.walls > 0 {
+    let wall_bonus = if crate::fortifications::city_remaining(rules, game, city) > 0 {
         3 * buildings
             .iter()
             .filter(|k| {

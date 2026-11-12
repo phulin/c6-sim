@@ -1,3 +1,5 @@
+#[path = "support/legacy_fortifications.rs"]
+mod legacy_fortifications;
 use c6_sim::{
     action_space::{ActionFamily, Availability},
     engine::{AttackTarget, Command, Simulator},
@@ -151,9 +153,9 @@ fn city_bombardment_uses_clear_blocked_and_unknown_actor_rays() {
         owner: PlayerId(0),
         plot: from,
         hp: 200,
-        walls: 100,
         ..Default::default()
     });
+    legacy_fortifications::perimeter(&mut s.game, city);
     s.game
         .players
         .get_mut(PlayerId(0))

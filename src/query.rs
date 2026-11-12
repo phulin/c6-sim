@@ -769,6 +769,7 @@ fn assess_entry(
             && !crate::bridges::land_edge(rules, game, u.plot, to)
         || d.domain == Domain::Sea && !crate::canals::naval_edge(rules, game, u.plot, to)
         || !crate::geography::passable(game, to)
+        || crate::fortifications::blocks_entry(game, u.owner, to)
         || p.city
             .and_then(|id| game.cities.get(id))
             .is_some_and(|c| c.owner != u.owner)
@@ -1364,6 +1365,9 @@ pub fn production_cost_in_city(
     city: CityId,
     item: &Production,
 ) -> Option<i32> {
+    if crate::fortifications::recovery(rules, item) {
+        return Some(crate::fortifications::remaining_work(rules, game, city));
+    }
     if let Production::Repair(target) = item {
         crate::tactics::repair_cost(rules, game, city, target)
     } else if matches!(item, Production::Building(k) if k == "flood_barrier") {

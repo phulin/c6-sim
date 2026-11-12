@@ -101,6 +101,7 @@ fn district(s: &mut Simulator, city: CityId, plot: PlotId, key: &str) -> Distric
         ..Default::default()
     });
     s.game.cities.get_mut(city).unwrap().districts.push(id);
+    c6_sim::fortifications::initialize_district(&s.rules, &mut s.game, id);
     s.game.board.get_mut(plot).unwrap().district = Some(id);
     id
 }
@@ -762,8 +763,10 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
         .insert("environmentalism".into());
     adopt(&mut s, "synthetic_technocracy");
     s.game.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
-    s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government);
-    s.game.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &s.game.players.get_mut(PlayerId(1)).unwrap().government);
+    s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government,
+    );
+    s.game.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &s.game.players.get_mut(PlayerId(1)).unwrap().government,
+    );
     s.game
         .players
         .get_mut(PlayerId(1))
@@ -796,8 +799,10 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
                 "synthetic_technocracy"
             }
             .into();
-            s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government);
-            s.game.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &s.game.players.get_mut(PlayerId(1)).unwrap().government);
+            s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government,
+            );
+            s.game.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &s.game.players.get_mut(PlayerId(1)).unwrap().government,
+            );
             if borders {
                 s.game
                     .players
@@ -1097,8 +1102,10 @@ fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
         .insert(culture::CityBonusKind::AdjacencyTourism, 1);
     adopt(&mut s, "synthetic_technocracy");
     s.game.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
-    s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government);
-    s.game.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &s.game.players.get_mut(PlayerId(1)).unwrap().government);
+    s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government,
+    );
+    s.game.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &s.game.players.get_mut(PlayerId(1)).unwrap().government,
+    );
     // No Early Empire: implicit Open Borders remains directional and supplies +25%.
     let foreign = s.game.cities.insert(City {
         owner: PlayerId(1),
@@ -1142,7 +1149,8 @@ fn government_return_suppresses_tier4_power_production_and_reopens_slots() {
     district(&mut s, c, p[0], "campus");
     s.game.players.get_mut(PlayerId(0)).unwrap().technologies.insert("writing".into());
     adopt(&mut s, "synthetic_technocracy");
-    order(&mut s, c, Production::Project("campus_research_grants".into()));
+    order(&mut s, c, Production::Project("campus_research_grants".into()),
+    );
     let active = query::production_yield(&s.rules, &s.game, c, 1000);
     assert!(active > 1000);
     assert_eq!(environment::renewable_generation(&s.rules, &s.game, c).government, 3);

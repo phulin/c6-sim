@@ -3703,3 +3703,37 @@ version edit. Integrated full/release/probe validation is pending, to include
 the separate fortification feature. Prior a27 full and 06e3 release observations
 exclude governor-memory behavior. Numerical return/partial-stay/ownership rules
 remain the documented simulator profile, not native or full-game equivalence.
+
+## Fortified sites: focused validation and governor integration
+
+The final fortification candidate based on a27 passed **322 tests across 25
+targets**, zero failed or ignored: 28 library tests, 27 new feature tests,
+263 affected regressions and four scenarios. The military matrix executes and
+snapshot-replays 80 real captures across prior/captor Steel flags, five physical
+wall tiers and positive/depleted outer HP. Strict library plus all 24 selected
+integration-target Clippy passed. Ordinary/air/WMD attacks, protection, independent
+shots, construction, finite repair/pause/overflow, peaceful transfer, conquest,
+role changes and actual Oppidum production/fuel-power loss and production repair
+are covered. Numerical profiles remain approximate.
+
+Root verified 56 candidate blobs, 216 compiled local inputs, 52 fingerprints,
+52 depfiles, 25 executed binaries and 26 canonical logs, plus the build manifest,
+source freeze, patch and report. Artifacts:
+`/tmp/c6sim-fortified-sites.{patch,report.md,hashes.json}`; inventory SHA-256
+`ec937217f99d280de04086e4ef477f6cd278e1da15ca7b16b367cf5f2e57599b`.
+Final logs are under `/tmp/c6sim-fortified-sites-evidence/logs/`:
+`c6sim-fortified-final-test-02.log` and
+`c6sim-fortified-final-clippy-02.log`. The owner used shared target/jobs2/
+incremental0/dev+test-debug0, export-only autobins=false and metadata
+`c6sim-fortified-sites-06e3bd5`. Temporary source/helpers were removed and
+cache ownership released. Intermediate failures remain in canonical logs.
+
+Root preserved the existing capture/governor validation history, excluding the
+candidate's unrelated performance-document deletion. Its other 55 owned paths
+were integrated, with exact three-way preservation of committed governor changes
+in Engine, lifecycle, model, visibility and Babylon fixtures. No whole source
+archive was retained. Root advances schema35/mechanics52 after the candidate's
+actual schema34/mechanics50 focused checks; those candidate identities are not
+relabeled. The committed combined full/doc/all-target Clippy and unchanged
+seven-case release/probe runs remain pending. Prior mainline results exclude
+these new behaviors. Complete official gameplay and native parity remain unproven.

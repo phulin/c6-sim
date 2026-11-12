@@ -2535,6 +2535,7 @@ fn install_infrastructure(r: &mut Ruleset) {
     ] {
         let mut d = r.districts.get(base).cloned().unwrap_or_default();
         d.name = name.into();
+        d.defensible = matches!(id, "encampment" | "ikanda" | "thanh" | "oppidum");
         d.cost = cost * 100;
         d.requirements = req(tech, civic);
         d.housing = housing;

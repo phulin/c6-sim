@@ -1,4 +1,6 @@
 //! Independent public-rule regressions, not native Civ VI parity.
+#[path = "support/legacy_fortifications.rs"]
+mod legacy_fortifications;
 use c6_sim::{
     civilization::complete as civ,
     engine::{AttackMode, AttackTarget, Command, Simulator},
@@ -62,7 +64,6 @@ fn fixture(kind: &str) -> (Simulator, UnitId, CityId, ReligionId) {
         plot: to,
         population: 4,
         hp: 200,
-        walls: 100,
         loyalty: 100,
         territory: [to].into(),
         religion_followers: [(religion, 4)].into(),
@@ -76,6 +77,7 @@ fn fixture(kind: &str) -> (Simulator, UnitId, CityId, ReligionId) {
         ..Default::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(center);
+    legacy_fortifications::perimeter(&mut game, city);
     game.players.get_mut(PlayerId(1)).unwrap().cities.push(city);
     let tile = game.board.get_mut(to).unwrap();
     tile.city = Some(city);
@@ -132,9 +134,10 @@ fn copy(s: &Simulator) -> Simulator {
 fn matching_land_cavalry_damage_reaches_walls_and_city_without_changing_rng() {
     for kind in ["horseman", "heavy_chariot", "tagma"] {
         let (mut full, a, c, _) = fixture(kind);
-        // No wall buildings: removing wall HP does not change city strength.
+        // Pillaged fixture walls have no operational building strength bonus.
         let mut unwalled = copy(&full);
-        unwalled.game.cities.get_mut(c).unwrap().walls = 0;
+        unwalled.game.cities.get_mut(c).unwrap().outer_defense
+            .damage = 100;
         let mut ordinary = copy(&full);
         ordinary.game.players.get_mut(PlayerId(0)).unwrap().leader = "theodora".into();
         let before = full.snapshot_json().unwrap();
@@ -156,10 +159,12 @@ fn matching_land_cavalry_damage_reaches_walls_and_city_without_changing_rng() {
             "fixture damage {kind}: {damage}"
         );
         assert_eq!(full.game.cities.get(c).unwrap().hp, 200 - damage);
-        assert_eq!(full.game.cities.get(c).unwrap().walls, 100 - damage);
+        assert_eq!(
+            c6_sim::fortifications::city_remaining(&full.rules, &full.game, c), 100 - damage);
         let reduced = (damage * 15 / 100).max(1);
         assert_eq!(ordinary.game.cities.get(c).unwrap().hp, 200 - reduced);
-        assert_eq!(ordinary.game.cities.get(c).unwrap().walls, 100 - reduced);
+        assert_eq!(
+            c6_sim::fortifications::city_remaining(&ordinary.rules, &ordinary.game, c), 100 - reduced);
         assert_eq!(full.game.rng, ordinary.game.rng);
         assert_eq!(full.game.rng, unwalled.game.rng);
         assert_eq!(
@@ -194,8 +199,8 @@ fn majority_and_founded_religion_are_current_and_not_owner_or_unit_religion() {
             baseline.game.cities.get(c).unwrap().hp
         );
         assert_eq!(
-            changed.game.cities.get(c).unwrap().walls,
-            baseline.game.cities.get(c).unwrap().walls
+            c6_sim::fortifications::city_remaining(&changed.rules, &changed.game, c),
+            c6_sim::fortifications::city_remaining(&baseline.rules, &baseline.game, c)
         );
     }
     s.game.cities.get_mut(c).unwrap().religion_followers = [(religion, 3)].into();
@@ -211,8 +216,8 @@ fn majority_and_founded_religion_are_current_and_not_owner_or_unit_religion() {
         ordinary.game.cities.get(c).unwrap().hp
     );
     assert_eq!(
-        s.game.cities.get(c).unwrap().walls,
-        ordinary.game.cities.get(c).unwrap().walls
+        c6_sim::fortifications::city_remaining(&s.rules, &s.game, c),
+        c6_sim::fortifications::city_remaining(&ordinary.rules, &ordinary.game, c)
     );
 }
 
@@ -291,9 +296,12 @@ fn all_wall_eras_and_pillaged_buildings_keep_full_damage_without_bypass() {
                 c,
                 AttackMethod::Melee
             ));
+            let old_outer = c6_sim::fortifications::city_remaining(&s.rules, &s.game, c);
             let mut attack = copy(&s);
             attack.execute(PlayerId(0), order(a, c)).unwrap();
-            assert!(attack.game.cities.get(c).unwrap().walls < 100);
+            assert!(
+                c6_sim::fortifications::city_remaining(&attack.rules, &attack.game, c) < old_outer
+            );
             assert!(attack.game.cities.get(c).unwrap().hp < 190);
         }
     }
@@ -397,8 +405,8 @@ fn other_classes_keep_existing_damage_and_religious_units_cannot_city_attack() {
             "{kind}"
         );
         assert_eq!(
-            basil.game.cities.get(c).unwrap().walls,
-            ordinary.game.cities.get(c).unwrap().walls,
+            c6_sim::fortifications::city_remaining(&basil.rules, &basil.game, c),
+            c6_sim::fortifications::city_remaining(&ordinary.rules, &ordinary.game, c),
             "{kind}"
         );
         assert_eq!(basil.game.rng, ordinary.game.rng);

@@ -339,7 +339,10 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             c.population > 0
                 && c.population <= i32::MAX as u32
                 && (0..=200).contains(&c.hp)
-                && c.walls >= 0
+                && c.outer_repair_remainder < 100
+                && c.outer_defense
+                    .last_attack_round
+                    .is_none_or(|t| t <= game.turn)
                 && c.food >= 0,
             "invalid city population or health",
         )?;
@@ -411,6 +414,23 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
         "district absent from city membership",
     )?;
     for (id, d) in game.districts.iter() {
+        require(
+            d.fortification.is_some()
+                == rules
+                    .districts
+                    .get(&d.kind)
+                    .is_some_and(|def| def.defensible),
+            "district fortification role missing or unexpected",
+        )?;
+        if let Some(f) = &d.fortification {
+            require(
+                (0..=100).contains(&f.inner_hp)
+                    && f.outer.last_attack_round.is_none_or(|t| t <= game.turn)
+                    && f.shots_used <= 1,
+                "invalid district fortification",
+            )?;
+        }
+
         let city = game.cities.get(d.city).ok_or("missing district city")?;
         require(
             rules.districts.contains_key(&d.kind)
@@ -849,8 +869,20 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         }
     }
     for (key, d) in &rules.projects {
+        if d.recovery.is_some() {
+            require(
+                d.process.is_none()
+                    && d.cost == 0
+                    && d.district.as_deref() == Some("city_center")
+                    && d.start_resource.is_none()
+                    && d.completion_yields == crate::yields::Yields::ZERO
+                    && d.great_person_class.is_none()
+                    && d.great_person_points == 0,
+                "outer recovery cannot combine a continuous process, flat cost, payment or completion reward",
+            )?;
+        }
         require(
-            (if d.process.is_some() {
+            (if d.process.is_some() || d.recovery.is_some() {
                 d.cost == 0
             } else {
                 d.cost > 0

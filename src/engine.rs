@@ -16,7 +16,7 @@ pub use events::{
     CombatKiller, Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event,
 };
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
-pub const SNAPSHOT_VERSION: u32 = 34;
+pub const SNAPSHOT_VERSION: u32 = 35;
 mod commands;
 mod turn;
 use crate::{
@@ -154,7 +154,7 @@ fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
     let bytes = serde_json::to_vec(rules).map_err(|e| Error::Snapshot(e.to_string()))?;
     let mut hash = 0xcbf29ce484222325u64;
     // Bind snapshots to the mechanics revision as well as installed definitions.
-    for b in b"c6-sim/rules/mechanics/v51\0".iter().copied().chain(bytes) {
+    for b in b"c6-sim/rules/mechanics/v52\0".iter().copied().chain(bytes) {
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x100000001b3);
     }
@@ -199,6 +199,9 @@ fn resolve_city_production(
     let Some(item) = game.cities.get(city).and_then(|c| c.production.clone()) else {
         return ProductionResolution::NotReady;
     };
+    if crate::fortifications::recovery(rules, &item) {
+        return ProductionResolution::NotReady;
+    }
     let Some(cost) = crate::query::production_cost_in_city(rules, game, city, &item) else {
         return ProductionResolution::NotReady;
     };

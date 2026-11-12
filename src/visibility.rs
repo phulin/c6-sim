@@ -21,7 +21,10 @@ pub struct CityView {
     pub owned: Option<City>,
 }
 impl CityView {
-    fn new(game: &Game, id: CityId, city: &City, observer: PlayerId) -> Self {
+    fn new(
+        rules: &crate::rules::Ruleset,
+        game: &Game, id: CityId, city: &City, observer: PlayerId,
+    ) -> Self {
         Self {
             owner: city.owner,
             founder: city.founder,
@@ -29,7 +32,7 @@ impl CityView {
             plot: city.plot,
             population: city.population,
             hp: city.hp,
-            walls: city.walls,
+            walls: crate::fortifications::city_remaining(rules, game, id),
             capital: crate::capital::is_current(game, id),
             protected_capital: crate::capital::is_protected(game, id),
             owned: (city.owner == observer).then(|| city.clone()),
@@ -447,7 +450,7 @@ fn observe_base(
         .cities
         .iter()
         .filter(|(_, c)| c.owner == player_id || player.visible.contains(&c.plot))
-        .map(|(id, c)| (id, CityView::new(game, id, c, player_id)))
+        .map(|(id, c)| (id, CityView::new(rules, game, id, c, player_id)))
         .collect();
     let units = game
         .units

@@ -68,6 +68,7 @@ fn fixture(old: &str, new: &str, kind: &str) -> (Ruleset, Game, CityId, District
         ..Default::default()
     });
     g.cities.get_mut(city).unwrap().districts.push(d);
+    c6_sim::fortifications::initialize_district(&r, &mut g, d);
     g.cities.get_mut(city).unwrap().territory.insert(PlotId(66));
     let tile = g.board.get_mut(PlotId(66)).unwrap();
     tile.district = Some(d);

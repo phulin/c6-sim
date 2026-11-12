@@ -881,3 +881,25 @@ actor visibility, avoiding inference from hidden capture/removal. Empty history
 returns before scanning known plots. Assignment-based effects and established
 abilities retain distinct gates. Mechanics51/schema34 and the approximate
 numerical choices are documented in [governor establishment](governor-establishment.md).
+
+## Shared fortified sites
+
+`FortifiedSiteId` adapts City and defensive District storage to common combat,
+shots and repair. A site stores absolute outer injury and incoming attack history;
+capacity derives from current owner technology and physical wall definitions.
+City inner HP stays on City, while an optional district component owns its inner
+HP and independent shot use. Queries never create that component. Economic
+pillage, combat bars and physical inventory have separate domain meanings.
+
+One tagged combat opponent supplies unit/city/site facts. Ordinary, air and WMD
+paths update the same site injury/clock authority, while City-only capture stays
+behind its typed branch. Military capture freezes pre-transfer facts, uses common
+ownership normalization once, then applies its own deterministic aftermath before
+publication. Peaceful transfer preserves injury and uses role lifecycle hooks.
+
+Outer-defense recovery is an installed finite production process. One real credit
+spends once across current sites in stable order, retaining only an unspent
+fraction. It shares the production credit path with overflow and grants, pauses
+on incoming attacks, and completes once without creating wall inventory or
+repairing economic pillage. Schema35/mechanics52 binds these authorities and
+actions; [fortifications](fortifications.md) records the numerical profiles.

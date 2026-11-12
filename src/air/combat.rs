@@ -4,27 +4,14 @@ use crate::tactics::{AttackMethod, CombatContext, Experience};
 use crate::visibility::Observation;
 
 fn protected_patrol(game: &Game, plot: PlotId) -> bool {
-    game.board.get(plot).is_some_and(|p| {
-        p.city.is_some()
-            || p.district
-                .and_then(|id| game.districts.get(id))
-                .is_some_and(|d| matches!(d.kind.as_str(), "encampment" | "oppidum"))
-    })
+    game.units
+        .iter()
+        .any(|(_, u)| u.plot == plot && crate::fortifications::protects(game, u.owner, plot))
 }
 pub fn protected_patrol_observed(o: &Observation, plot: PlotId) -> bool {
-    o.cities
+    o.units
         .iter()
-        .any(|(_, c)| c.plot == plot && o.visible.contains(&plot))
-        || o.known_tiles.get(&plot).is_some_and(|p| {
-            p.city.is_some()
-                || p.district.is_some_and(|id| {
-                    o.domains
-                        .tactics
-                        .as_ref()
-                        .and_then(|t| t.visible_districts.get(&id))
-                        .is_none_or(|d| matches!(d.kind.as_str(), "encampment" | "oppidum"))
-                })
-        })
+        .any(|(_, u)| u.plot == plot && crate::fortifications::observed_protects(o, u.owner, plot))
 }
 pub fn direct_target_allowed(
     rules: &Ruleset,
@@ -36,6 +23,9 @@ pub fn direct_target_allowed(
     let Some(v) = game.units.get(target) else {
         return false;
     };
+    if crate::fortifications::protects(game, v.owner, v.plot) {
+        return false;
+    }
     if rules.units[&v.kind].domain != Domain::Air {
         return true;
     }
@@ -52,14 +42,15 @@ pub fn ranged_target_allowed(rules: &Ruleset, game: &Game, target: UnitId) -> bo
     let Some(v) = game.units.get(target) else {
         return false;
     };
-    rules.units[&v.kind].domain != Domain::Air
+    !crate::fortifications::protects(game, v.owner, v.plot)
+        && (rules.units[&v.kind].domain != Domain::Air
         || (game
             .systems
             .air
             .aircraft
             .get(&target)
             .is_some_and(|a| a.patrol.is_some())
-            && !protected_patrol(game, v.plot))
+            && !protected_patrol(game, v.plot)))
 }
 
 pub(super) fn strike_target_allowed(
@@ -72,6 +63,9 @@ pub(super) fn strike_target_allowed(
     let Some(v) = game.units.get(target) else {
         return false;
     };
+    if crate::fortifications::protects(game, v.owner, v.plot) {
+        return false;
+    }
     let fighter =
         rules.units[&game.units.get(attacker).unwrap().kind].class == UnitClass::AirFighter;
     let d = &rules.units[&v.kind];
@@ -105,6 +99,9 @@ pub(super) fn strike_target_allowed_observed(
     let Some((_, v)) = o.units.iter().find(|(id, _)| *id == target) else {
         return false;
     };
+    if crate::fortifications::observed_protects(o, v.owner, v.plot) {
+        return false;
+    }
     let fighter = o
         .units
         .iter()
@@ -198,10 +195,9 @@ fn strength(
             game,
             id,
             &CombatContext {
+                opponent: Some(crate::engine::AttackTarget::Unit(opponent)),
                 attacking,
                 method,
-                target_city: None,
-                opponent: Some(opponent),
                 from: u.plot,
                 to: v.plot,
             },

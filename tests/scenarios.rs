@@ -270,7 +270,7 @@ fn melee_capture_updates_city_ownership_and_capital_references() {
     unit.movement = c6_sim::MovementPoints::from_whole(2);
     unit.hp = 100;
     sim.game.cities.get_mut(city).unwrap().hp = 1;
-    sim.game.cities.get_mut(city).unwrap().walls = 0;
+    sim.game.cities.get_mut(city).unwrap().outer_defense.damage = 100;
     sim.game
         .diplomacy
         .relation_mut(attacker_owner, defender_owner)

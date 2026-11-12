@@ -726,6 +726,7 @@ fn add_districts(r: &mut Ruleset) {
         r.districts.insert(
             id.into(),
             DistrictDef {
+                defensible: id == "encampment",
                 research_scaling: false,
                 discount_count: false,
                 discount: crate::district_pricing::Discount::None,
@@ -2422,6 +2423,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
         r.projects.insert(
             id.into(),
             ProjectDef {
+                recovery: None,
                 process: None,
                 name: name.into(),
                 cost: cost * 100,
@@ -2439,6 +2441,15 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             },
         );
     }
+    r.projects.insert(
+        "repair_outer_defenses".into(),
+        ProjectDef {
+            recovery: Some(crate::fortifications::RecoveryProcess::OuterDefenses),
+            name: "Repair Outer Defenses".into(),
+            district: Some("city_center".into()),
+            ..ProjectDef::default()
+        },
+    );
     for (id, name, target, effect) in [
         (
             "divine_spark",

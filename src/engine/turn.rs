@@ -126,8 +126,10 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
     crate::unit_economy::settle_resources(rules, game, actor);
     events.extend(crate::environment::on_player_turn(rules, game, actor));
     let expedition_speed = crate::space_race::expedition_speed(rules, game, actor);
+    crate::fortifications::recover_inner(game, actor);
     let cities = game.players.get(actor).unwrap().cities.clone();
     for &id in &cities {
+        crate::fortifications::reconcile_recovery(rules, game, id);
         if crate::production::blocked_project_order(rules, game, id) {
             game.cities.get_mut(id).unwrap().production = None;
             events.push(format!("City {} production became unavailable", id.0));
@@ -205,8 +207,16 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
             .as_ref()
             .is_some_and(|item| !crate::production::continuous(rules, item))
         {
-            crate::production::add(rules, game, id, production_yield.max(0))
+            let paused = game
+                .cities
+                .get(id)
+                .and_then(|c| c.production.as_ref())
+                .is_some_and(|p| crate::fortifications::recovery(rules, p))
+                && crate::fortifications::recovery_gate(rules, game, id).is_err();
+            if !paused {
+                crate::production::add(rules, game, id, production_yield.max(0))
                 .expect("valid production bank");
+            }
         }
         match super::resolve_city_production(rules, game, id, events) {
             ProductionResolution::DeploymentBlocked => events.push(format!(

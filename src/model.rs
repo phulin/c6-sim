@@ -210,7 +210,8 @@ pub struct City {
     pub territory: BTreeSet<PlotId>,
     pub worked_plots: BTreeSet<PlotId>,
     pub hp: i32,
-    pub walls: i32,
+    pub outer_defense: crate::fortifications::OuterDefense,
+    pub outer_repair_remainder: u32,
     pub loyalty: i32,
     pub housing_bonus: i32,
     pub amenities_bonus: i32,
@@ -351,6 +352,7 @@ pub struct WonderSite {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct District {
+    pub fortification: Option<crate::fortifications::DistrictFortification>,
     #[serde(default)]
     pub layout: DistrictLayout,
     #[serde(default)]

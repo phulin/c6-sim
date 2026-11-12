@@ -1,3 +1,5 @@
+#[path = "support/legacy_fortifications.rs"]
+mod legacy_fortifications;
 use c6_sim::{
     air::{self, Command, Target},
     content::stock_ruleset,
@@ -59,9 +61,9 @@ fn city(g: &mut Game, owner: u32, plot: u32) -> CityId {
         plot: PlotId(plot),
         population: 8,
         hp: 200,
-        walls: 100,
         ..Default::default()
     });
+    legacy_fortifications::perimeter(g, id);
     g.players.get_mut(PlayerId(owner)).unwrap().cities.push(id);
     g.board.get_mut(PlotId(plot)).unwrap().city = Some(id);
     g.board.get_mut(PlotId(plot)).unwrap().owner = Some(PlayerId(owner));

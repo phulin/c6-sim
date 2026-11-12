@@ -1,0 +1,952 @@
+//! Tests of the declared approximate profile, not original-engine parity.
+#[path = "support/fortified_sites.rs"]
+mod support;
+use c6_sim::{
+    engine::{AttackMode, AttackTarget, Command, Simulator},
+    fortifications::{self as f, FortifiedSiteId as S},
+    ids::*,
+    production,
+    systems::SystemCommand,
+    tactics,
+};
+use support::*;
+fn view(sim: &Simulator, id: S) -> f::FortifiedSite {
+    f::site(&sim.rules, &sim.game, id).unwrap()
+}
+#[test]
+fn capacity_inventory_steel_injury_and_new_site_profile() {
+    let (mut s, _, c, d, _) = fixture();
+    assert_eq!(view(&s, S::City(c)).capacity, 0);
+    walls(&mut s.game, c, 1);
+    s.game.cities.get_mut(c).unwrap().outer_defense.damage = 80;
+    assert_eq!(view(&s, S::City(c)).remaining, 20);
+    c6_sim::engine::grant_research(&s.rules, &mut s.game, PlayerId(1), "steel", false).unwrap();
+    assert_eq!(view(&s, S::City(c)).remaining, 320);
+    assert_eq!(view(&s, S::District(d)).remaining, 400);
+    let plot = PlotId(56);
+    let new = district(&s.rules, &mut s.game, c, "encampment", plot, true);
+    assert_eq!(view(&s, S::District(new)).remaining, 320);
+    assert!(
+        !c6_sim::engine::grant_research(&s.rules, &mut s.game, PlayerId(1), "steel", false)
+            .unwrap()
+    );
+    assert_eq!(view(&s, S::City(c)).remaining, 320);
+    assert!(
+        s.game
+            .districts
+            .get(center(&s.game, c))
+            .unwrap()
+            .buildings
+            .is_installed("ancient_walls")
+    );
+    for (key, yes) in [
+        ("encampment", true),
+        ("ikanda", true),
+        ("thanh", true),
+        ("oppidum", true),
+        ("industrial_zone", false),
+    ] {
+        assert_eq!(s.rules.districts[key].defensible, yes, "{key}");
+    }
+}
+#[test]
+fn shell_blockade_real_target_floor_and_regeneration() {
+    let (mut s, _, c, d, _) = fixture();
+    let plot = s.game.districts.get(d).unwrap().plot;
+    s.game.districts.get_mut(d).unwrap().construction = production::ConstructionStatus::Placed;
+    let from = s
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|p| *p != s.game.cities.get(c).unwrap().plot)
+        .unwrap();
+    let a = unit(&mut s, 0, "archer", from);
+    assert_eq!(view(&s, S::District(d)).capacity, 0);
+    assert!(!c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
+    let before = s.game.cities.get(c).unwrap().hp;
+    s.execute(
+        PlayerId(0),
+        attack(a, AttackTarget::District(d), AttackMode::Ranged),
+    )
+    .unwrap();
+    assert!(view(&s, S::District(d)).inner_hp < 100);
+    assert_eq!(s.game.cities.get(c).unwrap().hp, before);
+    assert_eq!(
+        view(&s, S::District(d)).last_attack_round,
+        Some(s.game.turn)
+    );
+    let hp = view(&s, S::District(d)).inner_hp;
+    f::recover_inner(&mut s.game, PlayerId(1));
+    assert_eq!(view(&s, S::District(d)).inner_hp, (hp + 20).min(100));
+}
+#[test]
+fn district_melee_defeat_occupant_callbacks_entry_and_economic_damage() {
+    let (mut s, _, c, d, _) = fixture();
+    let plot = s.game.districts.get(d).unwrap().plot;
+    s.game
+        .districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .install("barracks".into());
+    s.game
+        .districts
+        .get_mut(d)
+        .unwrap()
+        .fortification
+        .as_mut()
+        .unwrap()
+        .inner_hp = 1;
+    let from = s.game.board.neighbors(plot)[0];
+    let a = unit(&mut s, 0, "tank", from);
+    let garrison = unit(&mut s, 1, "warrior", plot);
+    assert!(
+        s.validate(
+            PlayerId(0),
+            &attack(a, AttackTarget::Unit(garrison), AttackMode::Melee)
+        )
+        .is_err()
+    );
+    s.execute(
+        PlayerId(0),
+        attack(a, AttackTarget::District(d), AttackMode::Melee),
+    )
+    .unwrap();
+    assert_eq!(view(&s, S::District(d)).inner_hp, 0);
+    assert_eq!(s.game.units.get(a).unwrap().plot, plot);
+    assert!(!s.game.units.contains(garrison));
+    assert!(s.game.districts.get(d).unwrap().pillaged);
+    assert!(
+        s.game
+            .districts
+            .get(d)
+            .unwrap()
+            .buildings
+            .is_pillaged("barracks")
+    );
+    assert_eq!(s.game.cities.get(c).unwrap().owner, PlayerId(1));
+    assert!(s.game.systems.pending_captures.is_empty());
+    f::recover_inner(&mut s.game, PlayerId(1));
+    assert_eq!(view(&s, S::District(d)).inner_hp, 0);
+    s.game.units.get_mut(a).unwrap().plot = from;
+    f::recover_inner(&mut s.game, PlayerId(1));
+    assert_eq!(view(&s, S::District(d)).inner_hp, 20);
+    assert!(s.game.districts.get(d).unwrap().pillaged);
+    assert!(!c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
+}
+#[test]
+fn joint_recovery_fraction_credit_order_pause_and_replay() {
+    let (mut s, _, c, d1, d2) = fixture();
+    walls(&mut s.game, c, 1);
+    for id in [S::City(c), S::District(d1), S::District(d2)] {
+        f::outer_mut(&mut s.game, id).unwrap().damage = 2;
+    }
+    s.game.active_player = PlayerId(1);
+    let command = repair(c);
+    s.execute(PlayerId(1), command).unwrap();
+    let rng = s.game.rng.clone();
+    production::add(&s.rules, &mut s.game, c, 250).unwrap();
+    assert_eq!(view(&s, S::City(c)).remaining, 100);
+    assert_eq!(view(&s, S::District(d1)).remaining, 98);
+    assert_eq!(s.game.cities.get(c).unwrap().outer_repair_remainder, 50);
+    let json = s.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
+    for sim in [&mut s, &mut replay] {
+        production::add(&sim.rules, &mut sim.game, c, 350).unwrap();
+    }
+    assert_eq!(s.snapshot_json().unwrap(), replay.snapshot_json().unwrap());
+    assert_eq!(s.game.rng, rng);
+    assert!(s.game.cities.get(c).unwrap().production.is_none());
+    assert_eq!(
+        s.game.cities.get(c).unwrap().completed_projects["repair_outer_defenses"],
+        1
+    );
+    assert_eq!(view(&s, S::District(d2)).remaining, 100);
+}
+#[test]
+fn cooldown_any_site_and_zero_credit_do_not_erase_dormant_injury() {
+    let (mut s, _, c, d, _) = fixture();
+    walls(&mut s.game, c, 1);
+    s.game.turn = 10;
+    s.game.cities.get_mut(c).unwrap().outer_defense.damage = 300;
+    s.game.active_player = PlayerId(1);
+    s.execute(PlayerId(1), repair(c)).unwrap();
+    production::add(&s.rules, &mut s.game, c, 0).unwrap();
+    assert_eq!(s.game.cities.get(c).unwrap().outer_defense.damage, 300);
+    f::record_attack(&mut s.game, S::District(d));
+    for turn in [10, 11, 12] {
+        s.game.turn = turn;
+        assert!(f::recovery_gate(&s.rules, &s.game, c).is_err());
+    }
+    production::add(&s.rules, &mut s.game, c, 50).unwrap();
+    assert_eq!(s.game.cities.get(c).unwrap().production_bank.overflow, 50);
+    s.game.turn = 13;
+    production::add(&s.rules, &mut s.game, c, 100).unwrap();
+    assert_eq!(s.game.cities.get(c).unwrap().outer_defense.damage, 99);
+}
+#[test]
+fn independent_explicit_city_and_district_shots_use_real_origin() {
+    let (mut s, _, c, d1, d2) = fixture();
+    walls(&mut s.game, c, 1);
+    s.game.active_player = PlayerId(1);
+    let plot = s.game.cities.get(c).unwrap().plot;
+    let target_plot = s
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|p| {
+            s.game
+                .board
+                .distance(*p, s.game.districts.get(d1).unwrap().plot)
+                .is_some_and(|d| d <= 2)
+                && s.game
+                    .board
+                    .distance(*p, s.game.districts.get(d2).unwrap().plot)
+                    .is_some_and(|d| d <= 2)
+                && s.game.board.get(*p).unwrap().district.is_none()
+        })
+        .unwrap();
+    let target = unit(&mut s, 0, "giant_death_robot", target_plot);
+    let cmds = [
+        tactics::Command::CityRangedAttack { city: c, target },
+        tactics::Command::DistrictRangedAttack {
+            district: d1,
+            target,
+        },
+        tactics::Command::DistrictRangedAttack {
+            district: d2,
+            target,
+        },
+    ];
+    for cmd in cmds {
+        let cmd = Command::System(SystemCommand::Tactics(cmd));
+        s.execute(PlayerId(1), cmd.clone()).unwrap();
+        assert!(s.validate(PlayerId(1), &cmd).is_err());
+    }
+    assert_eq!(view(&s, S::City(c)).last_attack_round, None);
+    assert_eq!(view(&s, S::District(d1)).last_attack_round, None);
+    tactics::on_player_turn(&s.rules, &mut s.game, PlayerId(1));
+    assert_eq!(view(&s, S::District(d1)).shots_used, 0);
+}
+#[test]
+fn site_attack_modes_observation_parity_and_naval_terrain_gate() {
+    for (kind, mode) in [
+        ("warrior", AttackMode::Melee),
+        ("archer", AttackMode::Ranged),
+        ("catapult", AttackMode::Bombard),
+        ("quadrireme", AttackMode::Ranged),
+    ] {
+        let (mut s, _, c, d, _) = fixture();
+        walls(&mut s.game, c, 1);
+        let plot = s.game.districts.get(d).unwrap().plot;
+        let from = s
+            .game
+            .board
+            .neighbors(plot)
+            .into_iter()
+            .find(|p| s.game.board.get(*p).unwrap().district.is_none())
+            .unwrap();
+        if kind == "quadrireme" {
+            s.game.board.get_mut(from).unwrap().terrain = c6_sim::model::Terrain::Coast;
+        }
+        let a = unit(&mut s, 0, kind, from);
+        let cmd = attack(a, AttackTarget::District(d), mode);
+        let o = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
+        assert!(
+            c6_sim::action_space::from_observation(&s.rules, &o).contains(&cmd),
+            "{kind}"
+        );
+        let rng = s.game.rng.clone();
+        s.execute(PlayerId(0), cmd).unwrap();
+        assert_eq!(view(&s, S::City(c)).inner_hp, 200);
+        assert!(view(&s, S::District(d)).remaining < 100);
+        assert_eq!(s.game.rng.map, rng.map);
+        assert_eq!(s.game.rng.policy, rng.policy);
+    }
+    let (mut s, _, _, d, _) = fixture();
+    let plot = s.game.districts.get(d).unwrap().plot;
+    let from = s.game.board.neighbors(plot)[0];
+    s.game.board.get_mut(from).unwrap().terrain = c6_sim::model::Terrain::Coast;
+    let a = unit(&mut s, 0, "galley", from);
+    let cmd = attack(a, AttackTarget::District(d), AttackMode::Melee);
+    let before = s.snapshot_json().unwrap();
+    assert!(s.execute(PlayerId(0), cmd).is_err());
+    assert_eq!(s.snapshot_json().unwrap(), before);
+}
+#[test]
+fn air_targets_district_without_bypassing_protected_military() {
+    use c6_sim::air::{self, Aircraft, Base, Command as A, Target};
+    let (mut s, home, c, d, _) = fixture();
+    walls(&mut s.game, c, 1);
+    let origin = s.game.cities.get(home).unwrap().plot;
+    let target_plot = s.game.districts.get(d).unwrap().plot;
+    let a = unit(&mut s, 0, "bomber", origin);
+    s.game.systems.air.aircraft.insert(
+        a,
+        Aircraft {
+            base: Base::City(home),
+            patrol: None,
+        },
+    );
+    let defender = unit(&mut s, 1, "warrior", target_plot);
+    let unitcmd = Command::System(SystemCommand::Air(A::Strike {
+        unit: a,
+        target: Target::Unit(defender),
+    }));
+    assert!(s.validate(PlayerId(0), &unitcmd).is_err());
+    let cmd = Command::System(SystemCommand::Air(A::Strike {
+        unit: a,
+        target: Target::District(d),
+    }));
+    let o = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
+    assert!(c6_sim::action_space::from_observation(&s.rules, &o).contains(&cmd));
+    s.execute(PlayerId(0), cmd).unwrap();
+    assert_eq!(s.game.units.get(defender).unwrap().hp, 100);
+    assert_eq!(view(&s, S::City(c)).remaining, 100);
+    assert!(view(&s, S::District(d)).remaining < 100);
+    assert_eq!(
+        view(&s, S::District(d)).last_attack_round,
+        Some(s.game.turn)
+    );
+    assert!(!air::ranged_target_allowed(&s.rules, &s.game, defender));
+}
+#[test]
+fn successful_nuclear_footprint_stamps_district_outside_city_footprint() {
+    use c6_sim::air::{self, Command as A, Device, Launcher};
+    let (mut s, home, c, d, _) = fixture();
+    walls(&mut s.game, c, 1);
+    let center_plot = s.game.cities.get(c).unwrap().plot;
+    let dp = s.game.districts.get(d).unwrap().plot;
+    let blast = s
+        .game
+        .board
+        .neighbors(dp)
+        .into_iter()
+        .find(|p| {
+            s.game
+                .board
+                .distance(*p, center_plot)
+                .is_some_and(|n| n > 1)
+        })
+        .unwrap();
+    let origin = s.game.cities.get(home).unwrap().plot;
+    let tile = s.game.board.get_mut(origin).unwrap();
+    tile.improvement = Some(c6_sim::model::Improvement {
+        kind: "missile_silo".into(),
+        pillaged: false,
+    });
+    air::on_project_completed(&mut s.game, PlayerId(0), "manhattan_project");
+    air::on_project_completed(&mut s.game, PlayerId(0), "build_nuclear_device");
+    s.execute(
+        PlayerId(0),
+        Command::System(SystemCommand::Air(A::Launch {
+            launcher: Launcher::MissileSilo(origin),
+            device: Device::Nuclear,
+            plot: blast,
+        })),
+    )
+    .unwrap();
+    assert_eq!(view(&s, S::District(d)).remaining, 0);
+    assert_eq!(view(&s, S::District(d)).inner_hp, 1);
+    assert_eq!(view(&s, S::City(c)).remaining, 100);
+    assert_eq!(view(&s, S::City(c)).last_attack_round, None);
+    assert!(f::recovery_gate(&s.rules, &s.game, c).is_err());
+}
+#[test]
+fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() {
+    let (mut s, _, c, d, _) = fixture();
+    walls(&mut s.game, c, 1);
+    s.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .technologies
+        .insert("castles".into());
+    f::outer_mut(&mut s.game, S::District(d)).unwrap().damage = 1;
+    s.game.active_player = PlayerId(1);
+    let cmd = Command::SetProduction {
+        city: c,
+        production: c6_sim::model::Production::Building("medieval_walls".into()),
+    };
+    assert!(s.validate(PlayerId(1), &cmd).is_err());
+    s.execute(PlayerId(1), repair(c)).unwrap();
+    production::add(&s.rules, &mut s.game, c, 100).unwrap();
+    assert!(s.validate(PlayerId(1), &cmd).is_ok());
+    c6_sim::engine::grant_research(&s.rules, &mut s.game, PlayerId(1), "steel", false).unwrap();
+    assert!(s.validate(PlayerId(1), &cmd).is_err());
+}
+#[test]
+fn real_placed_shell_completion_preserves_inner_injury_and_inherits_outer_injury_once() {
+    let (mut s, home, _, _, _) = fixture();
+    let actor = PlayerId(0);
+    let origin = s.game.cities.get(home).unwrap().plot;
+    walls(&mut s.game, home, 1);
+    s.game.cities.get_mut(home).unwrap().outer_defense.damage = 40;
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("bronze_working".into());
+    let plot = (0..s.game.board.plots.len())
+        .map(|n| PlotId(n as u32))
+        .find(|p| {
+            s.game.board.distance(origin, *p) == Some(2)
+                && s.game.board.get(*p).unwrap().district.is_none()
+        })
+        .unwrap();
+    s.game.board.get_mut(plot).unwrap().owner = Some(actor);
+    s.game.cities.get_mut(home).unwrap().territory.insert(plot);
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    let item = c6_sim::model::Production::District {
+        kind: "encampment".into(),
+        plot,
+        layout: Default::default(),
+    };
+    s.execute(
+        actor,
+        Command::SetProduction {
+            city: home,
+            production: item.clone(),
+        },
+    )
+    .unwrap();
+    let d = s.game.board.get(plot).unwrap().district.unwrap();
+    assert_eq!(view(&s, S::District(d)).capacity, 0);
+    assert_eq!(view(&s, S::District(d)).inner_hp, 100);
+    s.game
+        .districts
+        .get_mut(d)
+        .unwrap()
+        .fortification
+        .as_mut()
+        .unwrap()
+        .inner_hp = 70;
+    let cost = c6_sim::query::production_cost_in_city(&s.rules, &s.game, home, &item).unwrap();
+    production::add(&s.rules, &mut s.game, home, cost).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &s.rules,
+        &mut s.game,
+        home,
+        &mut vec![]
+    ));
+    assert_eq!(view(&s, S::District(d)).remaining, 60);
+    assert_eq!(view(&s, S::District(d)).inner_hp, 70);
+}
+fn finish_activation(s: &mut Simulator) {
+    for _ in 0..50 {
+        let d = s.decision();
+        if d.mandatory.is_empty() {
+            s.execute(d.player, Command::EndTurn).unwrap();
+            return;
+        }
+        let c = d
+            .legal_commands
+            .iter()
+            .find(|c| d.is_required_command(c))
+            .expect("fixture required choice")
+            .clone();
+        s.execute(d.player, c).unwrap();
+    }
+    panic!("fixture choice loop");
+}
+#[test]
+fn real_turn_production_repairs_gradually_pauses_and_completes_once() {
+    let (mut s, _, c, d, _) = fixture();
+    walls(&mut s.game, c, 1);
+    s.game.active_player = PlayerId(1);
+    s.game.cities.get_mut(c).unwrap().amenities_bonus = 10;
+    s.game.cities.get_mut(c).unwrap().outer_defense.damage = 12;
+    f::outer_mut(&mut s.game, S::District(d)).unwrap().damage = 5;
+    s.execute(PlayerId(1), repair(c)).unwrap();
+    let before = f::missing(&s.rules, &s.game, c);
+    finish_activation(&mut s);
+    let after = f::missing(&s.rules, &s.game, c);
+    assert!(after > 0 && after < before, "before{before} after{after}");
+    f::record_attack(&mut s.game, S::District(d));
+    while s.game.active_player != PlayerId(1) {
+        finish_activation(&mut s);
+    }
+    let before_pause = f::missing(&s.rules, &s.game, c);
+    finish_activation(&mut s);
+    assert_eq!(f::missing(&s.rules, &s.game, c), before_pause);
+    for _ in 0..60 {
+        if f::missing(&s.rules, &s.game, c) == 0 {
+            break;
+        }
+        finish_activation(&mut s);
+    }
+    assert_eq!(f::missing(&s.rules, &s.game, c), 0);
+    assert_eq!(
+        s.game.cities.get(c).unwrap().completed_projects["repair_outer_defenses"],
+        1
+    );
+    assert!(
+        s.game
+            .cities
+            .get(c)
+            .unwrap()
+            .production
+            .as_ref()
+            .is_none_or(|p| !f::recovery(&s.rules, p))
+    );
+}
+#[test]
+fn finite_budget_excess_switching_fraction_and_new_site_join_without_double_spend() {
+    let (mut s, _, c, d, _) = fixture();
+    walls(&mut s.game, c, 1);
+    s.game.active_player = PlayerId(1);
+    s.game.cities.get_mut(c).unwrap().outer_defense.damage = 4;
+    s.execute(PlayerId(1), repair(c)).unwrap();
+    production::add(&s.rules, &mut s.game, c, 50).unwrap();
+    s.execute(
+        PlayerId(1),
+        Command::SetProduction {
+            city: c,
+            production: c6_sim::model::Production::Unit("scout".into()),
+        },
+    )
+    .unwrap();
+    production::add(&s.rules, &mut s.game, c, 123).unwrap();
+    s.execute(PlayerId(1), repair(c)).unwrap();
+    assert_eq!(s.game.cities.get(c).unwrap().outer_repair_remainder, 50);
+    let joined = district(&s.rules, &mut s.game, c, "encampment", PlotId(70), true);
+    assert_eq!(view(&s, S::District(joined)).damage, 4);
+    production::add(&s.rules, &mut s.game, c, 1000).unwrap();
+    let city = s.game.cities.get(c).unwrap();
+    assert_eq!(city.production_bank.overflow, 250);
+    assert_eq!(
+        city.production_bank
+            .invested(&c6_sim::model::Production::Unit("scout".into())),
+        123
+    );
+    assert_eq!(city.completed_projects["repair_outer_defenses"], 1);
+    assert_eq!(view(&s, S::District(d)).damage, 0);
+    assert_eq!(view(&s, S::District(joined)).damage, 0);
+}
+#[test]
+fn ownership_role_conversion_adds_and_removes_real_components_without_injury_reset() {
+    let (mut s, _, c, d, _) = fixture();
+    walls(&mut s.game, c, 1);
+    let old_hp = 35;
+    s.game
+        .districts
+        .get_mut(d)
+        .unwrap()
+        .fortification
+        .as_mut()
+        .unwrap()
+        .inner_hp = old_hp;
+    f::outer_mut(&mut s.game, S::District(d)).unwrap().damage = 60;
+    s.game.players.get_mut(PlayerId(0)).unwrap().civilization = "zulu".into();
+    s.game.players.get_mut(PlayerId(0)).unwrap().leader = "shaka".into();
+    c6_sim::engine::transfer_city(&s.rules, &mut s.game, c, PlayerId(0)).unwrap();
+    assert_eq!(s.game.districts.get(d).unwrap().kind, "ikanda");
+    assert_eq!(view(&s, S::District(d)).inner_hp, old_hp);
+    assert_eq!(view(&s, S::District(d)).damage, 60);
+    let industrial = district(
+        &s.rules,
+        &mut s.game,
+        c,
+        "industrial_zone",
+        PlotId(72),
+        true,
+    );
+    assert!(
+        s.game
+            .districts
+            .get(industrial)
+            .unwrap()
+            .fortification
+            .is_none()
+    );
+    s.game.players.get_mut(PlayerId(1)).unwrap().civilization = "gaul".into();
+    s.game.players.get_mut(PlayerId(1)).unwrap().leader = "ambiorix".into();
+    s.game.cities.get_mut(c).unwrap().outer_defense.damage = 45;
+    c6_sim::engine::transfer_city(&s.rules, &mut s.game, c, PlayerId(1)).unwrap();
+    assert_eq!(s.game.districts.get(industrial).unwrap().kind, "oppidum");
+    assert_eq!(view(&s, S::District(industrial)).damage, 45);
+    c6_sim::engine::transfer_city(&s.rules, &mut s.game, c, PlayerId(0)).unwrap();
+    assert_eq!(
+        s.game.districts.get(industrial).unwrap().kind,
+        "industrial_zone"
+    );
+    assert!(
+        s.game
+            .districts
+            .get(industrial)
+            .unwrap()
+            .fortification
+            .is_none()
+    );
+}
+#[test]
+fn simultaneous_lethal_district_attack_cannot_finish_or_expose_occupants() {
+    let (mut s, _, _, d, _) = fixture();
+    let plot = s.game.districts.get(d).unwrap().plot;
+    let from = s.game.board.neighbors(plot)[0];
+    s.game
+        .districts
+        .get_mut(d)
+        .unwrap()
+        .fortification
+        .as_mut()
+        .unwrap()
+        .inner_hp = 1;
+    s.game
+        .systems
+        .tactics
+        .strongest_melee
+        .insert(PlayerId(1), 100);
+    let attacker = unit(&mut s, 0, "warrior", from);
+    s.game.units.get_mut(attacker).unwrap().hp = 1;
+    let guard = unit(&mut s, 1, "warrior", plot);
+    let rng = s.game.rng.clone();
+    s.execute(
+        PlayerId(0),
+        attack(attacker, AttackTarget::District(d), AttackMode::Melee),
+    )
+    .unwrap();
+    assert!(!s.game.units.contains(attacker));
+    assert_eq!(view(&s, S::District(d)).inner_hp, 1);
+    assert!(s.game.units.contains(guard));
+    assert!(!s.game.districts.get(d).unwrap().pillaged);
+    assert!(f::protects(&s.game, PlayerId(1), plot));
+    assert!(f::blocks_entry(&s.game, PlayerId(0), plot));
+    let mut expected = rng.gameplay;
+    expected.below(13).unwrap();
+    expected.below(13).unwrap();
+    assert_eq!(s.game.rng.gameplay, expected);
+}
+#[test]
+fn simultaneous_lethal_city_stays_melee_target_and_owner_settlement_recovers_inner() {
+    let (mut s, _, c, _, _) = fixture();
+    let plot = s.game.cities.get(c).unwrap().plot;
+    let from = s
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|p| s.game.board.get(*p).unwrap().district.is_none())
+        .unwrap();
+    s.game.cities.get_mut(c).unwrap().hp = 1;
+    s.game
+        .systems
+        .tactics
+        .strongest_melee
+        .insert(PlayerId(1), 100);
+    let attacker = unit(&mut s, 0, "warrior", from);
+    s.game.units.get_mut(attacker).unwrap().hp = 1;
+    s.execute(
+        PlayerId(0),
+        attack(attacker, AttackTarget::City(c), AttackMode::Melee),
+    )
+    .unwrap();
+    assert!(!s.game.units.contains(attacker));
+    assert_eq!(s.game.cities.get(c).unwrap().hp, 0);
+    assert_eq!(s.game.cities.get(c).unwrap().owner, PlayerId(1));
+    assert!(!s.game.systems.pending_captures.contains_key(&c));
+    let next = unit(&mut s, 0, "tank", from);
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    assert!(
+        s.validate(
+            PlayerId(0),
+            &attack(next, AttackTarget::City(c), AttackMode::Melee)
+        )
+        .is_ok()
+    );
+    assert!(!f::protects(&s.game, PlayerId(1), plot));
+    let saved = s.snapshot_json().unwrap();
+    let mut capture = Simulator::from_snapshot_json(s.rules.clone(), &saved).unwrap();
+    capture
+        .execute(
+            PlayerId(0),
+            attack(next, AttackTarget::City(c), AttackMode::Melee),
+        )
+        .unwrap();
+    assert_eq!(capture.game.cities.get(c).unwrap().owner, PlayerId(0));
+    assert!(capture.game.systems.pending_captures.contains_key(&c));
+    // The alternate continuation is the owner's ordinary settlement healing the
+    // unclaimed City Center; zero HP never prevents a subsequent melee capture.
+    s.game.units.get_mut(next).unwrap().plot = PlotId(10);
+    s.game.active_player = PlayerId(1);
+    finish_activation(&mut s);
+    assert_eq!(s.game.cities.get(c).unwrap().hp, 10);
+    assert!(f::protects(&s.game, PlayerId(1), plot));
+}
+#[test]
+fn intercepted_air_strike_and_bomber_device_do_not_stamp_or_damage_sites() {
+    use c6_sim::air::{self, Aircraft, Base, Command as A, Device, Launcher, Target};
+    for nuclear in [false, true] {
+        let (mut s, home, c, d, _) = fixture();
+        walls(&mut s.game, c, 1);
+        let origin = s.game.cities.get(home).unwrap().plot;
+        let plot = s.game.districts.get(d).unwrap().plot;
+        let a = unit(&mut s, 0, "bomber", origin);
+        s.game.units.get_mut(a).unwrap().hp = 1;
+        s.game.systems.air.aircraft.insert(
+            a,
+            Aircraft {
+                base: Base::City(home),
+                patrol: None,
+            },
+        );
+        unit(&mut s, 1, "mobile_sam", plot);
+        let command = if nuclear {
+            air::on_project_completed(&mut s.game, PlayerId(0), "manhattan_project");
+            air::on_project_completed(&mut s.game, PlayerId(0), "build_nuclear_device");
+            A::Launch {
+                launcher: Launcher::Bomber(a),
+                device: Device::Nuclear,
+                plot,
+            }
+        } else {
+            A::Strike {
+                unit: a,
+                target: Target::District(d),
+            }
+        };
+        let before = view(&s, S::District(d));
+        s.execute(PlayerId(0), Command::System(SystemCommand::Air(command)))
+            .unwrap();
+        let after = view(&s, S::District(d));
+        assert_eq!(after.inner_hp, before.inner_hp);
+        assert_eq!(after.damage, before.damage);
+        assert_eq!(after.last_attack_round, before.last_attack_round);
+        assert_eq!(s.game.systems.air.detonations, 0);
+    }
+}
+#[test]
+fn foreign_open_borders_still_blocked_and_generic_district_is_not_combat_target() {
+    let (mut s, _, c, d, _) = fixture();
+    let plot = s.game.districts.get(d).unwrap().plot;
+    let from = s.game.board.neighbors(plot)[0];
+    let a = unit(&mut s, 0, "warrior", from);
+    s.game
+        .diplomacy
+        .relation_mut(PlayerId(0), PlayerId(1))
+        .at_war = false;
+    s.game
+        .diplomacy
+        .relation_mut(PlayerId(0), PlayerId(1))
+        .open_borders = true;
+    assert!(!c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
+    assert!(
+        s.validate(
+            PlayerId(0),
+            &attack(a, AttackTarget::District(d), AttackMode::Melee)
+        )
+        .is_err()
+    );
+    let generic = district(
+        &s.rules,
+        &mut s.game,
+        c,
+        "industrial_zone",
+        PlotId(70),
+        true,
+    );
+    s.game
+        .diplomacy
+        .relation_mut(PlayerId(0), PlayerId(1))
+        .at_war = true;
+    assert!(
+        s.validate(
+            PlayerId(0),
+            &attack(a, AttackTarget::District(generic), AttackMode::Melee)
+        )
+        .is_err()
+    );
+    let o = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
+    let sites = &o.domains.tactics.as_ref().unwrap().fortified_sites;
+    assert!(sites.get(&d).unwrap().owned.is_none());
+    assert!(!sites.contains_key(&generic));
+}
+#[test]
+fn recovery_uses_project_modifiers_once_without_limes_building_bonus() {
+    let (mut s, _, c, _, _) = fixture();
+    walls(&mut s.game, c, 1);
+    s.game.active_player = PlayerId(1);
+    s.game.cities.get_mut(c).unwrap().outer_defense.damage = 10;
+    let mut rules = (*s.rules).clone();
+    let mut gov = rules.governments["chiefdom"].clone();
+    gov.abilities.project_production_percent = 50;
+    gov.requirements = Default::default();
+    rules
+        .governments
+        .insert("repair_test_government".into(), gov);
+    s.rules = std::sync::Arc::new(rules);
+    s.game.players.get_mut(PlayerId(1)).unwrap().government = "repair_test_government".into();
+    s.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .government_history
+        .insert("repair_test_government".into(), 1);
+    s.execute(PlayerId(1), repair(c)).unwrap();
+    assert_eq!(
+        c6_sim::query::production_yield(&s.rules, &s.game, c, 100),
+        150
+    );
+    let p = s.game.players.get_mut(PlayerId(1)).unwrap();
+    p.civics.insert("defensive_tactics".into());
+    p.policies = ["limes".into()].into();
+    assert_eq!(
+        c6_sim::query::production_yield(&s.rules, &s.game, c, 100),
+        150
+    );
+    let rate = c6_sim::query::production_yield(&s.rules, &s.game, c, 100);
+    production::add(&s.rules, &mut s.game, c, rate).unwrap();
+    assert_eq!(view(&s, S::City(c)).damage, 9);
+    assert_eq!(s.game.cities.get(c).unwrap().outer_repair_remainder, 50);
+}
+#[test]
+fn actual_found_city_after_steel_has_urban_capacity_without_wall_inventory() {
+    let (mut s, _, _, _, _) = fixture();
+    c6_sim::engine::grant_research(&s.rules, &mut s.game, PlayerId(0), "steel", false).unwrap();
+    let plot = s
+        .game
+        .board
+        .ids()
+        .find(|p| {
+            s.game.board.get(*p).unwrap().district.is_none()
+                && s.game
+                    .cities
+                    .iter()
+                    .all(|(_, c)| s.game.board.distance(*p, c.plot).is_some_and(|n| n >= 4))
+        })
+        .unwrap();
+    let settler = unit(&mut s, 0, "settler", plot);
+    s.execute(
+        PlayerId(0),
+        Command::FoundCity {
+            settler,
+            name: "Urban".into(),
+        },
+    )
+    .unwrap();
+    let city = *s
+        .game
+        .players
+        .get(PlayerId(0))
+        .unwrap()
+        .cities
+        .last()
+        .unwrap();
+    assert_eq!(view(&s, S::City(city)).remaining, 400);
+    assert!(
+        !s.game
+            .districts
+            .get(center(&s.game, city))
+            .unwrap()
+            .buildings
+            .installed()
+            .any(|key| f::wall_family(&s.rules, key))
+    );
+}
+#[test]
+fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
+    use c6_sim::{environment, model::Production, query};
+    let (mut s, _, c, d, _) = fixture();
+    s.game.players.get_mut(PlayerId(1)).unwrap().civilization = "gaul".into();
+    s.game.players.get_mut(PlayerId(1)).unwrap().leader = "ambiorix".into();
+    s.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .resources
+        .insert("coal".into(), 10);
+    s.game.districts.get_mut(d).unwrap().kind = "oppidum".into();
+    for key in ["workshop", "factory", "coal_power_plant"] {
+        s.game
+            .districts
+            .get_mut(d)
+            .unwrap()
+            .buildings
+            .install(key.into());
+    }
+    let campus = district(&s.rules, &mut s.game, c, "campus", PlotId(72), true);
+    s.game
+        .districts
+        .get_mut(campus)
+        .unwrap()
+        .buildings
+        .install("research_lab".into());
+    let before_power = environment::preview_power(&s.rules, &s.game, PlayerId(1)).0[&c].supplied;
+    assert!(before_power > 0);
+    let before_production = query::city_yields(&s.rules, &s.game, c).production;
+    let plot = s.game.districts.get(d).unwrap().plot;
+    let from = s
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|p| s.game.board.get(*p).unwrap().district.is_none())
+        .unwrap();
+    let a = unit(&mut s, 0, "tank", from);
+    s.game
+        .districts
+        .get_mut(d)
+        .unwrap()
+        .fortification
+        .as_mut()
+        .unwrap()
+        .inner_hp = 1;
+    s.execute(
+        PlayerId(0),
+        attack(a, AttackTarget::District(d), AttackMode::Melee),
+    )
+    .unwrap();
+    assert_eq!(
+        environment::preview_power(&s.rules, &s.game, PlayerId(1)).0[&c].supplied,
+        0
+    );
+    assert!(query::city_yields(&s.rules, &s.game, c).production < before_production);
+    s.game.units.get_mut(a).unwrap().plot = from;
+    f::recover_inner(&mut s.game, PlayerId(1));
+    assert_eq!(view(&s, S::District(d)).inner_hp, 20);
+    assert_eq!(
+        environment::preview_power(&s.rules, &s.game, PlayerId(1)).0[&c].supplied,
+        0
+    );
+    s.game.active_player = PlayerId(1);
+    let rng = s.game.rng.clone();
+    for target in [
+        tactics::RepairTarget::District(d),
+        tactics::RepairTarget::Building {
+            district: d,
+            building: "workshop".into(),
+        },
+        tactics::RepairTarget::Building {
+            district: d,
+            building: "factory".into(),
+        },
+        tactics::RepairTarget::Building {
+            district: d,
+            building: "coal_power_plant".into(),
+        },
+    ] {
+        let item = Production::Repair(target);
+        s.execute(
+            PlayerId(1),
+            Command::SetProduction {
+                city: c,
+                production: item.clone(),
+            },
+        )
+        .unwrap();
+        let cost = query::production_cost_in_city(&s.rules, &s.game, c, &item).unwrap();
+        production::add(&s.rules, &mut s.game, c, cost).unwrap();
+        assert!(c6_sim::engine::complete_city_production(
+            &s.rules,
+            &mut s.game,
+            c,
+            &mut vec![]
+        ));
+    }
+    assert_eq!(s.game.rng, rng);
+    assert!(environment::preview_power(&s.rules, &s.game, PlayerId(1)).0[&c].supplied > 0);
+    assert!(query::city_yields(&s.rules, &s.game, c).production >= before_production);
+}

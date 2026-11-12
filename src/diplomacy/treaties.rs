@@ -946,7 +946,7 @@ fn validate_extended_terms(
             c.owner != from
                 || game.systems.pending_captures.contains_key(city)
                 || c.hp < 200
-                || c.walls
+                || crate::fortifications::city_remaining(rules, game, *city)
                     < c.districts
                         .iter()
                         .filter_map(|id| game.districts.get(*id))

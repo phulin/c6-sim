@@ -176,6 +176,12 @@ impl NpcPolicy {
                     AttackTarget::Unit(id) => {
                         o.units.iter().find(|(u, _)| u == id).map(|(_, u)| u.hp)
                     }
+                    AttackTarget::District(id) => o
+                        .domains
+                        .tactics
+                        .as_ref()
+                        .and_then(|t| t.fortified_sites.get(id))
+                        .map(|s| s.inner_hp),
                     AttackTarget::City(id) => {
                         o.cities.iter().find(|(i, _)| i == id).map(|(_, c)| c.hp)
                     }
@@ -186,7 +192,8 @@ impl NpcPolicy {
             Command::System(crate::systems::SystemCommand::Tactics(command)) => {
                 use crate::tactics::Command as Tactical;
                 match command {
-                    Tactical::CityRangedAttack { .. } | Tactical::CaptureCivilian { .. } => 9000,
+                    Tactical::DistrictRangedAttack { .. }
+                    | Tactical::CityRangedAttack { .. } | Tactical::CaptureCivilian { .. } => 9000,
                     Tactical::Promote { .. } => 8500,
                     Tactical::Pillage { .. } | Tactical::Repair { .. } => 8000,
                     Tactical::FormFormation { .. } => 5500,
@@ -480,7 +487,8 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
             | T::Promote { unit, .. }
             | T::CoastalRaid { unit, .. }
             | T::Engineer { unit, .. } => ready(*unit),
-            T::ResolveCivilian { .. } | T::CityRangedAttack { .. } => true,
+            T::ResolveCivilian { .. } | T::CityRangedAttack { .. }
+            | T::DistrictRangedAttack { .. } => true,
         },
         _ => true,
     }

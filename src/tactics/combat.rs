@@ -33,16 +33,41 @@ impl AttackMethod {
 pub struct CombatContext {
     pub attacking: bool,
     pub method: AttackMethod,
-    pub target_city: Option<CityId>,
-    pub opponent: Option<UnitId>,
+    /// The other combat entity; a city strike uses its source site here.
+    pub opponent: Option<crate::engine::AttackTarget>,
     pub from: PlotId,
     pub to: PlotId,
+}
+impl CombatContext {
+    pub fn unit(&self) -> Option<UnitId> {
+        match self.opponent {
+            Some(crate::engine::AttackTarget::Unit(id)) => Some(id),
+            _ => None,
+        }
+    }
+    pub fn city(&self) -> Option<CityId> {
+        match self.opponent {
+            Some(crate::engine::AttackTarget::City(id)) => Some(id),
+            _ => None,
+        }
+    }
+    pub fn site(&self) -> Option<crate::fortifications::FortifiedSiteId> {
+        match self.opponent {
+            Some(crate::engine::AttackTarget::City(id)) => {
+                Some(crate::fortifications::FortifiedSiteId::City(id))
+            }
+            Some(crate::engine::AttackTarget::District(id)) => {
+                Some(crate::fortifications::FortifiedSiteId::District(id))
+            }
+            _ => None,
+        }
+    }
 }
 pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatContext) -> i32 {
     let Some(u) = game.units.get(id) else {
         return 0;
     };
-    let enemy = ctx.opponent.and_then(|id| game.units.get(id));
+    let enemy = ctx.unit().and_then(|id| game.units.get(id));
     let ed = enemy.and_then(|e| rules.units.get(&e.kind));
     let class = ed.map(|d| d.class);
     let land = ed.is_some_and(|d| d.domain == Domain::Land);
@@ -53,7 +78,7 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
     );
     let tile = game.board.get(if ctx.attacking { ctx.to } else { u.plot });
     let district =
-        ctx.attacking && ctx.target_city.is_some() || tile.is_some_and(|p| p.district.is_some());
+        ctx.attacking && ctx.site().is_some() || tile.is_some_and(|p| p.district.is_some());
     let own_tile = game.board.get(u.plot);
     let mut bonus = if rules
         .units
@@ -64,7 +89,7 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
         i32::from(
             ctx.attacking
                 && ctx.method == AttackMethod::Ranged
-                && ctx.target_city.is_some()
+                && ctx.city().is_some()
                 && p.technologies.contains("advanced_power_cells"),
         ) * 30
             + i32::from(
@@ -103,10 +128,7 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             }
             "arrow_storm" if ctx.attacking && ctx.method.is_ranged() && (land || sea) => 7,
             "incendiaries"
-                if ctx.attacking && ctx.method.is_ranged() && ctx.target_city.is_some() =>
-            {
-                7
-            }
+                if ctx.attacking && ctx.method.is_ranged() && ctx.city().is_some() => 7,
             "emplacement" if !ctx.attacking && ctx.method == AttackMethod::CityRanged => 10,
             "echelon" if cavalry => 5,
             "thrust" if class == Some(UnitClass::Melee) => 5,
@@ -147,7 +169,7 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             "grape_shot" if ctx.attacking && land => 7,
             "crew_weapons" if !ctx.attacking => 7,
             "shrapnel" if ctx.attacking && land => 10,
-            "shells" if ctx.attacking && ctx.target_city.is_some() => 10,
+            "shells" if ctx.attacking && ctx.site().is_some() => 10,
             "advanced_rangefinding" if ctx.attacking && sea => 10,
             "ambush" => 20,
             "exploding_palms" => 10,
@@ -180,9 +202,9 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             "reinforced_hull" if !ctx.attacking && ctx.method.is_ranged() => 10,
             "convoy" if escort(game, id).is_some() || formation(game, id) > 1 => 10,
             "creeping_attack" if class == Some(UnitClass::NavalRaider) => 14,
-            "bombardment" if ctx.attacking && ctx.target_city.is_some() => 7,
+            "bombardment" if ctx.attacking && ctx.site().is_some() => 7,
             "preparatory_fire" if ctx.attacking && land => 7,
-            "rolling_barrage" if ctx.attacking && ctx.target_city.is_some() => 10,
+            "rolling_barrage" if ctx.attacking && ctx.site().is_some() => 10,
             "proximity_fuses" if !ctx.attacking && ed.is_some_and(|d| d.domain == Domain::Air) => 7,
             "homing_torpedoes" if sea => 10,
             "dogfighting" if class == Some(UnitClass::AirFighter) => 7,
@@ -246,10 +268,9 @@ pub fn combat_bonus(
             game,
             id,
             &CombatContext {
+                opponent: opponent.map(crate::engine::AttackTarget::Unit),
                 attacking,
                 method,
-                target_city: None,
-                opponent,
                 from,
                 to,
             },
@@ -446,13 +467,33 @@ pub fn siege_wall_multiplier(
     city: CityId,
     method: AttackMethod,
 ) -> i32 {
+    site_wall_multiplier(
+        rules,
+        game,
+        id,
+        crate::fortifications::FortifiedSiteId::City(city),
+        method,
+    )
+}
+pub fn site_wall_multiplier(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    site: crate::fortifications::FortifiedSiteId,
+    method: AttackMethod,
+) -> i32 {
+    let Some(facts) = crate::fortifications::site(rules, game, site) else {
+        return 15;
+    };
+    let city = facts.city;
     let Some(u) = game.units.get(id) else {
         return 15;
     };
     let Some(d) = rules.units.get(&u.kind) else {
         return 15;
     };
-    if method == AttackMethod::Melee
+    if matches!(site, crate::fortifications::FortifiedSiteId::City(_))
+        && method == AttackMethod::Melee
         && crate::civilization::complete::full_city_damage(rules, game, id, city)
     {
         return 100;
@@ -475,7 +516,7 @@ pub fn siege_wall_multiplier(
     if !matches!(u.kind.as_str(), "nihang" | "warrior_monk")
         && matches!(d.class, UnitClass::Melee | UnitClass::AntiCavalry)
         && wall <= 1
-        && near_support(game, id, &["battering_ram"], 1)
+        && site_support(game, u.owner, facts.plot, &["battering_ram"])
     {
         100
     } else {
@@ -489,6 +530,32 @@ pub fn bypasses_walls(
     city: CityId,
     method: AttackMethod,
 ) -> bool {
+    bypasses_site_walls(
+        rules,
+        game,
+        id,
+        crate::fortifications::FortifiedSiteId::City(city),
+        method,
+    )
+}
+fn site_support(game: &Game, owner: PlayerId, plot: PlotId, kinds: &[&str]) -> bool {
+    game.units.iter().any(|(_, u)| {
+        u.owner == owner
+            && kinds.contains(&u.kind.as_str())
+            && game.board.distance(u.plot, plot).is_some_and(|d| d <= 1)
+    })
+}
+pub fn bypasses_site_walls(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    site: crate::fortifications::FortifiedSiteId,
+    method: AttackMethod,
+) -> bool {
+    let Some(facts) = crate::fortifications::site(rules, game, site) else {
+        return false;
+    };
+    let city = facts.city;
     method == AttackMethod::Melee
         && game
             .units
@@ -500,7 +567,10 @@ pub fn bypasses_walls(
             .get(id)
             .is_some_and(|u| !matches!(u.kind.as_str(), "nihang" | "warrior_monk"))
         && wall_level(game, city) <= 2
-        && near_support(game, id, &["siege_tower"], 1)
+        && game
+            .units
+            .get(id)
+            .is_some_and(|u| site_support(game, u.owner, facts.plot, &["siege_tower"]))
 }
 pub fn terrain_movement_cost(game: &Game, id: UnitId, to: PlotId, base: i32) -> i32 {
     if game
@@ -530,16 +600,15 @@ pub fn wall_level(game: &Game, city: CityId) -> u8 {
     c.districts
         .iter()
         .filter_map(|id| game.districts.get(*id))
-        .flat_map(|d| d.buildings.unpillaged())
+        .flat_map(|d| d.buildings.installed())
         .map(|k| match k.as_str() {
             "ancient_walls" => 1,
             "medieval_walls" => 2,
-            "renaissance_walls" => 3,
+            "renaissance_walls" | "tsikhe" => 3,
             _ => 0,
         })
         .max()
         .unwrap_or(0)
-        .max(u8::from(c.walls > 0))
 }
 
 /// Public Civ-style damage relation: a uniformly selected base in 24..=36
@@ -651,9 +720,9 @@ pub fn policy_combat_modifier(
     let Some(def) = rules.units.get(&u.kind) else {
         return 0;
     };
-    let enemy = ctx.opponent.and_then(|id| game.units.get(id));
+    let enemy = ctx.unit().and_then(|id| game.units.get(id));
     let owner = enemy.map(|u| u.owner).or_else(|| {
-        ctx.target_city
+        ctx.city()
             .and_then(|id| game.cities.get(id))
             .map(|c| c.owner)
     });
@@ -700,8 +769,8 @@ pub fn policy_combat_modifier(
                     CombatCondition::EnemyEraAtLeast(era) => enemy
                         .and_then(|u| rules.units.get(&u.kind))
                         .is_some_and(|d| d.era >= *era),
-                    CombatCondition::Cities => ctx.target_city.is_some(),
-                    CombatCondition::Units => ctx.opponent.is_some(),
+                    CombatCondition::Cities => ctx.city().is_some(),
+                    CombatCondition::Units => ctx.unit().is_some(),
                     CombatCondition::ReligiousFriendly => false,
                 };
                 if applies { *n } else { 0 }

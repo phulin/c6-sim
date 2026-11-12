@@ -1,3 +1,5 @@
+#[path = "support/legacy_fortifications.rs"]
+mod legacy_fortifications;
 use c6_sim::{
     air::{self, Base, Command, Target},
     content::stock_ruleset,
@@ -60,9 +62,9 @@ fn city(g: &mut Game, owner: u32, plot: u32) -> CityId {
         plot: PlotId(plot),
         population: 8,
         hp: 200,
-        walls: 100,
         ..Default::default()
     });
+    legacy_fortifications::perimeter(g, id);
     g.players.get_mut(PlayerId(owner)).unwrap().cities.push(id);
     g.board.get_mut(PlotId(plot)).unwrap().city = Some(id);
     g.board.get_mut(PlotId(plot)).unwrap().owner = Some(PlayerId(owner));
@@ -313,7 +315,8 @@ fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
         .extend([PlotId(0), PlotId(1)]);
     let item = Production::District {
         kind: "bath".into(),
-        plot: PlotId(1), layout: Default::default() };
+        plot: PlotId(1), layout: Default::default(),
+    };
     c6_sim::production::select(&r, &mut g, c, item.clone()).unwrap();
     let cost = c6_sim::query::production_cost_in_city(&r, &g, c, &item).unwrap();
     let worker = unit(&mut g, 0, "military_engineer", 1);

@@ -1,6 +1,8 @@
 //! Public-rule profile: ranged-defense promotions exclude bombard damage.
 //! Fighter strikes use ranged strength; bomber strikes use bombard strength.
 //! See docs/tactics.md for public references; these are simulator regressions.
+#[path = "support/legacy_fortifications.rs"]
+mod legacy_fortifications;
 use c6_sim::{
     air,
     content::stock_ruleset,
@@ -66,10 +68,10 @@ fn city(game: &mut Game, owner: u32, plot: PlotId) -> CityId {
         founder: PlayerId(owner),
         plot,
         hp: 200,
-        walls: 100,
         population: 3,
         ..Default::default()
     });
+    legacy_fortifications::perimeter(game, id);
     game.players
         .get_mut(PlayerId(owner))
         .unwrap()
@@ -109,10 +111,9 @@ fn ranged_defense_depends_on_method_not_attacker_class() {
             AttackMethod::AntiAir,
         ] {
             let context = CombatContext {
+                opponent: Some(c6_sim::engine::AttackTarget::Unit(enemy)),
                 attacking: false,
                 method,
-                opponent: Some(enemy),
-                target_city: None,
                 from: PlotId(0),
                 to,
             };
@@ -135,6 +136,7 @@ fn ranged_defense_depends_on_method_not_attacker_class() {
                     &game,
                     defender,
                     &CombatContext {
+                        opponent: None,
                         attacking: true,
                         ..context
                     }
@@ -154,10 +156,9 @@ fn city_attack_method_and_target_city_are_distinct() {
         .promotions
         .insert("emplacement".into());
     let context = CombatContext {
+        opponent: Some(c6_sim::engine::AttackTarget::City(CityId(999))),
         attacking: false,
         method: AttackMethod::Ranged,
-        target_city: Some(CityId(999)),
-        opponent: None,
         from: PlotId(1),
         to: PlotId(0),
     };
@@ -168,8 +169,8 @@ fn city_attack_method_and_target_city_are_distinct() {
             &game,
             id,
             &CombatContext {
+                opponent: None,
                 method: AttackMethod::CityRanged,
-                target_city: None,
                 ..context
             }
         ),
@@ -188,8 +189,8 @@ fn city_attack_method_and_target_city_are_distinct() {
             &game,
             id,
             &CombatContext {
+                opponent: Some(c6_sim::engine::AttackTarget::Unit(enemy)),
                 method: AttackMethod::Bombard,
-                opponent: Some(enemy),
                 ..context
             }
         ),
@@ -355,10 +356,9 @@ fn emergency_unit_strength_does_not_apply_to_city_encounters() {
         previous_open_borders: Default::default(),
     });
     let context = CombatContext {
+        opponent: Some(c6_sim::engine::AttackTarget::Unit(defender)),
         attacking: true,
         method: AttackMethod::Melee,
-        opponent: Some(defender),
-        target_city: None,
         from: PlotId(0),
         to,
     };
@@ -367,8 +367,7 @@ fn emergency_unit_strength_does_not_apply_to_city_encounters() {
         2
     );
     let against_city = CombatContext {
-        opponent: None,
-        target_city: Some(target_city),
+        opponent: Some(c6_sim::engine::AttackTarget::City(target_city)),
         ..context
     };
     assert_eq!(

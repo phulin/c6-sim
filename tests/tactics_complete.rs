@@ -158,10 +158,9 @@ fn conditional_promotions_do_not_leak_to_other_targets() {
         "incendiaries".into(),
     ]);
     let ctx = CombatContext {
+        opponent: Some(c6_sim::engine::AttackTarget::Unit(enemy)),
         attacking: true,
         method: AttackMethod::Ranged,
-        target_city: None,
-        opponent: Some(enemy),
         from: PlotId(0),
         to,
     };
@@ -169,12 +168,12 @@ fn conditional_promotions_do_not_leak_to_other_targets() {
     g.units.get_mut(enemy).unwrap().kind = "galley".into();
     assert_eq!(tactics::combat_modifier(&r, &g, id, &ctx), 7);
     let city = CombatContext {
-        opponent: None,
-        target_city: Some(CityId(999)),
+        opponent: Some(c6_sim::engine::AttackTarget::City(CityId(999))),
         ..ctx
     };
     assert_eq!(tactics::combat_modifier(&r, &g, id, &city), 7);
     let defensive = CombatContext {
+        opponent: None,
         attacking: false,
         ..ctx
     };
@@ -493,10 +492,9 @@ fn gdr_automatic_tech_effects_require_the_owner_technology() {
     let to = g.board.neighbors(PlotId(0))[0];
     let enemy = unit(&mut g, 1, "warrior", to);
     let ctx = CombatContext {
+        opponent: Some(c6_sim::engine::AttackTarget::City(CityId(999))),
         attacking: true,
         method: AttackMethod::Ranged,
-        target_city: Some(CityId(999)),
-        opponent: None,
         from: PlotId(0),
         to,
     };
@@ -524,9 +522,8 @@ fn gdr_automatic_tech_effects_require_the_owner_technology() {
             &g,
             id,
             &CombatContext {
+                opponent: Some(c6_sim::engine::AttackTarget::Unit(enemy)),
                 attacking: false,
-                target_city: None,
-                opponent: Some(enemy),
                 ..ctx
             }
         ),

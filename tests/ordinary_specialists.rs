@@ -75,6 +75,7 @@ fn district(sim: &mut Simulator, city: CityId, kind: &str, buildings: &[&str]) -
     });
     sim.game.board.get_mut(plot).unwrap().district = Some(id);
     sim.game.cities.get_mut(city).unwrap().districts.push(id);
+    c6_sim::fortifications::initialize_district(&sim.rules, &mut sim.game, id);
     economy::assign_citizens(&sim.rules, &mut sim.game, city);
     id
 }

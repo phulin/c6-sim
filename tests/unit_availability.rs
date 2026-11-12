@@ -552,6 +552,7 @@ fn existing_migration_keeps_formation_work_and_historical_payment() {
     let center = s.game.cities.get(city).unwrap().plot;
     let plot = s.game.board.neighbors(center)[0];
     let district = s.game.districts.insert(District {
+        fortification: Some(Default::default()),
         city,
         kind: "encampment".into(),
         plot,

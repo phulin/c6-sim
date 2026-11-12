@@ -217,3 +217,12 @@ established departure history, derives decaying return delays and shares
 displacement/neutralization/ownership cleanup. Major decisions remain external;
 fogged foreign history is withheld. The numerical decay law is an explicit
 approximate profile because the public description supplies no formula.
+
+[Fortified sites](fortifications.md) now include independently attackable City
+Centers, Encampments and their replacements, and Oppida: defense capacity/Steel,
+ordinary/air/WMD damage, independent external ranged shots, protected occupants,
+foreign-entry blocking, district defeat and inner recovery. Real joint Repair
+Outer Defenses spends finite city production after the shared incoming-attack
+wait. [Military aftermath](military-capture.md) distinguishes peaceful ownership
+changes from conquest-only wall/center-building damage. Strength, finishing,
+capture residual and recovery allocation remain explicit approximate profiles.

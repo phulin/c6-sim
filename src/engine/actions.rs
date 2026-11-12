@@ -41,6 +41,13 @@ fn target_data(game: &Game, target: &AttackTarget) -> Result<(PlayerId, PlotId, 
     match target {
         AttackTarget::Unit(id) => game.units.get(*id).map(|u| (u.owner, u.plot, u.hp)),
         AttackTarget::City(id) => game.cities.get(*id).map(|c| (c.owner, c.plot, c.hp)),
+        AttackTarget::District(id) => game.districts.get(*id).and_then(|d| {
+            Some((
+                game.cities.get(d.city)?.owner,
+                d.plot,
+                d.fortification.as_ref()?.inner_hp,
+            ))
+        }),
     }
     .ok_or("target does not exist".into())
 }
@@ -198,7 +205,7 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             }
             return Ok(PreparedAction::Attack {
                 attacker: *attacker,
-                target: target.clone(),
+                target: *target,
                 method: (*mode).into(),
             });
         }
@@ -429,8 +436,9 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             let possibly_eliminated = targets.iter().filter_map(|city| game.cities.get(*city).map(|c| c.owner)).collect();
             let round = super::turn::end_turn_may_reach_round(game, actor, &possibly_eliminated);
             crate::captured_infrastructure::preflight_end_turn(rules, game, round, &targets)?;
-            require(obligations(rules, game, actor).is_empty(), "mandatory decisions remain")
-        },
+            require(obligations(rules, game, actor).is_empty(), "mandatory decisions remain",
+            )
+        }
     }
     .map(|_| PreparedAction::Legacy(command))
 }
@@ -981,15 +989,10 @@ fn combat(
         AttackTarget::Unit(t) => Some(t),
         _ => None,
     };
-    let target_city = match target {
-        AttackTarget::City(c) => Some(c),
-        _ => None,
-    };
     let attack_ctx = crate::tactics::CombatContext {
+        opponent: Some(target),
         attacking: true,
         method,
-        target_city,
-        opponent,
         from: attacker.plot,
         to: plot,
     };
@@ -1013,7 +1016,7 @@ fn combat(
     if let Some(enemy) = opponent {
         attack += super::combat_context::class_modifier(rules, game, id, enemy);
     }
-    if target_city.is_some()
+    if matches!(target, AttackTarget::City(_) | AttackTarget::District(_))
         && method == crate::tactics::AttackMethod::Ranged
         && rules.units[&attacker.kind].class == crate::rules::UnitClass::Ranged
     {
@@ -1036,10 +1039,9 @@ fn combat(
                     game,
                     *t,
                     &crate::tactics::CombatContext {
+                        opponent: Some(crate::engine::AttackTarget::Unit(id)),
                         attacking: false,
                         method,
-                        target_city: None,
-                        opponent: Some(id),
                         from: attacker.plot,
                         to: plot,
                     },
@@ -1071,6 +1073,7 @@ fn combat(
                 }
         }
         AttackTarget::City(c) => crate::tactics::city_defense_strength(rules, game, *c),
+        AttackTarget::District(d) => crate::fortifications::district_defense(rules, game, *d),
     };
     // Approximate Civ-style exponential damage; one independent gameplay draw per damage roll.
     let support_target = defender
@@ -1184,26 +1187,37 @@ fn combat(
                 events.push(format!("Unit {} retreated to {}", t.0, to.0));
             }
         }
-        AttackTarget::City(c) => {
-            let already_zero = game.cities.get(c).unwrap().hp <= 0;
-            let bypass = crate::tactics::bypasses_walls(rules, game, id, c, method);
-            let wall_percent = crate::tactics::siege_wall_multiplier(rules, game, id, c, method);
-            let full_damage = method == crate::tactics::AttackMethod::Melee
+        AttackTarget::City(_) | AttackTarget::District(_) => {
+            let site_id = match target {
+                AttackTarget::City(id) => crate::fortifications::FortifiedSiteId::City(id),
+                AttackTarget::District(id) => crate::fortifications::FortifiedSiteId::District(id),
+                _ => unreachable!(),
+            };
+            let facts = crate::fortifications::site(rules, game, site_id).unwrap();
+            let c = facts.city;
+            let already_zero = facts.inner_hp <= 0;
+            let bypass = crate::tactics::bypasses_site_walls(rules, game, id, site_id, method);
+            let wall_percent = crate::tactics::site_wall_multiplier(rules, game, id, site_id, method);
+            let full_damage = matches!(target, AttackTarget::City(_))
+                && method == crate::tactics::AttackMethod::Melee
                 && crate::civilization::complete::full_city_damage(rules, game, id, c);
-            let city = game.cities.get_mut(c).unwrap();
-            let absorbed = if bypass {
-                0
-            } else {
-                (damage * wall_percent / 100).max(1).min(city.walls)
-            };
-            let hp_damage = if city.walls > 0 && !bypass && !full_damage {
-                (damage * 15 / 100).max(1)
-            } else {
-                damage
-            };
-            city.walls -= absorbed;
-            city.hp = (city.hp - hp_damage).max(if ranged { 1 } else { 0 });
-            let reduced_to_zero = city.hp == 0;
+            let can_finish = !ranged
+                && (matches!(target, AttackTarget::City(_))
+                    || game.units.get(id).is_some_and(|u| u.hp > 0));
+            let reduced_to_zero = crate::fortifications::damage(
+                rules,
+                game,
+                site_id,
+                crate::fortifications::Damage {
+                    amount: damage,
+                    wall_percent,
+                    bypass,
+                    full_inner: full_damage,
+                    // District defeat requires a surviving attacker. Preserve the
+                    // existing City's zero-HP/no-capture simultaneous-death profile.
+                    melee: can_finish,
+                },
+            );
             let xp = crate::tactics::experience_gain(
                 rules,
                 game,
@@ -1228,7 +1242,17 @@ fn combat(
             unit.experience = unit.experience.saturating_add(xp);
             crate::civilization::enkidu::share_xp(game, shared_attacker, shared_gain);
             if reduced_to_zero && game.units.get(id).unwrap().hp > 0 {
-                let barbarian = game
+                if let AttackTarget::District(district) = target {
+                    crate::fortifications::defeat_district(
+                        rules,
+                        game,
+                        district,
+                        &attacking_killer,
+                        events,
+                    );
+                    advance = true;
+                } else {
+                    let barbarian = game
                     .players
                     .get(attacker.owner)
                     .is_some_and(|p| p.kind == PlayerKind::Barbarian);
@@ -1242,8 +1266,24 @@ fn combat(
                 } else {
                     let capture_conversion =
                         crate::civilization::conquest::capture_conversion(rules, game, id, c);
-                    super::transfer_city(rules, game, c, attacker.owner)
+                        let fortification_capture =
+                            crate::fortifications::capture_plan(rules, game, c, attacker.owner);
+                        super::transfer_city(rules, game, c, attacker.owner)
                         .expect("combat owners validated");
+                        crate::fortifications::military_aftermath(
+                            rules,
+                            game,
+                            &fortification_capture,
+                        );
+                        crate::fortifications::defeat_city_occupants(
+                            rules,
+                            game,
+                            c,
+                            owner,
+                            &fortification_capture.old_site_plots,
+                            &attacking_killer,
+                            events,
+                        );
                     let population = crate::civilization::complete::conquest_population(
                         rules,
                         game,
@@ -1285,6 +1325,7 @@ fn combat(
                         },
                     );
                     events.push(format!("Captured city {}", c.0));
+                    }
                 }
             }
         }
@@ -1448,7 +1489,7 @@ pub(super) fn complete_production(
                 .unwrap()
                 .buildings
                 .install(k.clone());
-            game.cities.get_mut(city).unwrap().walls += d.defense;
+            // Capacity derives from inventory; construction preserves absolute injury.
             crate::religion::building_completed(game, city, &k);
             events.push(format!("City {} completed {k}", city.0));
         }
@@ -1502,6 +1543,7 @@ pub(super) fn complete_production(
                     id
                 }
             };
+            crate::fortifications::completed_district(rules, game, id);
             crate::religion::district_completed(rules, game, city, id);
             events.push(format!("Completed {kind}"));
         }

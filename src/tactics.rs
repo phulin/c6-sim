@@ -67,6 +67,10 @@ pub enum Command {
         unit: UnitId,
         target: PillageTarget,
     },
+    DistrictRangedAttack {
+        district: DistrictId,
+        target: UnitId,
+    },
     CityRangedAttack {
         city: CityId,
         target: UnitId,
@@ -276,27 +280,16 @@ pub fn validate(
                 _ => false,
             }
         }),
-        Command::CityRangedAttack { city, target } => game.cities.get(*city).is_some_and(|c| {
-            c.owner == actor
-                && c.walls > 0
-                && game
-                    .systems
-                    .tactics
-                    .city_attack_counts
-                    .get(city)
-                    .copied()
-                    .unwrap_or(u32::from(game.systems.tactics.city_attacks.contains(city)))
-                    < 1 + crate::diplomacy::extra_city_ranged_attacks(game, *city)
-                && game.units.get(*target).is_some_and(|u| {
-                    military(rules, u)
-                        && crate::air::ranged_target_allowed(rules, game, *target)
-                        && crate::visibility::unit_visible(rules, game, actor, *target)
-                        && crate::systems::is_at_war(game, actor, u.owner)
-                        && game.board.distance(c.plot, u.plot).is_some_and(|d| d <= 2)
-                        && crate::geography::actor_line_of_sight(game, actor, c.plot, u.plot)
-                            == crate::geography::Sight::Clear
-                })
-        }),
+        Command::CityRangedAttack { city, target } => crate::fortifications::shot_allowed(rules, game, actor,
+            crate::fortifications::FortifiedSiteId::City(*city),
+            *target,
+        ),
+        Command::DistrictRangedAttack { district, target } => crate::fortifications::shot_allowed(
+            rules,
+            game, actor,
+            crate::fortifications::FortifiedSiteId::District(*district),
+            *target,
+        ),
         Command::CaptureCivilian { unit, target } => ready(*unit).is_some_and(|u| {
             military(rules, u)
                 && escort(game, *unit).is_none()
@@ -463,8 +456,19 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             u.movement = crate::MovementPoints::ZERO;
             events.extend(on_unit_enter(rules, game, unit));
         }
-        Command::CityRangedAttack { city, target } => {
-            let city_plot = game.cities.get(city).unwrap().plot;
+        Command::CityRangedAttack { target, .. } | Command::DistrictRangedAttack { target, .. } => {
+            let site_id = match cmd {
+                Command::CityRangedAttack { city, .. } => {
+                    crate::fortifications::FortifiedSiteId::City(city)
+                }
+                Command::DistrictRangedAttack { district, .. } => {
+                    crate::fortifications::FortifiedSiteId::District(district)
+                }
+                _ => unreachable!(),
+            };
+            let facts = crate::fortifications::site(rules, game, site_id).unwrap();
+            let city = facts.city;
+            let city_plot = facts.plot;
             let defender = game.units.get(target).unwrap();
             let strength = city_ranged_strength(rules, game, city)
                 + crate::congress::emergency_city_strike_bonus(game, actor, defender.owner);
@@ -475,10 +479,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                     game,
                     target,
                     &CombatContext {
+                        opponent: Some(site_id.into()),
                         attacking: false,
                         method: AttackMethod::CityRanged,
-                        target_city: Some(city),
-                        opponent: None,
                         from: city_plot,
                         to: defender.plot,
                     },
@@ -507,13 +510,26 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 defender.experience = defender.experience.saturating_add(xp);
                 crate::civilization::enkidu::share_xp(game, shared, shared_gain);
             }
-            game.systems.tactics.city_attacks.insert(city);
+            match site_id {
+                crate::fortifications::FortifiedSiteId::City(city) => {
+                    game.systems.tactics.city_attacks.insert(city);
             *game
                 .systems
                 .tactics
                 .city_attack_counts
                 .entry(city)
                 .or_default() += 1;
+                }
+                crate::fortifications::FortifiedSiteId::District(district) => {
+                    game.districts
+                        .get_mut(district)
+                        .unwrap()
+                        .fortification
+                        .as_mut()
+                        .unwrap()
+                        .shots_used += 1
+                }
+            }
         }
         Command::FormFormation { unit, other } => {
             let n = formation(game, unit) + formation(game, other);
@@ -921,6 +937,13 @@ pub fn cleanup(game: &mut Game) {
         .retain(|id| game.cities.contains(*id));
 }
 pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    for (_, d) in game.districts.iter_mut() {
+        if game.cities.get(d.city).is_some_and(|c| c.owner == actor)
+            && let Some(f) = &mut d.fortification
+        {
+            f.shots_used = 0;
+        }
+    }
     game.systems
         .tactics
         .city_attack_counts
@@ -935,6 +958,7 @@ pub(crate) mod combat_assessment;
 mod observation;
 pub use observation::{action_options, concealed, reveals_concealed};
 mod cities;
+pub(crate) use cities::empire_melee_baseline;
 pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
 mod experience;
 pub use experience::{
@@ -1109,6 +1133,13 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
             }
         }
     }
+    for (district, d) in game.districts.iter() {
+        if d.fortification.is_some() && game.cities.get(d.city).is_some_and(|c| c.owner == actor) {
+            for (target, _) in game.units.iter() {
+                out.push(Command::DistrictRangedAttack { district, target });
+            }
+        }
+    }
     out.retain(|c| validate(rules, game, actor, c).is_ok());
     out
 }
@@ -1218,6 +1249,8 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Observation {
+    pub outer_recovery: BTreeMap<CityId, crate::fortifications::RecoveryView>,
+    pub fortified_sites: BTreeMap<DistrictId, crate::fortifications::FortifiedSiteView>,
     pub units: BTreeMap<UnitId, UnitTactics>,
     #[serde(default)]
     pub promotion_levels: BTreeMap<UnitId, u32>,
@@ -1257,6 +1290,34 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
         return Observation::default();
     };
     Observation {
+        outer_recovery: player
+            .cities
+            .iter()
+            .copied()
+            .map(|city| {
+                (
+                    city,
+                    crate::fortifications::recovery_view(rules, game, city),
+                )
+            })
+            .collect(),
+        fortified_sites: game
+            .districts
+            .iter()
+            .filter(|(_, d)| {
+                player.visible.contains(&d.plot)
+                    || game.cities.get(d.city).is_some_and(|c| c.owner == actor)
+            })
+            .filter_map(|(id, _)| {
+                crate::fortifications::observe_site(
+                    rules,
+                    game,
+                    crate::fortifications::FortifiedSiteId::District(id),
+                    actor,
+                )
+                .map(|s| (id, s))
+            })
+            .collect(),
         promotion_levels: game
             .units
             .iter()

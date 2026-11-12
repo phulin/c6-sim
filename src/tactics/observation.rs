@@ -222,6 +222,12 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                             mode_assessment.observed_city(view),
                         )
                     }))
+                    .chain(s.fortified_sites.iter().map(|(target, view)| {
+                        (
+                            crate::engine::AttackTarget::District(*target),
+                            mode_assessment.observed_site(view),
+                        )
+                    }))
                 {
                     match sight {
                         Ok(crate::geography::Sight::Clear) => targets.push(target),
@@ -486,8 +492,57 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
             );
         }
     }
+    for (district, site) in &s.fortified_sites {
+        if site.owner == o.player_id
+            && site.completed
+            && site.inner_hp > 0
+            && site.remaining > 0
+            && site.owned.as_ref().is_some_and(|s| s.shots_used == 0)
+            && !o
+                .units
+                .iter()
+                .any(|(_, u)| u.plot == site.plot && at_war(o, u.owner))
+        {
+            for (target, u) in &o.units {
+                if at_war(o, u.owner)
+                    && !crate::fortifications::observed_protects(o, u.owner, u.plot)
+                    && rules.units.get(&u.kind).is_some_and(|d| {
+                        d.melee > 0
+                            && !matches!(
+                                d.class,
+                                UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+                            )
+                    })
+                    && (rules.units[&u.kind].domain != Domain::Air
+                        || (u.patrolling && !crate::air::protected_patrol_observed(o, u.plot)))
+                    && distance(o, site.plot, u.plot).is_some_and(|n| n <= 2)
+                {
+                    let command = Command::DistrictRangedAttack {
+                        district: *district,
+                        target: *target,
+                    };
+                    match crate::geography::observed_line_of_sight(o, site.plot, u.plot) {
+                        crate::geography::Sight::Clear => uncertain.push(command),
+                        crate::geography::Sight::Blocked => {}
+                        crate::geography::Sight::Unconfirmed => out.push(Family {
+                            availability: Availability::Unconfirmed {
+                                reason: "Ranged line of sight needs current tile knowledge".into(),
+                            },
+                            resolves: Vec::new(),
+                            choices: ActionFamily::Tactics(vec![command]),
+                        }),
+                    }
+                }
+            }
+        }
+    }
     for (city, v) in &o.cities {
         if v.owner == o.player_id
+            && v.hp > 0
+            && !o
+                .units
+                .iter()
+                .any(|(_, u)| u.plot == v.plot && at_war(o, u.owner))
             && v.walls > 0
             && s.city_attacks_remaining.get(city).copied().unwrap_or(0) > 0
         {
@@ -496,6 +551,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 .iter()
                 .filter(|(_, u)| {
                     at_war(o, u.owner)
+                        && !crate::fortifications::observed_protects(o, u.owner, u.plot)
                         && (rules.units[&u.kind].domain != Domain::Air
                             || (u.patrolling && !crate::air::protected_patrol_observed(o, u.plot)))
                         && rules.units.get(&u.kind).is_some_and(|d| {

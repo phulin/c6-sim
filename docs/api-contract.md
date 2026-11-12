@@ -417,3 +417,15 @@ default empty, without reconstructing past tenure; snapshot envelope identity
 checks still apply. Filtered observations omit fogged foreign memory, so an
 absent foreign entry is not an authoritative full-delay quote. See
 [governor establishment](governor-establishment.md) for the numerical profile.
+
+Schema35/mechanics52 replaces writable `City.walls` with required
+`outer_defense: OuterDefense` injury/history and `outer_repair_remainder`.
+Remaining HP and capacity are derived; `CityView.walls` remains a public bar.
+`District.fortification` is present exactly for installed defensible roles;
+missing restored components reject rather than being reconstructed. Rules declare
+`DistrictDef.defensible` and typed `ProjectDef.recovery`. Ordinary and air
+targets now include District, with externally selected DistrictRangedAttack.
+`CombatContext.opponent` is one tagged target with derived unit/city/site accessors.
+Old snapshot schemas are incompatible with the changed defense authority. See
+[fortifications](fortifications.md) and [military capture](military-capture.md)
+for supported participants, cooldowns, production accounting and explicit profiles.

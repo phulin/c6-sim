@@ -107,6 +107,7 @@ fn install_district(s: &mut Simulator, city: CityId, kind: &str) -> DistrictId {
         ..Default::default()
     });
     s.game.cities.get_mut(city).unwrap().districts.push(d);
+    c6_sim::fortifications::initialize_district(&s.rules, &mut s.game, d);
     s.game.board.get_mut(plot).unwrap().district = Some(d);
     d
 }

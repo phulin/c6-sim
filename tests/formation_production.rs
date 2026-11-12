@@ -46,6 +46,7 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
     }
     let plot = s.game.board.neighbors(center)[0];
     let district = s.game.districts.insert(District {
+        fortification: Some(Default::default()),
         city,
         kind: "encampment".into(),
         plot,

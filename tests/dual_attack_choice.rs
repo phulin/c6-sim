@@ -1,5 +1,7 @@
 //! Explicit player choices for dual melee/ranged units in the independent simulator.
 //! See docs/tactics.md for public references; these are simulator regressions.
+#[path = "support/legacy_fortifications.rs"]
+mod legacy_fortifications;
 use c6_sim::{
     air,
     engine::{AttackMode, AttackTarget, Command, Simulator},
@@ -66,10 +68,10 @@ fn city(game: &mut Game, owner: u32, plot: PlotId) -> CityId {
         founder: PlayerId(owner),
         plot,
         hp: 200,
-        walls: 100,
         population: 3,
         ..Default::default()
     });
+    legacy_fortifications::perimeter(game, id);
     game.players
         .get_mut(PlayerId(owner))
         .unwrap()
@@ -194,7 +196,7 @@ fn melee_advances_and_captures_while_ranged_preserves_position_and_city_owner() 
             s.game.players.get_mut(PlayerId(1)).unwrap().units.clear();
             let c = city(&mut s.game, 1, to);
             s.game.cities.get_mut(c).unwrap().hp = 2;
-            s.game.cities.get_mut(c).unwrap().walls = 0;
+            s.game.cities.get_mut(c).unwrap().outer_defense.damage = 100;
             s.execute(
                 PlayerId(0),
                 Command::Attack {
@@ -251,7 +253,7 @@ fn selected_mode_controls_tower_support_and_defender_ranged_promotions() {
         )
         .unwrap();
         assert_eq!(
-            s.game.cities.get(c).unwrap().walls == 100,
+            c6_sim::fortifications::city_remaining(&s.rules, &s.game, c) == 100,
             mode == AttackMode::Melee
         );
         let (mut plain, a, b) = sim("immortal", 1);
@@ -347,10 +349,9 @@ fn gdr_particle_beam_bonus_applies_only_to_the_chosen_ranged_method() {
     let c = city(&mut s.game, 1, to);
     for mode in [AttackMode::Melee, AttackMode::Ranged] {
         let context = c6_sim::tactics::CombatContext {
+            opponent: Some(c6_sim::engine::AttackTarget::City(c)),
             attacking: true,
             method: mode.into(),
-            target_city: Some(c),
-            opponent: None,
             from,
             to,
         };

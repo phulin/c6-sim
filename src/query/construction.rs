@@ -170,6 +170,14 @@ fn unit_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(
     Ok(())
 }
 fn building_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(), String> {
+    if crate::fortifications::wall_family(rules, kind) {
+        if crate::fortifications::steel(game, game.cities.get(city).ok_or("unknown city")?.owner) {
+            return Err("walls obsolete at Steel".into());
+        }
+        if crate::fortifications::missing(rules, game, city) > 0 {
+            return Err("repair all outer defenses before upgrading walls".into());
+        }
+    }
     crate::ordinary_content::building_allowed(rules, game, city, kind)?;
     if kind == "flood_barrier" && crate::environment::coastal_lowland_count(game, city) == 0 {
         return Err("flood barrier requires unsubmerged coastal lowland territory".into());
@@ -180,6 +188,13 @@ fn building_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Resu
     Ok(())
 }
 fn project_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(), String> {
+    if rules
+        .projects
+        .get(kind)
+        .is_some_and(|p| p.recovery.is_some())
+    {
+        return crate::fortifications::recovery_gate(rules, game, city);
+    }
     crate::civilization::complete::validate_project(rules, game, city, kind)?;
     crate::air::validate_project(
         game,

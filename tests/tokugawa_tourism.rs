@@ -69,6 +69,8 @@ fn district(g: &mut Game, city: CityId, plot: PlotId, kind: &str, buildings: &[&
         city,
         plot,
         kind: kind.into(),
+        fortification: matches!(kind, "encampment" | "ikanda" | "thanh" | "oppidum")
+            .then(Default::default),
         buildings: buildings.iter().map(|s| (*s).into()).collect(),
         ..Default::default()
     });

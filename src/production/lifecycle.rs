@@ -133,6 +133,7 @@ pub(crate) fn apply_selection(
                 ..District::default()
             });
             game.cities.get_mut(city).unwrap().districts.push(id);
+            crate::fortifications::initialize_district(rules, game, id);
             let preserve_feature = crate::civilization::traits::has(
                 rules,
                 game.players.get(owner).unwrap(),
@@ -182,7 +183,22 @@ pub(crate) fn apply_selection(
     c.production_bank
         .apply_overflow(&item)
         .expect("selected investment exists after start or resume");
+    let recovery = crate::fortifications::recovery(rules, &item);
+    let credit = if recovery {
+        let e = c
+            .production_bank
+            .investments
+            .iter_mut()
+            .find(|e| e.item == item)
+            .unwrap();
+        std::mem::take(&mut e.invested)
+    } else {
+        0
+    };
     c.production = Some(item);
+    if recovery {
+        crate::fortifications::credit(rules, game, city, credit).expect("valid recovery credit");
+    }
     change
 }
 
@@ -213,6 +229,14 @@ pub(crate) fn blocked_project_order(rules: &Ruleset, game: &Game, city: CityId) 
 pub fn add(rules: &Ruleset, game: &mut Game, city: CityId, amount: i32) -> Result<(), String> {
     if amount < 0 {
         return Err("negative production credit".into());
+    }
+    if game
+        .cities
+        .get(city)
+        .and_then(|c| c.production.as_ref())
+        .is_some_and(|p| crate::fortifications::recovery(rules, p))
+    {
+        return crate::fortifications::credit(rules, game, city, amount);
     }
     reconcile_city_unit_availability(rules, game, city)?;
     let blocked = blocked_project_order(rules, game, city);
@@ -322,7 +346,8 @@ pub(crate) fn district_order_removed(
         Production::Repair(target) => target.district() == id,
         Production::Building(key) => rules.buildings.get(key).is_some_and(|d| {
             crate::captured_infrastructure::same_family(rules, crate::civilization::ContentKind::District,
-                &district.kind, &d.district)
+                &district.kind, &d.district,
+            )
         }),
         _ => false,
     }
@@ -527,6 +552,11 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("selected production has no canonical investment".into());
         }
         for entry in &c.production_bank.investments {
+            if crate::fortifications::recovery(rules, &entry.item)
+                && (entry.invested != 0 || !entry.upfront_resources.is_empty())
+            {
+                return Err("outer recovery stores only its unspent fixed-point remainder".into());
+            }
             if entry.started_turn > game.turn {
                 return Err("production investment starts in the future".into());
             }

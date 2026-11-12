@@ -200,12 +200,35 @@ impl<'a> Assessment<'a> {
         let (owner, plot, hp, definition, embarked) = match target {
             AttackTarget::Unit(id) => {
                 let u = game.units.get(*id).ok_or("target does not exist")?;
+                require(
+                    !crate::fortifications::protects(game, u.owner, u.plot),
+                    "unit protected by fortified site",
+                )?;
                 (
                     u.owner,
                     u.plot,
                     u.hp,
                     Some(self.rules.units.get(&u.kind).ok_or("unknown target kind")?),
                     u.embarked,
+                )
+            }
+            AttackTarget::District(id) => {
+                let d = game.districts.get(*id).ok_or("target does not exist")?;
+                let hp = d
+                    .fortification
+                    .as_ref()
+                    .ok_or("district is not defensible")?
+                    .inner_hp;
+                require(hp > 0, "district already defeated")?;
+                (
+                    game.cities
+                        .get(d.city)
+                        .ok_or("district city missing")?
+                        .owner,
+                    d.plot,
+                    hp,
+                    None,
+                    false,
                 )
             }
             AttackTarget::City(id) => {
@@ -283,6 +306,10 @@ impl<'a> ModeAssessment<'_, 'a> {
         let Knowledge::Observed(o) = a.knowledge else {
             unreachable!()
         };
+        require(
+            !crate::fortifications::observed_protects(o, u.owner, u.plot),
+            "unit protected by fortified site",
+        )?;
         let definition = a.rules.units.get(&u.kind).ok_or("unknown target kind")?;
         let target = Target {
             plot: u.plot,
@@ -320,6 +347,28 @@ impl<'a> ModeAssessment<'_, 'a> {
                 && o.known_players.get(&c.owner).is_some_and(|p| p.at_war),
             visible: o.visible.contains(&c.plot),
             distance: crate::action_space::distance(o, a.unit.plot, c.plot),
+        };
+        self.target(&target)?;
+        self.approach(target)
+    }
+    pub(super) fn observed_site(
+        &self,
+        s: &crate::fortifications::FortifiedSiteView,
+    ) -> Result<Sight, &'static str> {
+        let a = self.attacker;
+        let Knowledge::Observed(o) = a.knowledge else {
+            unreachable!()
+        };
+        require(s.inner_hp > 0, "district already defeated")?;
+        let target = Target {
+            plot: s.plot,
+            hp: s.inner_hp,
+            definition: None,
+            embarked: false,
+            at_war: s.owner != o.player_id
+                && o.known_players.get(&s.owner).is_some_and(|p| p.at_war),
+            visible: o.visible.contains(&s.plot),
+            distance: crate::action_space::distance(o, a.unit.plot, s.plot),
         };
         self.target(&target)?;
         self.approach(target)

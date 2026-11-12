@@ -396,5 +396,6 @@ pub(crate) fn remove_district(rules: &Ruleset, game: &mut Game, id: DistrictId) 
     if let Some(state) = game.systems.city_economy.cities.get_mut(&district.city) {
         state.specialists.remove(&id);
     }
+    crate::fortifications::reconcile_recovery(rules, game, district.city);
     crate::espionage::reconcile(rules, game);
 }

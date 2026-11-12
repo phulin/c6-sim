@@ -261,8 +261,20 @@ pub(super) fn launch(
         c.population = (c.population / 2).max(1);
         crate::religion::recompute_followers(c);
         c.hp = 1;
-        c.walls = 0;
+        // Site injury/history is recorded below for every actual impact.
         crate::city_economy::assign_citizens(rules, game, id);
+    }
+    let impacted: Vec<_> = game
+        .cities
+        .iter()
+        .flat_map(|(city, _)| crate::fortifications::sites(game, city))
+        .filter_map(|id| crate::fortifications::site(rules, game, id))
+        .filter(|s| tiles.contains(&s.plot))
+        .collect();
+    for s in impacted {
+        crate::fortifications::set_inner(game, s.id, 1);
+        crate::fortifications::outer_mut(game, s.id).unwrap().damage = s.damage.max(s.capacity);
+        crate::fortifications::record_attack(game, s.id);
     }
     for p in plots {
         let tile = game.board.get_mut(p).unwrap();
@@ -276,6 +288,10 @@ pub(super) fn launch(
             && d.kind != "city_center"
         {
             d.pillaged = true;
+            let keys: Vec<_> = d.buildings.installed().cloned().collect();
+            for key in keys {
+                d.buildings.set_pillaged(&key, true);
+            }
         }
         game.systems
             .air
@@ -344,6 +360,7 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
         ("build_thermonuclear_device", "nuclear_fusion", 100000),
     ] {
         rules.projects.entry(key.into()).or_insert(ProjectDef {
+            recovery: None,
             name: key.replace('_', " "),
             cost,
             requirements: Requirements {

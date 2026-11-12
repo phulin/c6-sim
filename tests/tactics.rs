@@ -1,3 +1,5 @@
+#[path = "support/legacy_fortifications.rs"]
+mod legacy_fortifications;
 use c6_sim::{
     content::stock_ruleset,
     ids::*,
@@ -372,10 +374,10 @@ fn city_attack_visibility_rng_and_turn_reset() {
     let c = g.cities.insert(City {
         owner: PlayerId(0),
         plot: PlotId(0),
-        walls: 100,
         hp: 200,
         ..Default::default()
     });
+    legacy_fortifications::perimeter(&mut g, c);
     g.players.get_mut(PlayerId(0)).unwrap().cities.push(c);
     let to = g.board.neighbors(PlotId(0))[0];
     let enemy = unit(&mut g, 1, "warrior", to.0);
@@ -522,12 +524,15 @@ fn anarchy_pillage_discards_income_preserves_damage_and_action_cost() {
     let u = unit(&mut g, 0, "warrior", 0);
     let tile = g.board.get_mut(PlotId(0)).unwrap();
     tile.owner = Some(PlayerId(1));
-    tile.improvement = Some(Improvement { kind: "mine".into(), pillaged: false });
+    tile.improvement = Some(Improvement { kind: "mine".into(), pillaged: false,
+    });
     government_fixture::enter(&r, &mut g, actor);
     let gold = g.players.get(actor).unwrap().gold;
     let movement = g.units.get(u).unwrap().movement;
     let rng = g.rng.clone();
-    act(&r, &mut g, Command::Pillage { unit: u, target: PillageTarget::Improvement });
+    act(&r, &mut g, Command::Pillage { unit: u, target: PillageTarget::Improvement,
+        },
+    );
     assert_eq!(g.players.get(actor).unwrap().gold, gold);
     assert!(g.board.get(PlotId(0)).unwrap().improvement.as_ref().unwrap().pillaged);
     assert!(g.units.get(u).unwrap().movement < movement);

@@ -1,4 +1,6 @@
 //! Synthetic public-description profile, not native parity.
+#[path = "support/legacy_fortifications.rs"]
+mod legacy_fortifications;
 use c6_sim::{
     civilization::enkidu as e,
     diplomacy::{self as d, Alliance, AllianceKind},
@@ -267,10 +269,10 @@ fn actual_city_ranged_defense_shares_surviving_defender_xp() {
         founder: PlayerId(2),
         plot: PlotId(40),
         hp: 200,
-        walls: 100,
         population: 3,
         ..Default::default()
     });
+    legacy_fortifications::perimeter(&mut g, city);
     g.players.get_mut(PlayerId(2)).unwrap().cities.push(city);
     g.board.get_mut(PlotId(40)).unwrap().city = Some(city);
     let c = Command::CityRangedAttack { city, target: a };
@@ -288,10 +290,10 @@ fn city(g: &mut Game, owner: u32, plot: u32) -> CityId {
         founder: PlayerId(owner),
         plot: PlotId(plot),
         hp: 200,
-        walls: 100,
         population: 4,
         ..Default::default()
     });
+    legacy_fortifications::perimeter(g, c);
     g.players.get_mut(PlayerId(owner)).unwrap().cities.push(c);
     let t = g.board.get_mut(PlotId(plot)).unwrap();
     t.city = Some(c);

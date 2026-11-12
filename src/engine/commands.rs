@@ -1,10 +1,11 @@
-use crate::ids::{CityId, PlayerId, PlotId, UnitId};
+use crate::ids::{CityId, DistrictId, PlayerId, PlotId, UnitId};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AttackTarget {
     Unit(UnitId),
     City(CityId),
+    District(DistrictId),
 }
 pub use crate::model::Production;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,5 +246,23 @@ impl Decision {
     /// Whether this command resolves a currently mandatory decision.
     pub fn is_required_command(&self, command: &Command) -> bool {
         self.mandatory.iter().any(|need| need.resolves(command))
+    }
+}
+
+impl From<crate::fortifications::FortifiedSiteId> for AttackTarget {
+    fn from(site: crate::fortifications::FortifiedSiteId) -> Self {
+        match site {
+            crate::fortifications::FortifiedSiteId::City(id) => Self::City(id),
+            crate::fortifications::FortifiedSiteId::District(id) => Self::District(id),
+        }
+    }
+}
+impl From<crate::air::Target> for AttackTarget {
+    fn from(target: crate::air::Target) -> Self {
+        match target {
+            crate::air::Target::City(id) => Self::City(id),
+            crate::air::Target::District(id) => Self::District(id),
+            crate::air::Target::Unit(id) => Self::Unit(id),
+        }
     }
 }

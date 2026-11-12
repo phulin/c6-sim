@@ -249,6 +249,8 @@ pub struct ResearchDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DistrictDef {
+    #[serde(default)]
+    pub defensible: bool,
     /// Research-progress price multiplier, independent of specialty population capacity.
     #[serde(default)]
     pub research_scaling: bool,
@@ -677,6 +679,8 @@ pub enum ProjectProcess {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ProjectDef {
+    #[serde(default)]
+    pub recovery: Option<crate::fortifications::RecoveryProcess>,
     #[serde(default)]
     pub process: Option<ProjectProcess>,
     pub name: String,

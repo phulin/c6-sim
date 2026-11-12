@@ -42,6 +42,8 @@ fn fixture() -> (Ruleset, Game, CityId, DistrictId) {
         let d = g.districts.insert(District {
             city,
             kind: kind.into(),
+            fortification: matches!(kind, "encampment" | "ikanda" | "thanh" | "oppidum")
+                .then(Default::default),
             plot,
             ..Default::default()
         });

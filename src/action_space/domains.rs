@@ -120,6 +120,11 @@ fn observed_member_can_enter(
     let Some(tile) = o.known_tiles.get(&plot) else {
         return true;
     };
+    if crate::fortifications::observed_protects(o, tile.owner.unwrap_or(unit.owner), plot)
+        && tile.owner.is_some_and(|owner| owner != unit.owner)
+    {
+        return false;
+    }
     if crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
         && !crate::query::is_water(tile)
         && crate::bridges::observed_deck(rules, o, unit.plot)

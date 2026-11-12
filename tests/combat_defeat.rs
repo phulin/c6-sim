@@ -1,4 +1,6 @@
 //! End-to-end command regressions for the simulator's shared military defeat policy.
+#[path = "support/legacy_fortifications.rs"]
+mod legacy_fortifications;
 use c6_sim::{
     air,
     civilization::Ability,
@@ -78,11 +80,11 @@ fn city(g: &mut Game, owner: u32, plot: PlotId) -> CityId {
         founder: PlayerId(owner),
         plot,
         hp: 200,
-        walls: 100,
         population: 4,
         territory: [plot].into(),
         ..Default::default()
     });
+    legacy_fortifications::perimeter(g, id);
     g.players.get_mut(PlayerId(owner)).unwrap().cities.push(id);
     let tile = g.board.get_mut(plot).unwrap();
     tile.city = Some(id);

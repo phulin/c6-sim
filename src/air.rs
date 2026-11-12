@@ -48,10 +48,11 @@ pub struct State {
     pub fallout: BTreeMap<PlotId, u32>,
     pub detonations: u32,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     Unit(UnitId),
     City(CityId),
+    District(DistrictId),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
@@ -227,6 +228,11 @@ fn target_info(game: &Game, t: &Target) -> Option<(PlayerId, PlotId)> {
     match t {
         Target::Unit(id) => game.units.get(*id).map(|u| (u.owner, u.plot)),
         Target::City(id) => game.cities.get(*id).map(|c| (c.owner, c.plot)),
+        Target::District(id) => game
+            .districts
+            .get(*id)
+            .filter(|d| d.fortification.as_ref().is_some_and(|f| f.inner_hp > 0))
+            .and_then(|d| Some((game.cities.get(d.city)?.owner, d.plot))),
     }
 }
 pub fn validate(
@@ -428,19 +434,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 let killer = crate::engine::defeat::Killer::unit(game, unit);
                 let defender_owner = target_info(game, &target).unwrap().0;
                 let ctx = crate::tactics::CombatContext {
+                    opponent: Some(target.into()),
                     attacking: true,
                     method: if fighter {
                         crate::tactics::AttackMethod::AirRanged
                     } else {
                         crate::tactics::AttackMethod::AirBombard
-                    },
-                    target_city: match target {
-                        Target::City(c) => Some(c),
-                        _ => None,
-                    },
-                    opponent: match target {
-                        Target::Unit(id) => Some(id),
-                        _ => None,
                     },
                     from: u.plot,
                     to: plot,
@@ -459,13 +458,16 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                                 game,
                                 id,
                                 &crate::tactics::CombatContext {
+                                    opponent: Some(crate::engine::AttackTarget::Unit(unit)),
                                     attacking: false,
-                                    opponent: Some(unit),
                                     ..ctx
                                 },
                             )
                     }
                     Target::City(id) => crate::tactics::city_defense_strength(rules, game, id),
+                    Target::District(id) => {
+                        crate::fortifications::district_defense(rules, game, id)
+                    }
                 };
                 let damage = if matches!(target, Target::Unit(id) if rules.units[&game.units.get(id).unwrap().kind].class == UnitClass::Support)
                 {
@@ -504,11 +506,27 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                             }
                         }
                     }
-                    Target::City(id) => {
-                        let c = game.cities.get_mut(id).unwrap();
-                        let wall = damage.min(c.walls);
-                        c.walls -= wall;
-                        c.hp = (c.hp - (damage - wall)).max(1)
+                    Target::City(_) | Target::District(_) => {
+                        let site = match target {
+                            Target::City(id) => crate::fortifications::FortifiedSiteId::City(id),
+                            Target::District(id) => {
+                                crate::fortifications::FortifiedSiteId::District(id)
+                            }
+                            _ => unreachable!(),
+                        };
+                        let wall = damage.min(
+                            crate::fortifications::site(rules, game, site)
+                                .unwrap()
+                                .remaining as i32,
+                        );
+                        crate::fortifications::apply_layers(
+                            rules,
+                            game,
+                            site,
+                            wall as u32,
+                            damage - wall,
+                            false,
+                        );
                     }
                 }
                 let context = match target {
@@ -519,6 +537,10 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                         initiated: true,
                         defeated_enemy: !game.units.contains(id),
                         opponent: opponent_kind,
+                    },
+                    Target::District(_) => crate::tactics::Experience::CityAttack {
+                        reduced_to_zero: false,
+                        already_zero: false,
                     },
                     Target::City(id) => crate::tactics::Experience::CityAttack {
                         reduced_to_zero: game.cities.get(id).is_some_and(|c| c.hp <= 0),
@@ -724,6 +746,16 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
                         unit,
                         target: Target::Unit(target),
                     })
+                }
+            }
+            for (target, d) in game.districts.iter() {
+                if d.fortification.as_ref().is_some_and(|f| f.inner_hp > 0)
+                    && p.visible.contains(&d.plot)
+                {
+                    out.push(Command::Strike {
+                        unit,
+                        target: Target::District(target),
+                    });
                 }
             }
             for (target, c) in game.cities.iter() {
@@ -1011,6 +1043,25 @@ pub fn action_options(
                                 target: Target::City(*target),
                             }),
                     );
+                    if let Some(tactics) = &o.domains.tactics {
+                        conditional.extend(
+                            tactics
+                                .fortified_sites
+                                .iter()
+                                .filter(|(_, site)| {
+                                    site.inner_hp > 0
+                                        && o.known_players
+                                            .get(&site.owner)
+                                            .is_some_and(|p| p.at_war)
+                                        && distance(o, u.plot, site.plot)
+                                            .is_some_and(|n| n <= range)
+                                })
+                                .map(|(target, _)| Command::Strike {
+                                    unit: *id,
+                                    target: Target::District(*target),
+                                }),
+                        );
+                    }
                     if d.class == UnitClass::AirBomber {
                         launchers.push((Launcher::Bomber(*id), u.plot, d.range));
                     }

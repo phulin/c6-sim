@@ -2,6 +2,7 @@
 pub mod bankruptcy;
 pub mod bridges;
 pub mod canals;
+mod captured_infrastructure;
 pub mod civilization;
 pub mod content;
 pub mod engine;
@@ -10,7 +11,6 @@ pub mod government;
 pub mod hex;
 pub mod ids;
 mod lifecycle;
-mod captured_infrastructure;
 pub mod model;
 pub mod movement;
 pub use movement::{MovementPoints, RouteTier};
@@ -83,3 +83,5 @@ mod traversal;
 pub mod readiness;
 
 pub mod district_pricing;
+
+pub mod fortifications;
