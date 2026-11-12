@@ -3142,3 +3142,21 @@ suite/doc/strict all-target Clippy check. Focused late-card settlement and catal
 tests exercise the new behavior; the earlier seven-game/probe release remains
 a passing observation of584 only. No new replay or performance claim is made
 for these later stock-data edits. Full official gameplay remains incomplete.
+
+## Combined stock policy data validation
+
+Committed source `afcfaf7f3184f7cc68855648b4374fe4d554f5f7`
+(schema32/mechanics44) passed **1,553 tests across 165 targets, zero failed
+or ignored**, doc tests (zero) and strict all-target Clippy. This jointly checks
+the colonial clauses and removed-card catalog behavior against the complete
+suite. Canonical logs: `/tmp/c6sim-final-check-5h1xqw3w/{tests,docs,clippy}.log`;
+locked commands and committed selective-export setup match prior root runs,
+shared target/incremental0/dev-debug0, metadata `c6sim-final-afcfaf7f3184`.
+Temporary source removed after terminal completion.
+
+No new seven-game/probe release was run for these data-only late-card edits.
+Their live settlement, eligibility, suppression and repair paths are exercised
+by focused/full tests; the optimized seven-game/probe observations remain tied
+to584. This distinction is deliberate and does not imply replay validation or
+performance measurements forafc. Scientist-site implementation remains off-tree
+and is excluded from this passing source pin. Full official rules remain incomplete.
