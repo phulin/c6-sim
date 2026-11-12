@@ -3060,3 +3060,35 @@ removed after terminal completion. The earlier frozenf38 failure remains a
 failure of that source. Release/probe validation is a separate running check at
 this584 production pin; focused colonial-policy work is excluded. No complete
 official-rules or native-equivalence claim is made.
+
+The release batch also passed at frozen584: all seven unfiltered games, army200
+and worker100, with unchanged commands, seed/board/rosters/NPC settings and
+requested limits. Logs: `/tmp/c6sim-feature-replays-7_06zz0q`; metadata
+`c6sim-release-58420a5c859f`, locked optimized release/incremental0. All games
+finished with Score. Executable SHA-256s:
+
+- CLI: `ca5da8736d3f4b916e12662bee9a8c9ad197a69573072a85c13b135d02652044`.
+- Army: `3cb771afdbd61203767c15c234c7d5f0452f1b709609353a367ae04f1dcbc5b9`.
+- Worker: `09094fa196685ca43a19a1161b9e1669a584f487cb5d8ae94d717be2bba5443e`.
+
+| Case | Rounds | Commands | Final units | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,312 | 58 | 37.618 |
+| kupe50 | 50 | 7,318 | 52 | 36.807 |
+| named150 | 150 | 23,875 | 97 | 160.315 |
+| unique100 | 100 | 15,787 | 92 | 93.605 |
+| districts100 | 100 | 15,871 | 79 | 92.753 |
+| formations100 | 100 | 15,872 | 85 | 95.833 |
+| dual100 | 100 | 15,847 | 78 | 91.228 |
+
+Army frame microseconds were 4201.181/6420.331 (24×16, 0/128 added units)
+and 4351.576/7070.692 (36×24), with unchanged 40/193 and 40/208 command
+counts. Worker frames were 12210.601/13812.630/15963.627 microseconds for
+0/8/24 Builders with 0/149/448 work choices; observation and validation details
+remain in the raw probe logs. Both probes passed their state/snapshot/RNG and
+choice/admission assertions. The disclosed complete-stock-policy worker setup
+remains. Frame costs are near the preceding f38 measurements; shared-host/compiler
+overlap and different committed semantics prevent a controlled causal timing
+claim. The fixed games do not systematically exercise every multi-edge upgrade;
+the focused and full tests supply those cases. Complete official gameplay remains
+unproven and incomplete.
