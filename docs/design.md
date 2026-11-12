@@ -841,3 +841,28 @@ suspended investment and placed purchases. No second price-lock ledger, permissi
 cache or production queue owner is added. Schema33/mechanics49 binds the required
 history and new rules; community timing and first-purchase interpretations remain
 explicit in [district pricing](district-pricing.md).
+
+## City ownership and physical infrastructure
+
+The common ownership transition owns one prepared district/building normalization
+plan. It resolves the most-specific applicable installed family, rejects ambiguous
+or invalid declarations and rekey collisions, then preserves surviving physical
+IDs, status, layout, historical prices and complete production investments.
+The common district-removal predicate defines both preflight and actual cleanup;
+there is no independent interpretation that can merge or truncate paid work.
+Conversion does not emit construction events or replay rewards. Existing earned
+unit training stays durable while future capabilities use the final definitions.
+
+Work location is one tagged value: a physical Slot or an owner-held reserve.
+Compatible locations rekey; lost capacity on surviving conversion preserves
+identity in a reserve without inventing a slot. Slot-based yields, theming and
+museum occupancy ignore reserves; placement remains an external decision.
+Existing actual district-removal tombstones and Palace succession remain separate.
+
+Constructor and command preflight make unsupported automatic transfers explicit.
+End-turn demand uses shared next-activation sequencing and due spy unrest, with
+a conservative possible-owner-loss view; ordinary nonwrapping activations with
+no due mission avoid a graph/world scan. No whole-Game clone or generic rollback
+layer is added. Schema34/mechanics50 binds WorkLocation and transitions. The
+specific removal and uncertain transfer/reserve profiles are documented in
+[captured infrastructure](captured-infrastructure.md).

@@ -619,7 +619,7 @@ fn reciprocal_great_work_exchange_uses_vacated_slots_atomically() {
             kind: WorkKind::Writing,
             era: Era::Classical,
             origin: PlayerId(i as u32),
-            location: slot,
+            location: slot.into(),
         });
     }
     deal(

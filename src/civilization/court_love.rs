@@ -18,9 +18,10 @@ pub(crate) fn work_counts(game: &Game) -> BTreeMap<CityId, i32> {
     let mut counts = BTreeMap::new();
     for (id, work) in game.systems.culture.works.iter().enumerate() {
         if !game.systems.culture.destroyed_works.contains(&(id as u32))
-            && game.cities.contains(work.location.city)
+            && let Some(city) = work.location.city()
+            && game.cities.contains(city)
         {
-            *counts.entry(work.location.city).or_default() += 1;
+            *counts.entry(city).or_default() += 1;
         }
     }
     counts

@@ -27,6 +27,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
         "ruleset identity mismatch",
     )?;
     validate_rules(rules)?;
+    crate::captured_infrastructure::validate_rules(rules)?;
     crate::research::layout::validate(rules, game)?;
     validate_board(rules, game)?;
     require(
@@ -39,6 +40,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     validate_world(rules, game)?;
     crate::npc::validate_state(game)?;
     crate::production::validate_state(rules, game)?;
+    crate::captured_infrastructure::validate_automatic_transfer_state(rules, game)?;
     crate::canals::validate_state(rules, game)?;
     crate::bridges::validate_state(rules, game)?;
     crate::formation_production::validate(rules, game)?;

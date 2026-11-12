@@ -151,6 +151,16 @@ history and owner construction context support consistent production/purchase
 quotes and snapshots. Refresh timing, first-copy purchase and research rounding
 remain explicit community-source interpretations; capture conversion is separate.
 
+[Ownership normalization](captured-infrastructure.md) now handles district/building
+families at common combat, trade, liberation, loyalty and Great Person transfers.
+Surviving sites preserve identity, damage, historical cost and paid work; conversion
+does not replay completion rewards. A specific foreign-unique removal exception
+uses existing cleanup. Compatible Great Works rekey and capacity loss on surviving
+conversion uses an explicit owner-only reserve with legal placement and no slot
+income. Research-independent conversion, unfinished sites, reserve custody and
+the community removal exception remain documented profiles. This does not add
+military-only capture damage or establish complete capture equivalence.
+
 [Basil's cavalry city damage](basil-city-damage.md) now reaches ordinary melee
 combat: matching-current-majority cities take normal wall and HP damage from
 qualifying land cavalry. It retains the shared combat/RNG/capture pipeline;

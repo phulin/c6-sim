@@ -123,7 +123,7 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
                     .culture
                     .works
                     .get(**id as usize)
-                    .is_some_and(|w| owned(game, actor, w.location.city))
+                    .is_some_and(|w| w.location.owner(game) == Some(actor))
             })
             .map(|(&id, &turn)| (id, turn))
             .collect(),
@@ -248,16 +248,18 @@ fn movable(
             .get(&id)
             .is_none_or(|&turn| o.turn.saturating_sub(turn) >= 10),
         WorkKind::Artifact => {
+            // Reserve artifacts have no physical museum whose fullness can gate movement.
+            if matches!(w.location, WorkLocation::Reserve { .. }) { return true; }
             view.works
                 .iter()
                 .filter(|(_, a)| {
-                    a.location.city == w.location.city && a.location.building == w.location.building
+                    a.location.city() == w.location.city() && a.location.building() == w.location.building()
                 })
                 .count()
                 == view
                     .slots
                     .iter()
-                    .filter(|s| s.city == w.location.city && s.building == w.location.building)
+                    .filter(|s| Some(s.city) == w.location.city() && Some(s.building.as_str()) == w.location.building())
                     .count()
         }
         _ => true,
@@ -742,8 +744,8 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
         for (other, b) in &view.works {
             if other > id
                 && movable(o, view, facts, *other, b)
-                && accepts(&w.location, b.kind)
-                && accepts(&b.location, w.kind)
+                && w.location.slot().is_some_and(|slot| accepts(slot, b.kind))
+                && b.location.slot().is_some_and(|slot| accepts(slot, w.kind))
             {
                 known.push(Command::SwapWorks {
                     first: *id,

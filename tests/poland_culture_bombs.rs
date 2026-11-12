@@ -670,7 +670,7 @@ fn jadwiga_relic_bonus_is_already_executable_and_obeys_building_state() {
             city: own,
             building: "temple".into(),
             index: 0,
-        },
+        }.into(),
     });
     let polish = culture::city_yields(&sim.rules, &sim.game, own);
     sim.game.players.get_mut(POLAND).unwrap().leader = "trajan".into();

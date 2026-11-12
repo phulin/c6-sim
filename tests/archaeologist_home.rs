@@ -72,7 +72,7 @@ fn artifact(game: &mut Game, city: CityId, index: u8, origin: PlayerId) {
         kind: WorkKind::Artifact,
         era: Era::Ancient,
         origin,
-        location: slot(city, index),
+        location: slot(city, index).into(),
     });
 }
 fn slot(city: CityId, index: u8) -> Slot {
@@ -482,7 +482,7 @@ fn trade_final_fill_retires_collection_at_transaction_boundary() {
         },
     )
     .unwrap();
-    assert_eq!(sim.game.systems.culture.works[2].location.city, city);
+    assert_eq!(sim.game.systems.culture.works[2].location.slot().unwrap().city, city);
     assert!(!sim.game.units.contains(id));
     assert!(sim.game.systems.culture.archaeologist_museum.is_empty());
 }
@@ -503,7 +503,7 @@ fn heist_final_fill_retires_collection_at_mission_batch_boundary() {
             city,
             building: "palace".into(),
             index: 0,
-        },
+        }.into(),
     });
     let foreign = PlayerId(1);
     let (source, district) = other_museum(&mut sim, foreign);

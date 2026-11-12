@@ -296,11 +296,11 @@ fn operational_building_required_and_existing_instruction_is_durable() {
             .get(district)
             .unwrap()
             .buildings
-            .is_unpillaged("ordu")
+            .is_unpillaged("stable")
     );
     assert_eq!(
         tactics::training_movement_bonus(&sim.rules, &sim.game, city, "horseman"),
-        1
+        0
     );
     assert_eq!(movement(&sim, id), allowance);
     engine::transfer_unit(&sim.rules, &mut sim.game, id, PlayerId(1)).unwrap();

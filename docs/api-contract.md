@@ -390,3 +390,18 @@ pricing from population capacity. `District.construction_cost` remains the sole
 existing-site price. Owner construction facts project fresh pricing context;
 missing/invalid context marks choices incomplete and omits fresh purchases.
 See [district pricing](district-pricing.md) for timing and purchase profiles.
+
+Schema34/mechanics50 replaces `Work.location: Slot` with
+`WorkLocation::Slotted(Slot) | Reserve { owner }`. Use its optional slot/current
+owner accessors instead of inferring ownership from creator origin. Reserves are
+owner-only, have no slot effects, and can be placed by a legal external MoveWork.
+Art age constraints remain; reserve Artifact placement has no museum-fullness
+requirement. Existing snapshots require the new version/rules identity.
+
+Common city transfer preflights infrastructure families, inventory and commitment
+rekeys before mutation. Surviving sites retain identity, damage, quote and complete
+investment receipts; selections clear for external continuation. Actual removal
+uses existing cleanup. Unsupported automatic Free Cities transfers reject at
+state/admission boundaries, including due spy unrest. See
+[ownership normalization](captured-infrastructure.md) for removal, research,
+unfinished-site and reserve profiles; conversion is not construction.

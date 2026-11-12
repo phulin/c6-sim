@@ -429,6 +429,12 @@ impl BuildingInventory {
         self.0.entry(key).or_insert(BuildingStatus::Intact);
     }
 
+    /// Ownership conversion preserves the installed damage status.
+    pub(crate) fn rekey(&mut self, keys: &BTreeMap<Key, Key>) {
+        self.0 = std::mem::take(&mut self.0).into_iter()
+            .map(|(key, status)| (keys.get(&key).cloned().unwrap_or(key), status)).collect();
+    }
+
     pub fn remove(&mut self, key: &str) {
         self.0.remove(key);
     }

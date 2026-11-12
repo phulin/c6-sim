@@ -10,6 +10,7 @@ pub mod government;
 pub mod hex;
 pub mod ids;
 mod lifecycle;
+mod captured_infrastructure;
 pub mod model;
 pub mod movement;
 pub use movement::{MovementPoints, RouteTier};

@@ -117,8 +117,8 @@ fn steal_work(game: &mut Game, actor: PlayerId, city: CityId, district: District
         .iter()
         .enumerate()
         .filter(|(id, work)| {
-            work.location.city == city
-                && district.building_operational(&work.location.building)
+            work.location.city() == Some(city)
+                && work.location.building().is_some_and(|key| district.building_operational(key))
                 && !game.systems.culture.destroyed_works.contains(&(*id as u32))
         })
         .collect();
@@ -156,7 +156,7 @@ fn steal_work(game: &mut Game, actor: PlayerId, city: CityId, district: District
     let Some((id, slot)) = destination else {
         return false;
     };
-    game.systems.culture.works[id].location = slot;
+    game.systems.culture.works[id].location = slot.into();
     game.systems
         .culture
         .work_created_turn

@@ -962,6 +962,7 @@ fn validate_extended_terms(
         }) {
             return Err("only owned non-capital cities may be transferred".into());
         }
+        crate::captured_infrastructure::prepare(rules, game, *city, to)?;
     }
     let mut works = std::collections::BTreeSet::new();
     let mut slots = std::collections::BTreeSet::new();
@@ -983,10 +984,7 @@ fn validate_extended_terms(
         if !crate::culture::work_move_allowed(game, transfer.work)
             || !works.insert(transfer.work)
             || !slots.insert(transfer.destination.clone())
-            || game
-                .cities
-                .get(work.location.city)
-                .is_none_or(|c| c.owner != from)
+            || work.location.owner(game) != Some(from)
             || !defer_destination
                 && !crate::culture::can_place_work(game, to, &transfer.destination, work.kind)
             || !defer_destination
@@ -1093,7 +1091,7 @@ fn apply_extended_terms(
         game.cities.get_mut(city).unwrap().occupied = false;
     }
     for work in &t.great_works {
-        game.systems.culture.works[work.work as usize].location = work.destination.clone();
+        game.systems.culture.works[work.work as usize].location = work.destination.clone().into();
         game.systems
             .culture
             .work_created_turn

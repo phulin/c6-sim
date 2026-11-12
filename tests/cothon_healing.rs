@@ -232,8 +232,7 @@ fn physical_city_borders_and_current_owner_control_recovery() {
         assert_eq!(
             sim.game.units.get(ship).unwrap().hp,
             match scenario {
-                0 | 3 => 55,
-                4 => 100,
+                0 | 3 | 4 => 55,
                 _ => 40,
             }
         );
@@ -243,7 +242,7 @@ fn physical_city_borders_and_current_owner_control_recovery() {
 #[test]
 fn pillage_incomplete_district_missing_definition_and_removed_capability_disable_bonus() {
     for scenario in 0..5 {
-        let (mut sim, _, district, plot) = fixture();
+        let (mut sim, city, district, plot) = fixture();
         let ship = unit(&mut sim, OWNER, "galley", plot, 40);
         match scenario {
             0 => sim.game.districts.get_mut(district).unwrap().pillaged = true,
@@ -253,6 +252,15 @@ fn pillage_incomplete_district_missing_definition_and_removed_capability_disable
             }
             2 => {
                 Arc::make_mut(&mut sim.rules).districts.remove("cothon");
+                // An absent still-declared definition is unsupported at the
+                // automatic round boundary, rather than a successful turn.
+                let last=sim.game.players.iter().filter(|(_,p)|p.alive).map(|(id,_)|id).last().unwrap();
+                sim.game.active_player=last;
+                let before=serde_json::to_value(&sim.game).unwrap();
+                assert!(sim.execute(last,Command::EndTurn).is_err());
+                assert_eq!(serde_json::to_value(&sim.game).unwrap(),before);
+                assert_eq!(sim.game.units.get(ship).unwrap().hp,40);
+                continue;
             }
             3 => {
                 Arc::make_mut(&mut sim.rules)
@@ -262,7 +270,9 @@ fn pillage_incomplete_district_missing_definition_and_removed_capability_disable
                     .naval_full_heal = false
             }
             _ => {
-                sim.game.districts.remove(district);
+                let removed=sim.game.districts.remove(district).unwrap();
+                sim.game.cities.get_mut(city).unwrap().districts.retain(|id|*id!=district);
+                sim.game.board.get_mut(removed.plot).unwrap().district=None;
             }
         }
         activate(&mut sim, OWNER);

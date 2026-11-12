@@ -306,6 +306,13 @@ pub(super) fn ordinary_revolt(rules: &Ruleset, game: &mut Game, id: CityId) -> b
         .iter()
         .find(|(_, p)| p.kind == PlayerKind::FreeCities)
         .map(|(id, _)| id);
+    let new_free = Player {
+        kind: PlayerKind::FreeCities, alive: true, ..Player::default()
+    };
+    let recipient = existing_free.and_then(|id| game.players.get(id)).unwrap_or(&new_free);
+    if crate::captured_infrastructure::prepare_for_player(
+        rules, game, id, recipient
+    ).is_err() { return false; }
     let free = existing_free.unwrap_or_else(|| {
         game.players.insert(Player {
             name: "Free Cities".into(),

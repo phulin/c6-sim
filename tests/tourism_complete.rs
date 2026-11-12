@@ -61,7 +61,7 @@ fn work(
             city,
             building: building.into(),
             index,
-        },
+        }.into(),
     }
 }
 fn district(g: &mut Game, city: CityId, kind: &str, plot: PlotId, buildings: &[&str]) {

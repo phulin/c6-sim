@@ -745,18 +745,19 @@ fn own_work_ids(o: &PlayerObservation) -> Vec<u32> {
                     .is_none_or(|&t| o.turn.saturating_sub(t) >= 10)
             }),
             crate::culture::WorkKind::Artifact => {
+                if matches!(w.location, crate::culture::WorkLocation::Reserve { .. }) { return true; }
                 culture
                     .works
                     .iter()
                     .filter(|(_, a)| {
-                        a.location.city == w.location.city
-                            && a.location.building == w.location.building
+                        a.location.city() == w.location.city()
+                            && a.location.building() == w.location.building()
                     })
                     .count()
                     == culture
                         .slots
                         .iter()
-                        .filter(|s| s.city == w.location.city && s.building == w.location.building)
+                        .filter(|s| Some(s.city) == w.location.city() && Some(s.building.as_str()) == w.location.building())
                         .count()
             }
             _ => true,

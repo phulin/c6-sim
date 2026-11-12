@@ -146,6 +146,31 @@ pub struct Slot {
     pub building: String,
     pub index: u8,
 }
+/// One authoritative location: reserves are owned assets without physical slots.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkLocation {
+    Slotted(Slot),
+    Reserve { owner: PlayerId },
+}
+impl From<Slot> for WorkLocation {
+    fn from(slot: Slot) -> Self { Self::Slotted(slot) }
+}
+impl PartialEq<Slot> for WorkLocation {
+    fn eq(&self, slot: &Slot) -> bool { self.slot() == Some(slot) }
+}
+impl WorkLocation {
+    pub fn slot(&self) -> Option<&Slot> {
+        match self { Self::Slotted(slot) => Some(slot), Self::Reserve { .. } => None }
+    }
+    pub fn city(&self) -> Option<CityId> { self.slot().map(|s| s.city) }
+    pub fn building(&self) -> Option<&str> { self.slot().map(|s| s.building.as_str()) }
+    pub fn owner(&self, game: &Game) -> Option<PlayerId> {
+        match self {
+            Self::Slotted(slot) => game.cities.get(slot.city).map(|c| c.owner),
+            Self::Reserve { owner } => Some(*owner),
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Work {
     pub name: String,
@@ -153,7 +178,7 @@ pub struct Work {
     pub kind: WorkKind,
     pub era: Era,
     pub origin: PlayerId,
-    pub location: Slot,
+    pub location: WorkLocation,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SiteKind {
@@ -302,6 +327,10 @@ fn city_slots(game: &Game, city: CityId, include_pillaged: bool) -> Vec<Slot> {
             city_bonus(game, city, CityBonusKind::MediciBankSlots) as u8,
         ),
         (
+            "grand_bazaar",
+            city_bonus(game, city, CityBonusKind::MediciBankSlots) as u8,
+        ),
+        (
             "stock_exchange",
             if game.systems.culture.corporations.enabled {
                 3
@@ -323,6 +352,7 @@ fn city_slots(game: &Game, city: CityId, include_pillaged: bool) -> Vec<Slot> {
         ("art_museum", 3),
         ("archaeological_museum", 3),
         ("broadcast_center", 1),
+        ("film_studio", 1),
         ("temple", 1),
         (
             "market",
@@ -361,7 +391,7 @@ fn city_slots(game: &Game, city: CityId, include_pillaged: bool) -> Vec<Slot> {
 }
 fn accepts(slot: &Slot, kind: WorkKind) -> bool {
     match slot.building.as_str() {
-        "palace" | "apadana" | "national_history_museum" | "bank" => {
+        "palace" | "apadana" | "national_history_museum" | "bank" | "grand_bazaar" => {
             return kind != WorkKind::Product;
         }
         "stock_exchange" | "seaport" => return kind == WorkKind::Product,
@@ -405,7 +435,7 @@ fn accepts(slot: &Slot, kind: WorkKind) -> bool {
         ("amphitheater", WorkKind::Writing)
             | ("art_museum", WorkKind::Art(_))
             | ("archaeological_museum", WorkKind::Artifact)
-            | ("broadcast_center", WorkKind::Music)
+            | ("broadcast_center" | "film_studio", WorkKind::Music)
             | ("temple", WorkKind::Relic)
     )
 }
@@ -561,7 +591,7 @@ pub fn validate(
             .works
             .get(*work as usize)
             .is_some_and(|w| {
-                owned(game, actor, w.location.city)
+                w.location.owner(game) == Some(actor)
                     && slot_valid(game, actor, to, w.kind)
                     && free(game, to)
                     && work_move_allowed(game, *work)
@@ -577,8 +607,8 @@ pub fn validate(
                     .get(*first as usize)
                     .zip(game.systems.culture.works.get(*second as usize))
                     .is_some_and(|(a, b)| {
-                        slot_valid(game, actor, &a.location, b.kind)
-                            && slot_valid(game, actor, &b.location, a.kind)
+                        a.location.slot().is_some_and(|s| slot_valid(game, actor, s, b.kind))
+                            && b.location.slot().is_some_and(|s| slot_valid(game, actor, s, a.kind))
                     })
         }
         Command::Excavate {
@@ -791,7 +821,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
 
         Command::MoveWork { work, to } => {
-            game.systems.culture.works[work as usize].location = to;
+            game.systems.culture.works[work as usize].location = to.into();
             game.systems
                 .culture
                 .work_created_turn
@@ -847,7 +877,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 kind: WorkKind::Artifact,
                 era: s.era,
                 origin,
-                location: to,
+                location: to.into(),
             });
             consume_unit(rules, game, unit);
             if let Some(victim) = victim {
@@ -925,4 +955,46 @@ pub fn unit_available(game: &Game, city: CityId, kind: &str) -> bool {
         "archaeologist" => archaeologist_available(game, city),
         _ => true,
     }
+}
+
+/// Capacity loss on a surviving conversion preserves identity in an unslotted,
+/// recipient-owned reserve. It is not a native storage-mechanics assertion.
+pub(crate) fn normalize_captured_works(
+    game: &mut Game, city: CityId, owner: PlayerId,
+    keys: &BTreeMap<String, String>,
+) {
+    let capacity = inventory_slots(game, city);
+    for (index, work) in game.systems.culture.works.iter_mut().enumerate() {
+        if game.systems.culture.destroyed_works.contains(&(index as u32)) { continue; }
+        let Some(slot) = work.location.slot() else { continue; };
+        if slot.city != city { continue; }
+        let mut next = slot.clone();
+        if let Some(key) = keys.get(&next.building) { next.building = key.clone(); }
+        work.location = if capacity.contains(&next) && accepts(&next, work.kind) {
+            WorkLocation::Slotted(next)
+        } else {
+            WorkLocation::Reserve { owner }
+        };
+    }
+}
+
+/// Reject invalid or colliding logical work slots before infrastructure mutation.
+/// Actual removed buildings retain their existing separate tombstone profile.
+pub(crate) fn preflight_captured_works(
+    game: &Game, city: CityId, keys: &BTreeMap<String, String>, removed: &BTreeSet<String>,
+) -> Result<(), String> {
+    let slots = inventory_slots(game, city);
+    let mut destinations = BTreeSet::new();
+    for (id, work) in game.systems.culture.works.iter().enumerate() {
+        if game.systems.culture.destroyed_works.contains(&(id as u32)) { continue; }
+        let Some(slot) = work.location.slot().filter(|s| s.city == city) else { continue; };
+        if removed.contains(&slot.building) { continue; }
+        if !slots.contains(slot) || !accepts(slot, work.kind) {
+            return Err("invalid captured Great Work slot".into());
+        }
+        let mut next = slot.clone();
+        if let Some(key) = keys.get(&next.building) { next.building = key.clone(); }
+        if !destinations.insert(next) { return Err("captured Great Work rekey collision".into()); }
+    }
+    Ok(())
 }

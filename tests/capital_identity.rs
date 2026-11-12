@@ -290,7 +290,7 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
             city: old,
             building: "palace".into(),
             index: 0,
-        },
+        }.into(),
     });
     sim.execute(DIDO, move_capital(next)).unwrap();
     assert!(sim.validate(DIDO, &move_capital(parallel)).is_err());
@@ -305,7 +305,7 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
     );
     assert_eq!(palace_slots(&sim, old), 0);
     assert_eq!(palace_slots(&sim, next), 1);
-    assert_eq!(sim.game.systems.culture.works[0].location.city, next);
+    assert_eq!(sim.game.systems.culture.works[0].location.slot().unwrap().city, next);
     assert!(
         !sim.game
             .districts

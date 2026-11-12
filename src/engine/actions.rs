@@ -193,6 +193,9 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                     return Err("ranged line of sight unconfirmed".into());
                 }
             }
+            if let AttackTarget::City(city) = target {
+                crate::captured_infrastructure::prepare(rules, game, *city, actor)?;
+            }
             return Ok(PreparedAction::Attack {
                 attacker: *attacker,
                 target: target.clone(),
@@ -421,10 +424,13 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 .map(PreparedAction::Espionage);
         }
         Command::System(cmd) => crate::systems::validate(rules, game, actor, cmd),
-        Command::EndTurn => require(
-            obligations(rules, game, actor).is_empty(),
-            "mandatory decisions remain",
-        ),
+        Command::EndTurn => {
+            let targets = crate::captured_infrastructure::upkeep_loyalty_targets(game, actor);
+            let possibly_eliminated = targets.iter().filter_map(|city| game.cities.get(*city).map(|c| c.owner)).collect();
+            let round = super::turn::end_turn_may_reach_round(game, actor, &possibly_eliminated);
+            crate::captured_infrastructure::preflight_end_turn(rules, game, round, &targets)?;
+            require(obligations(rules, game, actor).is_empty(), "mandatory decisions remain")
+        },
     }
     .map(|_| PreparedAction::Legacy(command))
 }

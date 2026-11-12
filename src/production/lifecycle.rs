@@ -312,6 +312,22 @@ pub fn owner_changed(game: &mut Game, city: CityId) {
     }
 }
 
+/// Shared direct-site removal semantics for mutation and ownership preflight.
+/// Linked canal reservation callbacks are handled separately by their owner.
+pub(crate) fn district_order_removed(
+    rules: &Ruleset, id: DistrictId, district: &District, item: &Production,
+) -> bool {
+    match item {
+        Production::District { kind, plot, .. } => *kind == district.kind && *plot == district.plot,
+        Production::Repair(target) => target.district() == id,
+        Production::Building(key) => rules.buildings.get(key).is_some_and(|d| {
+            crate::captured_infrastructure::same_family(rules, crate::civilization::ContentKind::District,
+                &district.kind, &d.district)
+        }),
+        _ => false,
+    }
+}
+
 /// Remove construction and repair orders whose physical site was destroyed.
 pub fn district_removed(rules: &Ruleset, game: &mut Game, id: DistrictId, district: &District) {
     let affected: Vec<_> = game
@@ -340,21 +356,7 @@ pub fn district_removed(rules: &Ruleset, game: &mut Game, id: DistrictId, distri
     };
     let matches_site = |item: &Production| {
         affected.iter().any(|(target, _)| target == item)
-            || match item {
-                Production::District { kind, plot, .. } => {
-                    *kind == district.kind && *plot == district.plot
-                }
-                Production::Repair(target) => target.district() == id,
-                Production::Building(key) => rules.buildings.get(key).is_some_and(|d| {
-                    crate::civilization::is_kind(
-                        rules,
-                        crate::civilization::ContentKind::District,
-                        &district.kind,
-                        &d.district,
-                    )
-                }),
-                _ => false,
-            }
+            || district_order_removed(rules, id, district, item)
     };
     c.production_bank
         .investments

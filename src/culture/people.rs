@@ -684,15 +684,14 @@ fn city_artifacts(game: &Game, actor: PlayerId, city: CityId) -> usize {
         .iter()
         .enumerate()
         .filter(|(index, work)| {
-            work.location.city == city
+            work.location.city() == Some(city)
                 && work.kind == WorkKind::Artifact
                 && !game
                     .systems
                     .culture
                     .destroyed_works
                     .contains(&(*index as u32))
-                && available_slots.contains(&work.location)
-                && accepts(&work.location, work.kind)
+                && work.location.slot().is_some_and(|slot| available_slots.contains(slot) && accepts(slot, work.kind))
         })
         .count()
 }
@@ -834,7 +833,10 @@ pub(super) fn can_activate(
         PersonEffect::Formation(n)=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&crate::tactics::formation(game,*id)<n.size()&&rules.units.get(&u.kind).is_some_and(|u|u.melee>0&&u.class!=UnitClass::GiantDeathRobot&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}))),
         PersonEffect::WonderProduction{..}|PersonEffect::TreasuryWonder=>target_city(game,target).and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(c.production,Some(Production::Wonder{..}))),
         PersonEffect::ProjectProduction(_)=>target_city(game,target).and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(&c.production,Some(Production::Project(k)) if space_project(k))),
-        PersonEffect::CityStateEnvoys(_)|PersonEffect::CityStateSuzerain|PersonEffect::AbsorbCityState=>citystate(game,target).is_some(),
+        PersonEffect::CityStateEnvoys(_)|PersonEffect::CityStateSuzerain=>citystate(game,target).is_some(),
+        PersonEffect::AbsorbCityState => citystate(game, target).is_some_and(|owner|
+            game.players.get(owner).is_some_and(|p| p.cities.iter().all(|city|
+                crate::captured_infrastructure::prepare(rules, game, *city, actor).is_ok()))),
         PersonEffect::AnnexTile=>matches!(target,Target::Plot(id) if game.board.get(*id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&game.players.get(actor).is_some_and(|p|p.cities.iter().any(|c|game.cities.get(*c).is_some_and(|c|game.board.distance(c.plot,*id).is_some_and(|n|n<=3))))),
         PersonEffect::TileLuxury=>game.board.get(plot).and_then(|t|t.resource.as_ref()).and_then(|r|rules.resources.get(r)).is_some_and(|r|r.class==ResourceClass::Luxury),
         PersonEffect::Building(k)=>rules.buildings.get(k).is_some_and(|b|target_district(game,target,&b.district).is_some()),
@@ -949,7 +951,7 @@ pub(super) fn activate(
             creator: d.id.clone(),
             era: d.era,
             origin: actor,
-            location,
+            location: location.into(),
         });
     } else {
         let site = if d.activation_site == ActivationSite::Ordinary {
@@ -1357,7 +1359,7 @@ pub(super) fn activate(
                         create_relic(game, actor, Some(location.city)),
                         "validated relic slot and remaining pool"
                     );
-                    game.systems.culture.works.last_mut().unwrap().location = location;
+                    game.systems.culture.works.last_mut().unwrap().location = location.into();
                 }
                 PersonEffect::FreePeoplePoints(n) => {
                     add_empire(game, actor, EmpireBonusKind::FreePeoplePoints, n)
@@ -1606,7 +1608,7 @@ pub fn observe_people(game: &Game, actor: PlayerId) -> PeopleObservation {
             .enumerate()
             .filter(|(i, w)| {
                 !game.systems.culture.destroyed_works.contains(&(*i as u32))
-                    && owned(game, actor, w.location.city)
+                    && w.location.owner(game) == Some(actor)
             })
             .map(|(i, w)| (i as u32, w.clone()))
             .collect(),

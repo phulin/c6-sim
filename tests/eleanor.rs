@@ -447,7 +447,7 @@ fn trade_and_heist_resolve_current_home_owner_without_work_counters() {
     };
     d::validate(&rules, &game, FOREIGN, &response).unwrap();
     d::apply(&rules, &mut game, FOREIGN, response);
-    assert_eq!(game.systems.culture.works[0].location.city, target);
+    assert_eq!(game.systems.culture.works[0].location.slot().unwrap().city, target);
     assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, 0);
     game.players
         .get_mut(E)
@@ -487,7 +487,7 @@ fn trade_and_heist_resolve_current_home_owner_without_work_counters() {
     game.rng.gameplay = c6_sim::rng::Rng::new(seed);
     game.turn += 8;
     espionage::on_player_turn(&rules, &mut game, E);
-    assert_eq!(game.systems.culture.works[0].location.city, source);
+    assert_eq!(game.systems.culture.works[0].location.slot().unwrap().city, source);
     assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, -1);
     let district = game.cities.get(source).unwrap().districts[0];
     game.districts

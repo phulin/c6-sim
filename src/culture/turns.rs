@@ -259,7 +259,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
         .works
         .iter()
         .enumerate()
-        .filter(|(_, w)| owned(game, actor, w.location.city))
+        .filter(|(_, w)| w.location.owner(game) == Some(actor))
     {
         for to in &allslots {
             out.push(Command::MoveWork {
@@ -357,11 +357,16 @@ pub fn validate_state(game: &Game) -> Vec<String> {
         if game.systems.culture.destroyed_works.contains(&(i as u32)) {
             continue;
         }
-        if !used.insert(w.location.clone()) {
-            errors.push("duplicate great work slot".into());
-        }
-        if !game.cities.contains(w.location.city) || !accepts(&w.location, w.kind) {
-            errors.push("invalid great work location".into());
+        match &w.location {
+            WorkLocation::Slotted(slot) => {
+                if !used.insert(slot.clone()) { errors.push("duplicate great work slot".into()); }
+                if !inventory_slots(game, slot.city).contains(slot) || !accepts(slot, w.kind) {
+                    errors.push("invalid great work location".into());
+                }
+            }
+            WorkLocation::Reserve { owner } => {
+                if !game.players.contains(*owner) { errors.push("invalid great work reserve owner".into()); }
+            }
         }
     }
     for person in &game.systems.culture.people {

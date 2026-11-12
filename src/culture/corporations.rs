@@ -249,7 +249,7 @@ pub fn place_product(game: &mut Game, actor: PlayerId, city: CityId, to: Slot) {
         kind: WorkKind::Product,
         era: game.world.era,
         origin: actor,
-        location: to,
+        location: to.into(),
     });
 }
 pub fn corporation_tile_yields(game: &Game, plot: PlotId) -> Yields {
@@ -334,7 +334,7 @@ pub fn corporation_city_bonus(game: &Game, city: CityId, key: IndustryBonus) -> 
         .iter()
         .enumerate()
         .filter(|(id, w)| {
-            w.location.city == city && !game.systems.culture.destroyed_works.contains(&(*id as u32))
+            w.location.city() == Some(city) && !game.systems.culture.destroyed_works.contains(&(*id as u32))
         })
     {
         if w.kind == WorkKind::Product

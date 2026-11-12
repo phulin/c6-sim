@@ -581,7 +581,7 @@ pub fn citystate_extra_city_yields(rules: &Ruleset, game: &Game, city: CityId) -
     }
     if has_suzerain_ability(game, c.owner, SuzerainAbility::Anshan) {
         for w in &game.systems.culture.works {
-            if w.location.city == city {
+            if w.location.city() == Some(city) {
                 match w.kind {
                     crate::culture::WorkKind::Writing => out.science += 200,
                     crate::culture::WorkKind::Relic | crate::culture::WorkKind::Artifact => {
@@ -599,7 +599,7 @@ pub fn citystate_extra_city_yields(rules: &Ruleset, game: &Game, city: CityId) -
             .works
             .iter()
             .filter(|w| {
-                w.location.city == city && matches!(w.kind, crate::culture::WorkKind::Relic)
+                w.location.city() == Some(city) && matches!(w.kind, crate::culture::WorkKind::Relic)
             })
             .count() as i32
             * 200;
@@ -784,7 +784,7 @@ pub fn on_natural_wonder_discovered(_rules: &Ruleset, game: &mut Game, actor: Pl
             kind: crate::culture::WorkKind::Relic,
             era: game.world.era,
             origin: actor,
-            location: slot,
+            location: slot.into(),
         });
     }
 }

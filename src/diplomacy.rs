@@ -419,7 +419,7 @@ pub fn validate(
             validate_promise_response(game, actor, *promise, *accept)
         }
         Command::LevyArmy { city_state } => validate_levy(rules, game, actor, *city_state),
-        Command::RespondDefection { city, .. } => {
+        Command::RespondDefection { city, accept } => {
             if !game
                 .systems
                 .diplomacy
@@ -430,6 +430,8 @@ pub fn validate(
                 })
             {
                 Err("no pending city defection".into())
+            } else if *accept {
+                crate::captured_infrastructure::prepare(rules, game, *city, actor).map(|_| ())
             } else {
                 Ok(())
             }
@@ -522,6 +524,9 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             };
             if intent.recipient != actor || !valid_defection(_rules, game, city, &intent) {
                 return vec!["stale city defection".into()];
+            }
+            if accept && crate::captured_infrastructure::prepare(_rules, game, city, actor).is_err() {
+                return vec!["unsupported city infrastructure transfer".into()];
             }
             game.systems.diplomacy.defections.remove(&city);
             game.systems.diplomacy.free_city_pressure.remove(&city);

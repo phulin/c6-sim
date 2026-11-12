@@ -133,7 +133,7 @@ pub fn unit_order_production_breakdown(
         }
         for (index, work) in game.systems.culture.works.iter().enumerate() {
             let index = index as u32;
-            if work.location.city == city
+            if work.location.city() == Some(city)
                 && work.kind == WorkKind::Product
                 && !game.systems.culture.destroyed_works.contains(&index)
                 && let Some(resource) = game

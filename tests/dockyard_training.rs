@@ -214,7 +214,7 @@ fn ships_train_from_production_and_purchase_including_carriers_not_land() {
     }
 }
 #[test]
-fn operation_and_installed_definition_control_training_not_current_owner() {
+fn operation_conversion_and_custom_definition_control_future_training() {
     let (mut sim, city, district) = fixture();
     let trained = train(&mut sim, city, "galley", false);
     for (pillaged, construction) in [
@@ -247,9 +247,10 @@ fn operation_and_installed_definition_control_training_not_current_owner() {
     );
     engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
     engine::transfer_unit(&sim.rules, &mut sim.game, trained, PlayerId(1)).unwrap();
+    assert_eq!(sim.game.districts.get(district).unwrap().kind, "harbor");
     assert_eq!(
         tactics::training_movement_bonus(&sim.rules, &sim.game, city, "galley"),
-        1
+        0
     );
     let mut rules = (*sim.rules).clone();
     let mut custom = rules.districts["royal_navy_dockyard"].clone();
@@ -380,7 +381,7 @@ fn loyalty_uses_city_continent_current_capital_operation_capture_and_snapshot() 
     sim.game.players.get_mut(PlayerId(1)).unwrap().capital = Some(capital);
     assert_eq!(
         diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).districts,
-        4
+        0
     );
     let mut rules = (*sim.rules).clone();
     let mut port = rules.districts["royal_navy_dockyard"].clone();

@@ -3528,3 +3528,39 @@ original a40 source/executable identity. No duplicate release batch was run for
 four synthetic fixture changes and documentation. Capture normalization remains
 off-tree and excluded. Full official gameplay and native equivalence remain
 unproven; this is independent simulator validation.
+
+## Captured infrastructure: focused validation
+
+Candidate patch
+`56c778cacd4cf6bbdab0a68a7ddf7cd193b4085297de9425ef33680b2b3a0c23`
+passed **277 tests across 23 targets**, zero failed or ignored, including 19 new
+feature tests. Final strict Clippy passed for the library, final feature target
+and changed Cothon target; this is not an all-target Clippy claim. Tests cover
+real combat/disposition, treaties, loyalty/unrest, preserved investments/status,
+recipient completion once, nested aliases, specific removal cleanup, compatible
+and reserve works, Medici/Film Studio slots, age constraints, observations,
+snapshot continuation and rejected-command full-state/RNG purity.
+
+Root review removed duplicate graph validation and divergent removal/investment
+handling, preserved valid alias ancestry and foreign-only removal, restored
+Medici family slots and Art age, and closed silent automatic-rebellion failure.
+Constructor and demand-bounded end-turn preflight share actual sequencing and
+include due unrest with a conservative roster-loss view. Intermediate compile,
+driver, alias, Clippy and invalid-Cothon fixture failures remain separately
+recorded; the final source includes every review correction.
+
+Root verified all 52 changed blobs, 211 compiled local inputs, 25 depfiles,
+two library fingerprints, three library artifacts, 23 executed binaries and
+19 logs before its schema34/mechanics50/doc edits. Artifacts:
+`/tmp/c6sim-captured-infrastructure.{patch,report.md,hashes.json}`;
+inventory SHA-256
+`080214c6f98f84ce5f19805893c97a7d73d7f3d37dfec9bc3d25c4fb46a649a4`.
+Final logs: `/tmp/c6sim-captured-infrastructure-final-tests.log` and
+`/tmp/c6sim-captured-infrastructure-final-clippy.log`. Shared target/jobs2/
+incremental0/dev+test-debug0, export-only `autobins = false` after the edition
+line before the first build, metadata `c6sim-captured-infrastructure-a40c4ea`.
+Temporary source export removed. No agent full/CLI/release/probe/native run.
+
+Integrated committed full/release/probe checks remain pending. Prior c377 full
+and a40 release observations exclude this transition/location change. Native
+equivalence and full official gameplay remain incomplete.

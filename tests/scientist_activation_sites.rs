@@ -174,7 +174,7 @@ fn artifact(sim: &mut Simulator, city: CityId, index: u8) {
             city,
             building: "archaeological_museum".into(),
             index,
-        },
+        }.into(),
     });
 }
 #[test]
@@ -371,10 +371,10 @@ fn missing_private_domains_and_current_inventory_changes_fail_closed() {
     view.domains.culture = None;
     assert!(culture::action_options(&sim.rules, &view).is_empty());
     assert_eq!(before, sim.snapshot_json().unwrap());
-    sim.game.systems.culture.works[0].location.city = sim.game.players.get(HOST).unwrap().cities[0];
+    if let c6_sim::culture::WorkLocation::Slotted(slot) = &mut sim.game.systems.culture.works[0].location { slot.city = sim.game.players.get(HOST).unwrap().cities[0]; }
     assert!(options(&sim).is_empty());
     rejected(&mut sim, Target::District(district));
-    sim.game.systems.culture.works[0].location.city = city;
+    if let c6_sim::culture::WorkLocation::Slotted(slot) = &mut sim.game.systems.culture.works[0].location { slot.city = city; }
     assert!(!options(&sim).is_empty());
     sim.game.districts.get_mut(district).unwrap().pillaged = true;
     assert!(options(&sim).is_empty());
@@ -466,7 +466,7 @@ fn mead_visible_current_site_facts_are_bounded_and_missing_facts_fail_closed() {
 fn mary_uses_any_valid_city_slot_and_work_move_changes_options_immediately() {
     let (mut sim, city, district) = fixture("mary_leakey", false);
     artifact(&mut sim, city, 0);
-    sim.game.systems.culture.works[0].location.building = "palace".into();
+    if let c6_sim::culture::WorkLocation::Slotted(slot) = &mut sim.game.systems.culture.works[0].location { slot.building = "palace".into(); }
     assert!(!options(&sim).is_empty());
     sim.game.systems.culture.destroyed_works.insert(0);
     assert!(options(&sim).is_empty());

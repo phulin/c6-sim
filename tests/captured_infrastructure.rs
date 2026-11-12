@@ -1,0 +1,1178 @@
+//! Ownership normalization is an approximate public-prose profile, not native parity.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
+use c6_sim::{
+    civilization::{ContentKind, UniqueContent},
+    culture::{self, Slot, Work, WorkKind, WorkLocation},
+    diplomacy,
+    engine::{self, AttackMode, AttackTarget, Command, Simulator},
+    hex::Board,
+    ids::*,
+    model::*,
+    production::{ConstructionStatus, ProductionInvestment},
+    rules::Ruleset,
+    setup::{self, GameConfig},
+    systems::{CaptureDisposition, SystemCommand},
+    tactics::RepairTarget,
+};
+use std::sync::Arc;
+const OLD: PlayerId = PlayerId(0);
+const NEW: PlayerId = PlayerId(1);
+fn fixture(old: &str, new: &str, kind: &str) -> (Ruleset, Game, CityId, DistrictId) {
+    let r = Ruleset::stock();
+    let mut g = setup::new_game(
+        &r,
+        GameConfig {
+            width: 12,
+            height: 12,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    g.board = Board::new(
+        12,
+        12,
+        false,
+        Plot {
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        },
+    );
+    g.turn = 10;
+    g.units = Default::default();
+    g.systems.geography = Default::default();
+    for (id, p) in g.players.iter_mut() {
+        p.civilization = if id == OLD { old } else { new }.into();
+        p.leader = r.civilizations[&p.civilization].default_leader.clone();
+        p.units.clear();
+        p.known_cliff_edges.clear();
+        p.visible.extend((0..144).map(PlotId));
+        p.discovered.extend((0..144).map(PlotId));
+        p.met.insert(if id == OLD { NEW } else { OLD });
+    }
+    let city = add_city(&mut g, OLD, PlotId(65));
+    // Keep a distinct original capital; this city can be traded/liberated.
+    let capital = add_city(&mut g, OLD, PlotId(0));
+    g.players.get_mut(OLD).unwrap().capital = Some(capital);
+    let other = add_city(&mut g, NEW, PlotId(143));
+    g.players.get_mut(NEW).unwrap().capital = Some(other);
+    let d = g.districts.insert(District {
+        city,
+        kind: kind.into(),
+        plot: PlotId(66),
+        construction_cost: 237,
+        ..Default::default()
+    });
+    g.cities.get_mut(city).unwrap().districts.push(d);
+    g.cities.get_mut(city).unwrap().territory.insert(PlotId(66));
+    let tile = g.board.get_mut(PlotId(66)).unwrap();
+    tile.district = Some(d);
+    tile.owner = Some(OLD);
+    (r, g, city, d)
+}
+fn add_city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
+    let city = g.cities.insert(City {
+        owner,
+        founder: owner,
+        plot,
+        population: 4,
+        hp: 200,
+        loyalty: 100,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    let d = g.districts.insert(District {
+        city,
+        kind: "city_center".into(),
+        plot,
+        ..Default::default()
+    });
+    g.cities.get_mut(city).unwrap().districts.push(d);
+    g.players.get_mut(owner).unwrap().cities.push(city);
+    let tile = g.board.get_mut(plot).unwrap();
+    tile.city = Some(city);
+    tile.district = Some(d);
+    tile.owner = Some(owner);
+    city
+}
+fn work(g: &mut Game, city: CityId, building: &str, index: u8, kind: WorkKind) {
+    g.systems.culture.works.push(Work {
+        name: format!("work {index}"),
+        creator: "homer".into(),
+        kind,
+        era: Era::Ancient,
+        origin: OLD,
+        location: Slot {
+            city,
+            building: building.into(),
+            index,
+        }
+        .into(),
+    });
+}
+fn bank(g: &mut Game, city: CityId, item: Production, invested: i32) {
+    g.cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .investments
+        .push(ProductionInvestment {
+            item,
+            invested,
+            started_turn: 3,
+            upfront_resources: Default::default(),
+        });
+}
+#[test]
+fn surviving_sites_preserve_identity_damage_quotes_every_commitment_and_rng() {
+    let (r, mut g, city, d) = fixture("mongolia", "rome", "encampment");
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .install("ordu".into());
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .set_pillaged("ordu", true);
+    g.districts.get_mut(d).unwrap().pillaged = true;
+    g.districts.get_mut(d).unwrap().construction = ConstructionStatus::Complete;
+    bank(&mut g, city, Production::Building("ordu".into()), 61);
+    bank(
+        &mut g,
+        city,
+        Production::Repair(RepairTarget::Building {
+            district: d,
+            building: "ordu".into(),
+        }),
+        41,
+    );
+    bank(
+        &mut g,
+        city,
+        Production::Repair(RepairTarget::District(d)),
+        31,
+    );
+    bank(&mut g, city, Production::Unit("swordsman".into()), 21);
+    let payment = c6_sim::unit_economy::acquisition_cost(&r.units["swordsman"], 100).unwrap();
+    let paid: std::collections::BTreeMap<_, _> = [(payment.resource, payment.amount)].into();
+    g.cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .investments
+        .last_mut()
+        .unwrap()
+        .upfront_resources = paid.clone();
+    g.cities.get_mut(city).unwrap().production = Some(Production::Unit("swordsman".into()));
+    g.cities.get_mut(city).unwrap().production_bank.overflow = 43;
+    let rng = serde_json::to_value(&g).unwrap()["rng"].clone();
+    engine::transfer_city(&r, &mut g, city, NEW).unwrap();
+    let site = g.districts.get(d).unwrap();
+    assert_eq!(site.construction_cost, 237);
+    assert_eq!(site.construction, ConstructionStatus::Complete);
+    assert!(site.pillaged);
+    assert!(site.buildings.is_pillaged("stable"));
+    assert!(!site.buildings.is_installed("ordu"));
+    assert_eq!(g.board.get(PlotId(66)).unwrap().district, Some(d));
+    let c = g.cities.get(city).unwrap();
+    assert!(c.production.is_none());
+    assert_eq!(c.production_bank.overflow, 43);
+    assert_eq!(
+        c.production_bank
+            .investments
+            .iter()
+            .map(|e| e.invested)
+            .collect::<Vec<_>>(),
+        [61, 41, 31, 21]
+    );
+    assert_eq!(
+        c.production_bank.investments[0].item,
+        Production::Building("stable".into())
+    );
+    assert_eq!(
+        c.production_bank.investments[1].item,
+        Production::Repair(RepairTarget::Building {
+            district: d,
+            building: "stable".into()
+        })
+    );
+    for entry in &c.production_bank.investments {
+        assert_eq!(entry.started_turn, 3);
+        if matches!(entry.item, Production::Unit(_)) {
+            assert_eq!(entry.upfront_resources, paid);
+        } else {
+            assert!(entry.upfront_resources.is_empty());
+        }
+    }
+    assert_eq!(serde_json::to_value(&g).unwrap()["rng"], rng);
+    let district_repair = RepairTarget::District(d);
+    let building_repair = RepairTarget::Building {
+        district: d,
+        building: "stable".into(),
+    };
+    assert_eq!(
+        c6_sim::tactics::repair_cost(&r, &g, city, &district_repair),
+        Some(60)
+    );
+    assert!(c6_sim::tactics::validate_repair(&r, &g, city, &building_repair).is_err());
+    c6_sim::production::select(&r, &mut g, city, Production::Repair(district_repair)).unwrap();
+    c6_sim::production::add(&r, &mut g, city, 100_000).unwrap();
+    assert!(engine::complete_city_production(
+        &r,
+        &mut g,
+        city,
+        &mut vec![]
+    ));
+    assert!(c6_sim::tactics::repair_candidates(&g, city).contains(&building_repair));
+    c6_sim::production::select(&r, &mut g, city, Production::Repair(building_repair)).unwrap();
+    c6_sim::production::add(&r, &mut g, city, 100_000).unwrap();
+    assert!(engine::complete_city_production(
+        &r,
+        &mut g,
+        city,
+        &mut vec![]
+    ));
+    assert!(
+        g.districts
+            .get(d)
+            .unwrap()
+            .buildings
+            .is_unpillaged("stable")
+    );
+    assert!(!g.districts.get(d).unwrap().buildings.is_installed("ordu"));
+}
+#[test]
+fn foreign_unique_to_different_unique_removes_site_and_its_work_not_unrelated_orders() {
+    let (r, mut g, city, d) = fixture("vietnam", "zulu", "thanh");
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .install("barracks".into());
+    bank(&mut g, city, Production::Building("barracks".into()), 51);
+    bank(
+        &mut g,
+        city,
+        Production::Repair(RepairTarget::District(d)),
+        41,
+    );
+    bank(&mut g, city, Production::Unit("warrior".into()), 31);
+    g.systems.environment.reactor_age.insert(d, 4);
+    engine::transfer_city(&r, &mut g, city, NEW).unwrap();
+    assert!(!g.districts.contains(d));
+    assert_eq!(g.board.get(PlotId(66)).unwrap().district, None);
+    assert!(!g.cities.get(city).unwrap().districts.contains(&d));
+    assert!(!g.systems.environment.reactor_age.contains_key(&d));
+    let bank = &g.cities.get(city).unwrap().production_bank;
+    assert_eq!(bank.investments.len(), 1);
+    assert_eq!(bank.investments[0].item, Production::Unit("warrior".into()));
+}
+#[test]
+fn generic_to_locked_recipient_replacement_retains_placed_cost_and_work() {
+    let (r, mut g, city, d) = fixture("rome", "england", "harbor");
+    g.districts.get_mut(d).unwrap().construction = ConstructionStatus::Placed;
+    bank(
+        &mut g,
+        city,
+        Production::District {
+            kind: "harbor".into(),
+            plot: PlotId(66),
+            layout: Default::default(),
+        },
+        97,
+    );
+    g.players.get_mut(NEW).unwrap().technologies.clear();
+    engine::transfer_city(&r, &mut g, city, NEW).unwrap();
+    let site = g.districts.get(d).unwrap();
+    assert_eq!(site.kind, "royal_navy_dockyard");
+    assert_eq!(site.construction_cost, 237);
+    assert_eq!(site.construction, ConstructionStatus::Placed);
+    assert!(
+        matches!(&g.cities.get(city).unwrap().production_bank.investments[0].item,Production::District {kind,..} if kind=="royal_navy_dockyard")
+    );
+}
+#[test]
+fn compatible_work_rekeys_and_lost_capacity_is_private_zero_income_movable_reserve() {
+    let (r, mut g, city, d) = fixture("rome", "maori", "theater_square");
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .install("amphitheater".into());
+    work(&mut g, city, "amphitheater", 0, WorkKind::Writing);
+    engine::transfer_city(&r, &mut g, city, NEW).unwrap();
+    assert_eq!(
+        g.systems.culture.works[0].location,
+        WorkLocation::Reserve { owner: NEW }
+    );
+    assert_eq!(g.systems.culture.works[0].origin, OLD);
+    assert_eq!(g.systems.culture.works[0].name, "work 0");
+    assert_eq!(culture::city_yields(&r, &g, city).culture, 0);
+    assert_eq!(culture::tourism_sources(&r, &g, NEW).secular, 0);
+    let query_rng = serde_json::to_value(&g).unwrap()["rng"].clone();
+    assert!(culture::observation(&r, &g, OLD).works.is_empty());
+    assert_eq!(culture::observation(&r, &g, NEW).works.len(), 1);
+    assert!(culture::validate_state(&g).is_empty());
+    assert_eq!(serde_json::to_value(&g).unwrap()["rng"], query_rng);
+    // The public snapshot boundary validates physical slots and reserve ownership.
+    let mut snapshot_rules = r.clone();
+    configuration_fixture::repair_state(&mut snapshot_rules, &mut g, OLD);
+    configuration_fixture::repair_state(&mut snapshot_rules, &mut g, NEW);
+    let simulator = Simulator::new(Arc::new(snapshot_rules), g.clone()).unwrap();
+    let snapshot = simulator.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(simulator.rules.clone(), &snapshot).unwrap();
+    assert_eq!(
+        restored.game.systems.culture.works[0].location,
+        WorkLocation::Reserve { owner: NEW }
+    );
+    let r = (*simulator.rules).clone();
+    let mut resumed = restored.game;
+    // Reserve ownership is independent of its former city and survives another transfer.
+    engine::transfer_city(&r, &mut g, city, OLD).unwrap();
+    engine::transfer_city(&r, &mut resumed, city, OLD).unwrap();
+    assert_eq!(
+        g.systems.culture.works[0].location,
+        WorkLocation::Reserve { owner: NEW }
+    );
+    let capital = g.players.get(NEW).unwrap().capital.unwrap();
+    let command = culture::Command::MoveWork {
+        work: 0,
+        to: Slot {
+            city: capital,
+            building: "palace".into(),
+            index: 0,
+        },
+    };
+    culture::validate(&r, &g, NEW, &command).unwrap();
+    culture::apply(&r, &mut g, NEW, command.clone());
+    culture::validate(&r, &resumed, NEW, &command).unwrap();
+    culture::apply(&r, &mut resumed, NEW, command);
+    assert_eq!(
+        serde_json::to_value(&g).unwrap(),
+        serde_json::to_value(&resumed).unwrap()
+    );
+    assert_eq!(g.systems.culture.works[0].location.city(), Some(capital));
+    assert_eq!(culture::city_yields(&r, &g, capital).culture, 200);
+}
+#[test]
+fn compatible_relic_and_music_slots_rekey_even_when_pillaged() {
+    for (district, old, new, recipient, kind) in [
+        (
+            "holy_site",
+            "stave_church",
+            "temple",
+            "rome",
+            WorkKind::Relic,
+        ),
+        (
+            "theater_square",
+            "broadcast_center",
+            "film_studio",
+            "america",
+            WorkKind::Music,
+        ),
+    ] {
+        let (r, mut g, city, d) = fixture("norway", recipient, district);
+        g.districts
+            .get_mut(d)
+            .unwrap()
+            .buildings
+            .install(old.into());
+        g.districts
+            .get_mut(d)
+            .unwrap()
+            .buildings
+            .set_pillaged(old, true);
+        work(&mut g, city, old, 0, kind);
+        engine::transfer_city(&r, &mut g, city, NEW).unwrap();
+        assert_eq!(
+            g.systems.culture.works[0].location,
+            Slot {
+                city,
+                building: new.into(),
+                index: 0
+            }
+        );
+        assert!(g.districts.get(d).unwrap().buildings.is_pillaged(new));
+        assert!(culture::validate_state(&g).is_empty());
+    }
+}
+#[test]
+fn invalid_graph_inventory_and_investment_collisions_reject_without_any_mutation() {
+    for scenario in 0..4 {
+        let (mut r, mut g, city, d) = fixture("mongolia", "rome", "encampment");
+        match scenario {
+            0 => {
+                r.unique_content.get_mut("ordu").unwrap().replaces = Some("ordu".into());
+            }
+            1 => {
+                g.districts
+                    .get_mut(d)
+                    .unwrap()
+                    .buildings
+                    .install("ordu".into());
+                g.districts
+                    .get_mut(d)
+                    .unwrap()
+                    .buildings
+                    .install("stable".into());
+            }
+            2 => {
+                bank(&mut g, city, Production::Building("ordu".into()), 21);
+                bank(&mut g, city, Production::Building("stable".into()), 47);
+            }
+            _ => {
+                r.buildings
+                    .insert("other_stable".into(), r.buildings["stable"].clone());
+                r.unique_content.insert(
+                    "other_stable".into(),
+                    UniqueContent {
+                        constructible: true,
+                        kind: ContentKind::Building,
+                        civilization: Some("rome".into()),
+                        leader: None,
+                        replaces: Some("stable".into()),
+                    },
+                );
+                r.unique_content.insert(
+                    "stable".into(),
+                    UniqueContent {
+                        constructible: true,
+                        kind: ContentKind::Building,
+                        civilization: Some("rome".into()),
+                        leader: None,
+                        replaces: None,
+                    },
+                );
+                r.buildings
+                    .insert("third_stable".into(), r.buildings["stable"].clone());
+                let declaration = r.unique_content["other_stable"].clone();
+                r.unique_content.insert("third_stable".into(), declaration);
+                g.districts
+                    .get_mut(d)
+                    .unwrap()
+                    .buildings
+                    .install("ordu".into());
+            }
+        }
+        let before = serde_json::to_value(&g).unwrap();
+        assert!(
+            engine::transfer_city(&r, &mut g, city, NEW).is_err(),
+            "scenario {scenario}"
+        );
+        assert_eq!(serde_json::to_value(&g).unwrap(), before);
+    }
+}
+#[test]
+fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rewards() {
+    for disposition in [CaptureDisposition::Keep, CaptureDisposition::Liberate] {
+        let (mut r, mut g, city, d) = fixture("greece", "rome", "acropolis");
+        g.active_player = NEW;
+        g.cities.get_mut(city).unwrap().hp = 1;
+        let from = g
+            .board
+            .neighbors(PlotId(65))
+            .into_iter()
+            .find(|p| *p != PlotId(66))
+            .unwrap();
+        let attacker = g.units.insert(Unit {
+            owner: NEW,
+            kind: "warrior".into(),
+            plot: from,
+            hp: 100,
+            movement: c6_sim::MovementPoints::from_whole(4),
+            attacks_remaining: 1,
+            ..Default::default()
+        });
+        g.players.get_mut(NEW).unwrap().units.push(attacker);
+        g.diplomacy.relation_mut(OLD, NEW).at_war = true;
+        configuration_fixture::repair_state(&mut r, &mut g, NEW);
+        let mut sim = Simulator {
+            rules: Arc::new(r),
+            game: g,
+        };
+        let envoys = sim.game.players.get(NEW).unwrap().unassigned_envoys;
+        sim.execute(
+            NEW,
+            Command::Attack {
+                attacker,
+                target: AttackTarget::City(city),
+                mode: AttackMode::Melee,
+            },
+        )
+        .unwrap();
+        assert_eq!(sim.game.districts.get(d).unwrap().kind, "theater_square");
+        assert_eq!(sim.game.players.get(NEW).unwrap().unassigned_envoys, envoys);
+        sim.execute(
+            NEW,
+            Command::System(SystemCommand::ResolveCapturedCity { city, disposition }),
+        )
+        .unwrap();
+        let expected = if disposition == CaptureDisposition::Keep {
+            "theater_square"
+        } else {
+            "acropolis"
+        };
+        assert_eq!(sim.game.districts.get(d).unwrap().kind, expected);
+        assert_eq!(sim.game.districts.get(d).unwrap().construction_cost, 237);
+    }
+}
+#[test]
+fn treaty_and_loyalty_use_the_same_normalization() {
+    let (r, mut g, city, d) = fixture("greece", "rome", "acropolis");
+    diplomacy::apply_checked(
+        &r,
+        &mut g,
+        OLD,
+        diplomacy::Command::Propose {
+            target: NEW,
+            give: diplomacy::Terms {
+                cities: vec![city],
+                ..Default::default()
+            },
+            receive: Default::default(),
+            duration: 30,
+        },
+    )
+    .unwrap();
+    diplomacy::apply_checked(
+        &r,
+        &mut g,
+        NEW,
+        diplomacy::Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(g.districts.get(d).unwrap().kind, "theater_square");
+    let pressure_city = add_city(&mut g, OLD, PlotId(64));
+    g.cities.get_mut(pressure_city).unwrap().population = 100;
+    g.cities.get_mut(city).unwrap().population = 1;
+    g.cities.get_mut(city).unwrap().loyalty = 0;
+    assert!(diplomacy::loyalty_change(&r, &g, city) < 0);
+    diplomacy::on_round(&r, &mut g);
+    let free = g.cities.get(city).unwrap().owner;
+    assert_eq!(g.players.get(free).unwrap().kind, PlayerKind::FreeCities);
+    assert_eq!(g.districts.get(d).unwrap().kind, "theater_square");
+}
+
+#[test]
+fn custom_unique_removal_uses_existing_work_tombstones_and_cleanup() {
+    let (mut r, mut g, city, district) = fixture("greece", "rome", "acropolis");
+    r.districts.insert(
+        "roman_theater".into(),
+        r.districts["theater_square"].clone(),
+    );
+    r.unique_content.insert(
+        "roman_theater".into(),
+        UniqueContent {
+            constructible: true,
+            kind: ContentKind::District,
+            civilization: Some("rome".into()),
+            leader: None,
+            replaces: Some("theater_square".into()),
+        },
+    );
+    g.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("amphitheater".into());
+    work(&mut g, city, "amphitheater", 0, WorkKind::Writing);
+    g.systems
+        .city_economy
+        .cities
+        .entry(city)
+        .or_default()
+        .specialists
+        .insert(district, 1);
+    g.systems
+        .culture
+        .people_effects
+        .districts
+        .insert(district, [(culture::DistrictBonusKind::AirSlots, 2)].into());
+    engine::transfer_city(&r, &mut g, city, NEW).unwrap();
+    assert!(!g.districts.contains(district));
+    assert!(g.systems.culture.destroyed_works.contains(&0));
+    assert!(
+        !g.systems
+            .culture
+            .people_effects
+            .districts
+            .contains_key(&district)
+    );
+    assert!(
+        !g.systems.city_economy.cities[&city]
+            .specialists
+            .contains_key(&district)
+    );
+    assert!(culture::observation(&r, &g, NEW).works.is_empty());
+}
+#[test]
+fn rejected_combat_preflights_custom_transfer_before_damage_or_rng() {
+    let (mut rules, mut game, city, district) = fixture("mongolia", "rome", "encampment");
+    game.active_player = NEW;
+    game.cities.get_mut(city).unwrap().hp = 1;
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("ordu".into());
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("stable".into());
+    let plot = game
+        .board
+        .neighbors(PlotId(65))
+        .into_iter()
+        .find(|p| *p != PlotId(66))
+        .unwrap();
+    let attacker = game.units.insert(Unit {
+        owner: NEW,
+        kind: "warrior".into(),
+        plot,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(4),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    game.players.get_mut(NEW).unwrap().units.push(attacker);
+    game.diplomacy.relation_mut(OLD, NEW).at_war = true;
+    configuration_fixture::repair_state(&mut rules, &mut game, NEW);
+    let mut simulator = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let before = serde_json::to_value(&simulator.game).unwrap();
+    assert!(
+        simulator
+            .execute(
+                NEW,
+                Command::Attack {
+                    attacker,
+                    target: AttackTarget::City(city),
+                    mode: AttackMode::Melee
+                }
+            )
+            .is_err()
+    );
+    assert_eq!(serde_json::to_value(&simulator.game).unwrap(), before);
+}
+#[test]
+fn inherited_placed_site_requires_legal_reselection_and_completes_once_with_recipient_rules() {
+    let (mut rules, mut game, city, district) = fixture("rome", "england", "harbor");
+    game.active_player = NEW;
+    configuration_fixture::repair_state(&mut rules, &mut game, NEW);
+    game.board.get_mut(PlotId(66)).unwrap().terrain = Terrain::Coast;
+    game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Placed;
+    bank(
+        &mut game,
+        city,
+        Production::District {
+            kind: "harbor".into(),
+            plot: PlotId(66),
+            layout: Default::default(),
+        },
+        97,
+    );
+    game.players.get_mut(NEW).unwrap().technologies.clear();
+    let old_units = game.players.get(NEW).unwrap().units.len();
+    engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
+    assert_eq!(game.players.get(NEW).unwrap().units.len(), old_units);
+    let target = Production::District {
+        kind: "royal_navy_dockyard".into(),
+        plot: PlotId(66),
+        layout: Default::default(),
+    };
+    assert!(c6_sim::production::select(&rules, &mut game, city, target.clone()).is_err());
+    game.players
+        .get_mut(NEW)
+        .unwrap()
+        .technologies
+        .extend(["sailing".into(), "celestial_navigation".into()]);
+    c6_sim::production::select(&rules, &mut game, city, target.clone()).unwrap();
+    assert_eq!(
+        game.cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .invested(&target),
+        97
+    );
+    c6_sim::production::add(&rules, &mut game, city, 10000).unwrap();
+    let mut trace = vec![];
+    assert!(engine::complete_city_production(
+        &rules, &mut game, city, &mut trace
+    ));
+    assert!(!engine::complete_city_production(
+        &rules, &mut game, city, &mut trace
+    ));
+    let site = game.districts.get(district).unwrap();
+    assert_eq!(site.kind, "royal_navy_dockyard");
+    assert_eq!(site.construction, ConstructionStatus::Complete);
+    assert_eq!(site.construction_cost, 237);
+    assert_eq!(
+        game.flow
+            .pending_events
+            .iter()
+            .filter(|event| matches!(event,
+        engine::GameEvent::ProductionCompleted { item: Production::District { kind, .. }, .. }
+        if kind == "royal_navy_dockyard"))
+            .count(),
+        1
+    );
+    let mut simulator = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    simulator
+        .execute(
+            NEW,
+            Command::SetProduction {
+                city,
+                production: Production::Unit("warrior".into()),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        simulator.game.players.get(NEW).unwrap().units.len(),
+        old_units + 1
+    );
+}
+#[test]
+fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
+    let (mut rules, mut game, city, district) =
+        fixture("england", "england", "royal_navy_dockyard");
+    for (key, parent) in [
+        ("port_alias_one", "royal_navy_dockyard"),
+        ("port_alias_two", "port_alias_one"),
+    ] {
+        rules
+            .districts
+            .insert(key.into(), rules.districts[parent].clone());
+        rules.unique_content.insert(
+            key.into(),
+            UniqueContent {
+                constructible: true,
+                kind: ContentKind::District,
+                civilization: Some("england".into()),
+                leader: None,
+                replaces: Some(parent.into()),
+            },
+        );
+    }
+    game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Placed;
+    bank(
+        &mut game,
+        city,
+        Production::District {
+            kind: "royal_navy_dockyard".into(),
+            plot: PlotId(66),
+            layout: Default::default(),
+        },
+        117,
+    );
+    engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
+    let site = game.districts.get(district).unwrap();
+    assert_eq!(site.kind, "port_alias_two");
+    assert_eq!(site.construction_cost, 237);
+    assert_eq!(site.construction, ConstructionStatus::Placed);
+    assert!(
+        matches!(&game.cities.get(city).unwrap().production_bank.investments[0].item,
+        Production::District {kind,..} if kind=="port_alias_two")
+    );
+    let (mut rules, mut game, city, district) = fixture("rome", "rome", "encampment");
+    for (key, parent) in [
+        ("stable_alias_one", "stable"),
+        ("stable_alias_two", "stable_alias_one"),
+    ] {
+        rules
+            .buildings
+            .insert(key.into(), rules.buildings[parent].clone());
+        rules.unique_content.insert(
+            key.into(),
+            UniqueContent {
+                constructible: true,
+                kind: ContentKind::Building,
+                civilization: Some("rome".into()),
+                leader: None,
+                replaces: Some(parent.into()),
+            },
+        );
+    }
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("stable_alias_one".into());
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged("stable_alias_one", true);
+    bank(
+        &mut game,
+        city,
+        Production::Repair(RepairTarget::Building {
+            district,
+            building: "stable_alias_one".into(),
+        }),
+        19,
+    );
+    engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
+    assert!(
+        game.districts
+            .get(district)
+            .unwrap()
+            .buildings
+            .is_pillaged("stable_alias_two")
+    );
+    assert_eq!(
+        game.cities.get(city).unwrap().production_bank.investments[0].item,
+        Production::Repair(RepairTarget::Building {
+            district,
+            building: "stable_alias_two".into()
+        })
+    );
+}
+#[test]
+fn medici_city_slots_follow_bank_grand_bazaar_family_and_preserve_mixed_works() {
+    let (rules, mut game, city, district) = fixture("rome", "ottoman", "commercial_hub");
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("bank".into());
+    game.systems
+        .culture
+        .people_effects
+        .cities
+        .entry(city)
+        .or_default()
+        .insert(culture::CityBonusKind::MediciBankSlots, 2);
+    work(
+        &mut game,
+        city,
+        "bank",
+        0,
+        WorkKind::Art(culture::ArtKind::Sculpture),
+    );
+    work(&mut game, city, "bank", 1, WorkKind::Writing);
+    engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
+    for (index, work) in game.systems.culture.works.iter().enumerate() {
+        assert_eq!(
+            work.location,
+            Slot {
+                city,
+                building: "grand_bazaar".into(),
+                index: index as u8
+            }
+        );
+    }
+    assert_eq!(
+        culture::slots(&game, city)
+            .iter()
+            .filter(|slot| slot.building == "grand_bazaar")
+            .count(),
+        2
+    );
+    assert_eq!(culture::city_yields(&rules, &game, city).culture, 500);
+    assert!(culture::validate_state(&game).is_empty());
+    engine::transfer_city(&rules, &mut game, city, OLD).unwrap();
+    assert!(
+        game.systems
+            .culture
+            .works
+            .iter()
+            .all(|work| work.location.building() == Some("bank"))
+    );
+    assert_eq!(culture::city_yields(&rules, &game, city).culture, 500);
+}
+#[test]
+fn reserve_art_keeps_age_lock_and_artifact_fullness_has_explicit_reserve_profile() {
+    use c6_sim::action_space::{ActionFamily, Availability};
+    for kind in [
+        WorkKind::Art(culture::ArtKind::Landscape),
+        WorkKind::Artifact,
+    ] {
+        let (mut rules, mut game, city, district) = fixture("rome", "rome", "theater_square");
+        let original = if kind == WorkKind::Artifact {
+            "archaeological_museum"
+        } else {
+            "art_museum"
+        };
+        rules
+            .buildings
+            .insert("slotless_museum".into(), rules.buildings[original].clone());
+        rules.unique_content.insert(
+            "slotless_museum".into(),
+            UniqueContent {
+                constructible: true,
+                kind: ContentKind::Building,
+                civilization: Some("rome".into()),
+                leader: None,
+                replaces: Some(original.into()),
+            },
+        );
+        game.districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .install(original.into());
+        work(&mut game, city, original, 0, kind);
+        game.systems.culture.work_created_turn.insert(0, game.turn);
+        assert!(!culture::work_move_allowed(&game, 0));
+        engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
+        assert_eq!(
+            game.systems.culture.works[0].location,
+            WorkLocation::Reserve { owner: NEW }
+        );
+        let to = Slot {
+            city: game.players.get(NEW).unwrap().capital.unwrap(),
+            building: "palace".into(),
+            index: 0,
+        };
+        let command = culture::Command::MoveWork { work: 0, to };
+        let offered = |game: &Game| {
+            let observation = c6_sim::visibility::observe_with_rules(&rules, game, NEW).unwrap();
+            culture::action_options(&rules, &observation)
+                .iter()
+                .any(|family| {
+                    family.availability == Availability::Known
+                        && matches!(&family.choices,
+                    ActionFamily::Culture(commands) if commands.contains(&command))
+                })
+        };
+        let allowed = kind == WorkKind::Artifact;
+        assert_eq!(culture::work_move_allowed(&game, 0), allowed);
+        assert_eq!(
+            culture::validate(&rules, &game, NEW, &command).is_ok(),
+            allowed
+        );
+        assert_eq!(offered(&game), allowed);
+        game.turn += 10;
+        assert!(culture::work_move_allowed(&game, 0));
+        assert!(offered(&game));
+        culture::validate(&rules, &game, NEW, &command).unwrap();
+        culture::apply(&rules, &mut game, NEW, command);
+        assert_eq!(game.systems.culture.work_created_turn[&0], game.turn);
+    }
+}
+#[test]
+fn recipient_observation_has_final_identity_without_rewriting_hidden_previous_memories() {
+    let (rules, mut game, city, district) = fixture("greece", "rome", "acropolis");
+    let remembered = game.board.get(PlotId(66)).unwrap().clone();
+    game.players
+        .get_mut(OLD)
+        .unwrap()
+        .known_plots
+        .insert(PlotId(66), remembered);
+    game.players.get_mut(OLD).unwrap().visible.clear();
+    let memory = serde_json::to_value(&game.players.get(OLD).unwrap().known_plots).unwrap();
+    engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
+    assert_eq!(
+        serde_json::to_value(&game.players.get(OLD).unwrap().known_plots).unwrap(),
+        memory
+    );
+    assert_eq!(
+        game.players.get(OLD).unwrap().known_plots[&PlotId(66)].owner,
+        Some(OLD)
+    );
+    assert_eq!(game.board.get(PlotId(66)).unwrap().owner, Some(NEW));
+    let view = c6_sim::visibility::observe_with_rules(&rules, &game, NEW).unwrap();
+    let (_, seen) = view
+        .owned_districts
+        .iter()
+        .find(|(id, _)| *id == district)
+        .unwrap();
+    assert_eq!(seen.kind, "theater_square");
+    assert_eq!(seen.construction_cost, 237);
+}
+#[test]
+fn unsupported_automatic_rebellion_rejects_snapshot_and_end_turn_before_progress() {
+    let (mut rules, mut game, city, district) = fixture("mongolia", "rome", "encampment");
+    configuration_fixture::repair_state(&mut rules, &mut game, OLD);
+    configuration_fixture::repair_state(&mut rules, &mut game, NEW);
+    game.active_player = NEW;
+    // Both map to the Free Cities Stable; preserve the two distinct payments.
+    bank(&mut game, city, Production::Building("ordu".into()), 23);
+    bank(&mut game, city, Production::Building("stable".into()), 47);
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("ordu".into());
+    let pressure = add_city(&mut game, NEW, PlotId(64));
+    game.cities.get_mut(pressure).unwrap().population = 100;
+    game.cities.get_mut(city).unwrap().population = 1;
+    game.cities.get_mut(city).unwrap().loyalty = 0;
+    assert!(diplomacy::loyalty_change(&rules, &game, city) < 0);
+    let error = Simulator::new(Arc::new(rules.clone()), game.clone())
+        .err()
+        .unwrap();
+    assert!(
+        format!("{error:?}").contains("unsupported automatic city transfer"),
+        "{error:?}"
+    );
+    // Public Game can be manually edited after construction; checked commands
+    // must still reject before loyalty, payments, callbacks, RNG or the turn move.
+    let mut simulator = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let before = serde_json::to_value(&simulator.game).unwrap();
+    let error = simulator.execute(NEW, Command::EndTurn).unwrap_err();
+    assert!(
+        format!("{error:?}").contains("unsupported automatic city transfer"),
+        "{error:?}"
+    );
+    assert_eq!(serde_json::to_value(&simulator.game).unwrap(), before);
+}
+fn ready_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    use c6_sim::research::ResearchKind;
+    for kind in ResearchKind::ALL {
+        let player = game.players.get(actor).unwrap();
+        let key = kind
+            .definitions(rules)
+            .keys()
+            .find(|key| kind.available(rules, game, player, key))
+            .cloned()
+            .unwrap();
+        let track = if kind == ResearchKind::Technology {
+            &mut game.players.get_mut(actor).unwrap().research
+        } else {
+            &mut game.players.get_mut(actor).unwrap().civic_research
+        };
+        track.selected = Some(key);
+    }
+    for city in game.players.get(actor).unwrap().cities.clone() {
+        c6_sim::production::select(rules, game, city, Production::Unit("warrior".into())).unwrap();
+    }
+}
+#[test]
+fn ordinary_nonwrap_without_due_unrest_skips_global_rebellion_preflight() {
+    let (mut rules, mut game, city, district) = fixture("mongolia", "rome", "encampment");
+    configuration_fixture::repair_state(&mut rules, &mut game, OLD);
+    configuration_fixture::repair_state(&mut rules, &mut game, NEW);
+    ready_turn(&rules, &mut game, OLD);
+    bank(&mut game, city, Production::Building("ordu".into()), 23);
+    bank(&mut game, city, Production::Building("stable".into()), 47);
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("ordu".into());
+    let turn = game.turn;
+    let mut simulator = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    simulator.execute(OLD, Command::EndTurn).unwrap();
+    assert_eq!(simulator.game.turn, turn);
+    assert_eq!(simulator.game.active_player, NEW);
+    assert_eq!(simulator.game.cities.get(city).unwrap().owner, OLD);
+}
+#[test]
+fn due_unrest_nonwrap_rejects_unsupported_transfer_before_spy_rng_or_any_progress() {
+    use c6_sim::espionage::{Mission, MissionState, Spy};
+    let (mut rules, mut game, city, district) = fixture("rome", "mongolia", "encampment");
+    engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
+    let free = game.players.insert(Player {
+        kind: PlayerKind::FreeCities,
+        alive: true,
+        ..Default::default()
+    });
+    c6_sim::district_pricing::refresh(&rules, &mut game, free);
+    configuration_fixture::repair_state(&mut rules, &mut game, OLD);
+    configuration_fixture::repair_state(&mut rules, &mut game, NEW);
+    bank(&mut game, city, Production::Building("ordu".into()), 23);
+    bank(&mut game, city, Production::Building("stable".into()), 47);
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("ordu".into());
+    let spy = game.units.insert(Unit {
+        owner: OLD,
+        kind: "spy".into(),
+        plot: PlotId(65),
+        hp: 100,
+        ..Default::default()
+    });
+    game.players.get_mut(OLD).unwrap().units.push(spy);
+    game.systems.espionage.spies.insert(
+        spy,
+        Spy {
+            owner: OLD,
+            level: 0,
+            promotions: Default::default(),
+            promotion_pending: false,
+            sources_until: 0,
+            promotion_offers: Default::default(),
+            intel: vec![],
+            status: MissionState::Active {
+                city,
+                owner: NEW,
+                mission: Mission::FomentUnrest,
+                district: None,
+                due: game.turn,
+            },
+        },
+    );
+    // Free Cities remains later in the living roster even if the spy's host
+    // owner disappears, so this is the target-only, non-round demand path.
+    let mut simulator = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let before = serde_json::to_value(&simulator.game).unwrap();
+    let error = simulator.execute(OLD, Command::EndTurn).unwrap_err();
+    assert!(
+        format!("{error:?}").contains("unsupported automatic city transfer"),
+        "{error:?}"
+    );
+    assert_eq!(serde_json::to_value(&simulator.game).unwrap(), before);
+}
+#[test]
+fn ordinary_stock_round_end_turn_completes_loyalty_transfer_and_normalization() {
+    let (mut rules, mut game, city, district) = fixture("greece", "rome", "acropolis");
+    let pressure = add_city(&mut game, NEW, PlotId(64));
+    game.cities.get_mut(pressure).unwrap().population = 100;
+    game.cities.get_mut(city).unwrap().population = 1;
+    game.cities.get_mut(city).unwrap().loyalty = 0;
+    configuration_fixture::repair_state(&mut rules, &mut game, OLD);
+    configuration_fixture::repair_state(&mut rules, &mut game, NEW);
+    ready_turn(&rules, &mut game, NEW);
+    game.active_player = NEW;
+    let turn = game.turn;
+    let mut simulator = Simulator::new(Arc::new(rules), game).unwrap();
+    simulator.execute(NEW, Command::EndTurn).unwrap();
+    assert_eq!(simulator.game.turn, turn + 1);
+    let owner = simulator.game.cities.get(city).unwrap().owner;
+    assert_eq!(
+        simulator.game.players.get(owner).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    assert_eq!(
+        simulator.game.districts.get(district).unwrap().kind,
+        "theater_square"
+    );
+    assert_eq!(
+        simulator
+            .game
+            .districts
+            .get(district)
+            .unwrap()
+            .construction_cost,
+        237
+    );
+}

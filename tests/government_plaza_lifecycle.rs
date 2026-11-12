@@ -359,7 +359,7 @@ fn transfer_destroys_plaza_sites_buildings_work_slots_and_pending_investments() 
             city,
             building: building.into(),
             index: 0,
-        },
+        }.into(),
     };
     s.game
         .systems

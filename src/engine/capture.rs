@@ -2,6 +2,7 @@
 use crate::{ids::*, model::*, rules::Ruleset, systems::CaptureDisposition};
 
 pub(crate) fn validate(
+    rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     city: CityId,
@@ -20,7 +21,7 @@ pub(crate) fn validate(
         CaptureDisposition::Keep => Ok(()),
         CaptureDisposition::Raze if !crate::capital::is_protected(game, city) => Ok(()),
         CaptureDisposition::Liberate if c.founder != actor && game.players.contains(c.founder) => {
-            Ok(())
+            crate::captured_infrastructure::prepare(rules, game, city, c.founder).map(|_| ())
         }
         _ => Err("city disposition unavailable".into()),
     }

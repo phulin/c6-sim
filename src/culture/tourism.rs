@@ -10,7 +10,7 @@ pub fn themed(game: &Game, city: CityId, building: &str) -> bool {
         .enumerate()
         .filter(|(i, _)| !game.systems.culture.destroyed_works.contains(&(*i as u32)))
         .map(|(_, w)| w)
-        .filter(|w| w.location.city == city && w.location.building == building)
+        .filter(|w| w.location.city() == Some(city) && w.location.building() == Some(building))
         .collect();
     let capacity = slots(game, city)
         .iter()
@@ -85,13 +85,14 @@ fn work_base_yields(w: &Work) -> (i32, i32, i32) {
     }
 }
 fn effective_work_yields(game: &Game, w: &Work) -> (i32, i32, i32) {
+    let Some(slot) = w.location.slot() else { return (0, 0, 0); };
     if matches!(w.kind, WorkKind::Art(_))
-        && w.location.building == "art_museum"
+        && w.location.building() == Some("art_museum")
         && game.systems.culture.works.iter().any(|other| {
-            other.location.city == w.location.city
-                && other.location.building == w.location.building
+            other.location.slot().is_some_and(|other_slot| other_slot.city == slot.city
+                && other_slot.building == slot.building
                 && other.creator == w.creator
-                && other.location.index < w.location.index
+                && other_slot.index < slot.index)
         })
     {
         (100, 100, 0)
@@ -121,11 +122,12 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
         .iter()
         .enumerate()
         .filter(|(i, _)| !game.systems.culture.destroyed_works.contains(&(*i as u32)))
-        .filter(|(_, w)| w.location.city == city && building(game, city, &w.location.building))
+        .filter(|(_, w)| w.location.city() == Some(city) && w.location.building().is_some_and(|key| building(game, city, key)))
     {
+        let slot = w.location.slot().unwrap();
         out += product_yields(game, id as u32);
         let (c, _, f) = effective_work_yields(game, w);
-        let m = if themed(game, city, &w.location.building) {
+        let m = if themed(game, city, &slot.building) {
             2
         } else {
             1
@@ -272,20 +274,21 @@ fn tourism_sources_in(
         {
             continue;
         }
-        if !included(w.location.city)
-            || !owned(game, actor, w.location.city)
-            || !building(game, w.location.city, &w.location.building)
+        let Some(slot) = w.location.slot() else { continue; };
+        if !included(slot.city)
+            || w.location.owner(game) != Some(actor)
+            || !building(game, slot.city, &slot.building)
         {
             continue;
         }
         let mut n = i64::from(effective_work_yields(game, w).1)
-            * if themed(game, w.location.city, &w.location.building) {
+            * if themed(game, slot.city, &slot.building) {
                 2
             } else {
                 1
             };
         let mut percent =
-            100 + crate::diplomacy::great_work_tourism_percent(game, w.location.city, w.kind);
+            100 + crate::diplomacy::great_work_tourism_percent(game, slot.city, w.kind);
         match w.kind {
             WorkKind::Art(_) | WorkKind::Artifact => percent += art_tourism,
             WorkKind::Music => percent += music_tourism,
@@ -296,8 +299,8 @@ fn tourism_sources_in(
             percent += empire_bonus(game, actor, EmpireBonusKind::ArtifactTourism);
         }
         if w.kind == WorkKind::Relic {
-            n *= i64::from(reliquaries(game, w.location.city));
-            if game.world.wonders.get("st_basils_cathedral") == Some(&w.location.city) {
+            n *= i64::from(reliquaries(game, slot.city));
+            if game.world.wonders.get("st_basils_cathedral") == Some(&slot.city) {
                 percent += 100;
             }
         }
@@ -875,7 +878,7 @@ pub fn create_relic(game: &mut Game, owner: PlayerId, city: Option<CityId>) -> b
         kind: WorkKind::Relic,
         era,
         origin: owner,
-        location,
+        location: location.into(),
     });
     true
 }
@@ -902,7 +905,7 @@ pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureObse
             .enumerate()
             .filter(|(i, w)| {
                 !game.systems.culture.destroyed_works.contains(&(*i as u32))
-                    && owned(game, actor, w.location.city)
+                    && w.location.owner(game) == Some(actor)
             })
             .map(|(i, w)| (i as u32, w.clone()))
             .collect(),
@@ -984,6 +987,8 @@ pub fn work_move_allowed(game: &Game, work: u32) -> bool {
             .get(&work)
             .is_none_or(|&placed| game.turn.saturating_sub(placed) >= 10),
         WorkKind::Artifact => {
+            // Reserve artifacts have no physical museum whose fullness can gate movement.
+            if matches!(w.location, WorkLocation::Reserve { .. }) { return true; }
             game.systems
                 .culture
                 .works
@@ -991,13 +996,13 @@ pub fn work_move_allowed(game: &Game, work: u32) -> bool {
                 .enumerate()
                 .filter(|(i, w2)| {
                     !game.systems.culture.destroyed_works.contains(&(*i as u32))
-                        && w2.location.city == w.location.city
-                        && w2.location.building == w.location.building
+                        && w2.location.city() == w.location.city()
+                        && w2.location.building() == w.location.building()
                 })
                 .count()
-                == slots(game, w.location.city)
+                == slots(game, w.location.city().unwrap())
                     .iter()
-                    .filter(|s| s.building == w.location.building)
+                    .filter(|s| Some(s.building.as_str()) == w.location.building())
                     .count()
         }
         _ => true,
@@ -1020,7 +1025,7 @@ pub(crate) fn on_plot_owner_changed(game: &mut Game, plot: PlotId) {
 
 pub fn on_city_removed(game: &mut Game, city: CityId) {
     for (i, w) in game.systems.culture.works.iter().enumerate() {
-        if w.location.city == city {
+        if w.location.city() == Some(city) {
             game.systems.culture.destroyed_works.insert(i as u32);
         }
     }
@@ -1042,8 +1047,8 @@ pub fn observation_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
 /// works in removed building slots lost, using the existing culture tombstones.
 pub(crate) fn on_district_removed(game: &mut Game, district: &crate::model::District) {
     for (index, work) in game.systems.culture.works.iter().enumerate() {
-        if work.location.city == district.city
-            && district.buildings.is_installed(&work.location.building)
+        if work.location.city() == Some(district.city)
+            && work.location.building().is_some_and(|key| district.buildings.is_installed(key))
         {
             game.systems.culture.destroyed_works.insert(index as u32);
         }

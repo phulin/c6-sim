@@ -224,10 +224,10 @@ fn count(rules: &Ruleset, game: &Game, actor: PlayerId, metric: &Metric) -> u32 
             .culture
             .works
             .iter()
-            .filter(|w| {
-                game.cities
-                    .get(w.location.city)
-                    .is_some_and(|c| c.owner == actor)
+            .enumerate()
+            .filter(|(id, w)| {
+                !game.systems.culture.destroyed_works.contains(&(*id as u32))
+                    && w.location.owner(game) == Some(actor)
                     && w.kind == crate::culture::WorkKind::Artifact
             })
             .count() as u32,
@@ -236,10 +236,10 @@ fn count(rules: &Ruleset, game: &Game, actor: PlayerId, metric: &Metric) -> u32 
             .culture
             .works
             .iter()
-            .filter(|w| {
-                game.cities
-                    .get(w.location.city)
-                    .is_some_and(|c| c.owner == actor)
+            .enumerate()
+            .filter(|(id, w)| {
+                !game.systems.culture.destroyed_works.contains(&(*id as u32))
+                    && w.location.owner(game) == Some(actor)
             })
             .count() as u32,
         Parks => game

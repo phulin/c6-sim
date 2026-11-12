@@ -164,28 +164,15 @@ pub(crate) fn transfer_city(
         return Err("missing previous owner".into());
     }
 
+    // Preflight every fallible conversion before any gameplay mutation.
+    let normalization = crate::captured_infrastructure::prepare(rules, game, city, recipient)?;
     let previous_slots = [old_owner, recipient].map(|actor| {
         (
             actor,
             crate::ordinary_content::policy_slots(rules, game, actor).ok(),
         )
     });
-    let plazas: Vec<_> = game
-        .cities
-        .get(city)
-        .unwrap()
-        .districts
-        .iter()
-        .copied()
-        .filter(|id| {
-            game.districts
-                .get(*id)
-                .is_some_and(|d| crate::ordinary_content::government_plaza_district(rules, &d.kind))
-        })
-        .collect();
-    for district in plazas {
-        remove_district(rules, game, district);
-    }
+    let building_keys = crate::captured_infrastructure::apply(rules, game, normalization);
 
     // Recall Traders while their former home and the previous owner still exist.
     crate::trade::city_owner_changed(game, city);
@@ -199,6 +186,7 @@ pub(crate) fn transfer_city(
     state.governor = None;
     state.worked_plots.clear();
     crate::capital::city_gained(game, recipient, city);
+    crate::culture::normalize_captured_works(game, city, recipient, &building_keys);
     crate::production::owner_changed(game, city);
     claim_territory(game, city, recipient);
     // Infrastructure remains for ordinary third-party capture. Definitions may

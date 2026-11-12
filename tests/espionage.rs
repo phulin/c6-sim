@@ -435,7 +435,7 @@ fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
             city: away,
             building: "amphitheater".into(),
             index: 0,
-        },
+        }.into(),
     });
     establish(&r, &mut g, spy, away);
     act(
@@ -455,7 +455,7 @@ fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
         events.iter().any(|e| e.contains("success=true")),
         "{events:?}"
     );
-    assert_eq!(g.systems.culture.works[0].location.city, home);
+    assert_eq!(g.systems.culture.works[0].location.slot().unwrap().city, home);
     g.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::Ready {
         city: away,
         owner: PlayerId(1),

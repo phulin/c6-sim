@@ -119,7 +119,7 @@ pub fn validate(
         SystemCommand::Diplomacy(c) => crate::diplomacy::validate(rules, game, actor, c),
         SystemCommand::Environment(c) => crate::environment::validate(rules, game, actor, c),
         SystemCommand::ResolveCapturedCity { city, disposition } => {
-            crate::engine::capture::validate(game, actor, *city, *disposition)
+            crate::engine::capture::validate(rules, game, actor, *city, *disposition)
         }
         SystemCommand::DeclareWar { target } => crate::diplomacy::validate(
             rules,

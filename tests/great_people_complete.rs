@@ -320,7 +320,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                         city: c,
                         building: "palace".into(),
                         index: 0,
-                    },
+                    }.into(),
                 });
                 target = Target::District(site);
             }
@@ -883,7 +883,7 @@ fn culture_action_space_uses_observed_local_targets_and_work_locks() {
             city,
             building: "art_museum".into(),
             index: 0,
-        },
+        }.into(),
     });
     game.systems.culture.work_created_turn.insert(0, game.turn);
     let known = game

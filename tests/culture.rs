@@ -154,7 +154,7 @@ fn works_validate_slots_swaps_and_theming() {
                 city,
                 building: "art_museum".into(),
                 index: i as u8,
-            },
+            }.into(),
         });
     }
     assert!(culture::themed(&g, city, "art_museum"));
@@ -177,7 +177,7 @@ fn works_validate_slots_swaps_and_theming() {
             second: 1,
         },
     );
-    assert_eq!(g.systems.culture.works[0].location.index, 1);
+    assert_eq!(g.systems.culture.works[0].location.slot().unwrap().index, 1);
     let move_to_palace = Command::MoveWork {
         work: 0,
         to: Slot {
@@ -247,7 +247,7 @@ fn named_work_yield_exceptions_preserve_ordinary_gathering_storm_values() {
                 city,
                 building: "palace".into(),
                 index: 0,
-            },
+            }.into(),
         });
         assert_eq!(
             culture::city_yields(&rules, &game, city).culture,
@@ -275,7 +275,7 @@ fn tourism_rounds_each_rival_and_queries_preserve_state() {
             city,
             building: "amphitheater".into(),
             index: 0,
-        },
+        }.into(),
     });
     g.players
         .get_mut(actor)

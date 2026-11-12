@@ -15,10 +15,9 @@ fn occupied_museum_slots(game: &Game) -> impl Iterator<Item = &Slot> {
         .iter()
         .enumerate()
         .filter_map(|(id, work)| {
+            let slot = work.location.slot()?;
             (!game.systems.culture.destroyed_works.contains(&(id as u32))
-                && work.location.building == "archaeological_museum"
-                && work.location.index < 3)
-                .then_some(&work.location)
+                && slot.building == "archaeological_museum" && slot.index < 3).then_some(slot)
         })
 }
 

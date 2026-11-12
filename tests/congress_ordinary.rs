@@ -306,7 +306,7 @@ fn heritage_multiplies_and_suppresses_live_tourism_with_other_modifiers() {
             city: id,
             building: "amphitheater".into(),
             index: 0,
-        },
+        }.into(),
     });
     let before = culture::tourism(&rules, &game, ACTOR);
     assert!(before > 0);

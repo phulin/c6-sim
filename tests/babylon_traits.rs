@@ -852,7 +852,7 @@ fn shared_ninu_eligibility_honors_exclusions_replacements_and_placement() {
     }
 }
 #[test]
-fn capture_retains_palgum_and_does_not_consume_or_reward_ninu_history() {
+fn capture_normalizes_palgum_without_consuming_or_rewarding_ninu_history() {
     let (mut s, city) = fixture();
     let a = PlayerId(0);
     let other = s.game.players.insert(Player {
@@ -870,6 +870,7 @@ fn capture_retains_palgum_and_does_not_consume_or_reward_ninu_history() {
         .install("palgum".into());
     let d = install_district(&mut s, city, "campus");
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, city, other).unwrap();
+    assert!(s.game.districts.get(center).unwrap().buildings.is_installed("water_mill"));
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, city, a).unwrap();
     let before = s.game.players.get(a).unwrap().unassigned_envoys;
     civ::on_event(

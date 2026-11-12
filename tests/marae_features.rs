@@ -254,7 +254,7 @@ fn installed_definitions_and_damage_control_bonuses_without_rng() {
 }
 
 #[test]
-fn captured_marae_uses_current_owner_flight_and_replaces_amphitheater_benefits() {
+fn captured_marae_normalizes_to_recipient_amphitheater() {
     let (r, mut g, city, _) = fixture();
     assert_eq!(r.buildings["marae"].maintenance, 0);
     assert_eq!(r.buildings["marae"].yields, Yields::ZERO);
@@ -271,10 +271,10 @@ fn captured_marae_uses_current_owner_flight_and_replaces_amphitheater_benefits()
     assert_eq!(culture::tourism_sources(&r, &g, PlayerId(0)).secular, 0);
     assert_eq!(culture::tourism_sources(&r, &g, PlayerId(1)).secular, 0);
     fly(&mut g, PlayerId(1));
-    assert_eq!(culture::tourism_sources(&r, &g, PlayerId(1)).secular, 100);
+    assert_eq!(culture::tourism_sources(&r, &g, PlayerId(1)).secular, 0);
     assert_eq!(
         traits::contextual_plot_yields(&r, &g, PlotId(66)).faith,
-        100
+        0
     );
 }
 

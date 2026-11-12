@@ -103,7 +103,7 @@ fn writing(g: &mut Game, city: CityId) {
             city,
             building: "amphitheater".into(),
             index: 0,
-        },
+        }.into(),
     });
 }
 fn pressure(r: &Ruleset, g: &Game, target: u32) -> i64 {

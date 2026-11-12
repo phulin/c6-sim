@@ -51,7 +51,7 @@ fn work(g: &mut Game, city: CityId, building: &str, index: u8, kind: WorkKind) {
             city,
             building: building.into(),
             index,
-        },
+        }.into(),
     });
 }
 fn district(g: &mut Game, city: CityId, kind: &str, building: &str) -> DistrictId {
@@ -227,7 +227,7 @@ fn moves_capture_and_custom_trait_definitions_follow_current_owner_and_location(
     g.players.get_mut(foreign).unwrap().leader = "trajan".into();
     engine::transfer_city(&r, &mut g, city, foreign).unwrap();
     assert_eq!(culture::city_yields(&r, &g, city).faith, 400);
-    assert_eq!(g.systems.culture.works[0].location.city, city);
+    assert_eq!(g.systems.culture.works[0].location.slot().unwrap().city, city);
     let mut custom = r.civilizations["rome"].clone();
     custom.abilities.push(Ability::Rule(Trait::Nkisi));
     r.civilizations.insert("custom_nkisi".into(), custom);

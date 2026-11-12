@@ -291,7 +291,7 @@ fn pillage_placed_district_and_capture_use_current_physical_source() {
     let d = sim.game.districts.get_mut(campus).unwrap();
     d.construction = ConstructionStatus::Complete;
     d.buildings.set_pillaged("navigation_school", false);
-    // Captured physical buildings work for the new owner regardless of identity.
+    // Foreign replacement becomes the recipient base; custom definitions remain authoritative.
     let new_owner = sim
         .game
         .players
@@ -299,12 +299,12 @@ fn pillage_placed_district_and_capture_use_current_physical_source() {
         .find(|p| *p != sim.game.active_player)
         .unwrap();
     c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, new_owner).unwrap();
-    assert_eq!(terrain_science(&sim, city), 200);
+    assert_eq!(terrain_science(&sim, city), 0);
     assert_eq!(
         unit_production_breakdown(&sim.rules, &sim.game, city, "galley", 100)
             .unwrap()
             .percent,
-        25
+        0
     );
     sim.game
         .districts
