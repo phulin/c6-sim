@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator, action_space,
     content::stock_ruleset,
@@ -236,7 +238,9 @@ fn policy_stacks_and_transfer_or_upgrade_never_grants_midturn_movement() {
     p.government = "democracy".into();
     p.government_history = c6_sim::government::initial_history(&p.government);
     p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &p.government);
+    p.civics.insert("mercantilism".into());
     p.policies.insert("logistics".into());
+    configuration_fixture::repair(&mut s, A);
     activate(&mut s);
     assert_eq!(budget(&s, id), Mp::from_whole(5));
     c6_sim::engine::transfer_unit(&s.rules, &mut s.game, id, B).unwrap();

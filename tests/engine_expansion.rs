@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     civilization::{Ability, CivilizationSelection},
     engine::{Command, Currency, Simulator},
@@ -236,6 +238,7 @@ fn spy_escape_is_a_mandatory_external_decision() {
     p.civic_research = Default::default();
     p.civic_research.selected = Some("future_civic".into());
     let home = p.cities[0];
+    configuration_fixture::repair(&mut s, actor);
     s.execute(
         actor,
         Command::SetProduction {

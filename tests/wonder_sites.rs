@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     engine::{Command, Simulator},
     ids::*,
@@ -254,7 +256,7 @@ fn required_marsh_is_consumed_but_admission_survives_switch_and_completion() {
 
 #[test]
 fn chichen_retains_its_prerequisite_rainforest_across_finish() {
-    let (rules, mut game, actor, city, plot) = fixture();
+    let (mut rules, mut game, actor, city, plot) = fixture();
     let p = game.board.get_mut(plot).unwrap();
     p.feature = Some(Feature::Rainforest);
     p.original_vegetation = OriginalVegetation::Intact(VegetationKind::Rainforest);
@@ -268,6 +270,7 @@ fn chichen_retains_its_prerequisite_rainforest_across_finish() {
         .unwrap()
         .technologies
         .insert("bronze_working".into());
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
     let order = wonder("chichen_itza", plot);
     select(&rules, &mut game, city, order.clone());
     assert_eq!(

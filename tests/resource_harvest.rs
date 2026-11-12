@@ -517,6 +517,17 @@ fn progression_uses_the_more_advanced_installed_research_tree() {
             .max(completed * 100 / sim.rules.civics.len());
         let expected = 4000 * (100 + 9 * progress as i32) / 100;
         let gold = p.gold;
+        let choices = sim.decision().action_space;
+        if let Some(policies) = choices.families.iter().find_map(|family| {
+            if let c6_sim::action_space::ActionFamily::PolicyLoadout(options) = &family.choices {
+                options.first_change()
+            } else {
+                None
+            }
+        }) {
+            sim.execute(actor, Command::SetPolicies { policies })
+                .unwrap();
+        }
         sim.execute(actor, command(builder, city)).unwrap();
         assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + expected);
     }

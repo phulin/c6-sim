@@ -1,4 +1,6 @@
 //! Public-rule Ordu scenarios in the approximate simulator; no native parity claim.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     civilization::{self, ContentKind},
     engine::{self, Command, Currency, Simulator},
@@ -319,6 +321,7 @@ fn upgrades_merges_and_snapshots_retain_movement_without_stacking() {
         .unwrap()
         .civics
         .insert("nationalism".into());
+    configuration_fixture::repair(&mut sim, PlayerId(0));
     sim.execute(
         PlayerId(0),
         Command::System(SystemCommand::Tactics(tactics::Command::FormFormation {
@@ -484,6 +487,7 @@ fn instruction_is_not_retroactive_and_formation_inherits_consumed_gift() {
         .unwrap()
         .civics
         .insert("nationalism".into());
+    configuration_fixture::repair(&mut sim, PlayerId(0));
     sim.execute(
         PlayerId(0),
         Command::System(SystemCommand::Tactics(tactics::Command::FormFormation {

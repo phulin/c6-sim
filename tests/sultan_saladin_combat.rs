@@ -1,4 +1,6 @@
 //! Public-description coverage for an independent approximate combat model.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
     culture::EmpireBonusKind,
@@ -11,7 +13,7 @@ use c6_sim::{
 use std::sync::Arc;
 
 fn fixture(sea: bool) -> (Ruleset, Game) {
-    let rules = stock_ruleset();
+    let mut rules = stock_ruleset();
     let mut game = new_game(
         &rules,
         GameConfig {
@@ -50,6 +52,12 @@ fn fixture(sea: bool) -> (Ruleset, Game) {
         plot.improvement = None;
     }
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    for actor in [PlayerId(0), PlayerId(1), PlayerId(2)] {
+        configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    }
+    for (_, player) in game.players.iter_mut() {
+        player.visible = game.board.ids().collect();
+    }
     (rules, game)
 }
 fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId) -> UnitId {

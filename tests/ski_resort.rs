@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator, city_economy, culture,
     ids::*,
@@ -63,6 +65,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
         .unwrap()
         .civics
         .insert("professional_sports".into());
+    configuration_fixture::repair(&mut sim, actor);
     reveal(&mut sim);
     (sim, actor, city, builder, target)
 }

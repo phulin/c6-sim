@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
     espionage::{self, Command, EscapeRoute, Mission, MissionState, Promotion},
@@ -693,7 +695,7 @@ fn research_history_records_effect_success_and_defender_kills_only() {
 
 #[test]
 fn city_sources_and_mission_clocks_apply_to_the_correct_owner_and_scope() {
-    let (r, mut g, spy, home, away, district) = fixture();
+    let (mut r, mut g, spy, home, away, district) = fixture();
     let actor = PlayerId(0);
     let second = g.units.insert(g.units.get(spy).unwrap().clone());
     g.players.get_mut(actor).unwrap().units.push(second);
@@ -703,6 +705,7 @@ fn city_sources_and_mission_clocks_apply_to_the_correct_owner_and_scope() {
         .unwrap()
         .policies
         .insert("machiavellianism".into());
+    configuration_fixture::neutral_government(&mut r, &mut g, actor, [0, 0, 1, 0]);
     for agent in [spy, second] {
         act(
             &r,
@@ -998,7 +1001,7 @@ fn foment_unrest_triggers_ordinary_rebellion_at_zero_loyalty() {
 
 #[test]
 fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptography() {
-    use c6_sim::{Command as EngineCommand, Simulator};
+    use c6_sim::Simulator;
     let (rules, mut game, spy, home, away, district) = fixture();
     let actor = PlayerId(0);
     let defender = PlayerId(1);
@@ -1021,27 +1024,20 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
         rules: std::sync::Arc::new(rules),
         game,
     };
-    let query_rules = sim.rules.clone();
     let mission = Mission::StealTechBoost;
-    let estimate = |game: &Game| {
-        espionage::success_probability(&query_rules, game, spy, mission, Some(district))
-    };
-    let base_probability = estimate(&sim.game);
-    sim.execute(
+    let base_probability =
+        espionage::success_probability(&sim.rules, &sim.game, spy, mission, Some(district));
+    configuration_fixture::select(&mut sim,
         actor,
-        EngineCommand::SetPolicies {
-            policies: [
+        &[
                 "cryptography",
                 "machiavellianism",
                 "nuclear_espionage",
                 "future_counter_science",
-            ]
-            .map(String::from)
-            .to_vec(),
-        },
-    )
-    .unwrap();
-    assert_eq!(estimate(&sim.game), base_probability + 12);
+            ],
+    );
+    assert_eq!(
+        espionage::success_probability(&sim.rules, &sim.game, spy, mission, Some(district)), base_probability + 12);
     assert!(espionage::observe(&sim.rules, &sim.game, actor).unrestricted_promotions);
     sim.game.cities.get_mut(home).unwrap().production = Some(Production::Unit("spy".into()));
     assert_eq!(
@@ -1053,14 +1049,14 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
         game: sim.game.clone(),
     };
     protected.game.active_player = defender;
-    protected
-        .execute(
-            defender,
-            EngineCommand::SetPolicies {
-                policies: vec!["cryptography".into()],
-            },
-        )
-        .unwrap();
+    configuration_fixture::select(&mut protected, defender, &["cryptography"]);
+    // Both comparison arms use the same installed neutral fixture definitions.
+    sim.rules = protected
+        .rules.clone();
+    let query_rules = sim.rules.clone();
+    let estimate = |game: &Game| {
+        espionage::success_probability(&query_rules, game, spy, mission, Some(district))
+    };
     assert_eq!(estimate(&protected.game), estimate(&sim.game));
     assert_eq!(
         serde_json::to_value(espionage::observe(&protected.rules, &protected.game, actor)).unwrap(),

@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, GameConfig, Simulator,
     diplomacy::{Alliance, AllianceKind},
@@ -360,6 +362,14 @@ fn outside_home_healing_policy_stays_home_only_even_in_friendly_land() {
             .unwrap()
             .policies
             .insert("twilight_valor".into());
+        sim.game.world.era = c6_sim::model::Era::Classical;
+        sim.game.systems.environment.eras.get_mut(&a).unwrap().age = c6_sim::environment::Age::Dark;
+        configuration_fixture::neutral_government(
+            Arc::make_mut(&mut sim.rules),
+            &mut sim.game,
+            a,
+            [0, 0, 0, 1],
+        );
         sim.game.units.get_mut(u).unwrap().hp = 40;
         recover_next_activation(&mut sim, a, cs);
         assert_eq!(

@@ -92,3 +92,50 @@ pub fn select(s: &mut Simulator, actor: PlayerId, requested: &[&str]) {
             .unwrap();
     }
 }
+
+/// Complete a raw-state fixture through the same checked external selection.
+/// Call during fixture setup, before taking observations/RNG baselines or queuing tested callbacks.
+#[allow(dead_code)]
+pub fn repair_state(
+    rules: &mut c6_sim::rules::Ruleset,
+    game: &mut c6_sim::model::Game,
+    actor: PlayerId,
+) {
+    let active = game.active_player;
+    let mut sim = Simulator {
+        rules: std::sync::Arc::new(rules.clone()),
+        game: game.clone(),
+    };
+    sim.game.active_player = actor;
+    repair(&mut sim, actor);
+    sim.game.active_player = active;
+    *rules = (*sim.rules).clone();
+    *game = sim.game;
+}
+
+/// Declare a controlled, benefit-free government for isolated card-effect fixtures.
+/// Capacity remains installed rules data and is still checked normally.
+#[allow(dead_code)]
+pub fn neutral_government(
+    rules: &mut c6_sim::rules::Ruleset,
+    game: &mut c6_sim::model::Game,
+    actor: PlayerId,
+    slots: [u32; 4],
+) {
+    let key = format!("fixture_neutral_government_{}", actor.0);
+    rules.governments.insert(
+        key.clone(),
+        c6_sim::rules::GovernmentDef {
+            military_slots: slots[0],
+            economic_slots: slots[1],
+            diplomatic_slots: slots[2],
+            wildcard_slots: slots[3],
+            ..Default::default()
+        },
+    );
+    let p = game.players.get_mut(actor).unwrap();
+    p.government_history = c6_sim::government::initial_history(&key);
+    p.last_adopted_government_by_tier = Default::default();
+    p.government_phase = Default::default();
+    p.government = key;
+}

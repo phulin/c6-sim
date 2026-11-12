@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
     engine::{Command as EngineCommand, Simulator},
@@ -681,7 +683,7 @@ fn tactical_observation_families_preserve_unknown_targets_and_gate_owned_choices
 
 #[test]
 fn formation_preserves_consumed_levels_and_one_complete_experience_source() {
-    let (r, mut g) = fixture();
+    let (mut r, mut g) = fixture();
     let survivor = unit(&mut g, 0, "warrior", PlotId(0));
     let consumed = unit(&mut g, 0, "warrior", PlotId(1));
     g.players
@@ -689,6 +691,7 @@ fn formation_preserves_consumed_levels_and_one_complete_experience_source() {
         .unwrap()
         .civics
         .insert("nationalism".into());
+    configuration_fixture::repair_state(&mut r, &mut g, PlayerId(0));
     {
         let a = g.units.get_mut(survivor).unwrap();
         a.hp = 20;

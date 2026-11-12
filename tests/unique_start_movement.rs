@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator, action_space,
     content::stock_ruleset,
@@ -241,6 +243,10 @@ fn conditional_readiness_stacks_with_friendly_and_enemy_policy_bonuses() {
         player.government_history = c6_sim::government::initial_history(&player.government);
         player.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &player.government);
         player.policies = [policy.into()].into();
+        player
+            .civics
+            .insert(s.rules.policies[policy].requirements.civic.clone().unwrap());
+        configuration_fixture::repair(&mut s, A);
         s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(owner);
         s.game.diplomacy.relation_mut(A, B).at_war = true;
         activate(&mut s);
@@ -319,7 +325,9 @@ fn fresh_production_and_purchase_assign_the_same_initial_readiness() {
         p.leader = "cleopatra".into();
         p.technologies.insert("wheel".into());
         p.gold = 1_000_000;
+        p.civics.insert("mercantilism".into());
         p.policies.insert("logistics".into());
+        configuration_fixture::repair(&mut s, A);
         let item = Production::Unit("maryannu_chariot_archer".into());
         if purchase {
             s.execute(

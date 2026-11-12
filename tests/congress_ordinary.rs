@@ -856,22 +856,39 @@ fn negative_ideology_preserves_foreign_commitments_and_yields_their_policy_choic
             .validate(
                 foreign,
                 &EngineCommand::SetGovernment {
-                    government: "chiefdom".into(),
+                    government: "chiefdom".into()
                 }
+            )
+            .is_ok()
+    );
+    // Government adoption is an allowed alternative; a sparse empty policy target is not.
+    let unchanged = serde_json::to_value(&simulator.game).unwrap();
+    assert!(
+        simulator
+            .execute(foreign, EngineCommand::SetPolicies { policies: vec![] }
             )
             .is_err()
     );
+    assert_eq!(unchanged, serde_json::to_value(&simulator.game).unwrap()
+    );
     simulator
-        .execute(foreign, EngineCommand::SetPolicies { policies: vec![] })
+        .execute(foreign, EngineCommand::SetPolicies { policies: vec![
+                    "god_king".into(),
+                    "urban_planning".into(),
+                    "charismatic_leader".into(),
+                ],
+            },
+        )
         .unwrap();
-    assert!(
+    assert_eq!(
         simulator
             .game
             .players
             .get(foreign)
             .unwrap()
             .policies
-            .is_empty()
+            .len(),
+        3
     );
     assert!(
         !simulator

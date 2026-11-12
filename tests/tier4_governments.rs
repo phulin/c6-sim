@@ -1,4 +1,6 @@
 //! Public-reference approximate Gathering Storm governments; no native parity claim.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator, culture, environment,
     ids::*,
@@ -103,6 +105,7 @@ fn district(s: &mut Simulator, city: CityId, plot: PlotId, key: &str) -> Distric
     id
 }
 fn order(s: &mut Simulator, city: CityId, item: Production) {
+    configuration_fixture::repair(s, s.game.active_player);
     s.execute(
         s.game.active_player,
         Command::SetProduction {

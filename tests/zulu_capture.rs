@@ -1,4 +1,6 @@
 //! Synthetic public-documentation profile; no native parity claim.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     civilization::{Ability, traits::Trait},
     engine::{AttackMode, AttackTarget, Command, Simulator},
@@ -11,7 +13,7 @@ use c6_sim::{
 use std::sync::Arc;
 
 fn scenario(naval: bool, size: u8, civics: &[&str]) -> (Simulator, UnitId, CityId) {
-    let r = Ruleset::stock();
+    let mut r = Ruleset::stock();
     let mut g = new_game(
         &r,
         GameConfig {
@@ -100,6 +102,7 @@ fn scenario(naval: bool, size: u8, civics: &[&str]) -> (Simulator, UnitId, CityI
         )
         .unwrap();
     }
+    configuration_fixture::repair_state(&mut r, &mut g, PlayerId(0));
     (
         Simulator {
             rules: Arc::new(r),

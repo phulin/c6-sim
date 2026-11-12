@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator, action_space,
     content::stock_ruleset,
@@ -204,6 +206,12 @@ fn logistics_and_escorts_use_chariot_activation_budget() {
                 .unwrap()
                 .policies
                 .insert("logistics".into());
+            s.game.players
+                .get_mut(A)
+                .unwrap()
+                .civics
+                .insert("mercantilism".into());
+            configuration_fixture::repair(&mut s, A);
             s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(A);
             let peer = mobility.map(|lend| {
                 Arc::make_mut(&mut s.rules)

@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, Simulator,
     action_space::{self, ActionFamily},
@@ -34,10 +36,16 @@ fn fixture() -> Simulator {
             .met
             .extend([ACTOR, PARTNER, ENEMY, CS].into_iter().filter(|b| *b != a));
     }
-    Simulator {
+    let mut sim = Simulator {
         rules: rules.into(),
         game,
+    };
+    for actor in [ACTOR, PARTNER, ENEMY] {
+        sim.game.active_player = actor;
+        configuration_fixture::repair(&mut sim, actor);
     }
+    sim.game.active_player = ACTOR;
+    sim
 }
 fn proposal(enemy: PlayerId, casus: CasusBelli) -> Command {
     let terms = Terms {

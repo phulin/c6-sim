@@ -1,4 +1,6 @@
 //! Independent public-rule profile; these are simulator regressions, not native parity.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -441,6 +443,7 @@ fn clearing_producer_preserves_callback_state_and_research_event_fifo() {
     p.technologies.insert("pottery".into());
     p.civics.insert("code_of_laws".into());
     p.civics.insert("craftsmanship".into());
+    configuration_fixture::repair(&mut s, A);
     let price =
         research::full_cost(&s.rules, &s.game, ResearchKind::Civic, "military_tradition").unwrap();
     s.game

@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, Simulator,
     engine::{Obligation, complete_city_production, transfer_city},
@@ -123,6 +125,10 @@ fn end_turn(sim: &mut Simulator, actor: PlayerId) {
         let Some(obligation) = decision.mandatory.first() else {
             break;
         };
+        if *obligation == Obligation::PolicyLoadout {
+            configuration_fixture::repair(sim, actor);
+            continue;
+        }
         let command = decision
             .legal_commands
             .into_iter()

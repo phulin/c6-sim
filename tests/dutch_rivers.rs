@@ -1,4 +1,6 @@
 //! Public-rule simulator regressions; these do not establish native game parity.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, Simulator,
     civilization::{Ability, ContentKind, UniqueContent, traits::Trait},
@@ -665,6 +667,7 @@ fn claiming_park_land_dissolves_the_partial_park_and_its_live_rewards() {
     });
     sim.game.players.get_mut(FOREIGN).unwrap().units.push(unit);
     sim.game.active_player = FOREIGN;
+    configuration_fixture::repair(&mut sim, FOREIGN);
     sim.execute(
         FOREIGN,
         Command::System(SystemCommand::Culture(culture::Command::FoundPark {

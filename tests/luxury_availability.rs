@@ -1,4 +1,6 @@
 //! Approximate public-rule luxury connections and commitments; no native parity claim.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command as EngineCommand, MovementPoints, Simulator,
     diplomacy::{self as d, Command, Terms},
@@ -80,6 +82,11 @@ fn fixture() -> (Simulator, CityId, UnitId, PlotId) {
         sim.game.players.get_mut(PlayerId(id)).unwrap().met =
             (0..4).filter(|j| *j != id).map(PlayerId).collect();
     }
+    for owner in [PlayerId(0), PlayerId(1), PlayerId(2)] {
+        sim.game.active_player = owner;
+        configuration_fixture::repair(&mut sim, owner);
+    }
+    sim.game.active_player = actor;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (sim, city, builder, plot)
 }

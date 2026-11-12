@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     city_economy as economy,
     civilization::traits::Trait,
@@ -93,6 +95,8 @@ fn explains_stacked_housing_and_recomputes_when_water_and_ownership_change() {
     owner
         .policies
         .extend(["local_zoning".into(), "insulae".into()]);
+    owner.civics.insert("games_and_recreation".into());
+    configuration_fixture::neutral_government(&mut rules, &mut game, player, [0, 2, 0, 0]);
     let c = game.cities.get_mut(city).unwrap();
     c.housing_bonus = 1;
     c.modifiers.extend([

@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     air::{self, Base, Command, Device, Launcher, Target},
     content::stock_ruleset,
@@ -568,7 +570,7 @@ fn airlift_is_discovered_and_transports_a_linked_land_pair_with_fractional_movem
         engine::{GameEvent, Simulator},
         tactics,
     };
-    let (r, mut g) = fixture();
+    let (mut r, mut g) = fixture();
     airport(&mut g, 0, 0, 2);
     let destination = airport(&mut g, 0, 8, 9);
     let soldier = unit(&mut g, 0, "warrior", 0);
@@ -590,6 +592,7 @@ fn airlift_is_discovered_and_transports_a_linked_land_pair_with_fractional_movem
         .unwrap()
         .civics
         .insert("rapid_deployment".into());
+    configuration_fixture::repair_state(&mut r, &mut g, PlayerId(0));
     let companion = g.units.get_mut(civilian).unwrap();
     companion.movement = MovementPoints::from_quarters(1);
     companion.standing_order = c6_sim::model::StandingOrder::Sleep;
@@ -634,7 +637,7 @@ fn airlift_is_discovered_and_transports_a_linked_land_pair_with_fractional_movem
 #[test]
 fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
     use c6_sim::MovementPoints;
-    let (r, mut g) = fixture();
+    let (mut r, mut g) = fixture();
     let actor = PlayerId(0);
     let source = airport(&mut g, 0, 0, 2);
     let destination = airport(&mut g, 0, 8, 9);
@@ -650,19 +653,20 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
     let ship = unit(&mut g, 0, "galley", 0);
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let order = airlift_order(soldier, destination, 8);
-    let rejected = |game: &Game, command: &Command| {
-        assert!(!airlift_advertised(&r, game, command));
-        assert!(air::validate(&r, game, actor, command).is_err());
+    let rejected = |rules: &Ruleset, game: &Game, command: &Command| {
+        assert!(!airlift_advertised(rules, game, command));
+        assert!(air::validate(rules, game, actor, command).is_err());
     };
-    rejected(&g, &order);
+    rejected(&r, &g, &order);
     g.players
         .get_mut(actor)
         .unwrap()
         .civics
         .insert("rapid_deployment".into());
+    configuration_fixture::repair_state(&mut r, &mut g, PlayerId(0));
     assert!(airlift_advertised(&r, &g, &order));
-    rejected(&g, &airlift_order(soldier, source, 2));
-    rejected(&g, &airlift_order(soldier, foreign, 15));
+    rejected(&r, &g, &airlift_order(soldier, source, 2));
+    rejected(&r, &g, &airlift_order(soldier, foreign, 15));
     g.diplomacy.relation_mut(actor, PlayerId(1)).at_war = false;
     g.systems.diplomacy.alliances.insert(
         Diplomacy::key(actor, PlayerId(1)),
@@ -676,11 +680,11 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
         },
     );
     assert!(c6_sim::diplomacy::alliance(&g, actor, PlayerId(1)).is_some());
-    rejected(&g, &airlift_order(soldier, foreign, 15));
-    rejected(&g, &airlift_order(soldier, destination, 18));
-    rejected(&g, &airlift_order(soldier, destination, 10));
-    rejected(&g, &airlift_order(soldier, destination, 9));
-    rejected(&g, &airlift_order(ship, destination, 8));
+    rejected(&r, &g, &airlift_order(soldier, foreign, 15));
+    rejected(&r, &g, &airlift_order(soldier, destination, 18));
+    rejected(&r, &g, &airlift_order(soldier, destination, 10));
+    rejected(&r, &g, &airlift_order(soldier, destination, 9));
+    rejected(&r, &g, &airlift_order(ship, destination, 8));
 
     g.units.get_mut(occupant).unwrap().plot = PlotId(11);
     assert!(airlift_advertised(
@@ -693,14 +697,14 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
         .unwrap()
         .buildings
         .set_pillaged("airport", true);
-    rejected(&g, &order);
+    rejected(&r, &g, &order);
     g.districts
         .get_mut(destination)
         .unwrap()
         .buildings
         .set_pillaged("airport", false);
     g.districts.get_mut(source).unwrap().pillaged = true;
-    rejected(&g, &order);
+    rejected(&r, &g, &order);
     g.districts.get_mut(source).unwrap().pillaged = false;
     g.districts
         .get_mut(source)
@@ -711,28 +715,28 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
         kind: "airstrip".into(),
         pillaged: false,
     });
-    rejected(&g, &order);
+    rejected(&r, &g, &order);
     g.districts
         .get_mut(source)
         .unwrap()
         .buildings
         .install("airport".into());
     g.players.get_mut(actor).unwrap().visible.remove(&PlotId(8));
-    rejected(&g, &order);
+    rejected(&r, &g, &order);
     g.players.get_mut(actor).unwrap().visible.insert(PlotId(8));
     g.systems.tactics.liberation.insert(soldier, PlayerId(1));
     assert!(air::validate(&r, &g, actor, &order).is_err());
     g.systems.tactics.liberation.remove(&soldier);
     g.units.get_mut(soldier).unwrap().movement = MovementPoints::ZERO;
-    rejected(&g, &order);
+    rejected(&r, &g, &order);
     g.units.get_mut(soldier).unwrap().movement = MovementPoints::ONE;
     g.units.get_mut(soldier).unwrap().embarked = true;
-    rejected(&g, &order);
+    rejected(&r, &g, &order);
 }
 
 #[test]
 fn concealed_landing_blocker_does_not_change_airlift_admission() {
-    let (r, mut g) = fixture();
+    let (mut r, mut g) = fixture();
     let actor = PlayerId(0);
     airport(&mut g, 0, 0, 2);
     let destination = airport(&mut g, 0, 8, 9);
@@ -742,6 +746,7 @@ fn concealed_landing_blocker_does_not_change_airlift_admission() {
         .unwrap()
         .civics
         .insert("rapid_deployment".into());
+    configuration_fixture::repair_state(&mut r, &mut g, PlayerId(0));
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let order = airlift_order(soldier, destination, 9);
     let choices = air::legal_commands(&r, &g, actor);
@@ -788,7 +793,7 @@ fn concealed_landing_blocker_does_not_change_airlift_admission() {
 #[test]
 fn airlift_escort_abort_is_atomic_and_known_exhaustion_is_rejected() {
     use c6_sim::{MovementPoints, tactics};
-    let (r, mut g) = fixture();
+    let (mut r, mut g) = fixture();
     let actor = PlayerId(0);
     airport(&mut g, 0, 0, 2);
     let destination = airport(&mut g, 0, 8, 9);
@@ -808,6 +813,7 @@ fn airlift_escort_abort_is_atomic_and_known_exhaustion_is_rejected() {
         .unwrap()
         .civics
         .insert("rapid_deployment".into());
+    configuration_fixture::repair_state(&mut r, &mut g, PlayerId(0));
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let order = airlift_order(civilian, destination, 9);
     g.units.get_mut(soldier).unwrap().movement = MovementPoints::ZERO;

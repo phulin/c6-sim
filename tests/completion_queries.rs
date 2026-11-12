@@ -1,4 +1,6 @@
 //! Derived values respond to current authoritative state without consuming RNG.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     diplomacy::{Alliance, AllianceKind},
     hex::Board,
@@ -331,6 +333,11 @@ fn pantheon_and_policy_share_adjacency_and_preserve_non_adjacency_yields() {
         .unwrap()
         .policies
         .insert("scripture".into());
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .civics
+        .insert("theology".into());
     assert_eq!(
         query::district_adjacency(&rules, &game, plot, "holy_site"),
         ordinary.scale_percent(200)
@@ -684,6 +691,11 @@ fn rationalism_scales_both_base_and_powered_research_lab_yields() {
         .unwrap()
         .policies
         .insert("rationalism".into());
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .civics
+        .insert("enlightenment".into());
     assert_eq!(
         c6_sim::environment::city_yield_adjustment(&rules, &game, city_id).science,
         750
@@ -788,7 +800,7 @@ fn shared_terrain_capabilities_preserve_entry_rules_without_implying_border_acce
 }
 
 fn construction_fixture() -> (Ruleset, Game, PlayerId, CityId) {
-    let (rules, mut game, actor, _) = fixture();
+    let (mut rules, mut game, actor, _) = fixture();
     let center = PlotId(65);
     let id = city(&mut game, actor, center);
     game.cities.get_mut(id).unwrap().population = 7;
@@ -819,6 +831,7 @@ fn construction_fixture() -> (Ruleset, Game, PlayerId, CityId) {
     player.civics = rules.civics.keys().cloned().collect();
     player.gold = 1_000_000;
     player.faith = 1_000_000;
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
     reveal_construction_fixture(&mut game, actor);
     (rules, game, actor, id)
 }

@@ -1,4 +1,6 @@
 //! Independent public-documentation profile, not native Civ VI parity.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     MovementPoints,
     civilization::{self, Ability, ContentKind, traits::Trait},
@@ -370,6 +372,7 @@ fn mission_commands_education_unlock_and_features_rejected_transactionally() {
             rules: Arc::new(r),
             game: g,
         };
+        configuration_fixture::repair(&mut s, A);
         let command = Command::ImproveTile {
             builder,
             plot,
@@ -633,6 +636,7 @@ fn treasure_fleet_formation_commands_enable_fleet_and_armada_at_mercantilism() {
             rules: Arc::new(r),
             game: g,
         };
+        configuration_fixture::repair(&mut s, A);
         let cmd = Command::System(SystemCommand::Tactics(tactics::Command::FormFormation {
             unit: a,
             other: b,
@@ -983,6 +987,17 @@ fn mission_definition_pillage_scales_and_anarchy_filters_real_command_income() {
                 rules: Arc::new(r),
                 game: g,
             };
+            if raid && !anarchy {
+                // Preserve the pillage research-scaling denominator: these two currently
+                // eligible stock Military cards are the maximum feasible Autocracy loadout.
+                s.execute(
+                    A,
+                    Command::SetPolicies {
+                        policies: vec!["raid".into(), "veterancy".into()],
+                    },
+                )
+                .unwrap();
+            }
             s.execute(
                 A,
                 Command::System(SystemCommand::Tactics(tactics::Command::Pillage {
@@ -1459,6 +1474,7 @@ fn worked_mission_collected_in_actual_owner_settlement() {
         rules: Arc::new(r),
         game: g,
     };
+    configuration_fixture::repair(&mut s, A);
     s.execute(
         A,
         Command::AssignCitizen {

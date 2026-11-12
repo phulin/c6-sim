@@ -1,4 +1,6 @@
 //! Public-documentation-based approximate charged worker operations.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     MovementPoints, Simulator,
     engine::Command,
@@ -92,6 +94,7 @@ fn prerequisites(sim: &mut Simulator, actor: PlayerId, construction: bool, merca
     if mercantilism {
         player.civics.insert("mercantilism".into());
     }
+    configuration_fixture::repair(sim, actor);
 }
 
 fn choice(sim: &mut Simulator, actor: PlayerId, cmd: Command, allowed: bool) {

@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
     engine::{self, GameEvent, ProductionSource},
@@ -60,9 +62,26 @@ fn fixture() -> (Ruleset, Game, CityId) {
     game.cities.get_mut(city).unwrap().districts.push(center);
     (rules, game, city)
 }
-fn policies(game: &mut Game, keys: &[&str]) {
-    game.players.get_mut(PlayerId(0)).unwrap().policies =
-        keys.iter().map(|s| (*s).into()).collect();
+fn policies(rules: &mut Ruleset, game: &mut Game, keys: &[&str]) {
+    let p = game.players.get_mut(PlayerId(0)).unwrap();
+    p.policies =
+        keys.iter().map(|key| (*key).into()).collect();
+    for key in keys {
+        if let Some(civic) = &rules.policies[*key].requirements.civic {
+            p.civics.insert(civic.clone());
+            p.civic_research.investments.remove(civic);
+        }
+        if let Some(tech) = &rules.policies[*key].requirements.technology {
+            p.technologies.insert(tech.clone());
+            p.research.investments.remove(tech);
+        }
+    }
+    configuration_fixture::neutral_government(
+        rules,
+        game,
+        PlayerId(0),
+        [0, 0, 0, keys.len() as u32],
+    );
 }
 fn district(
     game: &mut Game,
@@ -171,8 +190,9 @@ fn dark_eligibility_is_pure_and_obsolete_cards_cannot_be_slotted() {
 }
 #[test]
 fn housing_and_production_apply_only_to_their_bounded_selectors() {
-    let (r, mut g, c) = fixture();
+    let (mut r, mut g, c) = fixture();
     policies(
+        &mut r,
         &mut g,
         &["insulae", "liberalism", "colonization", "veterancy"],
     );
@@ -205,8 +225,8 @@ fn housing_and_production_apply_only_to_their_bounded_selectors() {
 }
 #[test]
 fn buildings_receive_independent_population_and_adjacency_thresholds() {
-    let (r, mut g, c) = fixture();
-    policies(&mut g, &["rationalism"]);
+    let (mut r, mut g, c) = fixture();
+    policies(&mut r, &mut g, &["rationalism"]);
     let plot = PlotId(64);
     district(&mut g, c, "campus", plot, &["library"]);
     assert_eq!(
@@ -387,8 +407,8 @@ fn capture_uses_current_ownership_for_persistent_wonder_effects() {
 }
 #[test]
 fn free_wonder_units_use_grant_origin_and_do_not_retrigger_training_rewards() {
-    let (r, mut g, c) = fixture();
-    policies(&mut g, &["serfdom"]);
+    let (mut r, mut g, c) = fixture();
+    policies(&mut r, &mut g, &["serfdom"]);
     completion(&mut g, &r, c, "pyramids", PlotId(1));
     let builders: Vec<_> = g
         .units
@@ -603,7 +623,7 @@ fn projected_policy_status_does_not_reveal_hidden_opponent_state() {
 }
 #[test]
 fn dark_cards_use_world_era_and_capital_effects_use_current_capital_identity() {
-    let (r, mut g, c) = fixture();
+    let (mut r, mut g, c) = fixture();
     g.world.era = Era::Classical;
     g.players.get_mut(PlayerId(0)).unwrap().era = Era::Future;
     g.systems
@@ -627,7 +647,7 @@ fn dark_cards_use_world_era_and_capital_effects_use_current_capital_identity() {
             first_founded_plot: PlotId(3),
             domination_city: former,
         });
-    policies(&mut g, &["god_king"]);
+    policies(&mut r, &mut g, &["god_king"]);
     assert_eq!(ordinary::city_yields(&r, &g, c).gold, 100);
     assert_eq!(ordinary::city_yields(&r, &g, former).gold, 0);
 }

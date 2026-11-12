@@ -1,4 +1,6 @@
 //! Independent public-description profile, without native parity claims.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
     hex::Board,
@@ -9,7 +11,7 @@ use c6_sim::{
     trade::{self},
 };
 fn base_fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
-    let rules = stock_ruleset();
+    let mut rules = stock_ruleset();
     let mut g = new_game(
         &rules,
         GameConfig {
@@ -56,6 +58,9 @@ fn base_fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         ..Default::default()
     });
     g.players.get_mut(PlayerId(0)).unwrap().units.push(u);
+    configuration_fixture::repair_state(&mut rules, &mut g, PlayerId(0));
+    configuration_fixture::repair_state(&mut rules, &mut g, PlayerId(1));
+    for (_, p) in g.players.iter_mut() { p.visible = g.board.ids().collect(); p.discovered = p.visible.clone(); }
     (rules, g, a, b, u)
 }
 fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {

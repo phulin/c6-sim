@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
     culture::{self, Ability, Class, Command, Person, PersonEffect, Slot, Target, WorkKind},
@@ -726,7 +728,7 @@ fn engine_claim_resolves_one_semantic_fact_and_queries_never_replay_it() {
 }
 #[test]
 fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
-    let (r, mut g, c) = fixture();
+    let (mut r, mut g, c) = fixture();
     let actor = PlayerId(0);
     let campus = district(&g, c, "campus");
     g.districts.get_mut(campus).unwrap().buildings.extend([
@@ -759,6 +761,12 @@ fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
         .unwrap()
         .policies
         .insert("frescoes".into());
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("humanism".into());
+    configuration_fixture::neutral_government(&mut r, &mut g, actor, [0, 0, 0, 1]);
     let points = culture::great_people_points_per_turn(&r, &g, actor);
     assert_eq!(points[&Class::Artist], 1200);
     let before = g.rng.clone();

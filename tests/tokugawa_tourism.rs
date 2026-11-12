@@ -164,6 +164,7 @@ fn stacks_with_government_merchant_policy_and_open_borders_once() {
     p.technologies.insert("computers".into());
     p.civics.insert("environmentalism".into());
     p.government = "synthetic_technocracy".into();
+    p.civics.insert("social_media".into());
     p.policies.insert("online_communities".into());
     g.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
     g.systems

@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -421,13 +423,7 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         .unwrap()
         .civics
         .insert("mercantilism".into());
-    s.execute(
-        actor,
-        Command::SetPolicies {
-            policies: vec!["logistics".into()],
-        },
-    )
-    .unwrap();
+    configuration_fixture::select(&mut s, actor, &["logistics"]);
     assert_eq!(
         s.game.units.get(warrior).unwrap().movement,
         c6_sim::MovementPoints::from_whole(0)
@@ -484,8 +480,9 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
     );
     // The purchased unit is on ordinary friendly land, not an urban district.
     assert_eq!(s.game.units.get(purchased).unwrap().hp, 95);
-    s.execute(actor, Command::SetPolicies { policies: vec![] })
-        .unwrap();
+    s.game.players.get_mut(actor)
+        .unwrap().free_configuration = true;
+    configuration_fixture::select(&mut s, actor, &[]);
     assert_eq!(
         s.game.units.get(warrior).unwrap().movement,
         c6_sim::MovementPoints::from_whole(base + 1)

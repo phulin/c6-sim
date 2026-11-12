@@ -1,4 +1,6 @@
 //! Approximate public-rule Mvemba completion rewards; no native parity claim.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     engine::{self, Command, Currency, Simulator},
     hex::Board,
@@ -86,7 +88,9 @@ fn fixture(leader: &str) -> (Simulator, CityId, ReligionId) {
     p.visible.extend((0..144).map(PlotId));
     p.discovered.extend((0..144).map(PlotId));
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
-    (Simulator::new(Arc::new(rules), game).unwrap(), city, faith)
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    configuration_fixture::repair(&mut sim, actor);
+    (sim, city, faith)
 }
 fn item(sim: &Simulator, city: CityId, kind: &str) -> Production {
     let plot = sim

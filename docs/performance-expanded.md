@@ -2777,3 +2777,36 @@ iterator need not derive structural capacity. The initial army fixture remains
 unchanged; it will not be made artificially card-ready to hide the case. The next
 source/fixture benchmark must report its actual work and setup change. No native
 or complete-game coverage claim follows from any of these measurements.
+
+
+The political feature owner then completed the closed 55-target integration
+migration plus the policy regression suite: **637 passed across 56 targets**,
+zero failed or ignored. Strict Clippy over those targets/library and a static
+worker-example check passed. Final logs:
+`/tmp/c6sim-policy-contract-final-tests.log`,
+`/tmp/c6sim-policy-contract-final-clippy.log`; metadata
+`c6sim-policy-contract-941999b`, shared target, jobs 2,
+incremental/dev/test debug 0 and temporary `autobins=false` only. Report:
+`/tmp/c6sim-policy-configuration-contract-report.md`; exact input manifest:
+`/tmp/c6sim-policy-configuration-contract-input-hashes.json`, SHA-256
+`bbe17e3ee7b71031c63abf6506153698a888d5c6ec8d56c651b510473881e18b`.
+Its compiled-input identity is
+`96e0f37fc7243b4fea3525e63a4e10ac1d7b83399d4210ec0b3f8c064116c9ac`.
+Integration verified all 57 changed paths, 182 source and 59 selected test/support
+paths plus the delivered manifest. All 621 original affected cases remain;
+per-assertion review preserves their original mechanics while replacing the
+impossible simultaneous Dark Age-card context and the old configuration contract.
+Assertion counts alone are not a gameplay-equivalence proof; the focused tests
+and subsequent committed checks supply behavior evidence.
+
+The only production-library change skips structural capacity derivation for an
+empty policy set, retaining anarchy suppression. No army-fixture change, new
+persistent cache or policy-eligibility relaxation was made. The worker example
+now makes a deterministic, complete **stock** card selection after its research
+setup and before timing/snapshot baseline; it consumes no random draw or test
+filler definitions. The example passed a static check, not a release probe in
+this task. Its changed setup must be disclosed in the next measurement. Initial
+visibility setup and synthetic-civic harvest/pillage denominator effects were
+corrected in fixtures, with exact original payouts retained via stock selections.
+The frozen941 full/worker failures above remain failures. No passing rerun is
+claimed until the next committed combined checkpoint is checked.

@@ -1,4 +1,6 @@
 //! Public-rule regressions for the approximate simulator, not native parity.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, Simulator,
     content::stock_ruleset,
@@ -269,6 +271,7 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
     let player = s.game.players.get_mut(A).unwrap();
     player.civics.insert("cold_war".into());
     player.faith = 500000;
+    configuration_fixture::repair(&mut s, A);
     let mut r = replay(&s);
     let command = Command::System(SystemCommand::RockBand(rock_bands::Command::Purchase {
         city,

@@ -1,4 +1,6 @@
 //! Independent public-reference profile, without native parity claims.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     MovementPoints, Simulator, canals,
     engine::{self, Command},
@@ -89,6 +91,8 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     p.civilization = "china".into();
     p.leader = "qin_shi_huang".into();
     p.technologies.remove("steam_power");
+    configuration_fixture::repair(&mut sim, actor);
+    let rules = (*sim.rules).clone();
     (rules, sim.game, actor, city)
 }
 fn at(game: &Game, plot: PlotId, direction: usize) -> PlotId {

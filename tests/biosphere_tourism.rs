@@ -1,4 +1,6 @@
 //! Public-reference approximate rules; these tests make no native-parity claim.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     culture, diplomacy,
     engine::{self, Command, Simulator},
@@ -53,6 +55,10 @@ fn fixture() -> (Simulator, CityId, Vec<PlotId>) {
         p.met.extend([PlayerId(0), PlayerId(1)]);
         p.civics.insert("early_empire".into());
     }
+    configuration_fixture::repair(&mut s, a);
+    s.game.active_player = PlayerId(1);
+    configuration_fixture::repair(&mut s, PlayerId(1));
+    s.game.active_player = a;
     (s, city, plots)
 }
 fn installation(s: &mut Simulator, id: PlotId, kind: &str) {
@@ -289,6 +295,7 @@ fn installed_custom_effects_and_extra_renewables_are_authoritative() {
     a.government = "synthetic_technocracy".into();
     a.government_history = c6_sim::government::initial_history(&a.government);
     a.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &a.government);
+    a.civics.insert("exodus_imperative".into());
     a.policies.insert("future_victory_science".into());
     district(&mut s, c, p[1], "spaceport", &[]);
     let cs = s.game.players.insert(Player {

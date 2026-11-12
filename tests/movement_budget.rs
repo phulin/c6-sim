@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator, action_space,
     content::stock_ruleset,
@@ -462,6 +464,19 @@ fn private_music_censorship_stops_an_admitted_rock_band() {
     let band = unit(&mut clear, "rock_band", FROM, ACTOR, Mp::from_whole(2));
     clear.game.board.get_mut(TO).unwrap().owner = Some(RIVAL);
     visibility::refresh_visibility(&clear.rules, &mut clear.game);
+    clear
+        .game
+        .players
+        .get_mut(RIVAL)
+        .unwrap()
+        .civics
+        .insert("space_race".into());
+    configuration_fixture::neutral_government(
+        std::sync::Arc::make_mut(&mut clear.rules),
+        &mut clear.game,
+        RIVAL,
+        [0, 0, 1, 0],
+    );
     let mut censored = Simulator::new(clear.rules.clone(), clear.game.clone()).unwrap();
     censored
         .game

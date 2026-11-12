@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
     hex::Board,
@@ -9,7 +11,7 @@ use c6_sim::{
     yields::Yields,
 };
 fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
-    let rules = stock_ruleset();
+    let mut rules = stock_ruleset();
     let mut g = new_game(
         &rules,
         GameConfig {
@@ -54,6 +56,12 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         ..Default::default()
     });
     g.players.get_mut(PlayerId(0)).unwrap().units.push(u);
+    configuration_fixture::repair_state(&mut rules, &mut g, PlayerId(0));
+    configuration_fixture::repair_state(&mut rules, &mut g, PlayerId(1));
+    for (_, p) in g.players.iter_mut() {
+        p.visible = g.board.ids().collect();
+        p.discovered = p.visible.clone();
+    }
     (rules, g, a, b, u)
 }
 fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
@@ -478,7 +486,7 @@ fn sea_plunder_bonus_and_reform_immunity_affect_route_action() {
 }
 #[test]
 fn district_gold_alone_receives_transport_multiplier() {
-    let (r, mut g, _, b, u) = fixture(5);
+    let (mut r, mut g, _, b, u) = fixture(5);
     for i in 1..4 {
         g.board.get_mut(PlotId(i)).unwrap().terrain = Terrain::Coast;
     }
@@ -487,6 +495,15 @@ fn district_gold_alone_receives_transport_multiplier() {
         .unwrap()
         .technologies
         .insert("celestial_navigation".into());
+    configuration_fixture::neutral_government(&mut r, &mut g, PlayerId(0), [0, 0, 0, 2]);
+    g.players.get_mut(PlayerId(0)).unwrap().policies.clear();
+    g.world.era = Era::Renaissance;
+    g.systems
+        .environment
+        .eras
+        .entry(PlayerId(0))
+        .or_default()
+        .age = c6_sim::environment::Age::Dark;
     let id = start(&r, &mut g, u, b);
     g.cities.get_mut(b).unwrap().owner = PlayerId(1);
     g.players
@@ -527,7 +544,7 @@ fn captured_origin_recalls_to_another_city_and_preserves_its_posts() {
 }
 #[test]
 fn total_war_and_elizabeth_naval_plunder_modifiers_are_scoped() {
-    let (r, mut g, _, b, u) = fixture(5);
+    let (mut r, mut g, _, b, u) = fixture(5);
     g.players
         .get_mut(PlayerId(0))
         .unwrap()
@@ -547,9 +564,19 @@ fn total_war_and_elizabeth_naval_plunder_modifiers_are_scoped() {
         ..Default::default()
     });
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    configuration_fixture::neutral_government(&mut r, &mut g, PlayerId(1), [0, 0, 0, 2]);
+    g.world.era = Era::Modern;
+    g.systems
+        .environment
+        .eras
+        .entry(PlayerId(1))
+        .or_default()
+        .age = c6_sim::environment::Age::Dark;
     let p = g.players.get_mut(PlayerId(1)).unwrap();
     p.civilization = "england".into();
     p.leader = "elizabeth_i".into();
+    p.policies.clear();
+    p.civics.insert("scorched_earth".into());
     p.policies.insert("total_war".into());
     let before = p.gold;
     trade::validate_plunder(&r, &g, PlayerId(1), ship, id).unwrap();

@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
     culture, diplomacy,
@@ -103,6 +105,8 @@ fn strict_total_threshold_directionality_and_live_roster() {
     let third = g.players.insert(Player {
         alive: true,
         kind: PlayerKind::Major,
+        government: "chiefdom".into(),
+        government_history: c6_sim::government::initial_history("chiefdom"),
         ..Default::default()
     });
     let n = culture::tourist_threshold(&g);
@@ -147,7 +151,7 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
     for speed in [50, 100, 150] {
         for linguist in [false, true] {
             for policy in [false, true] {
-                let (r, mut g, spy, _, city, _) = fixture();
+                let (mut r, mut g, spy, _, city, _) = fixture();
                 espionage::apply(&r, &mut g, A, Command::Travel { spy, city });
                 g.turn += 10;
                 espionage::on_player_turn(&r, &mut g, A);
@@ -171,6 +175,7 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
                         .unwrap()
                         .policies
                         .insert("machiavellianism".into());
+                    configuration_fixture::neutral_government(&mut r, &mut g, A, [0, 0, 1, 0]);
                 }
                 dominate(&mut g, A, B);
                 let rng = g.rng.clone();
@@ -292,7 +297,7 @@ fn route_outgoing_bonus_reaches_city_income_without_destination_reward() {
 fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
     use c6_sim::engine::{Command as EngineCommand, Simulator};
     use std::sync::Arc;
-    let (r, mut g, _, home, away, _) = fixture();
+    let (mut r, mut g, _, home, away, _) = fixture();
     for (_, p) in g.players.iter_mut() {
         if p.kind != PlayerKind::Major {
             p.alive = false;
@@ -302,6 +307,8 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
     let third = g.players.insert(Player {
         alive: true,
         kind: PlayerKind::Major,
+        government: "chiefdom".into(),
+        government_history: c6_sim::government::initial_history("chiefdom"),
         ..Default::default()
     });
     g.systems.culture.lifetime_culture.insert(third, 100000000);
@@ -347,6 +354,7 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
     );
     let route = g.trade_routes.iter().next().unwrap().1;
     assert_eq!(preview.yields, trade::route_yields(&r, &g, route));
+    configuration_fixture::repair_state(&mut r, &mut g, A);
     let mut control = g.clone();
     control.systems.culture.tourism_by_target.clear();
     let expected_income = c6_sim::query::city_yields(&r, &g, home).gold

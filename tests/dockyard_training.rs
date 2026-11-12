@@ -1,4 +1,6 @@
 //! Public-rule Dockyard scenarios in the approximate simulator; no native parity claim.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     civilization::{self},
     engine::{self, Command, Currency, Simulator},
@@ -411,6 +413,7 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
         .unwrap()
         .civics
         .insert("nationalism".into());
+    configuration_fixture::repair(&mut sim, PlayerId(0));
     sim.execute(
         PlayerId(0),
         Command::System(SystemCommand::Tactics(tactics::Command::FormFormation {

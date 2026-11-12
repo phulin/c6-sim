@@ -1,4 +1,6 @@
 //! Independent public-rules profile; these checks do not establish native parity.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     civilization::{self, complete as civ},
     engine::{Command, GameEvent, ProductionSource, Simulator},
@@ -1212,27 +1214,58 @@ fn kupe_pre_founding_science_uses_the_recurring_empire_stage() {
 fn stock_policy_scope_migration_occurs_after_final_overrides() {
     let (mut s, _) = fixture();
     let a = PlayerId(0);
+    configuration_fixture::neutral_government(
+        Arc::make_mut(&mut s.rules),
+        &mut s.game,
+        a,
+        [0, 0, 0, 2],
+    );
+    s.game.world.era = c6_sim::model::Era::Classical;
+    s.game.systems.environment.eras.get_mut(&a).unwrap().age = c6_sim::environment::Age::Dark;
     s.game
         .players
         .get_mut(a)
         .unwrap()
         .policies
         .insert("inquisition".into());
+    assert!(c6_sim::ordinary_content::policy_allowed(&s.rules, &s.game, a, "inquisition").is_ok());
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -75);
+    let mut removed = Simulator {
+        rules: s.rules.clone(),
+        game: s.game.clone(),
+    };
+    Arc::make_mut(&mut removed.rules)
+        .policies
+        .get_mut("inquisition")
+        .unwrap()
+        .modifiers
+        .clear();
+    assert_eq!(
+        query::recurring_science_percent(&removed.rules, &removed.game, a),
+        -50
+    );
+    // These stock Dark Age cards have disjoint era ranges: simultaneous -85 was impossible.
+    // Retain Inquisition through era advancement to verify ineligible cards stop contributing.
+    s.game.world.era = c6_sim::model::Era::Information;
+    assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -50);
     s.game
         .players
         .get_mut(a)
         .unwrap()
         .policies
         .insert("disinformation_campaign".into());
-    assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -85);
+    assert!(
+        c6_sim::ordinary_content::policy_allowed(&s.rules, &s.game, a, "disinformation_campaign")
+            .is_ok()
+    );
+    assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -60);
     Arc::make_mut(&mut s.rules)
         .policies
-        .get_mut("inquisition")
+        .get_mut("disinformation_campaign")
         .unwrap()
         .modifiers
         .clear();
-    assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -60);
+    assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -50);
 }
 
 fn normalize_water_fixture(s: &mut Simulator) {

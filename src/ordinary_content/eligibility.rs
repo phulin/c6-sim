@@ -405,7 +405,8 @@ pub fn observed_policy_active(o: &crate::visibility::Observation, key: &str) -> 
 pub fn policy_effects_enabled(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
     game.players.get(actor).is_some_and(|p| {
         !p.in_anarchy()
-            && (p.kind != PlayerKind::Major
+            && (p.policies.is_empty()
+                || p.kind != PlayerKind::Major
                 || policy_slots(rules, game, actor)
                     .is_ok_and(|slots| policies_fit(rules, &p.policies, slots)))
     })

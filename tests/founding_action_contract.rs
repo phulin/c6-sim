@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator, action_space,
     content::stock_ruleset,
@@ -246,6 +248,20 @@ fn policy_wonder_and_congress_obstructions_are_shared() {
         .unwrap()
         .policies
         .insert("isolationism".into());
+    sim.game.world.era = c6_sim::model::Era::Classical;
+    sim.game
+        .systems
+        .environment
+        .eras
+        .get_mut(&ACTOR)
+        .unwrap()
+        .age = c6_sim::environment::Age::Dark;
+    configuration_fixture::neutral_government(
+        std::sync::Arc::make_mut(&mut sim.rules),
+        &mut sim.game,
+        ACTOR,
+        [0, 0, 0, 1],
+    );
     assert_eq!(observe(&sim).founding[&unit].blocker, Some(Blocker::Policy));
     reject_atomic(&mut sim, unit);
     let (mut sim, unit) = fixture();

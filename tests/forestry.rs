@@ -1,4 +1,6 @@
 //! Public-documentation-based approximate forestry profile, not native parity.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     MovementPoints, Simulator,
     action_space::ActionFamily,
@@ -66,6 +68,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     p.leader = "trajan".into();
     p.civics.insert("conservation".into());
     p.technologies.insert("mining".into());
+    configuration_fixture::repair(&mut sim, actor);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (sim, actor, city, builder, plot)
 }

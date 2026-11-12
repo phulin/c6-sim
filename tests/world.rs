@@ -186,6 +186,11 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
         .unwrap()
         .policies
         .insert("urban_planning".into());
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .civics
+        .insert("code_of_laws".into());
     assert_eq!(
         query::city_yields(&rules, &game, city).production,
         before.production + 100

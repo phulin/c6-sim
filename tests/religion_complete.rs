@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
     ids::*,
@@ -714,7 +716,7 @@ fn founding_can_choose_worship_or_enhancer_and_later_evangelize_a_founder() {
 }
 #[test]
 fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
-    let (r, mut g, a, _) = fixture();
+    let (mut r, mut g, a, _) = fixture();
     let faith = found(&r, &mut g, a);
     let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 1);
     let cmd = Command::LaunchInquisition { apostle };
@@ -724,6 +726,14 @@ fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
         .unwrap()
         .policies
         .insert("inquisition".into());
+    g.world.era = Era::Classical;
+    g.systems
+        .environment
+        .eras
+        .get_mut(&PlayerId(0))
+        .unwrap()
+        .age = c6_sim::environment::Age::Dark;
+    configuration_fixture::neutral_government(&mut r, &mut g, PlayerId(0), [0, 0, 0, 1]);
     assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
     assert!(religion::legal_commands(&r, &g, PlayerId(0)).contains(&cmd));
     religion::apply(&r, &mut g, PlayerId(0), cmd);

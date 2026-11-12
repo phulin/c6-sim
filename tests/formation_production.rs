@@ -1,4 +1,6 @@
 //! Public-rule coverage for the independent approximate simulator.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     engine::{Command, Currency, Simulator},
     ids::*,
@@ -68,6 +70,7 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
     p.technologies.insert("sailing".into());
     p.gold = 10_000_000;
     p.faith = 10_000_000;
+    configuration_fixture::repair(&mut s, a);
     (s, city, district)
 }
 fn order(kind: &str, formation: UnitFormation) -> Production {
@@ -255,10 +258,11 @@ fn ikanda_buildings_yields_and_formation_rate_stack_only_when_operational() {
         .players
         .get_mut(a)
         .unwrap()
-        .policies
-        .insert("agoge".into());
+        .civics
+        .insert("craftsmanship".into());
+    configuration_fixture::select(&mut s, a, &["agoge"]);
     assert_eq!(query::production_yield(&s.rules, &s.game, city, 100), 175);
-    s.game.players.get_mut(a).unwrap().policies.remove("agoge");
+    configuration_fixture::select(&mut s, a, &[]);
     s.game
         .districts
         .get_mut(district)
@@ -354,6 +358,7 @@ fn naval_facility_and_shaka_early_civic_orders() {
     p.leader = "shaka".into();
     p.civics.clear();
     p.civics.insert("mercenaries".into());
+    configuration_fixture::repair(&mut s, a);
     let d = s.game.districts.get_mut(district).unwrap();
     d.kind = "ikanda".into();
     d.buildings.remove("military_academy");

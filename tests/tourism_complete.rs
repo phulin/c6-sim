@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
     culture::{self, ArtKind, Slot, Work, WorkKind},
@@ -290,34 +292,30 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         game: g,
     };
     let rng = sim.game.rng.clone();
-    sim.execute(
-        actor,
-        c6_sim::Command::SetPolicies {
-            policies: vec!["future_victory_culture".into()],
-        },
-    )
-    .unwrap();
-    let observer = rock_bands::observation(&r, &sim.game, actor);
+    sim.game.players.get_mut(
+        actor)
+    .unwrap().free_configuration = true;
+    configuration_fixture::select(&mut sim, actor, &["future_victory_culture"]);
+    let observer = rock_bands::observation(&sim.rules, &sim.game, actor);
     assert_eq!(observer.bands[&unit].offered.len(), 12);
     assert!(
-        rock_bands::observation(&r, &sim.game, PlayerId(1))
+        rock_bands::observation(&sim.rules, &sim.game, PlayerId(1))
             .bands
             .is_empty()
     );
-    sim.execute(actor, c6_sim::Command::SetPolicies { policies: vec![] })
-        .unwrap();
+    sim.game.players.get_mut(actor)
+        .unwrap().free_configuration = true;
+    configuration_fixture::select(&mut sim, actor, &[]);
     assert_eq!(
         sim.game.systems.culture.rock_bands.bands[&unit].offered,
         sampled
     );
     assert_eq!(sim.game.rng, rng);
-    sim.execute(
-        actor,
-        c6_sim::Command::SetPolicies {
-            policies: vec!["future_victory_culture".into()],
-        },
-    )
-    .unwrap();
+    sim.game.players.get_mut(
+        actor)
+    .unwrap().free_configuration = true;
+    configuration_fixture::select(&mut sim, actor, &["future_victory_culture"]);
+    let r = (*sim.rules).clone();
     let mut g = sim.game;
     g.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(400);
     let promote = Command::Promote {
@@ -359,13 +357,13 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         .or_default()
         .age = c6_sim::environment::Age::Dark;
     flower
-        .execute(
-            actor,
-            c6_sim::Command::SetPolicies {
-                policies: vec!["flower_power".into()],
-            },
-        )
-        .unwrap();
+        .game
+        .players
+        .get_mut(
+            actor)
+        .unwrap()
+        .free_configuration = true;
+    configuration_fixture::select(&mut flower, actor, &["flower_power"]);
     let warrior = Production::Unit("warrior".into());
     let galley = Production::Unit("galley".into());
     assert_eq!(

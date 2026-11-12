@@ -1,4 +1,6 @@
 //! Public-documentation-based approximate charged worker operations.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -359,11 +361,13 @@ fn feature_requiring_wonder_keeps_placement_requirement_and_removal_gate() {
         .unwrap()
         .civics
         .insert("guilds".into());
+    configuration_fixture::repair(&mut sim, actor);
     let command = Command::SetProduction {
         city,
         production: Production::Wonder {
             kind: "chichen_itza".into(),
-            plot, layout: Default::default() },
+            plot, layout: Default::default(),
+        },
     };
     assert!(sim.validate(actor, &command).is_err());
     research(&mut sim, actor, Feature::Rainforest);

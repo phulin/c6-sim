@@ -1,4 +1,6 @@
 //! Independent public-reference profile, without native parity claims.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     MovementPoints, Simulator, bridges,
     engine::{self, Command},
@@ -86,6 +88,8 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     player.research = Default::default();
     player.civic_research = Default::default();
     c6_sim::city_economy::assign_citizens(&rules, &mut sim.game, city);
+    configuration_fixture::repair(&mut sim, actor);
+    let rules = (*sim.rules).clone();
     visibility::refresh_visibility(&rules, &mut sim.game);
     (rules, sim.game, actor, city)
 }

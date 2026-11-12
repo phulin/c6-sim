@@ -1,4 +1,6 @@
 //! Public-rule approximation: typed revelation and ordinary water archaeology.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -224,6 +226,7 @@ fn real_water_navigation_uses_technology_and_civilization_capabilities() {
                 p.technologies.insert("cartography".into());
             }
             p.civics.insert("cultural_heritage".into());
+            configuration_fixture::repair(&mut sim, actor);
             *sim.game.board.get_mut(plot).unwrap() = Plot {
                 terrain,
                 ..Default::default()

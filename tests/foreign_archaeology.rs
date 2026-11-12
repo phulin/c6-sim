@@ -1,4 +1,6 @@
 //! Public-rule approximation: typed revelation and ordinary water archaeology.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     action_space::ActionFamily,
     culture::{self, Command as Dig, Site, SiteKind, Slot},
@@ -148,6 +150,10 @@ fn foreign() -> (Simulator, CityId, UnitId, PlayerId, PlotId) {
     tile.district = None;
     tile.improvement = None;
     tile.wonder = None;
+    configuration_fixture::repair(&mut sim, actor);
+    sim.game.active_player = other;
+    configuration_fixture::repair(&mut sim, other);
+    sim.game.active_player = actor;
     site(&mut sim, plot, SiteKind::Antiquity);
     sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(10);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);

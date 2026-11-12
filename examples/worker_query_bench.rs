@@ -135,6 +135,26 @@ fn base_fixture(rules: Arc<Ruleset>) -> Result<(Game, Vec<PlotId>), Box<dyn std:
         player.civics = rules.civics.keys().cloned().collect();
         player.research = Default::default();
         player.civic_research = Default::default();
+        // Complete the actor's stock political configuration before timing worker queries.
+        // This deterministic external selection consumes no policy/map/gameplay RNG draw.
+        let policies = {
+            let observation = observe_with_rules(&rules, &sim.game, actor)?;
+            let space = c6_sim::action_space::from_observation(&rules, &observation);
+            space
+                .families
+                .iter()
+                .find_map(|family| {
+                    if let c6_sim::action_space::ActionFamily::PolicyLoadout(options) =
+                        &family.choices
+                    {
+                        options.first_change()
+                    } else {
+                        None
+                    }
+                })
+                .ok_or("no complete stock configuration for worker fixture")?
+        };
+        sim.execute(actor, Command::SetPolicies { policies })?;
         refresh_visibility(&rules, &mut sim.game);
         // Structural validation also checks the manually prepared terrain,
         // territory, membership, research and generated geography references.
