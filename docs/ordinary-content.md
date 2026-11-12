@@ -66,6 +66,11 @@ eligible benefits. See [political configuration](policy-configuration.md) for th
 complete-loadout, opportunity timing and provisional pricing profile.
 Capital effects use the player's current capital identity.
 
+[Colonial Offices and Colonial Taxes](colonial-policies.md) include their expansion
+loyalty and whole-city production clauses alongside growth and gold. Both use the
+current-seat continent profile; the linked profile documents conflicting public
+capital wording and existing production composition.
+
 The [Rationalism](https://civilization.fandom.com/wiki/Rationalism_%28Civ6%29)
 family receives separate 50% bonuses for population 15 and effective district
 adjacency four. These affect the relevant building yields. The Wiki policy list

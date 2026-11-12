@@ -1,0 +1,383 @@
+//! Public-prose colonial policy profile, independently authored; no native parity claim.
+#[path = "support/policy_configuration.rs"]
+mod policy_configuration;
+
+use c6_sim::{
+    Command, Simulator,
+    diplomacy::{loyalty_breakdown, loyalty_change},
+    geography::{self, ContinentId},
+    government::GovernmentPhase,
+    ids::*,
+    model::{OriginalVegetation, Production, Terrain, Unit},
+    modifier::{Condition, Effect, Modifier, Target},
+    ordinary_content::{self, PolicyEffect, ProductionSelector},
+    production, query,
+    rules::{PolicyDef, PolicySlot, ProjectDef, ProjectProcess, Ruleset},
+    setup::{GameConfig, new_game},
+    visibility,
+    yields::Yields,
+};
+use std::sync::Arc;
+
+const A: PlayerId = PlayerId(0);
+const B: PlayerId = PlayerId(1);
+const CARDS: &[&str] = &["colonial_offices", "colonial_taxes"];
+
+fn fixture() -> (Simulator, [CityId; 3]) {
+    let mut rules = Ruleset::stock();
+    rules.units.get_mut("warrior").unwrap().cost = 1_000_000;
+    rules.projects.insert(
+        "fixture_project".into(),
+        ProjectDef {
+            cost: 1_000_000,
+            ..Default::default()
+        },
+    );
+    rules.projects.insert(
+        "fixture_process".into(),
+        ProjectDef {
+            process: Some(ProjectProcess::Gold),
+            ..Default::default()
+        },
+    );
+    // Installed custom content isolates an existing project item rate from the colonial rate.
+    rules.policies.insert(
+        "fixture_project_rate".into(),
+        PolicyDef {
+            slot: PolicySlot::Economic,
+            effects: vec![PolicyEffect::Production(ProductionSelector::Projects, 50)],
+            ..Default::default()
+        },
+    );
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            width: 24,
+            height: 16,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.units = Default::default();
+    game.systems.geography = Default::default();
+    game.systems.environment.hazards.clear();
+    game.board.cliff_edges.clear();
+    for (_, p) in game.players.iter_mut() {
+        p.units.clear();
+        p.known_cliff_edges.clear();
+        p.gold = 1_000_000;
+        p.civics
+            .extend(["exploration", "colonialism", "craftsmanship"].map(str::to_owned));
+        p.research.selected = Some("pottery".into());
+        p.civic_research.selected = Some("code_of_laws".into());
+    }
+    for tile in &mut game.board.plots {
+        tile.terrain = Terrain::Grassland;
+        tile.hills = false;
+        tile.feature = None;
+        tile.original_vegetation = OriginalVegetation::Absent;
+        tile.resource = None;
+    }
+    for actor in [A, B] {
+        policy_configuration::neutral_government(&mut rules, &mut game, actor, [1, 1, 2, 0]);
+    }
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let cities = [(A, PlotId(75)), (A, PlotId(82)), (B, PlotId(257))].map(|(actor, plot)| {
+        sim.game.active_player = actor;
+        policy_configuration::repair(&mut sim, actor);
+        let settler = sim.game.units.insert(Unit {
+            owner: actor,
+            kind: "settler".into(),
+            plot,
+            hp: 100,
+            movement: c6_sim::MovementPoints::from_whole(2),
+            ..Default::default()
+        });
+        sim.game.players.get_mut(actor).unwrap().units.push(settler);
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        sim.execute(
+            actor,
+            Command::FoundCity {
+                settler,
+                name: format!("Fixture {}", plot.0),
+            },
+        )
+        .unwrap();
+        let city = sim.game.board.get(plot).unwrap().city.unwrap();
+        let c = sim.game.cities.get_mut(city).unwrap();
+        c.loyalty = 77;
+        c.food = 0;
+        c.modifiers.push(Modifier {
+            target: Target::City,
+            condition: Condition::Always,
+            effect: Effect::FlatYields(Yields {
+                production: 900,
+                gold: 400,
+                ..Yields::ZERO
+            }),
+        });
+        sim.game
+            .systems
+            .geography
+            .continents
+            .insert(plot, ContinentId(if plot == PlotId(75) { 1 } else { 2 }));
+        city
+    });
+    for actor in [A, B] {
+        sim.game.active_player = actor;
+        policy_configuration::select(&mut sim, actor, &[]);
+    }
+    sim.game.active_player = A;
+    (sim, cities)
+}
+
+fn slot(sim: &mut Simulator, keys: &[&str]) {
+    policy_configuration::select(sim, A, keys);
+    for key in keys {
+        assert!(ordinary_content::policy_allowed(&sim.rules, &sim.game, A, key).is_ok());
+    }
+}
+fn family(sim: &Simulator, city: CityId) -> (i32, i32, i32, i32) {
+    let y = ordinary_content::city_yield_percent(&sim.rules, &sim.game, city);
+    (
+        ordinary_content::growth_percent(&sim.rules, &sim.game, city),
+        loyalty_breakdown(&sim.rules, &sim.game, city).policy,
+        y.production,
+        y.gold,
+    )
+}
+fn without_colonial(sim: &Simulator) -> c6_sim::model::Game {
+    let mut game = sim.game.clone();
+    game.players
+        .get_mut(A)
+        .unwrap()
+        .policies
+        .retain(|k| !CARDS.contains(&k.as_str()));
+    game
+}
+fn production_order(sim: &mut Simulator, city: CityId, production: Production) {
+    sim.execute(A, Command::SetProduction { city, production })
+        .unwrap();
+}
+
+#[test]
+fn stock_cards_external_configuration_scope_live_queries_and_purity() {
+    let (mut sim, [home, overseas, other]) = fixture();
+    slot(&mut sim, CARDS);
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    assert_eq!(family(&sim, home), (0, 0, 0, 0));
+    assert_eq!(family(&sim, overseas), (15, 3, 10, 25));
+    assert_eq!(family(&sim, other), (0, 0, 0, 0));
+    let baseline = without_colonial(&sim);
+    let old = query::city_yields(&sim.rules, &baseline, overseas);
+    let new = query::city_yields(&sim.rules, &sim.game, overseas);
+    assert_eq!(new.production, old.production * 110 / 100);
+    assert_eq!(new.gold, old.gold * 125 / 100);
+    assert_eq!(
+        loyalty_change(&sim.rules, &sim.game, overseas)
+            - loyalty_change(&sim.rules, &baseline, overseas),
+        3
+    );
+    assert_eq!(before, serde_json::to_vec(&sim.game).unwrap()); // Includes all three RNG streams.
+    let invalid = Command::SetPolicies {
+        policies: vec!["colonial_taxes".into(); 2],
+    };
+    assert!(sim.execute(A, invalid).is_err());
+    assert_eq!(before, serde_json::to_vec(&sim.game).unwrap());
+}
+
+#[test]
+fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
+    let (mut sim, [home, overseas, _]) = fixture();
+    production_order(
+        &mut sim,
+        home,
+        Production::Project("fixture_project".into()),
+    );
+    slot(
+        &mut sim,
+        &[
+            "colonial_offices",
+            "colonial_taxes",
+            "agoge",
+            "fixture_project_rate",
+        ],
+    );
+    for (order, item_percent) in [
+        (Production::Unit("warrior".into()), 50),
+        (Production::Project("fixture_project".into()), 50),
+    ] {
+        production_order(&mut sim, overseas, order);
+        let baseline = without_colonial(&sim);
+        let base = query::city_yields(&sim.rules, &baseline, overseas).production;
+        let city = query::city_yields(&sim.rules, &sim.game, overseas).production;
+        assert_eq!(city, base * 110 / 100);
+        assert_eq!(
+            query::production_yield(&sim.rules, &sim.game, overseas, city),
+            city * (100 + item_percent) / 100
+        );
+        assert_eq!(
+            query::production_yield(&sim.rules, &sim.game, overseas, 1000),
+            1500
+        );
+        let mut settlement = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        let opening = production::progress(&settlement.game, overseas);
+        settlement.execute(A, Command::EndTurn).unwrap();
+        assert_eq!(
+            production::progress(&settlement.game, overseas) - opening,
+            city * 150 / 100
+        );
+    }
+    let unconverted = query::city_yields(&sim.rules, &sim.game, overseas);
+    production_order(
+        &mut sim,
+        overseas,
+        Production::Project("fixture_process".into()),
+    );
+    let converted = query::city_yields(&sim.rules, &sim.game, overseas);
+    assert_eq!(converted.production, 0);
+    assert_eq!(
+        converted.gold,
+        unconverted.gold + unconverted.production * 150 / 100
+    );
+    let before = production::progress(&sim.game, overseas);
+    let opening_gold = sim.game.players.get(A).unwrap().gold;
+    let total_gold = sim
+        .game
+        .players
+        .get(A)
+        .unwrap()
+        .cities
+        .iter()
+        .map(|id| query::city_yields(&sim.rules, &sim.game, *id).gold)
+        .sum::<i32>();
+    // EndTurn settles the process through the ordinary city-yield conversion, without banking it.
+    sim.execute(A, Command::EndTurn).unwrap();
+    assert_eq!(production::progress(&sim.game, overseas), before);
+    assert_eq!(
+        sim.game.players.get(A).unwrap().gold,
+        opening_gold + total_gold
+    );
+}
+
+#[test]
+fn outgoing_production_and_round_loyalty_settle_once() {
+    let (mut sim, [home, overseas, other]) = fixture();
+    slot(&mut sim, CARDS);
+    for city in [home, overseas] {
+        production_order(
+            &mut sim,
+            city,
+            Production::Project("fixture_project".into()),
+        );
+    }
+    let before = production::progress(&sim.game, overseas);
+    let expected = query::city_yields(&sim.rules, &sim.game, overseas).production;
+    sim.execute(A, Command::EndTurn).unwrap();
+    assert_eq!(production::progress(&sim.game, overseas) - before, expected);
+    assert_eq!(sim.game.cities.get(overseas).unwrap().loyalty, 77);
+    sim.execute(
+        B,
+        Command::SetProduction {
+            city: other,
+            production: Production::Project("fixture_project".into()),
+        },
+    )
+    .unwrap();
+    // Choose a below-cap canonical state immediately before the round's loyalty update.
+    sim.game.cities.get_mut(overseas).unwrap().loyalty = 60;
+    let delta = loyalty_change(&sim.rules, &sim.game, overseas);
+    assert_eq!(loyalty_breakdown(&sim.rules, &sim.game, overseas).policy, 3);
+    sim.execute(B, Command::EndTurn).unwrap();
+    assert_eq!(
+        sim.game.cities.get(overseas).unwrap().loyalty,
+        (60 + delta).clamp(0, 100)
+    );
+}
+
+#[test]
+fn unslot_anarchy_and_ineligible_retained_cards_suppress_the_whole_family() {
+    let (mut sim, [_, overseas, _]) = fixture();
+    slot(&mut sim, CARDS);
+    slot(&mut sim, &[]);
+    assert_eq!(family(&sim, overseas), (0, 0, 0, 0));
+    slot(&mut sim, CARDS);
+    sim.game.players.get_mut(A).unwrap().government_phase = GovernmentPhase::Anarchy {
+        remaining_owner_settlements: 1,
+    };
+    assert_eq!(family(&sim, overseas), (0, 0, 0, 0));
+    sim.game.players.get_mut(A).unwrap().government_phase = GovernmentPhase::Stable;
+    sim.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .civics
+        .remove("exploration");
+    sim.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .civics
+        .remove("colonialism");
+    assert!(
+        sim.game
+            .players
+            .get(A)
+            .unwrap()
+            .policies
+            .contains("colonial_offices")
+    );
+    assert!(
+        sim.game
+            .players
+            .get(A)
+            .unwrap()
+            .policies
+            .contains("colonial_taxes")
+    );
+    assert_eq!(family(&sim, overseas), (0, 0, 0, 0));
+}
+
+#[test]
+fn current_seat_profile_is_distinct_from_birth_plot_and_missing_facts_fail_closed() {
+    let (mut sim, [home, overseas, _]) = fixture();
+    slot(&mut sim, CARDS);
+    let identity = sim.game.players.get(A).unwrap().capital_identity;
+    // Canonical replacement/relocation seat fact; original claim and birth plot stay unchanged.
+    sim.game.players.get_mut(A).unwrap().capital = Some(overseas);
+    assert_eq!(sim.game.players.get(A).unwrap().capital_identity, identity);
+    assert_eq!(
+        geography::original_capital_continent(&sim.game, A),
+        Some(ContinentId(1))
+    );
+    assert_eq!(family(&sim, home), (15, 3, 10, 25));
+    assert_eq!(family(&sim, overseas), (0, 0, 0, 0));
+    let home_plot = sim.game.cities.get(home).unwrap().plot;
+    sim.game.systems.geography.continents.remove(&home_plot);
+    assert_eq!(family(&sim, home), (0, 0, 0, 0));
+    sim.game
+        .systems
+        .geography
+        .continents
+        .insert(home_plot, ContinentId(1));
+    let seat_plot = sim.game.cities.get(overseas).unwrap().plot;
+    sim.game.systems.geography.continents.remove(&seat_plot);
+    assert_eq!(family(&sim, home), (0, 0, 0, 0));
+    sim.game
+        .systems
+        .geography
+        .continents
+        .insert(seat_plot, ContinentId(2));
+    sim.game.players.get_mut(A).unwrap().capital = None;
+    assert_eq!(family(&sim, home), (0, 0, 0, 0));
+}

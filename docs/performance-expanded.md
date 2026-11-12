@@ -3092,3 +3092,24 @@ overlap and different committed semantics prevent a controlled causal timing
 claim. The fixed games do not systematically exercise every multi-edge upgrade;
 the focused and full tests supply those cases. Complete official gameplay remains
 unproven and incomplete.
+
+## Colonial policy expansion clauses: focused validation
+
+The scoped stock-data patch
+`3bdf5e4f06c153f1c9e46dff834909af3c2cacb58897ea2f01701d6d5c5aa5a8`
+adds Offices' +3 loyalty and Taxes' +10% whole-city production through existing
+typed consumers, retaining growth/Gold and the documented current-seat profile.
+**38 tests across five targets** and scoped strict Clippy passed, including five
+new stock-card integration tests. Actual unit/project bank deltas, a continuous
+process, round loyalty, item-rate composition, suppression and query/rejection
+purity are covered. Initial fixture setup failures remain in the source-stage logs.
+
+Report/inputs: `/tmp/c6sim-colonial-policies.report.md`,
+`/tmp/c6sim-colonial-policies.hashes.json`; root verified all four changed paths,
+188 inventoried source inputs and the Cargo manifest transformation. Shared target,
+jobs2, incremental/dev/test debug0, temporary `autobins=false`; metadata
+`c6sim-colonial-policies-58420a5`. No agent full/CLI/release/probe run.
+The change is entirely immutable stock rules data: schema32/mechanics44 remain,
+while serialized installed definitions change the rules digest. No transition
+algorithm or new Game field justifies a separate version bump. The earlier584
+release excludes this new data; integrated committed checks remain required.

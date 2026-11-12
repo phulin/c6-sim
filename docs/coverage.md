@@ -108,6 +108,12 @@ now models free opportunities, paid quotes and mandatory external loadout repair
 its configurable progression price is explicitly provisional, with no verified
 official equation.
 
+[Colonial policies](colonial-policies.md) now include Offices' loyalty and Taxes'
+whole-city production alongside their existing growth and Gold. Shared installed
+city-effect consumers own queries and settlement. Current-seat continent behavior
+follows the documented Palace profile; conflicting public capital wording and
+production stacking interpretations remain explicit.
+
 [Basil's cavalry city damage](basil-city-damage.md) now reaches ordinary melee
 combat: matching-current-majority cities take normal wall and HP damage from
 qualifying land cavalry. It retains the shared combat/RNG/capture pipeline;

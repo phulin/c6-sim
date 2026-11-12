@@ -282,7 +282,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Growth(ForeignContinent, 15)],
+            effects: vec![Growth(ForeignContinent, 15), Loyalty(ForeignContinent, 3)],
         },
         PolicyRule {
             key: "colonial_taxes",
@@ -298,7 +298,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![CityYieldPercent(ForeignContinent, y(0, 0, 25, 0, 0, 0))],
+            effects: vec![CityYieldPercent(ForeignContinent, y(0, 10, 25, 0, 0, 0))],
         },
         PolicyRule {
             key: "colonization",
