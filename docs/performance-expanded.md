@@ -2828,3 +2828,24 @@ The source combines committed236 political fixtures with scoped quest changes;
 the parent paths are excluded from the quest patch. Full tests and the seven-case
 release/probe batch must validate the combined committed checkpoint. No result
 from earlier source pins is promoted to a passing check of this checkpoint.
+
+
+## Shared quest and political configuration integration
+
+Production source `002fd3d74f36f5ddfd6427bd4b4f84e4983e47ce` (schema32,
+mechanics42) passed the combined committed-source check: **1,518 tests across
+161 targets, zero failures or ignored**, doc tests (zero), and strict all-target
+Clippy. Commands: `cargo test --locked --all-targets --no-fail-fast`,
+`cargo test --locked --doc`, and
+`cargo clippy --locked --all-targets -- -D warnings`. The root runner exported
+only committed Cargo/source/test/example inputs to a temporary directory,
+removed it after terminal completion, and used the shared target with
+`CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0` and
+`RUSTFLAGS='-C metadata=c6sim-final-002fd3d74f36'`. Logs:
+`/tmp/c6sim-final-check-jgpbgbxg/{tests,docs,clippy}.log`.
+
+This verifies the political fixture migration, 22 quest-lifecycle regressions,
+and their integrated callers at the actual committed source, including the
+root version bump. The frozen941 failures remain historical failures. Release
+games and query probes are a separate pending check at this same source pin.
+No complete official gameplay, native parity or controlled speedup claim follows.
