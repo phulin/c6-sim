@@ -84,19 +84,50 @@ pub fn policy_allowed(
     key: &str,
 ) -> Result<(), String> {
     let p = game.players.get(actor).ok_or("unknown policy player")?;
-    if p.in_anarchy() {
-        return Err("policy slotting unavailable during anarchy".into());
+    assess_policy(rules, game, actor, p, key, rules.policies.get(key))
+        .map_err(PolicyRejection::into_string)
+}
+
+/// Borrowed rejection facts keep Boolean catalog scans free of diagnostic allocations.
+enum PolicyRejection<'a> {
+    Message(&'static str),
+    Unsupported(&'a str),
+}
+impl PolicyRejection<'_> {
+    fn into_string(self) -> String {
+        match self {
+            Self::Message(message) => message.into(),
+            Self::Unsupported(reason) => format!("unsupported policy: {reason}"),
+        }
     }
-    let definition = rules.policies.get(key).ok_or("unknown policy")?;
+}
+
+/// One eligibility owner. Iterating callers supply their existing definition/player.
+fn assess_policy<'r>(
+    rules: &'r Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    p: &Player,
+    key: &str,
+    definition: Option<&'r PolicyDef>,
+) -> Result<(), PolicyRejection<'r>> {
+    if p.in_anarchy() {
+        return Err(PolicyRejection::Message(
+            "policy slotting unavailable during anarchy",
+        ));
+    }
+    let definition = definition.ok_or(PolicyRejection::Message("unknown policy"))?;
     if !crate::query::requirements_met(p, &definition.requirements) {
-        return Err("policy research or resource requirements unmet".into());
+        return Err(PolicyRejection::Message(
+            "policy research or resource requirements unmet",
+        ));
     }
     if !crate::congress::policy_allowed(game, key) {
-        return Err("policy blocked by World Congress".into());
+        return Err(PolicyRejection::Message("policy blocked by World Congress"));
     }
     let card = &definition.eligibility;
     if game.world.era < card.min_era || game.world.era > card.max_era {
-        return Err("policy outside era range".into());
+        return Err(PolicyRejection::Message("policy outside era range"));
     }
     if card.dark_age
         && !game
@@ -106,19 +137,23 @@ pub fn policy_allowed(
             .get(&actor)
             .is_some_and(|e| e.age == crate::environment::Age::Dark)
     {
-        return Err("policy requires a Dark Age".into());
+        return Err(PolicyRejection::Message("policy requires a Dark Age"));
     }
     if card.dramatic_age_only {
-        return Err("policy requires the unsupported Dramatic Ages mode".into());
+        return Err(PolicyRejection::Message(
+            "policy requires the unsupported Dramatic Ages mode",
+        ));
     }
     if card.golden_age {
-        return Err("Golden Age cards are dedication effects, not slottable policies".into());
+        return Err(PolicyRejection::Message(
+            "Golden Age cards are dedication effects, not slottable policies",
+        ));
     }
     if let Some(reason) = &card.unsupported_reason {
-        return Err(format!("unsupported policy: {reason}"));
+        return Err(PolicyRejection::Unsupported(reason));
     }
     if card.government.as_ref().is_some_and(|k| p.government != *k) {
-        return Err("policy requires its government".into());
+        return Err(PolicyRejection::Message("policy requires its government"));
     }
     if card
         .obsolete_by
@@ -132,7 +167,7 @@ pub fn policy_allowed(
                 .is_some_and(|k| p.civics.contains(k))
         })
     {
-        return Err("policy is obsolete".into());
+        return Err(PolicyRejection::Message("policy is obsolete"));
     }
     if let Some(government) = &card.legacy_government
         && (p.government == *government
@@ -143,7 +178,9 @@ pub fn policy_allowed(
                 .get(&actor)
                 .is_some_and(|s| s.contains(key)))
     {
-        return Err("legacy policy has not been earned by government building".into());
+        return Err(PolicyRejection::Message(
+            "legacy policy has not been earned by government building",
+        ));
     }
     Ok(())
 }
@@ -229,7 +266,9 @@ pub fn policy_loadout(
         .map(|(key, card)| PolicyCardStatus {
             key: key.clone(),
             slot: card.slot,
-            unavailable_reason: policy_allowed(rules, game, actor, key).err(),
+            unavailable_reason: assess_policy(rules, game, actor, p, key, Some(card))
+                .err()
+                .map(PolicyRejection::into_string),
         })
         .collect();
     let maximum_cards = maximum_policy_cards(
@@ -278,13 +317,19 @@ pub fn policy_loadout(
 pub fn maximum_policy_cards(slots: [u32; 4], cards: impl IntoIterator<Item = PolicySlot>) -> usize {
     let mut counts = [0usize; 4];
     for slot in cards {
-        counts[match slot {
-            PolicySlot::Military => 0,
-            PolicySlot::Economic => 1,
-            PolicySlot::Diplomatic => 2,
-            PolicySlot::Wildcard => 3,
-        }] += 1;
+        counts[policy_slot_index(slot)] += 1;
     }
+    maximum_policy_count(slots, counts)
+}
+fn policy_slot_index(slot: PolicySlot) -> usize {
+    match slot {
+        PolicySlot::Military => 0,
+        PolicySlot::Economic => 1,
+        PolicySlot::Diplomatic => 2,
+        PolicySlot::Wildcard => 3,
+    }
+}
+fn maximum_policy_count(slots: [u32; 4], counts: [usize; 4]) -> usize {
     let typed: usize = (0..3).map(|i| counts[i].min(slots[i] as usize)).sum();
     typed + (counts.iter().sum::<usize>() - typed).min(slots[3] as usize)
 }
@@ -298,11 +343,8 @@ pub fn policy_loadout_allowed(
     if game.players.get(actor).is_some_and(|p| p.in_anarchy()) {
         return Err("policy slotting unavailable during anarchy".into());
     }
-    let current = &game
-        .players
-        .get(actor)
-        .ok_or("unknown policy player")?
-        .policies;
+    let player = game.players.get(actor).ok_or("unknown policy player")?;
+    let current = &player.policies;
     let unique: BTreeSet<_> = keys.iter().cloned().collect();
     if unique.len() != keys.len() {
         return Err("duplicate policy".into());
@@ -321,7 +363,9 @@ pub fn policy_loadout_allowed(
         rules
             .policies
             .iter()
-            .filter(|(k, _)| policy_allowed(rules, game, actor, k).is_ok())
+            .filter(|(key, card)| {
+                assess_policy(rules, game, actor, player, key, Some(card)).is_ok()
+            })
             .map(|(_, c)| c.slot),
     );
     if keys.len() != maximum {
@@ -343,7 +387,7 @@ pub(crate) fn policy_loadout_ready(rules: &Ruleset, game: &Game, actor: PlayerId
     if !policies_fit(rules, &p.policies, slots)
         || p.policies
             .iter()
-            .any(|key| policy_allowed(rules, game, actor, key).is_err())
+            .any(|key| assess_policy(rules, game, actor, p, key, rules.policies.get(key)).is_err())
     {
         return false;
     }
@@ -351,15 +395,19 @@ pub(crate) fn policy_loadout_ready(rules: &Ruleset, game: &Game, actor: PlayerId
     if p.policies.len() as u64 == slots.iter().map(|n| u64::from(*n)).sum::<u64>() {
         return true;
     }
-    p.policies.len()
-        == maximum_policy_cards(
-            slots,
-            rules
-                .policies
-                .iter()
-                .filter(|(key, _)| policy_allowed(rules, game, actor, key).is_ok())
-                .map(|(_, c)| c.slot),
-        )
+    let current = p.policies.len();
+    let mut eligible = [0usize; 4];
+    for (key, card) in &rules.policies {
+        if assess_policy(rules, game, actor, p, key, Some(card)).is_ok() {
+            eligible[policy_slot_index(card.slot)] += 1;
+            // A subset's matching rank is a lower bound on the complete catalog.
+            // Once it exceeds the current loadout, readiness is already disproven.
+            if maximum_policy_count(slots, eligible) > current {
+                return false;
+            }
+        }
+    }
+    current == maximum_policy_count(slots, eligible)
 }
 
 fn policies_fit<'a>(
@@ -417,9 +465,9 @@ pub fn active_policy_keys<'a>(
     actor: PlayerId,
 ) -> impl Iterator<Item = &'a Key> + 'a {
     let enabled = policy_effects_enabled(rules, game, actor);
-    game.players
-        .get(actor)
-        .into_iter()
-        .flat_map(|p| &p.policies)
-        .filter(move |key| enabled && policy_allowed(rules, game, actor, key).is_ok())
+    game.players.get(actor).into_iter().flat_map(move |p| {
+        p.policies.iter().filter(move |key| {
+            enabled && assess_policy(rules, game, actor, p, key, rules.policies.get(*key)).is_ok()
+        })
+    })
 }

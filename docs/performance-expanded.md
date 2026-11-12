@@ -2926,3 +2926,19 @@ The 28 sourced hard stops, 37 unconfirmed rows, specialized-acquisition boundari
 real acquisition callbacks, banked payments and replay safety have focused tests.
 Integrated committed-source checks remain required; full official rules, soft
 successor suppression and exact conversion/payment behavior remain incomplete.
+
+The related political-query follow-up removes avoidable rejection-string
+construction and repeated player/definition lookup from Boolean catalog scans.
+A shared borrowed assessment preserves public diagnostics; readiness rejects
+early only when a visited subset already proves a larger feasible loadout.
+The repeated outer primitive-candidate scans remain. Four focused targets
+passed **70 tests** and strict scoped Clippy. Report and exact hashes:
+`/tmp/c6sim-policy-configuration-perf-followup.md`,
+`/tmp/c6sim-policy-configuration-perf-input-hashes.json`; patch SHA-256
+`19d039f7d3307907172da1766c066d3e801208c6478beb4abf2bc745163050d2`.
+Root verified both changed files and the 182-source/7-test inventory against its
+frozen002 base plus scoped patch; committed unit changes are a separate delta.
+Metadata `c6sim-policy-perf-002fd3d`, jobs2, incremental/dev/test debug0 and
+temporary `autobins=false` only. The feature owner ran no benchmark. Final
+combined committed-source checks and existing probes will measure actual cost;
+no speedup is claimed from source inspection.

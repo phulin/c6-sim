@@ -817,3 +817,82 @@ fn zero_eligible_catalog_repairs_retained_invalid_card_with_changed_empty_loadou
     );
     assert_eq!(rng, serde_json::to_vec(&restored.game.rng).unwrap());
 }
+
+#[test]
+fn no_civics_does_not_hide_an_unconditional_custom_policy_repair() {
+    let mut r = rules();
+    r.policies.get_mut("m1").unwrap().requirements = Default::default();
+    let mut s = fixture(r);
+    assert!(s.game.players.get(A).unwrap().civics.is_empty());
+    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    let rng = serde_json::to_vec(&s.game.rng).unwrap();
+    set(&mut s, &["m1"]);
+    assert!(s.game.players.get(A).unwrap().civics.is_empty());
+    assert!(!s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert_eq!(rng, serde_json::to_vec(&s.game.rng).unwrap());
+}
+
+#[test]
+fn policy_diagnostics_keep_owned_custom_reasons_and_anarchy_precedence() {
+    let mut r = rules();
+    r.policies
+        .get_mut("m1")
+        .unwrap()
+        .eligibility
+        .unsupported_reason = Some("custom unsupported clause".into());
+    let mut s = fixture(r);
+    let before = serde_json::to_vec(&s.game).unwrap();
+    assert_eq!(
+        ordinary_content::policy_allowed(&s.rules, &s.game, PlayerId(9999), "missing"),
+        Err("unknown policy player".into())
+    );
+    assert_eq!(
+        ordinary_content::policy_allowed(&s.rules, &s.game, A, "missing"),
+        Err("unknown policy".into())
+    );
+    assert_eq!(
+        ordinary_content::policy_allowed(&s.rules, &s.game, A, "m1"),
+        Err("policy research or resource requirements unmet".into())
+    );
+    assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
+    grant(&mut s, "code_of_laws", true);
+    let reason = "unsupported policy: custom unsupported clause";
+    let before = serde_json::to_vec(&s.game).unwrap();
+    assert_eq!(
+        ordinary_content::policy_allowed(&s.rules, &s.game, A, "m1"),
+        Err(reason.into())
+    );
+    let view = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
+    assert_eq!(
+        view.cards
+            .iter()
+            .find(|c| c.key == "m1")
+            .unwrap()
+            .unavailable_reason
+            .as_deref(),
+        Some(reason)
+    );
+    assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
+    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    s.execute(
+        A,
+        Command::SetGovernment {
+            government: "gov_a".into(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        A,
+        Command::SetGovernment {
+            government: "chiefdom".into(),
+        },
+    )
+    .unwrap();
+    assert!(s.game.players.get(A).unwrap().in_anarchy());
+    let before = serde_json::to_vec(&s.game).unwrap();
+    assert_eq!(
+        ordinary_content::policy_allowed(&s.rules, &s.game, A, "missing"),
+        Err("policy slotting unavailable during anarchy".into())
+    );
+    assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
+}
