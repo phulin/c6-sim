@@ -3045,3 +3045,18 @@ The traversal is an explicit approximate inference from public reports, with
 production migration and resource-sensitive predecessor suppression unchanged.
 Final integrated committed-source checks remain required; these focused results
 do not establish all official upgrade behavior or complete standard-game rules.
+
+## Field progression and fixture integration full validation
+
+Production source `58420a5c859f2475b2f1acd82bc413e71bfe1394`
+(schema32/mechanics44) passed **1,545 tests across 163 targets, zero failures
+or ignored**, doc tests (zero) and strict all-target Clippy. The combined source
+includes the Golden Gate interruption correction and atomic field progression.
+Locked test/doc/Clippy commands and committed selective-export setup match the
+preceding root runs; shared target, incremental0/dev-debug0, metadata
+`c6sim-final-58420a5c859f`. Logs:
+`/tmp/c6sim-final-check-cp1apz7t/{tests,docs,clippy}.log`. Temporary sources were
+removed after terminal completion. The earlier frozenf38 failure remains a
+failure of that source. Release/probe validation is a separate running check at
+this584 production pin; focused colonial-policy work is excluded. No complete
+official-rules or native-equivalence claim is made.
