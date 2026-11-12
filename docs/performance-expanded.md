@@ -2963,3 +2963,48 @@ retaining every bridge/work/snapshot/movement assertion and the later existing
 field Warrior. No runtime obsolescence relaxation or case removal is proposed.
 This frozen result remains a failure. The release/probe batch is independently
 running at the same source; it cannot turn this test result into a passing check.
+
+At the same frozenf38 source, the release build, all seven unchanged unfiltered
+games, army200 and worker100 probes passed. Logs:
+`/tmp/c6sim-feature-replays-6ctcj3vv`; metadata
+`c6sim-release-f38fa2ec64b5`, locked optimized release/incremental0, committed
+selective export removed after completion. Case flags/rosters match preceding
+checkpoints. All games reached Score at the requested limit. Executable SHA-256s:
+
+- CLI: `7c9ef2447dee70d0f124f0908ca2a1c3b174250f4905a14e40b953a833e9fb4b`.
+- Army: `e779917f493b10d6c5544f7117434c8ce89449c13b23718c68d5a6e0db036ebc`.
+- Worker: `8bfb0d983835b298285af085d40cddfce5e93135753279fb3d8635d5a0110709`.
+
+| Case | Rounds | Commands | Final units | Seconds | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| named50 | 50 | 7,312 | 58 | 37.323 | 195.9 |
+| kupe50 | 50 | 7,318 | 52 | 36.933 | 198.1 |
+| named150 | 150 | 23,875 | 97 | 159.862 | 149.3 |
+| unique100 | 100 | 15,787 | 92 | 93.678 | 168.5 |
+| districts100 | 100 | 15,871 | 79 | 91.754 | 173.0 |
+| formations100 | 100 | 15,872 | 85 | 95.196 | 166.7 |
+| dual100 | 100 | 15,847 | 78 | 90.194 | 175.7 |
+
+Army fixture decision-frame microseconds:
+
+| Board | Added / total units | Commands | Frame |
+| --- | ---: | ---: | ---: |
+| 24×16 | 0 / 17 | 40 | 4082.3 |
+| 24×16 | 128 / 145 | 193 | 6212.8 |
+| 36×24 | 0 / 17 | 40 | 4315.3 |
+| 36×24 | 128 / 145 | 208 | 7294.3 |
+
+Worker100 passed with 0/8/24 Builders and 0/149/448 legal work choices.
+Frame times were 13040.686/13987.599/15935.181 microseconds; observation
+3023.947/4042.200/5645.792, single-order validation NA/1.973/2.162.
+The previously disclosed complete-stock-policy fixture setup remains.
+
+Army24×16 frame measurements fell from the preceding002 run's 6590.6/10427.9
+to 4082.3/6212.8 microseconds with the same fixture/command counts. The combined
+source includes unit metadata changes as well as the borrowed-policy assessment;
+compiler/shared-host overlap remains. These are observed costs, not a controlled
+causal speedup claim. Cost remains above the prepolitical3.4/5.5ms reference,
+and outer per-candidate catalog checks remain explicit. No additional mutable
+cache, case filtering or admission relaxation was introduced. The passing
+replays/probes do not repair the frozen full-suite fixture failure or prove
+complete official rules.
