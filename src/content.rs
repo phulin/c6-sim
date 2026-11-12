@@ -533,6 +533,7 @@ pub fn stock_ruleset() -> Ruleset {
     crate::espionage::install_rules(&mut rules);
     crate::civilization::catalog::register(&mut rules);
     crate::ordinary_content::install_building_effects(&mut rules);
+    crate::city_economy::specialists::install(&mut rules);
     crate::culture::finalize_people_metadata(&mut rules);
     rules.unit_production_rules = crate::production_rules::catalog::compile(&rules);
     crate::unit_economy::install(&mut rules).expect("stock unit acquisition registry is valid");
@@ -725,6 +726,7 @@ fn add_districts(r: &mut Ruleset) {
         r.districts.insert(
             id.into(),
             DistrictDef {
+                specialist_yields: None,
                 naval_passage: false,
                 land_formation_training: false,
                 building_bonus_yields: Yields::ZERO,
@@ -1254,6 +1256,8 @@ fn add_buildings(r: &mut Ruleset) {
         r.buildings.insert(
             id.into(),
             BuildingDef {
+                specialist_slots: 0,
+                specialist_yield_bonus: Yields::ZERO,
                 effects: Vec::new(),
                 cavalry_training_movement: 0,
                 great_people_points: Vec::new(),

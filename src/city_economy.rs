@@ -1,5 +1,7 @@
 //! Approximate city economy with explicit citizen policy and deterministic borders.
 //! Public-reference formulas and deliberate simplifications are in docs/city-economy.md.
+pub(crate) mod specialists;
+
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -297,7 +299,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
     }
     out
 }
-/// One slot per building in supported economic specialty districts, at most three.
+/// Capacity declared by the operating district and its installed buildings.
 pub fn specialist_slots(rules: &Ruleset, game: &Game, district: DistrictId) -> u32 {
     game.districts
         .get(district)
@@ -306,50 +308,50 @@ pub fn specialist_slots(rules: &Ruleset, game: &Game, district: DistrictId) -> u
 
 pub fn specialist_slots_for_district(rules: &Ruleset, district: &District) -> u32 {
     if !crate::production::district_operational(district)
-        || specialist_yield_per_citizen(rules, &district.kind) == Yields::ZERO
+        || rules
+            .districts
+            .get(&district.kind)
+            .and_then(|d| d.specialist_yields)
+            .is_none()
     {
         return 0;
     }
-    district.operating_buildings().count().min(3) as u32
+    district
+        .operating_buildings()
+        .filter_map(|key| rules.buildings.get(key))
+        .fold(0_u32, |slots, building| {
+            slots.saturating_add(building.specialist_slots)
+        })
 }
-fn specialist_yield_per_citizen(rules: &Ruleset, kind: &str) -> Yields {
-    let base = rules
-        .unique_content
-        .get(kind)
-        .and_then(|u| u.replaces.as_deref())
-        .unwrap_or(kind);
-    match base {
-        "campus" => Yields {
-            science: 200,
-            ..Yields::ZERO
-        },
-        "holy_site" => Yields {
-            faith: 200,
-            ..Yields::ZERO
-        },
-        "theater_square" => Yields {
-            culture: 200,
-            ..Yields::ZERO
-        },
-        "commercial_hub" => Yields {
-            gold: 400,
-            ..Yields::ZERO
-        },
-        "harbor" => Yields {
-            food: 100,
-            gold: 200,
-            ..Yields::ZERO
-        },
-        "encampment" => Yields {
-            production: 100,
-            gold: 200,
-            ..Yields::ZERO
-        },
-        "industrial_zone" => Yields {
-            production: 200,
-            ..Yields::ZERO
-        },
-        _ => Yields::ZERO,
+fn specialist_yield_per_citizen(rules: &Ruleset, district: &District) -> Yields {
+    if !crate::production::district_operational(district) {
+        return Yields::ZERO;
+    }
+    let Some(baseline) = rules
+        .districts
+        .get(&district.kind)
+        .and_then(|d| d.specialist_yields)
+    else {
+        return Yields::ZERO;
+    };
+    district
+        .operating_buildings()
+        .filter_map(|key| rules.buildings.get(key))
+        .fold(baseline, |yields, building| {
+            yields + building.specialist_yield_bonus
+        })
+}
+fn multiply_specialist_yields(yields: Yields, count: u32) -> Yields {
+    let scale = |value: i32| {
+        (i64::from(value) * i64::from(count)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    };
+    Yields {
+        food: scale(yields.food),
+        production: scale(yields.production),
+        gold: scale(yields.gold),
+        science: scale(yields.science),
+        culture: scale(yields.culture),
+        faith: scale(yields.faith),
     }
 }
 pub fn specialist_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
@@ -357,8 +359,10 @@ pub fn specialist_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     if let Some(s) = city_state(game, city) {
         for (id, n) in &s.specialists {
             if let Some(d) = game.districts.get(*id) {
-                y += specialist_yield_per_citizen(rules, &d.kind)
-                    .scale_percent((*n).min(specialist_slots(rules, game, *id)) as i32 * 100);
+                y += multiply_specialist_yields(
+                    specialist_yield_per_citizen(rules, d),
+                    (*n).min(specialist_slots(rules, game, *id)),
+                );
             }
         }
     }

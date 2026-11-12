@@ -1,0 +1,1121 @@
+use c6_sim::{
+    action_space::{self, ActionFamily, Availability},
+    city_economy::{self as economy, Command as Economy},
+    engine::{Command, Simulator},
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    systems::SystemCommand,
+    yields::Yields,
+};
+use std::sync::Arc;
+
+fn y(food: i32, production: i32, gold: i32, science: i32, culture: i32, faith: i32) -> Yields {
+    Yields {
+        food,
+        production,
+        gold,
+        science,
+        culture,
+        faith,
+    }
+}
+fn fixture() -> (Simulator, PlayerId, CityId) {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let c = sim.game.cities.get_mut(city).unwrap();
+    c.population = 12;
+    c.food = 10000;
+    c.housing_bonus = 30;
+    c.amenities_bonus = 0;
+    let amenities = c6_sim::query::amenities(&sim.rules, &sim.game, city);
+    sim.game.cities.get_mut(city).unwrap().amenities_bonus = -amenities;
+    economy::assign_citizens(&sim.rules, &mut sim.game, city);
+    (sim, actor, city)
+}
+fn district(sim: &mut Simulator, city: CityId, kind: &str, buildings: &[&str]) -> DistrictId {
+    let plot = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|p| sim.game.board.get(*p).unwrap().district.is_none())
+        .unwrap();
+    let id = sim.game.districts.insert(District {
+        city,
+        kind: kind.into(),
+        plot,
+        buildings: buildings.iter().map(|k| (*k).into()).collect(),
+        ..Default::default()
+    });
+    sim.game.board.get_mut(plot).unwrap().district = Some(id);
+    sim.game.cities.get_mut(city).unwrap().districts.push(id);
+    economy::assign_citizens(&sim.rules, &mut sim.game, city);
+    id
+}
+fn assign(sim: &mut Simulator, actor: PlayerId, city: CityId, district: DistrictId, count: u32) {
+    let rng = sim.game.rng.clone();
+    sim.execute(
+        actor,
+        Command::System(SystemCommand::CityEconomy(Economy::AssignSpecialists {
+            city,
+            district,
+            count,
+        })),
+    )
+    .unwrap();
+    assert_eq!(sim.game.rng, rng, "specialist assignment consumes no RNG");
+}
+fn specialist_count(sim: &Simulator, city: CityId, district: DistrictId) -> u32 {
+    sim.game
+        .systems
+        .city_economy
+        .cities
+        .get(&city)
+        .and_then(|s| s.specialists.get(&district))
+        .copied()
+        .unwrap_or(0)
+}
+fn choose_required(sim: &mut Simulator, actor: PlayerId) {
+    for _ in 0..20 {
+        let d = sim.decision();
+        let Some(c) = d
+            .legal_commands
+            .iter()
+            .find(|c| d.is_required_command(c))
+            .cloned()
+        else {
+            return;
+        };
+        sim.execute(actor, c).unwrap();
+    }
+    panic!("required choices did not settle");
+}
+
+#[test]
+fn seven_chains_execute_all_assigned_counts_and_tier_three_additions() {
+    for (kind, chain, base, bonus) in [
+        (
+            "campus",
+            ["library", "university", "research_lab"],
+            y(0, 0, 0, 200, 0, 0),
+            y(0, 0, 0, 100, 0, 0),
+        ),
+        (
+            "holy_site",
+            ["shrine", "temple", "cathedral"],
+            y(0, 0, 0, 0, 0, 200),
+            y(0, 0, 0, 0, 0, 100),
+        ),
+        (
+            "theater_square",
+            ["amphitheater", "art_museum", "broadcast_center"],
+            y(0, 0, 0, 0, 200, 0),
+            y(0, 0, 0, 0, 100, 0),
+        ),
+        (
+            "commercial_hub",
+            ["market", "bank", "stock_exchange"],
+            y(0, 0, 400, 0, 0, 0),
+            y(0, 0, 200, 0, 0, 0),
+        ),
+        (
+            "harbor",
+            ["lighthouse", "shipyard", "seaport"],
+            y(100, 0, 200, 0, 0, 0),
+            y(100, 0, 0, 0, 0, 0),
+        ),
+        (
+            "industrial_zone",
+            ["workshop", "factory", "coal_power_plant"],
+            y(0, 200, 0, 0, 0, 0),
+            y(0, 100, 0, 0, 0, 0),
+        ),
+        (
+            "encampment",
+            ["barracks", "armory", "military_academy"],
+            y(0, 100, 200, 0, 0, 0),
+            y(0, 100, 0, 0, 0, 0),
+        ),
+    ] {
+        let (mut sim, actor, city) = fixture();
+        let d = district(&mut sim, city, kind, &chain[..2]);
+        assign(&mut sim, actor, city, d, 2);
+        assert_eq!(
+            economy::specialist_yields(&sim.rules, &sim.game, city),
+            base.scale_percent(200),
+            "{kind}"
+        );
+        sim.game
+            .districts
+            .get_mut(d)
+            .unwrap()
+            .buildings
+            .install(chain[2].into());
+        assert_eq!(
+            economy::specialist_yields(&sim.rules, &sim.game, city),
+            (base + bonus).scale_percent(200)
+        );
+        for n in [1, 2, 3] {
+            assign(&mut sim, actor, city, d, n);
+            assert_eq!(
+                economy::specialist_yields(&sim.rules, &sim.game, city),
+                (base + bonus).scale_percent(n as i32 * 100)
+            );
+        }
+        sim.game
+            .districts
+            .get_mut(d)
+            .unwrap()
+            .buildings
+            .set_pillaged(chain[2], true);
+        economy::assign_citizens(&sim.rules, &mut sim.game, city);
+        assert_eq!(specialist_count(&sim, city, d), 2);
+        assert_eq!(
+            economy::specialist_yields(&sim.rules, &sim.game, city),
+            base.scale_percent(200)
+        );
+        sim.game
+            .districts
+            .get_mut(d)
+            .unwrap()
+            .buildings
+            .set_pillaged(chain[2], false);
+        economy::assign_citizens(&sim.rules, &mut sim.game, city);
+        assert_eq!(
+            specialist_count(&sim, city, d),
+            2,
+            "repair must not refill {kind}"
+        );
+        // The simulator operates each intact building independently of earlier tiers.
+        sim.game
+            .districts
+            .get_mut(d)
+            .unwrap()
+            .buildings
+            .set_pillaged(chain[0], true);
+        assert_eq!(
+            economy::specialist_yields(&sim.rules, &sim.game, city),
+            (base + bonus).scale_percent(200)
+        );
+    }
+}
+
+#[test]
+fn worship_alternatives_plants_and_unique_replacements_execute() {
+    for worship in [
+        "gurdwara",
+        "meeting_house",
+        "mosque",
+        "pagoda",
+        "synagogue",
+        "wat",
+        "stupa",
+        "cathedral",
+        "dar_e_mehr",
+    ] {
+        let (mut sim, actor, city) = fixture();
+        let d = district(&mut sim, city, "holy_site", &["shrine", "temple", worship]);
+        assign(&mut sim, actor, city, d, 3);
+        assert_eq!(
+            economy::specialist_yields(&sim.rules, &sim.game, city).faith,
+            900,
+            "{worship}"
+        );
+    }
+    for plant in ["coal_power_plant", "oil_power_plant", "nuclear_power_plant"] {
+        let (mut sim, actor, city) = fixture();
+        let d = district(
+            &mut sim,
+            city,
+            "industrial_zone",
+            &["workshop", "factory", plant],
+        );
+        assign(&mut sim, actor, city, d, 3);
+        assert_eq!(
+            economy::specialist_yields(&sim.rules, &sim.game, city).production,
+            900
+        );
+        let other = sim.game.cities.insert(City {
+            owner: actor,
+            population: 3,
+            ..Default::default()
+        });
+        assert_eq!(
+            economy::specialist_yields(&sim.rules, &sim.game, other),
+            Yields::ZERO
+        );
+        for alternative in ["coal_power_plant", "oil_power_plant", "nuclear_power_plant"] {
+            if alternative != plant {
+                assert!(
+                    sim.rules.buildings[plant]
+                        .mutually_exclusive_buildings
+                        .contains(&alternative.into())
+                );
+                let rejection = c6_sim::query::can_produce(
+                    &sim.rules,
+                    &sim.game,
+                    city,
+                    &Production::Building(alternative.into()),
+                )
+                .unwrap_err();
+                assert_eq!(rejection, "mutually exclusive building already present");
+            }
+        }
+    }
+    for (kind, buildings, expected) in [
+        (
+            "seowon",
+            vec!["library", "university"],
+            y(0, 0, 0, 200, 0, 0),
+        ),
+        (
+            "cothon",
+            vec!["lighthouse", "shipyard", "seaport"],
+            y(200, 0, 200, 0, 0, 0),
+        ),
+        (
+            "campus",
+            vec!["library", "navigation_school"],
+            y(0, 0, 0, 200, 0, 0),
+        ),
+        ("theater_square", vec!["marae"], y(0, 0, 0, 0, 200, 0)),
+        (
+            "theater_square",
+            vec!["amphitheater", "art_museum", "film_studio"],
+            y(0, 0, 0, 0, 300, 0),
+        ),
+    ] {
+        let (mut sim, actor, city) = fixture();
+        let d = district(&mut sim, city, kind, &buildings);
+        let before = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
+        assign(&mut sim, actor, city, d, 1);
+        assert_eq!(
+            c6_sim::query::city_yields(&sim.rules, &sim.game, city) - before,
+            expected,
+            "replacement city output {kind} {buildings:?}"
+        );
+        assert_eq!(
+            economy::specialist_yields(&sim.rules, &sim.game, city),
+            expected,
+            "{kind} {buildings:?}"
+        );
+    }
+}
+
+#[test]
+fn definitions_control_custom_capacity_baseline_and_bonuses_without_name_fallback() {
+    let (mut sim, actor, city) = fixture();
+    let rules = Arc::make_mut(&mut sim.rules);
+    let mut custom = rules.districts["campus"].clone();
+    custom.specialist_yields = Some(y(100, 200, 300, 400, 500, 600));
+    rules.districts.insert("renamed_workplace".into(), custom);
+    let mut building = rules.buildings["monument"].clone();
+    building.district = "renamed_workplace".into();
+    building.specialist_slots = 7;
+    building.specialist_yield_bonus = y(10, 20, 30, 40, 50, 60);
+    rules.buildings.insert("custom_jobs".into(), building);
+    rules.districts.get_mut("campus").unwrap().specialist_yields = None;
+    rules.buildings.get_mut("library").unwrap().specialist_slots = 0;
+    rules.unique_content.get_mut("seowon").unwrap().replaces = Some("harbor".into());
+    let d = district(
+        &mut sim,
+        city,
+        "renamed_workplace",
+        &["custom_jobs", "monument", "unknown"],
+    );
+    assert_eq!(economy::specialist_slots(&sim.rules, &sim.game, d), 7);
+    assign(&mut sim, actor, city, d, 7);
+    assert_eq!(
+        economy::specialist_yields(&sim.rules, &sim.game, city),
+        y(770, 1540, 2310, 3080, 3850, 4620)
+    );
+    let stock = district(
+        &mut sim,
+        city,
+        "campus",
+        &["library", "university", "research_lab"],
+    );
+    assert_eq!(economy::specialist_slots(&sim.rules, &sim.game, stock), 0);
+    let replacement = district(&mut sim, city, "seowon", &["university"]);
+    assign(&mut sim, actor, city, replacement, 1);
+    assert_eq!(
+        economy::specialist_yields(&sim.rules, &sim.game, city).science,
+        3280
+    );
+}
+
+#[test]
+fn empty_unrelated_and_incomplete_inventory_gives_no_slots() {
+    let (mut sim, _, city) = fixture();
+    let d = district(&mut sim, city, "campus", &["monument", "unknown"]);
+    assert_eq!(economy::specialist_slots(&sim.rules, &sim.game, d), 0);
+    sim.game
+        .districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .install("library".into());
+    assert_eq!(economy::specialist_slots(&sim.rules, &sim.game, d), 1);
+    sim.game.districts.get_mut(d).unwrap().pillaged = true;
+    assert_eq!(economy::specialist_slots(&sim.rules, &sim.game, d), 0);
+    sim.game.districts.get_mut(d).unwrap().pillaged = false;
+    sim.game.districts.get_mut(d).unwrap().construction =
+        c6_sim::production::ConstructionStatus::Placed;
+    assert_eq!(economy::specialist_slots(&sim.rules, &sim.game, d), 0);
+}
+
+#[test]
+fn marginal_city_yields_include_displaced_tiles_and_percentage_once() {
+    use c6_sim::modifier::{Condition, Effect, Modifier, Target};
+    for (kind, buildings) in [
+        ("campus", vec!["library", "university", "research_lab"]),
+        ("harbor", vec!["lighthouse", "shipyard", "seaport"]),
+        ("encampment", vec!["stable", "armory", "military_academy"]),
+        ("commercial_hub", vec!["market", "bank", "stock_exchange"]),
+        ("holy_site", vec!["shrine", "temple", "wat"]),
+        (
+            "industrial_zone",
+            vec!["workshop", "factory", "oil_power_plant"],
+        ),
+        (
+            "theater_square",
+            vec!["amphitheater", "archaeological_museum", "film_studio"],
+        ),
+    ] {
+        let (mut sim, actor, city) = fixture();
+        let d = district(&mut sim, city, kind, &buildings);
+        sim.game.cities.get_mut(city).unwrap().population = 3;
+        sim.game.cities.get_mut(city).unwrap().amenities_bonus = 0;
+        let amenities = c6_sim::query::amenities(&sim.rules, &sim.game, city);
+        sim.game.cities.get_mut(city).unwrap().amenities_bonus = -amenities;
+        economy::assign_citizens(&sim.rules, &mut sim.game, city);
+        // City modifiers apply after the specialist component, like worked tiles.
+        let before = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
+        let plots_before = economy::citizen_tiles(&sim.rules, &sim.game, city);
+        assign(&mut sim, actor, city, d, 3);
+        let plots_after = economy::citizen_tiles(&sim.rules, &sim.game, city);
+        let displaced = plots_before
+            .iter()
+            .filter(|p| !plots_after.contains(p))
+            .fold(Yields::ZERO, |sum, p| {
+                sum + c6_sim::query::worked_plot_yields(&sim.rules, &sim.game, city, *p)
+            });
+        let component = economy::specialist_yields(&sim.rules, &sim.game, city);
+        assert_eq!(
+            c6_sim::query::city_yields(&sim.rules, &sim.game, city) - before,
+            component - displaced,
+            "{kind}"
+        );
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .modifiers
+            .push(Modifier {
+                target: Target::City,
+                condition: Condition::Always,
+                effect: Effect::YieldPercent(y(100, 100, 100, 100, 100, 100)),
+            });
+        let assigned = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
+        assign(&mut sim, actor, city, d, 0);
+        let unassigned = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
+        assert_eq!(
+            assigned - unassigned,
+            (component - displaced).scale_percent(200),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn observed_choices_match_authoritative_validation_and_reject_atomically_without_rng() {
+    let (mut sim, actor, city) = fixture();
+    let d = district(
+        &mut sim,
+        city,
+        "commercial_hub",
+        &["market", "bank", "stock_exchange"],
+    );
+    assign(&mut sim, actor, city, d, 2);
+    let rng = sim.game.rng.clone();
+    let observation = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    let choices = action_space::from_observation(&sim.rules, &observation)
+        .families
+        .into_iter()
+        .filter(|f| f.availability == Availability::Known)
+        .flat_map(|f| match f.choices {
+            ActionFamily::CityEconomy(cs) => cs,
+            _ => vec![],
+        })
+        .collect::<Vec<_>>();
+    for count in 0..=4 {
+        let e = Economy::AssignSpecialists {
+            city,
+            district: d,
+            count,
+        };
+        let command = Command::System(SystemCommand::CityEconomy(e.clone()));
+        assert_eq!(
+            choices.contains(&e),
+            sim.validate(actor, &command).is_ok(),
+            "{count}"
+        );
+        if count == 2 || count == 4 {
+            let before = sim.snapshot_json().unwrap();
+            assert!(sim.execute(actor, command).is_err());
+            assert_eq!(sim.snapshot_json().unwrap(), before);
+        }
+    }
+    let other = sim.game.players.ids().find(|p| *p != actor).unwrap();
+    assert!(
+        economy::validate(
+            &sim.rules,
+            &sim.game,
+            other,
+            &Economy::AssignSpecialists {
+                city,
+                district: d,
+                count: 1
+            }
+        )
+        .is_err()
+    );
+    let foreign = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, other).unwrap();
+    assert!(!foreign.city_economy.cities.contains_key(&city));
+    assert!(!foreign.owned_districts.iter().any(|(id, _)| *id == d));
+    let mut missing = observation;
+    missing.owned_districts.retain(|(id, _)| *id != d);
+    let space = action_space::from_observation(&sim.rules, &missing);
+    assert!(
+        space
+            .unavailable_domains
+            .iter()
+            .any(|f| f.domain == action_space::ActionDomain::CityEconomy)
+    );
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn loss_clamps_by_locks_then_district_id_and_repair_or_growth_never_refills() {
+    let (mut sim, actor, city) = fixture();
+    let first = district(
+        &mut sim,
+        city,
+        "campus",
+        &["library", "university", "research_lab"],
+    );
+    let second = district(&mut sim, city, "holy_site", &["shrine", "temple", "wat"]);
+    let tile = economy::citizen_tiles(&sim.rules, &sim.game, city)[0];
+    sim.execute(
+        actor,
+        Command::System(SystemCommand::CityEconomy(Economy::LockTile {
+            city,
+            plot: tile,
+            locked: true,
+        })),
+    )
+    .unwrap();
+    assign(&mut sim, actor, city, first, 3);
+    assign(&mut sim, actor, city, second, 3);
+    sim.game.cities.get_mut(city).unwrap().population = 5;
+    economy::assign_citizens(&sim.rules, &mut sim.game, city);
+    assert_eq!(
+        (
+            specialist_count(&sim, city, first),
+            specialist_count(&sim, city, second)
+        ),
+        (3, 1)
+    );
+    sim.game
+        .districts
+        .get_mut(first)
+        .unwrap()
+        .buildings
+        .set_pillaged("research_lab", true);
+    economy::assign_citizens(&sim.rules, &mut sim.game, city);
+    assert_eq!(
+        (
+            specialist_count(&sim, city, first),
+            specialist_count(&sim, city, second)
+        ),
+        (2, 1)
+    );
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    sim.game
+        .districts
+        .get_mut(first)
+        .unwrap()
+        .buildings
+        .set_pillaged("research_lab", false);
+    sim.game.cities.get_mut(city).unwrap().population = 12;
+    economy::assign_citizens(&sim.rules, &mut sim.game, city);
+    assert_eq!(
+        (
+            specialist_count(&sim, city, first),
+            specialist_count(&sim, city, second)
+        ),
+        (2, 1)
+    );
+    let new_owner = sim.game.players.ids().find(|p| *p != actor).unwrap();
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, new_owner).unwrap();
+    assert_eq!(specialist_count(&sim, city, first), 2);
+    let removed = sim.game.districts.remove(first).unwrap();
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .retain(|id| *id != first);
+    sim.game.board.get_mut(removed.plot).unwrap().district = None;
+    c6_sim::production::district_removed(&sim.rules, &mut sim.game, first, &removed);
+    economy::reconcile(&sim.rules, &mut sim.game);
+    assert_eq!(specialist_count(&sim, city, first), 0);
+    assert_eq!(specialist_count(&sim, city, second), 1);
+}
+
+#[test]
+fn specialist_bonus_is_independent_of_powered_flat_building_yields() {
+    for (kind, chain) in [
+        ("campus", ["library", "university", "research_lab"]),
+        ("commercial_hub", ["market", "bank", "stock_exchange"]),
+        (
+            "theater_square",
+            ["amphitheater", "art_museum", "broadcast_center"],
+        ),
+        (
+            "theater_square",
+            ["amphitheater", "art_museum", "film_studio"],
+        ),
+    ] {
+        let (mut sim, actor, city) = fixture();
+        let d = district(&mut sim, city, kind, &chain);
+        assign(&mut sim, actor, city, d, 2);
+        let component = economy::specialist_yields(&sim.rules, &sim.game, city);
+        let unpowered = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
+        let worked_before = economy::citizen_tiles(&sim.rules, &sim.game, city)
+            .into_iter()
+            .fold(Yields::ZERO, |sum, p| {
+                sum + c6_sim::query::worked_plot_yields(&sim.rules, &sim.game, city, p)
+            });
+        assert!(!c6_sim::environment::effective_power(&sim.rules, &sim.game, city).is_powered());
+        let plots = sim.game.cities.get(city).unwrap().territory.clone();
+        for plot in plots {
+            if sim.game.board.get(plot).unwrap().district.is_none() {
+                sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+                    kind: "solar_farm".into(),
+                    pillaged: false,
+                });
+            }
+        }
+        assert!(c6_sim::environment::effective_power(&sim.rules, &sim.game, city).is_powered());
+        assert_eq!(
+            economy::specialist_yields(&sim.rules, &sim.game, city),
+            component
+        );
+        let powered = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
+        let flat = c6_sim::environment::power_building(chain[2]).1;
+        let worked_after = economy::citizen_tiles(&sim.rules, &sim.game, city)
+            .into_iter()
+            .fold(Yields::ZERO, |sum, p| {
+                sum + c6_sim::query::worked_plot_yields(&sim.rules, &sim.game, city, p)
+            });
+        // Keep both assertions: citizen additions stay unchanged, while the
+        // existing flat powered clause executes independently of farm output.
+        assert_eq!(powered - unpowered, flat + (worked_after - worked_before));
+    }
+}
+
+#[test]
+fn all_yields_reach_actual_turn_sinks_once_and_assignments_add_no_great_person_points() {
+    let (mut sim, actor, city) = fixture();
+    let rules = Arc::make_mut(&mut sim.rules);
+    for def in rules
+        .technologies
+        .values_mut()
+        .chain(rules.civics.values_mut())
+    {
+        def.cost = 1_000_000;
+    }
+    let mut custom = rules.districts["campus"].clone();
+    custom.specialist_yields = Some(y(100, 200, 300, 400, 500, 600));
+    rules.districts.insert("all_yield_jobs".into(), custom);
+    let mut job = rules.buildings["library"].clone();
+    job.district = "all_yield_jobs".into();
+    job.yields = Yields::ZERO;
+    rules.buildings.insert("all_yield_job".into(), job);
+    let mut target = rules.buildings["monument"].clone();
+    target.cost = 1_000_000;
+    rules.buildings.insert("long_build".into(), target);
+    let d = district(&mut sim, city, "all_yield_jobs", &["all_yield_job"]);
+    choose_required(&mut sim, actor);
+    let production = Production::Building("long_build".into());
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: production.clone(),
+        },
+    )
+    .unwrap();
+    let mut paired = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    assign(&mut sim, actor, city, d, 1);
+    assert_eq!(
+        c6_sim::query::city_yields(&sim.rules, &sim.game, city)
+            - c6_sim::query::city_yields(&paired.rules, &paired.game, city),
+        y(100, 200, 300, 400, 500, 600)
+    );
+    let tech = sim
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .research
+        .selected
+        .clone()
+        .unwrap();
+    let civic = sim
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .civic_research
+        .selected
+        .clone()
+        .unwrap();
+    sim.execute(actor, Command::EndTurn).unwrap();
+    paired.execute(actor, Command::EndTurn).unwrap();
+    let a = sim.game.players.get(actor).unwrap();
+    let b = paired.game.players.get(actor).unwrap();
+    assert_eq!(a.gold - b.gold, 300);
+    assert_eq!(a.faith - b.faith, 600);
+    assert_eq!(a.research.invested(&tech) - b.research.invested(&tech), 400);
+    assert_eq!(
+        a.civic_research.invested(&civic) - b.civic_research.invested(&civic),
+        500
+    );
+    assert_eq!(a.great_people_points, b.great_people_points);
+    let a = sim.game.cities.get(city).unwrap();
+    let b = paired.game.cities.get(city).unwrap();
+    assert_eq!(a.food - b.food, 100);
+    assert_eq!(
+        a.production_bank.invested(&production) - b.production_bank.invested(&production),
+        200
+    );
+    assert_eq!(
+        sim.game.systems.city_economy.cities[&city].border_culture
+            - paired.game.systems.city_economy.cities[&city].border_culture,
+        500
+    );
+}
+
+#[test]
+fn tier_three_completion_does_not_retroactively_change_frozen_turn_yields() {
+    let (mut sim, actor, city) = fixture();
+    let rules = Arc::make_mut(&mut sim.rules);
+    for def in rules
+        .technologies
+        .values_mut()
+        .chain(rules.civics.values_mut())
+    {
+        def.cost = 1_000_000;
+    }
+    rules
+        .buildings
+        .get_mut("research_lab")
+        .unwrap()
+        .requirements = Default::default();
+    let d = district(&mut sim, city, "campus", &["library", "university"]);
+    assign(&mut sim, actor, city, d, 2);
+    choose_required(&mut sim, actor);
+    let target = Production::Building("research_lab".into());
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: target.clone(),
+        },
+    )
+    .unwrap();
+    let cost =
+        c6_sim::query::production_cost_in_city(&sim.rules, &sim.game, city, &target).unwrap();
+    c6_sim::production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+    let tech = sim
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .research
+        .selected
+        .clone()
+        .unwrap();
+    let before = sim
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .research
+        .invested(&tech);
+    let frozen = c6_sim::query::city_yields(&sim.rules, &sim.game, city).science;
+    assert_eq!(
+        economy::specialist_yields(&sim.rules, &sim.game, city).science,
+        400
+    );
+    sim.execute(actor, Command::EndTurn).unwrap();
+    assert!(
+        sim.game
+            .districts
+            .get(d)
+            .unwrap()
+            .building_operational("research_lab")
+    );
+    assert_eq!(
+        sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .research
+            .invested(&tech)
+            - before,
+        frozen
+    );
+    assert_eq!(
+        economy::specialist_yields(&sim.rules, &sim.game, city).science,
+        600
+    );
+    assert_eq!(specialist_count(&sim, city, d), 2);
+}
+
+#[test]
+fn actual_pillage_and_production_repair_clamp_without_restoring_removed_assignments() {
+    use c6_sim::tactics::{Command as T, PillageTarget, RepairTarget};
+    let (mut sim, owner, city) = fixture();
+    let d = district(
+        &mut sim,
+        city,
+        "campus",
+        &["library", "university", "research_lab"],
+    );
+    assign(&mut sim, owner, city, d, 3);
+    let attacker = sim.game.players.ids().find(|p| *p != owner).unwrap();
+    sim.game.active_player = attacker;
+    sim.game.diplomacy.relation_mut(attacker, owner).at_war = true;
+    let plot = sim.game.districts.get(d).unwrap().plot;
+    let unit = sim.game.units.insert(Unit {
+        owner: attacker,
+        kind: "warrior".into(),
+        plot,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(4),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(attacker).unwrap().units.push(unit);
+    sim.game
+        .players
+        .get_mut(attacker)
+        .unwrap()
+        .visible
+        .insert(plot);
+    let rng = sim.game.rng.clone();
+    sim.execute(
+        attacker,
+        Command::System(SystemCommand::Tactics(T::Pillage {
+            unit,
+            target: PillageTarget::Building("research_lab".into()),
+        })),
+    )
+    .unwrap();
+    assert_eq!(sim.game.rng, rng);
+    assert_eq!(specialist_count(&sim, city, d), 2);
+    assert_eq!(
+        economy::specialist_yields(&sim.rules, &sim.game, city).science,
+        400
+    );
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    sim.game.active_player = owner;
+    choose_required(&mut sim, owner);
+    let target = RepairTarget::Building {
+        district: d,
+        building: "research_lab".into(),
+    };
+    sim.execute(
+        owner,
+        Command::SetProduction {
+            city,
+            production: Production::Repair(target.clone()),
+        },
+    )
+    .unwrap();
+    let cost = c6_sim::tactics::repair_cost(&sim.rules, &sim.game, city, &target).unwrap();
+    c6_sim::production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+    sim.execute(owner, Command::EndTurn).unwrap();
+    assert!(
+        sim.game
+            .districts
+            .get(d)
+            .unwrap()
+            .building_operational("research_lab")
+    );
+    assert_eq!(specialist_count(&sim, city, d), 2);
+    assert_eq!(
+        economy::specialist_yields(&sim.rules, &sim.game, city).science,
+        600
+    );
+}
+
+#[test]
+fn regional_plant_output_does_not_transmit_specialist_slots_or_bonuses() {
+    for plant in ["oil_power_plant", "nuclear_power_plant"] {
+        let (mut sim, actor, source) = fixture();
+        let source_district = district(
+            &mut sim,
+            source,
+            "industrial_zone",
+            &["workshop", "factory", plant],
+        );
+        assign(&mut sim, actor, source, source_district, 1);
+        let lots: Vec<_> = sim
+            .game
+            .cities
+            .get(source)
+            .unwrap()
+            .territory
+            .iter()
+            .copied()
+            .filter(|p| sim.game.board.get(*p).unwrap().district.is_none())
+            .take(2)
+            .collect();
+        assert_eq!(lots.len(), 2);
+        let receiving = sim.game.cities.insert(City {
+            owner: actor,
+            founder: actor,
+            plot: lots[0],
+            population: 3,
+            loyalty: 100,
+            hp: 200,
+            territory: lots.iter().copied().collect(),
+            ..Default::default()
+        });
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .cities
+            .push(receiving);
+        for plot in &lots {
+            sim.game
+                .cities
+                .get_mut(source)
+                .unwrap()
+                .territory
+                .remove(plot);
+        }
+        sim.game.board.get_mut(lots[0]).unwrap().city = Some(receiving);
+        district(&mut sim, receiving, "city_center", &[]);
+        let d = district(&mut sim, receiving, "industrial_zone", &["workshop"]);
+        assign(&mut sim, actor, receiving, d, 1);
+        assert!(
+            c6_sim::environment::regional_yields(&sim.rules, &sim.game, receiving).production
+                >= 600
+        );
+        assert_eq!(economy::specialist_slots(&sim.rules, &sim.game, d), 1);
+        assert_eq!(
+            economy::specialist_yields(&sim.rules, &sim.game, receiving).production,
+            200
+        );
+        assert_eq!(
+            economy::specialist_yields(&sim.rules, &sim.game, source).production,
+            300
+        );
+        let amenities = c6_sim::query::amenities(&sim.rules, &sim.game, receiving);
+        sim.game.cities.get_mut(receiving).unwrap().amenities_bonus = -amenities;
+        let before = c6_sim::query::city_yields(&sim.rules, &sim.game, receiving);
+        assign(&mut sim, actor, receiving, d, 0);
+        assert_eq!(
+            (before - c6_sim::query::city_yields(&sim.rules, &sim.game, receiving)).production,
+            200
+        );
+    }
+}
+
+#[test]
+fn zero_baseline_is_an_explicit_role_and_capacity_and_yields_use_bounded_arithmetic() {
+    let (mut sim, actor, city) = fixture();
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules.districts.get_mut("campus").unwrap().specialist_yields = Some(Yields::ZERO);
+    rules
+        .buildings
+        .get_mut("library")
+        .unwrap()
+        .specialist_yield_bonus
+        .science = 100;
+    let d = district(&mut sim, city, "campus", &["library"]);
+    assign(&mut sim, actor, city, d, 1);
+    assert_eq!(
+        economy::specialist_yields(&sim.rules, &sim.game, city).science,
+        100
+    );
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules.buildings.get_mut("library").unwrap().specialist_slots = u32::MAX;
+    rules
+        .buildings
+        .get_mut("library")
+        .unwrap()
+        .specialist_yield_bonus
+        .science = i32::MAX;
+    rules
+        .buildings
+        .get_mut("library")
+        .unwrap()
+        .specialist_yield_bonus
+        .food = i32::MIN;
+    sim.game
+        .districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .install("university".into());
+    assert_eq!(
+        economy::specialist_slots(&sim.rules, &sim.game, d),
+        u32::MAX
+    );
+    // Direct component boundary check; this oversized assignment is deliberately
+    // outside valid Game population state and is never executed as a command.
+    sim.game
+        .systems
+        .city_economy
+        .cities
+        .get_mut(&city)
+        .unwrap()
+        .specialists
+        .insert(d, u32::MAX);
+    let output = economy::specialist_yields(&sim.rules, &sim.game, city);
+    assert_eq!(output.science, i32::MAX);
+    assert_eq!(output.food, i32::MIN);
+    let mut old_district = serde_json::to_value(&sim.rules.districts["campus"]).unwrap();
+    old_district
+        .as_object_mut()
+        .unwrap()
+        .remove("specialist_yields");
+    let old_district: c6_sim::rules::DistrictDef = serde_json::from_value(old_district).unwrap();
+    assert!(old_district.specialist_yields.is_none());
+    let mut old_building = serde_json::to_value(&sim.rules.buildings["library"]).unwrap();
+    old_building
+        .as_object_mut()
+        .unwrap()
+        .remove("specialist_slots");
+    old_building
+        .as_object_mut()
+        .unwrap()
+        .remove("specialist_yield_bonus");
+    let old_building: c6_sim::rules::BuildingDef = serde_json::from_value(old_building).unwrap();
+    assert_eq!(old_building.specialist_slots, 0);
+    assert_eq!(old_building.specialist_yield_bonus, Yields::ZERO);
+}
+
+#[test]
+fn actual_district_pillage_and_both_repairs_leave_assignments_empty() {
+    use c6_sim::tactics::{Command as T, PillageTarget, RepairTarget};
+    let (mut sim, owner, city) = fixture();
+    let d = district(&mut sim, city, "campus", &["library"]);
+    assign(&mut sim, owner, city, d, 1);
+    let attacker = sim.game.players.ids().find(|p| *p != owner).unwrap();
+    sim.game.active_player = attacker;
+    sim.game.diplomacy.relation_mut(attacker, owner).at_war = true;
+    let plot = sim.game.districts.get(d).unwrap().plot;
+    let unit = sim.game.units.insert(Unit {
+        owner: attacker,
+        kind: "warrior".into(),
+        plot,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(4),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(attacker).unwrap().units.push(unit);
+    sim.game
+        .players
+        .get_mut(attacker)
+        .unwrap()
+        .visible
+        .insert(plot);
+    let rng = sim.game.rng.clone();
+    for target in [
+        PillageTarget::Building("library".into()),
+        PillageTarget::District,
+    ] {
+        sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(4);
+        sim.execute(
+            attacker,
+            Command::System(SystemCommand::Tactics(T::Pillage { unit, target })),
+        )
+        .unwrap();
+        assert_eq!(specialist_count(&sim, city, d), 0);
+        assert_eq!(
+            economy::specialist_yields(&sim.rules, &sim.game, city),
+            Yields::ZERO
+        );
+    }
+    assert_eq!(sim.game.rng, rng);
+    assert!(sim.game.districts.get(d).unwrap().pillaged);
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    for target in [
+        RepairTarget::District(d),
+        RepairTarget::Building {
+            district: d,
+            building: "library".into(),
+        },
+    ] {
+        sim.game.active_player = owner;
+        choose_required(&mut sim, owner);
+        sim.execute(
+            owner,
+            Command::SetProduction {
+                city,
+                production: Production::Repair(target.clone()),
+            },
+        )
+        .unwrap();
+        let cost = c6_sim::tactics::repair_cost(&sim.rules, &sim.game, city, &target).unwrap();
+        c6_sim::production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+        sim.execute(owner, Command::EndTurn).unwrap();
+        assert_eq!(specialist_count(&sim, city, d), 0);
+    }
+    assert_eq!(economy::specialist_slots(&sim.rules, &sim.game, d), 1);
+    assert_eq!(
+        economy::specialist_yields(&sim.rules, &sim.game, city),
+        Yields::ZERO
+    );
+}

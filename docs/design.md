@@ -802,3 +802,19 @@ New selections and resumptions check the limit; already selected production may
 finish without a reservation ledger. This documented continuation profile changes
 no Game fields. Mechanics47 retains schema32; see
 [ordinary trade capacity](ordinary-trade-capacity.md).
+
+## Definition-owned specialists
+
+District definitions explicitly declare an optional specialist baseline, while
+buildings declare their operating slot count and local per-citizen bonus. One
+stock finalizer installs the ordinary chains and replacement inheritance after
+registration. Runtime reads the installed definitions without stock-name or
+replacement fallbacks, arbitrary inventory counting or a global three-slot cap.
+
+The existing assignment/capacity helper serves validation, observation choices,
+tile allocation and deterministic normalization. Tier-three bonuses modify the
+existing local specialist component before city modifiers and frozen settlement;
+they are separate from powered flat building output and regional effects.
+Capacity loss clamps assignments in the established lock/district order; repair
+and growth leave reassignment to the external policy. No Game counter or cache is
+added. Mechanics48 retains schema32; see [city economy](city-economy.md).

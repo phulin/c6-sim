@@ -135,6 +135,14 @@ owned trade-capable units; route starts retain their active-route limit. Capacit
 loss preserves existing Traders/routes and snapshots. Mixed pillage and selected
 production continuation retain explicit public-source interpretations.
 
+[Ordinary specialists](city-economy.md) now use installed district roles,
+building slots and per-citizen bonuses across the seven ordinary families and
+registered replacements. Tier-three additions reach city modifiers and actual
+turn sinks separately from power and regional flat output. Operational loss,
+deterministic assignment clamps and repairs preserve external reassignment.
+Public power clauses and prerequisite-pillage behavior follow the documented
+profile; this does not establish complete city-economy equivalence.
+
 [Basil's cavalry city damage](basil-city-damage.md) now reaches ordinary melee
 combat: matching-current-majority cities take normal wall and HP damage from
 qualifying land cavalry. It retains the shared combat/RNG/capture pipeline;

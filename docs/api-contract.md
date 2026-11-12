@@ -370,3 +370,12 @@ selected production follow the explicit continuation profile.
 `ConstructionFacts.trader_capacity_available` is an optional owner-wide fact;
 missing imported context omits affected choices and marks the primitive domain
 incomplete. See [ordinary trade capacity](ordinary-trade-capacity.md).
+
+Mechanics48 retains Game schema32 and gives specialist behavior explicit
+definition authority: `DistrictDef.specialist_yields: Option<Yields>`,
+`BuildingDef.specialist_slots`, and `specialist_yield_bonus`. Missing capability
+fields default to no role/slots/bonus. The shared district capacity helper drives
+assignment and observation choices; operational local bonuses reach ordinary
+city yields once. Repair does not restore clamped assignments automatically.
+See [city economy](city-economy.md) for current stock families and power/lifecycle
+interpretations. Rules identity includes the installed fields and mechanics.

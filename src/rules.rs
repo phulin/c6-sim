@@ -249,6 +249,9 @@ pub struct ResearchDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DistrictDef {
+    /// Baseline local yield per assigned citizen; None disables specialists.
+    #[serde(default)]
+    pub specialist_yields: Option<Yields>,
     /// Completed, unpillaged flat-land canal passage for naval units.
     #[serde(default)]
     pub naval_passage: bool,
@@ -288,6 +291,12 @@ pub struct DistrictDef {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BuildingDef {
+    /// Slots supplied while this building and its district operate.
+    #[serde(default)]
+    pub specialist_slots: u32,
+    /// Local addition for every citizen assigned to this district.
+    #[serde(default)]
+    pub specialist_yield_bonus: Yields,
     #[serde(default)]
     pub effects: Vec<crate::ordinary_content::BuildingEffect>,
     /// Permanent movement instruction for eligible cavalry created by this city.

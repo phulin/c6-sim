@@ -3333,3 +3333,32 @@ release/probe/native run. Earlier intermediate results remain separately labeled
 Integrated full/release/probe checks will cover this change and the next shared
 specialist feature together; the preceding fe9 results cover neither. Selected
 production and mixed-pillage behavior remain documented simulator profiles.
+
+## Ordinary specialists: focused validation
+
+Candidate patch
+`5787520aff2bc555478d56b32a2ba3b31a3a1cf5dd4098043852ec3eaae8a33e`
+passed **139 tests across the library and 11 integration targets**, including 14
+new specialist tests, and strict scoped Clippy. Coverage includes all ordinary
+families/counts, worship/plant alternatives, replacements/custom definitions,
+operational capacity, modifiers and power, local/regional separation, observations,
+assignment/rejection RNG, population loss/capture/deletion, actual pillage and
+production repairs, snapshots, all six turn-yield sinks and frozen completion.
+
+Root verified six changed blobs against current trade-integrated source and all
+197 compiled inputs against the candidate's fe9 base plus patch, as well as 12
+executables and three logs. Artifacts:
+`/tmp/c6sim-ordinary-specialists.{patch,report.md,hashes.json}`;
+inventory SHA-256
+`4abbe5fac7312289f58dc2e978acd3a441602bd68a648268f92916926000167f`.
+Original final logs: `/tmp/c6sim-specialists-related.log`,
+`/tmp/c6sim-specialists-strict.log`. Initial power/regional fixture failures are
+explicitly labeled tool-output transcriptions, not preserved original full logs;
+their corrected assertions retain complete output expectations. Shared target/
+jobs2/incremental0/dev+test-debug0, temporary `autobins=false` before the first
+build, metadata `c6sim-specialists-fe9b16f`; selective export removed. No agent
+full/CLI/release/probe/native run.
+
+Root's mechanics48 and installed specialist fields change rules identity without
+changing Game schema32. Combined committed full/release/probe checks for this
+feature and trade capacity remain pending. Full official gameplay is incomplete.
