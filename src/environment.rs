@@ -995,6 +995,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     {
         let era = ERAS[current + 1];
         game.world.era = era;
+        crate::diplomacy::on_quest_world_era_changed(game);
         game.systems.environment.world_era_started = game.turn;
         for (id, _) in majors {
             let score = game.players.get(id).unwrap().era_score;

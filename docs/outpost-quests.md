@@ -39,7 +39,9 @@ pending request with no live target.
 
 Success remains in `quest_completed_era`; failure is serialized separately in
 `quest_failed_era`. Either blocks replacement in its resolution era, and external
-policies can issue a new eligible request in a later World Era. Failures never
+policies can issue a new eligible request in a later World Era. War also suspends
+issuance until a World Era transition while the pair is peaceful; peace alone does
+not remove that barrier. See [ordinary quest lifecycle](citystate-quest-lifecycle.md). Failures never
 appear as successful completion statistics. Pending requests and failed-era
 history survive snapshots. Selection, observations, resolution and bookkeeping
 add no RNG draws; adding an issuance choice may intentionally change NPC policy

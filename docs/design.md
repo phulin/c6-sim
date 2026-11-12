@@ -684,3 +684,23 @@ and card/slot facts; four-bin matching represents all complete alternatives
 without a Cartesian catalog or persistent derived cache. Nominal-full admission
 checks only slotted cards. Schema 31/mechanics 41 and the provisional pricing/
 callback timing choices are described in [political configuration](policy-configuration.md).
+
+
+## City-state quest outcomes and renewal
+
+`CityState.quests` remains the single owner of pending objectives. Shared
+resolution helpers require current living participants, remove the exact copied
+objective before callbacks, and distinguish successful completion from failure.
+The boost producer resolves matching requests after marking the boost and before
+instant research; ordinary unboosted completion fails the request. No second
+quest event queue or derived inventory is stored.
+
+New war transitions suspend only the affected city-state/major pair. The World
+Era owner clears peaceful pairs; peace and personal eras do not infer renewal.
+A canonical city-loss hook discards requests immediately after the final city
+membership is removed, before capital and downstream event callbacks. It uses
+current ownership rather than capital history or queued future facts.
+Schema 32/mechanics 42 preserves the new suspension set and rejects older
+contracts. Unit obsolescence remains a separate shared availability dependency;
+temporary shortages are not treated as permanent impossibility. See
+[ordinary quest lifecycle](citystate-quest-lifecycle.md).

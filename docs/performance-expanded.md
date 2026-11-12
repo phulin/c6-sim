@@ -2810,3 +2810,21 @@ visibility setup and synthetic-civic harvest/pillage denominator effects were
 corrected in fixtures, with exact original payouts retained via stock selections.
 The frozen941 full/worker failures above remain failures. No passing rerun is
 claimed until the next committed combined checkpoint is checked.
+
+
+The ordinary quest-lifecycle checkpoint adds 22 focused regressions. Its seven
+related suites passed **114 tests**, zero failed, and strict Clippy passed
+(metadata `c6sim-citystate-quests-941999b`, jobs 2, incremental/dev/test debug 0,
+temporary `autobins=false` only). Logs:
+`/tmp/c6sim-citystate-quest-lifecycle-related-tests.log` and
+`/tmp/c6sim-citystate-quest-lifecycle-canonical-related-clippy.log`.
+Patch SHA-256: `fa5c58a2fa749cd9403777f109c4224165ead547686365bc075710a84600363d`;
+report and exact source hashes are retained at
+`/tmp/c6sim-citystate-quest-lifecycle-report.md` and
+`/tmp/c6sim-citystate-quest-lifecycle-hashes.json`. Integration verified all ten
+changed paths and all 192 compiled inputs, including the temporary-manifest
+transformation, before the root schema32/mechanics42 bump and documentation edits.
+The source combines committed236 political fixtures with scoped quest changes;
+the parent paths are excluded from the quest patch. Full tests and the seven-case
+release/probe batch must validate the combined committed checkpoint. No result
+from earlier source pins is promoted to a passing check of this checkpoint.

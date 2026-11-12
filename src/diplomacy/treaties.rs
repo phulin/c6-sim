@@ -503,7 +503,15 @@ pub(super) fn accept_offer(rules: &Ruleset, game: &mut Game, agreement: u32, off
                 *v = v.saturating_sub(2000).max(0);
             }
         }
-        apply_extended_terms(rules, &declaration_exemptions, game, from, to, &terms, until);
+        apply_extended_terms(
+            rules,
+            &declaration_exemptions,
+            game,
+            from,
+            to,
+            &terms,
+            until,
+        );
         let r = game.diplomacy.relation_mut(from, to);
         if terms.peace {
             r.at_war = false;
@@ -602,6 +610,9 @@ fn begin_war(
         .get(&Diplomacy::key(actor, target))
         .map_or(0, |a| u32::from(a.level()));
     let new_war = !crate::systems::is_at_war(game, actor, target);
+    if new_war {
+        suspend_war_quests(game, actor, target);
+    }
     game.players.get_mut(actor).unwrap().met.insert(target);
     game.players.get_mut(target).unwrap().met.insert(actor);
     sever_treaties(game, actor, target);

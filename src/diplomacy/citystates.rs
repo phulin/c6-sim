@@ -1648,9 +1648,6 @@ pub fn on_citystate_event(
             for (_, p) in game.players.iter_mut() {
                 p.envoys.remove(previous_owner);
             }
-            if let Some(s) = game.systems.diplomacy.city_states.get_mut(previous_owner) {
-                s.quests.clear();
-            }
         }
         GameEvent::CityLiberated { actor, city } => {
             if let Some(cs) = game.cities.get(*city).map(|c| c.owner).filter(|&id| {
@@ -1870,21 +1867,134 @@ pub fn amenity_resource_keys(
     resources
 }
 
-fn complete_quest(rules: &Ruleset, game: &mut Game, cs: PlayerId, actor: PlayerId) -> bool {
-    if crate::systems::is_at_war(game, actor, cs) {
+/// Remove only the copied objective that caused this resolution, before callbacks.
+fn remove_matching_quest(game: &mut Game, cs: PlayerId, actor: PlayerId, quest: &Quest) -> bool {
+    let Some(state) = game.systems.diplomacy.city_states.get_mut(&cs) else {
+        return false;
+    };
+    if state.quests.get(&actor) != Some(quest) {
         return false;
     }
-    if let Some(s) = game.systems.diplomacy.city_states.get_mut(&cs)
-        && s.quests.remove(&actor).is_some()
+    state.quests.remove(&actor);
+    true
+}
+/// Canonical city loss calls this before any downstream callbacks can reward quests.
+pub(crate) fn on_citystate_city_lost(game: &mut Game, owner: PlayerId) {
+    if game
+        .players
+        .get(owner)
+        .is_some_and(|p| p.kind == PlayerKind::CityState && p.cities.is_empty())
+        && let Some(state) = game.systems.diplomacy.city_states.get_mut(&owner)
     {
-        game.systems
-            .diplomacy
-            .quest_completed_era
-            .insert((cs, actor, game.world.era));
-        grant_envoys(rules, game, actor, cs, 1);
-        return true;
+        state.quests.clear();
     }
-    false
+}
+pub(super) fn complete_quest(
+    rules: &Ruleset,
+    game: &mut Game,
+    cs: PlayerId,
+    actor: PlayerId,
+    quest: &Quest,
+) -> bool {
+    if quest_issuer(game, cs).is_none()
+        || quest_major_recipient(game, actor).is_none()
+        || crate::systems::is_at_war(game, actor, cs)
+        || game
+            .systems
+            .diplomacy
+            .quest_war_suspended
+            .contains(&(cs, actor))
+        || !remove_matching_quest(game, cs, actor, quest)
+    {
+        return false;
+    }
+    game.systems
+        .diplomacy
+        .quest_completed_era
+        .insert((cs, actor, game.world.era));
+    grant_envoys(rules, game, actor, cs, 1);
+    true
+}
+pub(super) fn fail_quest(game: &mut Game, cs: PlayerId, actor: PlayerId, quest: &Quest) -> bool {
+    if quest_issuer(game, cs).is_none()
+        || quest_major_recipient(game, actor).is_none()
+        || !remove_matching_quest(game, cs, actor, quest)
+    {
+        return false;
+    }
+    game.systems
+        .diplomacy
+        .quest_failed_era
+        .insert((cs, actor, game.world.era));
+    true
+}
+pub(super) fn boost_quest_impossible(game: &Game, actor: PlayerId, quest: &Quest) -> bool {
+    game.players.get(actor).is_some_and(|p| match quest {
+        Quest::BoostTechnology(key) => {
+            p.technologies.contains(key) && !p.boosted_techs.contains(key)
+        }
+        Quest::BoostCivic(key) => p.civics.contains(key) && !p.boosted_civics.contains(key),
+        _ => false,
+    })
+}
+/// Central boost producer calls this after marking the boost, before instant research.
+pub(crate) fn on_quest_research_boosted(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    civic: bool,
+) {
+    let quest = if civic {
+        Quest::BoostCivic(key.into())
+    } else {
+        Quest::BoostTechnology(key.into())
+    };
+    let issuers: Vec<_> = game
+        .systems
+        .diplomacy
+        .city_states
+        .iter()
+        .filter(|(_, s)| s.quests.get(&actor) == Some(&quest))
+        .map(|(&cs, _)| cs)
+        .collect();
+    for cs in issuers {
+        complete_quest(rules, game, cs, actor, &quest);
+    }
+}
+/// Called only on the actual false-to-true war transition, including aligned wars.
+pub(super) fn suspend_war_quests(game: &mut Game, a: PlayerId, b: PlayerId) {
+    let pair = match (
+        game.players.get(a).map(|p| p.kind),
+        game.players.get(b).map(|p| p.kind),
+    ) {
+        (Some(PlayerKind::CityState), Some(PlayerKind::Major)) => (a, b),
+        (Some(PlayerKind::Major), Some(PlayerKind::CityState)) => (b, a),
+        _ => return,
+    };
+    game.systems.diplomacy.quest_war_suspended.insert(pair);
+    let quest = game
+        .systems
+        .diplomacy
+        .city_states
+        .get(&pair.0)
+        .and_then(|s| s.quests.get(&pair.1))
+        .cloned();
+    if let Some(quest) = quest {
+        fail_quest(game, pair.0, pair.1, &quest);
+    }
+}
+/// Peace alone does not renew requests; personal eras never call this hook.
+pub(crate) fn on_quest_world_era_changed(game: &mut Game) {
+    let retained = game
+        .systems
+        .diplomacy
+        .quest_war_suspended
+        .iter()
+        .copied()
+        .filter(|&(cs, actor)| crate::systems::is_at_war(game, cs, actor))
+        .collect();
+    game.systems.diplomacy.quest_war_suspended = retained;
 }
 pub fn on_great_person_recruited(
     rules: &Ruleset,
@@ -1901,32 +2011,71 @@ pub fn on_great_person_recruited(
         .map(|(&cs, _)| cs)
         .collect();
     for cs in quests {
-        complete_quest(rules, game, cs, actor);
+        complete_quest(rules, game, cs, actor, &Quest::RecruitGreatPerson(class));
     }
 }
 /// Resolve neutral removals immediately; successful clearing preserves only its
 /// actor until OutpostCleared reaches the normal envoy completion callback.
 pub(crate) fn invalidate_outpost_quests(game: &mut Game, plot: PlotId, clearer: Option<PlayerId>) {
-    let state = &mut game.systems.diplomacy;
-    for (&cs, city_state) in &mut state.city_states {
-        let failed: Vec<_> = city_state
-            .quests
-            .iter()
-            .filter(|(recipient, quest)| {
-                Some(**recipient) != clearer && **quest == Quest::DestroyBarbarianOutpost(plot)
-            })
-            .map(|(&recipient, _)| recipient)
-            .collect();
-        for recipient in failed {
-            city_state.quests.remove(&recipient);
+    let quest = Quest::DestroyBarbarianOutpost(plot);
+    let failed: Vec<_> = game
+        .systems
+        .diplomacy
+        .city_states
+        .iter()
+        .flat_map(|(&cs, state)| {
             state
-                .quest_failed_era
-                .insert((cs, recipient, game.world.era));
-        }
+                .quests
+                .iter()
+                .filter_map(|(&recipient, q)| {
+                    (Some(recipient) != clearer && q == &quest).then_some((cs, recipient))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for (cs, recipient) in failed {
+        fail_quest(game, cs, recipient, &quest);
     }
 }
 fn complete_event_quests(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
     use crate::engine::GameEvent;
+    if let GameEvent::ResearchCompleted { actor, key, civic } = event {
+        let quest = if *civic {
+            Quest::BoostCivic(key.clone())
+        } else {
+            Quest::BoostTechnology(key.clone())
+        };
+        let issuers: Vec<_> = game
+            .systems
+            .diplomacy
+            .city_states
+            .iter()
+            .filter(|(_, s)| s.quests.get(actor) == Some(&quest))
+            .map(|(&cs, _)| cs)
+            .collect();
+        for cs in issuers {
+            if boost_quest_impossible(game, *actor, &quest) {
+                fail_quest(game, cs, *actor, &quest);
+            } else {
+                complete_quest(rules, game, cs, *actor, &quest);
+            }
+        }
+        if !*civic {
+            let quest = Quest::Research(key.clone());
+            let issuers: Vec<_> = game
+                .systems
+                .diplomacy
+                .city_states
+                .iter()
+                .filter(|(_, s)| s.quests.get(actor) == Some(&quest))
+                .map(|(&cs, _)| cs)
+                .collect();
+            for cs in issuers {
+                complete_quest(rules, game, cs, *actor, &quest);
+            }
+        }
+        return;
+    }
     if let GameEvent::OutpostCleared { actor, plot, .. } = event {
         let issuers: Vec<_> = game
             .systems
@@ -1939,7 +2088,13 @@ fn complete_event_quests(rules: &Ruleset, game: &mut Game, event: &crate::engine
             .map(|(&cs, _)| cs)
             .collect();
         for cs in issuers {
-            complete_quest(rules, game, cs, *actor);
+            complete_quest(
+                rules,
+                game,
+                cs,
+                *actor,
+                &Quest::DestroyBarbarianOutpost(*plot),
+            );
         }
         // A wartime recipient cannot earn the reward, but the target is gone.
         invalidate_outpost_quests(game, *plot, None);
@@ -1964,7 +2119,7 @@ fn complete_event_quests(rules: &Ruleset, game: &mut Game, event: &crate::engine
     };
     let quests:Vec<_>=game.systems.diplomacy.city_states.iter().filter(|(cs,s)|s.quests.get(&actor)==Some(&quest) && (!matches!(quest,Quest::ConvertReligion)||matches!(event,GameEvent::ReligionConverted{city,..} if game.cities.get(*city).is_some_and(|c|c.owner==**cs)))).map(|(&cs,_)|cs).collect();
     for cs in quests {
-        complete_quest(rules, game, cs, actor);
+        complete_quest(rules, game, cs, actor, &quest);
     }
 }
 /// Called at the actual contact transition; first encounter is resolved in stable
@@ -2298,7 +2453,7 @@ pub fn on_unit_acquired(rules: &Ruleset, game: &mut Game, actor: PlayerId, kind:
         .map(|(&cs, _)| cs)
         .collect();
     for cs in quests {
-        complete_quest(rules, game, cs, actor);
+        complete_quest(rules, game, cs, actor, &Quest::TrainUnit(kind.into()));
     }
 }
 

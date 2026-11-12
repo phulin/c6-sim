@@ -49,6 +49,8 @@ pub struct State {
     pub city_states: BTreeMap<PlayerId, CityState>,
     /// Failed requests block replacement in their resolution era, without counting as success.
     pub quest_failed_era: std::collections::BTreeSet<(PlayerId, PlayerId, Era)>,
+    /// War cancellation renews only at a World Era transition while the pair is at peace.
+    pub quest_war_suspended: std::collections::BTreeSet<(PlayerId, PlayerId)>,
     pub quest_completed_era: std::collections::BTreeSet<(PlayerId, PlayerId, Era)>,
 }
 /// A single external acquisition decision; Court offers retain original ownership.
@@ -242,9 +244,19 @@ fn contact(game: &Game, actor: PlayerId, target: PlayerId) -> bool {
 /// The issuer owns the resulting quest-offer grant; recipient private state is
 /// used here only to establish that grant, never exposed as a foreign inventory.
 fn quest_issuer(game: &Game, actor: PlayerId) -> Option<&Player> {
+    game.players.get(actor).filter(|p| {
+        p.alive
+            && p.kind == PlayerKind::CityState
+            && p.cities
+                .iter()
+                .any(|&id| game.cities.get(id).is_some_and(|c| c.owner == actor))
+    })
+}
+
+fn quest_major_recipient(game: &Game, actor: PlayerId) -> Option<&Player> {
     game.players
         .get(actor)
-        .filter(|p| p.alive && p.kind == PlayerKind::CityState)
+        .filter(|p| p.alive && p.kind == PlayerKind::Major)
 }
 
 fn validate_quest_recipient(game: &Game, actor: PlayerId, target: &PlayerId) -> Result<(), String> {
@@ -259,11 +271,13 @@ fn validate_quest_recipient(game: &Game, actor: PlayerId, target: &PlayerId) -> 
             .diplomacy
             .quest_failed_era
             .contains(&(actor, *target, game.world.era))
-        || !contact(game, actor, *target)
         || game
-            .players
-            .get(*target)
-            .is_none_or(|q| q.kind != PlayerKind::Major)
+            .systems
+            .diplomacy
+            .quest_war_suspended
+            .contains(&(actor, *target))
+        || !contact(game, actor, *target)
+        || quest_major_recipient(game, *target).is_none()
         || crate::systems::is_at_war(game, actor, *target)
         || game
             .systems
@@ -877,15 +891,15 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         if crate::systems::is_at_war(game, p, cs) {
             continue;
         }
-        let done = match q {
+        let done = match &q {
             Quest::BoostTechnology(k) => game
                 .players
                 .get(p)
-                .is_some_and(|p| p.boosted_techs.contains(&k)),
+                .is_some_and(|p| p.boosted_techs.contains(k)),
             Quest::BoostCivic(k) => game
                 .players
                 .get(p)
-                .is_some_and(|p| p.boosted_civics.contains(&k)),
+                .is_some_and(|p| p.boosted_civics.contains(k)),
             Quest::RecruitGreatPerson(_)
             | Quest::TrainUnit(_)
             | Quest::ConvertReligion
@@ -893,25 +907,16 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             Quest::Research(k) => game
                 .players
                 .get(p)
-                .is_some_and(|p| p.technologies.contains(&k)),
-            Quest::ConstructDistrict(k) => has_district(game, p, &k),
+                .is_some_and(|p| p.technologies.contains(k)),
+            Quest::ConstructDistrict(k) => has_district(game, p, k),
             Quest::TradeRoute => has_route(game, p, cs),
         };
         if done {
-            game.systems
-                .diplomacy
-                .city_states
-                .get_mut(&cs)
-                .unwrap()
-                .quests
-                .remove(&p);
-            grant_envoys(rules, game, p, cs, 1);
-            game.systems
-                .diplomacy
-                .quest_completed_era
-                .insert((cs, p, game.world.era));
-
-            events.push(format!("Quest completed for city-state {}", cs.0));
+            if complete_quest(rules, game, cs, p, &q) {
+                events.push(format!("Quest completed for city-state {}", cs.0));
+            }
+        } else if boost_quest_impossible(game, p, &q) {
+            fail_quest(game, cs, p, &q);
         }
     }
     align_city_state_wars(game);
@@ -1013,6 +1018,25 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
             {
                 return Err("invalid pending outpost quest".into());
             }
+        }
+    }
+    for &(cs, recipient) in &game.systems.diplomacy.quest_war_suspended {
+        if game
+            .players
+            .get(cs)
+            .is_none_or(|p| p.kind != PlayerKind::CityState)
+            || game
+                .players
+                .get(recipient)
+                .is_none_or(|p| p.kind != PlayerKind::Major)
+            || game
+                .systems
+                .diplomacy
+                .city_states
+                .get(&cs)
+                .is_some_and(|s| s.quests.contains_key(&recipient))
+        {
+            return Err("invalid quest war suspension".into());
         }
     }
     for &(cs, recipient, era) in &game.systems.diplomacy.quest_failed_era {

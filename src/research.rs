@@ -277,6 +277,8 @@ pub fn grant_boost(
         ResearchKind::Technology => player.boosted_techs.insert(key.into()),
         ResearchKind::Civic => player.boosted_civics.insert(key.into()),
     };
+    crate::diplomacy::on_quest_research_boosted(rules, game, actor, key, civic);
+    let player = game.players.get_mut(actor).unwrap();
     if credit > 0 && !babylon {
         *kind
             .track_mut(player)

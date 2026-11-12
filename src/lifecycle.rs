@@ -327,6 +327,7 @@ fn lose_city(game: &mut Game, owner: PlayerId, city: CityId) {
         .unwrap()
         .cities
         .retain(|id| *id != city);
+    crate::diplomacy::on_citystate_city_lost(game, owner);
     crate::capital::city_lost(game, owner, city);
 }
 

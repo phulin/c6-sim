@@ -38,8 +38,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 31, matching installed definitions
-and mechanics revision 41. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 32, matching installed definitions
+and mechanics revision 42. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -312,3 +312,12 @@ benefits. Player-only pure kernels require caller-validated card identities;
 Game/observation adapters provide those identities. See
 [political configuration](policy-configuration.md) for timing, pricing and
 suspension profiles. All major choices remain external and NPC policy is separate.
+
+Schema 32 adds `diplomacy::State.quest_war_suspended`, an issuer/recipient
+pair set cleared only for peaceful pairs at a shared World Era transition.
+Quest success/failure consumes the matching pending objective before reward
+callbacks. Final-city loss discards a city-state's pending requests at the
+canonical city-loss boundary. Fresh-state defaults do not migrate previous
+snapshots or reconstruct missing war history. See
+[quest lifecycle](citystate-quest-lifecycle.md) for the supported profile and
+remaining unit-availability limitations.

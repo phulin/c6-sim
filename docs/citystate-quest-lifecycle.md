@@ -1,0 +1,62 @@
+# Ordinary city-state quest lifecycle
+
+This standalone simulator implements an approximate public-reference profile, not
+native Civ VI parity. The [Civilization Wiki city-state quest description](https://civilization.fandom.com/wiki/City-state_%28Civ6%29#City-state_quests)
+describes incomplete requests persisting across World Eras, cancellation on war,
+failure when an unboosted requested technology or civic is researched, and renewal
+in the next World Era after peace. The [World Era description](https://civilization.fandom.com/wiki/Era_%28Civ6%29#World_Era)
+uses the shared era rather than a major's personal research era.
+
+The authoritative pending request remains `CityState.quests`. Success removes
+exactly the matching objective, records `quest_completed_era`, then grants one base
+envoy through the existing reward owner, retaining its multipliers and callbacks.
+Issuance, offers and resolution require a living city-state issuer with an owned
+city; success also requires a living major recipient. The canonical city-loss
+boundary discards pending requests immediately on final-city loss, before later
+callbacks. No capital-history inference or future-event inspection is needed.
+Failure removes only the matching objective, records `quest_failed_era`, and grants
+no quest reward. Either resolution blocks replacement for that pair in that World
+Era. Stable copied objective facts prevent downstream callbacks from consuming a
+different newly created request. Repeated callbacks find no matching request.
+
+The central research boost producer completes matching technology/civic requests
+synchronously after marking the boost and before any instant research completion.
+`ResearchCompleted` fails a still-pending unboosted request; the simulator-specific
+direct `Research` request succeeds independently. Round reconciliation uses the same
+resolution helpers, checking success before impossibility. The ordinary semantic
+event queue settles before another external decision.
+
+An actual new war cancels the involved city-state/major request before subsequent
+war effects, in either declaration direction and for suzerain-aligned wars.
+Unrelated requests and peaceful suzerain changes survive. War also inserts the
+serialized `(issuer, recipient)` pair in `quest_war_suspended`, even if no request
+was pending. Peace alone does not clear that barrier. Each actual World Era change
+clears only currently peaceful pairs; a war continuing into a new era followed by
+peace therefore waits until the following era. No failed history is invented for
+wartime eras without an outstanding request. Personal era changes never clear it.
+The empty set initializes fresh state only. Schema 32/mechanics 42 reject previous
+snapshot versions: missing past war/peace history cannot be inferred or safely
+resumed. Container deserialization defaults do not provide a snapshot migration.
+
+The same admission predicate controls issuer-owned offers and checked issuance.
+First contact and renewal make semantic offers available to the issuer's explicit
+NPC policy. No quest is automatically selected, and recipients have no claim
+command. Foreign observations receive no recipient inventories or issuer grants.
+Stale issuance rejects before mutation or random draws. Resolution itself consumes
+no random draws; the existing reward callbacks retain their own documented effects.
+
+The explicit simulator elimination profile discards requests on final-city loss,
+without quest rewards or invented success/failure. Historical outcomes remain.
+Liberation grants its separate envoys, but neither restores old requests nor clears
+a war suspension. A peaceful era boundary can clear a historical dead issuer's
+barrier; dead issuers still cannot offer quests. Outpost requests retain their typed
+plot identity and central removal/queued clearing contract; a war before the queued
+clear prevents its reward, and stale callbacks cannot consume a different objective.
+
+Permanent unit obsolescence cancellation remains unsupported: `UnitDef` does not
+provide authoritative obsolete metadata. Unit requests currently use exact unit
+keys and can include foreign replacements or units whose prerequisites are not
+met. No cancellation is inferred from successor technologies, temporary resource
+shortages, affordability, or a World Era change. Great-person exhaustion and other
+arbitrary impossible objectives likewise need their own established availability
+rules. These limits do not make ordinary incomplete requests expire with eras.
