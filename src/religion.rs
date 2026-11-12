@@ -1405,11 +1405,10 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     let p = game.players.get_mut(actor).unwrap();
     p.add_generated_gold(yields.gold);
     p.add_generated_faith(yields.faith);
-    // Recurring Science is frozen and credited with city income by settlement.
-    crate::research::credit_yields(rules, game, actor, 0, yields.culture);
+    // Recurring Science/Culture are frozen and credited with city income by settlement.
     vec![]
 }
-/// Pure founder income, sampled with the settlement's ordinary Science inputs.
+/// Pure founder income; Science/Culture are sampled with ordinary settlement inputs.
 pub fn founder_recurring_yields(rules: &Ruleset, game: &Game, actor: PlayerId) -> Yields {
     let Some(religion) = effective_religion(game, actor) else {
         return Yields::ZERO;

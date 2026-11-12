@@ -871,10 +871,9 @@ fn unique_founder_districts_use_their_registered_base_families() {
     religion::on_player_turn(&r, &mut g, PlayerId(0));
     let p = g.players.get(PlayerId(0)).unwrap();
     assert_eq!(p.faith - before.faith, 100);
-    assert_eq!(
-        p.civic_research.overflow - before.civic_research.overflow,
-        100
-    );
+    // Founder Culture now shares the frozen national recurring boundary too.
+    assert_eq!(p.civic_research.overflow, before.civic_research.overflow);
+    assert_eq!(religion::founder_recurring_yields(&r, &g, PlayerId(0)).culture, 100);
 }
 
 #[test]

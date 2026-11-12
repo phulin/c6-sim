@@ -351,3 +351,12 @@ Reward-only retirement does not flush unrelated city production. These compiled
 roster/transition changes require mechanics45; Game schema32 remains. See
 [Scientist sites](scientist-activation-sites.md) for supported access and ownership
 profiles and public-source limitations.
+
+Mechanics46 retains Game schema32 and moves installed national city-state policy
+income out of capital-local `query::city_yields`.
+`ordinary_content::policy_recurring_yields` exposes fixed national income;
+`query::player_recurring_culture` joins the existing Science preview. Recurring
+Culture factors apply once before civic credit, without changing local border
+growth or instant rewards. Settlement and installment budgets share the fixed
+Gold query. See [city-state policy income](citystate-policy-income.md) for scope,
+ordering and remaining modifier-composition limits.

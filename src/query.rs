@@ -1688,6 +1688,7 @@ pub fn player_recurring_science(rules: &Ruleset, game: &Game, actor: PlayerId) -
         .map(|id| i64::from(city_yields(rules, game, *id).science))
         .sum();
     let raw = cities
+        + i64::from(crate::ordinary_content::policy_recurring_yields(rules, game, actor).science)
         + i64::from(crate::religion::founder_recurring_yields(rules, game, actor).science)
         + i64::from(crate::civilization::complete::recurring_science(
             rules, game, actor,
@@ -1695,5 +1696,37 @@ pub fn player_recurring_science(rules: &Ruleset, game: &Game, actor: PlayerId) -
     p.generated_income(apply_recurring_science(
         raw,
         recurring_science_percent(rules, game, actor),
+    ))
+}
+
+/// Additive national recurring Culture policy factor; local border growth is unaffected.
+pub fn recurring_culture_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    crate::ordinary_content::policy_empire_culture_percent(rules, game, actor)
+}
+
+/// Clamp aggregate hundredths, apply the national factor once, truncate, then saturate.
+pub fn apply_recurring_culture(culture: i64, percent: i32) -> i32 {
+    apply_recurring_science(culture, percent)
+}
+
+/// Pure current-state preview; upkeep may change inputs before settlement freezes them.
+pub fn player_recurring_culture(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    let Some(p) = game.players.get(actor) else {
+        return 0;
+    };
+    let cities: i64 = p
+        .cities
+        .iter()
+        .map(|id| i64::from(city_yields(rules, game, *id).culture))
+        .sum();
+    let raw = cities
+        + i64::from(crate::ordinary_content::policy_recurring_yields(rules, game, actor).culture)
+        + i64::from(crate::religion::founder_recurring_yields(rules, game, actor).culture)
+        + i64::from(crate::civilization::complete::recurring_culture(
+            rules, game, actor,
+        ));
+    p.generated_income(apply_recurring_culture(
+        raw,
+        recurring_culture_percent(rules, game, actor),
     ))
 }

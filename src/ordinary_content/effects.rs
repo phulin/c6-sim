@@ -150,9 +150,12 @@ fn suzerains(game: &Game, actor: PlayerId) -> i32 {
     game.players
         .iter()
         .filter(|(id, p)| {
-            p.kind == PlayerKind::CityState && crate::diplomacy::suzerain(game, *id) == Some(actor)
+            p.alive
+                && p.kind == PlayerKind::CityState
+                && crate::diplomacy::suzerain(game, *id) == Some(actor)
         })
-        .count() as i32
+        .count()
+        .min(i32::MAX as usize) as i32
 }
 fn times(y: Yields, n: i32) -> Yields {
     y.scale_percent(n.saturating_mul(100))
@@ -210,25 +213,22 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                     .filter(|id| **id == city)
                     .count() as i32
             }
+            // Custom Food/Production channels retain their existing capital-local scope.
             PolicyEffect::SuzerainYields(y)
-                if game
-                    .players
-                    .get(c.owner)
-                    .is_some_and(|p| p.capital == Some(city)) =>
+                if (y.food != 0 || y.production != 0)
+                    && game
+                        .players
+                        .get(c.owner)
+                        .is_some_and(|p| p.capital == Some(city)) =>
             {
-                out += times(*y, suzerains(game, c.owner))
-            }
-            PolicyEffect::EnvoyGold(n)
-                if game
-                    .players
-                    .get(c.owner)
-                    .is_some_and(|p| p.capital == Some(city)) =>
-            {
-                out.gold += n * game
-                    .players
-                    .get(c.owner)
-                    .map(|p| p.envoys.values().sum::<u32>())
-                    .unwrap_or(0) as i32
+                out += times(
+                    Yields {
+                        food: y.food,
+                        production: y.production,
+                        ..Yields::ZERO
+                    },
+                    suzerains(game, c.owner),
+                );
             }
             PolicyEffect::PublicTransport => {
                 for d in c
@@ -313,7 +313,10 @@ pub fn city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
             PolicyEffect::SuzerainYieldPercent(y) => {
                 let mut local = *y;
                 local.science = 0;
-                out += times(local, suzerains(game, c.owner));
+                local.culture = 0;
+                if local != Yields::ZERO {
+                    out += times(local, suzerains(game, c.owner));
+                }
             }
             _ => {}
         }
@@ -1348,15 +1351,77 @@ pub fn turn_start_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> 
         .sum()
 }
 
-/// Installed policy effects whose Science contribution is empire-scoped.
-pub fn policy_empire_science_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    active_policy_effects(rules, game, actor)
+/// Fixed national recurring policy income. Food/Production stay capital-local.
+/// Real assigned envoys count at living typed city-states, including retained wartime envoys;
+/// unassigned and virtual governor envoys do not. No persistent derived counter is stored.
+pub fn policy_recurring_yields(rules: &Ruleset, game: &Game, actor: PlayerId) -> Yields {
+    let Some(p) = game
+        .players
+        .get(actor)
+        .filter(|p| p.alive && p.kind == PlayerKind::Major)
+    else {
+        return Yields::ZERO;
+    };
+    let mut suzerain_count = None;
+    let mut envoy_count = None;
+    let mut totals = [0i64; 4];
+    for effect in active_policy_effects(rules, game, actor) {
+        let (rates, count) = match effect {
+            PolicyEffect::SuzerainYields(y) => (
+                [y.gold, y.science, y.culture, y.faith],
+                *suzerain_count.get_or_insert_with(|| i64::from(suzerains(game, actor))),
+            ),
+            PolicyEffect::EnvoyGold(n) => (
+                [*n, 0, 0, 0],
+                *envoy_count.get_or_insert_with(|| {
+                    p.envoys
+                        .iter()
+                        .filter(|(id, _)| {
+                            game.players.get(**id).is_some_and(|target| {
+                                target.alive && target.kind == PlayerKind::CityState
+                            })
+                        })
+                        .fold(0i64, |sum, (_, n)| sum.saturating_add(i64::from(*n)))
+                }),
+            ),
+            _ => continue,
+        };
+        for (total, rate) in totals.iter_mut().zip(rates) {
+            *total = total.saturating_add(i64::from(rate).saturating_mul(count));
+        }
+    }
+    let [gold, science, culture, faith] = totals
+        .map(|n| p.generated_income(n.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32));
+    Yields {
+        gold,
+        science,
+        culture,
+        faith,
+        ..Yields::ZERO
+    }
+}
+
+fn policy_empire_percent(rules: &Ruleset, game: &Game, actor: PlayerId, culture: bool) -> i32 {
+    let rate = active_policy_effects(rules, game, actor)
         .filter_map(|effect| match effect {
             PolicyEffect::SuzerainYieldPercent(y) => {
-                Some(i64::from(y.science) * i64::from(suzerains(game, actor)))
+                Some(i64::from(if culture { y.culture } else { y.science }))
             }
             _ => None,
         })
-        .sum::<i64>()
+        .fold(0i64, i64::saturating_add);
+    if rate == 0 {
+        return 0;
+    }
+    rate.saturating_mul(i64::from(suzerains(game, actor)))
         .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+/// Installed policy effects whose Science contribution is empire-scoped.
+pub fn policy_empire_science_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    policy_empire_percent(rules, game, actor, false)
+}
+/// Installed policy effects whose Culture contribution is empire-scoped.
+pub fn policy_empire_culture_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    policy_empire_percent(rules, game, actor, true)
 }

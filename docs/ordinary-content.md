@@ -14,6 +14,9 @@ promotions, and engineer charges. Player choices remain external commands.
 Authored wonder JSON uses `placement` for terrain, feature and coastal
 requirements. The loader rejects the former standalone placement fields.
 
+[National recurring city-state policy income](citystate-policy-income.md) documents
+Raj, Merchant Confederation, Collective Activism and ISA allocation boundaries.
+
 ## Sources and profile
 
 Sources were consulted on 2026-11-10 and 2026-11-11. Production, purchase costs, and yields use

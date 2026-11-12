@@ -24,9 +24,6 @@ pub(crate) fn settle_recurring_yields(r: &Ruleset, g: &mut Game, actor: PlayerId
     let Some(p) = g.players.get(actor).cloned() else {
         return;
     };
-    if has(r, &p, Trait::Kupe) && p.capital_identity.is_none() {
-        reward(r, g, actor, y(0, 0, 0, 0, 2, 0));
-    }
     if has(r, &p, Trait::FoundingFathers) {
         let slots = crate::ordinary_content::policy_slots(r, g, actor)
             .map_or(0, |slots| slots[2].saturating_add(slots[3]));
@@ -48,6 +45,11 @@ pub fn recurring_science(r: &Ruleset, g: &Game, actor: PlayerId) -> i32 {
     } else {
         0
     }
+}
+
+/// Kupe's pre-founding Culture shares the national recurring settlement boundary.
+pub fn recurring_culture(r: &Ruleset, g: &Game, actor: PlayerId) -> i32 {
+    recurring_science(r, g, actor)
 }
 
 /// Apply a concrete history event once at its engine boundary. Callers own event ordering.

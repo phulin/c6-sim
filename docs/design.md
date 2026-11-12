@@ -767,3 +767,20 @@ host's queued order. Queries derive eligibility afresh without persisting a cach
 The roster is compiled content outside serialized Ruleset/Game, so mechanics45
 binds the changed semantics while schema32 remains. See
 [Scientist activation sites](scientist-activation-sites.md).
+
+## National recurring policy income
+
+Installed policy effects derive national fixed Gold, Science, Culture and Faith
+without a capital allocation or saved counter. Raj and Merchant Confederation
+therefore share one pure income query across settlement and both installment
+budget projections. Real assigned envoys and effective suzerainty have distinct
+counting rules; the existing diplomacy domain remains their authority.
+
+Settlement freezes policy, founder and pre-founding civilization Science/Culture
+beside city output before growth and completion callbacks. Recurring national
+Culture receives Collective Activism once, while borders retain city-local output.
+Science retains its existing national factor, including ISA and Babylon. Instant
+grants stay on their existing research-credit paths. This changes no Game fields;
+mechanics46 retains schema32. Ordering, custom local channels and remaining
+percent-composition limits are explicit in
+[city-state policy income](citystate-policy-income.md).

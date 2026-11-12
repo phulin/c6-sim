@@ -1458,7 +1458,8 @@ fn validate_installments(
         .cities
         .iter()
         .map(|&c| i64::from(crate::query::city_yields(rules, game, c).gold))
-        .sum();
+        .sum::<i64>()
+        + i64::from(crate::ordinary_content::policy_recurring_yields(rules, game, actor).gold);
     let upkeep: i64 = p
         .units
         .iter()

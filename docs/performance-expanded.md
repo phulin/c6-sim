@@ -3234,3 +3234,30 @@ behavior checks, and these timings are not Scientist-specific cost measurements.
 Shared-host/compiler overlap prevents a controlled causal performance claim.
 National city-state policy income work is off-tree and excluded. Full official
 gameplay remains incomplete; these are independent simulator checks.
+
+## National city-state policy income: focused validation
+
+Candidate patch
+`8b2b91c8355646a70694f3d2f921d97f845bb1bf3ad48ef0352cfeda6f6471e5`
+passed 195 tests across 11 related targets, including 14 new national-income
+tests, and scoped strict library/test Clippy. Tests cover actual settlement,
+founder and cityless income, local borders, instant rewards, installed effects,
+eligibility, counts, installments, bankruptcy, saturation and snapshot/RNG purity.
+The existing Lay Ministry test retains its exact founder-income amount at the
+moved boundary; a new EndTurn test verifies payment under Collective Activism.
+
+Root verified all 11 changed blobs and 196 compiled input hashes before its
+mechanics46 and documentation edits. Report/source map:
+`/tmp/c6sim-national-citystate-policy-income.{report.md,hashes.json}`;
+compiled-input manifest digest
+`c609add2193ffc22bc03b5265b00f35a13239ea532b46eec409673d682f5e9da`.
+Logs: `/tmp/c6sim-national-policy-final-checks.log` and
+`/tmp/c6sim-national-policy-strict.log`. Shared target/jobs2/incremental0/dev+test
+debug0, metadata `c6sim-national-policies-e641ed4`, selective export removed.
+An initial Babylon-only test preceded the temporary `autobins=false` override
+and may have compiled CLI prerequisites; no CLI was executed. Later checks used
+the override. No agent release/full/probe/native run occurred.
+
+The preceding e641 full/release checks exclude this change. Integrated committed
+full/release/probe validation remains pending. These focused checks establish
+simulator behavior, not complete official gameplay or original-engine parity.

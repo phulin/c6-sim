@@ -143,11 +143,27 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
             (id, yields, production)
         })
         .collect();
+    let policy = crate::ordinary_content::policy_recurring_yields(rules, game, actor);
+    let founder = crate::religion::founder_recurring_yields(rules, game, actor);
+    let raw_culture = work
+        .iter()
+        .map(|(_, yields, _)| i64::from(yields.culture))
+        .sum::<i64>()
+        + i64::from(policy.culture)
+        + i64::from(founder.culture)
+        + i64::from(crate::civilization::complete::recurring_culture(
+            rules, game, actor,
+        ));
+    let culture = query::apply_recurring_culture(
+        raw_culture,
+        query::recurring_culture_percent(rules, game, actor),
+    );
     let raw_science: i64 = work
         .iter()
         .map(|(_, yields, _)| i64::from(yields.science))
         .sum::<i64>()
-        + i64::from(crate::religion::founder_recurring_yields(rules, game, actor).science)
+        + i64::from(policy.science)
+        + i64::from(founder.science)
         + i64::from(crate::civilization::complete::recurring_science(
             rules, game, actor,
         ));
@@ -214,9 +230,13 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
     p.gold = p
         .gold
         .saturating_add(total.gold)
+        .saturating_add(policy.gold)
         .saturating_sub(maintenance);
-    p.faith = p.faith.saturating_add(total.faith);
-    crate::research::credit_yields(rules, game, actor, science, total.culture);
+    p.faith = p
+        .faith
+        .saturating_add(total.faith)
+        .saturating_add(policy.faith);
+    crate::research::credit_yields(rules, game, actor, science, culture);
     crate::space_race::settle_expedition(game, actor, expedition_speed);
 }
 

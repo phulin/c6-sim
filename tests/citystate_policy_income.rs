@@ -1,0 +1,720 @@
+//! Independent public-reference approximation, without native-parity claims.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
+use c6_sim::{
+    action_space::Knowledge,
+    civilization,
+    diplomacy::{self, Terms},
+    engine::{Command, Simulator},
+    government::GovernmentPhase,
+    ids::*,
+    model::*,
+    ordinary_content::{self as ordinary, PolicyEffect},
+    query, research,
+    rules::*,
+    setup::{self, GameConfig},
+    yields::Yields,
+};
+use std::sync::Arc;
+const A: PlayerId = PlayerId(0);
+const CARDS: &[&str] = &[
+    "raj",
+    "merchant_confederation",
+    "collective_activism",
+    "international_space_agency",
+];
+
+fn fork(s: &Simulator) -> Simulator {
+    Simulator {
+        rules: s.rules.clone(),
+        game: s.game.clone(),
+    }
+}
+
+fn fixture(found: bool, kupe: bool) -> Simulator {
+    let mut rules = Ruleset::stock();
+    rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
+    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    rules.projects.insert(
+        "fixture_project".into(),
+        ProjectDef {
+            cost: 1_000_000,
+            ..Default::default()
+        },
+    );
+    let game = setup::new_game_with_roster(
+        &rules,
+        GameConfig {
+            width: 24,
+            height: 16,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+        &[
+            civilization::CivilizationSelection {
+                civilization: if kupe { "maori" } else { "rome" }.into(),
+                leader: if kupe { "kupe" } else { "trajan" }.into(),
+            },
+            civilization::CivilizationSelection {
+                civilization: "rome".into(),
+                leader: "trajan".into(),
+            },
+        ],
+    )
+    .unwrap();
+    let mut s = Simulator::new(Arc::new(rules), game).unwrap();
+    if found {
+        let cmd = s
+            .decision()
+            .legal_commands
+            .into_iter()
+            .find(|c| matches!(c, Command::FoundCity { .. }))
+            .unwrap();
+        s.execute(A, cmd).unwrap();
+        let city = s.game.players.get(A).unwrap().cities[0];
+        s.execute(
+            A,
+            Command::SetProduction {
+                city,
+                production: Production::Project("fixture_project".into()),
+            },
+        )
+        .unwrap();
+    }
+    s.execute(
+        A,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        A,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    s.game.systems.environment.hazards.clear();
+    s.game.systems.geography = Default::default();
+    s.game.turn = 2;
+    // Isolate recurring income from unrelated one-time inspiration callbacks.
+    s.game.players.get_mut(A).unwrap().boosted_civics.extend(
+        s.rules
+            .civics
+            .keys()
+            .filter(|key| key.as_str() != research::ResearchKind::Civic.repeatable_key())
+            .cloned(),
+    );
+    s.game.systems.culture.lifetime_culture.clear();
+    s
+}
+fn select(s: &mut Simulator, cards: &[&str]) {
+    let mut rules = (*s.rules).clone();
+    configuration_fixture::neutral_government(&mut rules, &mut s.game, A, [0, 0, 0, 4]);
+    for key in CARDS {
+        let def = &rules.policies[*key];
+        if let Some(civic) = &def.requirements.civic {
+            s.game
+                .players
+                .get_mut(A)
+                .unwrap()
+                .civics
+                .insert(civic.clone());
+        }
+    }
+    s.rules = Arc::new(rules);
+    s.game.players.get_mut(A).unwrap().free_configuration = true;
+    configuration_fixture::select(s, A, cards);
+}
+fn cs(s: &mut Simulator, envoys: u32) -> PlayerId {
+    let id = s.game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        government: "chiefdom".into(),
+        government_history: c6_sim::government::initial_history("chiefdom"),
+        ..Default::default()
+    });
+    s.game.players.get_mut(A).unwrap().envoys.insert(id, envoys);
+    id
+}
+fn income(s: &Simulator) -> Yields {
+    ordinary::policy_recurring_yields(&s.rules, &s.game, A)
+}
+fn end(s: &mut Simulator) {
+    s.execute(A, Command::EndTurn).unwrap();
+}
+fn city(s: &Simulator) -> CityId {
+    s.game.players.get(A).unwrap().cities[0]
+}
+fn investment(s: &Simulator, civic: bool) -> i32 {
+    let p = s.game.players.get(A).unwrap();
+    if civic {
+        p.civic_research
+            .investments
+            .get("code_of_laws")
+            .copied()
+            .unwrap_or(0)
+            + p.civic_research.overflow
+    } else {
+        p.research.investments.get("pottery").copied().unwrap_or(0) + p.research.overflow
+    }
+}
+#[test]
+fn stock_cards_credit_fixed_national_income_and_percent_once_through_end_turn() {
+    let mut s = fixture(true, false);
+    cs(&mut s, 3);
+    select(&mut s, CARDS);
+    let c = city(&s);
+    let local = query::city_yields(&s.rules, &s.game, c);
+    let mut without = fork(&s);
+    select(&mut without, &[]);
+    assert_eq!(local, query::city_yields(&without.rules, &without.game, c));
+    assert_eq!(
+        income(&s),
+        Yields {
+            gold: 500,
+            science: 200,
+            culture: 200,
+            faith: 200,
+            ..Yields::ZERO
+        }
+    );
+    assert_eq!(
+        query::player_recurring_science(&s.rules, &s.game, A),
+        query::apply_recurring_science(i64::from(local.science) + 200, 5)
+    );
+    assert_eq!(
+        query::player_recurring_culture(&s.rules, &s.game, A),
+        query::apply_recurring_culture(i64::from(local.culture) + 200, 5)
+    );
+    let science = query::player_recurring_science(&s.rules, &s.game, A);
+    let culture = query::player_recurring_culture(&s.rules, &s.game, A);
+    let before = s.game.players.get(A).unwrap().clone();
+    end(&mut s);
+    assert_eq!(investment(&s, false), science);
+    assert_eq!(investment(&s, true), culture);
+    assert_eq!(
+        s.game.systems.culture.lifetime_culture[&A],
+        i64::from(culture)
+    );
+    assert_eq!(
+        s.game.players.get(A).unwrap().gold - before.gold,
+        local.gold + 500
+    );
+    assert_eq!(
+        s.game.players.get(A).unwrap().faith - before.faith,
+        local.faith + 200
+    );
+    end(&mut without);
+    assert_eq!(
+        s.game.systems.city_economy.cities[&c].border_culture,
+        without.game.systems.city_economy.cities[&c].border_culture
+    );
+}
+#[test]
+fn fixed_income_ignores_capital_local_conditions_city_count_and_capital_move() {
+    let mut s = fixture(true, false);
+    cs(&mut s, 3);
+    select(&mut s, CARDS);
+    let expected = income(&s);
+    let c = city(&s);
+    s.game.cities.get_mut(c).unwrap().loyalty = 50;
+    Arc::make_mut(&mut s.rules)
+        .policies
+        .get_mut("raj")
+        .unwrap()
+        .effects
+        .push(PolicyEffect::CityYieldPercent(
+            ordinary::CityCondition::All,
+            Yields {
+                gold: 300,
+                culture: 300,
+                ..Yields::ZERO
+            },
+        ));
+    assert_eq!(income(&s), expected);
+    let mut extra = s.game.cities.get(c).unwrap().clone();
+    extra.plot = PlotId(0);
+    extra.districts.clear();
+    let second = s.game.cities.insert(extra);
+    s.game.players.get_mut(A).unwrap().cities.push(second);
+    s.game.players.get_mut(A).unwrap().capital = Some(second);
+    assert_eq!(income(&s), expected);
+    s.game.players.get_mut(A).unwrap().capital = None;
+    assert_eq!(income(&s), expected);
+    let mut without = fork(&s);
+    select(&mut without, &[]);
+    for c in [c, second] {
+        // Remove the deliberately installed local modifier before checking allocation.
+        Arc::make_mut(&mut s.rules)
+            .policies
+            .get_mut("raj")
+            .unwrap()
+            .effects
+            .retain(|e| !matches!(e, PolicyEffect::CityYieldPercent(..)));
+        assert_eq!(
+            query::city_yields(&s.rules, &s.game, c),
+            query::city_yields(&without.rules, &without.game, c)
+        );
+    }
+}
+#[test]
+fn counts_use_live_typed_targets_real_assignments_ties_and_wartime_envoys() {
+    let mut s = fixture(false, false);
+    select(&mut s, CARDS);
+    let target = cs(&mut s, 2);
+    s.game.players.get_mut(A).unwrap().unassigned_envoys = u32::MAX;
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .envoys
+        .insert(PlayerId(1), 999);
+    let dead = cs(&mut s, 999);
+    s.game.players.get_mut(dead).unwrap().alive = false;
+    assert_eq!(income(&s).gold, 200);
+    for n in 0..=3 {
+        s.game.players.get_mut(A).unwrap().envoys.insert(target, n);
+        assert_eq!(income(&s).science, if n == 3 { 200 } else { 0 });
+    }
+    s.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .envoys
+        .insert(target, 3);
+    assert_eq!(income(&s).science, 0);
+    s.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .envoys
+        .insert(target, 4);
+    assert_eq!(income(&s).science, 0);
+    s.game.diplomacy.relation_mut(A, target).at_war = true;
+    assert_eq!(income(&s).gold, 300);
+    s.game.players.get_mut(A).unwrap().envoys.insert(target, 1);
+    let city = s.game.cities.insert(City {
+        owner: target,
+        ..Default::default()
+    });
+    s.game.players.get_mut(A).unwrap().governors.push(Governor {
+        kind: "amani".into(),
+        city: Some(city),
+        established_turn: 0,
+        ..Default::default()
+    });
+    s.game.players.get_mut(PlayerId(1)).unwrap().envoys.clear();
+    assert_eq!(income(&s).science, 200);
+    assert_eq!(income(&s).gold, 300); // 1 real envoy + Raj; no virtual-envoy Gold.
+}
+#[test]
+fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
+    let mut s = fixture(false, true);
+    cs(&mut s, 3);
+    select(&mut s, CARDS);
+    let religion = s.game.world.religions.insert(Religion {
+        founder: A,
+        name: "Fixture".into(),
+        beliefs: ["world_church".into()].into(),
+        holy_city: None,
+    });
+    s.game.players.get_mut(A).unwrap().religion = Some(religion);
+    s.game.cities.insert(City {
+        owner: PlayerId(1),
+        population: 8,
+        religion_followers: [(religion, 8)].into(),
+        ..Default::default()
+    });
+    assert_eq!(query::player_recurring_culture(&s.rules, &s.game, A), 630); // (Kupe 200 + World Church 200 + Raj 200) * 1.05
+    assert_eq!(query::player_recurring_science(&s.rules, &s.game, A), 420);
+    let historical = s
+        .game
+        .systems
+        .culture
+        .lifetime_culture
+        .get(&A)
+        .copied()
+        .unwrap_or(0);
+    end(&mut s);
+    assert_eq!(investment(&s, true), 630);
+    assert_eq!(investment(&s, false), 420);
+    assert_eq!(
+        s.game.systems.culture.lifetime_culture[&A] - historical,
+        630
+    );
+    assert_eq!(s.game.players.get(A).unwrap().faith, 200);
+}
+#[test]
+fn installed_definitions_and_eligibility_are_the_only_authority() {
+    let mut s = fixture(true, false);
+    cs(&mut s, 3);
+    select(&mut s, CARDS);
+    for key in CARDS {
+        Arc::make_mut(&mut s.rules)
+            .policies
+            .get_mut(*key)
+            .unwrap()
+            .effects
+            .clear();
+    }
+    assert_eq!(income(&s), Yields::ZERO);
+    assert_eq!(query::recurring_culture_percent(&s.rules, &s.game, A), 0);
+    assert_eq!(query::recurring_science_percent(&s.rules, &s.game, A), 0);
+    Arc::make_mut(&mut s.rules)
+        .policies
+        .get_mut("raj")
+        .unwrap()
+        .effects = vec![PolicyEffect::SuzerainYields(Yields {
+        gold: 123,
+        culture: 456,
+        ..Yields::ZERO
+    })];
+    assert_eq!(income(&s).gold, 123);
+    assert_eq!(income(&s).culture, 456);
+    let mut anarchy = fork(&s);
+    anarchy.game.players.get_mut(A).unwrap().government_phase = GovernmentPhase::Anarchy {
+        remaining_owner_settlements: 1,
+    };
+    assert_eq!(income(&anarchy), Yields::ZERO);
+    assert_eq!(
+        query::player_recurring_culture(&anarchy.rules, &anarchy.game, A),
+        0
+    );
+    let mut over = fork(&s);
+    Arc::make_mut(&mut over.rules)
+        .governments
+        .get_mut(&over.game.players.get(A).unwrap().government)
+        .unwrap()
+        .wildcard_slots = 0;
+    assert_eq!(income(&over), Yields::ZERO);
+    let mut unavailable = fork(&s);
+    unavailable
+        .game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .civics
+        .remove("colonialism");
+    assert_eq!(income(&unavailable).gold, 0);
+    select(&mut s, &[]);
+    assert_eq!(income(&s), Yields::ZERO);
+}
+#[test]
+fn instant_research_culture_credit_does_not_consume_recurring_modifiers() {
+    let mut s = fixture(true, false);
+    cs(&mut s, 3);
+    select(&mut s, CARDS);
+    for kind in [
+        research::ResearchKind::Technology,
+        research::ResearchKind::Civic,
+    ] {
+        research::credit_income(&s.rules, &mut s.game, A, kind, 101).unwrap();
+    }
+    assert_eq!(investment(&s, false), 101);
+    assert_eq!(investment(&s, true), 101);
+}
+#[test]
+fn large_counts_and_rates_saturate_without_wrapping() {
+    let mut s = fixture(false, false);
+    select(&mut s, CARDS);
+    cs(&mut s, u32::MAX);
+    cs(&mut s, u32::MAX);
+    assert_eq!(income(&s).gold, i32::MAX);
+    Arc::make_mut(&mut s.rules)
+        .policies
+        .get_mut("raj")
+        .unwrap()
+        .effects = vec![PolicyEffect::SuzerainYields(Yields {
+        science: i32::MAX,
+        culture: i32::MAX,
+        ..Yields::ZERO
+    })];
+    assert_eq!(income(&s).science, i32::MAX);
+    assert_eq!(
+        query::player_recurring_culture(&s.rules, &s.game, A),
+        i32::MAX
+    );
+    assert_eq!(query::apply_recurring_culture(i64::MAX, i32::MAX), i32::MAX);
+}
+#[test]
+fn pure_queries_snapshot_and_failed_selection_preserve_all_rng_and_state() {
+    let mut s = fixture(true, false);
+    cs(&mut s, 3);
+    select(&mut s, CARDS);
+    let before = s.snapshot_json().unwrap();
+    for _ in 0..3 {
+        income(&s);
+        query::player_recurring_culture(&s.rules, &s.game, A);
+        query::player_recurring_science(&s.rules, &s.game, A);
+    }
+    assert_eq!(s.snapshot_json().unwrap(), before);
+    assert!(
+        s.execute(
+            A,
+            Command::SetPolicies {
+                policies: vec!["missing".into()]
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(s.snapshot_json().unwrap(), before);
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &before).unwrap();
+    end(&mut s);
+    end(&mut restored);
+    assert_eq!(
+        s.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
+}
+fn budget(s: &Simulator) -> i64 {
+    let Knowledge::Known(b) = diplomacy::observe_with_rules(&s.rules, &s.game, A)
+        .eligibility
+        .budget
+    else {
+        panic!("owned budget")
+    };
+    b.net_income
+}
+#[test]
+fn installment_budget_and_authoritative_offer_threshold_include_fixed_gold_once() {
+    let mut s = fixture(true, false);
+    cs(&mut s, 3);
+    select(&mut s, &["raj", "merchant_confederation"]);
+    s.game.players.get_mut(A).unwrap().gold = 0;
+    s.game.players.get_mut(A).unwrap().met.insert(PlayerId(1));
+    s.game.players.get_mut(PlayerId(1)).unwrap().met.insert(A);
+    let mut without = fork(&s);
+    select(&mut without, &[]);
+    assert_eq!(budget(&s) - budget(&without), 500);
+    let offer = diplomacy::Command::Propose {
+        target: PlayerId(1),
+        give: Terms {
+            gold_per_turn: budget(&s) as i32,
+            ..Default::default()
+        },
+        receive: Terms::default(),
+        duration: 10,
+    };
+    assert!(diplomacy::validate(&s.rules, &s.game, A, &offer).is_ok());
+    assert!(diplomacy::validate(&without.rules, &without.game, A, &offer).is_err());
+    let before = without.snapshot_json().unwrap();
+    assert!(
+        without
+            .execute(
+                A,
+                Command::System(c6_sim::systems::SystemCommand::Diplomacy(offer.clone()))
+            )
+            .is_err()
+    );
+    assert_eq!(without.snapshot_json().unwrap(), before);
+    s.execute(
+        A,
+        Command::System(c6_sim::systems::SystemCommand::Diplomacy(offer)),
+    )
+    .unwrap();
+}
+#[test]
+fn policy_income_changes_actual_bankruptcy_threshold_without_special_casing() {
+    let mut s = fixture(true, false);
+    cs(&mut s, 3);
+    select(&mut s, &["raj", "merchant_confederation"]);
+    let local_gold = query::city_yields(&s.rules, &s.game, city(&s)).gold;
+    let warrior = s
+        .game
+        .players
+        .get(A)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|id| s.game.units.get(*id).unwrap().kind == "warrior")
+        .unwrap();
+    Arc::make_mut(&mut s.rules)
+        .units
+        .get_mut("warrior")
+        .unwrap()
+        .maintenance = local_gold + 1000;
+    s.game.players.get_mut(A).unwrap().gold = 0;
+    let mut without = fork(&s);
+    select(&mut without, &[]);
+    end(&mut s);
+    end(&mut without);
+    assert_eq!(s.game.players.get(A).unwrap().gold, -500);
+    assert_eq!(without.game.players.get(A).unwrap().gold, -1000);
+    assert!(s.game.units.contains(warrior));
+    assert!(!without.game.units.contains(warrior));
+}
+
+#[test]
+fn civic_completion_overflow_and_historical_culture_use_existing_spent_credit_owner() {
+    let mut s = fixture(true, false);
+    cs(&mut s, 3);
+    select(&mut s, CARDS);
+    Arc::make_mut(&mut s.rules)
+        .civics
+        .get_mut("code_of_laws")
+        .unwrap()
+        .cost = 100;
+    let expected = query::player_recurring_culture(&s.rules, &s.game, A);
+    assert!(expected > 100);
+    end(&mut s);
+    let p = s.game.players.get(A).unwrap();
+    assert!(p.civics.contains("code_of_laws"));
+    assert_eq!(p.civic_research.overflow, expected - 100);
+    assert_eq!(s.game.systems.culture.lifetime_culture[&A], 100);
+}
+
+#[test]
+fn custom_food_production_and_other_percent_channels_keep_local_behavior() {
+    let mut s = fixture(true, false);
+    cs(&mut s, 3);
+    select(&mut s, &["raj"]);
+    Arc::make_mut(&mut s.rules)
+        .policies
+        .get_mut("raj")
+        .unwrap()
+        .effects = vec![
+        PolicyEffect::SuzerainYields(Yields {
+            food: 123,
+            production: 456,
+            ..Yields::ZERO
+        }),
+        PolicyEffect::SuzerainYieldPercent(Yields {
+            gold: 17,
+            faith: 19,
+            science: 23,
+            culture: 29,
+            ..Yields::ZERO
+        }),
+    ];
+    let c = city(&s);
+    let local = ordinary::city_yields(&s.rules, &s.game, c);
+    assert_eq!(local.food, 123);
+    assert_eq!(local.production, 456);
+    assert_eq!(income(&s), Yields::ZERO);
+    let percent = ordinary::city_yield_percent(&s.rules, &s.game, c);
+    assert_eq!(percent.gold, 17);
+    assert_eq!(percent.faith, 19);
+    assert_eq!(percent.science, 0);
+    assert_eq!(percent.culture, 0);
+    assert_eq!(query::recurring_science_percent(&s.rules, &s.game, A), 23);
+    assert_eq!(query::recurring_culture_percent(&s.rules, &s.game, A), 29);
+}
+
+#[test]
+fn actual_margaret_mead_activation_credits_instant_science_and_culture_without_scaling() {
+    use c6_sim::culture::{self, Person, PersonLocation, Target};
+    let mut s = fixture(true, false);
+    cs(&mut s, 3);
+    select(&mut s, CARDS);
+    let plot = PlotId(0);
+    let foreign = s.game.cities.insert(City {
+        owner: PlayerId(1),
+        plot,
+        ..Default::default()
+    });
+    let district = s.game.districts.insert(District {
+        city: foreign,
+        plot,
+        kind: "campus".into(),
+        ..Default::default()
+    });
+    s.game
+        .cities
+        .get_mut(foreign)
+        .unwrap()
+        .districts
+        .push(district);
+    s.game.board.get_mut(plot).unwrap().district = Some(district);
+    s.game.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
+    s.game.systems.diplomacy.treaties.push(diplomacy::Treaty {
+        agreement: 0,
+        from: PlayerId(1),
+        to: A,
+        until: 100,
+        terms: Terms {
+            open_borders: true,
+            ..Default::default()
+        },
+    });
+    s.game.systems.culture.people.push(Person {
+        definition: "margaret_mead".into(),
+        owner: A,
+        charges: 1,
+        location: PersonLocation::OnMap {
+            plot,
+            embarked: false,
+            movement: c6_sim::MovementPoints::from_whole(4),
+        },
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    let cmd = culture::Command::Activate {
+        person: 0,
+        target: Target::District(district),
+    };
+    culture::validate(&s.rules, &s.game, A, &cmd).unwrap();
+    s.execute(
+        A,
+        Command::System(c6_sim::systems::SystemCommand::Culture(cmd)),
+    )
+    .unwrap();
+    assert_eq!(investment(&s, false), 100000);
+    assert_eq!(investment(&s, true), 100000);
+    assert_eq!(s.game.systems.culture.lifetime_culture[&A], 100000);
+}
+
+#[test]
+fn lay_ministry_uses_national_culture_once_in_actual_settlement() {
+    let mut s = fixture(true, false);
+    cs(&mut s, 3);
+    select(&mut s, CARDS);
+    let c = city(&s);
+    let religion = s.game.world.religions.insert(Religion {
+        founder: A,
+        name: "Fixture".into(),
+        beliefs: ["lay_ministry".into()].into(),
+        holy_city: Some(c),
+    });
+    s.game.players.get_mut(A).unwrap().religion = Some(religion);
+    s.game
+        .cities
+        .get_mut(c)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 1);
+    let district = s.game.districts.insert(District {
+        city: c,
+        plot: PlotId(0),
+        kind: "acropolis".into(),
+        ..Default::default()
+    });
+    s.game.cities.get_mut(c).unwrap().districts.push(district);
+    assert_eq!(
+        c6_sim::religion::founder_recurring_yields(&s.rules, &s.game, A).culture,
+        100
+    );
+    let expected = query::player_recurring_culture(&s.rules, &s.game, A);
+    let mut without = fork(&s);
+    without
+        .game
+        .world
+        .religions
+        .get_mut(religion)
+        .unwrap()
+        .beliefs
+        .clear();
+    assert_eq!(
+        expected - query::player_recurring_culture(&without.rules, &without.game, A),
+        105
+    );
+    end(&mut s);
+    end(&mut without);
+    assert_eq!(investment(&s, true), expected);
+    assert_eq!(investment(&s, true) - investment(&without, true), 105);
+}

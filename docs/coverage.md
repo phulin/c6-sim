@@ -120,6 +120,14 @@ GS-oriented profile rejects selecting it; retained cards yield to external repai
 This does not implement its base-game rules or a separate base-game profile. See
 [GS policy catalog](gs-policy-catalog.md).
 
+[National city-state policy income](citystate-policy-income.md) now gives Raj and
+Merchant Confederation a capital-independent recurring income path shared with
+installment budgets. Collective Activism applies once to recurring national
+Culture, including founder and pre-founding Kupe income, without increasing city
+borders. ISA retains its national Science path and instant rewards retain their
+separate credits. Real/virtual envoy distinctions, settlement order and remaining
+Pericles/Kilwa composition follow explicit simulator profiles.
+
 [Basil's cavalry city damage](basil-city-damage.md) now reaches ordinary melee
 combat: matching-current-majority cities take normal wall and HP damage from
 qualifying land cavalry. It retains the shared combat/RNG/capture pipeline;
