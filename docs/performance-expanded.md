@@ -3508,3 +3508,23 @@ metadata `c6sim-district-pricing-contract-a40c4ea`; source export removed.
 Root full/doc/all-target Clippy retry remains pending. The a40 seven-case release
 and probe results above remain tied to that unchanged production source; they
 are not relabeled as a new executable run for fixture-only changes.
+
+## District pricing: full fixture-contract validation
+
+Committed fixture-only descendant
+`c3771d25d1daab85bbbe1ada550e5b6ddf2b0b31` passed **1,614 tests across 170
+targets**, zero failed or ignored, doc tests (zero), and strict all-target
+Clippy. All 14 frozen a40 failures pass without changing their assertions or
+production rules. Logs:
+`/tmp/c6sim-final-check-hpckpq5_/{tests,docs,clippy}.log`; metadata
+`c6sim-final-c3771d25d1da`. Locked commands, committed selective export, shared
+target/jobs2/incremental0/dev-debug0 follow the existing root procedure. Temporary
+sources removed after terminal success, then closed generated debug outputs
+reclaimed; committed code and original logs remain.
+
+Production remains byte-identical to a40; schema33/mechanics49 and the passing
+seven-case release/army200/worker100 observations above therefore retain their
+original a40 source/executable identity. No duplicate release batch was run for
+four synthetic fixture changes and documentation. Capture normalization remains
+off-tree and excluded. Full official gameplay and native equivalence remain
+unproven; this is independent simulator validation.
