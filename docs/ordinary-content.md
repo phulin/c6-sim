@@ -52,8 +52,10 @@ Dramatic Ages mode. They are not ordinary playable cards or completion evidence.
 
 
 `PolicyRule::unsupported_reason` can reject a card with an incomplete runtime
-effect. The current standard card definitions have consumers in the simulator's
-implemented domains. Optional-mode admission is tracked separately.
+effect or one unavailable in the stock profile. [Meritocracy catalog handling](gs-policy-catalog.md)
+records the retained, ineligible base-game card. Eligible standard card definitions
+have consumers in the simulator's implemented domains. Optional-mode admission is
+tracked separately.
 
 `policy_loadout`, `policy_slots`, and `policy_loadout_allowed` share one eligibility
 and capacity rules. The owned `PolicyLoadoutView` contains current cards, slots,

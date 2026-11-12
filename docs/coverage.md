@@ -114,6 +114,12 @@ city-effect consumers own queries and settlement. Current-seat continent behavio
 follows the documented Palace profile; conflicting public capital wording and
 production stacking interpretations remain explicit.
 
+The stock catalog retains Meritocracy as an inspectable removed-card declaration
+with an explicit unavailable reason and no substitute Culture effect. The current
+GS-oriented profile rejects selecting it; retained cards yield to external repair.
+This does not implement its base-game rules or a separate base-game profile. See
+[GS policy catalog](gs-policy-catalog.md).
+
 [Basil's cavalry city damage](basil-city-damage.md) now reaches ordinary melee
 combat: matching-current-majority cities take normal wall and HP damage from
 qualifying land cavalry. It retains the shared combat/RNG/capture pipeline;

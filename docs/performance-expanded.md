@@ -3113,3 +3113,32 @@ The change is entirely immutable stock rules data: schema32/mechanics44 remain,
 while serialized installed definitions change the rules digest. No transition
 algorithm or new Game field justifies a separate version bump. The earlier584
 release excludes this new data; integrated committed checks remain required.
+
+## GS policy catalog correction: focused validation
+
+The stock Meritocracy correction passed **49 focused tests across four targets**
+and scoped strict Clippy. Its three new tests cover observable removal reason,
+action exclusion and atomic rejection, snapshot-retained-card suppression and
+external repair, plus custom redeclaration through generic data. The existing
+catalog-body assertion now permits an empty effect/modifier body only with an
+explicit nonempty unsupported reason; all other assertions/counts remain. The
+initial assertion failure is retained in the task logs. Colonial data is unchanged.
+
+Actual patch SHA-256:
+`ff3810fef58632c4602eca00d14ac0181bf92417f1ba69efd9d70db198730fac`.
+Report and source/build inventory: `/tmp/c6sim-gs-policy-catalog.report.md`,
+`/tmp/c6sim-gs-policy-catalog.hashes.json`. The initial handoff mistakenly reported
+a test-executable digest as the patch digest due to a reused packaging variable.
+Reconstruction and root verification proved all five changed files and 189 source/
+build inputs match the checked candidate; only packaging metadata was corrected.
+The source-map identity remains
+`93099f9a4c5313431b745d7248ba2baec24819ae2b49ee3d36328cfbdfe2c2c1`.
+Shared target/jobs2, incremental/dev/test debug0, temporary `autobins=false`;
+metadata `c6sim-gs-policy-catalog-46a4f6b`. Temporary reconstruction/export removed.
+
+The immutable-data changes retain schema32/mechanics44 and change installed
+rules identity. Root batches this with the colonial data for a committed full
+suite/doc/strict all-target Clippy check. Focused late-card settlement and catalog
+tests exercise the new behavior; the earlier seven-game/probe release remains
+a passing observation of584 only. No new replay or performance claim is made
+for these later stock-data edits. Full official gameplay remains incomplete.

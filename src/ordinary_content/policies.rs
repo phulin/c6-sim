@@ -1802,11 +1802,13 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             min_era: Era::Ancient,
             max_era: Era::Future,
             dark_age: false,
-            unsupported_reason: None,
+            unsupported_reason: Some(
+                "Meritocracy was removed in Rise and Fall and Gathering Storm; unavailable in the stock GS-oriented profile",
+            ),
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![CityYields(CityCondition::All, y(0, 0, 0, 0, 200, 0))],
+            effects: vec![],
         },
         PolicyRule {
             key: "military_first",

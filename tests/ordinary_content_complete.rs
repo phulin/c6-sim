@@ -122,7 +122,13 @@ fn public_catalog_has_closed_unlocks_and_nonempty_semantic_rules() {
     let r = stock_ruleset();
     for (key, policy) in &r.policies {
         assert!(
-            !policy.effects.is_empty() || !policy.modifiers.is_empty(),
+            !policy.effects.is_empty()
+                || !policy.modifiers.is_empty()
+                || policy
+                    .eligibility
+                    .unsupported_reason
+                    .as_ref()
+                    .is_some_and(|reason| !reason.trim().is_empty()),
             "{key}"
         );
         if let Some(civic) = &policy.requirements.civic {
