@@ -39,7 +39,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 32, matching installed definitions
-and mechanics revision 43. Older contracts reject explicitly. These JSON
+and mechanics revision 44. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
@@ -329,5 +329,14 @@ mode; `UnitAcquisition::Specialized` requires the owning domain action.
 Acquisition and TrainUnit offers share these facts, while affordability remains
 separate. Production owns migration and retained payments; research/round
 orchestration invokes it without transferring queue ownership to diplomacy.
-Game schema32 remains unchanged; mechanics43 and installed rules identity reject
-previous transition contracts. See [unit availability](unit-availability.md).
+Unit availability was added at mechanics43 with Game schema32 unchanged. The
+current mechanics revision and installed rules identity reject older contracts. See [unit availability](unit-availability.md).
+
+`UpgradeUnit` now prepares one field upgrade to the latest consecutively
+researched actual-owner successor. Selection resolves each replacement before
+checking its own unlock; locked later edges stop traversal, while invalid
+references/cycles reject. Original-to-final funding is quoted once, without an
+earlier affordable fallback. Existing execution and exact final-kind acquisition
+callbacks run once. Mechanics44 keeps Game schema32. See
+[field progression](unit-progression.md) for the inferred public-reference policy
+and remaining acquisition/production limitations.

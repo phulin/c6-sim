@@ -257,7 +257,49 @@ pub fn upgrade_quote(
     UpgradeQuote { gold, resource }
 }
 
-/// Shared preflight for an owned unit's direct upgrade. The caller supplies
+/// Select the latest consecutively researched successor, following actual owner
+/// replacements at each edge. This bounded public-reference policy ignores
+/// training hard stops and funds; only the final destination is quoted and paid.
+fn upgrade_target<'r>(
+    rules: &'r Ruleset,
+    player: &Player,
+    source: &str,
+) -> Result<&'r str, String> {
+    let (mut current, _) = rules
+        .units
+        .get_key_value(source)
+        .ok_or("unknown unit definition")?;
+    let mut visited = BTreeSet::from([current.as_str()]);
+    let mut selected = None;
+    loop {
+        let Some(base) = rules.units[current].upgrades_to.as_deref() else {
+            return selected.ok_or_else(|| "unit has no upgrade".into());
+        };
+        if !rules.units.contains_key(base) {
+            return Err("unknown upgrade definition".into());
+        }
+        let target = crate::civilization::replacement_for(
+            rules,
+            player,
+            crate::civilization::ContentKind::Unit,
+            base,
+        );
+        let state = availability(rules, player, target).ok_or("unknown upgrade definition")?;
+        if !visited.insert(target) {
+            return Err("cycle in owner-resolved upgrade graph".into());
+        }
+        if !state.owned_identity {
+            return Err("upgrade identity unavailable to owner".into());
+        }
+        if !state.unlocked {
+            return selected.ok_or_else(|| "upgrade research requirements missing".into());
+        }
+        selected = Some(target);
+        current = rules.units.get_key_value(target).unwrap().0;
+    }
+}
+
+/// Shared preflight for an owned unit's atomic field upgrade. The caller supplies
 /// territory ownership, currently eligible policy identities, and authoritative
 /// or observed facts about that unit.
 pub fn plan_upgrade<'r>(
@@ -275,30 +317,8 @@ pub fn plan_upgrade<'r>(
         .units
         .get(&unit.kind)
         .ok_or("unknown unit definition")?;
-    let base = old.upgrades_to.as_deref().ok_or("unit has no upgrade")?;
-    let target = crate::civilization::replacement_for(
-        rules,
-        player,
-        crate::civilization::ContentKind::Unit,
-        base,
-    );
-    let next = rules
-        .units
-        .get(target)
-        .ok_or("unknown upgrade definition")?;
-    if next
-        .requirements
-        .technology
-        .as_ref()
-        .is_some_and(|key| !player.technologies.contains(key))
-        || next
-            .requirements
-            .civic
-            .as_ref()
-            .is_some_and(|key| !player.civics.contains(key))
-    {
-        return Err("upgrade research requirements missing".into());
-    }
+    let target = upgrade_target(rules, player, &unit.kind)?;
+    let next = &rules.units[target];
     let quote = upgrade_quote(
         old,
         next,

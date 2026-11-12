@@ -14,8 +14,9 @@ ordinary base even while the unique is locked. Unique templates do not inherit
 ordinary hard stops. Custom definitions and all civilizations use the same kernel.
 Upgrade lineage alone establishes no hard stop. Existing field units survive;
 upgrades continue using their separate owner-resolved target and funding checks.
-Field upgrades intentionally do not apply training hard stops to the direct
-upgrade target; existing direct-chain upgrade limitations remain unchanged.
+Field upgrades intentionally do not apply training hard stops to their targets.
+They select the latest consecutively researched actual owner successor before
+checking final funding; see [field progression](unit-progression.md).
 
 Training, purchasing and observed construction queries share this kernel.
 Strategic stock, funds, city constraints, formation gates and deployment remain

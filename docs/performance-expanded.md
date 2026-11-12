@@ -3020,3 +3020,28 @@ Report/log inventory: `/tmp/c6sim-unit-availability-contract.report.md` and
 incremental/dev/test debug0, temporary `autobins = false`, metadata
 `c6sim-unit-contract-f38fa2e`. The frozenf38 full failure remains recorded; the
 next combined committed check must establish the integrated result.
+
+## Atomic field progression focused validation
+
+The field-upgrade patch
+`19f609e0fcc6c25accb4b0109858adbdce74ee7b53191ebbb66fb60ead992aae`
+passed **124 distinct tests across 12 related targets** and strict Clippy over
+those targets. The eight new tests cover actual commands/frames, final funding,
+research gaps, actual unique replacements, invalid graphs, endpoint material
+costs/discounts, preserved unit state, final-only quest rewards and snapshots.
+The existing Spain test now grants Military Science after its Conquistador stage,
+preserving both original upgrade-stage/ability assertions. New fixture setup
+failures and the original Spain failure remain in the recorded logs.
+
+Report and exact inputs: `/tmp/c6sim-field-upgrade-progression.report.md`,
+`/tmp/c6sim-field-upgrade-progression.hashes.json`. Root verified all six changed
+paths, 195 actual compiled c6sim source inputs and the Cargo manifest override
+before its mechanics44/doc edits. Base is frozenf38 plus the scoped patch; the
+Golden Gate fixture correction is a separate checked delta. Shared target, jobs2,
+incremental/dev/test debug0, temporary `autobins=false` only; metadata
+`c6sim-field-upgrades-f38fa2e`. No agent CLI/full/release/probe run.
+
+The traversal is an explicit approximate inference from public reports, with
+production migration and resource-sensitive predecessor suppression unchanged.
+Final integrated committed-source checks remain required; these focused results
+do not establish all official upgrade behavior or complete standard-game rules.

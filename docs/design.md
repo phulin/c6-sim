@@ -726,3 +726,21 @@ purchase from bypassing a domain's dedicated action. Rules identity changes at
 mechanics43 without adding a new Game schema. The 28 sourced ordinary cutoffs,
 37 unconfirmed rows, unchanged direct field-upgrade semantics and soft successor
 suppression limits are explicit in [unit availability](unit-availability.md).
+
+
+## Atomic field upgrade endpoints
+
+A private pure unit-domain resolver walks actual owner-resolved upgrade edges and
+research prerequisites. It selects one endpoint before considering funding.
+A locked first edge rejects; a later research gap stops at the previous unlocked
+node, and invalid references or cycles reject explicitly. Training hard stops
+and acquisition affordability remain separate questions.
+
+The existing `UpgradePlan` holds the final target and one source-to-final quote.
+The established engine action preserves unit identity and state, pays once and
+dispatches the final-kind acquisition callback once. Traversal never performs
+intermediate mutations, payments or rewards. Owned observations call the same
+planner; failed final funding preserves Game and RNG. This adds no serialized
+Game field or mutable graph cache. Mechanics44 retains schema32. The inferred
+contiguous-unlock rule and remaining production/suppression limitations are
+explicit in [field progression](unit-progression.md).

@@ -604,8 +604,7 @@ fn conquistador_stock_acquisition_upgrade_and_obsolete_effects() {
         "conquistador"
     );
     let p = g.players.get_mut(A).unwrap();
-    p.technologies
-        .extend(["gunpowder".into(), "military_science".into()]);
+    p.technologies.insert("gunpowder".into());
     p.resources.insert("niter".into(), 100);
     let id = unit(&mut g, A, "man_at_arms", PlotId(13));
     let mut s = Simulator {
@@ -614,6 +613,13 @@ fn conquistador_stock_acquisition_upgrade_and_obsolete_effects() {
     };
     s.execute(A, Command::UpgradeUnit { unit: id }).unwrap();
     assert_eq!(s.game.units.get(id).unwrap().kind, "conquistador");
+    // Keep this fixture's intermediate unique stage until its successor unlocks.
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .technologies
+        .insert("military_science".into());
     s.game.units.get_mut(id).unwrap().movement = MovementPoints::from_whole(2);
     s.execute(A, Command::UpgradeUnit { unit: id }).unwrap();
     assert_eq!(s.game.units.get(id).unwrap().kind, "line_infantry");
@@ -970,7 +976,8 @@ fn mission_definition_pillage_scales_and_anarchy_filters_real_command_income() {
                 p.civics.insert("military_training".into());
                 p.government = "autocracy".into();
                 p.government_history = c6_sim::government::initial_history(&p.government);
-                p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &p.government);
+                p.last_adopted_government_by_tier =
+                    c6_sim::government::initial_tier_history(&r, &p.government);
                 p.policies.clear();
                 p.policies.insert("raid".into());
             }
