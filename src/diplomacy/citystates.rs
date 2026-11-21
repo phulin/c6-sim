@@ -1739,6 +1739,7 @@ pub fn on_citystate_event(
                     "general"
                 };
                 crate::culture::earn_person_points(
+                    rules,
                     game,
                     *actor,
                     class,

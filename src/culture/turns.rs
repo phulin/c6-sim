@@ -24,28 +24,8 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     for (target, amount) in targets {
         accrue_tourism(game, actor, target, amount);
     }
-    let unavailable: BTreeSet<_> = Class::ALL
-        .into_iter()
-        .filter(|class| {
-            !crate::civilization::complete::can_earn_person(rules, &p, *class)
-                || candidate(game, *class).is_none()
-                || (*class == Class::Prophet
-                    && (p.religion.is_some()
-                        || game.systems.culture.people.iter().any(|person| {
-                            person.owner == actor
-                                && roster()
-                                    .iter()
-                                    .any(|d| d.id == person.definition && d.class == Class::Prophet)
-                        })))
-        })
-        .collect();
     for (class, n) in points {
-        if unavailable.contains(&class) {
-            let player = game.players.get_mut(actor).unwrap();
-            player.add_generated_faith_saturating(n);
-        } else {
-            earn_person_points(game, actor, class.key(), n);
-        }
+        earn_person_points(rules, game, actor, class.key(), n);
     }
     vec![]
 }

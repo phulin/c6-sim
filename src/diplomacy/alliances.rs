@@ -342,7 +342,7 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                         })
                         .collect();
                     for p in points {
-                        crate::culture::earn_person_points(game, from, p, 100);
+                        crate::culture::earn_person_points(rules, game, from, p, 100);
                     }
                 }
             }

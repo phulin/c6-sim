@@ -30,7 +30,7 @@ pub fn gp_recruit(_r: &Ruleset, g: &mut Game, actor: PlayerId, class: Class, cos
         return;
     };
     if l == "pedro_ii" {
-        crate::culture::earn_person_points(g, actor, class.key(), cost / 5);
+        crate::culture::refund_person_points(g, actor, class, cost / 5);
     }
     if c == "sweden" {
         crate::congress::add_favor(g, actor, 50);

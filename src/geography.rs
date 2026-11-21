@@ -1152,7 +1152,7 @@ pub fn turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     });
     if zhangye {
         for key in ["general", "merchant"] {
-            crate::culture::earn_person_points(game, actor, key, 200);
+            crate::culture::earn_person_points(rules, game, actor, key, 200);
         }
     }
     let units: Vec<_> = game

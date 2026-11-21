@@ -606,7 +606,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         }
     }
     if golden_dedication(game, actor, Dedication::Exodus) {
-        crate::culture::earn_person_points(game, actor, "prophet", 400);
+        crate::culture::earn_person_points(rules, game, actor, "prophet", 400);
     }
     for (key, points) in milestones {
         if game

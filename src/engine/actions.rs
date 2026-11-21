@@ -1722,7 +1722,13 @@ pub(super) fn complete_production(
             p.add_generated_gold(d.completion_yields.gold);
             p.add_generated_faith(d.completion_yields.faith);
             if let Some(class) = &d.great_person_class {
-                crate::culture::earn_person_points(game, actor, class, d.great_person_points);
+                crate::culture::earn_person_points(
+                    rules,
+                    game,
+                    actor,
+                    class,
+                    d.great_person_points,
+                );
             }
             research::credit_yields(
                 rules,

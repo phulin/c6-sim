@@ -450,17 +450,57 @@ fn free(game: &Game, slot: &Slot) -> bool {
         !game.systems.culture.destroyed_works.contains(&(i as u32)) && w.location == *slot
     })
 }
-/// Credit earned points and report only the actual increase to active competitions.
-pub(crate) fn earn_person_points(game: &mut Game, actor: PlayerId, key: &str, amount: i32) {
+/// Settle positive earned points as class progress or generated Faith.
+pub(crate) fn earn_person_points(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    amount: i32,
+) {
+    if amount <= 0
+        || !game
+            .players
+            .get(actor)
+            .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
+    {
+        return;
+    }
+    // Project definitions can also use custom point keys without a recruitment race.
+    let class = Class::ALL.into_iter().find(|class| class.key() == key);
+    if let Some(class) = class
+        && (!eligible_to_earn_person(rules, game, actor, class) || !race_is_open(game, class))
+    {
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .add_generated_faith_saturating(amount);
+        return;
+    }
+    credit_person_points(game, actor, key, class, amount);
+}
+
+/// Restore points from recruitment, even when that recruitment closes the race.
+pub(crate) fn refund_person_points(game: &mut Game, actor: PlayerId, class: Class, amount: i32) {
+    credit_person_points(game, actor, class.key(), Some(class), amount);
+}
+
+fn credit_person_points(
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    class: Option<Class>,
+    amount: i32,
+) {
     let Some(player) = game.players.get_mut(actor) else {
         return;
     };
     let points = player.great_people_points.entry(key.into()).or_default();
     let before = *points;
     *points = points.saturating_add(amount);
-    let earned = points.saturating_sub(before);
-    if let Some(class) = Class::ALL.into_iter().find(|class| class.key() == key) {
-        crate::congress::on_gp_points(game, actor, class, earned);
+    let credited = points.saturating_sub(before);
+    if let Some(class) = class {
+        crate::congress::on_gp_points(game, actor, class, credited);
     }
 }
 
