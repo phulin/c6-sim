@@ -2,13 +2,19 @@ use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::{self, Availability},
     content::stock_ruleset,
-    engine::MovementResult,
-    ids::{PlayerId, PlotId, UnitId},
-    model::{Plot, Terrain, Unit},
+    culture,
+    engine::{Currency, MovementResult},
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{Plot, Production, Terrain, Unit},
+    production, query, religion,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
     tactics,
     visibility::{self, Observation},
 };
+
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 
 const ACTOR: PlayerId = PlayerId(0);
 const OWNER: PlayerId = PlayerId(1);
@@ -78,6 +84,185 @@ fn observe(sim: &Simulator) -> Observation {
 
 fn command(unit: UnitId) -> Command {
     Command::MoveUnit { unit, to: TO }
+}
+
+fn add_friendly_unit(sim: &mut Simulator, kind: &str, plot: PlotId) -> UnitId {
+    let unit = sim.game.units.insert(Unit {
+        owner: ACTOR,
+        kind: kind.into(),
+        plot,
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        movement_start: Some(MovementPoints::from_whole(2)),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(ACTOR).unwrap().units.push(unit);
+    unit
+}
+
+fn city_with_only_center_deployment() -> (Simulator, CityId) {
+    let (mut sim, settler) = fixture();
+    sim.game.units.get_mut(settler).unwrap().kind = "settler".into();
+    sim.execute(
+        ACTOR,
+        Command::FoundCity {
+            settler,
+            name: "Stacking".into(),
+        },
+    )
+    .unwrap();
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    let city = player.cities[0];
+    player.technologies.insert("masonry".into());
+    player.gold = 100_000;
+    for neighbor in sim.game.board.neighbors(FROM) {
+        sim.game.board.get_mut(neighbor).unwrap().terrain = Terrain::Mountain;
+    }
+    add_friendly_unit(&mut sim, "warrior", FROM);
+    (sim, city)
+}
+
+#[test]
+fn friendly_combat_support_and_civilian_share_a_tile() {
+    for (moving_kind, resident_kind) in [("battering_ram", "builder"), ("builder", "battering_ram")]
+    {
+        let (mut sim, moving) = fixture();
+        sim.game.board.get_mut(TO).unwrap().owner = Some(ACTOR);
+        sim.game.units.get_mut(moving).unwrap().kind = moving_kind.into();
+        let resident = add_friendly_unit(&mut sim, resident_kind, TO);
+        let military = add_friendly_unit(&mut sim, "warrior", TO);
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+        let step = command(moving);
+        assert!(sim.decision_frame().unwrap().action_space().contains(&step));
+        assert_eq!(
+            sim.execute(ACTOR, step).unwrap().movement.unwrap().result,
+            MovementResult::Moved { to: TO }
+        );
+        for member in [moving, resident, military] {
+            assert_eq!(sim.game.units.get(member).unwrap().plot, TO);
+        }
+
+        let duplicate = add_friendly_unit(&mut sim, "siege_tower", FROM);
+        let blocked = command(duplicate);
+        assert!(
+            !sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(&blocked)
+        );
+        let before = sim.snapshot_json().unwrap();
+        assert!(sim.execute(ACTOR, blocked).is_err());
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+    }
+}
+
+#[test]
+fn support_recruitment_uses_the_city_center_beside_a_builder() {
+    let (mut sim, city) = city_with_only_center_deployment();
+    add_friendly_unit(&mut sim, "builder", FROM);
+    {
+        let player = sim.game.players.get_mut(ACTOR).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let production = Production::Unit("battering_ram".into());
+    let select = Command::SetProduction {
+        city,
+        production: production.clone(),
+    };
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&select)
+    );
+    sim.execute(ACTOR, select).unwrap();
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &production).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+    sim.execute(ACTOR, Command::EndTurn).unwrap();
+    assert!(sim.game.units.iter().any(|(_, unit)| {
+        unit.owner == ACTOR && unit.kind == "battering_ram" && unit.plot == FROM
+    }));
+}
+
+#[test]
+fn builder_purchase_uses_the_city_center_beside_support() {
+    let (mut sim, city) = city_with_only_center_deployment();
+    add_friendly_unit(&mut sim, "battering_ram", FROM);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let buy = |kind: &str| Command::Purchase {
+        city,
+        item: Production::Unit(kind.into()),
+        currency: Currency::Gold,
+    };
+    let blocked = buy("battering_ram");
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&blocked)
+    );
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(ACTOR, blocked).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    assert_eq!(
+        query::deployment_plot(&sim.rules, &sim.game, city, "missionary"),
+        None
+    );
+
+    let builder = buy("builder");
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&builder)
+    );
+    sim.execute(ACTOR, builder).unwrap();
+    assert!(
+        sim.game.units.iter().any(|(_, unit)| {
+            unit.owner == ACTOR && unit.kind == "builder" && unit.plot == FROM
+        })
+    );
+}
+
+#[test]
+fn naturalist_purchase_choices_use_the_city_center_beside_support() {
+    let (mut sim, city) = city_with_only_center_deployment();
+    add_friendly_unit(&mut sim, "battering_ram", FROM);
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.civics.insert("conservation".into());
+    player.faith = 100_000;
+    configuration_fixture::repair(&mut sim, ACTOR);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let buy = Command::System(SystemCommand::Culture(
+        culture::Command::PurchaseNaturalist { city },
+    ));
+    assert!(sim.decision_frame().unwrap().action_space().contains(&buy));
+    sim.execute(ACTOR, buy).unwrap();
+    assert!(sim.game.units.iter().any(|(_, unit)| {
+        unit.owner == ACTOR && unit.kind == "naturalist" && unit.plot == FROM
+    }));
+}
+
+#[test]
+fn pantheon_reward_can_deploy_a_builder_beside_support() {
+    let (mut sim, _) = city_with_only_center_deployment();
+    add_friendly_unit(&mut sim, "battering_ram", FROM);
+    sim.game.players.get_mut(ACTOR).unwrap().faith = 2_500;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let choose = Command::System(SystemCommand::Religion(religion::Command::SelectPantheon {
+        belief: "fertility_rites".into(),
+    }));
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&choose));
+    sim.execute(ACTOR, choose).unwrap();
+    assert!(
+        sim.game.units.iter().any(|(_, unit)| {
+            unit.owner == ACTOR && unit.kind == "builder" && unit.plot == FROM
+        })
+    );
 }
 
 #[test]

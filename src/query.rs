@@ -872,8 +872,9 @@ pub fn terrain_entry_allowed_with_passage(
 
 pub fn stacking_layer(class: UnitClass) -> u8 {
     match class {
+        UnitClass::Support => 3,
         UnitClass::Religious => 2,
-        UnitClass::Civilian | UnitClass::Support => 1,
+        UnitClass::Civilian => 1,
         _ => 0,
     }
 }

@@ -65,6 +65,10 @@ At the start of its owner's activation, a Supply Convoy adds one movement point 
 
 The point enters the unit's saved activation allowance. Moving or deploying into range during the activation makes a unit eligible at its next activation if a convoy is still in range. Moving away or losing the convoy leaves the allowance already assigned for that activation intact. Convoy healing and siege support use their own rules.
 
+### Surface stacking
+
+A combat unit, a Support unit and a Civilian unit under the same owner can share one surface of a tile, with one slot for each category. Ordinary movement, Airlift landing and border expulsion use this occupancy rule. City production and purchases use those slots with an additional deployment restriction between Religious units and Civilian or Support units. Units link into an escort through a separate order. This is an approximate simulator rule based on the stacking description in the [Civilization VI manual](https://downloads.2kgames.com/civilization/vi/manuals/eu/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf).
+
 ### Unique escort formations
 
 Keshig and Jong definitions carry `escort_mobility`; linked companions inherit their movement allowance. Jong also has `escort_strength: 5`, applied to its contextual attacking and defending strength while a valid reciprocal escort link exists. Corps, fleets, armies and armadas alone do not trigger this bonus. Custom installed units can use the same capability fields; old definitions deserialize with disabled capabilities.

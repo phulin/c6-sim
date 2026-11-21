@@ -229,8 +229,8 @@ fn distance(o: &Observation, a: PlotId, b: PlotId) -> u32 {
 fn free_slot(view: &CultureObservation, s: &Slot) -> bool {
     !view.works.iter().any(|(_, w)| w.location == *s)
 }
-fn civilian_deployment(rules: &Ruleset, o: &Observation, city_id: CityId) -> bool {
-    let Some(c) = city(o, city_id) else {
+fn has_unit_deployment(rules: &Ruleset, o: &Observation, city_id: CityId, kind: &str) -> bool {
+    let (Some(c), Some(definition)) = (city(o, city_id), rules.units.get(kind)) else {
         return false;
     };
     std::iter::once(c.plot)
@@ -245,9 +245,9 @@ fn civilian_deployment(rules: &Ruleset, o: &Observation, city_id: CityId) -> boo
                     && u.kind != "spy"
                     && (u.owner != o.player_id
                         || rules.units.get(&u.kind).is_some_and(|d| {
-                            matches!(
+                            crate::query::construction::deployment_classes_conflict(
                                 d.class,
-                                UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+                                definition.class,
                             )
                         }))
             })
@@ -507,7 +507,7 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             && !o
                 .player
                 .capital
-                .is_some_and(|c| civilian_deployment(rules, o, c))
+                .is_some_and(|c| has_unit_deployment(rules, o, c, "great_prophet"))
         {
             continue;
         }
@@ -537,7 +537,7 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
         if c.owned.is_some()
             && o.player.civics.contains("conservation")
             && o.player.faith >= facts.naturalist_price
-            && civilian_deployment(rules, o, *id)
+            && has_unit_deployment(rules, o, *id, "naturalist")
         {
             known.push(Command::PurchaseNaturalist { city: *id });
         }
@@ -927,7 +927,7 @@ fn rock_band_options(
     let name = BandNameConstraint { max_characters: 80 };
     if o.player.civics.contains("cold_war") && o.player.faith >= facts.rock_band_price {
         for (city, c) in &o.cities {
-            if c.owned.is_some() && civilian_deployment(rules, o, *city) {
+            if c.owned.is_some() && has_unit_deployment(rules, o, *city, "rock_band") {
                 out.push(Family {
                     availability: Availability::Known,
                     resolves: vec![],

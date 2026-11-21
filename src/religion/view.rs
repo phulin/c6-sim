@@ -635,10 +635,12 @@ fn deployment(
             u.kind != "spy"
                 && u.plot == plot
                 && (u.owner != o.player_id
-                    || rules
-                        .units
-                        .get(&u.kind)
-                        .is_some_and(|other| civilian(other.class) == civilian(d.class)))
+                    || rules.units.get(&u.kind).is_some_and(|other| {
+                        crate::query::construction::deployment_classes_conflict(
+                            other.class,
+                            d.class,
+                        )
+                    }))
         }) {
             continue;
         }

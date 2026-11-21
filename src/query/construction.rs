@@ -1982,11 +1982,17 @@ fn eligibility(
     }
     Ok(assessment)
 }
-fn deployment_class(class: UnitClass) -> bool {
-    matches!(
-        class,
-        UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-    )
+pub(crate) fn deployment_classes_conflict(existing: UnitClass, incoming: UnitClass) -> bool {
+    // Recruitment also reserves the Civilian and Support slots beside a Religious unit.
+    match (existing, incoming) {
+        (UnitClass::Religious, class) | (class, UnitClass::Religious) => {
+            matches!(
+                class,
+                UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
+            )
+        }
+        _ => super::stacking_layer(existing) == super::stacking_layer(incoming),
+    }
 }
 fn land_deployment_terrain(p: &Plot) -> bool {
     !matches!(
@@ -2046,9 +2052,10 @@ fn deployment_slot(
             && *at == plot
             && (*owner != c.owner
                 || d.domain != Domain::Air
-                    && rules.units.get(*kind).is_some_and(|other| {
-                        deployment_class(other.class) == deployment_class(d.class)
-                    }))
+                    && rules
+                        .units
+                        .get(*kind)
+                        .is_some_and(|other| deployment_classes_conflict(other.class, d.class)))
     }) {
         return Check::No;
     }
