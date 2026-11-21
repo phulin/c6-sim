@@ -312,6 +312,46 @@ fn alliance_and_installed_capability_are_required_in_their_respective_cases() {
 }
 
 #[test]
+fn occupied_owned_airfields_do_not_extend_paradrop_range() {
+    for aerodrome in [false, true] {
+        let (mut sim, unit) = fixture(false);
+        sim.game.board.get_mut(FROM).unwrap().owner = Some(ACTOR);
+        sim.game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
+        airstrip(&mut sim, ADJACENT, Some(ACTOR), false);
+        if aerodrome {
+            let city = sim.game.cities.insert(City {
+                owner: ACTOR,
+                plot: PlotId(34),
+                ..Default::default()
+            });
+            sim.game.players.get_mut(ACTOR).unwrap().cities.push(city);
+            let district = sim.game.districts.insert(District {
+                city,
+                plot: ADJACENT,
+                kind: "aerodrome".into(),
+                ..Default::default()
+            });
+            sim.game
+                .cities
+                .get_mut(city)
+                .unwrap()
+                .districts
+                .push(district);
+            let tile = sim.game.board.get_mut(ADJACENT).unwrap();
+            tile.improvement = None;
+            tile.district = Some(district);
+        }
+        show_all(&mut sim);
+        allowed(&sim, unit, TWELVE, true);
+
+        // The Archer closes the airfield without independently blocking launch via zone of control.
+        add_unit(&mut sim, OTHER, "archer", ADJACENT);
+        allowed(&sim, unit, TWELVE, false);
+        allowed(&sim, unit, PlotId(39), true);
+    }
+}
+
+#[test]
 fn concealed_blockers_do_not_change_choices_or_validation_before_a_commit() {
     let (mut sim, unit) = fixture(true);
     sim.game.board.get_mut(FROM).unwrap().owner = Some(ACTOR);

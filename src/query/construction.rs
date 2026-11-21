@@ -458,6 +458,16 @@ fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
 /// Projects only own restrictions/prices and globally public wonder completion claims.
 /// This never calls can_produce/can_purchase or validates a spatial target.
 pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> ConstructionFacts {
+    let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
+    observe_facts_with_air_access(rules, game, actor, &air_access)
+}
+
+pub(crate) fn observe_facts_with_air_access(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    air_access: &crate::air::BaseAccessIndex<'_>,
+) -> ConstructionFacts {
     let mut facts = placement_facts(game, actor);
     facts.district_pricing = crate::district_pricing::context(rules, game, actor);
     // All ordinary unit choices share this one owner-wide fact, independent of city count.
@@ -483,9 +493,13 @@ pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Construct
             .collect();
         if let Some(mut city) = city_facts(&quotes, id, &items, false) {
             city.district_purchase = district_purchase_terms(rules, game, id);
-            city.air_deployment_plots = crate::air::recruitment_slots(rules, game, id, |base| {
-                occupied.get(&base).copied().unwrap_or(0)
-            })
+            city.air_deployment_plots = crate::air::recruitment_slots(
+                rules,
+                game,
+                id,
+                |base| occupied.get(&base).copied().unwrap_or(0),
+                Some(air_access),
+            )
             .map(|(_, plot)| plot)
             .collect();
             facts.cities.insert(id, city);
@@ -2416,9 +2430,13 @@ fn truth_deployment(
         .get(key)
         .is_some_and(|definition| definition.domain == Domain::Air)
     {
-        return crate::air::recruitment_slots(rules, game, city, |base| {
-            crate::air::occupancy(game, base)
-        })
+        return crate::air::recruitment_slots(
+            rules,
+            game,
+            city,
+            |base| crate::air::occupancy(game, base),
+            None,
+        )
         .find_map(|(base, plot)| {
             let occupants = game
                 .units

@@ -410,6 +410,7 @@ fn dense_import_preserves_wrapped_targets_input_order_and_custom_range() {
         hp: 100,
         embarked: false,
         patrolling: false,
+        grounded_at_airfield: false,
         owned: None,
     };
     sparse.units.retain(|(id, _)| *id == a);

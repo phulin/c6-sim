@@ -50,6 +50,9 @@ pub struct UnitView {
     /// Visible deployment, without exposing the aircraft home base or orders.
     #[serde(default)]
     pub patrolling: bool,
+    /// Whether this visible aircraft is grounded at an intact Aerodrome or Airstrip.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grounded_at_airfield: bool,
     pub owned: Option<Unit>,
 }
 impl UnitView {
@@ -61,6 +64,7 @@ impl UnitView {
             hp: unit.hp,
             embarked: unit.embarked,
             patrolling: false,
+            grounded_at_airfield: false,
             owned: (unit.owner == observer).then(|| unit.clone()),
         }
     }
@@ -659,6 +663,7 @@ fn populate_movement_facts(
                 .aircraft
                 .get(&id)
                 .is_some_and(|a| a.patrol.is_some());
+            unit.grounded_at_airfield = crate::air::grounded_at_airfield(rules, game, id, u);
             (id, unit)
         })
         .collect();
@@ -759,6 +764,7 @@ pub fn observe_with_rules(
 ) -> Result<Observation, String> {
     let mut view = observe_base(rules, game, actor, true)?;
     populate_movement_facts(rules, game, actor, &mut view);
+    let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
     // Both WMD and environmental radiation share the same visible cleanup facts.
     for (&plot, hazard) in &game.systems.environment.hazards {
         if view.visible.contains(&plot) && hazard.fallout_until > game.turn {
@@ -769,8 +775,11 @@ pub fn observe_with_rules(
                 .or_insert(hazard.fallout_until);
         }
     }
-    view.construction = Some(crate::query::construction::observe_facts(
-        rules, game, actor,
+    view.construction = Some(crate::query::construction::observe_facts_with_air_access(
+        rules,
+        game,
+        actor,
+        &air_access,
     ));
     view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);
     view.congress_ballots = crate::congress::ballot_options(rules, game, actor);
@@ -812,7 +821,12 @@ pub fn observe_with_rules(
             rules, game, &view,
         )),
         tile_swaps: Some(crate::city_economy::swap_permissions(game, actor)),
-        air_rebase: Some(crate::air::rebase_permissions(rules, game, &view)),
+        air_rebase: Some(crate::air::rebase_permissions(
+            rules,
+            game,
+            &view,
+            &air_access,
+        )),
         ordinary_content: if view.player.kind == PlayerKind::Major {
             Some(crate::ordinary_content::policy_loadout(rules, game, actor)?)
         } else {

@@ -1553,8 +1553,8 @@ fn hostile_entry_kind(rules: &Ruleset, mover: &Unit, target_kind: &str) -> bool 
                         ))
         })
 }
-/// Military movement reaches the shared capture, destruction and retreat
-/// transition. Any protecting military occupant still blocks entry separately.
+/// Military movement can reach capture, retreat and airfield evacuation.
+/// Other occupants and fortified sites still block entry independently.
 pub fn hostile_entry_allowed(rules: &Ruleset, game: &Game, mover: UnitId, target: UnitId) -> bool {
     game.units
         .get(mover)
@@ -1567,7 +1567,13 @@ pub fn hostile_entry_allowed(rules: &Ruleset, game: &Game, mover: UnitId, target
                         .get(v.plot)
                         .is_some_and(|p| !crate::query::is_water(p)))
                 && !crate::cliffs::blocked(rules, game, mover, v.plot)
-                && hostile_entry_kind(rules, u, &v.kind)
+                && (hostile_entry_kind(rules, u, &v.kind)
+                    || crate::air::blocking_surface_unit(rules, &u.kind)
+                        && game
+                            .board
+                            .get(v.plot)
+                            .is_some_and(|p| !crate::query::is_water(p))
+                        && crate::air::grounded_at_airfield(rules, game, target, v))
         })
 }
 pub fn hostile_entry_allowed_observed(
@@ -1597,7 +1603,12 @@ pub(crate) fn observed_hostile_entry_for(
                 .get(&target.plot)
                 .is_some_and(|p| !crate::query::is_water(p)))
         && !crate::cliffs::observed_blocked(rules, o, mover, unit, target.plot)
-        && hostile_entry_kind(rules, unit, &target.kind)
+        && (hostile_entry_kind(rules, unit, &target.kind)
+            || target.grounded_at_airfield
+                && crate::air::blocking_surface_unit(rules, &unit.kind)
+                && o.known_tiles
+                    .get(&target.plot)
+                    .is_some_and(|p| !crate::query::is_water(p)))
 }
 
 fn targets_guarded_support(rules: &Ruleset, u: &Unit) -> bool {

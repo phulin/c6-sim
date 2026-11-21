@@ -69,8 +69,8 @@ impl<'a> Assessment<'a> {
         let Some(tile) = self.tile(plot) else {
             return false;
         };
-        if let Some(district) = tile.district {
-            return match self.view {
+        let airfield = if let Some(district) = tile.district {
+            match self.view {
                 View::KnownGame { game, .. } => {
                     air::base_info(self.rules, game, air::Base::Aerodrome(district)).is_some_and(
                         |(owner, base_plot, _)| owner == Some(self.actor) && base_plot == plot,
@@ -82,28 +82,34 @@ impl<'a> Assessment<'a> {
                         && d.kind == "aerodrome"
                         && crate::production::district_operational(d)
                 }),
-            };
+            }
+        } else {
+            air::known_airstrip_site(tile, self.actor)
+        };
+        if !airfield {
+            return false;
         }
-        air::known_airstrip_site(tile, self.actor)
-            && (tile.owner == Some(self.actor)
-                || match self.view {
-                    View::KnownGame { game, .. } => !game.units.iter().any(|(id, u)| {
-                        u.plot == plot
-                            && query::at_war(game, self.actor, u.owner)
-                            && neutral_airstrip_blocker(
-                                self.rules,
-                                u.hp,
-                                &u.kind,
-                                air_patrol(game, id, plot),
-                            )
-                            && visibility::unit_visible(self.rules, game, self.actor, id)
-                    }),
-                    View::Observation(o) => !o.units.iter().any(|(_, u)| {
-                        u.plot == plot
-                            && o.known_players.get(&u.owner).is_some_and(|p| p.at_war)
-                            && neutral_airstrip_blocker(self.rules, u.hp, &u.kind, u.patrolling)
-                    }),
-                })
+        let shared = tile.district.is_none() && tile.owner.is_none();
+        match self.view {
+            View::KnownGame { game, .. } => !game.units.iter().any(|(id, u)| {
+                u.plot == plot
+                    && query::at_war(game, self.actor, u.owner)
+                    && airfield_blocker(
+                        self.rules,
+                        u.hp,
+                        &u.kind,
+                        u.embarked,
+                        air_patrol(game, id, plot),
+                        shared,
+                    )
+                    && visibility::unit_visible(self.rules, game, self.actor, id)
+            }),
+            View::Observation(o) => !o.units.iter().any(|(_, u)| {
+                u.plot == plot
+                    && o.known_players.get(&u.owner).is_some_and(|p| p.at_war)
+                    && airfield_blocker(self.rules, u.hp, &u.kind, u.embarked, u.patrolling, shared)
+            }),
+        }
     }
 
     fn launch_range(&self, id: UnitId, u: &Unit) -> Option<u32> {
@@ -265,10 +271,18 @@ fn launch_sites(geometry: HexGeometry, origin: PlotId) -> impl Iterator<Item = P
     std::iter::once(origin).chain(geometry.neighbors(origin))
 }
 
-fn neutral_airstrip_blocker(rules: &Ruleset, hp: i32, kind: &str, patrolling: bool) -> bool {
+fn airfield_blocker(
+    rules: &Ruleset,
+    hp: i32,
+    kind: &str,
+    embarked: bool,
+    patrolling: bool,
+    shared: bool,
+) -> bool {
     hp > 0
-        && (air::blocking_surface_unit(rules, kind)
-            || !patrolling
+        && ((shared || !embarked) && air::blocking_surface_unit(rules, kind)
+            || shared
+                && !patrolling
                 && rules
                     .units
                     .get(kind)

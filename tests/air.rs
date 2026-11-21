@@ -1178,6 +1178,207 @@ fn airport(g: &mut Game, owner: u32, center: u32, plot: u32) -> DistrictId {
     id
 }
 
+fn airfield_occupation_fixture() -> (Simulator, CityId, UnitId) {
+    let (rules, mut game) = fixture();
+    city(&mut game, 0, 4);
+    let home = city(&mut game, 1, 2);
+    let raider = unit(&mut game, 0, "warrior", 0);
+    for (_, p) in game.players.iter_mut() {
+        p.research.selected = Some("pottery".into());
+        p.civic_research.selected = Some("code_of_laws".into());
+    }
+    (
+        Simulator {
+            rules: rules.into(),
+            game,
+        },
+        home,
+        raider,
+    )
+}
+
+#[test]
+fn occupying_an_aerodrome_evacuates_one_plane_and_closes_arrivals() {
+    let (mut sim, home, raider) = airfield_occupation_fixture();
+    let actor = PlayerId(0);
+    let owner = PlayerId(1);
+    let to = PlotId(1);
+    let district = aerodrome(&mut sim.game, home, to);
+    let field = Base::Aerodrome(district);
+    let far = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| sim.game.board.distance(to, plot).is_some_and(|d| d > 12))
+        .unwrap();
+    city(&mut sim.game, owner.0, far.0);
+    let first = unit(&mut sim.game, owner.0, "biplane", to.0);
+    let second = unit(&mut sim.game, owner.0, "biplane", to.0);
+    air::reconcile(&sim.rules, &mut sim.game);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let step = Core::MoveUnit { unit: raider, to };
+    assert!(sim.decision_frame().unwrap().action_space().contains(&step));
+    let rng = sim.game.rng.clone();
+    let report = sim.execute(actor, step).unwrap();
+    assert_eq!(
+        report.movement.unwrap().result,
+        c6_sim::engine::MovementResult::Moved { to }
+    );
+    assert_eq!(sim.game.units.get(raider).unwrap().experience, 0);
+    assert_eq!(sim.game.rng, rng);
+    let aircraft = sim.game.units.get(first).unwrap();
+    assert_eq!(aircraft.plot, PlotId(2));
+    assert_eq!(aircraft.hp, 100);
+    assert!(aircraft.movement.is_empty());
+    assert_eq!(sim.game.systems.air.aircraft[&first].base, Base::City(home));
+    assert!(!sim.game.units.contains(second));
+    assert!(!sim.game.systems.air.aircraft.contains_key(&second));
+    assert!(!sim.game.districts.get(district).unwrap().pillaged);
+    assert!(!air::base_access(&sim.rules, &sim.game, owner, field));
+    assert!(!air::base_access(&sim.rules, &sim.game, actor, field));
+    assert_eq!(
+        c6_sim::query::deployment_plot(&sim.rules, &sim.game, home, "biplane"),
+        None
+    );
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+
+    sim.game.units.get_mut(first).unwrap().movement = c6_sim::MovementPoints::ONE;
+    let rebase = Command::Rebase {
+        unit: first,
+        base: field,
+    };
+    assert!(air::validate(&sim.rules, &sim.game, owner, &rebase).is_err());
+    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, owner).unwrap();
+    assert!(
+        !view
+            .domains
+            .air_rebase
+            .unwrap()
+            .get(&first)
+            .is_some_and(|bases| bases.contains(&field))
+    );
+    assert!(
+        view.construction.unwrap().cities[&home]
+            .air_deployment_plots
+            .is_empty()
+    );
+
+    sim.execute(
+        actor,
+        Core::MoveUnit {
+            unit: raider,
+            to: PlotId(0),
+        },
+    )
+    .unwrap();
+    assert!(air::validate(&sim.rules, &sim.game, owner, &rebase).is_ok());
+    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, owner).unwrap();
+    assert!(view.domains.air_rebase.unwrap()[&first].contains(&field));
+    assert_eq!(
+        view.construction.unwrap().cities[&home].air_deployment_plots,
+        [to].into()
+    );
+}
+
+#[test]
+fn an_airstrip_occupation_on_a_standing_route_evacuates_its_distant_patrol() {
+    let (mut sim, home, raider) = airfield_occupation_fixture();
+    let owner = PlayerId(1);
+    let to = PlotId(1);
+    let base = Base::Airstrip(to);
+    let tile = sim.game.board.get_mut(to).unwrap();
+    tile.owner = Some(owner);
+    tile.improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    let patrol = unit(&mut sim.game, owner.0, "biplane", to.0);
+    air::reconcile(&sim.rules, &mut sim.game);
+    let patrol_plot = sim
+        .game
+        .board
+        .neighbors(to)
+        .into_iter()
+        .find(|plot| ![PlotId(0), PlotId(2), PlotId(4)].contains(plot))
+        .unwrap();
+    let order = Command::Patrol {
+        unit: patrol,
+        plot: patrol_plot,
+    };
+    air::validate(&sim.rules, &sim.game, owner, &order).unwrap();
+    air::apply(&sim.rules, &mut sim.game, owner, order);
+    assert_eq!(
+        sim.game.systems.air.aircraft[&patrol].patrol,
+        Some(patrol_plot)
+    );
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        PlayerId(0),
+        Core::MoveTo {
+            unit: raider,
+            destination: to,
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(raider).unwrap().plot, to);
+    assert_eq!(
+        sim.game.systems.air.aircraft[&patrol].base,
+        Base::City(home)
+    );
+    assert_eq!(sim.game.systems.air.aircraft[&patrol].patrol, None);
+    assert_eq!(sim.game.units.get(patrol).unwrap().plot, PlotId(2));
+    assert!(!air::base_access(&sim.rules, &sim.game, owner, base));
+}
+
+#[test]
+fn an_airfield_does_not_override_patrol_carrier_or_garrison_blockers() {
+    let (mut sim, home, raider) = airfield_occupation_fixture();
+    let actor = PlayerId(0);
+    let owner = PlayerId(1);
+    let to = PlotId(1);
+    let field = Base::Aerodrome(aerodrome(&mut sim.game, home, to));
+    let plane = unit(&mut sim.game, owner.0, "biplane", to.0);
+    let guard = unit(&mut sim.game, owner.0, "warrior", to.0);
+    air::reconcile(&sim.rules, &mut sim.game);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let step = Core::MoveUnit { unit: raider, to };
+    let blocked = |sim: &mut Simulator| {
+        assert!(!sim.decision_frame().unwrap().action_space().contains(&step));
+        assert!(sim.execute(actor, step.clone()).is_err());
+        assert_eq!(sim.game.units.get(raider).unwrap().plot, PlotId(0));
+    };
+    blocked(&mut sim);
+    sim.game.units.get_mut(guard).unwrap().plot = PlotId(2);
+    let order = Command::Patrol {
+        unit: plane,
+        plot: to,
+    };
+    air::validate(&sim.rules, &sim.game, owner, &order).unwrap();
+    air::apply(&sim.rules, &mut sim.game, owner, order);
+    blocked(&mut sim);
+
+    let carrier = unit(&mut sim.game, owner.0, "aircraft_carrier", to.0);
+    sim.game.systems.air.aircraft.insert(
+        plane,
+        air::Aircraft {
+            base: Base::Carrier(carrier),
+            patrol: None,
+        },
+    );
+    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    let carrier_plane = &view.units.iter().find(|(id, _)| *id == plane).unwrap().1;
+    assert!(!carrier_plane.patrolling);
+    assert!(!carrier_plane.grounded_at_airfield);
+    assert!(!c6_sim::tactics::hostile_entry_allowed(
+        &sim.rules, &sim.game, raider, plane
+    ));
+    assert!(!c6_sim::tactics::hostile_entry_allowed_observed(
+        &sim.rules, &view, raider, plane
+    ));
+    blocked(&mut sim);
+    assert!(air::base_access(&sim.rules, &sim.game, owner, field));
+}
+
 fn recruitment_fixture() -> (Simulator, CityId, PlotId) {
     let (rules, mut game) = fixture();
     let actor = game.active_player;
