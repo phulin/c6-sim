@@ -76,7 +76,7 @@ fn plan_route(
     let tactics = o.domains.tactics.as_ref()?;
     if unit.hp <= 0
         || matches!(goal, Goal::Destination(destination) if unit.plot == destination)
-        || !super::has_route_domain(rules, &unit)
+        || !super::has_route_domain(rules, unit)
         || tactics.liberation.contains_key(&id)
     {
         return None;
