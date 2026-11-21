@@ -561,11 +561,19 @@ pub fn production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &Pro
     };
     let mut n = 0;
     for e in active_policy_effects(rules, game, c.owner) {
-        if let PolicyEffect::Production(selector, percent) = e
-            && non_unit_production_matches(rules, game, city, item, selector)
-        {
-            n += percent
-        }
+        n += match e {
+            PolicyEffect::Production(selector, percent)
+                if non_unit_production_matches(rules, game, city, item, selector) =>
+            {
+                *percent
+            }
+            PolicyEffect::WonderProduction(modifier)
+                if wonder_production_matches(rules, item, modifier.from, modifier.through) =>
+            {
+                modifier.percent().unwrap_or(0)
+            }
+            _ => 0,
+        };
     }
     n + infrastructure_production_percent(rules, game, city, item)
         + kilwa_production_percent(rules, game, city, item)
@@ -616,28 +624,7 @@ fn non_unit_production_matches(
         NonSpecialtyDistricts => {
             matches!(item,Production::District{kind,..}if rules.districts.get(kind).is_some_and(|d|!d.specialty))
         }
-        Wonders(min, max) => {
-            if let Production::Wonder { kind, .. } = item {
-                rules
-                    .wonders
-                    .get(kind)
-                    .and_then(|w| {
-                        w.requirements
-                            .technology
-                            .as_ref()
-                            .and_then(|k| rules.technologies.get(k))
-                            .or_else(|| {
-                                w.requirements
-                                    .civic
-                                    .as_ref()
-                                    .and_then(|k| rules.civics.get(k))
-                            })
-                    })
-                    .is_some_and(|r| r.era >= *min && r.era <= *max)
-            } else {
-                false
-            }
-        }
+        Wonders(from, through) => wonder_production_matches(rules, item, *from, *through),
         Projects => matches!(item, Production::Project(_)),
         SpaceProjectsWithInfrastructure => {
             matches!(item,Production::Project(k)if crate::space_race::SpaceProject::from_key(k).is_some())
@@ -648,6 +635,29 @@ fn non_unit_production_matches(
             matches!(item,Production::Project(k)if matches!(k.as_str(),"manhattan_project"|"operation_ivy"|"build_nuclear_device"|"build_thermonuclear_device"))
         }
     }
+}
+fn wonder_production_matches(rules: &Ruleset, item: &Production, from: Era, through: Era) -> bool {
+    let Production::Wonder { kind, .. } = item else {
+        return false;
+    };
+    rules
+        .wonders
+        .get(kind)
+        .and_then(|wonder| {
+            wonder
+                .requirements
+                .technology
+                .as_ref()
+                .and_then(|key| rules.technologies.get(key))
+                .or_else(|| {
+                    wonder
+                        .requirements
+                        .civic
+                        .as_ref()
+                        .and_then(|key| rules.civics.get(key))
+                })
+        })
+        .is_some_and(|research| (from..=through).contains(&research.era))
 }
 pub fn plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Yields {
     plot_yields_from_base(rules, game, city, plot, Yields::ZERO)

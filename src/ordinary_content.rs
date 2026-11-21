@@ -119,6 +119,7 @@ pub enum PolicyEffect {
     Growth(CityCondition, i32),
     Production(ProductionSelector, i32),
     UnitProduction(crate::production_rules::UnitProductionModifier),
+    WonderProduction(crate::modifier::WonderProductionModifier),
     Adjacency(Key, i32),
     BuildingYieldPercent(Key, Yields),
     BuildingYields(Vec<Key>, Yields),

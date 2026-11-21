@@ -53,6 +53,7 @@ pub(crate) fn validate_policy_definition(
         | PolicyEffect::UpgradeResourceDiscount(percent) => (0..=100).contains(percent),
         PolicyEffect::Production(selector, _) => selector_valid(selector),
         PolicyEffect::UnitProduction(modifier) => modifier.is_valid(rules),
+        PolicyEffect::WonderProduction(modifier) => modifier.is_valid(),
         PolicyEffect::CityYieldModifier(rule) => city_yield_modifier_valid(rules, rule),
         PolicyEffect::CityYields(condition, _)
         | PolicyEffect::CityYieldPercent(condition, _)

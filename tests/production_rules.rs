@@ -2,8 +2,8 @@
 use c6_sim::{
     engine::{Command, Simulator},
     ids::{CityId, PlotId},
-    model::{City, Era, Player, Production},
-    modifier::{Context, Operation, Value},
+    model::{City, Era, OriginalVegetation, Player, Production, Terrain, WonderLayout},
+    modifier::{Context, Operation, Value, WonderProductionModifier},
     ordinary_content::{PolicyEffect, ProductionSelector},
     production_rules::{
         self, ActivatedSource, ProductionContext, ProductionFact, ProductionFactKind as Fact,
@@ -11,7 +11,7 @@ use c6_sim::{
         UnitProductionRule, UnitSelector,
     },
     query,
-    rules::{PolicyDef, Ruleset, UnitClass, UnitDef},
+    rules::{PolicyDef, PolicySlot, Ruleset, UnitClass, UnitDef},
     setup::{GameConfig, new_game},
 };
 use std::sync::Arc;
@@ -427,5 +427,226 @@ fn invalid_unit_production_modifiers_are_rejected() {
             panic!("invalid unit production modifier was accepted");
         };
         assert!(error.to_string().contains("invalid policy effect: agoge"));
+    }
+}
+
+fn wonder_order(kind: &str, plot: PlotId) -> Production {
+    Production::Wonder {
+        kind: kind.into(),
+        plot,
+        layout: WonderLayout::SinglePlot,
+    }
+}
+
+#[test]
+fn stock_wonder_policies_apply_only_in_their_eras_and_while_active() {
+    let (mut rules, mut game, city) = fixture(Ruleset::stock());
+    let actor = game.active_player;
+    let plot = game.cities.get(city).unwrap().plot;
+    let displayed = query::city_yields(&rules, &game, city).production;
+    let mut prerequisite_free = rules.wonders["pyramids"].clone();
+    prerequisite_free.requirements = Default::default();
+    rules
+        .wonders
+        .insert("prerequisite_free".into(), prerequisite_free);
+
+    for (policy, civic, through, expected) in [
+        (
+            "corvee",
+            "state_workforce",
+            Era::Classical,
+            [118, 118, 103, 103, 103],
+        ),
+        (
+            "gothic_architecture",
+            "divine_right",
+            Era::Renaissance,
+            [118, 118, 118, 103, 103],
+        ),
+        (
+            "skyscrapers",
+            "civil_engineering",
+            Era::Future,
+            [118, 118, 118, 118, 103],
+        ),
+    ] {
+        assert_eq!(
+            rules.policies[policy].effects,
+            [PolicyEffect::WonderProduction(WonderProductionModifier {
+                from: Era::Ancient,
+                through,
+                operation: Operation::AddPercent(Value::Production(15)),
+            })],
+        );
+        let player = game.players.get_mut(actor).unwrap();
+        player.policies = [policy.into()].into();
+        game.cities.get_mut(city).unwrap().production = Some(wonder_order("pyramids", plot));
+        assert_eq!(query::production_yield(&rules, &game, city, 103), 103);
+
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert(civic.into());
+        for (kind, amount) in [
+            "pyramids",
+            "apadana",
+            "forbidden_city",
+            "ruhr_valley",
+            "prerequisite_free",
+        ]
+        .into_iter()
+        .zip(expected)
+        {
+            game.cities.get_mut(city).unwrap().production = Some(wonder_order(kind, plot));
+            assert_eq!(
+                query::production_yield(&rules, &game, city, 103),
+                amount,
+                "{policy} on {kind}"
+            );
+        }
+        assert_eq!(
+            query::city_yields(&rules, &game, city).production,
+            displayed
+        );
+        for item in [
+            Production::Building("monument".into()),
+            Production::Unit("warrior".into()),
+            Production::Project("campus_research_grants".into()),
+        ] {
+            game.cities.get_mut(city).unwrap().production = Some(item);
+            assert_eq!(query::production_yield(&rules, &game, city, 103), 103);
+        }
+    }
+
+    game.players.get_mut(actor).unwrap().policies = ["corvee".into()].into();
+    game.cities.get_mut(city).unwrap().production = Some(wonder_order("pyramids", plot));
+    assert_eq!(query::production_yield(&rules, &game, city, 103), 103);
+}
+
+#[test]
+fn installed_wonder_modifiers_stack_with_legacy_policy_percentages_and_accrue() {
+    let mut rules = Ruleset::stock();
+    rules.policies.insert(
+        "custom_wonder_rate".into(),
+        PolicyDef {
+            effects: rules.policies["corvee"].effects.clone(),
+            ..Default::default()
+        },
+    );
+    rules.policies.insert(
+        "legacy_wonder_rate".into(),
+        PolicyDef {
+            slot: PolicySlot::Military,
+            effects: vec![PolicyEffect::Production(
+                ProductionSelector::Wonders(Era::Ancient, Era::Classical),
+                15,
+            )],
+            ..Default::default()
+        },
+    );
+    let (rules, mut game, city) = fixture(rules);
+    let actor = game.active_player;
+    let player = game.players.get_mut(actor).unwrap();
+    player.technologies.insert("masonry".into());
+    let c = game.cities.get(city).unwrap();
+    let plot = c
+        .territory
+        .iter()
+        .copied()
+        .find(|plot| {
+            *plot != c.plot
+                && !game
+                    .systems
+                    .geography
+                    .wonders
+                    .values()
+                    .any(|wonder| wonder.tiles.contains(plot))
+        })
+        .unwrap();
+    let p = game.board.get_mut(plot).unwrap();
+    p.terrain = Terrain::Desert;
+    p.hills = false;
+    p.feature = None;
+    p.original_vegetation = OriginalVegetation::Absent;
+    p.resource = None;
+    p.improvement = None;
+    let restored: Ruleset = serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
+    let mut sim = Simulator::new(Arc::new(restored), game).unwrap();
+    for command in [
+        Command::SetPolicies {
+            policies: vec!["custom_wonder_rate".into(), "legacy_wonder_rate".into()],
+        },
+        Command::SetProduction {
+            city,
+            production: wonder_order("pyramids", plot),
+        },
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    ] {
+        sim.execute(actor, command).unwrap();
+    }
+    assert_eq!(
+        query::production_yield(&sim.rules, &sim.game, city, 104),
+        135
+    );
+
+    let mut edited = (*sim.rules).clone();
+    let [PolicyEffect::WonderProduction(modifier)] = edited
+        .policies
+        .get_mut("custom_wonder_rate")
+        .unwrap()
+        .effects
+        .as_mut_slice()
+    else {
+        panic!("the custom policy must declare one wonder production operation");
+    };
+    modifier.operation = Operation::AddPercent(Value::Production(35));
+    assert_eq!(query::production_yield(&edited, &sim.game, city, 104), 156);
+
+    let base = query::city_yields(&sim.rules, &sim.game, city).production;
+    assert!(base > 0);
+    let before = c6_sim::production::progress(&sim.game, city);
+    sim.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(
+        c6_sim::production::progress(&sim.game, city) - before,
+        base * 130 / 100
+    );
+}
+
+#[test]
+fn invalid_wonder_production_modifiers_are_rejected() {
+    let (mut rules, game, _) = fixture(Ruleset::stock());
+    for (from, through, operation) in [
+        (
+            Era::Ancient,
+            Era::Classical,
+            Operation::Add(Value::Production(50)),
+        ),
+        (
+            Era::Ancient,
+            Era::Classical,
+            Operation::AddPercent(Value::Gold(50)),
+        ),
+        (
+            Era::Classical,
+            Era::Ancient,
+            Operation::AddPercent(Value::Production(50)),
+        ),
+    ] {
+        rules.policies.get_mut("corvee").unwrap().effects =
+            vec![PolicyEffect::WonderProduction(WonderProductionModifier {
+                from,
+                through,
+                operation,
+            })];
+        let Err(error) = Simulator::new(Arc::new(rules.clone()), game.clone()) else {
+            panic!("invalid wonder production modifier was accepted");
+        };
+        assert!(error.to_string().contains("invalid policy effect: corvee"));
     }
 }

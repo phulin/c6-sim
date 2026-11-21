@@ -1,7 +1,10 @@
 //! Policy facts transcribed from the public Gathering Storm Civilopedia.
 use super::*;
 use crate::{
-    modifier::{Condition, Operation, RecipientCondition, RecipientKind, Rule, Value},
+    modifier::{
+        Condition, Operation, RecipientCondition, RecipientKind, Rule, Value,
+        WonderProductionModifier,
+    },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
 use CityCondition::*;
@@ -384,10 +387,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["gothic_architecture", "skyscrapers"],
-            effects: vec![Production(
-                ProductionSelector::Wonders(Era::Ancient, Era::Classical),
-                15,
-            )],
+            effects: vec![WonderProduction(WonderProductionModifier {
+                from: Era::Ancient,
+                through: Era::Classical,
+                operation: Operation::AddPercent(Value::Production(15)),
+            })],
         },
         PolicyRule {
             key: "craftsmen",
@@ -1035,10 +1039,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["skyscrapers"],
-            effects: vec![Production(
-                ProductionSelector::Wonders(Era::Ancient, Era::Renaissance),
-                15,
-            )],
+            effects: vec![WonderProduction(WonderProductionModifier {
+                from: Era::Ancient,
+                through: Era::Renaissance,
+                operation: Operation::AddPercent(Value::Production(15)),
+            })],
         },
         PolicyRule {
             key: "gov_autocracy",
@@ -2656,10 +2661,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Production(
-                ProductionSelector::Wonders(Era::Ancient, Era::Future),
-                15,
-            )],
+            effects: vec![WonderProduction(WonderProductionModifier {
+                from: Era::Ancient,
+                through: Era::Future,
+                operation: Operation::AddPercent(Value::Production(15)),
+            })],
         },
         PolicyRule {
             key: "soft_targets",

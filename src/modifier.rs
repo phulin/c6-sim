@@ -1,5 +1,5 @@
 use crate::{
-    model::{Key, Terrain},
+    model::{Era, Key, Terrain},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,28 @@ pub use conditional::{
 pub(crate) use conditional::{
     CityPolicyEffect, RecipientLocation, city_modifiers, city_policy_effects, plot_modifiers,
 };
+
+/// A definition-owned production rate modifier on wonder orders within an inclusive era range.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WonderProductionModifier {
+    pub from: Era,
+    pub through: Era,
+    pub operation: Operation,
+}
+
+impl WonderProductionModifier {
+    pub(crate) fn is_valid(&self) -> bool {
+        self.from <= self.through && self.percent().is_some()
+    }
+
+    pub(crate) fn percent(&self) -> Option<i32> {
+        match self.operation {
+            Operation::AddPercent(Value::Production(percent)) => Some(percent),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {

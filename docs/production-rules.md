@@ -1,4 +1,6 @@
-# Unit production rate domain
+# Production rate rules
+
+## Unit production
 
 The unit branch of `query::production_yield`, including the production accrued by `EndTurn`, evaluates installed policy production effects and `Ruleset.unit_production_rules` through one pure calculator. This is an architectural slice of the independent approximate simulator, not a claim of official Civ VI completeness or native parity. Non-unit rate rules, item costs, purchase prices, upkeep, production banks and completion lifecycles remain their existing separate domains.
 
@@ -24,3 +26,9 @@ Declarations hold selectors and constant amounts for those bindings. Persistent 
 The focused `production_rules` tests cover additive stacking and single rounding, class, era and local scope, runtime facts, arbitrary policy identity, Ruleset JSON round trips and edits, invalid operations, and actual `EndTurn` accrual. The Agoge checks verify a single contribution for eligible units and check the rates of ineligible units, building construction, and displayed city Production.
 
 The mixed-item family helpers now calculate non-unit rates only. Tests for religion, civilization, ordinary policy, dedication and alliance unit rates inspect the canonical breakdown and its source provenance. Stock ability authoring tables remain compiler inputs.
+
+## Wonder production policies
+
+Corvée, Gothic Architecture and Skyscrapers each declare `AddPercent(Production(15))` through `PolicyEffect::WonderProduction`. Their selectors cover wonders from the Ancient Era through the Classical, Renaissance and Future eras respectively. The era comes from the installed wonder's technology prerequisite or, when that lookup yields no result, its civic prerequisite. The policy eligibility checks still account for research, available government slots and obsolescence.
+
+The operation adds to other matching percentages in the queued order rate used for turn accrual. The rate calculation multiplies and rounds once. City Production yields are calculated upstream. Custom rulesets can install these operations under any policy key and can still use the older `PolicyEffect::Production(ProductionSelector::Wonders(..), percent)` form.
