@@ -1,4 +1,19 @@
 use super::*;
+
+pub(super) fn airstrip_site(tile: &Plot, actor: PlayerId) -> bool {
+    tile.owner.is_none_or(|owner| owner == actor)
+        && !tile.hills
+        && tile.feature.is_none()
+        && tile.city.is_none()
+        && tile.district.is_none()
+        && tile.wonder.is_none()
+        && tile.improvement.is_none()
+        && !matches!(
+            tile.terrain,
+            Terrain::Coast | Terrain::Ocean | Terrain::Mountain
+        )
+}
+
 pub(super) fn validate(
     rules: &Ruleset,
     game: &Game,
@@ -79,18 +94,11 @@ pub(super) fn validate(
                 )
         }
         EngineerWork::Airstrip => {
-            u.charges > 0
+            u.hp > 0
+                && u.charges > 0
                 && p.technologies.contains("flight")
-                && t.owner.is_none_or(|owner| owner == actor)
-                && !t.hills
-                && t.feature.is_none()
-                && t.city.is_none()
-                && t.district.is_none()
-                && t.improvement.is_none()
-                && !matches!(
-                    t.terrain,
-                    Terrain::Coast | Terrain::Ocean | Terrain::Mountain
-                )
+                && airstrip_site(t, actor)
+                && crate::engine::workers::unrestricted(game, plot)
         }
         EngineerWork::Railroad => {
             p.technologies.contains("steam_power")

@@ -626,12 +626,18 @@ fn engineer_options(
             {
                 work.push(EngineerWork::MissileSilo);
             }
-            if !t.hills && t.feature.is_none() && o.player.technologies.contains("flight") {
-                work.push(EngineerWork::Airstrip);
-            }
         }
     }
     if u.charges > 0 {
+        if u.hp > 0
+            && o.player.technologies.contains("flight")
+            && engineers::airstrip_site(t, o.player_id)
+            && o.worker.as_ref().is_some_and(|facts| {
+                facts.ready_units.contains(&id) && facts.unrestricted_sites.contains(&u.plot)
+            })
+        {
+            work.push(EngineerWork::Airstrip);
+        }
         if o.player.technologies.contains("chemistry") {
             work.extend(
                 adjacent

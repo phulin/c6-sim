@@ -71,7 +71,11 @@ pub(crate) fn observe(rules: &Ruleset, game: &Game, view: &Observation) -> Facts
         }
         let can_construct = rules.units.get(&unit.kind).is_some_and(|d| d.can_improve);
         let work = capabilities(rules, unit);
-        if can_construct || work.repair || !work.clear_features.is_empty() {
+        if can_construct
+            || unit.kind == "military_engineer"
+            || work.repair
+            || !work.clear_features.is_empty()
+        {
             targets.insert(unit.plot);
         }
         if can_construct {

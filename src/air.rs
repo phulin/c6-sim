@@ -241,9 +241,11 @@ pub fn validate(
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
-    if !game.players.get(actor).is_some_and(|p| p.alive) {
-        return Err("unknown or eliminated player".into());
-    }
+    let player = game
+        .players
+        .get(actor)
+        .filter(|p| p.alive)
+        .ok_or("unknown or eliminated player")?;
     match cmd {
         Command::Pillage { unit, target } => {
             return prepare_pillage(rules, game, actor, *unit, target.clone()).map(|_| ());
@@ -281,6 +283,15 @@ pub fn validate(
         }
         Command::Rebase { unit, base } => {
             let u = ready(rules, game, actor, *unit)?;
+            if let Base::Airstrip(plot) = base
+                && !player.visible.contains(plot)
+                && !player
+                    .known_plots
+                    .get(plot)
+                    .is_some_and(|tile| known_airstrip_site(tile, actor))
+            {
+                return Err("airstrip is not known as an available base".into());
+            }
             let (_, plot, cap) = base_info(rules, game, *base).ok_or("invalid air base")?;
             if !base_access(rules, game, actor, *base)
                 || occupancy(game, *base) >= cap
@@ -290,7 +301,7 @@ pub fn validate(
                     .distance(u.plot, plot)
                     .is_some_and(|d| d <= rules.units[&u.kind].movement.max(0) as u32 * 2)
             {
-                return Err("rebase capacity, ownership or range failed".into());
+                return Err("rebase capacity, access or range failed".into());
             }
         }
         Command::Patrol { unit, plot } => {
@@ -844,6 +855,14 @@ pub fn fallout_at(game: &Game, plot: PlotId) -> bool {
         || crate::environment::has_fallout(game, plot)
 }
 
+fn known_airstrip_site(tile: &Plot, actor: PlayerId) -> bool {
+    tile.owner.is_none_or(|owner| owner == actor)
+        && tile
+            .improvement
+            .as_ref()
+            .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
+}
+
 /// Only remembered/observed actor-known base identities are permission candidates.
 fn known_bases(rules: &Ruleset, o: &crate::visibility::Observation) -> Vec<(Base, PlotId)> {
     let mut bases: Vec<(Base, PlotId)> = o
@@ -863,10 +882,7 @@ fn known_bases(rules: &Ruleset, o: &crate::visibility::Observation) -> Vec<(Base
             .iter()
             .filter(|(plot, t)| {
                 // Only intact airstrips need the observed-unit access check.
-                t.improvement
-                    .as_ref()
-                    .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
-                    && t.owner.is_none_or(|owner| owner == o.player_id)
+                known_airstrip_site(t, o.player_id)
                     && (t.owner.is_some()
                         || !o.units.iter().any(|(id, u)| {
                             o.known_players.get(&u.owner).is_some_and(|p| p.at_war)
@@ -1161,7 +1177,7 @@ pub fn action_options(
     out
 }
 
-/// Pillaged bases evacuate aircraft to the nearest owned slot within rebase
+/// Pillaged bases evacuate aircraft to the nearest accessible slot within rebase
 /// range. Stable aircraft/base order resolves ties; carrier loss is separate.
 pub(crate) fn scatter_pillaged_base(rules: &Ruleset, game: &mut Game, base: Base) {
     if !matches!(base, Base::Aerodrome(_) | Base::Airstrip(_)) {

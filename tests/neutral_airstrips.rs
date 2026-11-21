@@ -296,6 +296,65 @@ fn offered_neutral_construction_and_rebase_are_admitted_and_pure() {
 }
 
 #[test]
+fn airstrip_construction_respects_shared_worker_site_protection() {
+    use c6_sim::action_space::ActionFamily;
+
+    let (mut r, mut g) = fixture();
+    // Typed engineering needs local site facts independently of ordinary repair.
+    let worker_def = r.units.get_mut("military_engineer").unwrap();
+    worker_def.worker.repair = false;
+    worker_def.worker.clear_features.clear();
+
+    let actor = PlayerId(0);
+    let city = city(&mut g, actor.0, 0);
+    let plot = PlotId(3);
+    let worker = unit(&mut g, actor.0, "military_engineer", plot.0);
+    let tile = g.board.get(plot).unwrap().clone();
+    let player = g.players.get_mut(actor).unwrap();
+    player.technologies.insert("flight".into());
+    player.known_plots.insert(plot, tile);
+    let command = tactics::Command::Engineer {
+        unit: worker,
+        work: EngineerWork::Airstrip,
+    };
+    let check = |g: &Game, allowed: bool| {
+        let before = serde_json::to_value(g).unwrap();
+        let o = c6_sim::visibility::observe_with_rules(&r, g, actor).unwrap();
+        assert_eq!(
+            tactics::action_options(&r, &o)
+                .iter()
+                .any(|f| matches!(&f.choices, ActionFamily::Tactics(v) if v.contains(&command))),
+            allowed
+        );
+        assert_eq!(tactics::validate(&r, g, actor, &command).is_ok(), allowed);
+        assert_eq!(before, serde_json::to_value(g).unwrap());
+    };
+
+    check(&g, true);
+    g.systems.air.fallout.insert(plot, g.turn + 1);
+    check(&g, false);
+    g.systems.air.fallout.remove(&plot);
+    g.world.wonder_sites.insert(
+        plot,
+        WonderSite {
+            city,
+            kind: "pyramids".into(),
+            layout: WonderLayout::default(),
+            status: c6_sim::production::ConstructionStatus::Placed,
+            admitted_feature: None,
+        },
+    );
+    check(&g, false);
+    g.world.wonder_sites.remove(&plot);
+    check(&g, true);
+    tactics::apply(&r, &mut g, actor, command);
+    assert_eq!(
+        air::base_info(&r, &g, Base::Airstrip(plot)),
+        Some((None, plot, 3))
+    );
+}
+
+#[test]
 fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
     let (r, mut g) = fixture();
     let c = city(&mut g, 0, 0);
@@ -507,7 +566,7 @@ fn remembered_neutral_rebase_permissions_hide_occupants_and_admit_offered_comman
             .any(|f| matches!(&f.choices,ActionFamily::Air(v) if v.contains(&cmd)))
     );
     assert!(air::validate(&r, &g, PlayerId(0), &cmd).is_err());
-    // An airstrip absent from player memory is never advertised.
+    // An airstrip absent from player memory is never advertised or admitted.
     g.board.get_mut(PlotId(6)).unwrap().improvement = Some(Improvement {
         kind: "airstrip".into(),
         pillaged: false,
@@ -515,8 +574,20 @@ fn remembered_neutral_rebase_permissions_hide_occupants_and_admit_offered_comman
     let p = g.players.get_mut(PlayerId(0)).unwrap();
     p.visible.remove(&PlotId(6));
     p.known_plots.remove(&PlotId(6));
+    let guessed = Command::Rebase {
+        unit: plane,
+        base: Base::Airstrip(PlotId(6)),
+    };
     let o = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
-    assert!(!air::action_options(&r,&o).iter().any(|f|matches!(&f.choices,ActionFamily::Air(v) if v.contains(&Command::Rebase{unit:plane,base:Base::Airstrip(PlotId(6))}))));
+    assert!(
+        !air::action_options(&r, &o)
+            .iter()
+            .any(|f| matches!(&f.choices, ActionFamily::Air(v) if v.contains(&guessed)))
+    );
+    assert!(!air::legal_commands(&r, &g, PlayerId(0)).contains(&guessed));
+    let error = air::validate(&r, &g, PlayerId(0), &guessed).unwrap_err();
+    g.board.get_mut(PlotId(6)).unwrap().improvement = None;
+    assert_eq!(air::validate(&r, &g, PlayerId(0), &guessed), Err(error));
 }
 
 #[test]
