@@ -469,3 +469,30 @@ targets now include District, with externally selected DistrictRangedAttack.
 Old snapshot schemas are incompatible with the changed defense authority. See
 [fortifications](fortifications.md) and [military capture](military-capture.md)
 for supported participants, cooldowns, production accounting and explicit profiles.
+
+## Turn settlement and decision publication
+
+A legal End Turn settles the outgoing player's economy before transferring
+control. Resource income and Power are settled first. City yields and
+item-specific Production rates are then sampled for every city before any city
+grows or completes an item. Completion events settle before player upkeep, so a
+district completed this turn can contribute to the same turn's Great Person
+points. Bankruptcy accounts for income and costs recorded through upkeep before
+the outgoing government's settlement advances. [Economy and activation ordering](../src/engine/turn.rs) ·
+[Completion and upkeep tests](../tests/activation_lifecycle.rs)
+
+When the living roster wraps, the round counter advances and the ordered round
+systems run. Religion and Loyalty read effects of Production already settled
+during that round. Round effects can change the living roster, so the engine
+selects the incoming player again after those effects and checks for the end of
+the match before resetting readiness. Only the incoming activation resets
+movement and attack allowances. [Round systems](../src/systems/upkeep.rs) ·
+[Project timing tests](../tests/district_projects.rs) ·
+[Revolt and readiness tests](../tests/activation_lifecycle.rs)
+
+Decision publication drains semantic events, reconciles entities, refreshes
+visibility and applies research triggers until there is no work left in those
+passes. Standing movement orders can advance after the new activation is
+published or after a mandatory decision is cleared. They pause when a decision
+blocks movement and publish the consequences of each committed step.
+[Publication](../src/engine/events.rs) · [Standing order interaction tests](../tests/unit_orders.rs)
