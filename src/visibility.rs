@@ -166,6 +166,9 @@ pub struct DomainViews {
     #[serde(default)]
     pub tile_purchases:
         Option<BTreeMap<CityId, BTreeMap<PlotId, crate::city_economy::PurchaseAssessment>>>,
+    /// Current Swap choices for the observer's own cities, indexed by receiving city and plot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_swaps: Option<BTreeMap<CityId, BTreeMap<PlotId, CityId>>>,
 
     /// Current UI permission for actor-known air bases. None means not assessed.
     /// It reveals access/free-slot eligibility, never hidden occupant identities.
@@ -808,6 +811,7 @@ pub fn observe_with_rules(
         tile_purchases: Some(crate::city_economy::purchase_permissions(
             rules, game, &view,
         )),
+        tile_swaps: Some(crate::city_economy::swap_permissions(game, actor)),
         air_rebase: Some(crate::air::rebase_permissions(rules, game, &view)),
         ordinary_content: if view.player.kind == PlayerKind::Major {
             Some(crate::ordinary_content::policy_loadout(rules, game, actor)?)

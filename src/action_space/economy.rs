@@ -28,6 +28,13 @@ pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Obser
             "Current tile purchase permissions are missing",
         );
     }
+    if o.domains.tile_swaps.is_none() {
+        super::observe::missing(
+            out,
+            ActionDomain::CityEconomy,
+            "Current tile swap permissions are missing",
+        );
+    }
     for (city, view) in &o.cities {
         let Some(c) = &view.owned else {
             continue;
@@ -44,6 +51,13 @@ pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Obser
                     });
                 }
             }
+        }
+        if let Some(plots) = o.domains.tile_swaps.as_ref().and_then(|p| p.get(city)) {
+            known.extend(plots.iter().map(|(&plot, &from_city)| C::SwapTile {
+                from_city,
+                city: *city,
+                plot,
+            }));
         }
         let state = o.city_economy.cities.get(city);
         let locked = state.map_or(0, |s| s.locked_tiles.len());

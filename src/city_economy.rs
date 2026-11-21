@@ -25,6 +25,11 @@ pub enum Command {
         city: CityId,
         plot: PlotId,
     },
+    SwapTile {
+        from_city: CityId,
+        city: CityId,
+        plot: PlotId,
+    },
     LockTile {
         city: CityId,
         plot: PlotId,
@@ -158,6 +163,135 @@ pub(crate) fn purchase_permissions(
         .collect()
 }
 
+const TILE_SWAP_RADIUS: u32 = 3;
+
+/// Only a single city can give up a tile. Older territory can contain overlaps.
+fn tile_swap_donor(game: &Game, actor: PlayerId, plot: PlotId) -> Option<CityId> {
+    let mut owners = game
+        .players
+        .get(actor)?
+        .cities
+        .iter()
+        .copied()
+        .filter(|id| {
+            game.cities
+                .get(*id)
+                .is_some_and(|city| city.owner == actor && city.territory.contains(&plot))
+        });
+    let donor = owners.next()?;
+    owners.next().is_none().then_some(donor)
+}
+
+fn validate_tile_swap(
+    game: &Game,
+    actor: PlayerId,
+    from_city: CityId,
+    city: CityId,
+    plot: PlotId,
+) -> Result<(), String> {
+    let donor = owned_city(game, actor, from_city)?;
+    let receiver = owned_city(game, actor, city)?;
+    if from_city == city || !donor.territory.contains(&plot) || receiver.territory.contains(&plot) {
+        return Err("tile must belong to the other city".into());
+    }
+    if donor.occupied {
+        return Err("cannot swap a tile from an occupied city".into());
+    }
+    let tile = game
+        .board
+        .get(plot)
+        .filter(|tile| tile.owner == Some(actor))
+        .ok_or("tile is not owned by actor")?;
+    if game.board.distance(donor.plot, plot).is_none_or(|d| d <= 1) {
+        return Err("cannot swap a City Center or its first-ring tiles".into());
+    }
+    if game
+        .board
+        .distance(receiver.plot, plot)
+        .is_none_or(|d| d > TILE_SWAP_RADIUS)
+        || !game.board.neighbors(plot).iter().any(|neighbor| {
+            receiver.territory.contains(neighbor)
+                && game
+                    .board
+                    .get(*neighbor)
+                    .is_some_and(|t| t.owner == Some(actor))
+        })
+    {
+        return Err("tile must border the receiving city's territory and be within three tiles of its City Center".into());
+    }
+    if tile.city.is_some()
+        || tile.district.is_some()
+        || tile.wonder.is_some()
+        || crate::production::wonder_site_reserved(game, plot)
+        || crate::culture::protected_plot(game, plot)
+        || tile.improvement.as_ref().is_some_and(|i| {
+            matches!(
+                i.kind.as_str(),
+                "ice_hockey_rink" | "open_air_museum" | "golf_course" | "industry" | "corporation"
+            )
+        })
+    {
+        return Err("cannot swap a protected tile or construction site".into());
+    }
+    Ok(())
+}
+
+/// Legal donor city for each available tile around an owned receiving city.
+pub(crate) fn swap_permissions(
+    game: &Game,
+    actor: PlayerId,
+) -> BTreeMap<CityId, BTreeMap<PlotId, CityId>> {
+    let Some(player) = game.players.get(actor) else {
+        return BTreeMap::new();
+    };
+    if player.cities.len() < 2 {
+        return BTreeMap::new();
+    }
+    let geometry = game.board.geometry();
+    let radius = TILE_SWAP_RADIUS as i32;
+    let mut donors = BTreeMap::new();
+    let mut permissions = BTreeMap::new();
+    for &city in &player.cities {
+        let Ok(receiver) = owned_city(game, actor, city) else {
+            continue;
+        };
+        let Some(center) = geometry.hex(receiver.plot) else {
+            continue;
+        };
+        for dq in -radius..=radius {
+            for dr in (-radius).max(-dq - radius)..=radius.min(-dq + radius) {
+                let Some(plot) = geometry.id_at(crate::hex::Hex {
+                    q: center.q + dq,
+                    r: center.r + dr,
+                }) else {
+                    continue;
+                };
+                if receiver.territory.contains(&plot)
+                    || game
+                        .board
+                        .get(plot)
+                        .is_none_or(|tile| tile.owner != Some(actor))
+                {
+                    continue;
+                }
+                // Each contested local tile needs at most one membership search.
+                let donor = donors
+                    .entry(plot)
+                    .or_insert_with(|| tile_swap_donor(game, actor, plot));
+                if let Some(from_city) = *donor
+                    && validate_tile_swap(game, actor, from_city, city, plot).is_ok()
+                {
+                    permissions
+                        .entry(city)
+                        .or_insert_with(BTreeMap::new)
+                        .insert(plot, from_city);
+                }
+            }
+        }
+    }
+    permissions
+}
+
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
@@ -167,6 +301,16 @@ pub fn validate(
     match *command {
         Command::BuyTile { city, plot } => {
             prepare_purchase(rules, game, actor, city, plot)?;
+        }
+        Command::SwapTile {
+            from_city,
+            city,
+            plot,
+        } => {
+            if tile_swap_donor(game, actor, plot) != Some(from_city) {
+                return Err("tile must belong exclusively to the source city".into());
+            }
+            validate_tile_swap(game, actor, from_city, city, plot)?;
         }
         Command::LockTile { city, plot, locked } => {
             let c = owned_city(game, actor, city)?;
@@ -232,6 +376,20 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: Command
             s.purchased_tiles = s.purchased_tiles.saturating_add(1);
             city
         }
+        Command::SwapTile {
+            from_city,
+            city,
+            plot,
+        } => {
+            game.cities
+                .get_mut(from_city)
+                .unwrap()
+                .territory
+                .remove(&plot);
+            game.cities.get_mut(city).unwrap().territory.insert(plot);
+            assign_citizens(rules, game, from_city);
+            city
+        }
         Command::LockTile { city, plot, locked } => {
             let s = game.systems.city_economy.cities.entry(city).or_default();
             if locked {
@@ -267,12 +425,24 @@ fn claim(game: &mut Game, city: CityId, plot: PlotId) {
 }
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
     let mut out = vec![];
+    let mut swaps = swap_permissions(game, actor);
     for (city, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
         for plot in game.board.ids() {
             let command = Command::BuyTile { city, plot };
             if validate(rules, game, actor, &command).is_ok() {
                 out.push(command);
             }
+        }
+        if let Some(plots) = swaps.remove(&city) {
+            out.extend(
+                plots
+                    .into_iter()
+                    .map(|(plot, from_city)| Command::SwapTile {
+                        from_city,
+                        city,
+                        plot,
+                    }),
+            );
         }
         for plot in crate::query::workable_plots_with_rules(rules, game, city)
             .into_iter()
