@@ -458,6 +458,12 @@ pub fn visibility_combat_bonus(game: &Game, actor: PlayerId, target: PlayerId) -
         * (diplomatic_visibility(game, actor, target) - diplomatic_visibility(game, target, actor))
             .max(0)
 }
+pub(crate) enum WearinessSource {
+    Combat { lost: bool },
+    NuclearLaunch,
+    NuclearCasualty,
+}
+
 pub(crate) fn record_battle(
     rules: &Ruleset,
     game: &mut Game,
@@ -467,23 +473,44 @@ pub(crate) fn record_battle(
     attacker_lost: bool,
     defender_lost: bool,
 ) {
-    let territory = game.board.get(plot).and_then(|p| p.owner);
-    record_combat_at(
+    record_weariness_at(
         rules,
         game,
         attacker,
         defender,
-        territory != Some(attacker),
-        attacker_lost,
-        Some(plot),
+        plot,
+        WearinessSource::Combat {
+            lost: attacker_lost,
+        },
     );
-    record_combat_at(
+    record_weariness_at(
         rules,
         game,
         defender,
         attacker,
-        territory != Some(defender),
-        defender_lost,
+        plot,
+        WearinessSource::Combat {
+            lost: defender_lost,
+        },
+    );
+}
+
+pub(crate) fn record_weariness_at(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    opponent: PlayerId,
+    plot: PlotId,
+    source: WearinessSource,
+) {
+    let territory = game.board.get(plot).and_then(|p| p.owner);
+    record_weariness(
+        rules,
+        game,
+        actor,
+        opponent,
+        territory != Some(actor),
+        source,
         Some(plot),
     );
 }
@@ -496,16 +523,24 @@ pub fn record_combat(
     foreign: bool,
     lost: bool,
 ) {
-    record_combat_at(rules, game, actor, opponent, foreign, lost, None);
+    record_weariness(
+        rules,
+        game,
+        actor,
+        opponent,
+        foreign,
+        WearinessSource::Combat { lost },
+        None,
+    );
 }
 
-fn record_combat_at(
+fn record_weariness(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     opponent: PlayerId,
     foreign: bool,
-    lost: bool,
+    source: WearinessSource,
     plot: Option<PlotId>,
 ) {
     if !crate::systems::is_at_war(game, actor, opponent) {
@@ -547,20 +582,27 @@ fn record_combat_at(
     } else {
         [16, 22, 28, 34, 40][era]
     };
-    let points = (base * (if foreign { 2 } else { 1 }) + if lost { base * 3 } else { 0 })
-        * crate::civilization::complete::weariness_percent(game, actor, opponent)
-        / 100
-        * (100
-            + government_modifier
-            + policy_modifier
-            + crate::congress::emergency_weariness_percent(game, actor, opponent)
-            - crate::culture::empire_bonus(
-                game,
-                actor,
-                crate::culture::EmpireBonusKind::WarWearinessReduction,
-            ))
-        .max(0)
-        / 100;
+    let territory_factor = if foreign { 2 } else { 1 };
+    let factor = match source {
+        WearinessSource::Combat { lost } => territory_factor + if lost { 3 } else { 0 },
+        WearinessSource::NuclearLaunch => 12,
+        // The Civilopedia describes heavier losses without giving a numeric bonus.
+        WearinessSource::NuclearCasualty => territory_factor + 4,
+    };
+    let points =
+        base * factor * crate::civilization::complete::weariness_percent(game, actor, opponent)
+            / 100
+            * (100
+                + government_modifier
+                + policy_modifier
+                + crate::congress::emergency_weariness_percent(game, actor, opponent)
+                - crate::culture::empire_bonus(
+                    game,
+                    actor,
+                    crate::culture::EmpireBonusKind::WarWearinessReduction,
+                ))
+            .max(0)
+            / 100;
     let old = game
         .systems
         .diplomacy

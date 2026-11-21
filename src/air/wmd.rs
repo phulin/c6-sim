@@ -1,4 +1,5 @@
 use super::*;
+use crate::diplomacy::{WearinessSource, record_weariness_at};
 use crate::rules::{BuildingDef, DistrictDef, ImprovementDef, ProjectDef, Requirements};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Device {
@@ -172,6 +173,13 @@ fn victims(game: &Game, tiles: &BTreeSet<PlotId>) -> BTreeSet<PlayerId> {
         )
         .collect()
 }
+fn foreign_major(game: &Game, actor: PlayerId, owner: PlayerId) -> bool {
+    owner != actor
+        && game
+            .players
+            .get(owner)
+            .is_some_and(|p| p.kind == PlayerKind::Major)
+}
 pub(super) fn launch(
     rules: &Ruleset,
     game: &mut Game,
@@ -187,7 +195,8 @@ pub(super) fn launch(
     }
     let radius = if d == Device::Nuclear { 1 } else { 2 };
     let tiles = affected(game, plot, radius);
-    for v in victims(game, &tiles) {
+    let launch_victims = victims(game, &tiles);
+    for &v in &launch_victims {
         if v != actor {
             let r = game.diplomacy.relation_mut(actor, v);
             r.at_war = true;
@@ -232,6 +241,27 @@ pub(super) fn launch(
             intercepted = game.rng.gameplay.below(100).unwrap() < 40;
         }
     }
+    // Attribute the launch to one war, preferring the target's owner.
+    let opponent = game
+        .board
+        .get(plot)
+        .and_then(|p| p.owner)
+        .filter(|&owner| foreign_major(game, actor, owner))
+        .or_else(|| {
+            launch_victims
+                .into_iter()
+                .find(|&owner| foreign_major(game, actor, owner))
+        });
+    if let Some(opponent) = opponent {
+        record_weariness_at(
+            rules,
+            game,
+            actor,
+            opponent,
+            plot,
+            WearinessSource::NuclearLaunch,
+        );
+    }
     if intercepted {
         return;
     }
@@ -241,9 +271,19 @@ pub(super) fn launch(
         .units
         .iter()
         .filter(|(_, u)| tiles.contains(&u.plot))
-        .map(|(id, _)| id)
+        .map(|(id, unit)| (id, unit.owner, unit.plot))
         .collect();
-    for id in dead {
+    for (id, owner, casualty_plot) in dead {
+        if foreign_major(game, actor, owner) {
+            record_weariness_at(
+                rules,
+                game,
+                owner,
+                actor,
+                casualty_plot,
+                WearinessSource::NuclearCasualty,
+            );
+        }
         remove_unit(rules, game, id)
     }
     let cities_hit: Vec<_> = game
