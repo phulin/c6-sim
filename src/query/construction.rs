@@ -244,12 +244,12 @@ fn project_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Resul
     Ok(())
 }
 fn city_facts<'a>(
-    rules: &Ruleset,
-    game: &Game,
+    quotes: &super::PurchaseQuotes<'_>,
     city: CityId,
     items: impl IntoIterator<Item = &'a Production>,
 ) -> Option<CityConstructionFacts> {
-    let c = game.cities.get(city)?;
+    let (rules, game) = (quotes.rules, quotes.game);
+    game.cities.get(city)?;
     let mut facts = CityConstructionFacts {
         resource_retained_percent: Some(unit_economy::adapter::acquisition_retained_percent(
             game, city,
@@ -283,8 +283,8 @@ fn city_facts<'a>(
             facts.prices.insert(
                 key,
                 PurchasePrices {
-                    gold: super::purchase_cost(rules, game, c.owner, city, item, false),
-                    faith: super::purchase_cost(rules, game, c.owner, city, item, true),
+                    gold: quotes.cost(city, item, false),
+                    faith: quotes.cost(city, item, true),
                 },
             );
         }
@@ -440,6 +440,7 @@ pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Construct
         .collect();
     let air_deployment_plots =
         crate::air::available_deployment_plots(rules, game, actor, &air_candidates);
+    let quotes = super::PurchaseQuotes::new(rules, game, actor);
     for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
         let items: Vec<_> = rules
             .units
@@ -449,7 +450,7 @@ pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Construct
             .chain(rules.buildings.keys().cloned().map(Production::Building))
             .chain(rules.projects.keys().cloned().map(Production::Project))
             .collect();
-        if let Some(mut city) = city_facts(rules, game, id, &items) {
+        if let Some(mut city) = city_facts(&quotes, id, &items) {
             city.district_purchase = district_purchase_terms(rules, game, id);
             city.air_deployment_plots.extend(
                 city_and_neighbors(&game.board, c.plot)
@@ -2088,7 +2089,8 @@ fn truth_acquisition_assessment(
     };
     let successor_items: Vec<_> = successors.iter().cloned().map(Production::Unit).collect();
     let orders = std::iter::once(item).chain(&successor_items);
-    let mut cf = city_facts(rules, game, city, orders.clone()).ok_or("unknown city")?;
+    let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
+    let mut cf = city_facts(&quotes, city, orders.clone()).ok_or("unknown city")?;
     if matches!(item, Production::District { .. })
         && matches!(method, AcquisitionMethod::Purchase { .. })
     {
@@ -2173,7 +2175,8 @@ pub fn canal_wonder_plans(
     let Some(player) = game.players.get(c.owner) else {
         return vec![];
     };
-    let Some(cf) = city_facts(rules, game, city, &[]) else {
+    let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
+    let Some(cf) = city_facts(&quotes, city, &[]) else {
         return vec![];
     };
     let facts = placement_facts(game, c.owner);
@@ -2200,7 +2203,8 @@ pub(crate) fn truth_wonder_placement(
 ) -> Result<(), String> {
     let c = game.cities.get(city).ok_or("unknown city")?;
     let player = game.players.get(c.owner).ok_or("unknown owner")?;
-    let cf = city_facts(rules, game, city, &[]).ok_or("unknown city")?;
+    let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
+    let cf = city_facts(&quotes, city, &[]).ok_or("unknown city")?;
     let mut facts = placement_facts(game, c.owner);
     if crate::culture::protected_plot(game, plot) {
         facts.protected_plots.insert(plot);

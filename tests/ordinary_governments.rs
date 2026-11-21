@@ -541,6 +541,54 @@ fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_s
     );
 }
 #[test]
+fn grand_masters_chapel_quotes_follow_pillage_across_cities() {
+    use c6_sim::query::construction::{PurchaseItem, observe_facts};
+
+    let (mut s, capital, plots) = fixture(Ruleset::stock());
+    let actor = s.game.active_player;
+    let other = s.game.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot: plots[1],
+        population: 1,
+        ..Default::default()
+    });
+    s.game.players.get_mut(actor).unwrap().cities.push(other);
+    district(&mut s, other, plots[2], "suguba");
+    let chapel = district(&mut s, capital, plots[0], "government_plaza");
+    s.game
+        .districts
+        .get_mut(chapel)
+        .unwrap()
+        .buildings
+        .install("grand_masters_chapel".into());
+    let item = Production::Unit("warrior".into());
+    let key = PurchaseItem::Unit("warrior".into());
+    let base = s.rules.units["warrior"].cost * 2;
+
+    for pillaged in [false, true] {
+        s.game
+            .districts
+            .get_mut(chapel)
+            .unwrap()
+            .buildings
+            .set_pillaged("grand_masters_chapel", pillaged);
+        let facts = observe_facts(&s.rules, &s.game, actor);
+        for (city, cost) in [(capital, base), (other, base * 80 / 100)] {
+            let prices = &facts.cities[&city].prices[&key];
+            assert_eq!(prices.faith, (!pillaged).then_some(cost));
+            assert_eq!(
+                prices.faith,
+                query::purchase_cost(&s.rules, &s.game, actor, city, &item, true)
+            );
+            assert_eq!(
+                prices.gold,
+                query::purchase_cost(&s.rules, &s.game, actor, city, &item, false)
+            );
+        }
+    }
+}
+#[test]
 fn oligarchy_class_strength_installed_xp_and_real_attack() {
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);

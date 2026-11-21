@@ -989,22 +989,49 @@ pub fn faith_purchase_allowed(
     actor: PlayerId,
     item: &Production,
 ) -> bool {
-    let policy = active_policy_effects(rules, game, actor).any(|e| match (e, item) {
-        (PolicyEffect::FaithCivilianPurchase, Production::Unit(k)) => rules
-            .units
-            .get(k.as_str())
-            .is_some_and(|d| d.class == UnitClass::Civilian),
-        (PolicyEffect::FaithEntertainmentPurchase, Production::Building(k)) => rules
-            .buildings
-            .get(k)
-            .is_some_and(|d| matches!(d.district.as_str(), "entertainment_complex" | "water_park")),
-        _ => false,
-    });
-    policy
-        || infrastructure_effects(rules, game, actor)
-            .any(|(_, e)| e == InfrastructureEffect::FaithLandPurchase)
-            && matches!(item,Production::Unit(k)if rules.units.get(k.as_str()).is_some_and(|d|d.domain==Domain::Land&&d.class!=UnitClass::Religious&&d.melee.max(d.ranged).max(d.bombard)>0))
+    faith_purchase_allowed_with(rules, game, actor, item, || {
+        has_land_faith_purchase(rules, game, actor)
+    })
 }
+
+pub(crate) fn has_land_faith_purchase(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    infrastructure_effects(rules, game, actor)
+        .any(|(_, effect)| effect == InfrastructureEffect::FaithLandPurchase)
+}
+
+pub(crate) fn faith_purchase_allowed_with(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    item: &Production,
+    land_faith_purchase: impl FnOnce() -> bool,
+) -> bool {
+    match item {
+        Production::Unit(key) => rules.units.get(key.as_str()).is_some_and(|unit| {
+            if unit.class == UnitClass::Civilian
+                && active_policy_effects(rules, game, actor)
+                    .any(|effect| *effect == PolicyEffect::FaithCivilianPurchase)
+            {
+                return true;
+            }
+            unit.domain == Domain::Land
+                && unit.class != UnitClass::Religious
+                && unit.melee.max(unit.ranged).max(unit.bombard) > 0
+                && land_faith_purchase()
+        }),
+        Production::Building(key) => {
+            rules.buildings.get(key).is_some_and(|building| {
+                matches!(
+                    building.district.as_str(),
+                    "entertainment_complex" | "water_park"
+                )
+            }) && active_policy_effects(rules, game, actor)
+                .any(|effect| *effect == PolicyEffect::FaithEntertainmentPurchase)
+        }
+        _ => false,
+    }
+}
+
 pub fn purchase_percent(rules: &Ruleset, game: &Game, actor: PlayerId, item: &Production) -> i32 {
     if !matches!(item, Production::Unit(key) if key.kind == "builder") {
         return 0;

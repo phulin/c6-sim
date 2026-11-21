@@ -1668,9 +1668,7 @@ pub fn faith_purchase_allowed(
     actor: PlayerId,
     item: &Production,
 ) -> bool {
-    crate::civilization::complete::faith_purchase_allowed(rules, game, actor, item)
-        || crate::ordinary_content::faith_purchase_allowed(rules, game, actor, item)
-        || matches!(item, Production::Building(k) if rules.buildings.get(k).is_some_and(|d| crate::diplomacy::citystate_faith_building_purchase(game, actor, &d.district)))
+    PurchaseQuotes::new(rules, game, actor).faith_purchase_allowed(item)
 }
 
 /// Currency cost only; callers validate production eligibility and affordability separately.
@@ -1682,82 +1680,133 @@ pub fn purchase_cost(
     item: &Production,
     faith: bool,
 ) -> Option<i32> {
-    game.cities.get(city).filter(|c| c.owner == actor)?;
-    game.players.get(actor)?;
-    if faith && let Production::Unit(kind) = item {
-        match kind.as_str() {
-            "naturalist" => return Some(crate::culture::naturalist_cost(rules, game, actor)),
-            "rock_band" => return Some(crate::rock_bands::purchase_cost(rules, game, actor)),
-            _ => {}
+    PurchaseQuotes::new(rules, game, actor).cost(city, item, faith)
+}
+
+struct PurchaseQuotes<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    land_faith_purchase: OnceCell<bool>,
+}
+
+impl<'a> PurchaseQuotes<'a> {
+    fn new(rules: &'a Ruleset, game: &'a Game, actor: PlayerId) -> Self {
+        Self {
+            rules,
+            game,
+            actor,
+            land_faith_purchase: OnceCell::new(),
         }
     }
-    if faith
-        && let Production::Unit(kind) = item
-        && rules
-            .units
-            .get(kind.as_str())
-            .is_some_and(|d| d.class == UnitClass::Religious || kind.kind == "warrior_monk")
-    {
-        return crate::religion::purchase_cost(rules, game, city, kind.as_str());
+
+    fn faith_purchase_allowed(&self, item: &Production) -> bool {
+        let Self {
+            rules,
+            game,
+            actor,
+            land_faith_purchase,
+        } = self;
+        let actor = *actor;
+        crate::civilization::complete::faith_purchase_allowed(rules, game, actor, item)
+            || crate::ordinary_content::faith_purchase_allowed_with(
+                rules,
+                game,
+                actor,
+                item,
+                || {
+                    *land_faith_purchase.get_or_init(|| {
+                        crate::ordinary_content::has_land_faith_purchase(rules, game, actor)
+                    })
+                },
+            )
+            || matches!(item, Production::Building(k) if rules.buildings.get(k).is_some_and(|d| crate::diplomacy::citystate_faith_building_purchase(game, actor, &d.district)))
     }
-    let base = match item {
-        Production::Unit(kind) => {
-            let d = rules.units.get(kind.as_str())?;
-            let mut cost =
-                crate::environment::purchase_cost(game, actor, d, faith).or_else(|| {
-                    (faith && faith_purchase_allowed(rules, game, actor, item))
-                        .then(|| d.cost.saturating_mul(2))
-                })?;
-            if !matches!(
-                d.class,
-                UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-            ) {
-                cost = apply_percent(
-                    cost,
-                    crate::congress::purchase_percent(game, if faith { "faith" } else { "gold" }),
-                );
+
+    fn cost(&self, city: CityId, item: &Production, faith: bool) -> Option<i32> {
+        let (rules, game, actor) = (self.rules, self.game, self.actor);
+        game.cities.get(city).filter(|c| c.owner == actor)?;
+        game.players.get(actor)?;
+        if faith && let Production::Unit(kind) = item {
+            match kind.as_str() {
+                "naturalist" => return Some(crate::culture::naturalist_cost(rules, game, actor)),
+                "rock_band" => return Some(crate::rock_bands::purchase_cost(rules, game, actor)),
+                _ => {}
             }
-            crate::formation_production::purchase_cost(cost, kind)
         }
-        Production::Building(kind) => {
-            let d = rules.buildings.get(kind)?;
-            if faith {
-                if !crate::religion::allows_building_faith_purchase(rules, game, city, kind)
-                    && !faith_purchase_allowed(rules, game, actor, item)
-                {
+        if faith
+            && let Production::Unit(kind) = item
+            && rules
+                .units
+                .get(kind.as_str())
+                .is_some_and(|d| d.class == UnitClass::Religious || kind.kind == "warrior_monk")
+        {
+            return crate::religion::purchase_cost(rules, game, city, kind.as_str());
+        }
+        let base = match item {
+            Production::Unit(kind) => {
+                let d = rules.units.get(kind.as_str())?;
+                let mut cost =
+                    crate::environment::purchase_cost(game, actor, d, faith).or_else(|| {
+                        (faith && self.faith_purchase_allowed(item))
+                            .then(|| d.cost.saturating_mul(2))
+                    })?;
+                if !matches!(
+                    d.class,
+                    UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+                ) {
+                    cost = apply_percent(
+                        cost,
+                        crate::congress::purchase_percent(
+                            game,
+                            if faith { "faith" } else { "gold" },
+                        ),
+                    );
+                }
+                crate::formation_production::purchase_cost(cost, kind)
+            }
+            Production::Building(kind) => {
+                let d = rules.buildings.get(kind)?;
+                if faith {
+                    if !crate::religion::allows_building_faith_purchase(rules, game, city, kind)
+                        && !self.faith_purchase_allowed(item)
+                    {
+                        return None;
+                    }
+                    let cost = d.cost.saturating_mul(2);
+                    let discount =
+                        crate::diplomacy::citystate_building_faith_discount(game, actor, kind);
+                    apply_percent(cost, -discount)
+                } else if d.gold_cost > 0 {
+                    d.gold_cost
+                } else {
                     return None;
                 }
-                let cost = d.cost.saturating_mul(2);
-                let discount =
-                    crate::diplomacy::citystate_building_faith_discount(game, actor, kind);
-                apply_percent(cost, -discount)
-            } else if d.gold_cost > 0 {
-                d.gold_cost
-            } else {
-                return None;
             }
-        }
-        Production::District { .. } => {
-            use crate::engine::Currency;
-            let currency = if faith {
-                Currency::Faith
-            } else {
-                Currency::Gold
-            };
-            return construction::truth_district_purchase_cost(rules, game, city, item, currency);
-        }
-        _ => return None,
-    };
-    // Ordinary unit/building definitions are Standard-speed currency prices.
-    // Preserve their existing modifier/formation rounding before scaling; the
-    // specialized purchase formulas above retain their own speed rules.
-    let cost = (i64::from(base) * i64::from(purchase_percent(rules, game, city, item, faith))
-        / 100)
-        .clamp(0, i64::from(i32::MAX));
-    Some(
-        (cost * i64::from(crate::environment::speed_percent(game)) / 100)
-            .clamp(0, i64::from(i32::MAX)) as i32,
-    )
+            Production::District { .. } => {
+                use crate::engine::Currency;
+                let currency = if faith {
+                    Currency::Faith
+                } else {
+                    Currency::Gold
+                };
+                return construction::truth_district_purchase_cost(
+                    rules, game, city, item, currency,
+                );
+            }
+            _ => return None,
+        };
+        // Ordinary unit/building definitions are Standard-speed currency prices.
+        // Preserve their existing modifier/formation rounding before scaling; the
+        // specialized purchase formulas above retain their own speed rules.
+        let cost = (i64::from(base) * i64::from(purchase_percent(rules, game, city, item, faith))
+            / 100)
+            .clamp(0, i64::from(i32::MAX));
+        Some(
+            (cost * i64::from(crate::environment::speed_percent(game)) / 100)
+                .clamp(0, i64::from(i32::MAX)) as i32,
+        )
+    }
 }
 
 /// Amenities from the owner's available luxury types, allocated by city need.
