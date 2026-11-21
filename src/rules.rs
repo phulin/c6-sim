@@ -670,6 +670,9 @@ pub struct PolicyEligibility {
     pub dramatic_age_only: bool,
     pub unsupported_reason: Option<String>,
     pub obsolete_by: Vec<Key>,
+    /// Requires an open world race. Great Prophets also require personal recruitment eligibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires_open_great_person_race: Option<crate::culture::Class>,
     pub legacy_government: Option<Key>,
 }
 impl Default for PolicyEligibility {
@@ -683,6 +686,7 @@ impl Default for PolicyEligibility {
             dramatic_age_only: false,
             unsupported_reason: None,
             obsolete_by: Vec::new(),
+            requires_open_great_person_race: None,
             legacy_government: None,
         }
     }

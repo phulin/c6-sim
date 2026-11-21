@@ -81,6 +81,33 @@ policy identities from their Game-aware or observation adapters. Player-only pur
 helpers without world context are trusted evaluators over caller-validated cards,
 not alternate gameplay eligibility authorities.
 
+Nine stock policies require an open Great Person race.
+
+| Policy | Required race | Public description |
+| --- | --- | --- |
+| Inspiration | Great Scientist | [Card](https://civilization.fandom.com/wiki/Inspiration_%28Civ6%29) |
+| Invention | Great Engineer | [Card](https://civilization.fandom.com/wiki/Invention_%28Civ6%29) |
+| Laissez-Faire | Great Merchant | [Card](https://civilization.fandom.com/wiki/Laissez-Faire_%28Civ6%29) |
+| Literary Tradition | Great Writer | [Card](https://civilization.fandom.com/wiki/Literary_Tradition_%28Civ6%29) |
+| Military Organization | Great General | [Card](https://civilization.fandom.com/wiki/Military_Organization_%28Civ6%29), [player report](https://www.reddit.com/r/civ/comments/14xfgf2/nonobsolete_policy_card_disappeared/) |
+| Navigation | Great Admiral | [Card](https://civilization.fandom.com/wiki/Navigation_%28Civ6%29) |
+| Revelation | Great Prophet | [Card](https://civilization.fandom.com/wiki/Revelation_%28Civ6%29) |
+| Symphonies | Great Musician | [Card](https://civilization.fandom.com/wiki/Symphonies_%28Civ6%29) |
+| Traveling Merchants | Great Merchant | [Card](https://civilization.fandom.com/wiki/Traveling_Merchants_%28Civ6%29) |
+
+Laissez-Faire's Great Admiral effects share the card's Great Merchant
+requirement. Revelation also expires for a player who can no longer earn a
+Great Prophet, including immediately after recruiting one. These checks use
+the simulator's Great Person roster, era cutoff, and Prophet recruitment rules.
+An expired card loses its effects immediately and follows the free policy repair
+described above. Race-exhaustion behavior for Frescoes and Strategos remains
+unverified.
+
+Science Foundations stays eligible through Scientist and Engineer exhaustion.
+The April 2021 update fixed its premature obsolescence when Great Scientists
+ran out. [April 2021 patch notes](https://support.civilization.com/hc/en-us/articles/37658471845523-Patch-Notes-April-22-2021),
+[player report](https://www.reddit.com/r/civ/comments/14xfgf2/nonobsolete_policy_card_disappeared/).
+
 Public-description basis: the publisher's
 [Civ VI manual](https://cdn.cloudflare.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf?t=1663263035),
 [Government wiki](https://civilization.fandom.com/wiki/Government_%28Civ6%29),

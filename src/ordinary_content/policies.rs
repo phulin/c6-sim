@@ -1,6 +1,7 @@
 //! Policy facts transcribed from the public Gathering Storm Civilopedia.
 use super::*;
 use crate::{
+    culture::Class,
     modifier::{
         Condition, ItemProductionModifier, ItemProductionSelector, Operation, RecipientCondition,
         RecipientKind, Rule, Value,
@@ -3225,6 +3226,19 @@ pub(super) fn install(rules: &mut Ruleset) {
                     dramatic_age_only: p.dramatic_age_only,
                     unsupported_reason: p.unsupported_reason.map(Into::into),
                     obsolete_by: p.obsolete_by.iter().map(|key| (*key).into()).collect(),
+                    // Card-specific recruitment requirements in public policy descriptions.
+                    // The April 2021 update removed the Scientist gate for Science Foundations.
+                    requires_open_great_person_race: match p.key {
+                        "inspiration" => Some(Class::Scientist),
+                        "invention" => Some(Class::Engineer),
+                        "laissez_faire" | "traveling_merchants" => Some(Class::Merchant),
+                        "literary_tradition" => Some(Class::Writer),
+                        "military_organization" => Some(Class::General),
+                        "navigation" => Some(Class::Admiral),
+                        "revelation" => Some(Class::Prophet),
+                        "symphonies" => Some(Class::Musician),
+                        _ => None,
+                    },
                     legacy_government: p.legacy_government.map(Into::into),
                 },
                 effects: p.effects,
