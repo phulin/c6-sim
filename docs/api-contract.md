@@ -39,8 +39,14 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 35, matching installed definitions
-and mechanics revision 57. Older contracts reject explicitly. These JSON
+and mechanics revision 58. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
+
+Mechanics revision 58 saves an optional destination on each research track.
+Policies receive the disclosed unfinished graph and can derive the route to an
+eligible destination. The saved Start Era governs opening grants and founding
+rules. Start Era fields are optional for Ancient. A resolved turn limit of zero
+represents No Turn Limit and requires Score Victory to be disabled.
 
 Mechanics revision 57 adds a saved list of waiting city Production orders in
 `ProductionBank.queue`. An empty list can be omitted. The active item is still

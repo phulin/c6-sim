@@ -55,9 +55,11 @@ progress for major civilizations starts with the research of the selected era.
 Great Person races use the selected World Era through the regular race pool.
 Barbarian outposts use their usual units and technology-based upgrades.
 
-The opening budgets and turn scaling are simulator approximations. In the
-absence of verified later Governor Title counts, Medieval and later openings
-give four titles. City-State starting cities and garrisons use the ordinary
+The opening budgets and turn scaling are simulator approximations. The public
+Medieval profile grants four Governor Titles. Later openings use the same count
+as an approximation. [Medieval Era](https://civilization.fandom.com/wiki/Medieval_Era_(Civ6))
+
+City-State starting cities and garrisons use the ordinary
 setup profile. Modern and later districts use normal production and purchase
 prices. Civilization-specific exceptions include Trajan's Column, which
 continues to grant a Monument. Māori use the land start if their roster cannot
