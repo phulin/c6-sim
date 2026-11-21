@@ -700,7 +700,8 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
         let terrain = match kind {
             DisasterKind::Blizzard => Terrain::Snow,
             DisasterKind::Sandstorm => Terrain::Desert,
-            DisasterKind::Hurricane | DisasterKind::Storm => Terrain::Coast,
+            DisasterKind::Hurricane => Terrain::Ocean,
+            DisasterKind::Storm => Terrain::Coast,
             _ => Terrain::Grassland,
         };
         g.board.cliff_edges.clear();

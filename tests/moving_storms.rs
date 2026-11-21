@@ -1,0 +1,370 @@
+use c6_sim::{
+    environment::{self, ActiveWeather, DisasterKind, Event},
+    hex::Board,
+    ids::PlotId,
+    model::{Game, Improvement, Plot, Terrain, Unit},
+    rng::Rng,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    yields::Yields,
+};
+
+const WIDTH: u32 = 16;
+const HEIGHT: u32 = 16;
+
+fn plot(x: u32, y: u32) -> PlotId {
+    PlotId(y * WIDTH + x)
+}
+
+fn fixture(rules: &Ruleset, terrain: Terrain, wrap: bool) -> Game {
+    let mut game = new_game(
+        rules,
+        GameConfig {
+            width: WIDTH,
+            height: HEIGHT,
+            major_players: 1,
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    game.board = Board::new(
+        WIDTH,
+        HEIGHT,
+        wrap,
+        Plot {
+            terrain,
+            ..Plot::default()
+        },
+    );
+    game.units = Default::default();
+    game.systems.environment.hazards.clear();
+    game
+}
+
+fn last_disaster(game: &Game) -> (DisasterKind, PlotId, u32, &[PlotId]) {
+    let Event::Disaster {
+        kind,
+        epicenter,
+        severity,
+        affected,
+        ..
+    } = game.systems.environment.events.last().unwrap()
+    else {
+        panic!("expected a disaster event");
+    };
+    (*kind, *epicenter, *severity, affected)
+}
+
+fn no_new_storm(game: &mut Game) {
+    // This gameplay roll is well above the round chance at every intensity and climate phase.
+    game.rng.gameplay = Rng::new(0);
+    assert!(game.rng.gameplay.clone().below(100).unwrap() >= 32);
+}
+
+#[test]
+fn storm_genesis_follows_terrain_even_when_the_tile_has_hills() {
+    let rules = Ruleset::stock();
+    let mut game = fixture(&rules, Terrain::Mountain, false);
+    let terrain_and_storm = [
+        (Terrain::Grassland, Some(DisasterKind::Tornado)),
+        (Terrain::Plains, Some(DisasterKind::Tornado)),
+        (Terrain::Desert, Some(DisasterKind::Sandstorm)),
+        (Terrain::Tundra, Some(DisasterKind::Blizzard)),
+        (Terrain::Snow, Some(DisasterKind::Blizzard)),
+        (Terrain::Coast, None),
+        (Terrain::Ocean, Some(DisasterKind::Hurricane)),
+        (Terrain::Mountain, None),
+    ];
+    let mut expected = Vec::new();
+    for (x, (terrain, storm)) in terrain_and_storm.into_iter().enumerate() {
+        let id = plot(x as u32, 4);
+        let tile = game.board.get_mut(id).unwrap();
+        tile.terrain = terrain;
+        tile.hills = matches!(terrain, Terrain::Plains | Terrain::Tundra);
+        if let Some(storm) = storm {
+            expected.push((storm, id));
+        }
+    }
+    assert_eq!(environment::disaster_candidates(&game), expected);
+}
+
+#[test]
+fn all_eight_storm_footprints_use_the_documented_sizes() {
+    let rules = Ruleset::stock();
+    let origin = plot(7, 7);
+    let varieties = [
+        (
+            DisasterKind::Tornado,
+            Terrain::Grassland,
+            ("Tornado Family", 1),
+            ("Tornado Outbreak", 3),
+        ),
+        (
+            DisasterKind::Blizzard,
+            Terrain::Snow,
+            ("Significant Blizzard", 7),
+            ("Crippling Blizzard", 19),
+        ),
+        (
+            DisasterKind::Sandstorm,
+            Terrain::Desert,
+            ("Gradient Dust Storm", 3),
+            ("Haboob Dust Storm", 7),
+        ),
+        (
+            DisasterKind::Hurricane,
+            Terrain::Ocean,
+            ("Category 4 Hurricane", 7),
+            ("Category 5 Hurricane", 19),
+        ),
+    ];
+    for (kind, terrain, small, large) in varieties {
+        let game = fixture(&rules, terrain, false);
+        for (severity, (name, size)) in [(1, small), (2, small), (3, large)] {
+            let mut resolved = game.clone();
+            assert_eq!(kind.storm_name(severity), Some(name));
+            environment::resolve_disaster(&rules, &mut resolved, kind, origin, severity);
+            let (reported, center, level, affected) = last_disaster(&resolved);
+            assert_eq!((reported, center, level), (kind, origin, severity));
+            assert_eq!(affected.len(), size);
+            assert!(affected.contains(&origin));
+            assert!(affected.windows(2).all(|plots| plots[0] < plots[1]));
+            assert_eq!(resolved.rng, game.rng);
+            if severity == 2 {
+                assert_eq!(
+                    affected,
+                    environment::disaster_footprint(&game, kind, origin)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scheduled_storm_records_its_direction_and_has_two_movement_rounds() {
+    let rules = Ruleset::stock();
+    let mut game = fixture(&rules, Terrain::Mountain, true);
+    let origin = plot(7, 7);
+    game.board.get_mut(origin).unwrap().terrain = Terrain::Ocean;
+    let seed = (0..)
+        .find(|&seed| Rng::new(seed).below(100).unwrap() < 8)
+        .unwrap();
+    game.rng.gameplay = Rng::new(seed);
+    let mut expected_rng = game.rng.clone();
+    expected_rng.gameplay.below(100);
+    expected_rng.gameplay.below(1);
+    let severity = expected_rng.gameplay.below(3).unwrap() + 1;
+    environment::on_round(&rules, &mut game);
+    let (kind, center, level, _) = last_disaster(&game);
+    assert_eq!(
+        (kind, center, level),
+        (DisasterKind::Hurricane, origin, severity)
+    );
+    assert_eq!(game.rng, expected_rng);
+    let [started] = game.systems.environment.weather.as_slice() else {
+        panic!("scheduled hurricane must remain active");
+    };
+    assert_eq!(started.remaining, 2);
+    let direction = started.direction;
+    let start = game.board.hex(origin).unwrap();
+    let mut restored: Game = serde_json::from_value(serde_json::to_value(&game).unwrap()).unwrap();
+    let mut cursor = start;
+    for remaining in [1, 0] {
+        for _ in 0..3 {
+            cursor = cursor.neighbor(direction);
+        }
+        for copy in [&mut game, &mut restored] {
+            no_new_storm(copy);
+            copy.turn += 1;
+            environment::on_round(&rules, copy);
+        }
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&restored).unwrap()
+        );
+        let last_center = game.board.id_at(cursor).unwrap();
+        let (kind, center, level, _) = last_disaster(&game);
+        assert_eq!(
+            (kind, center, level),
+            (DisasterKind::Hurricane, last_center, severity)
+        );
+        if remaining == 1 {
+            let active = &game.systems.environment.weather[0];
+            assert_eq!((active.remaining, active.direction), (1, direction));
+        } else {
+            assert!(game.systems.environment.weather.is_empty());
+        }
+    }
+}
+
+#[test]
+fn hurricane_sweeps_intermediate_water_and_land_once_across_wrap() {
+    let rules = Ruleset::stock();
+    let mut game = fixture(&rules, Terrain::Grassland, true);
+    let origin = plot(WIDTH - 2, 4);
+    let coast = plot(WIDTH - 1, 4);
+    let between = plot(0, 4);
+    let destination = plot(1, 4);
+    game.board.get_mut(origin).unwrap().terrain = Terrain::Ocean;
+    game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    game.systems.environment.weather.push(ActiveWeather {
+        kind: DisasterKind::Hurricane,
+        plot: origin,
+        severity: 3,
+        remaining: 2,
+        direction: 0,
+    });
+    let mut add_unit = |kind: &str, plot| {
+        game.units.insert(Unit {
+            owner: game.active_player,
+            kind: kind.into(),
+            plot,
+            hp: 100,
+            ..Unit::default()
+        })
+    };
+    assert_eq!(game.board.distance(origin, destination), Some(3));
+    let ship = add_unit("galley", origin);
+    let land = add_unit("warrior", between);
+    no_new_storm(&mut game);
+    environment::on_round(&rules, &mut game);
+    let (kind, center, level, affected) = last_disaster(&game);
+    assert_eq!(
+        (kind, center, level),
+        (DisasterKind::Hurricane, destination, 3)
+    );
+    assert!(affected.contains(&origin));
+    assert!(affected.contains(&coast));
+    assert!(affected.contains(&between));
+    assert!(affected.windows(2).all(|plots| plots[0] < plots[1]));
+    assert_eq!(game.systems.environment.events.len(), 1);
+    assert_eq!(game.units.get(ship).unwrap().hp, 30);
+    assert_eq!(game.units.get(land).unwrap().hp, 50);
+}
+
+#[test]
+fn a_diagonal_tornado_hits_the_partial_path_before_leaving_the_board() {
+    let rules = Ruleset::stock();
+    let mut game = fixture(&rules, Terrain::Grassland, false);
+    let start = plot(4, 2);
+    let entering = plot(4, 1);
+    let edge = plot(5, 0);
+    game.board.get_mut(entering).unwrap().terrain = Terrain::Coast;
+    for id in [entering, edge] {
+        game.board.get_mut(id).unwrap().improvement = Some(Improvement {
+            kind: "farm".into(),
+            pillaged: false,
+        });
+    }
+    game.systems.environment.weather.push(ActiveWeather {
+        kind: DisasterKind::Tornado,
+        plot: start,
+        severity: 3,
+        remaining: 2,
+        direction: 1,
+    });
+    no_new_storm(&mut game);
+    environment::on_round(&rules, &mut game);
+    let (kind, center, _, affected) = last_disaster(&game);
+    assert_eq!((kind, center), (DisasterKind::Tornado, edge));
+    assert!(affected.contains(&entering));
+    assert!(game.systems.environment.weather.is_empty());
+    for id in [entering, edge] {
+        assert!(
+            game.board
+                .get(id)
+                .unwrap()
+                .improvement
+                .as_ref()
+                .is_none_or(|i| i.pillaged)
+        );
+        assert_eq!(
+            game.systems.environment.hazards[&id].fertility,
+            Yields::ZERO
+        );
+    }
+}
+
+#[test]
+fn a_severe_tornado_can_destroy_a_farm_but_only_pillage_protected_improvements() {
+    let rules = Ruleset::stock();
+    let mut game = fixture(&rules, Terrain::Grassland, false);
+    let center = plot(7, 7);
+    let improvable_plot = game.board.get_mut(center).unwrap();
+    improvable_plot.improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    let seed = (0..64)
+        .find(|&seed| {
+            let mut game = game.clone();
+            game.seed = seed;
+            environment::resolve_disaster(&rules, &mut game, DisasterKind::Tornado, center, 3);
+            game.board.get(center).unwrap().improvement.is_none()
+        })
+        .expect("some tornado outbreaks must destroy the ordinary improvement");
+    game.seed = seed;
+    for durable in ["rock_hewn_church", "great_wall"] {
+        let mut game = game.clone();
+        game.board.get_mut(center).unwrap().improvement = Some(Improvement {
+            kind: durable.into(),
+            pillaged: false,
+        });
+        environment::resolve_disaster(&rules, &mut game, DisasterKind::Tornado, center, 3);
+        let improvement = game
+            .board
+            .get(center)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap();
+        assert_eq!(improvement.kind, durable);
+        assert!(improvement.pillaged);
+    }
+}
+
+#[test]
+fn dust_storm_fertility_tracks_capped_credits_separately_from_ordinary_yields() {
+    let rules = Ruleset::stock();
+    let mut game = fixture(&rules, Terrain::Desert, false);
+    let center = plot(6, 4);
+    let before = Yields {
+        food: 475,
+        production: 490,
+        ..Yields::ZERO
+    };
+    game.systems
+        .environment
+        .hazards
+        .entry(center)
+        .or_default()
+        .fertility = before;
+    let fertilized = (0..64).find_map(|seed| {
+        let mut game = game.clone();
+        game.seed = seed;
+        environment::resolve_disaster(&rules, &mut game, DisasterKind::Sandstorm, center, 3);
+        let hazard = &game.systems.environment.hazards[&center];
+        (hazard.fertility.food == 500 && hazard.fertility.production == 500).then_some(game)
+    });
+    let mut fertilized = fertilized.expect("some haboobs must add both yields");
+    assert_eq!(
+        fertilized.systems.environment.hazards[&center].weather_fertility,
+        Yields {
+            food: 25,
+            production: 10,
+            ..Yields::ZERO
+        }
+    );
+    game.seed = fertilized.seed;
+    game.systems.environment.climate_phase = 4;
+    environment::resolve_disaster(&rules, &mut game, DisasterKind::Sandstorm, center, 3);
+    assert_eq!(game.systems.environment.hazards[&center].fertility, before);
+
+    fertilized.systems.environment.climate_phase = 5;
+    environment::resolve_disaster(&rules, &mut fertilized, DisasterKind::Tornado, center, 3);
+    let after = &fertilized.systems.environment.hazards[&center];
+    assert_eq!(after.fertility, before);
+    assert_eq!(after.weather_fertility, Yields::ZERO);
+}

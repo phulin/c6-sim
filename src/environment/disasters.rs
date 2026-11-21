@@ -1,5 +1,5 @@
 use super::*;
-use crate::hex::{Board, HexGeometry};
+use crate::hex::{Board, Hex, HexGeometry};
 
 /// Setup level for naturally scheduled disasters. The saved representation
 /// matches the 0–4 setup scale.
@@ -87,6 +87,181 @@ pub struct ActiveWeather {
     pub remaining: u32,
     pub direction: usize,
 }
+
+const STORM_MOVEMENT: u32 = 3;
+
+#[derive(Clone, Copy)]
+enum StormFootprint {
+    Center,
+    CrossTrack,
+    Radius(i32),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct StormProfile {
+    name: &'static str,
+    footprint: StormFootprint,
+    pub(super) severe: bool,
+}
+
+impl DisasterKind {
+    /// The player-facing name of this moving storm at the given simulator severity.
+    pub fn storm_name(self, severity: u32) -> Option<&'static str> {
+        self.storm_profile(severity).map(|profile| profile.name)
+    }
+
+    pub(super) fn storm_profile(self, severity: u32) -> Option<StormProfile> {
+        use StormFootprint::*;
+
+        let severe = severity >= 3;
+        let (name, footprint) = match (self, severe) {
+            (Self::Tornado, false) => ("Tornado Family", Center),
+            (Self::Tornado, true) => ("Tornado Outbreak", CrossTrack),
+            (Self::Blizzard, false) => ("Significant Blizzard", Radius(1)),
+            (Self::Blizzard, true) => ("Crippling Blizzard", Radius(2)),
+            (Self::Sandstorm, false) => ("Gradient Dust Storm", CrossTrack),
+            (Self::Sandstorm, true) => ("Haboob Dust Storm", Radius(1)),
+            (Self::Hurricane, false) => ("Category 4 Hurricane", Radius(1)),
+            (Self::Hurricane, true) => ("Category 5 Hurricane", Radius(2)),
+            _ => return None,
+        };
+        Some(StormProfile {
+            name,
+            footprint,
+            severe,
+        })
+    }
+}
+
+pub(super) fn storm_step_seed(game: &Game, center: PlotId) -> u64 {
+    let time_and_place = (u64::from(game.turn) << 32) | u64::from(center.0);
+    mix_u64(game.seed ^ time_and_place)
+}
+
+pub(super) fn storm_direction(game: &Game, origin: PlotId) -> usize {
+    (storm_step_seed(game, origin) % 6) as usize
+}
+
+impl StormProfile {
+    fn add_footprint(
+        self,
+        geometry: HexGeometry,
+        center: Hex,
+        direction: usize,
+        affected: &mut BTreeSet<PlotId>,
+    ) {
+        match self.footprint {
+            StormFootprint::Center => affected.extend(geometry.id_at(center)),
+            StormFootprint::CrossTrack => {
+                let direction = direction % Hex::DIRECTIONS.len();
+                affected.extend(
+                    [
+                        center,
+                        center.neighbor(direction + 2),
+                        center.neighbor(direction + 5),
+                    ]
+                    .into_iter()
+                    .filter_map(|hex| geometry.id_at(hex)),
+                );
+            }
+            StormFootprint::Radius(radius) => {
+                for dq in -radius..=radius {
+                    for dr in (-radius).max(-radius - dq)..=radius.min(radius - dq) {
+                        affected.extend(geometry.id_at(Hex {
+                            q: center.q + dq,
+                            r: center.r + dr,
+                        }));
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn footprint(self, game: &Game, origin: PlotId) -> Vec<PlotId> {
+        let mut affected = BTreeSet::new();
+        if let Some(center) = game.board.hex(origin) {
+            self.add_footprint(
+                game.board.geometry(),
+                center,
+                storm_direction(game, origin),
+                &mut affected,
+            );
+        }
+        affected.into_iter().collect()
+    }
+
+    pub(super) fn unit_damage(self, kind: DisasterKind, water: bool) -> i32 {
+        match (kind, self.severe, water) {
+            (DisasterKind::Hurricane, false, true) => 40,
+            (DisasterKind::Hurricane, true, true) => 70,
+            (_, true, _) => 50,
+            _ => 0,
+        }
+    }
+
+    pub(super) fn impact(
+        self,
+        kind: DisasterKind,
+        tile: &Plot,
+        seed: u64,
+        id: PlotId,
+    ) -> StormImpact {
+        // Per-plot effects remain stable regardless of visitation and consume no RNG draws.
+        let [improvement, destruction, district, food, production, ..] =
+            mix_u64(seed.wrapping_add(u64::from(id.0) + 1)).to_le_bytes();
+        let (food_odds, production_odds) = match kind {
+            _ if !query::is_passable_land(tile) => (0, 0),
+            DisasterKind::Blizzard if matches!(tile.terrain, Terrain::Snow | Terrain::Tundra) => {
+                (if self.severe { 2 } else { 1 }, 0)
+            }
+            DisasterKind::Sandstorm => {
+                if self.severe {
+                    (2, 3)
+                } else {
+                    (1, 2)
+                }
+            }
+            DisasterKind::Hurricane => {
+                if self.severe {
+                    (4, 1)
+                } else {
+                    (2, 0)
+                }
+            }
+            _ => (0, 0),
+        };
+        StormImpact {
+            pillage_improvement: self.severe || improvement % 8 < 5,
+            destroy_improvement: self.severe && destruction % 8 < 3,
+            pillage_district: district % 8 < if self.severe { 5 } else { 2 },
+            food: if food % 8 < food_odds { 100 } else { 0 },
+            production: if production % 8 < production_odds {
+                100
+            } else {
+                0
+            },
+        }
+    }
+}
+
+pub(super) struct StormImpact {
+    pub(super) pillage_improvement: bool,
+    pub(super) destroy_improvement: bool,
+    pub(super) pillage_district: bool,
+    pub(super) food: i32,
+    pub(super) production: i32,
+}
+
+pub(super) fn add_weather_fertility(hazard: &mut HazardMetadata, food: i32, production: i32) {
+    let credited_food = food.min(500i32.saturating_sub(hazard.fertility.food).max(0));
+    let credited_production =
+        production.min(500i32.saturating_sub(hazard.fertility.production).max(0));
+    hazard.fertility.food += credited_food;
+    hazard.fertility.production += credited_production;
+    hazard.weather_fertility.food += credited_food;
+    hazard.weather_fertility.production += credited_production;
+}
+
 fn drought_terrain(plot: &Plot) -> bool {
     matches!(plot.terrain, Terrain::Grassland | Terrain::Plains)
 }
@@ -120,7 +295,8 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
             }
             dry_neighbors >= 4
         }
-        DisasterKind::Storm | DisasterKind::Hurricane => crate::query::is_water(p),
+        DisasterKind::Storm => query::is_water(p),
+        DisasterKind::Hurricane => p.terrain == Terrain::Ocean,
         DisasterKind::Volcano => game
             .systems
             .environment
@@ -138,9 +314,7 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
         }
         DisasterKind::Blizzard => matches!(p.terrain, Terrain::Tundra | Terrain::Snow),
         DisasterKind::Sandstorm => p.terrain == Terrain::Desert,
-        DisasterKind::Tornado => {
-            matches!(p.terrain, Terrain::Grassland | Terrain::Plains) && !p.hills
-        }
+        DisasterKind::Tornado => matches!(p.terrain, Terrain::Grassland | Terrain::Plains),
         DisasterKind::NuclearAccident => game
             .districts
             .iter()
@@ -175,13 +349,16 @@ pub fn disaster_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {
     result
 }
 /// Footprint at ordinary severity. Forest fires follow connected woodland,
-/// while drought and moving weather use bounded adjacent footprints.
+/// while drought and moving weather use bounded footprints around the center.
 pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) -> Vec<PlotId> {
     if kind == DisasterKind::Flood {
         return river_flood(game, epicenter, 2).0;
     }
     if kind == DisasterKind::Drought && !game.board.get(epicenter).is_some_and(drought_terrain) {
         return Vec::new();
+    }
+    if let Some(storm) = kind.storm_profile(2) {
+        return storm.footprint(game, epicenter);
     }
     let mut ids = BTreeSet::from([epicenter]);
     if kind == DisasterKind::ForestFire {
@@ -208,9 +385,6 @@ pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) ->
                 DisasterKind::Drought => drought_terrain(p),
                 DisasterKind::ForestFire => {
                     matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
-                }
-                DisasterKind::Blizzard | DisasterKind::Sandstorm | DisasterKind::Tornado => {
-                    !crate::query::is_water(p) && p.terrain != Terrain::Mountain
                 }
                 _ => true,
             })
@@ -271,20 +445,57 @@ pub(super) fn advance_weather(rules: &Ruleset, game: &mut Game) {
         if w.remaining == 0 {
             continue;
         }
-        let neighbors = game.board.neighbors(w.plot);
-        if let Some(next) = neighbors.get(w.direction % neighbors.len().max(1)) {
-            w.plot = *next;
-            // Hurricanes dissipate over land; other weather dissipates over water.
-            let water = game.board.get(w.plot).is_some_and(crate::query::is_water);
-            if water != (w.kind == DisasterKind::Hurricane) {
-                continue;
-            }
-            resolve_disaster(rules, game, w.kind, w.plot, w.severity);
-            w.remaining -= 1;
-            if w.remaining > 0 {
-                game.systems.environment.weather.push(w);
-            }
+        let Some(storm) = w.kind.storm_profile(w.severity) else {
+            advance_legacy_weather(rules, game, w);
+            continue;
+        };
+        let geometry = game.board.geometry();
+        let Some(mut center) = geometry.hex(w.plot) else {
+            continue;
+        };
+        let mut affected = BTreeSet::new();
+        let mut steps = 0;
+        for _ in 0..STORM_MOVEMENT {
+            center = center.neighbor(w.direction);
+            let Some(next) = geometry.id_at(center).filter(|&next| next != w.plot) else {
+                break;
+            };
+            w.plot = next;
+            steps += 1;
+            storm.add_footprint(geometry, center, w.direction, &mut affected);
         }
+        if affected.is_empty() {
+            continue;
+        }
+        resolve_disaster_footprint(
+            rules,
+            game,
+            w.kind,
+            w.plot,
+            w.severity,
+            affected.into_iter().collect(),
+            (false, false),
+        );
+        w.remaining -= 1;
+        if w.remaining > 0 && steps == STORM_MOVEMENT {
+            game.systems.environment.weather.push(w);
+        }
+    }
+}
+
+fn advance_legacy_weather(rules: &Ruleset, game: &mut Game, mut weather: ActiveWeather) {
+    let neighbors = game.board.neighbors(weather.plot);
+    let Some(&next) = neighbors.get(weather.direction % neighbors.len().max(1)) else {
+        return;
+    };
+    if game.board.get(next).is_some_and(query::is_water) {
+        return;
+    }
+    weather.plot = next;
+    resolve_disaster(rules, game, weather.kind, weather.plot, weather.severity);
+    weather.remaining -= 1;
+    if weather.remaining > 0 {
+        game.systems.environment.weather.push(weather);
     }
 }
 

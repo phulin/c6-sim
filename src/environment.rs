@@ -776,18 +776,42 @@ pub fn resolve_disaster(
         return;
     }
     let severity = severity.clamp(1, 3);
-    let speed = speed_percent(game);
-    let volcano_profile = (kind == DisasterKind::Volcano)
-        .then(|| crate::geography::volcano_profile(game, epicenter))
-        .flatten();
-    let (affected, (dam_protected, bath_protected)) = if kind == DisasterKind::Flood {
+    let (affected, flood_protection) = if kind == DisasterKind::Flood {
         river_flood(game, epicenter, severity)
+    } else if let Some(storm) = kind.storm_profile(severity) {
+        (storm.footprint(game, epicenter), (false, false))
     } else {
         (disaster_footprint(game, kind, epicenter), (false, false))
     };
     if kind == DisasterKind::Flood && affected.is_empty() {
         return;
     }
+    resolve_disaster_footprint(
+        rules,
+        game,
+        kind,
+        epicenter,
+        severity,
+        affected,
+        flood_protection,
+    );
+}
+
+fn resolve_disaster_footprint(
+    rules: &Ruleset,
+    game: &mut Game,
+    kind: DisasterKind,
+    epicenter: PlotId,
+    severity: u32,
+    affected: Vec<PlotId>,
+    (dam_protected, bath_protected): (bool, bool),
+) {
+    let speed = speed_percent(game);
+    let volcano_profile = (kind == DisasterKind::Volcano)
+        .then(|| crate::geography::volcano_profile(game, epicenter))
+        .flatten();
+    let storm = kind.storm_profile(severity);
+    let storm_seed = storm.map(|_| storm_step_seed(game, epicenter));
     let mut victims = BTreeSet::new();
     let mut cities_hit = BTreeSet::new();
     for &id in &affected {
@@ -808,7 +832,27 @@ pub fn resolve_disaster(
         let infrastructure_immune = protected
             || owning_city
                 .is_some_and(|cid| crate::diplomacy::environmental_damage_immune(game, cid));
-        let plot_owner = game.board.get(id).and_then(|p| p.owner);
+        let tile = game.board.get(id).unwrap();
+        let plot_owner = tile.owner;
+        let storm_impact = storm
+            .zip(storm_seed)
+            .map(|(storm, seed)| storm.impact(kind, tile, seed, id));
+        let ruin_improvement = storm_impact
+            .as_ref()
+            .is_some_and(|impact| impact.destroy_improvement)
+            && !tile
+                .improvement
+                .as_ref()
+                .is_some_and(|i| matches!(i.kind.as_str(), "rock_hewn_church" | "great_wall"));
+        let district_damage = !infrastructure_immune
+            && !drought
+            && volcano_profile.is_none_or(|v| v.district_damage)
+            && storm_impact
+                .as_ref()
+                .is_none_or(|impact| impact.pillage_district);
+        let unit_damage_base = storm.map_or(severity as i32 * 20, |storm| {
+            storm.unit_damage(kind, query::is_water(tile))
+        });
         let plot_civilization = plot_owner
             .and_then(|p| game.players.get(p))
             .map(|p| p.civilization.as_str())
@@ -837,14 +881,12 @@ pub fn resolve_disaster(
                     if immune {
                         0
                     } else {
-                        severity as i32 * 20 * if doubled { 2 } else { 1 }
+                        unit_damage_base * if doubled { 2 } else { 1 }
                     },
                 )
             })
             .collect();
-        if !infrastructure_immune
-            && !drought
-            && volcano_profile.is_none_or(|v| v.district_damage)
+        if district_damage
             && let Some(did) = game.board.get(id).and_then(|p| p.district)
             && game
                 .districts
@@ -854,27 +896,34 @@ pub fn resolve_disaster(
             crate::religion::on_natural_disaster_district_pillaged(game, did);
         }
         let p = game.board.get_mut(id).unwrap();
+        let damage_improvement = storm_impact
+            .as_ref()
+            .is_none_or(|impact| impact.pillage_improvement);
         if !infrastructure_immune
+            && damage_improvement
             && let Some(i) = p.improvement.as_mut()
             && (!drought || drought_affects_improvement(&i.kind))
         {
-            if (!i.pillaged || (kind == DisasterKind::Volcano && severity == 3))
+            if (!i.pillaged || ruin_improvement || (kind == DisasterKind::Volcano && severity == 3))
                 && let Some(owner) = p.owner
             {
                 victims.insert(owner);
             }
-            i.pillaged = true;
+            if ruin_improvement {
+                p.improvement = None;
+            } else {
+                i.pillaged = true;
+            }
         }
-        if !infrastructure_immune && !drought && p.road.exists() {
+        if !infrastructure_immune && !drought && damage_improvement && p.road.exists() {
             p.route_pillaged = true;
         }
-        if !infrastructure_immune
-            && !drought
-            && volcano_profile.is_none_or(|v| v.district_damage)
+        if district_damage
             && let Some(d) = p.district.and_then(|d| game.districts.get_mut(d))
             && crate::production::district_completed(d)
         {
-            if !d.pillaged
+            let buildings_pillaged = storm.is_some() && d.buildings.pillage_all();
+            if (!d.pillaged || buildings_pillaged)
                 && let Some(city) = game.cities.get(d.city)
             {
                 victims.insert(city.owner);
@@ -932,38 +981,28 @@ pub fn resolve_disaster(
                     h.fertility.production = (h.fertility.production + fertility).min(500);
                 }
             }
-            DisasterKind::Volcano
-            | DisasterKind::Storm
-            | DisasterKind::Hurricane
-            | DisasterKind::Sandstorm
-                if (kind == DisasterKind::Volcano
-                    || game.systems.environment.climate_phase < 4) =>
-            {
+            DisasterKind::Volcano => {
                 h.fertility.food =
                     (h.fertility.food + volcano_profile.map_or(100, |v| v.fertility_food)).min(500);
-                if matches!(
-                    kind,
-                    DisasterKind::Storm | DisasterKind::Hurricane | DisasterKind::Sandstorm
-                ) {
-                    h.weather_fertility.food =
-                        (h.weather_fertility.food + 100).min(h.fertility.food);
-                }
-                if kind == DisasterKind::Volcano {
-                    h.fertility.production = (h.fertility.production
-                        + volcano_profile.map_or(100, |v| v.fertility_production))
-                    .min(500);
-                }
+                h.fertility.production = (h.fertility.production
+                    + volcano_profile.map_or(100, |v| v.fertility_production))
+                .min(500);
             }
-            DisasterKind::Storm | DisasterKind::Hurricane | DisasterKind::Sandstorm
-                if game.systems.environment.climate_phase >= 5 =>
-            {
-                h.fertility = h.fertility - h.weather_fertility;
-                h.weather_fertility = Yields::ZERO;
+            _ if kind == DisasterKind::Storm || storm.is_some() => {
+                if game.systems.environment.climate_phase >= 5 {
+                    h.fertility = h.fertility - h.weather_fertility;
+                    h.weather_fertility = Yields::ZERO;
+                } else if game.systems.environment.climate_phase < 4 {
+                    let (food, production) =
+                        storm_impact.map_or((100, 0), |impact| (impact.food, impact.production));
+                    add_weather_fertility(h, food, production);
+                }
             }
             _ => (),
         }
         if kind != DisasterKind::Drought
             && !protected
+            && storm.is_none_or(|profile| profile.severe)
             && let Some(cid) = p.city.or(if kind == DisasterKind::ForestFire {
                 owning_city
             } else {
@@ -980,7 +1019,9 @@ pub fn resolve_disaster(
                     .saturating_sub(volcano_profile.map_or(1, |v| v.population_loss))
                     .max(1);
             }
-            city.food = city.food.max(0) / 2;
+            if storm.is_none() {
+                city.food = city.food.max(0) / 2;
+            }
             if city.hp < before.0 || city.population < before.1 || city.food < before.2 {
                 victims.insert(city.owner);
             }
@@ -1230,19 +1271,14 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             let (kind, id) = candidates[index as usize];
             let severity = intensity.roll_severity(&mut game.rng.gameplay);
             resolve_disaster(rules, game, kind, id, severity);
-            if matches!(
-                kind,
-                DisasterKind::Hurricane
-                    | DisasterKind::Blizzard
-                    | DisasterKind::Sandstorm
-                    | DisasterKind::Tornado
-            ) {
+            if kind.storm_profile(severity).is_some() {
+                let direction = storm_direction(game, id);
                 game.systems.environment.weather.push(ActiveWeather {
                     kind,
                     plot: id,
                     severity,
                     remaining: 2,
-                    direction: (id.0 as usize) % 6,
+                    direction,
                 });
             }
         }
