@@ -365,14 +365,18 @@ impl SightSource {
                 line: SightLine::Flying,
             });
         }
-        Some(Self {
-            plot: unit.plot,
+        Some(Self::surface_at(game, id, unit.plot))
+    }
+
+    fn surface_at(game: &Game, id: UnitId, plot: PlotId) -> Self {
+        Self {
+            plot,
             line: if crate::tactics::has(game, id, "sentry") {
                 SightLine::ThroughWoods
             } else {
                 SightLine::Ground
             },
-        })
+        }
     }
 }
 
@@ -1063,13 +1067,44 @@ pub(crate) fn unit_sight<'a>(
     observer: UnitId,
 ) -> Option<UnitSight<'a>> {
     let unit = game.units.get(observer)?;
-    Some(UnitSight {
+    Some(UnitSight::from_source(
         rules,
         game,
-        source: SightSource::from_unit(rules, game, observer, unit)?,
-        range: crate::query::unit_sight_range(rules, game, observer)?,
-        reveals_concealed: crate::tactics::reveals_concealed(rules, game, observer),
-    })
+        observer,
+        SightSource::from_unit(rules, game, observer, unit)?,
+        crate::query::unit_sight_range(rules, game, observer)?,
+    ))
+}
+
+/// Local Alert geometry only. Based aircraft are not ordinary sight sources.
+pub(crate) fn based_aircraft_alert_sight<'a>(
+    rules: &'a crate::rules::Ruleset,
+    game: &'a Game,
+    observer: UnitId,
+) -> Option<UnitSight<'a>> {
+    use crate::rules::Domain;
+
+    let unit = game.units.get(observer)?;
+    let definition = rules.units.get(&unit.kind)?;
+    let aircraft = game.systems.air.aircraft.get(&observer)?;
+    if definition.domain != Domain::Air
+        || !definition.can_alert
+        || unit.hp <= 0
+        || aircraft.patrol.is_some()
+    {
+        return None;
+    }
+    let (owner, plot, _) = crate::air::base_info(rules, game, aircraft.base)?;
+    if owner.is_some_and(|owner| owner != unit.owner) {
+        return None;
+    }
+    Some(UnitSight::from_source(
+        rules,
+        game,
+        observer,
+        SightSource::surface_at(game, observer, plot),
+        crate::query::unit_sight_range(rules, game, observer)?,
+    ))
 }
 
 fn unit_sight_at<'a>(
@@ -1082,16 +1117,32 @@ fn unit_sight_at<'a>(
     let unit = game.units.get(observer)?;
     let mut source = SightSource::from_unit(rules, game, observer, unit)?;
     source.plot = plot;
-    Some(UnitSight {
+    Some(UnitSight::from_source(
         rules,
         game,
+        observer,
         source,
-        range: crate::query::unit_sight_range_with_embarkation(rules, game, observer, embarked)?,
-        reveals_concealed: crate::tactics::reveals_concealed(rules, game, observer),
-    })
+        crate::query::unit_sight_range_with_embarkation(rules, game, observer, embarked)?,
+    ))
 }
 
-impl UnitSight<'_> {
+impl<'a> UnitSight<'a> {
+    fn from_source(
+        rules: &'a crate::rules::Ruleset,
+        game: &'a Game,
+        observer: UnitId,
+        source: SightSource,
+        range: u32,
+    ) -> Self {
+        Self {
+            rules,
+            game,
+            source,
+            range,
+            reveals_concealed: crate::tactics::reveals_concealed(rules, game, observer),
+        }
+    }
+
     fn visible_distance(&self, plot: PlotId) -> Option<u32> {
         let distance = self.game.board.distance(self.source.plot, plot)?;
         (distance <= self.range

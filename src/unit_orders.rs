@@ -4,6 +4,7 @@ use crate::{
     ids::{PlotId, UnitId},
     model::{Game, StandingOrder, Unit},
     rules::{Domain, Ruleset},
+    visibility,
 };
 
 mod routes;
@@ -118,7 +119,11 @@ pub(crate) fn validate(
         Command::FortifyUnit { .. } if !definition.can_fortify || unit.embarked => {
             return Err("unit cannot fortify here".into());
         }
-        Command::AlertUnit { .. } if !definition.can_alert => {
+        Command::AlertUnit { .. }
+            if !definition.can_alert
+                || (definition.domain == Domain::Air
+                    && visibility::based_aircraft_alert_sight(rules, game, id).is_none()) =>
+        {
             return Err("unit cannot alert".into());
         }
         _ => {}
@@ -155,19 +160,27 @@ pub(crate) fn apply(rules: &Ruleset, game: &mut Game, id: UnitId, command: &Comm
     }
 }
 
-/// Local sight and concealment apply even if another unit disclosed the target.
-fn spots_hostile(
-    rules: &Ruleset,
-    game: &Game,
-    id: UnitId,
-    unit: &Unit,
-    disclosed: impl Fn(PlotId) -> bool,
-) -> bool {
-    crate::visibility::unit_sight(rules, game, id).is_some_and(|sight| {
-        game.units.iter().any(|(target, enemy)| {
-            disclosed(enemy.plot)
-                && crate::query::at_war(game, unit.owner, enemy.owner)
-                && sight.spots(target)
+fn spots_hostile(game: &Game, unit: &Unit, spots: impl Fn(UnitId, PlotId) -> bool) -> bool {
+    game.units.iter().any(|(target, enemy)| {
+        crate::query::at_war(game, unit.owner, enemy.owner) && spots(target, enemy.plot)
+    })
+}
+
+fn alert_spots_hostile(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
+    let aircraft = rules
+        .units
+        .get(&unit.kind)
+        .is_some_and(|definition| definition.domain == Domain::Air);
+    let sight = if aircraft {
+        visibility::based_aircraft_alert_sight(rules, game, id)
+    } else {
+        visibility::unit_sight(rules, game, id)
+    };
+    sight.is_some_and(|sight| {
+        spots_hostile(game, unit, |target, _| {
+            sight.spots(target)
+                // A visible change to the aircraft's order must not disclose units in fog.
+                && (!aircraft || visibility::unit_visible(rules, game, unit.owner, target))
         })
     })
 }
@@ -180,7 +193,11 @@ pub(crate) fn exploration_stop_reason(
     unit: &Unit,
 ) -> Option<&'static str> {
     let player = game.players.get(unit.owner)?;
-    if spots_hostile(rules, game, id, unit, |plot| player.visible.contains(&plot)) {
+    if visibility::unit_sight(rules, game, id).is_some_and(|sight| {
+        spots_hostile(game, unit, |target, plot| {
+            player.visible.contains(&plot) && sight.spots(target)
+        })
+    }) {
         Some("a hostile unit is in sight")
     } else if player.known_plots.len() == game.board.plots.len() {
         Some("the map is charted")
@@ -194,9 +211,7 @@ pub(crate) fn reconcile(rules: &Ruleset, game: &mut Game, events: &mut Vec<Strin
         .units
         .iter()
         .filter_map(|(id, unit)| match unit.standing_order {
-            StandingOrder::Alert if spots_hostile(rules, game, id, unit, |_| true) => {
-                Some((id, None))
-            }
+            StandingOrder::Alert if alert_spots_hostile(rules, game, id, unit) => Some((id, None)),
             StandingOrder::AutomateExploration => {
                 exploration_stop_reason(rules, game, id, unit).map(|reason| (id, Some(reason)))
             }

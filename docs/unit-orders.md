@@ -35,15 +35,23 @@ conflict on Sleep-on-attack timing, so no current-game equivalence is asserted.
 
 After command effects, reconciliation and visibility refresh, Alert examines only
 hostile units inside that particular observer's installed sight and line of sight.
-It respects that observer's concealment detection (including adjacency and naval
-post-attack reveal). Another unit's detector, city vision, or shared empire vision
-cannot wake it. War/peace and ownership changes are rechecked at every published
-decision. Alert wakes even in the activation where it is issued if a visible
-hostile is already present. It never chooses combat, retreats, or ends a turn.
-Based aircraft use their installed unit sight and ordinary sight obstruction in
-this approximate profile; their home base does not provide shared Alert vision.
-Deployed aircraft require explicit air-domain commands, preserving patrol and
-interception. Existing passive AA remains independent of standing orders.
+It respects that observer's concealment detection, including adjacency and naval
+post-attack reveal. Another unit's detector, city vision, or shared empire vision
+cannot substitute for local detection. War, peace and ownership changes are
+rechecked at every published decision. Alert wakes even in the activation where
+it is issued if a qualifying hostile is already present. Waking only resumes
+attention.
+
+An eligible based fighter on Alert checks ordinary surface line of sight from
+its current home, including a moving Aircraft Carrier. Its owner must already
+be able to see the hostile through normal visibility and concealment rules.
+This keeps fogged enemies from being inferred through an order change. The local
+check supplies neither shared vision nor concealment detection to other rules.
+Onboard aircraft contribute to the carrier's separate sight rule. Deployed
+fighters require explicit air-domain commands, and interception depends on patrol
+status. Existing passive AA remains independent of standing orders. The specific
+wake rule for based aircraft is a simulator choice informed by the published
+purpose of Alert and the player report of the based fighter's Alert button.
 
 NPC policy respects waiting for its existing ordinary/tactical unit-action
 branches. It never chooses voluntary Disband or Wake as a fallback. Sleep is an

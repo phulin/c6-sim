@@ -1,11 +1,15 @@
 //! Approximate public-documentation unit orders; no native-parity assertion.
 use c6_sim::{
+    MovementPoints,
+    air::{self, Base},
     engine::{Command, Simulator},
     ids::{PlayerId, PlotId, UnitId},
-    model::{Production, StandingOrder, Terrain, Unit, UnitActivity},
+    model::{CitizenFocus, Improvement, Production, StandingOrder, Terrain, Unit, UnitActivity},
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
+    visibility,
 };
 use std::sync::Arc;
 const OWNER: PlayerId = PlayerId(0);
@@ -453,6 +457,251 @@ fn based_fighter_support_sleep_and_deployed_air_are_distinct() {
     );
     sim.execute(OWNER, Command::SleepUnit { unit: support })
         .unwrap();
+}
+
+fn isolated_air_alert_line(sim: &mut Simulator, terrain: Terrain) -> [PlotId; 7] {
+    let board = &sim.game.board;
+    let line = (0..board.height)
+        .flat_map(|row| (0..=board.width - 7).map(move |col| row * board.width + col))
+        .map(|start| std::array::from_fn(|offset| PlotId(start + offset as u32)))
+        .find(|line: &[PlotId; 7]| {
+            line.iter().all(|&plot| {
+                board.get(plot).unwrap().owner.is_none()
+                    && sim
+                        .game
+                        .cities
+                        .iter()
+                        .all(|(_, city)| board.distance(city.plot, plot).unwrap() > 3)
+            })
+        })
+        .unwrap();
+    for plot in line {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.terrain = terrain;
+        tile.hills = false;
+        tile.feature = None;
+    }
+    line
+}
+
+fn airstrip_fighter(sim: &mut Simulator, home: PlotId) -> UnitId {
+    sim.game.board.get_mut(home).unwrap().improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    let fighter = add(sim, OWNER, "fighter", home);
+    sim.game.systems.air.aircraft.insert(
+        fighter,
+        air::Aircraft {
+            base: Base::Airstrip(home),
+            patrol: None,
+        },
+    );
+    fighter
+}
+
+fn standing_order(sim: &Simulator, unit: UnitId) -> StandingOrder {
+    sim.game.units.get(unit).unwrap().standing_order
+}
+
+fn enemy_disclosed(sim: &Simulator, enemy: UnitId) -> bool {
+    visibility::unit_visible(&sim.rules, &sim.game, OWNER, enemy)
+}
+
+fn publish_after_air_alert_fixture_change(sim: &mut Simulator) {
+    let city = sim.game.players.get(OWNER).unwrap().cities[0];
+    let focus = if sim.game.cities.get(city).unwrap().focus == CitizenFocus::Food {
+        CitizenFocus::Production
+    } else {
+        CitizenFocus::Food
+    };
+    sim.execute(OWNER, Command::SetCitizenFocus { city, focus })
+        .unwrap();
+}
+
+#[test]
+fn grounded_fighter_alert_requires_both_local_and_disclosed_sight() {
+    let mut sim = fixture();
+    let [home, blocker, _, mid, target, adjacent, _] =
+        isolated_air_alert_line(&mut sim, Terrain::Grassland);
+    let fighter = airstrip_fighter(&mut sim, home);
+    let base = Base::Airstrip(home);
+    let rival = PlayerId(1);
+    let enemy = add(&mut sim, rival, "warrior", target);
+    sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
+    let alert = Command::AlertUnit { unit: fighter };
+    assert!(sim.decision().legal_commands.contains(&alert));
+    sim.execute(OWNER, alert.clone()).unwrap();
+
+    let owner = sim.game.players.get(OWNER).unwrap();
+    assert!(!owner.visible.contains(&target));
+    assert!(!owner.met.contains(&rival));
+    assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+
+    // A concealed adjacent target can satisfy local Alert geometry without being disclosed.
+    sim.game
+        .units
+        .get_mut(enemy)
+        .unwrap()
+        .promotions
+        .insert("camouflage".into());
+    sim.game.units.get_mut(enemy).unwrap().plot = blocker;
+    let watcher = add(&mut sim, OWNER, "warrior", mid);
+    publish_after_air_alert_fixture_change(&mut sim);
+    assert!(
+        sim.game
+            .players
+            .get(OWNER)
+            .unwrap()
+            .visible
+            .contains(&blocker)
+    );
+    assert!(!enemy_disclosed(&sim, enemy));
+    assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+
+    // An adjacent watcher discloses the unit, but the fighter needs its own detection.
+    sim.game.units.get_mut(enemy).unwrap().plot = target;
+    sim.game.units.get_mut(watcher).unwrap().plot = adjacent;
+    publish_after_air_alert_fixture_change(&mut sim);
+    assert!(enemy_disclosed(&sim, enemy));
+    assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+
+    sim.game.units.get_mut(enemy).unwrap().promotions.clear();
+    sim.game.board.get_mut(blocker).unwrap().terrain = Terrain::Mountain;
+    publish_after_air_alert_fixture_change(&mut sim);
+    assert!(enemy_disclosed(&sim, enemy));
+    assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+
+    sim.game.board.get_mut(blocker).unwrap().terrain = Terrain::Grassland;
+    publish_after_air_alert_fixture_change(&mut sim);
+    assert_eq!(standing_order(&sim, fighter), StandingOrder::None);
+    assert!(!visibility::unit_spots(
+        &sim.rules, &sim.game, fighter, enemy
+    ));
+
+    activate(&mut sim);
+    let attacks = sim.game.units.get(fighter).unwrap().attacks_remaining;
+    sim.execute(OWNER, alert).unwrap();
+    let unit = sim.game.units.get(fighter).unwrap();
+    assert_eq!(unit.standing_order, StandingOrder::None);
+    assert_eq!(unit.activity, UnitActivity::Idle);
+    assert_eq!(unit.movement, MovementPoints::ZERO);
+    assert_eq!(unit.attacks_remaining, attacks);
+    assert_eq!(
+        sim.game.systems.air.aircraft[&fighter],
+        air::Aircraft { base, patrol: None }
+    );
+}
+
+#[test]
+fn carried_fighter_alert_follows_the_carrier_and_bombers_cannot_alert() {
+    let mut sim = fixture();
+    let [home, next, _, _, _, target, _] = isolated_air_alert_line(&mut sim, Terrain::Coast);
+    let carrier = add(&mut sim, OWNER, "aircraft_carrier", home);
+    let fighter = add(&mut sim, OWNER, "fighter", home);
+    let bomber = add(&mut sim, OWNER, "bomber", home);
+    let base = Base::Carrier(carrier);
+    for unit in [fighter, bomber] {
+        sim.game
+            .systems
+            .air
+            .aircraft
+            .insert(unit, air::Aircraft { base, patrol: None });
+    }
+    let enemy = add(&mut sim, PlayerId(1), "galley", target);
+    sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
+
+    let bomber_alert = Command::AlertUnit { unit: bomber };
+    let before = sim.snapshot_json().unwrap();
+    assert!(!sim.decision().legal_commands.contains(&bomber_alert));
+    assert!(sim.execute(OWNER, bomber_alert).is_err());
+    assert_eq!(before, sim.snapshot_json().unwrap());
+
+    sim.execute(OWNER, Command::AlertUnit { unit: fighter })
+        .unwrap();
+    assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+    assert!(!enemy_disclosed(&sim, enemy));
+    sim.execute(
+        OWNER,
+        Command::MoveUnit {
+            unit: carrier,
+            to: next,
+        },
+    )
+    .unwrap();
+    assert!(enemy_disclosed(&sim, enemy));
+    assert!(!visibility::unit_spots(
+        &sim.rules, &sim.game, fighter, enemy
+    ));
+    let unit = sim.game.units.get(fighter).unwrap();
+    assert_eq!(unit.plot, next);
+    assert_eq!(unit.standing_order, StandingOrder::None);
+    assert_eq!(unit.activity, UnitActivity::Idle);
+    assert_eq!(
+        sim.game.systems.air.aircraft[&fighter],
+        air::Aircraft { base, patrol: None }
+    );
+}
+
+#[test]
+fn explicit_wake_strike_and_patrol_clear_grounded_fighter_alert() {
+    let mut sim = fixture();
+    let [home, patrol, _, _, _, target, watcher] =
+        isolated_air_alert_line(&mut sim, Terrain::Grassland);
+    add(&mut sim, OWNER, "warrior", patrol);
+    add(&mut sim, OWNER, "warrior", watcher);
+    let fighter = airstrip_fighter(&mut sim, home);
+    let base = Base::Airstrip(home);
+    let enemy = add(&mut sim, PlayerId(1), "warrior", target);
+    sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
+    let alert = Command::AlertUnit { unit: fighter };
+    sim.execute(OWNER, alert.clone()).unwrap();
+    assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+    sim.execute(OWNER, Command::WakeUnit { unit: fighter })
+        .unwrap();
+    let unit = sim.game.units.get(fighter).unwrap();
+    assert_eq!(unit.standing_order, StandingOrder::None);
+    assert_eq!(unit.movement, MovementPoints::ZERO);
+    assert_eq!(unit.attacks_remaining, 1);
+    assert_eq!(unit.activity, UnitActivity::Idle);
+
+    for (order, activity, patrol) in [
+        (
+            air::Command::Strike {
+                unit: fighter,
+                target: air::Target::Unit(enemy),
+            },
+            UnitActivity::Attacked,
+            None,
+        ),
+        (
+            air::Command::Patrol {
+                unit: fighter,
+                plot: patrol,
+            },
+            UnitActivity::Active,
+            Some(patrol),
+        ),
+    ] {
+        activate(&mut sim);
+        sim.execute(OWNER, alert.clone()).unwrap();
+        activate(&mut sim);
+        assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+        sim.execute(OWNER, Command::System(SystemCommand::Air(order)))
+            .unwrap();
+        let unit = sim.game.units.get(fighter).unwrap();
+        assert_eq!(unit.standing_order, StandingOrder::None);
+        assert_eq!(unit.activity, activity);
+        assert_eq!(
+            sim.game.systems.air.aircraft[&fighter],
+            air::Aircraft { base, patrol }
+        );
+    }
+    assert!(
+        sim.execute(OWNER, Command::WakeUnit { unit: fighter })
+            .is_err()
+    );
+    assert_eq!(sim.game.systems.air.aircraft[&fighter].patrol, Some(patrol));
 }
 
 #[test]
