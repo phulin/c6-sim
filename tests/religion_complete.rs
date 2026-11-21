@@ -884,10 +884,18 @@ fn observed_religion_choices_do_not_read_foreign_unit_faith_or_rng() {
     let faith = found(&r, &mut g, a);
     let own = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
     let enemy = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(faith), 3);
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
     let state = serde_json::to_value(&g).unwrap();
     let first = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
     let choices = religion::action_options(&r, &first);
-    assert!(choices.iter().any(|f|matches!(f.availability,Availability::Conditional{..})&&matches!(&f.choices,ActionFamily::Religion(commands) if commands.contains(&Command::TheologicalCombat{attacker:own,defender:enemy}))));
+    let attack = Command::TheologicalCombat {
+        attacker: own,
+        defender: enemy,
+    };
+    assert!(choices.iter().any(|f| {
+        matches!(f.availability, Availability::Conditional { .. })
+            && matches!(&f.choices, ActionFamily::Religion(commands) if commands.contains(&attack))
+    }));
     assert_eq!(state, serde_json::to_value(&g).unwrap());
     let u = g.units.get_mut(enemy).unwrap();
     u.religion = None;

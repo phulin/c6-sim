@@ -209,6 +209,168 @@ fn theology_at_peace_uses_only_gameplay_rng_and_replays() {
     );
     assert!(!g.units.contains(defender));
 }
+
+fn theological_combat_fixture() -> (c6_sim::rules::Ruleset, Game, UnitId, UnitId) {
+    let (rules, mut game, home, _) = fixture();
+    let faith = found(&rules, &mut game, home);
+    let rival = game.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        name: "Rival".into(),
+        ..Default::default()
+    });
+    let from = PlotId(10);
+    let to = PlotId(11);
+    for plot in [from, to] {
+        *game.board.get_mut(plot).unwrap() = Plot {
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        };
+    }
+    assert!(game.board.set_river(from, to, false));
+    assert!(game.board.set_cliff(from, to, false));
+    let attacker = add_unit(&mut game, PlayerId(0), from, "apostle", Some(faith), 3);
+    let defender = add_unit(&mut game, PlayerId(1), to, "missionary", Some(rival), 3);
+    (rules, game, attacker, defender)
+}
+
+#[track_caller]
+fn check_theological_engagement(
+    rules: &c6_sim::rules::Ruleset,
+    game: &mut Game,
+    command: &Command,
+    expected: bool,
+) {
+    use c6_sim::action_space::{ActionFamily, Availability};
+    let actor = PlayerId(0);
+    c6_sim::visibility::refresh_visibility(rules, game);
+    let observation = c6_sim::visibility::observe_with_rules(rules, game, actor).unwrap();
+    let options = religion::action_options(rules, &observation);
+    let option = options.iter().find(|family| {
+        matches!(&family.choices, ActionFamily::Religion(commands) if commands.contains(command))
+    });
+    assert_eq!(option.is_some(), expected, "observed combat action");
+    if let Some(option) = option {
+        assert!(matches!(
+            option.availability,
+            Availability::Conditional { .. }
+        ));
+    }
+    assert_eq!(
+        religion::validate(rules, game, actor, command).is_ok(),
+        expected,
+        "checked combat action"
+    );
+    assert_eq!(
+        religion::legal_commands(rules, game, actor).contains(command),
+        expected,
+        "live command enumeration"
+    );
+}
+
+#[test]
+fn theology_requires_the_direct_terrain_price_and_a_distinct_adjacent_tile() {
+    use c6_sim::{MovementPoints, RouteTier};
+    let (rules, mut game, attacker, defender) = theological_combat_fixture();
+    let from = PlotId(10);
+    let to = PlotId(11);
+    let command = Command::TheologicalCombat { attacker, defender };
+    game.board.get_mut(to).unwrap().hills = true;
+    // Ordinary movement can spend an entire insufficient allowance on one step.
+    let unit = game.units.get_mut(attacker).unwrap();
+    unit.movement = MovementPoints::ONE;
+    unit.movement_start = Some(MovementPoints::ONE);
+    check_theological_engagement(&rules, &mut game, &command, false);
+    let before = game.rng.clone();
+    assert!(
+        religion::apply(&rules, &mut game, PlayerId(0), command.clone())[0]
+            .starts_with("rejected religion command")
+    );
+    assert_eq!(game.rng, before);
+    game.units.get_mut(attacker).unwrap().movement = MovementPoints::from_whole(2);
+    check_theological_engagement(&rules, &mut game, &command, true);
+
+    game.board.get_mut(to).unwrap().hills = false;
+    assert!(game.board.set_river(from, to, true));
+    check_theological_engagement(&rules, &mut game, &command, false);
+    game.units.get_mut(attacker).unwrap().movement = MovementPoints::from_whole(3);
+    check_theological_engagement(&rules, &mut game, &command, true);
+    let faith = game.units.get(attacker).unwrap().religion.unwrap();
+    let beliefs = &mut game.world.religions.get_mut(faith).unwrap().beliefs;
+    beliefs.insert("missionary_zeal".into());
+    game.units.get_mut(attacker).unwrap().movement = MovementPoints::ONE;
+    check_theological_engagement(&rules, &mut game, &command, true);
+    for plot in [from, to] {
+        game.board.get_mut(plot).unwrap().road = RouteTier::Industrial;
+    }
+    game.units.get_mut(attacker).unwrap().movement = MovementPoints::from_quarters(3);
+    check_theological_engagement(&rules, &mut game, &command, true);
+    game.units.get_mut(defender).unwrap().plot = from;
+    check_theological_engagement(&rules, &mut game, &command, false);
+}
+
+#[test]
+fn theology_shore_attacks_require_embarkation_and_advance_on_defeat() {
+    use c6_sim::{
+        MovementPoints,
+        engine::{self, Simulator},
+        systems::SystemCommand,
+    };
+    let (rules, mut game, attacker, defender) = theological_combat_fixture();
+    let from = PlotId(10);
+    let to = PlotId(11);
+    let actor = PlayerId(0);
+    let command = Command::TheologicalCombat { attacker, defender };
+    game.board.get_mut(to).unwrap().terrain = Terrain::Coast;
+    let target = game.units.get_mut(defender).unwrap();
+    target.embarked = true;
+    target.hp = 1;
+    check_theological_engagement(&rules, &mut game, &command, false);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("shipbuilding".into());
+    game.units.get_mut(attacker).unwrap().movement = MovementPoints::from_whole(2);
+    check_theological_engagement(&rules, &mut game, &command, false);
+    game.units.get_mut(attacker).unwrap().movement = MovementPoints::from_whole(3);
+    check_theological_engagement(&rules, &mut game, &command, true);
+
+    game.board.get_mut(from).unwrap().hills = true;
+    assert!(game.board.set_cliff(from, to, true));
+    check_theological_engagement(&rules, &mut game, &command, false);
+    assert!(game.board.set_cliff(from, to, false));
+    game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
+    game.units.get_mut(attacker).unwrap().embarked = true;
+    check_theological_engagement(&rules, &mut game, &command, false);
+
+    for (embarked_before, embarked_after) in [(false, true), (true, false)] {
+        let mut candidate = game.clone();
+        for (plot, water) in [(from, embarked_before), (to, embarked_after)] {
+            candidate.board.get_mut(plot).unwrap().terrain = if water {
+                Terrain::Coast
+            } else {
+                Terrain::Grassland
+            };
+        }
+        candidate.units.get_mut(attacker).unwrap().embarked = embarked_before;
+        candidate.units.get_mut(defender).unwrap().embarked = embarked_after;
+        check_theological_engagement(&rules, &mut candidate, &command, true);
+        let mut sim = Simulator {
+            rules: std::sync::Arc::new(rules.clone()),
+            game: candidate,
+        };
+        sim.execute(
+            actor,
+            engine::Command::System(SystemCommand::Religion(command.clone())),
+        )
+        .unwrap();
+        assert!(!sim.game.units.contains(defender));
+        let survivor = sim.game.units.get(attacker).unwrap();
+        assert_eq!(survivor.plot, to);
+        assert_eq!(survivor.embarked, embarked_after);
+        assert_eq!(survivor.movement, MovementPoints::ZERO);
+    }
+}
 #[test]
 fn conversion_persists_across_capture_growth_and_drives_victory() {
     let (r, mut g, a, b) = fixture();

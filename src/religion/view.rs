@@ -231,26 +231,14 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<Observat
             .filter(|(id, _)| crate::congress::can_condemn_at_peace(game, actor, *id))
             .map(|(id, _)| id)
             .collect(),
-        visible_sanctuaries: game
-            .board
-            .plots
+        visible_sanctuaries: p
+            .visible
             .iter()
-            .enumerate()
-            .filter_map(|(i, t)| {
-                let plot = PlotId(i as u32);
-                if !p.visible.contains(&plot) {
-                    return None;
-                }
-                (t.city
-                    .and_then(|id| game.cities.get(id))
-                    .is_some_and(|c| c.owner != actor)
-                    || t.district
-                        .and_then(|id| game.districts.get(id))
-                        .is_some_and(|d| {
-                            district_is(rules, &d.kind, "encampment")
-                                && game.cities.get(d.city).is_some_and(|c| c.owner != actor)
-                        }))
-                .then_some(plot)
+            .copied()
+            .filter(|&plot| {
+                game.board
+                    .get(plot)
+                    .is_some_and(|tile| theological_sanctuary(rules, game, actor, tile))
             })
             .collect(),
     })
@@ -472,8 +460,7 @@ pub fn action_options(
             continue;
         }
         let can_condemn = promotions::can_condemn_with(rules, u);
-        let can_attack =
-            matches!(u.kind.as_str(), "apostle" | "inquisitor") && u.religion.is_some();
+        let can_attack = theological_attacker_ready(u);
         if !can_condemn && !can_attack {
             continue;
         }
@@ -508,11 +495,11 @@ pub fn action_options(
                 }
             }
             if can_attack
-                && near(u.plot, t.plot)
-                && t.hp > 0
-                && !(u.embarked && t.embarked)
                 && !v.religious_allies.contains(&t.owner)
                 && !v.visible_sanctuaries.contains(&t.plot)
+                && theological_engagement(u, t.owner, &t.kind, t.hp, t.embarked, || {
+                    crate::query::movement::observed_direct_terrain_price(rules, o, *id, u, t.plot)
+                })
             {
                 add(
                     Command::TheologicalCombat {

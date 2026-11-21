@@ -77,6 +77,15 @@ struct StepTerrain<'a> {
     from_deck: bool,
 }
 
+impl StepTerrain<'_> {
+    fn direct_entry_allowed(&self, capabilities: &super::MovementCapabilities) -> bool {
+        self.natural_wonder
+            .is_none_or(|wonder| crate::geography::definition(wonder).passable)
+            && !(self.from_deck && !super::is_water(self.to) && !self.deck_edge)
+            && (self.deck_edge || super::terrain_entry_allowed(capabilities, self.to))
+    }
+}
+
 pub(crate) fn unique_terrain_discount(unit: &Unit, plot: &Plot) -> bool {
     matches!(unit.kind.as_str(), "oromo_cavalry" | "khevsur") && plot.hills
         || unit.kind == "ngao_mbeba" && wooded(plot)
@@ -227,6 +236,26 @@ pub(super) fn truth_cost(
         cost = cost.combine(member_cost(rules, game, peer, to, false)?.0);
     }
     Ok(cost.price)
+}
+
+/// Nominal price of a passable adjacent terrain edge, before occupancy and borders.
+pub(crate) fn direct_terrain_price(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+) -> Option<MovementPoints> {
+    let unit = game.units.get(id)?;
+    if game.board.distance(unit.plot, to) != Some(1)
+        || crate::cliffs::blocked_for(rules, game, unit, to)
+    {
+        return None;
+    }
+    let capabilities = super::movement_capabilities(rules, game, id)?;
+    let profile = cost_profile(rules, game, id)?;
+    let step = truth_step_terrain(rules, game, unit, to, capabilities.domain).ok()?;
+    step.direct_entry_allowed(&capabilities)
+        .then(|| step_cost(unit, profile, &step, false).price)
 }
 
 pub(crate) struct MemberStep {
@@ -501,21 +530,7 @@ fn member_cost_for(
     if entry == Entry::Known(Landing::Blocked) {
         return Err("destination is impassable, closed, or occupied".into());
     }
-    let from = game.board.get(unit.plot).ok_or("unknown origin")?;
-    let destination = game.board.get(to).ok_or("unknown destination")?;
-    let step = StepTerrain {
-        from,
-        to: destination,
-        river_crossing: game.board.is_river_crossing(unit.plot, to),
-        natural_wonder: crate::geography::natural_wonder_at(game, to).map(|(_, kind)| kind),
-        embark_facility: embark_facility(game, from) || embark_facility(game, destination),
-        deck_edge: definition.domain == Domain::Land
-            && !unit.embarked
-            && crate::bridges::land_edge(rules, game, unit.plot, to),
-        from_deck: definition.domain == Domain::Land
-            && !unit.embarked
-            && crate::bridges::deck(rules, game, unit.plot),
-    };
+    let step = truth_step_terrain(rules, game, unit, to, definition.domain)?;
     // Zone of control affects the actual remainder, never affordability.
     let zone_of_control = profile.affected_by_zone_of_control
         && super::zone_of_control_for_domain(
@@ -551,6 +566,30 @@ fn member_cost_for(
         },
         entry,
     ))
+}
+
+fn truth_step_terrain<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    unit: &Unit,
+    to: PlotId,
+    domain: Domain,
+) -> Result<StepTerrain<'a>, &'static str> {
+    let from = game.board.get(unit.plot).ok_or("unknown origin")?;
+    let destination = game.board.get(to).ok_or("unknown destination")?;
+    Ok(StepTerrain {
+        from,
+        to: destination,
+        river_crossing: game.board.is_river_crossing(unit.plot, to),
+        natural_wonder: crate::geography::natural_wonder_at(game, to).map(|(_, kind)| kind),
+        embark_facility: embark_facility(game, from) || embark_facility(game, destination),
+        deck_edge: domain == Domain::Land
+            && !unit.embarked
+            && crate::bridges::land_edge(rules, game, unit.plot, to),
+        from_deck: domain == Domain::Land
+            && !unit.embarked
+            && crate::bridges::deck(rules, game, unit.plot),
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -792,7 +831,45 @@ fn observed_step_cost_with_profile(
     if !adjacent && tunnel() {
         return Some(tunnel_cost);
     }
-    let step = StepTerrain {
+    let step = observed_step_terrain(rules, observation, unit, to, profile)?;
+    let ordinary = step_cost(unit, profile, &step, false);
+    if ordinary.price > MovementPoints::from_whole(2) && tunnel() {
+        Some(tunnel_cost)
+    } else {
+        Some(ordinary)
+    }
+}
+
+/// The same adjacent terrain price, using the actor's movement and tile facts.
+pub(crate) fn observed_direct_terrain_price(
+    rules: &Ruleset,
+    observation: &Observation,
+    id: UnitId,
+    unit: &Unit,
+    to: PlotId,
+) -> Option<MovementPoints> {
+    let geometry = HexGeometry::new(observation.width, observation.height, observation.wrap_x)?;
+    if geometry.distance(unit.plot, to) != Some(1)
+        || !observation.visible.contains(&to)
+        || crate::cliffs::observed_blocked(rules, observation, id, unit, to)
+    {
+        return None;
+    }
+    let capabilities = observation.unit_movement.get(&id)?;
+    let profile = *observation.movement_cost_profiles.get(&id)?;
+    let step = observed_step_terrain(rules, observation, unit, to, profile)?;
+    step.direct_entry_allowed(capabilities)
+        .then(|| step_cost(unit, profile, &step, false).price)
+}
+
+fn observed_step_terrain<'a>(
+    rules: &Ruleset,
+    observation: &'a Observation,
+    unit: &Unit,
+    to: PlotId,
+    profile: MovementCostProfile,
+) -> Option<StepTerrain<'a>> {
+    Some(StepTerrain {
         from: observation.known_tiles.get(&unit.plot)?,
         to: observation.known_tiles.get(&to)?,
         river_crossing: observation
@@ -812,13 +889,7 @@ fn observed_step_cost_with_profile(
         from_deck: !profile.naval
             && !unit.embarked
             && crate::bridges::observed_deck(rules, observation, unit.plot),
-    };
-    let ordinary = step_cost(unit, profile, &step, false);
-    if ordinary.price > MovementPoints::from_whole(2) && tunnel() {
-        Some(tunnel_cost)
-    } else {
-        Some(ordinary)
-    }
+    })
 }
 
 #[derive(Clone, Copy)]

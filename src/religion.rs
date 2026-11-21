@@ -249,6 +249,43 @@ fn holy_site(rules: &Ruleset, game: &Game, city: CityId) -> bool {
 fn religious_kind(kind: &str) -> bool {
     matches!(kind, "apostle" | "missionary" | "inquisitor" | "guru")
 }
+
+fn theological_attacker_ready(unit: &Unit) -> bool {
+    matches!(unit.kind.as_str(), "apostle" | "inquisitor")
+        && unit.hp > 0
+        && unit.attacks_remaining > 0
+        && !unit.movement.is_empty()
+        && unit.religion.is_some()
+}
+
+fn theological_engagement(
+    attacker: &Unit,
+    defender_owner: PlayerId,
+    defender_kind: &str,
+    defender_hp: i32,
+    defender_embarked: bool,
+    edge_price: impl FnOnce() -> Option<crate::MovementPoints>,
+) -> bool {
+    attacker.owner != defender_owner
+        && religious_kind(defender_kind)
+        && defender_hp > 0
+        && !(attacker.embarked && defender_embarked)
+        && edge_price().is_some_and(|price| price <= attacker.movement)
+}
+
+fn theological_sanctuary(rules: &Ruleset, game: &Game, actor: PlayerId, tile: &Plot) -> bool {
+    tile.city
+        .and_then(|id| game.cities.get(id))
+        .is_some_and(|c| c.owner != actor)
+        || tile
+            .district
+            .and_then(|id| game.districts.get(id))
+            .is_some_and(|d| {
+                district_is(rules, &d.kind, "encampment")
+                    && game.cities.get(d.city).is_some_and(|c| c.owner != actor)
+            })
+}
+
 fn unit<'a>(
     game: &'a Game,
     actor: PlayerId,
@@ -436,36 +473,20 @@ pub fn validate(
         Command::TheologicalCombat { attacker, defender } => {
             let a = unit(game, actor, *attacker, None)?;
             let b = game.units.get(*defender).ok_or("unknown defender")?;
-            let inquisitor_ok = a.kind == "inquisitor";
-            if !(a.kind == "apostle" || inquisitor_ok)
-                || a.attacks_remaining == 0
-                || a.movement.is_empty()
-                || a.religion.is_none()
-                || b.hp <= 0
+            if !theological_attacker_ready(a)
+                || !p.visible.contains(&b.plot)
                 || b.religion.is_none()
                 || a.religion == b.religion
-                || a.owner == b.owner
                 || crate::diplomacy::alliance_no_religious_pressure(game, a.owner, b.owner)
-                || (a.embarked && b.embarked)
-                || game.board.get(b.plot).is_some_and(|p| {
-                    p.city
-                        .and_then(|id| game.cities.get(id))
-                        .is_some_and(|c| c.owner != actor)
-                        || p.district
-                            .and_then(|id| game.districts.get(id))
-                            .is_some_and(|d| {
-                                district_is(rules, &d.kind, "encampment")
-                                    && game.cities.get(d.city).is_some_and(|c| c.owner != actor)
-                            })
+                || game
+                    .board
+                    .get(b.plot)
+                    .is_some_and(|tile| theological_sanctuary(rules, game, actor, tile))
+                || !theological_engagement(a, b.owner, &b.kind, b.hp, b.embarked, || {
+                    crate::query::movement::direct_terrain_price(rules, game, *attacker, b.plot)
                 })
-                || !matches!(
-                    b.kind.as_str(),
-                    "missionary" | "apostle" | "guru" | "inquisitor"
-                )
-                || !near(game, a.plot, b.plot, 1)
-                || !p.visible.contains(&b.plot)
             {
-                return Err("adjacent visible opposing religious unit and apostle/inquisitor attack required".into());
+                return Err("reachable visible opposing religious unit and ready apostle or inquisitor required".into());
             }
         }
         Command::Purchase { city, kind } => purchase_allowed(rules, game, actor, *city, kind)?,
@@ -938,8 +959,11 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             game.units.get_mut(defender).unwrap().hp -= damage;
             if game.units.get(defender).unwrap().hp <= 0 && game.units.get(attacker).unwrap().hp > 0
             {
-                game.units.get_mut(attacker).unwrap().mark_activity();
-                game.units.get_mut(attacker).unwrap().plot = b.plot;
+                let embarked = crate::bridges::embarked_after(rules, game, &a, b.plot);
+                let u = game.units.get_mut(attacker).unwrap();
+                u.mark_activity();
+                u.plot = b.plot;
+                u.embarked = embarked;
             }
             for (id, loser, winner) in [(attacker, &a, &b), (defender, &b, &a)] {
                 if game.units.get(id).is_some_and(|u| u.hp <= 0) {
@@ -1219,16 +1243,13 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
                 }
             }
         }
-        if u.attacks_remaining > 0
-            && !u.movement.is_empty()
-            && matches!(u.kind.as_str(), "apostle" | "inquisitor")
-        {
+        if theological_attacker_ready(u) {
             for (defender, v) in game
                 .units
                 .iter()
                 .filter(|(_, v)| p.visible.contains(&v.plot))
             {
-                if near(game, u.plot, v.plot, 1) {
+                if game.board.distance(u.plot, v.plot) == Some(1) {
                     out.push(Command::TheologicalCombat {
                         attacker: id,
                         defender,
