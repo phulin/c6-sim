@@ -321,6 +321,7 @@ fn building_dependent_envoy_tiers() {
     g.players.get_mut(PlayerId(0)).unwrap().envoys.insert(cs, 6);
     assert_eq!(d::envoy_city_yield_amount(&r, &g, c, cs), 0);
     let district = g.districts.insert(District {
+        fortification: None,
         layout: Default::default(),
         city: c,
         kind: "campus".into(),
