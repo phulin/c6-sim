@@ -251,6 +251,7 @@ fn cancelled_captured_and_dead_traders_never_pay() {
 fn city_queries_and_owned_income_aggregate_remain_actual() {
     let (r, mut g, a, b, u) = fixture(5);
     foreign(&mut g, b);
+    g.cities.get_mut(b).unwrap().amenities_bonus = 1;
     leader(&mut g, 0, "poundmaker");
     leader(&mut g, 1, "cleopatra");
     improvements(&mut g, b);
@@ -312,6 +313,7 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
     use std::sync::Arc;
     let (mut r, mut g, a, b, u) = fixture(5);
     foreign(&mut g, b);
+    g.cities.get_mut(b).unwrap().amenities_bonus = 1;
     // A custom definition proves behavior follows installed rules, not names.
     r.leaders
         .get_mut("teddy_roosevelt")

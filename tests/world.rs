@@ -271,6 +271,7 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
         .next()
         .map(|(id, c)| (id, c.owner))
         .unwrap();
+    game.cities.get_mut(city).unwrap().amenities_bonus = 1;
     let before = query::city_yields(&rules, &game, city);
     let housing = query::housing(&rules, &game, city);
     game.players

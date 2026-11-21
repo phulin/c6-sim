@@ -209,6 +209,7 @@ fn adoption_current_slots_and_removed_placeholders() {
 fn autocracy_counted_buildings_and_target_only_production() {
     let (mut s, c, plots) = fixture(Ruleset::stock());
     neutral(&mut s);
+    s.game.cities.get_mut(c).unwrap().amenities_bonus = -1;
     let plaza = district(&mut s, c, plots[0], "government_plaza");
     let quarter = district(&mut s, c, plots[1], "diplomatic_quarter");
     s.game
@@ -323,7 +324,7 @@ fn assigned_vs_established_governor_and_population_clauses() {
         let (mut s, c, _) = fixture(Ruleset::stock());
         neutral(&mut s);
         s.game.cities.get_mut(c).unwrap().population = 3;
-        s.game.cities.get_mut(c).unwrap().amenities_bonus = -1;
+        s.game.cities.get_mut(c).unwrap().amenities_bonus = 0;
         // Compare inherent clauses independently of Communism's separate empire Science modifier.
         Arc::make_mut(&mut s.rules)
             .governments

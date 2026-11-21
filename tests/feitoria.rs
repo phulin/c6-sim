@@ -351,6 +351,7 @@ fn normal_pillage_repair_permanence_and_city_transfer() {
     };
     use std::sync::Arc;
     let (r, mut g, _, b, u, nau) = fixture();
+    g.cities.get_mut(b).unwrap().amenities_bonus = 1;
     let host_before = c6_sim::query::city_yields(&r, &g, b);
     build(&r, &mut g, nau, 6);
     let host_after = c6_sim::query::city_yields(&r, &g, b);

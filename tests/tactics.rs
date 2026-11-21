@@ -142,6 +142,7 @@ fn buildings_pillaged_before_district_and_persist_repair() {
         founder: owner,
         plot: center,
         population: 1,
+        amenities_bonus: 1,
         loyalty: 100,
         hp: 200,
         territory: [center, campus].into(),

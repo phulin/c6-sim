@@ -107,6 +107,7 @@ fn delta(r: &Ruleset, g: &Game, city: CityId) -> Yields {
 #[test]
 fn every_represented_feature_has_yields_and_unworked_flight_tourism() {
     let (rules, mut g, city, _) = fixture();
+    g.cities.get_mut(city).unwrap().amenities_bonus = 1;
     for feature in [
         Feature::Woods,
         Feature::Rainforest,

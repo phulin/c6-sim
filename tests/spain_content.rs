@@ -1468,8 +1468,8 @@ fn actual_supported_conquistador_attack_uses_bonus_without_extra_rng() {
 fn worked_mission_collected_in_actual_owner_settlement() {
     let (r, mut g, c) = scenario();
     let plot = PlotId(56);
-    // Neutral happiness: isolate the installed Mission from the shared -10% unhappy modifier.
-    g.cities.get_mut(c[1]).unwrap().amenities_bonus = 2;
+    // Keep the six-population city Content to isolate the Mission's yields.
+    g.cities.get_mut(c[1]).unwrap().amenities_bonus = 3;
     g.systems.geography.continents.insert(plot, ContinentId(1));
     mission(&mut g, c[1], plot, "mission");
     g.players
