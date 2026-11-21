@@ -39,8 +39,13 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 35, matching installed definitions
-and mechanics revision 56. Older contracts reject explicitly. These JSON
+and mechanics revision 57. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
+
+Mechanics revision 57 adds a saved list of waiting city Production orders in
+`ProductionBank.queue`. An empty list can be omitted. The active item is still
+stored in `City.production`. The revision also covers the ordinary Disaster
+Intensity setting, Military Alliance sight sharing, and Airstrip admission.
 
 Schema 24 adds `diplomacy::Quest::DestroyBarbarianOutpost(PlotId)` and
 `diplomacy::State.quest_failed_era`, distinct from successful quest history.
