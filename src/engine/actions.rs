@@ -1692,16 +1692,18 @@ pub(super) fn complete_production(
         }
         Production::Building(k) => {
             let d = &rules.buildings[&k];
-            let district = game
+            let hydroelectric = k == "hydroelectric_dam";
+            let mut districts = game
                 .cities
                 .get(city)
                 .unwrap()
                 .districts
                 .iter()
                 .copied()
-                .find(|id| {
+                .filter(|id| {
                     game.districts.get(*id).is_some_and(|d2| {
                         crate::production::district_completed(d2)
+                            && (!hydroelectric || !d2.pillaged)
                             && civilization::is_kind(
                                 rules,
                                 ContentKind::District,
@@ -1709,8 +1711,13 @@ pub(super) fn complete_production(
                                 &d.district,
                             )
                     })
-                })
-                .unwrap();
+                });
+            let district = if hydroelectric {
+                districts.min()
+            } else {
+                districts.next()
+            }
+            .unwrap();
             game.districts
                 .get_mut(district)
                 .unwrap()
@@ -1760,7 +1767,7 @@ pub(super) fn complete_production(
                     let tile = game.board.get_mut(plot).unwrap();
                     tile.district = Some(id);
                     tile.improvement = None;
-                    if !preserve_feature {
+                    if !preserve_feature && tile.feature != Some(Feature::Floodplains) {
                         crate::vegetation::remove(tile);
                     }
                     if tile.resource.as_ref().is_some_and(|key| {
@@ -1773,6 +1780,9 @@ pub(super) fn complete_production(
                     id
                 }
             };
+            if kind == "dam" {
+                crate::environment::on_dam_completed(rules, game, plot);
+            }
             crate::fortifications::completed_district(rules, game, id);
             let player = game.players.get(actor).unwrap();
             if player.kind == PlayerKind::Major && !game.world.start_era.is_ancient() {
@@ -2013,7 +2023,9 @@ fn found_city(
     tile.city = Some(city);
     tile.district = Some(district);
     tile.improvement = None;
-    crate::vegetation::remove(tile);
+    if tile.feature != Some(Feature::Floodplains) {
+        crate::vegetation::remove(tile);
+    }
     crate::capital::city_founded(game, actor, city);
     remove_unit(rules, game, settler);
     if opening_settler {

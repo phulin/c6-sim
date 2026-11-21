@@ -824,7 +824,14 @@ pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> Environment
             .hazards
             .iter()
             .filter(|(id, _)| p.is_some_and(|p| p.visible.contains(id)))
-            .map(|(id, h)| (*id, h.clone()))
+            .map(|(&plot, hazard)| {
+                let mut visible = hazard.clone();
+                if visible.river_floods > 0 {
+                    visible.fertility.faith = plot_yield_adjustment(game, plot).faith;
+                    visible.river_floods = 0;
+                }
+                (plot, visible)
+            })
             .collect(),
         era: game.systems.environment.eras.get(&actor).cloned(),
         available_dedications: available_dedications(game.world.era),

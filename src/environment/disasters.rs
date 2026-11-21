@@ -1,4 +1,5 @@
 use super::*;
+use crate::hex::{Board, HexGeometry};
 
 /// Setup level for naturally scheduled disasters. The saved representation
 /// matches the 0–4 setup scale.
@@ -98,7 +99,9 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
         return false;
     };
     match kind {
-        DisasterKind::Flood => p.river || p.feature == Some(Feature::Floodplains),
+        DisasterKind::Flood => {
+            floodplain(p) || (p.river && floodable_land(p) && !has_river_edge(&game.board, id))
+        }
         DisasterKind::Drought => {
             if !drought_bare_flat(p) || p.river {
                 return false;
@@ -171,29 +174,26 @@ pub fn disaster_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {
     }
     result
 }
-/// Flood footprints follow a connected river/floodplain corridor; forest fires
-/// follow connected woodland. Drought and moving weather use bounded adjacent footprints.
+/// Footprint at ordinary severity. Forest fires follow connected woodland,
+/// while drought and moving weather use bounded adjacent footprints.
 pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) -> Vec<PlotId> {
+    if kind == DisasterKind::Flood {
+        return river_flood(game, epicenter, 2).0;
+    }
     if kind == DisasterKind::Drought && !game.board.get(epicenter).is_some_and(drought_terrain) {
         return Vec::new();
     }
     let mut ids = BTreeSet::from([epicenter]);
-    if matches!(kind, DisasterKind::Flood | DisasterKind::ForestFire) {
+    if kind == DisasterKind::ForestFire {
         let mut frontier = vec![epicenter];
         while let Some(id) = frontier.pop() {
             for n in game.board.neighbors(id) {
                 if ids.len() >= 12 {
                     break;
                 }
-                let eligible = match kind {
-                    DisasterKind::Flood => game
-                        .board
-                        .get(n)
-                        .is_some_and(|p| p.river || p.feature == Some(Feature::Floodplains)),
-                    _ => game.board.get(n).is_some_and(|p| {
-                        matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
-                    }),
-                };
+                let eligible = game.board.get(n).is_some_and(|p| {
+                    matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
+                });
                 if eligible && ids.insert(n) {
                     frontier.push(n);
                 }
@@ -205,7 +205,6 @@ pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) ->
     ids.into_iter()
         .filter(|id| {
             game.board.get(*id).is_some_and(|p| match kind {
-                DisasterKind::Flood => p.river || p.feature == Some(Feature::Floodplains),
                 DisasterKind::Drought => drought_terrain(p),
                 DisasterKind::ForestFire => {
                     matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
@@ -432,36 +431,202 @@ pub fn flood_at(game: &Game, plot: PlotId) -> bool {
         })
 }
 
-/// Connected river/floodplain corridor, with deterministic fallback for custom
-/// maps that expose the coarse `Plot.river` flag instead of named river IDs.
-pub fn river_corridor(game: &Game, start: PlotId) -> BTreeSet<PlotId> {
+fn floodable_land(plot: &Plot) -> bool {
+    !plot.hills && plot.terrain != Terrain::Mountain && !crate::query::is_water(plot)
+}
+
+pub(crate) fn floodplain(plot: &Plot) -> bool {
+    plot.feature == Some(Feature::Floodplains) && floodable_land(plot)
+}
+
+pub(crate) type RiverEdge = (PlotId, PlotId);
+
+fn river_edge(a: PlotId, b: PlotId) -> RiverEdge {
+    (a.min(b), a.max(b))
+}
+
+fn has_river_edge(board: &Board, plot: PlotId) -> bool {
+    let mut neighbors = [PlotId(0); 6];
+    board
+        .geometry()
+        .neighbors_into(plot, &mut neighbors)
+        .iter()
+        .any(|&other| board.is_river_crossing(plot, other))
+}
+
+/// Each end of a river edge shares a vertex with the next hex side on
+/// either bank. Resolve directions before wrapping coordinates.
+pub(crate) fn edges_sharing_river_vertex(
+    geometry: HexGeometry,
+    (a, b): RiverEdge,
+) -> impl Iterator<Item = RiverEdge> {
+    [(a, b), (b, a)]
+        .into_iter()
+        .flat_map(move |(bank, across)| {
+            let hex = geometry.hex(bank);
+            (0..6)
+                .filter(move |&side| {
+                    hex.is_some_and(|hex| geometry.id_at(hex.neighbor(side)) == Some(across))
+                })
+                .flat_map(|side| [(side + 5) % 6, (side + 1) % 6])
+                .filter_map(move |side| geometry.id_at(hex?.neighbor(side)))
+                .filter(move |&other| other != bank && other != across)
+                .map(move |other| river_edge(bank, other))
+        })
+}
+
+/// Without river names or flow directions, a confluence is a single river
+/// system. The least edge in each component identifies that system.
+pub(crate) struct RiverNetwork {
+    rivers: BTreeMap<RiverEdge, River>,
+    banks: BTreeMap<PlotId, BTreeMap<RiverEdge, usize>>,
+}
+
+#[derive(Default)]
+pub(crate) struct River {
+    pub(crate) edges: BTreeSet<RiverEdge>,
+    pub(crate) banks: BTreeSet<PlotId>,
+}
+
+impl RiverNetwork {
+    pub(crate) fn new(geometry: HexGeometry, edges: &BTreeSet<RiverEdge>) -> Self {
+        let mut visited = BTreeSet::new();
+        let mut rivers = BTreeMap::new();
+        let mut banks = BTreeMap::<PlotId, BTreeMap<RiverEdge, usize>>::new();
+        for &start in edges {
+            if !visited.insert(start) {
+                continue;
+            }
+            let mut river = River::default();
+            let mut queue = vec![start];
+            while let Some(edge) = queue.pop() {
+                river.edges.insert(edge);
+                for plot in [edge.0, edge.1] {
+                    river.banks.insert(plot);
+                    *banks.entry(plot).or_default().entry(start).or_default() += 1;
+                }
+                queue.extend(
+                    edges_sharing_river_vertex(geometry, edge)
+                        .filter(|edge| edges.contains(edge) && visited.insert(*edge)),
+                );
+            }
+            rivers.insert(start, river);
+        }
+        Self { rivers, banks }
+    }
+
+    /// A tile with several physical rivers belongs to the river occupying the
+    /// most sides. Stable component order breaks ties.
+    pub(crate) fn river_at(&self, plot: PlotId) -> Option<(RiverEdge, usize)> {
+        self.banks
+            .get(&plot)?
+            .iter()
+            .map(|(&river, &sides)| (river, sides))
+            .max_by_key(|&(river, sides)| (sides, std::cmp::Reverse(river)))
+    }
+
+    pub(crate) fn rivers_at(&self, plot: PlotId) -> impl Iterator<Item = RiverEdge> + '_ {
+        self.banks
+            .get(&plot)
+            .into_iter()
+            .flat_map(|rivers| rivers.keys().copied())
+    }
+
+    pub(crate) fn river(&self, id: RiverEdge) -> &River {
+        &self.rivers[&id]
+    }
+}
+
+pub(crate) fn on_dam_completed(rules: &Ruleset, game: &mut Game, plot: PlotId) {
+    let competing: Vec<_> = game
+        .districts
+        .iter()
+        .filter(|(_, d)| d.kind == "dam" && !crate::production::district_completed(d))
+        .map(|(id, d)| (id, d.plot))
+        .collect();
+    if competing.is_empty() {
+        return;
+    }
+    let network = RiverNetwork::new(game.board.geometry(), &game.board.river_edges);
+    let Some((river, _)) = network.river_at(plot) else {
+        return;
+    };
+    for (id, other) in competing {
+        if network.river_at(other).is_some_and(|(id, _)| id == river) {
+            crate::lifecycle::remove_district(rules, game, id);
+        }
+    }
+}
+
+fn legacy_river_eligible(board: &Board, plot: PlotId) -> bool {
+    board
+        .get(plot)
+        .is_some_and(|p| floodplain(p) || (p.river && floodable_land(p)))
+        && !has_river_edge(board, plot)
+}
+
+fn legacy_river_corridor(board: &Board, start: PlotId) -> BTreeSet<PlotId> {
+    if !legacy_river_eligible(board, start) {
+        return BTreeSet::new();
+    }
     let mut found = BTreeSet::from([start]);
     let mut queue = vec![start];
     while let Some(plot) = queue.pop() {
-        for next in game.board.neighbors(plot) {
-            if game
-                .board
-                .get(next)
-                .is_some_and(|p| p.river || p.feature == Some(Feature::Floodplains))
-                && found.insert(next)
-            {
+        for next in board.neighbors(plot) {
+            if legacy_river_eligible(board, next) && found.insert(next) {
                 queue.push(next);
             }
         }
     }
     found
 }
-pub fn river_flood_protection(game: &Game, plot: PlotId) -> (bool, bool) {
-    let corridor = river_corridor(game, plot);
+
+/// Banks of the selected river, including stretches without Floodplains.
+pub fn river_corridor(game: &Game, start: PlotId) -> BTreeSet<PlotId> {
+    let board = &game.board;
+    let network = RiverNetwork::new(board.geometry(), &board.river_edges);
+    let Some((river, _)) = network.river_at(start) else {
+        return legacy_river_corridor(board, start);
+    };
+    network
+        .river(river)
+        .banks
+        .iter()
+        .copied()
+        .filter(|&plot| network.river_at(plot).is_some_and(|(id, _)| id == river))
+        .collect()
+}
+
+fn flood_protection(game: &Game, corridor: &BTreeSet<PlotId>) -> (bool, bool) {
     let dam = game.districts.iter().any(|(_, d)| {
         d.kind == "dam" && crate::production::district_operational(d) && corridor.contains(&d.plot)
     });
-    let bath = game.board.ids().any(|id| {
-        corridor.contains(&id)
-            && game
-                .board
-                .get(id)
-                .is_some_and(|p| p.wonder.as_deref() == Some("great_bath"))
+    let bath = corridor.iter().any(|&id| {
+        game.board
+            .get(id)
+            .is_some_and(|p| p.wonder.as_deref() == Some("great_bath"))
     });
     (dam, bath)
+}
+
+pub fn river_flood_protection(game: &Game, plot: PlotId) -> (bool, bool) {
+    flood_protection(game, &river_corridor(game, plot))
+}
+
+pub(super) fn river_flood(
+    game: &Game,
+    start: PlotId,
+    severity: u32,
+) -> (Vec<PlotId>, (bool, bool)) {
+    let corridor = river_corridor(game, start);
+    let protection = flood_protection(game, &corridor);
+    let physical = has_river_edge(&game.board, start);
+    let mut affected: Vec<_> = corridor
+        .into_iter()
+        .filter(|&plot| !physical || game.board.get(plot).is_some_and(floodplain))
+        .collect();
+    affected.sort_unstable_by_key(|&plot| (game.board.distance(start, plot), plot));
+    affected.truncate(4 * severity as usize);
+    affected.sort_unstable();
+    (affected, protection)
 }

@@ -708,10 +708,10 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
         for p in &mut g.board.plots {
             p.terrain = terrain;
             p.river = kind == DisasterKind::Flood;
-            p.feature = if kind == DisasterKind::ForestFire {
-                Some(Feature::Woods)
-            } else {
-                None
+            p.feature = match kind {
+                DisasterKind::ForestFire => Some(Feature::Woods),
+                DisasterKind::Flood => Some(Feature::Floodplains),
+                _ => None,
             };
         }
         g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
@@ -759,6 +759,7 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
 fn dam_egypt_and_unit_civilization_immunity_block_damage() {
     let (r, mut g, p, c, d) = fixture();
     let plot = g.cities.get(c).unwrap().plot;
+    g.board.get_mut(plot).unwrap().feature = Some(Feature::Floodplains);
     g.players.get_mut(p).unwrap().civilization = "egypt".into();
     resolve_disaster(&r, &mut g, DisasterKind::Flood, plot, 3);
     assert!(!g.districts.get(d).unwrap().pillaged);
@@ -1067,12 +1068,13 @@ fn era_thresholds_remember_golden_dark_history_at_scaled_world_era_deadlines() {
 fn great_bath_protects_connected_river_and_adds_city_faith() {
     let (r, mut g, _, c, d) = fixture();
     let plot = g.cities.get(c).unwrap().plot;
+    g.board.get_mut(plot).unwrap().feature = Some(Feature::Floodplains);
     g.board.get_mut(plot).unwrap().wonder = Some("great_bath".into());
     g.world.wonders.insert("great_bath".into(), c);
     resolve_disaster(&r, &mut g, DisasterKind::Flood, plot, 3);
     assert!(!g.districts.get(d).unwrap().pillaged);
     assert_eq!(g.cities.get(c).unwrap().population, 6);
-    assert_eq!(g.systems.environment.hazards[&plot].fertility.faith, 100);
+    assert_eq!(plot_yield_adjustment(&g, plot).faith, 100);
     assert_eq!(g.systems.environment.hazards[&plot].fertility.food, 50);
 }
 
@@ -1214,4 +1216,576 @@ fn drought_food_protection_preserves_terrain_yields_but_does_not_prevent_damage(
         o.kind,
         c6_sim::congress::EmergencyKind::Aid { victim } if victim == actor
     )));
+}
+
+fn river_board(game: &mut Game) {
+    game.board =
+        c6_sim::hex::Board::new(game.board.width, game.board.height, true, Plot::default());
+    game.systems.environment.hazards.clear();
+}
+
+fn at(game: &Game, q: i32, r: i32) -> PlotId {
+    game.board.id_at(c6_sim::hex::Hex { q, r }).unwrap()
+}
+
+/// An alternating series of edges separating two rows of banks.
+fn add_river(game: &mut Game, start: i32, row: i32, length: i32) -> Vec<PlotId> {
+    (start..start + length)
+        .map(|q| {
+            let near = at(game, q, row);
+            for offset in 0..2 {
+                let far = at(game, q + offset, row - 1);
+                assert!(game.board.set_river(near, far, true));
+                game.board.get_mut(far).unwrap().feature = Some(Feature::Floodplains);
+            }
+            game.board.get_mut(near).unwrap().feature = Some(Feature::Floodplains);
+            near
+        })
+        .collect()
+}
+
+fn farm(game: &mut Game, plot: PlotId) {
+    game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+}
+
+#[test]
+fn river_flood_extent_follows_edges_over_wrap_and_skips_neighboring_rivers() {
+    let (rules, mut game, _, _, _) = fixture();
+    river_board(&mut game);
+    let start = game.board.width as i32 - 3;
+    let main = add_river(&mut game, start, 4, 8);
+    let other = add_river(&mut game, start, 6, 3);
+    let dry_bank = at(&game, start + 2, 3);
+    game.board.get_mut(dry_bank).unwrap().feature = None;
+    assert!(!disaster_eligible(&game, DisasterKind::Flood, dry_bank));
+
+    let source = main[2];
+    assert!(river_corridor(&game, source).contains(&main[0]));
+    assert!(river_corridor(&game, source).contains(&dry_bank));
+    assert!(
+        other
+            .iter()
+            .all(|p| !river_corridor(&game, source).contains(p)),
+        "adjacent rivers with no shared vertices are separate"
+    );
+    let rng = game.rng.clone();
+    for (severity, size) in [(1, 4), (2, 8), (3, 12)] {
+        resolve_disaster(&rules, &mut game, DisasterKind::Flood, source, severity);
+        let Some(Event::Disaster { affected, .. }) = game.systems.environment.events.last() else {
+            panic!("river flood missing");
+        };
+        assert_eq!(affected.len(), size);
+        assert!(affected.contains(&source));
+        assert!(!affected.contains(&dry_bank));
+        assert!(other.iter().all(|plot| !affected.contains(plot)));
+        assert!(affected.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+    assert_eq!(game.rng, rng);
+}
+
+#[test]
+fn great_bath_damage_protection_is_river_wide_and_faith_tracks_current_city() {
+    let (rules, mut game, actor, city, _) = fixture();
+    river_board(&mut game);
+    let main = add_river(&mut game, 4, 6, 3);
+    let other = add_river(&mut game, 4, 8, 2);
+    let [bath, outside_city, another_city_plot] = main[..] else {
+        unreachable!()
+    };
+    let other_river_city_plot = other[0];
+    let coarse = at(&game, 6, 9);
+    game.board.get_mut(coarse).unwrap().river = true;
+    for plot in [bath, another_city_plot, other_river_city_plot, coarse] {
+        game.cities.get_mut(city).unwrap().territory.insert(plot);
+        game.board.get_mut(plot).unwrap().owner = Some(actor);
+    }
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, bath, 2);
+    resolve_disaster(
+        &rules,
+        &mut game,
+        DisasterKind::Flood,
+        other_river_city_plot,
+        2,
+    );
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, coarse, 2);
+    assert_eq!(plot_yield_adjustment(&game, other_river_city_plot).faith, 0);
+
+    game.board.get_mut(bath).unwrap().wonder = Some("great_bath".into());
+    game.world.wonders.insert("great_bath".into(), city);
+    assert_eq!(
+        plot_yield_adjustment(&game, other_river_city_plot).faith,
+        100
+    );
+    assert_eq!(game.systems.environment.hazards[&coarse].river_floods, 1);
+    assert_eq!(plot_yield_adjustment(&game, coarse).faith, 0);
+    farm(&mut game, outside_city);
+    farm(&mut game, other_river_city_plot);
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, bath, 2);
+    resolve_disaster(
+        &rules,
+        &mut game,
+        DisasterKind::Flood,
+        other_river_city_plot,
+        2,
+    );
+
+    let outside = game.board.get(outside_city).unwrap();
+    assert!(!outside.improvement.as_ref().unwrap().pillaged);
+    assert_eq!(plot_yield_adjustment(&game, outside_city).faith, 0);
+    assert_eq!(plot_yield_adjustment(&game, outside_city).food, 150);
+    assert_eq!(plot_yield_adjustment(&game, outside_city).production, 150);
+    assert!(
+        game.board
+            .get(other_river_city_plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+    assert_eq!(
+        plot_yield_adjustment(&game, other_river_city_plot).faith,
+        200
+    );
+    game.players.get_mut(actor).unwrap().visible.extend([
+        coarse,
+        outside_city,
+        other_river_city_plot,
+    ]);
+    let view = observation(&rules, &game, actor);
+    assert_eq!(
+        view.known_hazards[&other_river_city_plot].fertility.faith,
+        200
+    );
+    assert_eq!(view.known_hazards[&outside_city].fertility.faith, 0);
+    assert_eq!(view.known_hazards[&coarse].fertility.faith, 0);
+    assert!(
+        !serde_json::to_string(&view)
+            .unwrap()
+            .contains("river_floods")
+    );
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .insert(outside_city);
+    game.board.get_mut(outside_city).unwrap().owner = Some(actor);
+    let loaded: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+    assert_eq!(plot_yield_adjustment(&loaded, outside_city).faith, 200);
+}
+
+fn dam_order(plot: PlotId) -> Production {
+    Production::District {
+        kind: "dam".into(),
+        plot,
+        layout: Default::default(),
+    }
+}
+
+fn complete_selection(rules: &Ruleset, game: &mut Game, city: CityId, item: &Production) {
+    let cost = c6_sim::query::production_cost_in_city(rules, game, city, item).unwrap();
+    c6_sim::production::add(rules, game, city, cost).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        rules,
+        game,
+        city,
+        &mut vec![]
+    ));
+}
+
+#[test]
+fn dam_placement_needs_two_sides_of_one_river_and_protection_follows_completion_and_repair() {
+    use c6_sim::{production, query, tactics};
+
+    let (rules, mut game, actor, city, _) = fixture();
+    river_board(&mut game);
+    let center = at(&game, 5, 8);
+    let wet = add_river(&mut game, 4, 8, 2);
+    let dam_site = wet[0];
+    let target = at(&game, 4, 7);
+    let other = add_river(&mut game, 6, 10, 1)[0];
+    let dry = at(&game, 4, 9);
+    let dry_other = at(&game, 3, 9);
+    let dry_bend = at(&game, 5, 7);
+    let one_side = at(&game, 5, 9);
+    let coarse = at(&game, 6, 8);
+    let across = at(&game, 6, 9);
+
+    // Two nonconsecutive sides at one plot are still two separate rivers.
+    for neighbor in [center, dry_other] {
+        assert!(game.board.set_river(dry, neighbor, true));
+    }
+    // Use a separate one-edge bank and an adjacent coarse flag.
+    assert!(game.board.set_river(one_side, across, true));
+    game.board.get_mut(coarse).unwrap().river = true;
+    game.cities.get_mut(city).unwrap().plot = center;
+    for plot in [
+        center, dam_site, target, other, dry, dry_bend, one_side, coarse,
+    ] {
+        game.cities.get_mut(city).unwrap().territory.insert(plot);
+        game.board.get_mut(plot).unwrap().owner = Some(actor);
+    }
+    for plot in [dry, one_side, coarse] {
+        game.board.get_mut(plot).unwrap().feature = Some(Feature::Floodplains);
+    }
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .extend(["buttress".into(), "electricity".into()]);
+    game.board.get_mut(dry_bend).unwrap().feature = None;
+    for plot in [dry, dry_bend, one_side, coarse] {
+        assert!(
+            query::can_place_district(&rules, &game, city, plot, "dam").is_err(),
+            "{plot:?}"
+        );
+    }
+
+    let dam = dam_order(dam_site);
+    assert!(production::select(&rules, &mut game, city, dam.clone()).is_ok());
+    let id = game.board.get(dam_site).unwrap().district.unwrap();
+    farm(&mut game, target);
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, target, 2);
+    assert!(
+        game.board
+            .get(target)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+    assert_eq!(
+        game.board.get(dam_site).unwrap().feature,
+        Some(Feature::Floodplains)
+    );
+    complete_selection(&rules, &mut game, city, &dam);
+    farm(&mut game, target);
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, target, 2);
+    assert!(
+        !game
+            .board
+            .get(target)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+
+    let second_dam = dam_order(other);
+    production::select(&rules, &mut game, city, second_dam.clone()).unwrap();
+    complete_selection(&rules, &mut game, city, &second_dam);
+    let second_id = game.board.get(other).unwrap().district.unwrap();
+    game.districts.get_mut(id).unwrap().pillaged = true;
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, target, 2);
+    assert!(
+        game.board
+            .get(target)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+
+    let hydro = Production::Building("hydroelectric_dam".into());
+    production::select(&rules, &mut game, city, hydro.clone()).unwrap();
+    complete_selection(&rules, &mut game, city, &hydro);
+    assert!(
+        game.districts
+            .get(second_id)
+            .unwrap()
+            .buildings
+            .is_installed("hydroelectric_dam")
+    );
+    assert!(
+        !game
+            .districts
+            .get(id)
+            .unwrap()
+            .buildings
+            .is_installed("hydroelectric_dam")
+    );
+
+    let repair = Production::Repair(tactics::RepairTarget::District(id));
+    production::select(&rules, &mut game, city, repair.clone()).unwrap();
+    complete_selection(&rules, &mut game, city, &repair);
+    farm(&mut game, target);
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, target, 2);
+    assert!(
+        !game
+            .board
+            .get(target)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+    assert!(query::can_produce(&rules, &game, city, &hydro).is_err());
+    game.districts.get_mut(second_id).unwrap().pillaged = true;
+    assert!(query::can_produce(&rules, &game, city, &hydro).is_err());
+}
+
+fn dam_race() -> (c6_sim::Simulator, CityId, CityId, PlotId, PlotId) {
+    use std::sync::Arc;
+
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            natural_wonder_pool: Some(vec![]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = c6_sim::Simulator::new(rules, game).unwrap();
+    let game = &mut sim.game;
+    river_board(game);
+    let sites = add_river(game, 3, 4, 6);
+    let mut cities = Vec::new();
+    for (actor, q, site) in [(PlayerId(0), 3, sites[0]), (PlayerId(1), 8, sites[5])] {
+        let center = at(game, q, 5);
+        let city = game.cities.insert(City {
+            owner: actor,
+            founder: actor,
+            name: format!("City {}", actor.0),
+            plot: center,
+            population: 1,
+            hp: 200,
+            territory: [center, site].into(),
+            ..City::default()
+        });
+        let district = game.districts.insert(District {
+            city,
+            kind: "city_center".into(),
+            plot: center,
+            ..Default::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        let t = game.board.get_mut(center).unwrap();
+        t.city = Some(city);
+        t.district = Some(district);
+        t.owner = Some(actor);
+        game.board.get_mut(site).unwrap().owner = Some(actor);
+        let player = game.players.get_mut(actor).unwrap();
+        player.technologies.insert("buttress".into());
+        player.cities.push(city);
+        player.capital = Some(city);
+        cities.push(city);
+    }
+    (sim, cities[0], cities[1], sites[0], sites[5])
+}
+
+#[test]
+fn the_first_completed_dam_clears_competing_production_and_queued_sites() {
+    use c6_sim::{
+        engine::{Command, Currency},
+        production, query, tactics,
+    };
+
+    for finish in ["production", "purchase", "military engineer"] {
+        let (mut sim, city, rival, here, there) = dam_race();
+        let first = dam_order(here);
+        let second = dam_order(there);
+        let actor = sim.game.active_player;
+        let rules = sim.rules.clone();
+        let waiting_production = Production::Unit("scout".into());
+        if finish == "purchase" {
+            production::select(&rules, &mut sim.game, rival, waiting_production.clone()).unwrap();
+            let rival_actor = sim.game.cities.get(rival).unwrap().owner;
+            sim.game.active_player = rival_actor;
+            c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
+            sim.execute(
+                rival_actor,
+                Command::EditProductionQueue {
+                    city: rival,
+                    edit: production::QueueEdit::Append {
+                        item: second.clone(),
+                    },
+                },
+            )
+            .unwrap();
+            assert!(
+                sim.game
+                    .cities
+                    .get(rival)
+                    .unwrap()
+                    .production_bank
+                    .queue
+                    .contains(&second)
+            );
+            sim.game.active_player = actor;
+        } else {
+            production::select(&rules, &mut sim.game, rival, second.clone()).unwrap();
+        }
+        let rival_site = sim.game.board.get(there).unwrap().district.unwrap();
+        match finish {
+            "purchase" => {
+                let player = sim.game.players.get_mut(actor).unwrap();
+                player.gold = 1_000_000;
+                player.governors.push(Governor {
+                    kind: "reyna".into(),
+                    city: Some(city),
+                    promotions: [
+                        "harbormaster".into(),
+                        "tax_collector".into(),
+                        "contractor".into(),
+                    ]
+                    .into(),
+                    established_turn: sim.game.turn,
+                    established_departures: Default::default(),
+                });
+                sim.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
+                c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
+                sim.execute(
+                    actor,
+                    Command::Purchase {
+                        city,
+                        item: first.clone(),
+                        currency: Currency::Gold,
+                    },
+                )
+                .unwrap();
+            }
+            "production" => {
+                production::select(&rules, &mut sim.game, city, first.clone()).unwrap();
+                complete_selection(&rules, &mut sim.game, city, &first);
+            }
+            "military engineer" => {
+                production::select(&rules, &mut sim.game, city, first.clone()).unwrap();
+                let cost = query::production_cost_in_city(&rules, &sim.game, city, &first).unwrap();
+                production::add(&rules, &mut sim.game, city, cost - 1).unwrap();
+                let worker = sim.game.units.insert(Unit {
+                    kind: "military_engineer".into(),
+                    owner: actor,
+                    plot: here,
+                    hp: 100,
+                    charges: 1,
+                    movement: c6_sim::MovementPoints::from_whole(2),
+                    ..Default::default()
+                });
+                sim.game.players.get_mut(actor).unwrap().units.push(worker);
+                let cmd = tactics::Command::Engineer {
+                    unit: worker,
+                    work: tactics::EngineerWork::Contribute { city },
+                };
+                tactics::validate(&rules, &sim.game, actor, &cmd).unwrap();
+                tactics::apply(&rules, &mut sim.game, actor, cmd);
+            }
+            _ => unreachable!(),
+        }
+        let winning_site = sim.game.board.get(here).unwrap().district.unwrap();
+        assert!(
+            production::district_operational(sim.game.districts.get(winning_site).unwrap()),
+            "{finish}"
+        );
+        assert!(!sim.game.districts.contains(rival_site));
+        assert_eq!(sim.game.board.get(there).unwrap().district, None);
+        assert_eq!(
+            sim.game.board.get(there).unwrap().feature,
+            Some(Feature::Floodplains)
+        );
+        let losing_city = sim.game.cities.get(rival).unwrap();
+        assert_eq!(
+            losing_city.production.as_ref(),
+            (finish == "purchase").then_some(&waiting_production),
+        );
+        assert!(losing_city.production_bank.investment(&second).is_none());
+        assert!(!losing_city.production_bank.queue.contains(&second));
+        sim.game.districts.get_mut(winning_site).unwrap().pillaged = true;
+        assert!(query::can_produce(&rules, &sim.game, rival, &second).is_err());
+    }
+}
+
+#[test]
+fn dam_choices_distinguish_missing_local_edges_from_a_rival_dam_in_fog() {
+    use c6_sim::{
+        action_space::{ActionFamily, Availability},
+        engine::Command,
+        production,
+        query::construction::observed_production_options,
+        visibility::observe_with_rules,
+    };
+    let (mut sim, city, rival, here, there) = dam_race();
+    let actor = sim.game.active_player;
+    let rules = sim.rules.clone();
+    let item = dam_order(here);
+    let command = Command::SetProduction {
+        city,
+        production: item,
+    };
+    let set_chart = |game: &mut Game, uncharted, visible_rival: bool| {
+        let known: std::collections::BTreeMap<_, _> = game
+            .board
+            .ids()
+            .filter(|&p| Some(p) != uncharted)
+            .map(|p| (p, game.board.get(p).unwrap().clone()))
+            .collect();
+        let player = game.players.get_mut(actor).unwrap();
+        player.discovered = known.keys().copied().collect();
+        player.visible = known
+            .keys()
+            .copied()
+            .filter(|&p| p != there || visible_rival)
+            .collect();
+        player.known_plots = known;
+        if !visible_rival {
+            player.known_plots.get_mut(&there).unwrap().district = None;
+        }
+    };
+    let choice = |game: &Game| {
+        let view = observe_with_rules(&rules, game, actor).unwrap();
+        observed_production_options(&rules, &view)
+            .into_iter()
+            .find_map(|f| {
+                matches!(f.choices, ActionFamily::Base(commands) if commands.contains(&command))
+                    .then_some(f.availability)
+            })
+    };
+    set_chart(&mut sim.game, None, true);
+    assert_eq!(choice(&sim.game), Some(Availability::Known));
+    let hidden_local = at(&sim.game, 3, 3);
+    set_chart(&mut sim.game, Some(hidden_local), false);
+    assert!(matches!(
+        choice(&sim.game),
+        Some(Availability::Unconfirmed { .. })
+    ));
+    assert!(
+        sim.validate(actor, &command)
+            .unwrap_err()
+            .to_string()
+            .contains("river sides unconfirmed")
+    );
+
+    set_chart(&mut sim.game, None, false);
+    assert!(matches!(
+        choice(&sim.game),
+        Some(Availability::Conditional { .. })
+    ));
+    sim.validate(actor, &command).unwrap();
+    let order = dam_order(there);
+    production::select(&rules, &mut sim.game, rival, order.clone()).unwrap();
+    complete_selection(&rules, &mut sim.game, rival, &order);
+    set_chart(&mut sim.game, None, false);
+    assert!(matches!(
+        choice(&sim.game),
+        Some(Availability::Conditional { .. })
+    ));
+    assert!(
+        sim.validate(actor, &command)
+            .unwrap_err()
+            .to_string()
+            .contains("Dam placement unavailable")
+    );
+    set_chart(&mut sim.game, None, true);
+    assert_eq!(choice(&sim.game), None);
 }

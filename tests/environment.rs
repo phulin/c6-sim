@@ -374,6 +374,7 @@ fn disasters_damage_and_fertilize_and_rng_roundtrips() {
     let plot = g.cities.get(c).unwrap().plot;
     let tile = g.board.get_mut(plot).unwrap();
     tile.river = true;
+    tile.feature = Some(Feature::Floodplains);
     tile.road = c6_sim::RouteTier::Ancient;
     g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
         kind: "farm".into(),
@@ -853,6 +854,7 @@ fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
     let (rules, mut g, p, c) = fixture();
     let center = g.cities.get(c).unwrap().plot;
     g.board.get_mut(center).unwrap().river = true;
+    g.board.get_mut(center).unwrap().feature = Some(Feature::Floodplains);
     g.board.get_mut(center).unwrap().owner = Some(p);
     g.board.get_mut(center).unwrap().improvement = Some(Improvement {
         kind: "farm".into(),
@@ -952,5 +954,102 @@ fn drought_deadlines_follow_severity_and_game_speed_without_consuming_rng() {
         game.turn = expected_end;
         assert_eq!(plot_yield_adjustment(&game, plot).food, 200);
         assert_eq!(plot_yield_adjustment(&game, plot).production, 100);
+    }
+}
+
+#[test]
+fn seeded_maps_offer_a_checked_dam_site_in_the_starting_city() {
+    use c6_sim::{engine::Command, production, query};
+
+    let rules = Arc::new(Ruleset::stock());
+    for profile in [
+        MapProfile::Continents,
+        MapProfile::Pangaea,
+        MapProfile::IslandPlates,
+        MapProfile::InlandSea,
+    ] {
+        for map_seed in [1, 9, 42] {
+            let mut sim = Simulator::new(
+                rules.clone(),
+                new_game(
+                    &rules,
+                    GameConfig {
+                        map_profile: profile,
+                        map_seed: Some(map_seed),
+                        ..Default::default()
+                    },
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let actor = sim.game.active_player;
+            let found = sim
+                .decision()
+                .legal_commands
+                .into_iter()
+                .find(|cmd| matches!(cmd, Command::FoundCity { .. }))
+                .unwrap();
+            sim.execute(actor, found).unwrap();
+            let player = sim.game.players.get_mut(actor).unwrap();
+            player.technologies.insert("buttress".into());
+            let city = player.cities[0];
+            let sites: Vec<_> = sim
+                .game
+                .cities
+                .get(city)
+                .unwrap()
+                .territory
+                .iter()
+                .copied()
+                .filter(|&plot| {
+                    query::can_place_district(&rules, &sim.game, city, plot, "dam").is_ok()
+                })
+                .collect();
+            let site = sites
+                .into_iter()
+                .find(|&plot| {
+                    let production = Production::District {
+                        kind: "dam".into(),
+                        plot,
+                        layout: Default::default(),
+                    };
+                    sim.validate(actor, &Command::SetProduction { city, production })
+                        .is_ok()
+                })
+                .unwrap_or_else(|| panic!("no Dam site on {profile:?} map seed {map_seed}"));
+            if profile == MapProfile::Continents && map_seed == 1 {
+                sim.game
+                    .players
+                    .get_mut(actor)
+                    .unwrap()
+                    .technologies
+                    .insert("pottery".into());
+                resolve_disaster(&rules, &mut sim.game, DisasterKind::Flood, site, 1);
+                let bath = Production::Wonder {
+                    kind: "great_bath".into(),
+                    plot: site,
+                    layout: Default::default(),
+                };
+                sim.execute(
+                    actor,
+                    Command::SetProduction {
+                        city,
+                        production: bath.clone(),
+                    },
+                )
+                .unwrap();
+                assert_eq!(plot_yield_adjustment(&sim.game, site).faith, 0);
+                let cost = query::production_cost_in_city(&rules, &sim.game, city, &bath).unwrap();
+                production::add(&rules, &mut sim.game, city, cost).unwrap();
+                assert!(c6_sim::engine::complete_city_production(
+                    &rules,
+                    &mut sim.game,
+                    city,
+                    &mut vec![],
+                ));
+                assert_eq!(plot_yield_adjustment(&sim.game, site).faith, 100);
+                assert_eq!(river_flood_protection(&sim.game, site), (false, true));
+            }
+        }
     }
 }

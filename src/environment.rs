@@ -66,6 +66,8 @@ pub struct HazardMetadata {
     pub fertility: Yields,
     #[serde(default)]
     pub weather_fertility: Yields,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub river_floods: u32,
     pub drought_until: u32,
     #[serde(default)]
     pub fire_until: u32,
@@ -78,6 +80,10 @@ impl HazardMetadata {
     fn drought_active(&self, turn: u32) -> bool {
         self.drought_until > turn
     }
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Power {
@@ -492,6 +498,20 @@ pub fn plot_yield_adjustment(game: &Game, plot: PlotId) -> Yields {
         return Yields::ZERO;
     };
     let mut y = h.fertility;
+    if h.river_floods > 0
+        && game.board.get(plot).is_some_and(floodplain)
+        && game
+            .world
+            .wonders
+            .get("great_bath")
+            .and_then(|&city| game.cities.get(city))
+            .is_some_and(|c| c.territory.contains(&plot))
+    {
+        let faith = i32::try_from(h.river_floods)
+            .unwrap_or(i32::MAX)
+            .saturating_mul(100);
+        y.faith = y.faith.saturating_add(faith);
+    }
     if h.drought_active(game.turn) && !drought_food_protected(game, plot) {
         y.food -= 100;
     }
@@ -760,7 +780,14 @@ pub fn resolve_disaster(
     let volcano_profile = (kind == DisasterKind::Volcano)
         .then(|| crate::geography::volcano_profile(game, epicenter))
         .flatten();
-    let affected = disaster_footprint(game, kind, epicenter);
+    let (affected, (dam_protected, bath_protected)) = if kind == DisasterKind::Flood {
+        river_flood(game, epicenter, severity)
+    } else {
+        (disaster_footprint(game, kind, epicenter), (false, false))
+    };
+    if kind == DisasterKind::Flood && affected.is_empty() {
+        return;
+    }
     let mut victims = BTreeSet::new();
     let mut cities_hit = BTreeSet::new();
     for &id in &affected {
@@ -776,19 +803,7 @@ pub fn resolve_disaster(
                 .and_then(|p| p.owner)
                 .and_then(|owner| game.players.get(owner))
                 .is_some_and(|p| p.civilization == "egypt");
-        let (dam_protected, bath_protected) = if kind == DisasterKind::Flood {
-            river_flood_protection(game, id)
-        } else {
-            (false, false)
-        };
         let protected = egypt || dam_protected || bath_protected;
-        let bath_faith = bath_protected
-            && game
-                .world
-                .wonders
-                .get("great_bath")
-                .and_then(|city| game.cities.get(*city))
-                .is_some_and(|c| c.territory.contains(&id));
         let drought = kind == DisasterKind::Drought;
         let infrastructure_immune = protected
             || owning_city
@@ -876,7 +891,7 @@ pub fn resolve_disaster(
             {
                 p.improvement = None;
             }
-            if kind != DisasterKind::ForestFire {
+            if kind != DisasterKind::ForestFire && p.feature != Some(Feature::Floodplains) {
                 crate::vegetation::remove(p);
             }
         }
@@ -884,8 +899,8 @@ pub fn resolve_disaster(
         if kind == DisasterKind::Volcano {
             h.volcanic_soil = true;
         }
-        if bath_faith {
-            h.fertility.faith += 100;
+        if kind == DisasterKind::Flood {
+            h.river_floods = h.river_floods.saturating_add(1);
         }
         match kind {
             DisasterKind::Drought => {
@@ -906,21 +921,26 @@ pub fn resolve_disaster(
             DisasterKind::NuclearAccident => {
                 h.fallout_until = game.turn.saturating_add(10);
             }
-            DisasterKind::Flood
-            | DisasterKind::Volcano
+            DisasterKind::Flood if game.systems.environment.climate_phase < 4 => {
+                let fertility = if dam_protected || bath_protected {
+                    50
+                } else {
+                    100
+                };
+                h.fertility.food = (h.fertility.food + fertility).min(500);
+                if severity >= 2 {
+                    h.fertility.production = (h.fertility.production + fertility).min(500);
+                }
+            }
+            DisasterKind::Volcano
             | DisasterKind::Storm
             | DisasterKind::Hurricane
             | DisasterKind::Sandstorm
                 if (kind == DisasterKind::Volcano
                     || game.systems.environment.climate_phase < 4) =>
             {
-                h.fertility.food = (h.fertility.food
-                    + if kind == DisasterKind::Flood && (dam_protected || bath_protected) {
-                        50
-                    } else {
-                        volcano_profile.map_or(100, |v| v.fertility_food)
-                    })
-                .min(500);
+                h.fertility.food =
+                    (h.fertility.food + volcano_profile.map_or(100, |v| v.fertility_food)).min(500);
                 if matches!(
                     kind,
                     DisasterKind::Storm | DisasterKind::Hurricane | DisasterKind::Sandstorm
@@ -1049,6 +1069,7 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             h.submerged = true;
             h.fertility = Yields::ZERO;
             h.weather_fertility = Yields::ZERO;
+            h.river_floods = 0;
             h.volcanic_soil = false;
             h.drought_until = 0;
             h.fire_until = 0;

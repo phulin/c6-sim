@@ -178,7 +178,7 @@ pub(super) fn apply_investment(
             let tile = game.board.get_mut(*plot).unwrap();
             tile.district = Some(id);
             tile.improvement = None;
-            if !preserve_feature {
+            if !preserve_feature && tile.feature != Some(crate::model::Feature::Floodplains) {
                 crate::vegetation::remove(tile);
             }
             // Resource removal is restricted to bonus resources; the placement
@@ -433,12 +433,18 @@ pub fn district_removed(rules: &Ruleset, game: &mut Game, id: DistrictId, distri
             crate::production::wonder_site_removed(game, *plot);
         }
     }
+    let another_dam = district.kind == "dam"
+        && game
+            .districts
+            .iter()
+            .any(|(_, d)| d.city == district.city && d.kind == "dam");
     let Some(c) = game.cities.get_mut(district.city) else {
         return;
     };
     let matches_site = |item: &Production| {
         affected.iter().any(|(target, _)| target == item)
-            || district_order_removed(rules, id, district, item)
+            || (!(another_dam && matches!(item, Production::Building(_)))
+                && district_order_removed(rules, id, district, item))
     };
     c.production_bank
         .investments

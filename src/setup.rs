@@ -334,6 +334,73 @@ pub fn new_game(rules: &Ruleset, config: GameConfig) -> Result<Game, String> {
     new_game_with_roster(rules, config, &roster)
 }
 
+fn seed_floodplains(game: &mut Game, starts: &[PlotId], major_count: usize) {
+    let seed = game.map_seed.unwrap_or(game.seed);
+    let rank = |plot: PlotId| crate::rng::mix_u64(seed ^ 0x9d6c_10b7_fe90_5a3d ^ u64::from(plot.0));
+    let geometry = game.board.geometry();
+    let eligible = |game: &Game, plot: PlotId| {
+        let tile = game.board.get(plot).unwrap();
+        !tile.hills
+            && matches!(
+                tile.terrain,
+                Terrain::Grassland | Terrain::Plains | Terrain::Desert
+            )
+            && tile.feature.is_none()
+            && tile.resource.is_none()
+            && tile.city.is_none()
+            && !starts.contains(&plot)
+            && !game.world.camps.contains_key(&plot)
+            && !game.systems.npc.villages.contains(&plot)
+            && crate::geography::natural_wonder_at(game, plot).is_none()
+    };
+    for &start in &starts[..major_count] {
+        let mut best = None;
+        for bank in geometry
+            .neighbors(start)
+            .into_iter()
+            .filter(|&bank| eligible(game, bank))
+        {
+            for (a, b) in crate::environment::edges_sharing_river_vertex(geometry, (start, bank)) {
+                let other = if a == bank {
+                    b
+                } else if b == bank {
+                    a
+                } else {
+                    continue;
+                };
+                if !crate::query::is_passable_land(game.board.get(other).unwrap()) {
+                    continue;
+                }
+                let missing = u8::from(!game.board.is_river_crossing(start, bank))
+                    + u8::from(!game.board.is_river_crossing(bank, other));
+                let candidate = (missing, rank(bank), rank(other), bank, other);
+                if best.is_none_or(|prior| candidate < prior) {
+                    best = Some(candidate);
+                }
+            }
+        }
+        if let Some((_, _, _, bank, other)) = best {
+            game.board.set_river(start, bank, true);
+            game.board.set_river(bank, other, true);
+            game.board.get_mut(bank).unwrap().feature = Some(Feature::Floodplains);
+            if eligible(game, other) {
+                game.board.get_mut(other).unwrap().feature = Some(Feature::Floodplains);
+            }
+        }
+    }
+    let banks: BTreeSet<_> = game
+        .board
+        .river_edges
+        .iter()
+        .flat_map(|&(a, b)| [a, b])
+        .collect();
+    for plot in banks {
+        if rank(plot).is_multiple_of(2) && eligible(game, plot) {
+            game.board.get_mut(plot).unwrap().feature = Some(Feature::Floodplains);
+        }
+    }
+}
+
 /// Explicit roster order is player order. Identities may repeat for mirror matches.
 /// Default setup chooses distinct catalog identities in stable key order.
 pub fn new_game_with_roster(
@@ -793,6 +860,7 @@ pub fn new_game_with_roster(
         config.major_players as usize,
         config.tribal_villages,
     );
+    seed_floodplains(&mut game, &starts, config.major_players as usize);
     place_ocean_starts(rules, &mut game, &starts, mainland.as_deref());
     let movement: Vec<_> = game
         .units
