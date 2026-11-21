@@ -1,6 +1,9 @@
 //! Approximate mission math shared by authoritative resolution and public estimates.
 use super::*;
 
+// The 5% and 10% steps extend the observed range for defended operations.
+const SUCCESS_BY_LEVEL: [u8; 10] = [5, 10, 16, 25, 37, 50, 63, 74, 84, 90];
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct SecurityContext {
     pub offensive_levels: i32,
@@ -33,7 +36,12 @@ pub(super) fn probability(spy: &Spy, mission: Mission, security: SecurityContext
         + security.offensive_levels
         - security.defensive_levels
         - security.counterspy_levels;
-    (i32::from(base) + 12 * levels).clamp(5, 95) as u8
+    let base_step = SUCCESS_BY_LEVEL
+        .iter()
+        .position(|&chance| chance == base)
+        .expect("risk-bearing mission base must be on the success ladder");
+    let step = (base_step as i32 + levels).clamp(0, (SUCCESS_BY_LEVEL.len() - 1) as i32);
+    SUCCESS_BY_LEVEL[step as usize]
 }
 
 /// Apply game speed and additive time reductions, rounding once.
@@ -70,5 +78,28 @@ impl EscapeRoute {
             Self::Air => 50,
         };
         (base + 15 * u32::from(spy.promotions.contains(&Promotion::AceDriver))).min(95)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mission_odds_move_one_step_per_effective_level() {
+        let spy = fresh(PlayerId(0));
+        let expected = [5, 5, 10, 16, 25, 37, 50, 63, 74, 84, 90, 90];
+        for (levels, chance) in (-6_i32..).zip(expected) {
+            let security = SecurityContext {
+                offensive_levels: levels.max(0),
+                counterspy_levels: (-levels).max(0),
+                ..SecurityContext::default()
+            };
+            assert_eq!(
+                probability(&spy, Mission::SiphonFunds, security),
+                chance,
+                "effective level {levels}"
+            );
+        }
     }
 }

@@ -746,11 +746,12 @@ fn city_sources_and_mission_clocks_apply_to_the_correct_owner_and_scope() {
     );
     let before =
         espionage::success_probability(&r, &g, second, Mission::SiphonFunds, Some(district));
+    assert_eq!(before, 50);
     g.turn += 12;
     espionage::on_player_turn(&r, &mut g, actor);
     assert_eq!(
         espionage::success_probability(&r, &g, second, Mission::SiphonFunds, Some(district)),
-        before + 24
+        74
     );
     act(&r, &mut g, actor, Command::Recall { spy });
     assert_eq!(
@@ -794,7 +795,7 @@ fn governor_recovery_keeps_promotions_and_requires_external_reassignment() {
     establish(&r, &mut g, spy, away);
     let actor = PlayerId(0);
     let before = espionage::success_probability(&r, &g, spy, Mission::NeutralizeGovernor, None);
-    assert_eq!(before, 35);
+    assert_eq!(before, 37);
     let mission = Command::Start {
         spy,
         mission: Mission::NeutralizeGovernor,
@@ -1026,8 +1027,10 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
         game,
     };
     let mission = Mission::StealTechBoost;
-    let base_probability =
-        espionage::success_probability(&sim.rules, &sim.game, spy, mission, Some(district));
+    assert_eq!(
+        espionage::success_probability(&sim.rules, &sim.game, spy, mission, Some(district)),
+        37
+    );
     configuration_fixture::select(&mut sim,
         actor,
         &[
@@ -1038,7 +1041,9 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
             ],
     );
     assert_eq!(
-        espionage::success_probability(&sim.rules, &sim.game, spy, mission, Some(district)), base_probability + 12);
+        espionage::success_probability(&sim.rules, &sim.game, spy, mission, Some(district)),
+        50
+    );
     assert!(espionage::observe(&sim.rules, &sim.game, actor).unrestricted_promotions);
     sim.game.cities.get_mut(home).unwrap().production = Some(Production::Unit("spy".into()));
     assert_eq!(
@@ -1063,12 +1068,11 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
         serde_json::to_value(espionage::observe(&protected.rules, &protected.game, actor)).unwrap(),
         serde_json::to_value(espionage::observe(&sim.rules, &sim.game, actor)).unwrap()
     );
-    let chance = estimate(&sim.game);
     let seed = (0..1000)
         .find(|&seed| {
             let mut rng = c6_sim::rng::Rng::new(seed);
-            let roll = rng.below(100).unwrap();
-            if !(u32::from(chance - 24)..u32::from(chance)).contains(&roll) {
+            // The defender's Cryptography moves the 50% estimate two steps down to 25%.
+            if rng.below(100) != Some(25) {
                 return false;
             }
             rng.below(2).unwrap();
@@ -1102,6 +1106,10 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
     };
     assert_eq!(boosted(&sim.game), 2);
     assert_eq!(boosted(&protected.game), 0);
+    let mut failure_rng = c6_sim::rng::Rng::new(seed);
+    failure_rng.below(100).unwrap();
+    failure_rng.below(100).unwrap();
+    assert_eq!(protected.game.rng.gameplay, failure_rng);
     let agent = &sim.game.systems.espionage.spies[&spy];
     let outside_sample = espionage::PROMOTIONS
         .into_iter()

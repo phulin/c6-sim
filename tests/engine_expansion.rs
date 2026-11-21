@@ -461,7 +461,7 @@ fn schema_seven_legacy_spy_choices_and_sources_load_without_rng() {
         Mission::StealTechBoost,
         None,
     );
-    assert_eq!(estimate, 71);
+    assert_eq!(estimate, 74);
     loaded.execute(actor, command).unwrap();
     assert_eq!(loaded.game.rng, before);
     assert_eq!(

@@ -110,6 +110,7 @@ pub enum Mission {
 pub struct MissionDef {
     pub mission: Mission,
     pub duration: u32,
+    /// Success percentage for a Recruit without modifiers, or 100 for a guaranteed mission.
     pub base_success: u8,
     pub district: Option<&'static str>,
 }
@@ -135,61 +136,61 @@ pub const MISSIONS: [MissionDef; 13] = [
     MissionDef {
         mission: Mission::SiphonFunds,
         duration: 8,
-        base_success: 56,
+        base_success: 50,
         district: Some("commercial_hub"),
     },
     MissionDef {
         mission: Mission::StealTechBoost,
         duration: 8,
-        base_success: 35,
+        base_success: 37,
         district: Some("campus"),
     },
     MissionDef {
         mission: Mission::GreatWorkHeist,
         duration: 8,
-        base_success: 20,
+        base_success: 25,
         district: Some("theater_square"),
     },
     MissionDef {
         mission: Mission::DisruptRocketry,
         duration: 8,
-        base_success: 20,
+        base_success: 25,
         district: Some("spaceport"),
     },
     MissionDef {
         mission: Mission::BreachDam,
         duration: 8,
-        base_success: 20,
+        base_success: 25,
         district: Some("dam"),
     },
     MissionDef {
         mission: Mission::SabotageProduction,
         duration: 8,
-        base_success: 35,
+        base_success: 37,
         district: Some("industrial_zone"),
     },
     MissionDef {
         mission: Mission::RecruitPartisans,
         duration: 8,
-        base_success: 10,
+        base_success: 16,
         district: Some("neighborhood"),
     },
     MissionDef {
         mission: Mission::FomentUnrest,
         duration: 8,
-        base_success: 56,
+        base_success: 50,
         district: None,
     },
     MissionDef {
         mission: Mission::NeutralizeGovernor,
         duration: 8,
-        base_success: 35,
+        base_success: 37,
         district: None,
     },
     MissionDef {
         mission: Mission::FabricateScandal,
         duration: 16,
-        base_success: 56,
+        base_success: 50,
         district: None,
     },
 ];
