@@ -11,14 +11,28 @@ use std::collections::BTreeSet;
 pub(super) enum AccessLoss<'a> {
     ExpiredAgreements(&'a BTreeSet<(PlayerId, PlayerId)>),
     EarlyEmpire(PlayerId),
+    CityTransfer(&'a BTreeSet<PlotId>),
 }
 
 impl AccessLoss<'_> {
-    fn affects(&self, owner: PlayerId, visitor: PlayerId) -> bool {
+    fn affects(&self, plot: PlotId, owner: PlayerId, visitor: PlayerId) -> bool {
         match self {
             Self::ExpiredAgreements(grants) => grants.contains(&(owner, visitor)),
             Self::EarlyEmpire(border_owner) => owner == *border_owner && visitor != owner,
+            Self::CityTransfer(plots) => plots.contains(&plot) && visitor != owner,
         }
+    }
+
+    // Outside the deal footprint, a destination uses regular wartime entry.
+    fn hostile_on_transferred_plot(
+        &self,
+        game: &Game,
+        plot: PlotId,
+        owner: PlayerId,
+        visitor: PlayerId,
+    ) -> bool {
+        matches!(self, Self::CityTransfer(plots) if plots.contains(&plot))
+            && crate::systems::is_at_war(game, owner, visitor)
     }
 }
 
@@ -39,17 +53,24 @@ pub(super) fn relocate(
             "A unit was expelled after Early Empire closed the borders",
             "Early Empire closed the borders with no legal tile for a displaced unit",
         ),
+        AccessLoss::CityTransfer(plots) if plots.is_empty() => return,
+        AccessLoss::CityTransfer(_) => (
+            "A unit was expelled after a city transfer",
+            "City transfer left no legal tile for a displaced unit",
+        ),
     };
     let mut displaced: BTreeSet<_> = game
         .units
         .iter()
         .filter_map(|(id, unit)| {
             let owner = game.board.get(unit.plot)?.owner?;
-            (loss.affects(owner, unit.owner)
+            (loss.affects(unit.plot, owner, unit.owner)
                 && unit.hp > 0
                 && crate::unit_orders::has_route_domain(rules, unit)
                 && !crate::trade::is_active_trader(game, id)
-                && !territorial_entry_allowed(rules, game, id, Some(owner)))
+                && (!matches!(loss, AccessLoss::CityTransfer(_)) || unit.kind != "trader")
+                && (loss.hostile_on_transferred_plot(game, unit.plot, owner, unit.owner)
+                    || !territorial_entry_allowed(rules, game, id, Some(owner))))
             .then_some(id)
         })
         .collect();
@@ -60,8 +81,8 @@ pub(super) fn relocate(
         if let Some(peer) = tactics::reciprocal_escort(rules, game, id)
             && displaced.contains(&peer)
             && let Some((plot, (embarked, peer_embarked))) = nearest(game, origin, |plot| {
-                let embarked = legal_landing(rules, game, id, plot)?;
-                let peer_embarked = legal_landing(rules, game, peer, plot)?;
+                let embarked = legal_landing(rules, game, &loss, id, plot)?;
+                let peer_embarked = legal_landing(rules, game, &loss, peer, plot)?;
                 let mut unit = game.units.get(id)?.clone();
                 let mut companion = game.units.get(peer)?.clone();
                 unit.embarked = embarked;
@@ -75,9 +96,9 @@ pub(super) fn relocate(
             moved_carrier |= relocate_unit(rules, game, peer, plot, peer_embarked);
             events.extend([expelled.to_owned(), expelled.to_owned()]);
             displaced.remove(&peer);
-        } else if let Some((plot, embarked)) =
-            nearest(game, origin, |plot| legal_landing(rules, game, id, plot))
-        {
+        } else if let Some((plot, embarked)) = nearest(game, origin, |plot| {
+            legal_landing(rules, game, &loss, id, plot)
+        }) {
             if tactics::escort(game, id).is_some() {
                 tactics::detach_unit(rules, game, id);
             }
@@ -121,7 +142,13 @@ fn nearest<T>(
 }
 
 /// A relocation has no approach edge and cannot initiate combat or capture.
-fn legal_landing(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Option<bool> {
+fn legal_landing(
+    rules: &Ruleset,
+    game: &Game,
+    loss: &AccessLoss<'_>,
+    id: UnitId,
+    to: PlotId,
+) -> Option<bool> {
     let unit = game.units.get(id)?;
     let definition = rules.units.get(&unit.kind)?;
     let tile = game.board.get(to)?;
@@ -131,6 +158,9 @@ fn legal_landing(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Option
     if !query::terrain_entry_allowed_with_passage(&capabilities, tile, passage)
         || !crate::geography::passable(game, to)
         || !territorial_entry_allowed(rules, game, id, tile.owner)
+        || tile
+            .owner
+            .is_some_and(|owner| loss.hostile_on_transferred_plot(game, to, owner, unit.owner))
         || crate::fortifications::blocks_entry(game, unit.owner, to)
         || tile
             .city

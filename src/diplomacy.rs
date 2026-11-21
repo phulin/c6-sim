@@ -591,12 +591,11 @@ impl OfferResponse {
         });
         match self.outcome {
             ResponseOutcome::Accepted(plan) => accept_offer(rules, game, self.id, *plan),
-            ResponseOutcome::Declined => (),
+            ResponseOutcome::Declined => finish_action(rules, game),
             ResponseOutcome::Unavailable => {
-                return vec!["Offer resolved unavailable; no assets transferred".into()];
+                vec!["Offer resolved unavailable; no assets transferred".into()]
             }
         }
-        finish_action(rules, game)
     }
 }
 

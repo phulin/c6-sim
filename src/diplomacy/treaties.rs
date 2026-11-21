@@ -500,7 +500,12 @@ pub(super) fn prepare_acceptance(
     })
 }
 
-pub(super) fn accept_offer(rules: &Ruleset, game: &mut Game, agreement: u32, plan: AcceptedOffer) {
+pub(super) fn accept_offer(
+    rules: &Ruleset,
+    game: &mut Game,
+    agreement: u32,
+    plan: AcceptedOffer,
+) -> Vec<String> {
     let AcceptedOffer {
         offer,
         gold_costs,
@@ -509,6 +514,14 @@ pub(super) fn accept_offer(rules: &Ruleset, game: &mut Game, agreement: u32, pla
         until,
     } = plan;
     let partners = [offer.proposer, offer.target];
+    let transferred_plots = offer
+        .give
+        .cities
+        .iter()
+        .chain(&offer.receive.cities)
+        .flat_map(|&city| &game.cities.get(city).unwrap().territory)
+        .copied()
+        .collect::<BTreeSet<_>>();
     if offer.give.peace {
         settle_occupations(game, &offer);
     }
@@ -575,6 +588,20 @@ pub(super) fn accept_offer(rules: &Ruleset, game: &mut Game, agreement: u32, pla
             );
         }
     }
+    if transferred_plots.is_empty() {
+        return super::finish_action(rules, game);
+    }
+    // Each transfer has already evacuated fixed air bases. Settle any lost
+    // luxury sources before checking which territorial permissions survive.
+    let mut events = reconcile_luxury_leases(rules, game);
+    events.extend(super::finish_action(rules, game));
+    super::border_expulsion::relocate(
+        rules,
+        game,
+        super::border_expulsion::AccessLoss::CityTransfer(&transferred_plots),
+        &mut events,
+    );
+    events
 }
 pub(super) fn validate_war(
     game: &Game,

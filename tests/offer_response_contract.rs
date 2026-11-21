@@ -1,15 +1,19 @@
 //! Recipient-owned offers are actionable independently of directional map discovery.
 use c6_sim::{
-    Command as EngineCommand, Simulator,
+    Command as EngineCommand, MovementPoints, Simulator,
     action_space::{ActionFamily, Availability},
+    air::{Aircraft, Base},
     content::stock_ruleset,
     diplomacy::{self as d, Command, OfferOutcome, Terms},
     engine::Error,
-    ids::PlayerId,
-    model::Game,
+    espionage::{MissionState, Spy},
+    hex::Board,
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{City, District, Game, Plot, StandingOrder, Terrain, Unit},
     rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
+    trade::TradeRoute,
 };
 use std::sync::Arc;
 
@@ -385,4 +389,371 @@ fn eliminated_issuer_cannot_advertise_or_accept_response() {
             .is_err()
         );
     }
+}
+
+fn city_deal_fixture() -> (Ruleset, Game) {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 3,
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    game.board = Board::new(
+        8,
+        5,
+        true,
+        Plot {
+            terrain: Terrain::Mountain,
+            ..Plot::default()
+        },
+    );
+    game.units = Default::default();
+    game.systems = Default::default();
+    for (id, player) in game.players.iter_mut() {
+        player.units.clear();
+        player.visible.clear();
+        player.discovered.clear();
+        player.known_plots.clear();
+        player.known_cliff_edges.clear();
+        player.civic_research = Default::default();
+        player.civics.extend([
+            "code_of_laws".into(),
+            "foreign_trade".into(),
+            "early_empire".into(),
+        ]);
+        player
+            .policies
+            .extend(["discipline".into(), "urban_planning".into()]);
+        player.met.extend(
+            [PlayerId(0), PlayerId(1), PlayerId(2)]
+                .into_iter()
+                .filter(|&p| p != id),
+        );
+    }
+    (rules, game)
+}
+
+fn deal_city(game: &mut Game, owner: PlayerId, center: u32, other_plots: &[u32]) -> CityId {
+    let plot = PlotId(center);
+    let territory = std::iter::once(center)
+        .chain(other_plots.iter().copied())
+        .map(PlotId);
+    let city = game.cities.insert(City {
+        owner,
+        founder: owner,
+        plot,
+        territory: territory.clone().collect(),
+        population: 4,
+        hp: 200,
+        loyalty: 100,
+        ..City::default()
+    });
+    let district = game.districts.insert(District {
+        city,
+        plot,
+        kind: "city_center".into(),
+        ..District::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(district);
+    game.players.get_mut(owner).unwrap().cities.push(city);
+    for id in territory {
+        let tile = game.board.get_mut(id).unwrap();
+        tile.owner = Some(owner);
+        tile.terrain = Terrain::Grassland;
+    }
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.city = Some(city);
+    tile.district = Some(district);
+    city
+}
+
+fn deal_unit(game: &mut Game, owner: PlayerId, plot: u32, kind: &str) -> UnitId {
+    let id = game.units.insert(Unit {
+        owner,
+        plot: PlotId(plot),
+        kind: kind.into(),
+        hp: 100,
+        movement: MovementPoints::from_quarters(5),
+        attacks_remaining: 1,
+        ..Unit::default()
+    });
+    game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+fn accept_city_deal(
+    rules: Ruleset,
+    mut game: Game,
+    give: Terms,
+    receive: Terms,
+) -> (Game, Vec<String>) {
+    let offer = game.systems.diplomacy.offers.len() as u32;
+    d::apply_checked(
+        &rules,
+        &mut game,
+        PlayerId(1),
+        Command::Propose {
+            target: PlayerId(0),
+            give,
+            receive,
+            duration: 10,
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let rng = sim.game.rng.clone();
+    let report = sim
+        .execute(PlayerId(0), engine_response(offer, true))
+        .unwrap();
+    assert_eq!(
+        sim.game.systems.diplomacy.offers[offer as usize].outcome,
+        Some(OfferOutcome::Accepted)
+    );
+    assert_eq!(sim.game.rng, rng);
+    c6_sim::validation::validate_game(&sim.rules, &sim.game).unwrap();
+    (sim.game, report.events)
+}
+
+#[test]
+fn reciprocal_city_deal_checks_final_ownership_and_same_deal_open_borders() {
+    let (rules, mut game) = city_deal_fixture();
+    let (recipient, proposer, visitor) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    let first = deal_city(&mut game, proposer, 9, &[10]);
+    let second = deal_city(&mut game, proposer, 17, &[18]);
+    let returned = deal_city(&mut game, recipient, 24, &[25]);
+    let first_garrison = deal_unit(&mut game, proposer, 9, "warrior");
+    let second_garrison = deal_unit(&mut game, proposer, 17, "warrior");
+    let recipient_unit = deal_unit(&mut game, recipient, 10, "warrior");
+    let missionary = deal_unit(&mut game, visitor, 10, "missionary");
+    let idle_trader = deal_unit(&mut game, recipient, 25, "trader");
+    let expelled = deal_unit(&mut game, recipient, 25, "warrior");
+    let unit = game.units.get_mut(expelled).unwrap();
+    unit.fortified = true;
+    unit.fortified_turns = 2;
+    unit.standing_order = StandingOrder::Sleep;
+    let movement = unit.movement;
+
+    let (game, events) = accept_city_deal(
+        rules,
+        game,
+        Terms {
+            cities: vec![first, second],
+            ..Terms::default()
+        },
+        Terms {
+            cities: vec![returned],
+            open_borders: true,
+            ..Terms::default()
+        },
+    );
+
+    for (city, owner) in [
+        (first, recipient),
+        (second, recipient),
+        (returned, proposer),
+    ] {
+        assert_eq!(game.cities.get(city).unwrap().owner, owner);
+    }
+    for (id, plot) in [
+        (first_garrison, 9),
+        (second_garrison, 17),
+        (recipient_unit, 10),
+        (missionary, 10),
+        (idle_trader, 25),
+        (expelled, 18),
+    ] {
+        assert_eq!(game.units.get(id).unwrap().plot, PlotId(plot));
+    }
+    let unit = game.units.get(expelled).unwrap();
+    assert_eq!(unit.movement, movement);
+    assert_eq!(unit.attacks_remaining, 1);
+    assert!(unit.needs_orders());
+    assert!(!unit.fortified);
+    assert_eq!(unit.fortified_turns, 0);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.contains("expelled after a city transfer"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn city_peace_deal_excludes_hostile_visitors_only_on_transferred_plots() {
+    let (rules, mut game) = city_deal_fixture();
+    let (recipient, proposer, third_party) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    let transferred = deal_city(&mut game, proposer, 9, &[10, 11, 18, 19, 27]);
+    let retained = deal_city(&mut game, proposer, 28, &[8, 31]);
+    deal_city(&mut game, recipient, 4, &[12, 25]);
+    let third_party_city = deal_city(&mut game, third_party, 26, &[]);
+    for plot in [18, 19, 25] {
+        game.board.get_mut(PlotId(plot)).unwrap().terrain = Terrain::Coast;
+    }
+    for enemy in [proposer, third_party] {
+        d::apply_checked(
+            &rules,
+            &mut game,
+            recipient,
+            Command::DeclareWar {
+                target: enemy,
+                casus_belli: d::CasusBelli::Surprise,
+            },
+        )
+        .unwrap();
+    }
+    d::apply_checked(
+        &rules,
+        &mut game,
+        proposer,
+        Command::Propose {
+            target: third_party,
+            give: Terms {
+                open_borders: true,
+                ..Terms::default()
+            },
+            receive: Terms::default(),
+            duration: 20,
+        },
+    )
+    .unwrap();
+    d::apply_checked(
+        &rules,
+        &mut game,
+        third_party,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    )
+    .unwrap();
+    game.turn += 10;
+    let garrison = deal_unit(&mut game, proposer, 9, "warrior");
+    let enemy = deal_unit(&mut game, third_party, 10, "warrior");
+    let unrelated = deal_unit(&mut game, recipient, 31, "warrior");
+    let carrier = deal_unit(&mut game, third_party, 18, "aircraft_carrier");
+    let fighter = deal_unit(&mut game, third_party, 18, "fighter");
+    let base = Base::Carrier(carrier);
+    game.systems
+        .air
+        .aircraft
+        .insert(fighter, Aircraft { base, patrol: None });
+
+    let trader = deal_unit(&mut game, third_party, 27, "trader");
+    let route = game.trade_routes.insert(TradeRoute {
+        owner: third_party,
+        origin: third_party_city,
+        destination: retained,
+        trader,
+        path: vec![PlotId(26), PlotId(27), PlotId(28)],
+        path_domains: Vec::new(),
+        path_index: 1,
+        returning: false,
+        elapsed_turns: 1,
+    });
+    let spy = deal_unit(&mut game, third_party, 9, "spy");
+    game.systems.espionage.spies.insert(
+        spy,
+        Spy {
+            owner: third_party,
+            level: 0,
+            promotions: Default::default(),
+            promotion_pending: false,
+            sources_until: 0,
+            promotion_offers: Default::default(),
+            status: MissionState::Ready {
+                city: transferred,
+                owner: proposer,
+            },
+            intel: Vec::new(),
+        },
+    );
+
+    let (game, events) = accept_city_deal(
+        rules,
+        game,
+        Terms {
+            cities: vec![transferred],
+            peace: true,
+            ..Terms::default()
+        },
+        Terms {
+            peace: true,
+            ..Terms::default()
+        },
+    );
+
+    assert!(!c6_sim::systems::is_at_war(&game, recipient, proposer));
+    assert!(c6_sim::systems::is_at_war(&game, recipient, third_party));
+    for (id, plot) in [
+        (garrison, 8),
+        (enemy, 12),
+        (unrelated, 31),
+        (carrier, 25),
+        (fighter, 25),
+        (trader, 27),
+        (spy, 9),
+    ] {
+        assert_eq!(
+            game.units.get(id).unwrap().plot,
+            PlotId(plot),
+            "unit {id:?}"
+        );
+    }
+    assert_eq!(game.systems.air.aircraft[&fighter].base, base);
+    assert_eq!(c6_sim::trade::unit_route(&game, trader), Some(route));
+    assert_eq!(
+        game.systems.espionage.spies[&spy].status,
+        MissionState::Home
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.contains("expelled after a city transfer"))
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn city_deal_expelled_unit_uses_access_after_luxury_basket_cancellation() {
+    let (rules, mut game) = city_deal_fixture();
+    let (recipient, proposer) = (PlayerId(0), PlayerId(1));
+    let transferred = deal_city(&mut game, proposer, 9, &[]);
+    let returned = deal_city(&mut game, recipient, 17, &[]);
+    game.board.get_mut(PlotId(17)).unwrap().resource = Some("diamonds".into());
+    let garrison = deal_unit(&mut game, proposer, 9, "warrior");
+
+    let (game, events) = accept_city_deal(
+        rules,
+        game,
+        Terms {
+            cities: vec![transferred],
+            ..Terms::default()
+        },
+        Terms {
+            cities: vec![returned],
+            luxuries: [("diamonds".into(), 1)].into(),
+            open_borders: true,
+            ..Terms::default()
+        },
+    );
+
+    assert!(game.systems.diplomacy.treaties.is_empty());
+    assert_eq!(game.units.get(garrison).unwrap().plot, PlotId(17));
+    assert!(
+        events
+            .iter()
+            .any(|event| event.contains("luxury source unavailable"))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event.contains("expelled after a city transfer"))
+    );
 }
