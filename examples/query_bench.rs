@@ -1,7 +1,8 @@
 //! Synthetic scaling probe, not a full-game benchmark.
 //! cargo run --release --example query_bench -- 200
 use c6_sim::{
-    action_space::ActionFamily,
+    MovementPoints,
+    action_space::{self, ActionFamily},
     content::stock_ruleset,
     engine::{Command, Simulator},
     environment,
@@ -30,6 +31,109 @@ fn micros(iterations: u32, mut operation: impl FnMut()) -> f64 {
         operation();
     }
     started.elapsed().as_secs_f64() * 1e6 / f64::from(iterations)
+}
+
+fn navigation_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    println!("owned_units,disclosed_units,adjacent_orders,move_to_orders,ordered_checksum,menu_us");
+    for (owned, foreign) in [(6, 12), (256, 384)] {
+        let mut game = new_game(
+            rules,
+            GameConfig {
+                seed: 42,
+                width: 48,
+                height: 32,
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )?;
+        game.board = Board::new(48, 32, true, Plot::default());
+        game.units = Default::default();
+        game.systems.geography = Default::default();
+        for (_, player) in game.players.iter_mut() {
+            player.units.clear();
+            player.known_cliff_edges.clear();
+        }
+        game.diplomacy.relation_mut(actor, rival).at_war = true;
+        game.players.get_mut(actor).unwrap().met.insert(rival);
+        for (index, tile) in game.board.plots.iter_mut().enumerate() {
+            tile.terrain = Terrain::Grassland;
+            tile.hills = index % 5 == 0;
+        }
+        for (index, owner) in std::iter::repeat_n(actor, owned)
+            .chain(std::iter::repeat_n(rival, foreign))
+            .enumerate()
+        {
+            let plot = PlotId(((48 + index * 137) % game.board.plots.len()) as u32);
+            let id = game.units.insert(Unit {
+                owner,
+                kind: if index % 3 == 0 { "slinger" } else { "warrior" }.into(),
+                plot,
+                hp: 100,
+                movement: MovementPoints::ONE,
+                movement_start: Some(MovementPoints::from_whole(2)),
+                ..Unit::default()
+            });
+            game.players.get_mut(owner).unwrap().units.push(id);
+        }
+        let player = game.players.get_mut(actor).unwrap();
+        player.visible = game.board.ids().collect();
+        player.discovered = player.visible.clone();
+        player.known_plots = game
+            .board
+            .ids()
+            .map(|plot| (plot, game.board.get(plot).unwrap().clone()))
+            .collect();
+        let rng = game.rng.clone();
+        let mut observation = observe_with_rules(rules, &game, actor)?;
+        assert_eq!(observation.units.len(), owned + foreign);
+        // Time the public menu with unrelated domains omitted. Congress provides
+        // the context needed to resolve a visible step's movement budget.
+        observation.domains = c6_sim::visibility::DomainViews {
+            congress: observation.domains.congress.take(),
+            ..Default::default()
+        };
+        observation.action_choices = None;
+        let output = || {
+            let menu = action_space::from_observation(rules, &observation);
+            let mut adjacent = 0;
+            let mut move_to = 0;
+            let families = menu
+                .families
+                .into_iter()
+                .filter(|family| match &family.choices {
+                    ActionFamily::Navigation(options) => {
+                        adjacent += options.destinations.len();
+                        true
+                    }
+                    ActionFamily::MoveTo(options) => {
+                        move_to += options.destinations.len();
+                        true
+                    }
+                    _ => false,
+                })
+                .collect::<Vec<_>>();
+            (adjacent, move_to, families)
+        };
+        let (adjacent, move_to, families) = output();
+        let ordered = serde_json::to_vec(&families)?;
+        let checksum = ordered.iter().fold(0xcbf29ce484222325_u64, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        });
+        let time = micros(iterations, || {
+            black_box(action_space::from_observation(rules, &observation));
+        });
+        assert_eq!(ordered, serde_json::to_vec(&output().2)?);
+        assert_eq!(game.rng, rng);
+        println!(
+            "{owned},{},{adjacent},{move_to},{checksum:016x},{time:.3}",
+            observation.units.len()
+        );
+    }
+    Ok(())
 }
 
 fn trade_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
@@ -648,6 +752,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rules = Arc::new(stock_ruleset());
     if std::env::args().any(|arg| arg == "--construction") {
         return construction_probe(rules, iterations);
+    }
+    if std::env::args().any(|arg| arg == "--navigation") {
+        return navigation_probe(&rules, iterations);
     }
     if std::env::args().any(|arg| arg == "--trade") {
         return trade_probe(&rules, iterations);

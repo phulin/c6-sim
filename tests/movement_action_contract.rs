@@ -1,10 +1,12 @@
 use c6_sim::{
-    Command, MovementPoints, Simulator, action_space,
+    Command, MovementPoints, Simulator,
+    action_space::{self, Availability},
     content::stock_ruleset,
     engine::MovementResult,
     ids::{PlayerId, PlotId, UnitId},
     model::{Plot, Terrain, Unit},
     setup::{GameConfig, new_game},
+    tactics,
     visibility::{self, Observation},
 };
 
@@ -181,4 +183,57 @@ fn hidden_border_grants_do_not_change_actor_choices_and_obstruction_stops() {
             .result,
         MovementResult::Moved { to: TO }
     );
+}
+
+#[test]
+fn wrapped_escort_uses_only_disclosed_destination_occupants() {
+    let (mut sim, civilian) = fixture();
+    sim.game.board.wrap_x = true;
+    let to = PlotId(sim.game.board.width - 1);
+    let template = sim.game.units.get_mut(civilian).unwrap();
+    template.kind = "builder".into();
+    let warrior = Unit {
+        kind: "warrior".into(),
+        ..template.clone()
+    };
+    let escort = sim.game.units.insert(warrior.clone());
+    let blocker = sim.game.units.insert(Unit {
+        plot: to,
+        ..warrior
+    });
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .units
+        .extend([escort, blocker]);
+    tactics::apply(
+        &sim.rules,
+        &mut sim.game,
+        ACTOR,
+        tactics::Command::LinkEscort {
+            military: escort,
+            civilian,
+        },
+    );
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    let step = Command::MoveUnit { unit: civilian, to };
+    let mut observation = observe(&sim);
+    observation.units.reverse();
+    assert!(observation.visible.contains(&to));
+    assert!(!action_space::from_observation(&sim.rules, &observation).contains(&step));
+
+    let mut missing_escort = observation.clone();
+    missing_escort.units.retain(|(id, _)| *id != escort);
+    assert!(matches!(
+        action_space::from_observation(&sim.rules, &missing_escort).availability(&step),
+        Some(Availability::Conditional { .. })
+    ));
+
+    observation.visible.remove(&to);
+    assert!(matches!(
+        action_space::from_observation(&sim.rules, &observation).availability(&step),
+        Some(Availability::Conditional { .. })
+    ));
 }

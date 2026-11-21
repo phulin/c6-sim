@@ -2,6 +2,7 @@
 use crate::{
     MovementPoints,
     geography::NaturalWonder,
+    hex::HexGeometry,
     ids::{PlotId, UnitId},
     model::{Feature, Game, Plot, Unit},
     rules::{Domain, Ruleset, UnitClass, UnitDef},
@@ -662,37 +663,24 @@ pub(crate) fn observed_member_can_enter<'a>(
         )
 }
 
-#[derive(Clone, Copy)]
-struct ObservedCost {
-    to: PlotId,
-    adjacent: bool,
-    zone_of_control: bool,
-}
-
 fn observed_step_cost(
     rules: &Ruleset,
     observation: &Observation,
     id: UnitId,
     unit: &Unit,
-    facts: ObservedCost,
+    to: PlotId,
+    adjacent: bool,
     tunnel: impl Fn() -> bool,
 ) -> Option<StepCost> {
-    let ObservedCost {
-        to,
-        adjacent,
-        zone_of_control,
-    } = facts;
     let profile = *observation.movement_cost_profiles.get(&id)?;
-    let tunnel_cost = |stop| StepCost {
+    let tunnel_cost = StepCost {
         price: MovementPoints::from_whole(2),
         strict: true,
         spend_up_to_price: false,
-        stop,
+        stop: false,
     };
     if !adjacent && tunnel() {
-        return Some(tunnel_cost(
-            profile.affected_by_zone_of_control && zone_of_control,
-        ));
+        return Some(tunnel_cost);
     }
     let step = StepTerrain {
         from: observation.known_tiles.get(&unit.plot)?,
@@ -715,9 +703,9 @@ fn observed_step_cost(
             && !unit.embarked
             && crate::bridges::observed_deck(rules, observation, unit.plot),
     };
-    let ordinary = step_cost(unit, profile, &step, zone_of_control);
+    let ordinary = step_cost(unit, profile, &step, false);
     if ordinary.price > MovementPoints::from_whole(2) && tunnel() {
-        Some(tunnel_cost(ordinary.stop))
+        Some(tunnel_cost)
     } else {
         Some(ordinary)
     }
@@ -733,18 +721,7 @@ pub(crate) fn observed_route_step(
     to: PlotId,
     (adjacent, tunnel): (bool, bool),
 ) -> Option<(MovementPoints, bool)> {
-    let cost = observed_step_cost(
-        rules,
-        observation,
-        id,
-        unit,
-        ObservedCost {
-            to,
-            adjacent,
-            zone_of_control: false,
-        },
-        || tunnel,
-    )?;
+    let cost = observed_step_cost(rules, observation, id, unit, to, adjacent, || tunnel)?;
     let current_full = unit.movement_start.unwrap_or(MovementPoints::ZERO);
     let future_full = observation
         .owned_unit_stats
@@ -763,8 +740,8 @@ pub(crate) fn observed_route_step(
     Some((cost.price, embarked))
 }
 
-/// Cost admission uses current, observed terrain and known zones of control.
-/// Concealed units can affect the actual step when the engine resolves it.
+/// Cost admission uses the current observed terrain and remaining movement.
+/// Zones of control can exhaust movement when the engine settles a step.
 pub fn observed_affordability(
     rules: &Ruleset,
     observation: &Observation,
@@ -783,20 +760,21 @@ pub fn observed_affordability(
         return Affordability::Unaffordable;
     };
     let Some(geometry) =
-        crate::hex::HexGeometry::new(observation.width, observation.height, observation.wrap_x)
+        HexGeometry::new(observation.width, observation.height, observation.wrap_x)
     else {
         return Affordability::Unresolved;
     };
-    let naval_target = observation
-        .unit_movement
-        .get(&id)
-        .is_some_and(|caps| caps.domain == Domain::Sea)
-        || observation
-            .known_tiles
-            .get(&to)
-            .is_some_and(super::is_water)
-            && !crate::bridges::observed_land_edge(rules, observation, unit.plot, to);
-    let zone_of_control = observed_zone_of_control(rules, observation, geometry, to, naval_target);
+    observed_affordability_for(rules, observation, (id, unit), to, geometry, own_unit)
+}
+
+pub(crate) fn observed_affordability_for<'a>(
+    rules: &Ruleset,
+    observation: &Observation,
+    (id, unit): (UnitId, &Unit),
+    to: PlotId,
+    geometry: HexGeometry,
+    own_unit: impl FnOnce(UnitId) -> Option<&'a Unit>,
+) -> Affordability {
     let current_tile = |plot| {
         observation
             .visible
@@ -814,16 +792,11 @@ pub fn observed_affordability(
         };
         let adjacent = geometry.distance(unit.plot, to) == Some(1);
         let known_jump = !adjacent && tunnel();
-        let facts = ObservedCost {
-            to,
-            adjacent,
-            zone_of_control,
-        };
         if !known_jump {
             current_tile(unit.plot)?;
             current_tile(to)?;
         }
-        observed_step_cost(rules, observation, id, unit, facts, || {
+        observed_step_cost(rules, observation, id, unit, to, adjacent, || {
             known_jump || adjacent && tunnel()
         })
     };
@@ -946,23 +919,32 @@ pub fn observed_destinations(observation: &Observation, id: UnitId) -> Vec<PlotI
         return vec![];
     };
     let Some(geometry) =
-        crate::hex::HexGeometry::new(observation.width, observation.height, observation.wrap_x)
+        HexGeometry::new(observation.width, observation.height, observation.wrap_x)
     else {
         return vec![];
     };
-    let mut destinations = geometry.neighbors(unit.plot);
+    observed_destinations_for(observation, id, unit.plot, geometry)
+}
+
+pub(crate) fn observed_destinations_for(
+    observation: &Observation,
+    id: UnitId,
+    origin: PlotId,
+    geometry: HexGeometry,
+) -> Vec<PlotId> {
+    let mut destinations = geometry.neighbors(origin);
     if observation
         .unit_movement
         .get(&id)
         .is_some_and(|caps| caps.domain == Domain::Land)
         && observation
             .known_tiles
-            .get(&unit.plot)
+            .get(&origin)
             .is_some_and(|p| !super::is_water(p) && p.terrain != crate::model::Terrain::Mountain)
     {
-        for exit in crate::movement::tunnel_exits(geometry, unit.plot, |id| {
-            observation.known_tiles.get(&id)
-        }) {
+        for exit in
+            crate::movement::tunnel_exits(geometry, origin, |id| observation.known_tiles.get(&id))
+        {
             if !destinations.contains(&exit) {
                 destinations.push(exit);
             }

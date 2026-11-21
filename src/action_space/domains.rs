@@ -2,10 +2,11 @@
 use super::*;
 use crate::{
     model::{PlayerKind, Terrain},
+    query::movement,
     rules::{Domain, Ruleset, UnitClass},
     visibility::Observation,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observation) {
     let geometry = crate::hex::HexGeometry::new(o.width, o.height, o.wrap_x);
@@ -17,6 +18,18 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         .flat_map(|v| &v.routes)
         .map(|r| r.trader)
         .collect();
+    let mut units_by_id = BTreeMap::new();
+    let mut occupants = BTreeMap::<_, Vec<_>>::new();
+    for (id, view) in &o.units {
+        units_by_id.entry(*id).or_insert(view);
+        occupants.entry(view.plot).or_default().push((*id, view));
+    }
+    let own_unit = |id| {
+        units_by_id
+            .get(&id)
+            .and_then(|view| view.owned.as_ref())
+            .filter(|unit| unit.owner == o.player_id)
+    };
     for (id, view) in &o.units {
         let Some(u) = &view.owned else {
             continue;
@@ -85,47 +98,56 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         if u.movement.is_empty() {
             continue;
         }
-        let escort = o
-            .domains
-            .tactics
-            .as_ref()
-            .and_then(|t| t.units.get(id))
-            .and_then(|facts| facts.escort)
-            .and_then(|peer| {
-                o.units
-                    .iter()
-                    .find(|(id, _)| *id == peer)
-                    .and_then(|(_, view)| view.owned.as_ref())
-                    .filter(|unit| unit.owner == o.player_id)
-                    .map(|unit| (peer, unit))
-            });
-        let destinations = crate::query::movement::observed_destinations(o, *id)
-            .into_iter()
-            .filter(|plot| {
-                crate::query::movement::observed_member_can_enter(
-                    rules,
-                    o,
-                    *id,
-                    u,
-                    *plot,
-                    &active_traders,
-                    o.units.iter().map(|(id, view)| (*id, view)),
-                ) && escort.is_none_or(|(peer, unit)| {
-                    crate::query::movement::observed_member_can_enter(
-                        rules,
-                        o,
-                        peer,
-                        unit,
-                        *plot,
-                        &active_traders,
-                        o.units.iter().map(|(id, view)| (*id, view)),
-                    )
-                }) && crate::query::movement::observed_affordability(rules, o, *id, *plot)
-                    != crate::query::movement::Affordability::Unaffordable
-            })
-            .collect::<Vec<_>>();
-        if !destinations.is_empty() {
-            out.push(ActionFamily::Navigation(NavigationOptions{unit:*id,destinations}),Availability::Conditional{reason:"Movement order resolution may reveal an obstruction or stop at inaccessible terrain".into()},vec![]);
+        if let Some(geometry) = geometry
+            && let Some(observed_unit) = own_unit(*id)
+        {
+            let escort = o
+                .domains
+                .tactics
+                .as_ref()
+                .and_then(|t| t.units.get(id))
+                .and_then(|facts| facts.escort)
+                .and_then(|peer| own_unit(peer).map(|unit| (peer, unit)));
+            let destinations =
+                movement::observed_destinations_for(o, *id, observed_unit.plot, geometry)
+                    .into_iter()
+                    .filter(|plot| {
+                        let occupants = occupants.get(plot).into_iter().flatten().copied();
+                        let can_enter = |member, unit| {
+                            movement::observed_member_can_enter(
+                                rules,
+                                o,
+                                member,
+                                unit,
+                                *plot,
+                                &active_traders,
+                                occupants.clone(),
+                            )
+                        };
+                        can_enter(*id, u)
+                            && escort.is_none_or(|(peer, unit)| can_enter(peer, unit))
+                            && movement::observed_affordability_for(
+                                rules,
+                                o,
+                                (*id, observed_unit),
+                                *plot,
+                                geometry,
+                                own_unit,
+                            ) != movement::Affordability::Unaffordable
+                    })
+                    .collect::<Vec<_>>();
+            if !destinations.is_empty() {
+                out.push(
+                    ActionFamily::Navigation(NavigationOptions {
+                        unit: *id,
+                        destinations,
+                    }),
+                    Availability::Conditional {
+                        reason: "Movement order resolution may reveal an obstruction or stop at inaccessible terrain".into(),
+                    },
+                    vec![],
+                );
+            }
         }
         if def.can_found
             && (o.player.policies.is_empty() || o.domains.ordinary_content.is_some())

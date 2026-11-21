@@ -347,6 +347,42 @@ End Turns per fixture after warmup. The ordered checksums matched in every run.
 The developed fixture took 63% less time at the median. The ordinary fixture's
 baseline timing varied by 151 µs across the three runs on the shared host.
 
+## Adjacent movement discovery
+
+```sh
+cargo build --locked --release --example query_bench
+taskset -c 3 target/release/examples/query_bench 350 --navigation
+```
+
+The probe builds a 48×32 wrapped grassland board with scattered hills and
+visible opposing armies at war. The sparse fixture has six owned units and 18
+disclosed units. The dense fixture has 256 owned units and 640 disclosed units.
+The timed region builds the public action menu from a prebuilt observation.
+Unrelated domain contexts are omitted, and the Congress context for movement
+budget adjustments is present.
+
+The menu indexes disclosed units by destination and ID for the duration of
+one pass. The mover and any disclosed escort use the same entry checks on the
+destination's occupants. Affordability uses the current step cost and budget.
+Zone of control still affects remaining movement at step resolution.
+
+On 2026-11-21, baseline `dcfecdf` and the updated release build ran three
+times each on the same pinned AMD EPYC 7642 vCPU with rustc 1.98.1. Each run
+timed 350 menus after three warmup calls. The counts and checksums of the
+serialized movement families in menu order matched across both builds. The
+gameplay, map and policy RNG states also matched before and after each run.
+
+| Owned units | Disclosed units | Adjacent orders | Move To orders | Ordered checksum | Baseline µs, median (range) | Updated µs, median (range) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 6 | 18 | 30 | 105 | `d390b42c4d3d5806` | 368.741 (361.653–432.689) | 252.913 (251.664–303.130) |
+| 256 | 640 | 836 | 4,447 | `ab1ef466839db5ef` | 145,018.620 (142,045.232–153,073.333) | 4,345.630 (4,302.053–4,441.886) |
+
+Median time fell by 31% on the sparse board and 97% on the dense board.
+Development builds ran on the host during the baseline. The updated table
+uses runs after the focused test build finished. An earlier updated batch
+overlapped that build and measured 258.822–331.796 µs on the sparse board and
+4,309.065–4,383.161 µs on the dense board, with the same ordered checksums.
+
 ## Review and next measurements
 
 - Legal-command enumeration constructs and validates production, placement,
