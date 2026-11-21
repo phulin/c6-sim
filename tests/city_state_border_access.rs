@@ -136,7 +136,8 @@ fn tying_the_lead_expels_the_former_suzerains_army_and_returns_the_levy_first() 
     let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
     let missionary = unit(&mut sim.game, FORMER, "missionary", BORDER);
     let levied = unit(&mut sim.game, CITY_STATE, "warrior", LEVY_PLOT);
-    sim.game.players.get_mut(FORMER).unwrap().gold = 1_000;
+    let price = diplomacy::levy_price(&sim.rules, &sim.game, FORMER, CITY_STATE);
+    sim.game.players.get_mut(FORMER).unwrap().gold = price;
     diplomacy::apply_checked(
         &sim.rules,
         &mut sim.game,
