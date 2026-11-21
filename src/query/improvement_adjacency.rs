@@ -26,7 +26,8 @@ pub fn effects(rules: &Ruleset, game: &Game, plot: PlotId) -> (Yields, i32) {
     }
     let mut yields = Yields::ZERO;
     let mut tourism: i32 = 0;
-    for neighbor in game.board.neighbors(plot) {
+    let mut neighbors = [PlotId(0); 6];
+    for &neighbor in game.board.geometry().neighbors_into(plot, &mut neighbors) {
         let Some(source) = game.board.get(neighbor) else {
             continue;
         };
@@ -110,13 +111,16 @@ pub fn city_loyalty(rules: &Ruleset, game: &Game, city: crate::ids::CityId) -> i
             game, city.owner,
         ))
         .is_some_and(|(continent, home)| continent != home)
+        || game.board.get(city.plot).is_none()
     {
         return 0;
     }
+    let mut neighbors = [PlotId(0); 6];
     game.board
-        .neighbors(city.plot)
-        .into_iter()
-        .filter_map(|plot| game.board.get(plot))
+        .geometry()
+        .neighbors_into(city.plot, &mut neighbors)
+        .iter()
+        .filter_map(|&plot| game.board.get(plot))
         .filter(|tile| {
             tile.owner == Some(city.owner)
                 && tile.city.is_none()

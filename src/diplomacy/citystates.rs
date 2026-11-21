@@ -1374,15 +1374,15 @@ pub fn special_improvement_yields(
     let Some(p) = game.players.get(c.owner) else {
         return Yields::ZERO;
     };
-    let adjacent = game.board.neighbors(plot);
-    let neighbors: Vec<_> = adjacent
-        .iter()
-        .filter_map(|&id| game.board.get(id))
-        .collect();
+    let mut neighbor_ids = [PlotId(0); 6];
+    let adjacent = game
+        .board
+        .geometry()
+        .neighbors_into(plot, &mut neighbor_ids);
+    let neighbors = || adjacent.iter().filter_map(|&id| game.board.get(id));
     let mut y = Yields::ZERO;
     // Nazca Lines cannot be worked, but affect their neighbors regardless of ownership.
-    let lines = neighbors
-        .iter()
+    let lines = neighbors()
         .filter(|p| {
             p.improvement
                 .as_ref()
@@ -1404,14 +1404,13 @@ pub fn special_improvement_yields(
     let Some(i) = tile.improvement.as_ref().filter(|i| !i.pillaged) else {
         return y;
     };
-    let district_count = neighbors.iter().filter(|p| p.district.is_some()).count() as i32;
+    let district_count = || neighbors().filter(|p| p.district.is_some()).count() as i32;
     match i.kind.as_str() {
         "monastery" => {
-            y.faith += district_count / 2 * 100;
+            y.faith += district_count() / 2 * 100;
         }
         "fishery" => {
-            y.food += neighbors
-                .iter()
+            y.food += neighbors()
                 .filter(|p| p.terrain == Terrain::Coast && p.resource.is_some())
                 .count() as i32
                 * 100;
@@ -1425,7 +1424,7 @@ pub fn special_improvement_yields(
             }
         }
         "mahavihara" => {
-            for n in &neighbors {
+            for n in neighbors() {
                 if let Some(d) = n.district.and_then(|id| game.districts.get(id)) {
                     if matches!(d.kind.as_str(), "campus" | "observatory" | "seowon") {
                         y.science += if p.technologies.contains("scientific_theory") {
@@ -1442,14 +1441,13 @@ pub fn special_improvement_yields(
         }
         "cahokia_mounds" => {
             if p.technologies.contains("replaceable_parts") {
-                y.food += district_count * 100;
+                y.food += district_count() * 100;
             } else if p.civics.contains("feudalism") {
-                y.food += district_count / 2 * 100;
+                y.food += district_count() / 2 * 100;
             }
         }
         "batey" => {
-            let count = neighbors
-                .iter()
+            let count = neighbors()
                 .filter(|n| {
                     n.resource
                         .as_ref()
@@ -1468,8 +1466,7 @@ pub fn special_improvement_yields(
                 };
         }
         "colossal_head" => {
-            let count = neighbors
-                .iter()
+            let count = neighbors()
                 .filter(|n| matches!(n.feature, Some(Feature::Woods | Feature::Rainforest)))
                 .count() as i32;
             y.faith += if p.civics.contains("humanism") {
@@ -1482,8 +1479,7 @@ pub fn special_improvement_yields(
             y.science += i32::from(crate::geography::appeal(rules, game, plot).max(0)) * 50;
         }
         "trading_dome" => {
-            y.gold += neighbors
-                .iter()
+            y.gold += neighbors()
                 .filter(|n| {
                     n.resource
                         .as_ref()
@@ -1494,20 +1490,24 @@ pub fn special_improvement_yields(
                 * 100;
         }
         "moai" => {
-            let count = neighbors
-                .iter()
-                .filter(|n| {
-                    n.improvement
-                        .as_ref()
-                        .is_some_and(|i| !i.pillaged && i.kind == "moai")
-                })
-                .count() as i32;
+            let mut count = 0;
+            let mut coastal = false;
+            for neighbor in neighbors() {
+                if neighbor
+                    .improvement
+                    .as_ref()
+                    .is_some_and(|i| !i.pillaged && i.kind == "moai")
+                {
+                    count += 1;
+                }
+                coastal |= neighbor.terrain == Terrain::Coast;
+            }
             y.culture += if p.civics.contains("medieval_faires") {
                 count * 100
             } else {
                 count / 2 * 100
             };
-            if neighbors.iter().any(|n| n.terrain == Terrain::Coast) {
+            if coastal {
                 y.culture += 100;
             }
             if game
