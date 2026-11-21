@@ -76,6 +76,10 @@ pub(super) enum PreparedAction<'r, C> {
     Airlift {
         plan: crate::air::AirliftPlan,
     },
+    Paradrop {
+        attempt: MovementAttempt,
+        plan: crate::tactics::ParadropPlan,
+    },
     ReligiousPurchase(crate::religion::PurchasePlan),
     SelectProduction(crate::production::SelectionPlan),
     EditProductionQueue(crate::production::QueuePlan),
@@ -460,6 +464,19 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             let plan = crate::air::prepare_airlift(rules, game, actor, *unit, *airport, *plot)?;
             return Ok(PreparedAction::Airlift { plan });
         }
+        Command::System(crate::systems::SystemCommand::Tactics(
+            crate::tactics::Command::Paradrop { unit, to },
+        )) => {
+            let plan = crate::tactics::prepare_paradrop(rules, game, actor, *unit, *to)?;
+            return Ok(PreparedAction::Paradrop {
+                attempt: MovementAttempt {
+                    unit: *unit,
+                    from: plan.from,
+                    to: *to,
+                },
+                plan,
+            });
+        }
         Command::System(crate::systems::SystemCommand::Espionage(cmd)) => {
             return crate::espionage::prepare(rules, game, actor, cmd)
                 .map(PreparedAction::Espionage);
@@ -647,6 +664,10 @@ pub(super) fn apply(
         }
         PreparedAction::Airlift { plan } => {
             events.extend(crate::air::apply_airlift(rules, game, plan));
+        }
+        PreparedAction::Paradrop { attempt, plan } => {
+            events.extend(crate::tactics::apply_paradrop(rules, game, plan));
+            movement = Some(attempt);
         }
         PreparedAction::ReligiousPurchase(plan) => {
             events.extend(crate::religion::apply_purchase(rules, game, actor, plan));

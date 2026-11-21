@@ -135,7 +135,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
     }
     let mut out = Vec::new();
     let mut known = Vec::new();
-    let mut uncertain = Vec::new();
+    let mut uncertain = paradrop::action_options(rules, o);
     for (id, v) in &o.units {
         let Some(u) = v
             .owned

@@ -137,6 +137,9 @@ pub struct UnitDef {
     /// Melee victories in damage force surviving land defenders to retreat.
     #[serde(default)]
     pub knockback: bool,
+    /// Can use the ordinary land-unit Paradrop command.
+    #[serde(default)]
+    pub can_paradrop: bool,
     /// Allows siege bombardment after spending movement, without Expert Crew.
     #[serde(default)]
     pub move_and_fire: bool,

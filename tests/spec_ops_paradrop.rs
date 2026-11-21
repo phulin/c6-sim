@@ -1,0 +1,395 @@
+use c6_sim::{
+    Command, MovementPoints, Simulator,
+    action_space::{ActionFamily, Availability},
+    air::{Aircraft, Base},
+    content::stock_ruleset,
+    engine::MovementResult,
+    hex::Board,
+    ids::*,
+    model::{City, Diplomacy, District, Improvement, Plot, StandingOrder, Terrain, Unit},
+    production::ConstructionStatus,
+    rules::UnitDef,
+    setup::{GameConfig, new_game},
+    systems::SystemCommand,
+    tactics::{self, Command as Tactical},
+    visibility::{self, Observation},
+};
+
+const ACTOR: PlayerId = PlayerId(0);
+const OTHER: PlayerId = PlayerId(1);
+const FROM: PlotId = PlotId(32);
+const ADJACENT: PlotId = PlotId(33);
+const SEVEN_WRAPPED: PlotId = PlotId(56);
+const EIGHT_WRAPPED: PlotId = PlotId(55);
+const TWELVE: PlotId = PlotId(44);
+const THIRTEEN: PlotId = PlotId(45);
+
+fn fixture(wrap: bool) -> (Simulator, UnitId) {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.units = Default::default();
+    game.cities = Default::default();
+    game.systems.geography = Default::default();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+        player.cities.clear();
+        player.known_cliff_edges.clear();
+    }
+    game.board = Board::new(31, 3, wrap, Plot::default());
+    game.active_player = ACTOR;
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let unit = add_unit(&mut sim, ACTOR, "spec_ops", FROM);
+    (sim, unit)
+}
+
+fn add_unit(sim: &mut Simulator, owner: PlayerId, key: &str, plot: PlotId) -> UnitId {
+    let unit = sim.game.units.insert(Unit {
+        owner,
+        kind: key.into(),
+        plot,
+        hp: 100,
+        movement: MovementPoints::from_whole(3),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(owner).unwrap().units.push(unit);
+    unit
+}
+
+fn show_all(sim: &mut Simulator) {
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.visible = sim.game.board.ids().collect();
+    player.discovered = player.visible.clone();
+    player.known_plots = sim
+        .game
+        .board
+        .ids()
+        .map(|id| (id, sim.game.board.get(id).unwrap().clone()))
+        .collect();
+}
+
+fn actor_view(sim: &Simulator) -> Observation {
+    visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap()
+}
+
+fn paradrop(unit: UnitId, to: PlotId) -> Command {
+    Command::System(SystemCommand::Tactics(Tactical::Paradrop { unit, to }))
+}
+
+fn offers(sim: &Simulator, unit: UnitId) -> Vec<PlotId> {
+    let observation = actor_view(sim);
+    c6_sim::action_space::from_observation(&sim.rules, &observation)
+        .families
+        .into_iter()
+        .filter_map(|family| match family.choices {
+            ActionFamily::Tactics(choices) => Some(choices),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|choice| match choice {
+            Tactical::Paradrop { unit: id, to } if id == unit => Some(to),
+            _ => None,
+        })
+        .collect()
+}
+
+fn allowed(sim: &Simulator, unit: UnitId, to: PlotId, expected: bool) {
+    assert_eq!(offers(sim, unit).contains(&to), expected, "{to:?}");
+    assert_eq!(
+        sim.validate(ACTOR, &paradrop(unit, to)).is_ok(),
+        expected,
+        "{to:?}"
+    );
+    assert_eq!(
+        tactics::legal_commands(&sim.rules, &sim.game, ACTOR)
+            .contains(&Tactical::Paradrop { unit, to }),
+        expected,
+        "{to:?}"
+    );
+}
+
+fn airstrip(sim: &mut Simulator, plot: PlotId, owner: Option<PlayerId>, pillaged: bool) {
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.owner = owner;
+    tile.improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged,
+    });
+}
+
+#[test]
+fn friendly_launch_uses_wrapped_hex_range_and_the_engine_movement_result() {
+    let (mut sim, unit) = fixture(true);
+    sim.game.board.get_mut(FROM).unwrap().owner = Some(ACTOR);
+    sim.game.board.get_mut(PlotId(31)).unwrap().terrain = Terrain::Mountain;
+    sim.game.board.get_mut(PlotId(61)).unwrap().terrain = Terrain::Ocean;
+    let builder = add_unit(&mut sim, ACTOR, "builder", SEVEN_WRAPPED);
+    let mover = sim.game.units.get_mut(unit).unwrap();
+    mover.standing_order = StandingOrder::Fortify;
+    mover.fortified = true;
+    mover.fortified_turns = 2;
+    mover.movement = MovementPoints::from_quarters(1);
+    show_all(&mut sim);
+    assert_eq!(sim.game.board.distance(FROM, SEVEN_WRAPPED), Some(7));
+    assert_eq!(sim.game.board.distance(FROM, EIGHT_WRAPPED), Some(8));
+    allowed(&sim, unit, EIGHT_WRAPPED, false);
+    allowed(&sim, unit, FROM, false);
+    allowed(&sim, unit, PlotId(u32::MAX), false);
+    allowed(&sim, unit, SEVEN_WRAPPED, true);
+
+    let cmd = paradrop(unit, SEVEN_WRAPPED);
+    assert!(matches!(
+        sim.decision().action_space.availability(&cmd),
+        Some(Availability::Conditional { .. })
+    ));
+    let cmd = serde_json::from_str(&serde_json::to_string(&cmd).unwrap()).unwrap();
+    let rng = sim.game.rng.clone();
+    let report = sim.execute(ACTOR, cmd).unwrap();
+    let outcome = report.movement.unwrap();
+    assert_eq!(outcome.from, FROM);
+    assert_eq!(outcome.attempted, SEVEN_WRAPPED);
+    assert_eq!(outcome.result, MovementResult::Moved { to: SEVEN_WRAPPED });
+    assert_eq!(outcome.remaining, Some(MovementPoints::ZERO));
+    assert_eq!(sim.game.rng, rng);
+    let mover = sim.game.units.get(unit).unwrap();
+    assert_eq!(mover.plot, SEVEN_WRAPPED);
+    assert_eq!(mover.standing_order, StandingOrder::None);
+    assert!(!mover.fortified);
+    assert!(!mover.embarked);
+    assert_eq!(mover.fortified_turns, 0);
+    assert_eq!(sim.game.units.get(builder).unwrap().plot, SEVEN_WRAPPED);
+    assert!(sim.validate(ACTOR, &paradrop(unit, FROM)).is_err());
+}
+
+#[test]
+fn accessible_airfields_enable_adjacent_and_direct_launches_up_to_twelve() {
+    let (mut sim, unit) = fixture(false);
+    show_all(&mut sim);
+    allowed(&sim, unit, ADJACENT, false);
+
+    for (owner, pillaged, available) in [
+        (None, false, true),
+        (None, true, false),
+        (Some(OTHER), false, false),
+        (Some(ACTOR), false, true),
+    ] {
+        airstrip(&mut sim, ADJACENT, owner, pillaged);
+        show_all(&mut sim);
+        allowed(&sim, unit, TWELVE, available);
+        allowed(&sim, unit, THIRTEEN, false);
+    }
+
+    // Own territory still supplies its ordinary range beside a pillaged strip.
+    sim.game.board.get_mut(FROM).unwrap().owner = Some(ACTOR);
+    airstrip(&mut sim, ADJACENT, Some(ACTOR), true);
+    show_all(&mut sim);
+    allowed(&sim, unit, PlotId(39), true);
+    allowed(&sim, unit, TWELVE, false);
+
+    sim.game.board.get_mut(ADJACENT).unwrap().improvement = None;
+    let city = sim.game.cities.insert(City {
+        owner: ACTOR,
+        plot: PlotId(34),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(ACTOR).unwrap().cities.push(city);
+    let district = sim.game.districts.insert(District {
+        city,
+        plot: ADJACENT,
+        kind: "aerodrome".into(),
+        construction: ConstructionStatus::Placed,
+        ..Default::default()
+    });
+    sim.game.board.get_mut(FROM).unwrap().owner = None;
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+    sim.game.board.get_mut(ADJACENT).unwrap().district = Some(district);
+    for (construction, pillaged, available) in [
+        (ConstructionStatus::Placed, false, false),
+        (ConstructionStatus::Complete, true, false),
+        (ConstructionStatus::Complete, false, true),
+    ] {
+        let aerodrome = sim.game.districts.get_mut(district).unwrap();
+        aerodrome.construction = construction;
+        aerodrome.pillaged = pillaged;
+        show_all(&mut sim);
+        allowed(&sim, unit, TWELVE, available);
+    }
+
+    sim.game.units.get_mut(unit).unwrap().plot = ADJACENT;
+    show_all(&mut sim);
+    allowed(&sim, unit, THIRTEEN, true);
+}
+
+#[test]
+fn visible_terrain_borders_and_launch_zone_of_control_have_distinct_rules() {
+    let (mut sim, unit) = fixture(true);
+    sim.game.board.get_mut(FROM).unwrap().owner = Some(ACTOR);
+    sim.game.board.get_mut(SEVEN_WRAPPED).unwrap().owner = Some(OTHER);
+    sim.game
+        .players
+        .get_mut(OTHER)
+        .unwrap()
+        .civics
+        .insert("early_empire".into());
+    show_all(&mut sim);
+    allowed(&sim, unit, SEVEN_WRAPPED, false);
+
+    sim.game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
+    let enemy = add_unit(&mut sim, OTHER, "warrior", PlotId(57));
+    allowed(&sim, unit, SEVEN_WRAPPED, true); // Enemy ZOC at landing is allowed.
+    sim.game.units.get_mut(enemy).unwrap().plot = ADJACENT;
+    allowed(&sim, unit, SEVEN_WRAPPED, false);
+    assert!(sim.game.board.set_river(FROM, ADJACENT, true));
+    allowed(&sim, unit, SEVEN_WRAPPED, true); // Common land ZOC stops at the river.
+
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .visible
+        .remove(&SEVEN_WRAPPED);
+    allowed(&sim, unit, SEVEN_WRAPPED, false);
+    for terrain in [Terrain::Coast, Terrain::Ocean, Terrain::Mountain] {
+        sim.game.board.get_mut(SEVEN_WRAPPED).unwrap().terrain = terrain;
+        show_all(&mut sim);
+        allowed(&sim, unit, SEVEN_WRAPPED, false);
+    }
+}
+
+#[test]
+fn alliance_and_installed_capability_are_required_in_their_respective_cases() {
+    let (mut sim, unit) = fixture(true);
+    sim.game.board.get_mut(FROM).unwrap().owner = Some(OTHER);
+    show_all(&mut sim);
+    allowed(&sim, unit, SEVEN_WRAPPED, false); // Basic border access does not grant launch.
+    sim.game.players.get_mut(ACTOR).unwrap().met.insert(OTHER);
+    sim.game.players.get_mut(OTHER).unwrap().met.insert(ACTOR);
+    sim.game.diplomacy.relation_mut(ACTOR, OTHER).alliance = true;
+    sim.game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(ACTOR, OTHER),
+        c6_sim::diplomacy::Alliance {
+            a: ACTOR,
+            b: OTHER,
+            kind: c6_sim::diplomacy::AllianceKind::Economic,
+            experience: 0,
+            until: sim.game.turn + 30,
+            boost_elapsed: 0,
+        },
+    );
+    allowed(&sim, unit, SEVEN_WRAPPED, true);
+
+    let rules = std::sync::Arc::make_mut(&mut sim.rules);
+    let definition = rules.units["spec_ops"].clone();
+    let mut legacy = serde_json::to_value(&definition).unwrap();
+    legacy.as_object_mut().unwrap().remove("can_paradrop");
+    let old_definition: UnitDef = serde_json::from_value(legacy).unwrap();
+    assert!(!old_definition.can_paradrop);
+    rules.units.insert("spec_ops".into(), old_definition);
+    rules.units.insert("test_recon".into(), definition);
+    allowed(&sim, unit, SEVEN_WRAPPED, false);
+    sim.game.units.get_mut(unit).unwrap().kind = "test_recon".into();
+    allowed(&sim, unit, SEVEN_WRAPPED, true);
+    sim.game.units.get_mut(unit).unwrap().embarked = true;
+    allowed(&sim, unit, SEVEN_WRAPPED, false);
+}
+
+#[test]
+fn concealed_blockers_do_not_change_choices_or_validation_before_a_commit() {
+    let (mut sim, unit) = fixture(true);
+    sim.game.board.get_mut(FROM).unwrap().owner = Some(ACTOR);
+    sim.game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
+    show_all(&mut sim);
+    let clear_choices = offers(&sim, unit);
+    let defender = add_unit(&mut sim, OTHER, "spec_ops", SEVEN_WRAPPED);
+    allowed(&sim, unit, SEVEN_WRAPPED, false);
+    sim.game
+        .units
+        .get_mut(defender)
+        .unwrap()
+        .promotions
+        .insert("camouflage".into());
+    assert_eq!(offers(&sim, unit), clear_choices);
+    allowed(&sim, unit, SEVEN_WRAPPED, true);
+
+    let rng = sim.game.rng.clone();
+    let result = sim.execute(ACTOR, paradrop(unit, SEVEN_WRAPPED)).unwrap();
+    assert_eq!(result.movement.unwrap().result, MovementResult::Stopped);
+    assert!(
+        result
+            .events
+            .iter()
+            .any(|e| e == "Paradrop aborted: route unavailable")
+    );
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, FROM);
+    assert_eq!(
+        sim.game.units.get(unit).unwrap().movement,
+        MovementPoints::ZERO
+    );
+    assert_eq!(sim.game.units.get(defender).unwrap().hp, 100);
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn escorted_units_decline_the_order_and_hostile_patrol_blocks_only_its_tile() {
+    let (mut sim, unit) = fixture(true);
+    sim.game.board.get_mut(FROM).unwrap().owner = Some(ACTOR);
+    sim.game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
+    let builder = add_unit(&mut sim, ACTOR, "builder", FROM);
+    tactics::apply(
+        &sim.rules,
+        &mut sim.game,
+        ACTOR,
+        Tactical::LinkEscort {
+            military: unit,
+            civilian: builder,
+        },
+    );
+    assert_eq!(tactics::escort(&sim.game, unit), Some(builder));
+    show_all(&mut sim);
+    allowed(&sim, unit, SEVEN_WRAPPED, false);
+    tactics::apply(
+        &sim.rules,
+        &mut sim.game,
+        ACTOR,
+        Tactical::UnlinkEscort { unit },
+    );
+
+    let fighter = add_unit(&mut sim, OTHER, "fighter", SEVEN_WRAPPED);
+    airstrip(&mut sim, SEVEN_WRAPPED, None, false);
+    sim.game.systems.air.aircraft.insert(
+        fighter,
+        Aircraft {
+            base: Base::Airstrip(SEVEN_WRAPPED),
+            patrol: None,
+        },
+    );
+    show_all(&mut sim);
+    allowed(&sim, unit, SEVEN_WRAPPED, true);
+    sim.game
+        .systems
+        .air
+        .aircraft
+        .get_mut(&fighter)
+        .unwrap()
+        .patrol = Some(SEVEN_WRAPPED);
+    allowed(&sim, unit, SEVEN_WRAPPED, false);
+    allowed(&sim, unit, PlotId(57), true);
+}

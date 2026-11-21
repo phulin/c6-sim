@@ -204,7 +204,7 @@ impl NpcPolicy {
                     Tactical::ResolveCivilian { .. } => 9500,
                     Tactical::CoastalRaid { .. } => 8000,
                     Tactical::Engineer { .. } => 6000,
-                    Tactical::Jump { .. } => 4000,
+                    Tactical::Jump { .. } | Tactical::Paradrop { .. } => 4000,
                     Tactical::PlunderTradeRoute { .. } => 8000,
                 }
             }
@@ -507,6 +507,7 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
             T::FormFormation { unit, other } => ready(*unit) && ready(*other),
             T::PlunderTradeRoute { unit, .. }
             | T::Jump { unit, .. }
+            | T::Paradrop { unit, .. }
             | T::Pillage { unit, .. }
             | T::Repair { unit, .. }
             | T::CaptureCivilian { unit, .. }

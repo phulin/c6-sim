@@ -119,11 +119,7 @@ pub fn base_info(
         Base::Airstrip(id) => game
             .board
             .get(id)
-            .filter(|p| {
-                p.improvement
-                    .as_ref()
-                    .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
-            })
+            .filter(|p| intact_airstrip(p))
             .map(|p| (p.owner, id, 3)),
         Base::Carrier(id) => game
             .units
@@ -167,7 +163,7 @@ pub fn base_access(rules: &Ruleset, game: &Game, actor: PlayerId, base: Base) ->
         })
     })
 }
-fn blocking_surface_unit(rules: &Ruleset, kind: &str) -> bool {
+pub(crate) fn blocking_surface_unit(rules: &Ruleset, kind: &str) -> bool {
     rules.units.get(kind).is_some_and(|d| {
         d.domain != Domain::Air
             && d.melee > 0
@@ -855,12 +851,14 @@ pub fn fallout_at(game: &Game, plot: PlotId) -> bool {
         || crate::environment::has_fallout(game, plot)
 }
 
-fn known_airstrip_site(tile: &Plot, actor: PlayerId) -> bool {
-    tile.owner.is_none_or(|owner| owner == actor)
-        && tile
-            .improvement
-            .as_ref()
-            .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
+fn intact_airstrip(tile: &Plot) -> bool {
+    tile.improvement
+        .as_ref()
+        .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
+}
+
+pub(crate) fn known_airstrip_site(tile: &Plot, actor: PlayerId) -> bool {
+    tile.owner.is_none_or(|owner| owner == actor) && intact_airstrip(tile)
 }
 
 /// Only remembered/observed actor-known base identities are permission candidates.

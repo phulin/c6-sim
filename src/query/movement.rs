@@ -538,6 +538,39 @@ impl Affordability {
     }
 }
 
+pub(crate) fn observed_zone_of_control(
+    rules: &Ruleset,
+    observation: &Observation,
+    geometry: crate::hex::HexGeometry,
+    to: PlotId,
+    naval_target: bool,
+) -> bool {
+    observation.units.iter().any(|(_, view)| {
+        view.owner != observation.player_id
+            && observation
+                .known_players
+                .get(&view.owner)
+                .is_some_and(|player| player.at_war)
+            && observation.visible.contains(&view.plot)
+            && geometry.distance(view.plot, to) == Some(1)
+            && (naval_target
+                || !observation
+                    .known_river_edges
+                    .contains(&(view.plot.min(to), view.plot.max(to))))
+            && (naval_target
+                || !(crate::bridges::observed_deck(rules, observation, view.plot)
+                    || crate::bridges::observed_deck(rules, observation, to))
+                || crate::bridges::observed_land_edge(rules, observation, view.plot, to))
+            && rules.units.get(&view.kind).is_some_and(|definition| {
+                observation.known_tiles.get(&to).is_some_and(|_tile| {
+                    projects_zone_of_control(definition, naval_target)
+                        && (!naval_target
+                            || crate::canals::observed_naval_edge(observation, view.plot, to))
+                })
+            })
+    })
+}
+
 /// Cost admission uses current, observed terrain and known zones of control.
 /// Concealed units can affect the actual step when the engine resolves it.
 pub fn observed_affordability(
@@ -571,30 +604,7 @@ pub fn observed_affordability(
             .get(&to)
             .is_some_and(super::is_water)
             && !crate::bridges::observed_land_edge(rules, observation, unit.plot, to);
-    let zone_of_control = observation.units.iter().any(|(_, view)| {
-        view.owner != observation.player_id
-            && observation
-                .known_players
-                .get(&view.owner)
-                .is_some_and(|player| player.at_war)
-            && observation.visible.contains(&view.plot)
-            && geometry.distance(view.plot, to) == Some(1)
-            && (naval_target
-                || !observation
-                    .known_river_edges
-                    .contains(&(view.plot.min(to), view.plot.max(to))))
-            && (naval_target
-                || !(crate::bridges::observed_deck(rules, observation, view.plot)
-                    || crate::bridges::observed_deck(rules, observation, to))
-                || crate::bridges::observed_land_edge(rules, observation, view.plot, to))
-            && rules.units.get(&view.kind).is_some_and(|definition| {
-                observation.known_tiles.get(&to).is_some_and(|_tile| {
-                    projects_zone_of_control(definition, naval_target)
-                        && (!naval_target
-                            || crate::canals::observed_naval_edge(observation, view.plot, to))
-                })
-            })
-    });
+    let zone_of_control = observed_zone_of_control(rules, observation, geometry, to, naval_target);
     let wonder = observation
         .geography
         .wonders

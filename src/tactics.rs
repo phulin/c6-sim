@@ -59,6 +59,10 @@ pub enum Command {
         unit: UnitId,
         to: PlotId,
     },
+    Paradrop {
+        unit: UnitId,
+        to: PlotId,
+    },
     Pillage {
         unit: UnitId,
         target: PillageTarget,
@@ -227,6 +231,9 @@ pub fn validate(
         Command::PlunderTradeRoute { unit, route } => {
             crate::trade::validate_plunder(rules, game, actor, *unit, *route).is_ok()
         }
+        Command::Paradrop { unit, to } => {
+            return prepare_paradrop(rules, game, actor, *unit, *to).map(|_| ());
+        }
         Command::Jump { unit, to } => ready(*unit).is_some_and(|u| {
             gdr_upgrade(rules, game, *unit, "cybernetics")
                 && game.board.distance(u.plot, *to) == Some(2)
@@ -384,6 +391,12 @@ pub fn validate(
     }
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+    if let Command::Paradrop { unit, to } = cmd {
+        return match prepare_paradrop(rules, game, actor, unit, to) {
+            Ok(plan) => apply_paradrop(rules, game, plan),
+            Err(error) => vec![error],
+        };
+    }
     if let Err(e) = validate(rules, game, actor, &cmd) {
         return vec![e];
     }
@@ -416,6 +429,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     let mut events = vec![];
     let repair = matches!(cmd, Command::Repair { .. });
     match cmd {
+        Command::Paradrop { .. } => unreachable!("Paradrop uses a prepared action"),
         Command::PlunderTradeRoute { unit, route } => {
             events.extend(crate::trade::plunder(rules, game, actor, unit, route))
         }
@@ -955,6 +969,10 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     cleanup(game);
 }
 pub(crate) mod combat_assessment;
+mod paradrop;
+pub(crate) use paradrop::{
+    Plan as ParadropPlan, apply_prepared as apply_paradrop, prepare as prepare_paradrop,
+};
 mod observation;
 pub use observation::{action_options, concealed, reveals_concealed};
 mod cities;
@@ -1141,6 +1159,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
         }
     }
     out.retain(|c| validate(rules, game, actor, c).is_ok());
+    out.extend(paradrop::legal_commands(rules, game, actor));
     out
 }
 

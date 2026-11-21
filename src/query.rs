@@ -164,7 +164,18 @@ pub fn zone_of_control_for_domain(
     plot: PlotId,
     domain: Domain,
 ) -> bool {
-    game.units.iter().any(|(_, u)| {
+    zone_of_control_with(rules, game, owner, plot, domain, |_| true)
+}
+
+pub(crate) fn zone_of_control_with(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    plot: PlotId,
+    domain: Domain,
+    include: impl Fn(UnitId) -> bool,
+) -> bool {
+    game.units.iter().any(|(id, u)| {
         at_war(game, owner, u.owner)
             && game.board.distance(u.plot, plot) == Some(1)
             && (domain == Domain::Sea || !game.board.is_river_crossing(u.plot, plot))
@@ -177,6 +188,7 @@ pub fn zone_of_control_for_domain(
                 .units
                 .get(&u.kind)
                 .is_some_and(|def| movement::projects_zone_of_control(def, domain == Domain::Sea))
+            && include(id)
     })
 }
 pub fn at_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {

@@ -1,0 +1,460 @@
+use super::{Command, escort, has_pending_decision, military, move_escort, on_unit_enter};
+use crate::{
+    MovementPoints, air,
+    geography::{self, definition},
+    hex::HexGeometry,
+    ids::*,
+    model::{Game, Player, Plot, Unit},
+    query::{self, movement},
+    rules::{Domain, Ruleset, UnitClass},
+    territory, trade,
+    visibility::{self, Observation},
+};
+use std::collections::BTreeSet;
+
+const RANGE: u32 = 7;
+const AIRFIELD_RANGE: u32 = 12;
+
+#[derive(Clone, Copy)]
+enum View<'a> {
+    KnownGame { game: &'a Game, player: &'a Player },
+    Observation(&'a Observation),
+}
+
+struct Assessment<'a> {
+    rules: &'a Ruleset,
+    actor: PlayerId,
+    geometry: HexGeometry,
+    view: View<'a>,
+}
+
+impl<'a> Assessment<'a> {
+    fn game(rules: &'a Ruleset, game: &'a Game, actor: PlayerId) -> Option<Self> {
+        let player = game.players.get(actor)?;
+        (player.alive && !has_pending_decision(game, actor)).then_some(Self {
+            rules,
+            actor,
+            geometry: game.board.geometry(),
+            view: View::KnownGame { game, player },
+        })
+    }
+
+    fn observed(rules: &'a Ruleset, o: &'a Observation) -> Option<Self> {
+        Some(Self {
+            rules,
+            actor: o.player_id,
+            geometry: HexGeometry::new(o.width, o.height, o.wrap_x)?,
+            view: View::Observation(o),
+        })
+    }
+
+    fn visible(&self) -> &BTreeSet<PlotId> {
+        match self.view {
+            View::KnownGame { player, .. } => &player.visible,
+            View::Observation(o) => &o.visible,
+        }
+    }
+
+    fn tile(&self, plot: PlotId) -> Option<&Plot> {
+        if !self.visible().contains(&plot) {
+            return None;
+        }
+        match self.view {
+            View::KnownGame { player, .. } => player.known_plots.get(&plot),
+            View::Observation(o) => o.known_tiles.get(&plot),
+        }
+    }
+
+    fn known_airfield(&self, plot: PlotId) -> bool {
+        let Some(tile) = self.tile(plot) else {
+            return false;
+        };
+        if let Some(district) = tile.district {
+            return match self.view {
+                View::KnownGame { game, .. } => {
+                    air::base_info(self.rules, game, air::Base::Aerodrome(district)).is_some_and(
+                        |(owner, base_plot, _)| owner == Some(self.actor) && base_plot == plot,
+                    )
+                }
+                View::Observation(o) => o.owned_districts.iter().any(|(id, d)| {
+                    *id == district
+                        && d.plot == plot
+                        && d.kind == "aerodrome"
+                        && crate::production::district_operational(d)
+                }),
+            };
+        }
+        air::known_airstrip_site(tile, self.actor)
+            && (tile.owner == Some(self.actor)
+                || match self.view {
+                    View::KnownGame { game, .. } => !game.units.iter().any(|(id, u)| {
+                        u.plot == plot
+                            && query::at_war(game, self.actor, u.owner)
+                            && neutral_airstrip_blocker(
+                                self.rules,
+                                u.hp,
+                                &u.kind,
+                                air_patrol(game, id, plot),
+                            )
+                            && visibility::unit_visible(self.rules, game, self.actor, id)
+                    }),
+                    View::Observation(o) => !o.units.iter().any(|(_, u)| {
+                        u.plot == plot
+                            && o.known_players.get(&u.owner).is_some_and(|p| p.at_war)
+                            && neutral_airstrip_blocker(self.rules, u.hp, &u.kind, u.patrolling)
+                    }),
+                })
+    }
+
+    fn launch_range(&self, id: UnitId, u: &Unit) -> Option<u32> {
+        if u.owner != self.actor
+            || u.hp <= 0
+            || u.movement.is_empty()
+            || u.embarked
+            || !self
+                .rules
+                .units
+                .get(&u.kind)
+                .is_some_and(|def| def.can_paradrop && def.domain == Domain::Land)
+            || !military(self.rules, u)
+        {
+            return None;
+        }
+        let origin = self.tile(u.plot).filter(|p| query::is_passable_land(p))?;
+        let friendly = match self.view {
+            View::KnownGame { game, .. } => {
+                if escort(game, id).is_some()
+                    || query::zone_of_control_with(
+                        self.rules,
+                        game,
+                        self.actor,
+                        u.plot,
+                        Domain::Land,
+                        |id| visibility::unit_visible(self.rules, game, self.actor, id),
+                    )
+                {
+                    return None;
+                }
+                territory::from_game(game, self.actor, origin.owner).is_friendly()
+            }
+            View::Observation(o) => {
+                if o.domains
+                    .tactics
+                    .as_ref()?
+                    .units
+                    .get(&id)
+                    .is_some_and(|s| s.escort.is_some())
+                    || movement::observed_zone_of_control(
+                        self.rules,
+                        o,
+                        self.geometry,
+                        u.plot,
+                        false,
+                    )
+                {
+                    return None;
+                }
+                territory::from_observation(o, origin.owner).is_friendly()
+            }
+        };
+        if launch_sites(self.geometry, u.plot).any(|p| self.known_airfield(p)) {
+            Some(AIRFIELD_RANGE)
+        } else {
+            friendly.then_some(RANGE)
+        }
+    }
+
+    fn known_landing(&self, id: UnitId, unit: &Unit, to: PlotId, range: u32) -> bool {
+        if !self
+            .geometry
+            .distance(unit.plot, to)
+            .is_some_and(|d| d > 0 && d <= range)
+        {
+            return false;
+        }
+        let Some(tile) = self.tile(to) else {
+            return false;
+        };
+        if !landing_land(self.actor, tile) {
+            return false;
+        }
+        match self.view {
+            View::KnownGame { game, .. } => {
+                let wonder_blocked =
+                    geography::natural_wonder_at(game, to).is_some_and(|(id, kind)| {
+                        !definition(kind).passable
+                            && game
+                                .systems
+                                .geography
+                                .knowledge
+                                .get(&self.actor)
+                                .is_some_and(|known| known.wonders.contains(&id))
+                    });
+                !wonder_blocked
+                    && !crate::fortifications::blocks_entry(game, self.actor, to)
+                    && movement::territorial_entry_allowed(self.rules, game, id, tile.owner)
+            }
+            View::Observation(o) => {
+                let wonder_blocked =
+                    o.geography.wonders.values().any(|wonder| {
+                        wonder.tiles.contains(&to) && !definition(wonder.kind).passable
+                    });
+                !wonder_blocked
+                    && !tile
+                        .district
+                        .and_then(|id| o.domains.tactics.as_ref()?.fortified_sites.get(&id))
+                        .is_some_and(|site| site.owner != self.actor && site.inner_hp > 0)
+                    && movement::observed_territorial_entry_allowed(
+                        self.rules, o, id, unit, tile.owner,
+                    )
+            }
+        }
+    }
+
+    fn known_blockers(&self) -> BTreeSet<PlotId> {
+        match self.view {
+            View::KnownGame { game, .. } => game
+                .units
+                .iter()
+                .filter_map(|(id, u)| {
+                    (game_landing_blocker(self.rules, game, self.actor, id, u)
+                        && visibility::unit_visible(self.rules, game, self.actor, id))
+                    .then_some(u.plot)
+                })
+                .collect(),
+            View::Observation(o) => o
+                .units
+                .iter()
+                .filter_map(|(id, u)| {
+                    landing_blocker(
+                        self.rules,
+                        &u.kind,
+                        u.hp,
+                        u.owner == self.actor,
+                        o.known_players.get(&u.owner).is_some_and(|p| p.at_war),
+                        u.patrolling,
+                        o.domains
+                            .trade
+                            .as_ref()
+                            .is_some_and(|trade| trade.routes.iter().any(|r| r.trader == *id)),
+                    )
+                    .then_some(u.plot)
+                })
+                .collect(),
+        }
+    }
+
+    fn commands(&self, units: impl IntoIterator<Item = (UnitId, &'a Unit)>) -> Vec<Command> {
+        let mut blockers = None;
+        let mut choices = Vec::new();
+        for (id, unit) in units {
+            let Some(range) = self.launch_range(id, unit) else {
+                continue;
+            };
+            let blockers = blockers.get_or_insert_with(|| self.known_blockers());
+            choices.extend(self.visible().iter().filter_map(|&to| {
+                (!blockers.contains(&to) && self.known_landing(id, unit, to, range))
+                    .then_some(Command::Paradrop { unit: id, to })
+            }));
+        }
+        choices
+    }
+}
+
+fn launch_sites(geometry: HexGeometry, origin: PlotId) -> impl Iterator<Item = PlotId> {
+    std::iter::once(origin).chain(geometry.neighbors(origin))
+}
+
+fn neutral_airstrip_blocker(rules: &Ruleset, hp: i32, kind: &str, patrolling: bool) -> bool {
+    hp > 0
+        && (air::blocking_surface_unit(rules, kind)
+            || !patrolling
+                && rules
+                    .units
+                    .get(kind)
+                    .is_some_and(|d| d.domain == Domain::Air))
+}
+
+fn landing_land(actor: PlayerId, tile: &Plot) -> bool {
+    query::is_passable_land(tile) && (tile.city.is_none() || tile.owner == Some(actor))
+}
+
+fn landing_blocker(
+    rules: &Ruleset,
+    kind: &str,
+    hp: i32,
+    same_owner: bool,
+    at_war: bool,
+    patrolling: bool,
+    active_trader: bool,
+) -> bool {
+    let definition = rules.units.get(kind);
+    hp > 0
+        && if definition.is_some_and(|d| d.domain == Domain::Air) {
+            at_war && patrolling
+        } else {
+            // Every eligible mover uses the military stacking layer.
+            query::entry_blocks(
+                UnitClass::Recon,
+                definition.map(|d| d.class),
+                same_owner,
+                active_trader,
+                kind == "spy",
+            )
+        }
+}
+
+fn air_patrol(game: &Game, id: UnitId, plot: PlotId) -> bool {
+    game.systems
+        .air
+        .aircraft
+        .get(&id)
+        .is_some_and(|a| a.patrol == Some(plot))
+}
+
+fn game_landing_blocker(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    id: UnitId,
+    u: &Unit,
+) -> bool {
+    landing_blocker(
+        rules,
+        &u.kind,
+        u.hp,
+        u.owner == actor,
+        query::at_war(game, actor, u.owner),
+        air_patrol(game, id, u.plot),
+        trade::is_active_trader(game, id),
+    )
+}
+
+pub(crate) struct Plan {
+    actor: PlayerId,
+    unit: UnitId,
+    pub(crate) from: PlotId,
+    to: PlotId,
+    blocked: bool,
+}
+
+pub(crate) fn prepare(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    id: UnitId,
+    to: PlotId,
+) -> Result<Plan, String> {
+    let assessment = Assessment::game(rules, game, actor).ok_or("Paradrop unavailable")?;
+    let unit = game
+        .units
+        .get(id)
+        .ok_or("Paradrop requires a ready owned unit")?;
+    let range = assessment.launch_range(id, unit).ok_or(
+        "Paradrop requires a ready unescorted unit on friendly land or near an accessible airfield outside enemy zone of control",
+    )?;
+    if !assessment.known_landing(id, unit, to, range)
+        || game.units.iter().any(|(other, occupant)| {
+            occupant.plot == to
+                && game_landing_blocker(rules, game, actor, other, occupant)
+                && visibility::unit_visible(rules, game, actor, other)
+        })
+    {
+        return Err("Paradrop requires a visible, accessible landing tile within range".into());
+    }
+
+    // Concealed facts affect the committed result without changing admission.
+    let from = unit.plot;
+    let needs_airfield = game.board.distance(from, to).is_some_and(|d| d > RANGE)
+        || !territory::from_game(
+            game,
+            actor,
+            game.board.get(from).and_then(|tile| tile.owner),
+        )
+        .is_friendly();
+    let has_airfield = || {
+        launch_sites(game.board.geometry(), from).any(|site| {
+            let aerodrome = game
+                .board
+                .get(site)
+                .and_then(|tile| tile.district)
+                .map(air::Base::Aerodrome);
+            [Some(air::Base::Airstrip(site)), aerodrome]
+                .into_iter()
+                .flatten()
+                .any(|base| air::base_access(rules, game, actor, base))
+        })
+    };
+    let blocked = needs_airfield && !has_airfield()
+        || !game.board.get(from).is_some_and(query::is_passable_land)
+        || !geography::passable(game, from)
+        || query::zone_of_control_for_domain(rules, game, actor, from, Domain::Land)
+        || !game.board.get(to).is_some_and(|tile| {
+            landing_land(actor, tile)
+                && movement::territorial_entry_allowed(rules, game, id, tile.owner)
+        })
+        || !geography::passable(game, to)
+        || crate::fortifications::blocks_entry(game, actor, to)
+        || game.units.iter().any(|(other, unit)| {
+            unit.plot == to && game_landing_blocker(rules, game, actor, other, unit)
+        });
+    Ok(Plan {
+        actor,
+        from,
+        to,
+        unit: id,
+        blocked,
+    })
+}
+
+pub(super) fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
+    Assessment::game(rules, game, actor).map_or_else(Vec::new, |assessment| {
+        assessment.commands(
+            game.players
+                .get(actor)
+                .unwrap()
+                .units
+                .iter()
+                .filter_map(|&id| Some((id, game.units.get(id)?))),
+        )
+    })
+}
+
+pub(super) fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Command> {
+    Assessment::observed(rules, o).map_or_else(Vec::new, |assessment| {
+        assessment.commands(
+            o.units
+                .iter()
+                .filter_map(|(id, u)| Some((*id, u.owned.as_ref()?))),
+        )
+    })
+}
+
+pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<String> {
+    if plan.blocked {
+        let unit = game
+            .units
+            .get_mut(plan.unit)
+            .expect("prepared Paradrop unit");
+        unit.mark_activity();
+        unit.movement = MovementPoints::ZERO;
+        return vec!["Paradrop aborted: route unavailable".into()];
+    }
+
+    move_escort(rules, game, plan.unit, plan.to, MovementPoints::ZERO);
+    let mut events = on_unit_enter(rules, game, plan.unit);
+    geography::unit_moved(rules, game, plan.unit);
+    crate::religion::on_unit_moved(rules, game);
+    let to = game.units.get(plan.unit).map_or(plan.to, |unit| unit.plot);
+    crate::engine::emit_game_event(
+        game,
+        crate::engine::GameEvent::UnitMoved {
+            actor: plan.actor,
+            unit: plan.unit,
+            from: plan.from,
+            to,
+        },
+    );
+    events.push(format!("Unit {} paradropped to {}", plan.unit.0, plan.to.0));
+    events
+}
