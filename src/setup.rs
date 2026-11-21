@@ -1,7 +1,7 @@
 //! Deterministic approximate setup. Map generation uses the map RNG; Future
 //! research layouts use gameplay RNG after existing setup generation.
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU32;
 
 pub(crate) mod game_difficulty;
@@ -69,6 +69,9 @@ pub struct GameConfig {
     pub height: u32,
     pub major_players: u32,
     pub city_states: u32,
+    /// City-State Picker keys. A supplied pool caps the city-state count at its size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city_state_pool: Option<Vec<String>>,
     pub barbarians: bool,
     #[serde(default = "default_tribal_villages")]
     pub tribal_villages: bool,
@@ -110,6 +113,7 @@ impl Default for GameConfig {
             height: 24,
             major_players: 4,
             city_states: 3,
+            city_state_pool: None,
             barbarians: true,
             tribal_villages: default_tribal_villages(),
             monopolies_and_corporations: false,
@@ -139,7 +143,40 @@ impl GameConfig {
     }
 }
 
-use crate::{hex::Board, ids::*, model::*, rng::RngStreams, rules::Ruleset, store::Store};
+use crate::{
+    diplomacy::{CityStateDefinition, city_state_definition},
+    hex::Board,
+    ids::*,
+    model::*,
+    rng::{Rng, RngStreams},
+    rules::Ruleset,
+    store::Store,
+};
+
+fn pick_city_states(
+    keys: &[String],
+    requested: u32,
+    map: &Rng,
+) -> Result<Vec<&'static CityStateDefinition>, String> {
+    let mut definitions = BTreeMap::new();
+    for key in keys {
+        let definition =
+            city_state_definition(key).ok_or_else(|| format!("unknown city-state key {key:?}"))?;
+        if definitions.insert(definition.key, definition).is_some() {
+            return Err(format!("duplicate city-state key {key:?}"));
+        }
+    }
+    let mut pool: Vec<_> = definitions.into_values().collect();
+    let count = (requested as usize).min(pool.len());
+    // Derive a setup stream so choosing identities does not shift map generation.
+    let mut picker = Rng::new(map.state ^ u64::from_be_bytes(*b"citystat"));
+    for index in 0..count {
+        let offset = picker.below((pool.len() - index) as u32).unwrap() as usize;
+        pool.swap(index, index + offset);
+    }
+    pool.truncate(count);
+    Ok(pool)
+}
 
 fn place_ocean_starts(rules: &Ruleset, game: &mut Game, land_starts: &[PlotId]) {
     use crate::civilization::traits::{Trait, has};
@@ -300,6 +337,15 @@ pub fn new_game_with_roster(
     for selection in roster {
         crate::civilization::validate_selection(rules, selection)?;
     }
+    let mut rng = RngStreams::with_map_seed(config.seed, config.map_seed);
+    let city_states = config
+        .city_state_pool
+        .as_deref()
+        .map(|keys| pick_city_states(keys, config.city_states, &rng.map))
+        .transpose()?;
+    if let Some(picked) = &city_states {
+        config.city_states = picked.len() as u32;
+    }
     let count = config
         .major_players
         .checked_add(config.city_states)
@@ -359,7 +405,6 @@ pub fn new_game_with_roster(
             }
         }
     }
-    let mut rng = RngStreams::with_map_seed(config.seed, config.map_seed);
     let mut board = Board::new(config.width, config.height, true, Plot::default());
     let mask = map_profiles::generate_land_mask(
         &board,
@@ -513,36 +558,36 @@ pub fn new_game_with_roster(
     }
     game.systems.culture.corporations.enabled = config.monopolies_and_corporations;
     for (i, start) in starts.iter().enumerate() {
-        let major = (i as u32) < config.major_players;
+        let (name, civilization, leader, kind) = if let Some(selection) = roster.get(i) {
+            (
+                rules.civilizations[&selection.civilization].name.clone(),
+                selection.civilization.clone(),
+                selection.leader.clone(),
+                PlayerKind::Major,
+            )
+        } else {
+            let index = i - roster.len();
+            let (name, civilization) = match &city_states {
+                Some(picked) => (picked[index].name.into(), picked[index].key.into()),
+                None => (format!("City State {}", index + 1), "city_state".into()),
+            };
+            (name, civilization, String::new(), PlayerKind::CityState)
+        };
         let owner = game.players.insert(Player {
-            name: if major {
-                rules.civilizations[&roster[i].civilization].name.clone()
-            } else {
-                format!("City State {}", i + 1 - config.major_players as usize)
-            },
-            civilization: if major {
-                roster[i].civilization.clone()
-            } else {
-                "city_state".into()
-            },
-            leader: if major {
-                roster[i].leader.clone()
-            } else {
-                String::new()
-            },
-            kind: if major {
-                PlayerKind::Major
-            } else {
-                PlayerKind::CityState
-            },
+            name,
+            civilization,
+            leader,
+            kind,
             alive: true,
             gold: 1000,
             government: "chiefdom".into(),
             government_history: crate::government::initial_history("chiefdom"),
-            last_adopted_government_by_tier: crate::government::initial_tier_history(rules, "chiefdom"),
+            last_adopted_government_by_tier: crate::government::initial_tier_history(
+                rules, "chiefdom",
+            ),
             ..Player::default()
         });
-        if major {
+        if kind == PlayerKind::Major {
             if game_difficulty::opponent_level(&game, owner) == Some(GameDifficulty::King) {
                 let (builder, def) = start_era::resolve_roster_unit(
                     rules,
@@ -629,12 +674,13 @@ pub fn new_game_with_roster(
             let territory = std::iter::once(*start)
                 .chain(game.board.neighbors(*start))
                 .collect();
+            let name = game.players.get(owner).unwrap().name.clone();
             let city = crate::lifecycle::insert_city(
                 &mut game,
                 City {
                     owner,
                     founder: owner,
-                    name: format!("City State {}", i + 1 - config.major_players as usize),
+                    name,
                     plot: *start,
                     population: 1,
                     territory,

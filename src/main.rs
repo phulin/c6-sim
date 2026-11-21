@@ -24,6 +24,7 @@ Usage: c6-sim [--seed N] [--map-seed N] [--turns speed|N|none] [--width N] [--he
               [--start-position standard|balanced|legendary]\n\
               [--map-size duel|tiny|small|standard|large|huge] [--max-religions N]\n\
               [--players N] [--city-states N] [--barbarians true|false] [--tribal-villages true|false]\n\
+              [--city-state-picker none|KEYS]\n\
               [--victories all|none|TYPES]\n\
               [--monopolies-and-corporations]\n\
               [--civilizations KEYS] [--leaders KEYS] [--profile gs|standard]\n\
@@ -38,6 +39,8 @@ Use a positive number for Custom or none for No Turn Limit, which disables Score
 --start-era sets the opening era for a new game (default ancient).\n\
 --difficulty enables human-side and opponent bonuses for a new game (default symmetric).\n\
 --difficulty-human selects the zero-based major roster ID (default 0).\n\
+--city-state-picker sets the pool for a new game using comma-separated keys or none.\n\
+--city-states sets the requested count (default 3), capped by the selected pool size.\n\
 --action-budget stops self-play after N actions per game and can save an unfinished match.\n\
 --victories selects enabled conditions for a new game (default all).\n\
 TYPES is a comma-separated list of domination, science, culture, religious, diplomatic, score.\n\
@@ -108,6 +111,7 @@ fn parse() -> Result<Option<Args>, String> {
     let mut start_era = None;
     let mut turn_limit_mode = None;
     let mut disaster_intensity = None;
+    let mut city_states = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
@@ -198,7 +202,7 @@ fn parse() -> Result<Option<Args>, String> {
             "--monopolies-and-corporations" => out.config.monopolies_and_corporations = true,
             "--list-civilizations" => out.list_civilizations = true,
             "--list-leaders" => out.list_leaders = true,
-            "--civilizations" | "--leaders" | "--profile" => {
+            "--civilizations" | "--leaders" | "--city-state-picker" | "--profile" => {
                 let value = args
                     .next()
                     .ok_or_else(|| format!("missing value for {arg}"))?;
@@ -206,15 +210,18 @@ fn parse() -> Result<Option<Args>, String> {
                     if !matches!(value.as_str(), "gs" | "standard") {
                         return Err("--profile requires gs or standard (the same approximate stock profile)".into());
                     }
+                } else if arg == "--city-state-picker" && value.trim() == "none" {
+                    out.config.city_state_pool = Some(Vec::new());
                 } else {
                     let keys: Vec<_> = value.split(',').map(str::trim).map(str::to_owned).collect();
                     if keys.iter().any(String::is_empty) {
                         return Err(format!("{arg} requires comma-separated nonempty keys"));
                     }
-                    if arg == "--civilizations" {
-                        out.civilizations = Some(keys);
-                    } else {
-                        out.leaders = Some(keys);
+                    match arg.as_str() {
+                        "--civilizations" => out.civilizations = Some(keys),
+                        "--leaders" => out.leaders = Some(keys),
+                        "--city-state-picker" => out.config.city_state_pool = Some(keys),
+                        _ => unreachable!(),
                     }
                 }
             }
@@ -261,7 +268,7 @@ fn parse() -> Result<Option<Args>, String> {
                     "--width" => out.config.width = number,
                     "--height" => out.config.height = number,
                     "--players" => out.config.major_players = number,
-                    "--city-states" => out.config.city_states = number,
+                    "--city-states" => city_states = Some(number),
                     "--games" => out.games = number,
                     _ => unreachable!(),
                 }
@@ -280,6 +287,15 @@ fn parse() -> Result<Option<Args>, String> {
     }
     if out.load.is_some() && (out.civilizations.is_some() || out.leaders.is_some()) {
         return Err("--load uses the saved roster; roster flags only apply to new games".into());
+    }
+    if out.load.is_some() && out.config.city_state_pool.is_some() {
+        return Err("--city-state-picker only applies to new games".into());
+    }
+    if let Some(count) = city_states {
+        if out.load.is_some() {
+            return Err("--city-states only applies to new games".into());
+        }
+        out.config.city_states = count;
     }
     if out.load.is_some() && out.config.map_seed.is_some() {
         return Err("--map-seed only applies to new games".into());

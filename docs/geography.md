@@ -56,6 +56,12 @@ All three settings use the same starting plots, at least four hexes apart, and t
 
 Balanced adds deposits up to a first-ring total of one on Sparse, two on Standard and three on Abundant. Legendary allows one more. Random Resources uses its resolved density. Existing deposits are kept even if they already exceed the limit. Terrain or resource eligibility can leave a ring below its targets. The changes apply to major civilizations' land starts, including the land fallback for ocean starters. City-state starts, coastlines and cliff edges follow the usual generation, as do civilization placement and later-era rosters. This setting adds no civilization-specific start biases.
 
+## City-State Picker
+
+Use `--city-state-picker geneva,valletta,zanzibar` or set `GameConfig.city_state_pool` to a list of keys from `diplomacy::CITY_STATE_ROSTER`. Setup draws eligible identities without replacement, so a larger pool can yield different rosters across Map Random Seeds. Input order has no effect. [Civilization VI December 2020 update notes](https://support.civilization.com/hc/en-us/articles/37661096258323-Patch-Notes-December-17-2020)
+
+With a picker, the simulator treats `--city-states` (default 3) or `GameConfig.city_states` as a maximum. An undersized pool supplies every available identity, and `--city-state-picker none` or an empty list creates zero city-states. Unknown and repeated keys are setup errors. The picker uses a map-derived random stream for identities. City-states follow ordinary start placement, and their identities determine their names, categories and existing suzerain abilities. Omitting the picker preserves the previous catalog order. Snapshots retain each placed identity, so both city-state flags apply only to new games.
+
 ## Natural wonders
 
 All tile yields use hundredths internally. Adjacent grants stack for each adjacent tile of the instance. Torres del Paine doubles the underlying terrain/hill contribution once, excluding feature/resource/improvement contributions. The atomic-era Eye of the Sahara upgrade is checked against the world era.
