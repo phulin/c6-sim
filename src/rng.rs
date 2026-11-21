@@ -45,6 +45,15 @@ impl RngStreams {
             policy: Rng::new(root.next_u64()),
         }
     }
+
+    /// Use the same map stream an otherwise identical game would derive from `map_seed`.
+    pub fn with_map_seed(seed: u64, map_seed: Option<u64>) -> Self {
+        let mut streams = Self::new(seed);
+        if let Some(map_seed) = map_seed {
+            streams.map = Self::new(map_seed).map;
+        }
+        streams
+    }
 }
 #[cfg(test)]
 mod tests {

@@ -145,14 +145,13 @@ pub struct State {
     pub world_era_started: u32,
 }
 
-/// Seed-derived metadata consumes none of the three random streams.
+/// Map seed-derived metadata consumes none of the three random streams.
 pub fn init_game(game: &mut Game) {
     let mut hazards = BTreeMap::new();
+    let seed = game.map_seed.unwrap_or(game.seed);
     for id in game.board.ids() {
         let p = game.board.get(id).unwrap();
-        let hash = game
-            .seed
-            .wrapping_add(u64::from(id.0).wrapping_mul(0x9e3779b97f4a7c15));
+        let hash = seed.wrapping_add(u64::from(id.0).wrapping_mul(0x9e3779b97f4a7c15));
         let coastal = !crate::query::is_water(p)
             && p.terrain != Terrain::Mountain
             && !p.hills

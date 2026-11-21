@@ -214,6 +214,144 @@ fn older_config_uses_continents_and_unknown_profiles_are_rejected() {
 }
 
 #[test]
+fn map_random_seed_reproduces_geography_independently_of_game_random_seed() {
+    let rules = Ruleset::stock();
+    let options = GameConfig {
+        seed: 0,
+        map_seed: Some(0),
+        map_profile: MapProfile::Pangaea,
+        world_age: WorldAge::Random,
+        temperature: Temperature::Random,
+        rainfall: Rainfall::Random,
+        sea_level: SeaLevel::Random,
+        resources: Resources::Random,
+        ..GameConfig::default()
+    };
+    let baseline = new_game(&rules, options.clone()).unwrap();
+    let shared_map = new_game(
+        &rules,
+        GameConfig {
+            seed: 7,
+            ..options.clone()
+        },
+    )
+    .unwrap();
+    let different_map = new_game(
+        &rules,
+        GameConfig {
+            seed: shared_map.seed,
+            map_seed: Some(42),
+            ..options.clone()
+        },
+    )
+    .unwrap();
+
+    let baseline_state = serde_json::to_value(&baseline).unwrap();
+    let shared_map_state = serde_json::to_value(&shared_map).unwrap();
+    let different_map_state = serde_json::to_value(&different_map).unwrap();
+    for field in ["board", "cities", "units"] {
+        assert!(
+            baseline_state[field] == shared_map_state[field],
+            "the Game Random Seed changed {field}"
+        );
+    }
+    assert_eq!(
+        baseline_state["systems"]["geography"],
+        shared_map_state["systems"]["geography"]
+    );
+    for (plot, hazard) in &baseline.systems.environment.hazards {
+        let matched = &shared_map.systems.environment.hazards[plot];
+        assert_eq!(hazard.lowland, matched.lowland, "lowland {plot:?}");
+        assert_eq!(hazard.volcano, matched.volcano, "volcano {plot:?}");
+    }
+    assert_eq!(
+        baseline_state["world"]["camps"],
+        shared_map_state["world"]["camps"]
+    );
+    assert_eq!(
+        baseline.systems.npc.villages,
+        shared_map.systems.npc.villages
+    );
+    assert_eq!(baseline.rng.map, shared_map.rng.map);
+    assert_ne!(baseline.rng.gameplay, shared_map.rng.gameplay);
+    assert_ne!(baseline.rng.policy, shared_map.rng.policy);
+
+    assert!(
+        shared_map_state["board"] != different_map_state["board"],
+        "the Map Random Seed did not change the board"
+    );
+    assert_eq!(shared_map.rng.gameplay, different_map.rng.gameplay);
+    assert_eq!(shared_map.rng.policy, different_map.rng.policy);
+    assert_eq!(
+        shared_map_state["research_layout"],
+        different_map_state["research_layout"]
+    );
+
+    let legacy = new_game(
+        &rules,
+        GameConfig {
+            map_seed: None,
+            ..options
+        },
+    )
+    .unwrap();
+    let mut legacy_state = serde_json::to_value(&legacy).unwrap();
+    assert!(
+        legacy_state
+            .as_object_mut()
+            .unwrap()
+            .insert("map_seed".into(), 0.into())
+            .is_none()
+    );
+    assert!(
+        legacy_state == baseline_state,
+        "equal seeds should produce equal initial game state"
+    );
+}
+
+#[test]
+fn map_seed_provenance_round_trips_with_saved_rng_states() {
+    let rules = Arc::new(Ruleset::stock());
+    let config = GameConfig {
+        map_seed: Some(0),
+        ..GameConfig::default()
+    };
+    let config_json = serde_json::to_value(&config).unwrap();
+    assert_eq!(config_json["map_seed"], 0);
+    assert_eq!(
+        serde_json::from_value::<GameConfig>(config_json).unwrap(),
+        config
+    );
+    let mut game = new_game(&rules, config).unwrap();
+    game.rng.map.next_u64();
+    game.rng.gameplay.next_u64();
+    game.rng.policy.next_u64();
+    let sim = Simulator::new(rules.clone(), game).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    let resumed = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
+    assert_eq!(resumed.game.map_seed, Some(0));
+    assert_eq!(resumed.game.rng, sim.game.rng);
+    assert_eq!(resumed.snapshot_json().unwrap(), snapshot);
+
+    let snapshot_without_override = Simulator::new(
+        rules.clone(),
+        new_game(&rules, GameConfig::default()).unwrap(),
+    )
+    .unwrap()
+    .snapshot_json()
+    .unwrap();
+    let legacy: serde_json::Value = serde_json::from_str(&snapshot_without_override).unwrap();
+    assert!(legacy["game"].get("map_seed").is_none());
+    assert_eq!(
+        Simulator::from_snapshot_json(rules, &snapshot_without_override)
+            .unwrap()
+            .snapshot_json()
+            .unwrap(),
+        snapshot_without_override
+    );
+}
+
+#[test]
 fn terrain_options_compose_across_profiles_and_round_trip() {
     let rules = Arc::new(Ruleset::stock());
     for map_profile in [
@@ -563,6 +701,43 @@ fn cli_map_options_apply_only_to_new_games() {
                 .contains(&format!("{flag} only applies to new games"))
         );
     }
+}
+
+#[test]
+fn cli_map_seed_accepts_u64_and_applies_only_to_new_games() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_c6-sim"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let result = run(&[
+        "--seed",
+        "7",
+        "--map-seed",
+        "18446744073709551615",
+        "--games",
+        "2",
+        "--action-budget",
+        "0",
+        "--json",
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let summary: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(summary["games"][0]["seed"], 7);
+    assert_eq!(summary["games"][1]["seed"], 8);
+
+    let invalid = run(&["--map-seed", "18446744073709551616"]);
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid integer for --map-seed"));
+
+    let load = run(&["--load", "unused.json", "--map-seed", "0"]);
+    assert!(!load.status.success());
+    assert!(String::from_utf8_lossy(&load.stderr).contains("--map-seed only applies to new games"));
 }
 
 #[test]

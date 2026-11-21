@@ -18,6 +18,12 @@ Select a new-game profile with `--map-profile` or the `map_profile` field on `Ga
 
 All profiles share latitude-based terrain, resources, starting-area generation, cliffs, wonders and NPC placement. Pangaea and Island Plates require all-land first rings so the starting-area terrain patch preserves their water channels. If a map and seed cannot fit the requested starts four hexes apart, setup returns an error. The profile controls landmass generation independently of the `--map-size` rules category and the board's width and height. Snapshots store the generated board and RNG states for resuming play.
 
+## Random seeds
+
+Game Random Seed (`--seed` or `GameConfig.seed`) initializes the gameplay and policy streams. By default it also determines the generated map. Set Map Random Seed (`--map-seed` or `GameConfig.map_seed`) to reproduce the generated map and starting locations across different Game Random Seeds with the same ruleset, roster and setup options. This includes coastal lowlands, volcano locations and the `random` choices for World Age, Temperature, Rainfall, Sea Level and Resources. Both seeds accept unsigned 64-bit integers. [Civilization VI March 2021 update notes](https://store.steampowered.com/news/posts/?appids=289070&enddate=1637776854&feed=steam_community_announcements)
+
+With `--games`, the Game Random Seed advances by one per game. An explicitly supplied Map Random Seed stays fixed across the batch. Snapshots record the explicit value as `game.map_seed`. `--load` resumes from the saved board and live RNG states, so `--map-seed` applies only to new games.
+
 ## Sea Level
 
 Use `--sea-level low|standard|high|random` or the `sea_level` field on `GameConfig` to set how much land the map starts with. Low adds land and High adds water. Standard is the default and preserves the existing seed-to-map and RNG sequence. Random makes a uniform choice among Low, Standard and High from the map seed. [Civilization VI manual, Advanced Settings](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf#page=16) · [Civilization Wiki, Advanced Setup](https://civilization.fandom.com/wiki/Starting_a_new_game_(Civ6)#Advanced_Setup)

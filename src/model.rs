@@ -726,6 +726,9 @@ pub struct Game {
     pub schema_version: u32,
     pub ruleset_id: String,
     pub seed: u64,
+    /// Explicit Map Random Seed recorded at setup. The live stream is `rng.map`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_seed: Option<u64>,
     pub turn: u32,
     pub active_player: PlayerId,
     pub phase: Phase,

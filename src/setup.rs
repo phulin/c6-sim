@@ -53,7 +53,11 @@ pub struct GameConfig {
     pub disaster_intensity: DisasterIntensity,
     #[serde(default)]
     pub max_religions: Option<u32>,
+    /// Game Random Seed. Also initializes the map stream when `map_seed` is absent.
     pub seed: u64,
+    /// Map Random Seed. Overrides the seed used to initialize the map stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_seed: Option<u64>,
     pub width: u32,
     pub height: u32,
     pub major_players: u32,
@@ -92,6 +96,7 @@ impl Default for GameConfig {
             disaster_intensity: DisasterIntensity::default(),
             max_religions: None,
             seed: 1,
+            map_seed: None,
             width: 36,
             height: 24,
             major_players: 4,
@@ -343,7 +348,7 @@ pub fn new_game_with_roster(
             }
         }
     }
-    let mut rng = RngStreams::new(config.seed);
+    let mut rng = RngStreams::with_map_seed(config.seed, config.map_seed);
     let mut board = Board::new(config.width, config.height, true, Plot::default());
     let mask = map_profiles::generate_land_mask(
         &board,
@@ -465,6 +470,7 @@ pub fn new_game_with_roster(
         schema_version: crate::engine::SNAPSHOT_VERSION,
         ruleset_id: rules.id.clone(),
         seed: config.seed,
+        map_seed: config.map_seed,
         turn: opening_turn,
         active_player: PlayerId(0),
         phase: Phase::Decisions,

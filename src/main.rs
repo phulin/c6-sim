@@ -10,7 +10,7 @@ use serde::Serialize;
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 const HELP: &str = "c6-sim: approximate Civilization-inspired self-play\n\
-Usage: c6-sim [--seed N] [--turns speed|N|none] [--width N] [--height N]\n\
+Usage: c6-sim [--seed N] [--map-seed N] [--turns speed|N|none] [--width N] [--height N]\n\
               [--game-speed online|quick|standard|epic|marathon]\n\
               [--start-era ancient|classical|medieval|renaissance|industrial|modern|atomic|information]\n\
               [--disaster-intensity 0|1|2|3|4]\n\
@@ -28,6 +28,8 @@ Usage: c6-sim [--seed N] [--turns speed|N|none] [--width N] [--height N]\n\
               [--games N] [--action-budget N] [--json] [--load FILE] [--save FILE] [--benchmark]\n\
 Major players use placeholder random policies; NPCs use simple deliberate strategies.\n\
 --json emits a summary; --save writes the full versioned simulator snapshot.\n\
+--seed sets the Game Random Seed. --map-seed sets the Map Random Seed for new games.\n\
+--games increments the Game Random Seed and keeps an explicit Map Random Seed fixed.\n\
 --turns sets the turn limit for a new game. By Game Speed (speed) is the default.\n\
 Use a positive number for Custom or none for No Turn Limit, which disables Score Victory.\n\
 --start-era sets the opening era for a new game (default ancient).\n\
@@ -200,8 +202,8 @@ fn parse() -> Result<Option<Args>, String> {
                     }
                 }
             }
-            "--seed" | "--width" | "--height" | "--players" | "--city-states" | "--games"
-            | "--load" | "--save" | "--barbarians" | "--tribal-villages" => {
+            "--seed" | "--map-seed" | "--width" | "--height" | "--players" | "--city-states"
+            | "--games" | "--load" | "--save" | "--barbarians" | "--tribal-villages" => {
                 let v = args
                     .next()
                     .ok_or_else(|| format!("missing value for {arg}"))?;
@@ -233,6 +235,10 @@ fn parse() -> Result<Option<Args>, String> {
                     out.config.seed = number;
                     continue;
                 }
+                if arg == "--map-seed" {
+                    out.config.map_seed = Some(number);
+                    continue;
+                }
                 let number =
                     u32::try_from(number).map_err(|_| format!("{arg} exceeds u32 range"))?;
                 match arg.as_str() {
@@ -258,6 +264,9 @@ fn parse() -> Result<Option<Args>, String> {
     }
     if out.load.is_some() && (out.civilizations.is_some() || out.leaders.is_some()) {
         return Err("--load uses the saved roster; roster flags only apply to new games".into());
+    }
+    if out.load.is_some() && out.config.map_seed.is_some() {
+        return Err("--map-seed only applies to new games".into());
     }
     if let Some(speed) = game_speed {
         if out.load.is_some() {
