@@ -873,6 +873,7 @@ pub(crate) enum OccupancyLayer {
     EmbarkedCombat,
     NavalCombat,
     Air,
+    Trader,
     Civilian,
     Religious,
     Support,
@@ -893,7 +894,19 @@ impl OccupancyLayer {
 
     pub(crate) fn for_unit(rules: &Ruleset, kind: &str, embarked: bool) -> Option<Self> {
         let definition = rules.units.get(kind)?;
-        Some(Self::new(definition.domain, definition.class, embarked))
+        Some(Self::for_definition(kind, definition, embarked))
+    }
+
+    fn for_definition(kind: &str, definition: &UnitDef, embarked: bool) -> Self {
+        if crate::trade::is_trader(kind) {
+            Self::Trader
+        } else {
+            Self::new(definition.domain, definition.class, embarked)
+        }
+    }
+
+    fn shares_tile_as_trader(self, other: Option<Self>) -> bool {
+        self == Self::Trader || other == Some(Self::Trader)
     }
 
     pub(crate) fn is_surface_combat(self) -> bool {
@@ -914,25 +927,22 @@ pub fn entry_blocks(
     covert: bool,
 ) -> bool {
     let class_layer = |class| OccupancyLayer::new(Domain::Land, class, false);
-    occupancy_blocks(
-        class_layer(mover_class),
-        other_class.map(class_layer),
-        same_owner,
-        active_trader,
-        covert,
-    )
+    let mover = class_layer(mover_class);
+    let other = if active_trader && mover.is_surface_combat() {
+        Some(OccupancyLayer::Trader)
+    } else {
+        other_class.map(class_layer)
+    };
+    occupancy_blocks(mover, other, same_owner, covert)
 }
 
 pub(crate) fn occupancy_blocks(
     mover: OccupancyLayer,
     other: Option<OccupancyLayer>,
     same_owner: bool,
-    active_trader: bool,
     covert: bool,
 ) -> bool {
-    !covert
-        && !(active_trader && (mover.is_surface_combat() || mover == OccupancyLayer::Air))
-        && (!same_owner || other == Some(mover))
+    !covert && !mover.shares_tile_as_trader(other) && (!same_owner || other == Some(mover))
 }
 
 pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
@@ -958,6 +968,9 @@ fn assess_entry(
     let Some(u) = game.units.get(id) else {
         return Entry::KnownBlock;
     };
+    if crate::trade::is_trader(&u.kind) {
+        return Entry::KnownBlock;
+    }
     let Some(d) = rules.units.get(&u.kind) else {
         return Entry::KnownBlock;
     };
@@ -1023,7 +1036,6 @@ fn assess_entry(
                     mover,
                     OccupancyLayer::for_unit(rules, &v.kind, v.embarked),
                     v.owner == u.owner,
-                    crate::trade::is_active_trader(game, other),
                     v.kind == "spy",
                 )
             {

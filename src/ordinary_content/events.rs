@@ -26,36 +26,42 @@ fn grant_unit(
     {
         return false;
     }
-    let mut plots: Vec<_> = c
-        .territory
-        .iter()
-        .copied()
-        .filter(|p| game.board.distance(c.plot, *p).is_some_and(|d| d <= 3))
-        .collect();
-    plots.sort_by_key(|p| (game.board.distance(c.plot, *p), *p));
-    let civilian = matches!(
-        d.class,
-        UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
-    );
-    let plot = plots.into_iter().find(|p| {
-        game.board.get(*p).is_some_and(|t| {
-            t.owner == Some(actor)
-                && t.terrain != Terrain::Mountain
-                && match d.domain {
-                    Domain::Land => !crate::query::is_water(t),
-                    Domain::Sea => crate::query::is_water(t),
-                    Domain::Air => t.city.is_some(),
-                }
-        }) && !game.units.iter().any(|(_, u)| {
-            u.plot == *p
-                && rules.units.get(&u.kind).is_some_and(|u| {
-                    matches!(
-                        u.class,
-                        UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
-                    ) == civilian
-                })
+    let plot = if crate::trade::is_trader(key.as_str()) {
+        crate::query::construction::truth_unit_deployment(rules, game, city, key.as_str())
+            .map(|placement| placement.plot)
+    } else {
+        let mut plots: Vec<_> = c
+            .territory
+            .iter()
+            .copied()
+            .filter(|p| game.board.distance(c.plot, *p).is_some_and(|d| d <= 3))
+            .collect();
+        plots.sort_by_key(|p| (game.board.distance(c.plot, *p), *p));
+        let civilian = matches!(
+            d.class,
+            UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
+        );
+        plots.into_iter().find(|p| {
+            game.board.get(*p).is_some_and(|t| {
+                t.owner == Some(actor)
+                    && t.terrain != Terrain::Mountain
+                    && match d.domain {
+                        Domain::Land => !crate::query::is_water(t),
+                        Domain::Sea => crate::query::is_water(t),
+                        Domain::Air => t.city.is_some(),
+                    }
+            }) && !game.units.iter().any(|(_, u)| {
+                u.plot == *p
+                    && !crate::trade::is_trader(&u.kind)
+                    && rules.units.get(&u.kind).is_some_and(|u| {
+                        matches!(
+                            u.class,
+                            UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
+                        ) == civilian
+                    })
+            })
         })
-    });
+    };
     let Some(plot) = plot else { return false };
     let id = crate::engine::create_unit_in_city(rules, game, actor, key.as_str(), plot, city);
     crate::formation_production::grant(rules, game, id, key);

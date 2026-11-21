@@ -203,6 +203,10 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             let u = own_unit(game, actor, *unit)?;
             require(u.kind != "spy", "use Espionage commands for spies")?;
             require(
+                !crate::trade::is_trader(&u.kind),
+                "use Trade commands for Traders",
+            )?;
+            require(
                 rules.units[&u.kind].domain != Domain::Air,
                 "use Air commands for aircraft",
             )?;

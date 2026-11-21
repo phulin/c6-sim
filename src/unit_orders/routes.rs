@@ -73,17 +73,12 @@ fn plan_route(
             .as_ref()
     };
     let unit = owned(id)?;
-    let routes = &o.domains.trade.as_ref()?.routes;
     let tactics = o.domains.tactics.as_ref()?;
     if unit.hp <= 0
         || matches!(goal, Goal::Destination(destination) if unit.plot == destination)
         || !super::has_route_domain(rules, &unit)
         || tactics.liberation.contains_key(&id)
     {
-        return None;
-    }
-    let active_traders: BTreeSet<_> = routes.iter().map(|r| r.trader).collect();
-    if active_traders.contains(&id) {
         return None;
     }
     let group = crate::tactics::escort_group_from(&tactics.units, id).ok()?;
@@ -214,7 +209,6 @@ fn plan_route(
                     id,
                     member,
                     to,
-                    &active_traders,
                     occupants.get(&to).into_iter().flatten().copied(),
                 );
                 if !entering {

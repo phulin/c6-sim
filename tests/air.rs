@@ -2089,6 +2089,7 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
     let soldier = unit(&mut g, 0, "warrior", 0);
     let occupant = unit(&mut g, 0, "swordsman", 9);
     let ship = unit(&mut g, 0, "galley", 0);
+    let trader = unit(&mut g, 0, "trader", 0);
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let order = airlift_order(soldier, destination, 8);
     let rejected = |rules: &Ruleset, game: &Game, command: &Command| {
@@ -2123,6 +2124,7 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
     rejected(&r, &g, &airlift_order(soldier, destination, 10));
     rejected(&r, &g, &airlift_order(soldier, destination, 9));
     rejected(&r, &g, &airlift_order(ship, destination, 8));
+    rejected(&r, &g, &airlift_order(trader, destination, 8));
 
     g.units.get_mut(occupant).unwrap().plot = PlotId(11);
     assert!(airlift_advertised(

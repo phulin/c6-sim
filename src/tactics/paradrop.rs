@@ -7,7 +7,7 @@ use crate::{
     model::{Game, Player, Plot, Unit},
     query::{self, movement},
     rules::{Domain, Ruleset},
-    territory, trade,
+    territory,
     visibility::{self, Observation},
 };
 use std::collections::BTreeSet;
@@ -228,26 +228,22 @@ impl<'a> Assessment<'a> {
                     .then_some(u.plot)
                 })
                 .collect(),
-            View::Observation(o) => {
-                o.units
-                    .iter()
-                    .filter_map(|(id, u)| {
-                        (u.hp > 0
-                            && landing_blocker(
-                                self.rules,
-                                &u.kind,
-                                u.embarked,
-                                u.owner == self.actor,
-                                o.known_players.get(&u.owner).is_some_and(|p| p.at_war),
-                                u.patrolling,
-                                o.domains.trade.as_ref().is_some_and(|trade| {
-                                    trade.routes.iter().any(|r| r.trader == *id)
-                                }),
-                            ))
-                        .then_some(u.plot)
-                    })
-                    .collect()
-            }
+            View::Observation(o) => o
+                .units
+                .iter()
+                .filter_map(|(_, u)| {
+                    (u.hp > 0
+                        && landing_blocker(
+                            self.rules,
+                            &u.kind,
+                            u.embarked,
+                            u.owner == self.actor,
+                            o.known_players.get(&u.owner).is_some_and(|p| p.at_war),
+                            u.patrolling,
+                        ))
+                    .then_some(u.plot)
+                })
+                .collect(),
         }
     }
 
@@ -301,7 +297,6 @@ fn landing_blocker(
     same_owner: bool,
     at_war: bool,
     patrolling: bool,
-    active_trader: bool,
 ) -> bool {
     let other = query::OccupancyLayer::for_unit(rules, kind, embarked);
     if other == Some(query::OccupancyLayer::Air) {
@@ -311,7 +306,6 @@ fn landing_blocker(
             query::OccupancyLayer::LandCombat,
             other,
             same_owner,
-            active_trader,
             kind == "spy",
         )
     }
@@ -340,7 +334,6 @@ fn game_landing_blocker(
             u.owner == actor,
             query::at_war(game, actor, u.owner),
             air_patrol(game, id, u.plot),
-            trade::is_active_trader(game, id),
         )
 }
 

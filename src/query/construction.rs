@@ -2061,6 +2061,9 @@ fn deployment_candidates(
     map: &PlacementMap<'_>,
     recruitment: bool,
 ) -> Vec<PlotId> {
+    if crate::trade::is_trader(key) {
+        return vec![c.plot];
+    }
     let mut plots = Vec::new();
     if let Some(d) = rules.units.get(key) {
         match d.domain {
@@ -2108,13 +2111,15 @@ fn deployment_slot(
     let Some(d) = rules.units.get(key) else {
         return Check::No;
     };
-    let incoming = OccupancyLayer::new(d.domain, d.class, false);
+    let incoming = OccupancyLayer::for_definition(key, d, false);
     if occupants.iter().any(|unit| {
-        unit.kind != "spy"
-            && unit.plot == plot
+        if unit.plot != plot || unit.kind == "spy" {
+            return false;
+        }
+        let existing = OccupancyLayer::for_unit(rules, unit.kind, unit.embarked);
+        !incoming.shares_tile_as_trader(existing)
             && (unit.owner != c.owner
-                || OccupancyLayer::for_unit(rules, unit.kind, unit.embarked)
-                    .is_some_and(|existing| deployment_layers_conflict(existing, incoming)))
+                || existing.is_some_and(|existing| deployment_layers_conflict(existing, incoming)))
     }) {
         return Check::No;
     }
@@ -2140,7 +2145,9 @@ fn air_deployment_slot<'a>(
     tile: Option<&Plot>,
     mut occupants: impl Iterator<Item = (PlayerId, &'a str, PlotId)>,
 ) -> Check {
-    if occupants.any(|(actor, kind, at)| actor != owner && kind != "spy" && at == plot) {
+    if occupants.any(|(actor, kind, at)| {
+        actor != owner && kind != "spy" && !crate::trade::is_trader(kind) && at == plot
+    }) {
         return Check::No;
     }
     tile.map_or(Check::Unknown, |p| {

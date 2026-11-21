@@ -189,11 +189,9 @@ fn free_city_flip_uses_the_new_owners_borders_and_preserves_ordinary_exemptions(
     assert_eq!(game.units.get(missionary).unwrap().plot, PlotId(7));
     assert_eq!(game.units.get(recipient).unwrap().plot, PlotId(9));
     assert_eq!(game.units.get(outside).unwrap().plot, PlotId(14));
-    for unit in [visitor, trader] {
-        let unit = game.units.get(unit).unwrap();
-        assert!(game.board.get(unit.plot).unwrap().owner.is_none());
-    }
+    assert_eq!(game.units.get(trader).unwrap().plot, PlotId(10));
     let relocated = game.units.get(visitor).unwrap();
+    assert!(game.board.get(relocated.plot).unwrap().owner.is_none());
     assert_eq!(game.board.distance(relocated.plot, PlotId(8)), Some(1));
     assert_eq!(relocated.movement, visitor_before.movement);
     assert_eq!(
@@ -206,7 +204,7 @@ fn free_city_flip_uses_the_new_owners_borders_and_preserves_ordinary_exemptions(
             .iter()
             .filter(|&event| event == "A unit was expelled after a Loyalty flip")
             .count(),
-        3
+        2
     );
     assert_eq!(game.rng, rng);
 }

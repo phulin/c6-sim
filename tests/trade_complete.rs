@@ -1,15 +1,18 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
+    Command as EngineCommand, Simulator,
     content::stock_ruleset,
     hex::Board,
     ids::*,
     model::*,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    systems::{CaptureDisposition, PendingCapture, SystemCommand},
     trade::{self, Command},
     yields::Yields,
 };
+use std::sync::Arc;
 fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
     let mut rules = stock_ruleset();
     let mut g = new_game(
@@ -141,9 +144,6 @@ fn live_trader_moves_builds_roads_and_returns_same_id() {
 }
 #[test]
 fn incoming_activation_leaves_route_trader_under_automatic_control() {
-    use c6_sim::{Command as EngineCommand, Simulator};
-    use std::sync::Arc;
-
     let (rules, mut game, origin, destination, trader) = fixture(5);
     let (actor, other) = (PlayerId(0), PlayerId(1));
     let route = start(&rules, &mut game, trader, destination);
@@ -773,4 +773,239 @@ fn origin_transfer_preserves_idle_trader_and_spends_its_turn() {
         .is_err()
     );
     c6_sim::validation::validate_game(&r, &g).unwrap();
+}
+
+fn trade_order(order: Command) -> EngineCommand {
+    EngineCommand::System(SystemCommand::Trade(order))
+}
+
+fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    let unit = game.units.insert(Unit {
+        owner,
+        kind: kind.into(),
+        plot,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    game.players.get_mut(owner).unwrap().units.push(unit);
+    unit
+}
+
+#[test]
+fn trader_uses_trade_orders_instead_of_surface_movement_or_an_escort() {
+    let (rules, mut game, origin, destination, trader) = fixture(5);
+    let actor = PlayerId(0);
+    let start = game.cities.get(origin).unwrap().plot;
+    let to = PlotId(1);
+    let warrior = add_unit(&mut game, actor, "warrior", start);
+    let builder = add_unit(&mut game, actor, "builder", to);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let frame = sim.decision_frame().unwrap();
+    let invalid = [
+        EngineCommand::MoveUnit { unit: trader, to },
+        EngineCommand::MoveTo {
+            unit: trader,
+            destination: to,
+        },
+        EngineCommand::AutomateExploration { unit: trader },
+        EngineCommand::System(SystemCommand::Tactics(
+            c6_sim::tactics::Command::LinkEscort {
+                military: warrior,
+                civilian: trader,
+            },
+        )),
+    ];
+    for cmd in invalid {
+        assert!(!frame.action_space().contains(&cmd), "{cmd:?}");
+        assert!(sim.execute(actor, cmd).is_err());
+    }
+    assert!(!c6_sim::query::can_enter(&sim.rules, &sim.game, trader, to));
+    assert!(
+        c6_sim::unit_orders::plan_move_to(&sim.rules, frame.observation(), trader, to).is_none()
+    );
+    assert_eq!(sim.game.units.get(trader).unwrap().plot, start);
+    assert!(
+        frame
+            .action_space()
+            .contains(&trade_order(Command::Establish {
+                trader,
+                destination
+            }))
+    );
+
+    let enter = EngineCommand::MoveUnit {
+        unit: builder,
+        to: start,
+    };
+    assert!(frame.action_space().contains(&enter));
+    sim.execute(actor, enter).unwrap();
+    assert_eq!(sim.game.units.get(builder).unwrap().plot, start);
+    let disband = EngineCommand::DisbandUnit { unit: trader };
+    assert!(frame.action_space().contains(&disband));
+    sim.execute(actor, disband).unwrap();
+    assert!(!sim.game.units.contains(trader));
+}
+
+#[test]
+fn trader_outside_an_owned_city_can_transfer_but_cannot_establish() {
+    let (rules, mut game, origin, destination, trader) = fixture(5);
+    let actor = PlayerId(0);
+    let to = PlotId(1);
+    game.board.get_mut(to).unwrap().terrain = Terrain::Coast;
+    let unit = game.units.get_mut(trader).unwrap();
+    unit.plot = to;
+    unit.embarked = true;
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let frame = sim.decision_frame().unwrap();
+    let establish = trade_order(Command::Establish {
+        trader,
+        destination,
+    });
+    assert!(!frame.action_space().contains(&establish));
+    assert!(sim.execute(actor, establish).is_err());
+    for city in [origin, destination] {
+        assert!(
+            frame
+                .action_space()
+                .contains(&trade_order(Command::ChangeOrigin { trader, city }))
+        );
+    }
+    assert!(
+        !frame
+            .action_space()
+            .contains(&trade_order(Command::ChangeOrigin {
+                trader,
+                city: CityId(u32::MAX),
+            }))
+    );
+    sim.execute(
+        actor,
+        trade_order(Command::ChangeOrigin {
+            trader,
+            city: destination,
+        }),
+    )
+    .unwrap();
+    let unit = sim.game.units.get(trader).unwrap();
+    assert_eq!(unit.plot, sim.game.cities.get(destination).unwrap().plot);
+    assert!(!unit.embarked);
+    assert!(unit.movement.is_empty());
+    assert!(sim.game.trade_routes.is_empty());
+}
+
+#[test]
+fn idle_trader_can_transfer_after_its_city_changes_owner_or_is_razed() {
+    let (rules, mut game, home, lost, trader) = fixture(5);
+    let actor = PlayerId(0);
+    let recipient = PlayerId(1);
+    let lost_plot = game.cities.get(lost).unwrap().plot;
+    game.units.get_mut(trader).unwrap().plot = lost_plot;
+    c6_sim::engine::transfer_city(&rules, &mut game, lost, recipient).unwrap();
+    let rules = Arc::new(rules);
+    let mut razing = Simulator {
+        rules: rules.clone(),
+        game: game.clone(),
+    };
+    razing.game.active_player = recipient;
+    razing.game.systems.pending_captures.insert(
+        lost,
+        PendingCapture {
+            captor: recipient,
+            previous_owner: actor,
+        },
+    );
+    razing
+        .execute(
+            recipient,
+            EngineCommand::System(SystemCommand::ResolveCapturedCity {
+                city: lost,
+                disposition: CaptureDisposition::Raze,
+            }),
+        )
+        .unwrap();
+    assert!(!razing.game.cities.contains(lost));
+    razing.game.active_player = actor;
+    for game in [game, razing.game] {
+        let mut sim = Simulator::new(rules.clone(), game).unwrap();
+        assert_eq!(sim.game.units.get(trader).unwrap().plot, lost_plot);
+        let unavailable = trade_order(Command::ChangeOrigin { trader, city: lost });
+        let recovery = trade_order(Command::ChangeOrigin { trader, city: home });
+        let frame = sim.decision_frame().unwrap();
+        assert!(!frame.action_space().contains(&unavailable));
+        assert!(sim.execute(actor, unavailable).is_err());
+        assert!(frame.action_space().contains(&recovery));
+        sim.execute(actor, recovery).unwrap();
+        assert_eq!(
+            sim.game.units.get(trader).unwrap().plot,
+            sim.game.cities.get(home).unwrap().plot
+        );
+    }
+}
+
+#[test]
+fn trained_and_purchased_traders_deploy_in_the_city_center_with_a_civilian() {
+    use c6_sim::engine::{self, Currency};
+
+    let (rules, mut game, city, _, trader) = fixture(5);
+    let actor = PlayerId(0);
+    let plot = game.cities.get(city).unwrap().plot;
+    game.players.get_mut(actor).unwrap().gold = 100_000;
+    let builder = add_unit(&mut game, actor, "builder", plot);
+    let rules = Arc::new(rules);
+    let mut purchased = Simulator::new(rules.clone(), game).unwrap();
+    purchased
+        .execute(actor, EngineCommand::DisbandUnit { unit: trader })
+        .unwrap();
+    let mut trained = Simulator::new(rules.clone(), purchased.game.clone()).unwrap();
+    let item = Production::Unit("trader".into());
+    trained
+        .execute(
+            actor,
+            EngineCommand::SetProduction {
+                city,
+                production: item.clone(),
+            },
+        )
+        .unwrap();
+    let cost = c6_sim::query::production_cost_in_city(&rules, &trained.game, city, &item).unwrap();
+    c6_sim::production::add(&rules, &mut trained.game, city, cost).unwrap();
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut trained.game,
+        city,
+        &mut vec![],
+    ));
+
+    let purchase = EngineCommand::Purchase {
+        city,
+        item,
+        currency: Currency::Gold,
+    };
+    assert!(
+        purchased
+            .decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&purchase)
+    );
+    purchased.execute(actor, purchase.clone()).unwrap();
+    assert!(
+        !purchased
+            .decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&purchase)
+    );
+    assert!(purchased.execute(actor, purchase).is_err());
+    for sim in [trained, purchased] {
+        assert_eq!(sim.game.units.get(builder).unwrap().plot, plot);
+        let traders: Vec<_> = sim
+            .game
+            .units
+            .iter()
+            .filter_map(|(_, u)| (u.kind == "trader").then_some(u.plot))
+            .collect();
+        assert_eq!(traders, [plot]);
+    }
 }

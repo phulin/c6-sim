@@ -111,8 +111,6 @@ pub(super) fn relocate(
             (loss.affects(unit.plot, owner, unit.owner)
                 && unit.hp > 0
                 && crate::unit_orders::has_route_domain(rules, unit)
-                && !crate::trade::is_active_trader(game, id)
-                && (!matches!(loss, AccessLoss::CityTransfer(_)) || unit.kind != "trader")
                 && loss.requires_displacement(rules, game, id, unit, owner))
             .then_some(id)
         })
@@ -263,7 +261,6 @@ fn legal_landing(
                 query::OccupancyLayer::new(definition.domain, definition.class, embarked),
                 query::OccupancyLayer::for_unit(rules, &occupant.kind, occupant.embarked),
                 occupant.owner == unit.owner,
-                crate::trade::is_active_trader(game, other),
                 crate::espionage::is_covert_unit(game, other),
             )
     }))

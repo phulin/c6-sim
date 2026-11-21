@@ -247,6 +247,9 @@ pub(crate) fn prepare_step(
     to: PlotId,
 ) -> Result<StepPlan, String> {
     let unit = game.units.get(id).ok_or("unknown unit")?;
+    if !crate::unit_orders::has_route_domain(rules, unit) {
+        return Err("unit requires a domain-specific movement order".into());
+    }
     let player = game.players.get(unit.owner).ok_or("unknown unit owner")?;
     let visible = player.visible.contains(&to);
     let group = tactics::escort_group_from(&game.systems.tactics.units, id)?;
@@ -615,10 +618,11 @@ pub(crate) fn observed_member_can_enter<'a>(
     id: UnitId,
     unit: &Unit,
     plot: PlotId,
-    active_traders: &std::collections::BTreeSet<UnitId>,
     occupants: impl Iterator<Item = (UnitId, &'a crate::visibility::UnitView)>,
 ) -> bool {
-    if crate::cliffs::observed_blocked(rules, o, id, unit, plot) {
+    if !crate::unit_orders::has_route_domain(rules, unit)
+        || crate::cliffs::observed_blocked(rules, o, id, unit, plot)
+    {
         return false;
     }
     let Some(tile) = o.known_tiles.get(&plot) else {
@@ -668,13 +672,10 @@ pub(crate) fn observed_member_can_enter<'a>(
         let mover = super::OccupancyLayer::new(def.domain, def.class, embarked);
         let bridge_deck = crate::bridges::observed_deck(rules, o, plot);
         let arriving_on_deck = def.domain == crate::rules::Domain::Land && !embarked;
-        occupants.any(|(other, v)| {
+        occupants.any(|(_, v)| {
             if bridge_deck
                 && arriving_on_deck != crate::bridges::deck_unit(rules, &v.kind, v.embarked)
             {
-                return false;
-            }
-            if mover.is_surface_combat() && v.kind == "trader" && o.domains.trade.is_none() {
                 return false;
             }
             !crate::tactics::observed_hostile_entry_for(rules, o, id, unit, v)
@@ -682,7 +683,6 @@ pub(crate) fn observed_member_can_enter<'a>(
                     mover,
                     super::OccupancyLayer::for_unit(rules, &v.kind, v.embarked),
                     v.owner == o.player_id,
-                    active_traders.contains(&other),
                     v.kind == "spy",
                 )
         })
@@ -824,6 +824,9 @@ pub(crate) fn observed_affordability_for<'a>(
     geometry: HexGeometry,
     own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
 ) -> Affordability {
+    if !crate::unit_orders::has_route_domain(rules, unit) {
+        return Affordability::Unaffordable;
+    }
     let current_tile = |plot| {
         observation
             .visible

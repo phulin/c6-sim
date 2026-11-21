@@ -1528,7 +1528,6 @@ fn checked_war_declaration_expels_only_the_aggressors_nonexempt_surface_units() 
         [
             "Diplomatic action completed",
             "A unit was expelled after a war declaration",
-            "A unit was expelled after a war declaration",
         ]
     );
     assert!(c6_sim::systems::is_at_war(&game, attacker, defender));
@@ -1543,7 +1542,7 @@ fn checked_war_declaration_expels_only_the_aggressors_nonexempt_surface_units() 
     assert_eq!(game.units.get(missionary).unwrap().plot, PlotId(11));
     assert_eq!(game.units.get(spy).unwrap().plot, PlotId(10));
     assert_eq!(game.units.get(defender_unit).unwrap().plot, PlotId(17));
-    assert_eq!(game.units.get(idle_trader).unwrap().plot, PlotId(12));
+    assert_eq!(game.units.get(idle_trader).unwrap().plot, PlotId(11));
     assert!(!game.trade_routes.contains(route));
     let returned = game.units.get(trader).unwrap();
     assert_eq!(returned.plot, PlotId(18));

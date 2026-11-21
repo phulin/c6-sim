@@ -101,16 +101,23 @@ pub fn unit_route(game: &Game, unit: UnitId) -> Option<TradeRouteId> {
 pub fn is_active_trader(game: &Game, unit: UnitId) -> bool {
     unit_route(game, unit).is_some()
 }
+pub(crate) fn is_trader(kind: &str) -> bool {
+    kind == "trader"
+}
 fn origin(game: &Game, actor: PlayerId, trader: UnitId) -> Result<CityId, String> {
+    let unit = ready_trader(game, actor, trader)?;
+    owned_origin(game, actor, unit.plot).ok_or_else(|| "Trader must be in an owned city".into())
+}
+fn ready_trader(game: &Game, actor: PlayerId, trader: UnitId) -> Result<&Unit, String> {
     let u = game.units.get(trader).ok_or("unknown Trader")?;
     if !idle_owned_trader(game, actor, trader, u) {
         return Err("Trader must be owned, idle and have movement".into());
     }
-    owned_origin(game, actor, u.plot).ok_or_else(|| "Trader must be in an owned city".into())
+    Ok(u)
 }
 fn idle_owned_trader(game: &Game, actor: PlayerId, trader: UnitId, unit: &Unit) -> bool {
     unit.owner == actor
-        && unit.kind == "trader"
+        && is_trader(&unit.kind)
         && !unit.movement.is_empty()
         && !is_active_trader(game, trader)
 }
@@ -149,10 +156,12 @@ pub(crate) fn prepare(
     let trader = match *cmd {
         Command::Establish { trader, .. } | Command::ChangeOrigin { trader, .. } => trader,
     };
-    let from = origin(game, actor, trader)?;
+    let unit = ready_trader(game, actor, trader)?;
+    let from = owned_origin(game, actor, unit.plot);
     let player = game.players.get(actor).ok_or("unknown owner")?;
     match *cmd {
         Command::Establish { destination, .. } => {
+            let from = from.ok_or("Trader must be in an owned city")?;
             let destinations = known_destination_ids(player);
             let capacity_available =
                 active_route_count(game, actor) < crate::query::trade_capacity(rules, game, actor);
@@ -235,12 +244,12 @@ fn assess_destination(
 fn assess_origin_change(
     game: &Game,
     actor: PlayerId,
-    from: CityId,
+    from: Option<CityId>,
     city: CityId,
 ) -> Result<PlotId, &'static str> {
     game.cities
         .get(city)
-        .filter(|c| city != from && c.owner == actor)
+        .filter(|c| Some(city) != from && c.owner == actor)
         .map(|city| city.plot)
         .ok_or("choose another owned city")
 }
@@ -259,14 +268,7 @@ pub fn legacy_command(
     let trader = game
         .units
         .iter()
-        .find_map(|(id, u)| {
-            (u.owner == actor
-                && u.kind == "trader"
-                && u.plot == plot
-                && !u.movement.is_empty()
-                && !is_active_trader(game, id))
-            .then_some(id)
-        })
+        .find_map(|(id, u)| (u.plot == plot && idle_owned_trader(game, actor, id, u)).then_some(id))
         .ok_or("no idle Trader at origin")?;
     Ok(Command::Establish {
         trader,
@@ -309,9 +311,8 @@ pub(crate) fn apply_plan(
             let u = game.units.get_mut(trader).unwrap();
             u.mark_activity();
             u.plot = plot;
+            u.embarked = false;
             u.movement = crate::MovementPoints::ZERO;
-            u.standing_order = crate::model::StandingOrder::None;
-            u.fortified = false;
         }
         Plan::Establish {
             trader,
@@ -347,12 +348,11 @@ pub(crate) fn apply_plan(
 }
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
     let mut out = Vec::new();
-    for (trader, u) in game
+    for (trader, _) in game
         .units
         .iter()
-        .filter(|(_, u)| u.owner == actor && u.kind == "trader")
+        .filter(|(id, u)| idle_owned_trader(game, actor, *id, u))
     {
-        let _ = u;
         for (destination, c) in game.cities.iter() {
             out.push(Command::Establish {
                 trader,
@@ -615,7 +615,7 @@ pub fn validate_state(game: &Game) -> Result<(), String> {
             || r.returning && r.path_index == 0
             || !r.returning && r.path_index + 1 == r.path.len()
             || u.owner != r.owner
-            || u.kind != "trader"
+            || !is_trader(&u.kind)
             || !traders.insert(r.trader)
             || r.path.len() < 2
             || r.path_index >= r.path.len()
@@ -830,7 +830,7 @@ fn available_orders(
             if !idle_owned_trader(game, actor, trader, unit) {
                 return None;
             }
-            owned_origin(game, actor, unit.plot).map(|from| (trader, from))
+            Some((trader, owned_origin(game, actor, unit.plot)))
         })
         .peekable();
     if traders.peek().is_none() {
@@ -848,23 +848,25 @@ fn available_orders(
     let mut by_origin = BTreeMap::new();
     for (trader, from) in traders {
         let (establish, transfers) = by_origin.entry(from).or_insert_with(|| {
-            let candidates: Vec<_> = destinations
-                .iter()
-                .copied()
-                .filter(|&destination| {
-                    assess_destination(
-                        rules,
-                        game,
-                        actor,
-                        from,
-                        destination,
-                        &destinations,
-                        capacity_available,
-                    )
-                    .is_ok()
-                })
-                .collect();
-            let establish = path::reachable_destinations(rules, game, actor, from, &candidates);
+            let establish = from.map_or_else(BTreeSet::new, |from| {
+                let candidates: Vec<_> = destinations
+                    .iter()
+                    .copied()
+                    .filter(|&destination| {
+                        assess_destination(
+                            rules,
+                            game,
+                            actor,
+                            from,
+                            destination,
+                            &destinations,
+                            capacity_available,
+                        )
+                        .is_ok()
+                    })
+                    .collect();
+                path::reachable_destinations(rules, game, actor, from, &candidates)
+            });
             let transfers: Vec<_> = player
                 .cities
                 .iter()

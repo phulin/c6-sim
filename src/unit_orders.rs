@@ -12,6 +12,7 @@ pub use routes::plan_move_to;
 
 pub(crate) fn has_route_domain(rules: &Ruleset, unit: &Unit) -> bool {
     unit.kind != "spy"
+        && !crate::trade::is_trader(&unit.kind)
         && rules
             .units
             .get(&unit.kind)

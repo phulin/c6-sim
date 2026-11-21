@@ -10,14 +10,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observation) {
     let geometry = crate::hex::HexGeometry::new(o.width, o.height, o.wrap_x);
-    let active_traders: BTreeSet<_> = o
-        .domains
-        .trade
-        .as_ref()
-        .into_iter()
-        .flat_map(|v| &v.routes)
-        .map(|r| r.trader)
-        .collect();
     let mut units_by_id = BTreeMap::new();
     let mut occupants = BTreeMap::<_, Vec<_>>::new();
     for (id, view) in &o.units {
@@ -36,8 +28,7 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         };
         if u.owner != o.player_id
             || u.hp <= 0
-            || u.kind == "spy"
-            || active_traders.contains(id)
+            || !crate::unit_orders::has_route_domain(rules, u)
             || o.domains
                 .tactics
                 .as_ref()
@@ -48,9 +39,6 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         let Some(def) = rules.units.get(&u.kind) else {
             continue;
         };
-        if def.domain == Domain::Air {
-            continue;
-        }
         let Some(capabilities) = o.unit_movement.get(id) else {
             super::observe::missing(
                 out,
@@ -118,7 +106,6 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
                                 member,
                                 unit,
                                 *plot,
-                                &active_traders,
                                 occupants.clone(),
                             )
                         };

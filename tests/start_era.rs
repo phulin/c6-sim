@@ -253,6 +253,9 @@ fn starting_settlers_deliver_saved_grants_and_later_cities_keep_the_founding_pro
             1
         );
     }
+    assert!(sim.game.units.iter().any(|(_, unit)| {
+        unit.kind == "trader" && unit.owner == ACTOR && unit.plot == city.plot
+    }));
 
     let saved = sim.snapshot_json().unwrap();
     let mut sim = Simulator::from_snapshot_json(rules, &saved).unwrap();

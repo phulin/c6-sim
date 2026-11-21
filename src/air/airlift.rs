@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     MovementPoints, geography,
     hex::HexGeometry,
-    query, tactics, trade,
+    query, tactics,
     visibility::{self, Observation},
 };
 use std::collections::BTreeSet;
@@ -89,21 +89,14 @@ impl<'a> Network<'a> {
     fn ready(&self, rules: &Ruleset, id: UnitId) -> Option<(&Unit, UnitClass)> {
         let unit = match self.view {
             View::Game(game) => {
-                if tactics::unit_pending(game, id) || trade::is_active_trader(game, id) {
+                if tactics::unit_pending(game, id) {
                     return None;
                 }
                 game.units.get(id)?
             }
             View::Observation(o) => {
                 let tactics = o.domains.tactics.as_ref()?;
-                if tactics.liberation.contains_key(&id)
-                    || o.domains
-                        .trade
-                        .as_ref()?
-                        .routes
-                        .iter()
-                        .any(|r| r.trader == id)
-                {
+                if tactics.liberation.contains_key(&id) {
                     return None;
                 }
                 o.units
@@ -124,7 +117,7 @@ impl<'a> Network<'a> {
             && unit.hp > 0
             && !unit.movement.is_empty()
             && !unit.embarked
-            && unit.kind != "spy"
+            && crate::unit_orders::has_route_domain(rules, unit)
             && def.domain == Domain::Land)
             .then_some((unit, def.class))
     }
@@ -170,11 +163,10 @@ impl<'a> Network<'a> {
                         &unit.kind,
                         unit.embarked,
                         unit.owner == self.actor,
-                        trade::is_active_trader(game, id),
                     )
                     && visibility::unit_visible(rules, game, self.actor, id)
             }),
-            View::Observation(o) => o.units.iter().any(|(id, unit)| {
+            View::Observation(o) => o.units.iter().any(|(_, unit)| {
                 unit.plot == plot
                     && blocks(
                         rules,
@@ -182,10 +174,6 @@ impl<'a> Network<'a> {
                         &unit.kind,
                         unit.embarked,
                         unit.owner == self.actor,
-                        o.domains
-                            .trade
-                            .as_ref()
-                            .is_some_and(|trade| trade.routes.iter().any(|r| r.trader == *id)),
                     )
             }),
         }
@@ -304,14 +292,7 @@ fn landing_terrain(tile: &Plot, actor: PlayerId) -> bool {
     query::is_passable_land(tile) && tile.owner.is_none_or(|owner| owner == actor)
 }
 
-fn blocks(
-    rules: &Ruleset,
-    mover: UnitClass,
-    kind: &str,
-    embarked: bool,
-    same_owner: bool,
-    active_trader: bool,
-) -> bool {
+fn blocks(rules: &Ruleset, mover: UnitClass, kind: &str, embarked: bool, same_owner: bool) -> bool {
     // Based aircraft occupy dedicated air slots rather than a land stacking layer.
     let other = query::OccupancyLayer::for_unit(rules, kind, embarked);
     other != Some(query::OccupancyLayer::Air)
@@ -319,7 +300,6 @@ fn blocks(
             query::OccupancyLayer::new(Domain::Land, mover, false),
             other,
             same_owner,
-            active_trader,
             kind == "spy",
         )
 }
@@ -361,16 +341,9 @@ pub(crate) fn prepare(
                 .and_then(|id| game.cities.get(id))
                 .is_none_or(|city| city.owner == actor)
     }) || assessment.members().any(|(_, class)| {
-        game.units.iter().any(|(id, unit)| {
+        game.units.iter().any(|(_, unit)| {
             unit.plot == plot
-                && blocks(
-                    rules,
-                    class,
-                    &unit.kind,
-                    unit.embarked,
-                    unit.owner == actor,
-                    trade::is_active_trader(game, id),
-                )
+                && blocks(rules, class, &unit.kind, unit.embarked, unit.owner == actor)
         })
     });
     Ok(Plan {

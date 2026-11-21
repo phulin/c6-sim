@@ -64,7 +64,10 @@ pub(crate) fn link_slot(
 ) -> Option<u8> {
     let m = rules.units.get(&anchor.kind)?;
     let c = rules.units.get(&companion.kind)?;
-    if !military(rules, anchor) || c.domain != Domain::Land {
+    if !military(rules, anchor)
+        || c.domain != Domain::Land
+        || crate::trade::is_trader(&companion.kind)
+    {
         return None;
     }
     let slot = match c.class {
