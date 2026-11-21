@@ -1,7 +1,9 @@
 //! Public Civilopedia GS/NFP wonder facts, with typed placement and effects.
 use super::*;
 use crate::modifier::{
-    Condition, Operation, Operation::Add, RecipientCondition, RecipientKind, Rule, Value,
+    Condition, Operation,
+    Operation::{Add, AddPercent},
+    RecipientCondition, RecipientKind, Rule, Value,
 };
 use WonderEffect::*;
 use WonderGrant::*;
@@ -197,7 +199,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             housing: 0,
             amenities: 0,
             effects: vec![
-                CityYieldPercent(CityCondition::All, y(0, 0, 0, 0, 20, 0)),
                 GreatPeople {
                     class: crate::culture::Class::Writer,
                     points: 300,
@@ -213,7 +214,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     any: 0,
                 },
             ],
-            modifier_rules: Vec::new(),
+            modifier_rules: vec![local_city_yields(vec![AddPercent(Value::Culture(20))])],
             grants: vec![CivicBoost(Era::Atomic)],
         },
         WonderRule {
@@ -623,8 +624,8 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, AdjacentBuilding("temple".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![CityYieldPercent(CityCondition::All, y(0, 0, 0, 0, 0, 20))],
-            modifier_rules: Vec::new(),
+            effects: vec![],
+            modifier_rules: vec![local_city_yields(vec![AddPercent(Value::Faith(20))])],
             grants: vec![WonderGrant::ReligiousUnit("warrior_monk".into(), 4)],
         },
         WonderRule {
@@ -737,7 +738,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             housing: 0,
             amenities: 0,
             effects: vec![
-                CityYieldPercent(CityCondition::All, y(0, 0, 0, 20, 0, 0)),
                 GreatPeople {
                     class: crate::culture::Class::Scientist,
                     points: 300,
@@ -749,7 +749,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     any: 0,
                 },
             ],
-            modifier_rules: Vec::new(),
+            modifier_rules: vec![local_city_yields(vec![AddPercent(Value::Science(20))])],
             grants: vec![Technology(2)],
         },
         WonderRule {
@@ -828,11 +828,8 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, River, AdjacentBuilding("factory".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                CityYieldPercent(CityCondition::All, y(0, 20, 0, 0, 0, 0)),
-                MineQuarryProduction(100),
-            ],
-            modifier_rules: Vec::new(),
+            effects: vec![MineQuarryProduction(100)],
+            modifier_rules: vec![local_city_yields(vec![AddPercent(Value::Production(20))])],
             grants: vec![],
         },
         WonderRule {

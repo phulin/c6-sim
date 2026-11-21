@@ -7,8 +7,12 @@ use c6_sim::{
     hex::{Board, Hex},
     ids::{CityId, PlayerId, PlotId},
     model::{City, District, Feature, Game, Plot, Production, Terrain, WonderLayout},
-    modifier::{Condition, Effect, Modifier, Target},
-    ordinary_content, production, query,
+    modifier::{
+        Condition, Effect, Modifier, Operation, Recipient, RecipientCondition, RecipientKind,
+        Target, Value, wonder_modifiers,
+    },
+    ordinary_content::{self, CityCondition, WonderEffect},
+    production, query,
     rules::Ruleset,
     setup::{GameConfig, new_game_with_roster},
     yields::Yields,
@@ -333,4 +337,187 @@ fn petra_adds_yields_only_to_the_host_citys_owned_desert_without_floodplains() {
         );
     }
     assert_eq!(query::city_yields(&rules, &game, host) - before_city, petra);
+}
+
+#[test]
+fn stock_local_percent_rules_keep_scope_and_source_attribution() {
+    let (rules, mut game) = fixture();
+    let host = city(&mut game, OWNER, 9, 4);
+    let friendly = city(&mut game, OWNER, 4, 4);
+    let rival = city(&mut game, RIVAL, 11, 0);
+    let cases = [
+        ("broadway", Value::Culture(20)),
+        ("kotoku_in", Value::Faith(20)),
+        ("oxford_university", Value::Science(20)),
+        ("ruhr_valley", Value::Production(20)),
+    ];
+    for (key, value) in cases {
+        let definition = &rules.wonders[key];
+        assert!(
+            !definition
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, WonderEffect::CityYieldPercent(..)))
+        );
+        assert_eq!(definition.modifier_rules.len(), 1);
+        let rule = &definition.modifier_rules[0];
+        assert_eq!(rule.recipient, RecipientKind::City);
+        assert_eq!(rule.conditions, [RecipientCondition::SameCity]);
+        assert_eq!(rule.operations, [Operation::AddPercent(value)]);
+    }
+    assert_eq!(
+        wonder_modifiers(&rules, &game, Recipient::City(host)).count(),
+        0
+    );
+    // The registry represents completed wonders; a selected order is not a source.
+    let site = plot(&game, 10, 4);
+    game.cities.get_mut(host).unwrap().production = Some(Production::Wonder {
+        kind: "broadway".into(),
+        plot: site,
+        layout: WonderLayout::SinglePlot,
+    });
+    assert_eq!(
+        wonder_modifiers(&rules, &game, Recipient::City(host)).count(),
+        0
+    );
+    let unaffected = [friendly, rival].map(|id| query::city_yields(&rules, &game, id));
+    for (key, _) in cases {
+        game.world.wonders.insert(key.into(), host);
+    }
+    assert_eq!(
+        [friendly, rival].map(|id| query::city_yields(&rules, &game, id)),
+        unaffected
+    );
+    let grants: Vec<_> = wonder_modifiers(&rules, &game, Recipient::City(host)).collect();
+    assert_eq!(grants.len(), cases.len());
+    for (grant, (key, _)) in grants.iter().zip(cases) {
+        assert_eq!(
+            (grant.wonder, grant.city, grant.rule_index),
+            (key, host, Some(0))
+        );
+        assert_eq!(grant.adjustments.add.yields, Yields::ZERO);
+    }
+    for recipient in [
+        Recipient::City(friendly),
+        Recipient::City(rival),
+        Recipient::Plot {
+            city: host,
+            plot: game.cities.get(host).unwrap().plot,
+        },
+    ] {
+        assert_eq!(wonder_modifiers(&rules, &game, recipient).count(), 0);
+    }
+    // Source ownership changes do not turn a local rule into an empire grant.
+    game.cities.get_mut(host).unwrap().owner = RIVAL;
+    assert_eq!(
+        wonder_modifiers(&rules, &game, Recipient::City(host)).count(),
+        4
+    );
+    assert_eq!(
+        wonder_modifiers(&rules, &game, Recipient::City(rival)).count(),
+        0
+    );
+}
+
+#[test]
+fn stock_local_percent_rules_stack_before_rounding_and_preserve_legacy_pipeline() {
+    let (mut rules, mut game) = fixture();
+    city(&mut game, OWNER, 4, 4);
+    let host = city(&mut game, OWNER, 9, 4);
+    let percent = Yields {
+        production: 20,
+        science: 20,
+        culture: 20,
+        faith: 20,
+        ..Yields::ZERO
+    };
+    for key in ["broadway", "kotoku_in", "oxford_university", "ruhr_valley"] {
+        game.world.wonders.insert(key.into(), host);
+    }
+    // Odd hundredths distinguish one additive percentage application from
+    // sequential multiplication or rounding each source's bonus separately.
+    game.cities.get_mut(host).unwrap().modifiers.push(Modifier {
+        target: Target::City,
+        condition: Condition::Always,
+        effect: Effect::FlatYields(Yields {
+            production: 137,
+            science: 137,
+            culture: 137,
+            faith: 137,
+            ..Yields::ZERO
+        }),
+    });
+    let mut baseline = rules.clone();
+    for key in ["broadway", "kotoku_in", "oxford_university", "ruhr_valley"] {
+        baseline
+            .wonders
+            .get_mut(key)
+            .unwrap()
+            .modifier_rules
+            .clear();
+    }
+    let base = query::city_yields(&baseline, &game, host);
+    assert!((0..=2).contains(&query::amenities(&rules, &game, host)));
+    game.cities.get_mut(host).unwrap().modifiers.push(Modifier {
+        target: Target::City,
+        condition: Condition::Always,
+        effect: Effect::YieldPercent(Yields {
+            production: 13,
+            science: 13,
+            culture: 13,
+            faith: 13,
+            ..Yields::ZERO
+        }),
+    });
+    // Custom legacy effects still combine with stock typed rules.
+    rules
+        .wonders
+        .get_mut("broadway")
+        .unwrap()
+        .effects
+        .push(WonderEffect::CityYieldPercent(
+            CityCondition::All,
+            Yields {
+                production: 7,
+                science: 7,
+                culture: 7,
+                faith: 7,
+                ..Yields::ZERO
+            },
+        ));
+    let actual = query::city_yields(&rules, &game, host);
+    assert_eq!(
+        actual,
+        Yields {
+            production: base.production * 140 / 100,
+            science: base.science * 140 / 100,
+            culture: base.culture * 140 / 100,
+            faith: base.faith * 140 / 100,
+            ..base
+        }
+    );
+    let mut legacy = rules.clone();
+    for key in ["broadway", "kotoku_in", "oxford_university", "ruhr_valley"] {
+        legacy.wonders.get_mut(key).unwrap().modifier_rules.clear();
+    }
+    legacy
+        .wonders
+        .get_mut("broadway")
+        .unwrap()
+        .effects
+        .push(WonderEffect::CityYieldPercent(CityCondition::All, percent));
+    for (amenities, loyalty) in [(0, 100), (5, 100), (-4, 50), (3, 25)] {
+        let state = game.cities.get_mut(host).unwrap();
+        state.amenities_bonus = amenities;
+        state.loyalty = loyalty;
+        assert_eq!(
+            query::city_yields(&rules, &game, host),
+            query::city_yields(&legacy, &game, host),
+            "amenities {amenities}, Loyalty {loyalty}"
+        );
+        assert_eq!(
+            ordinary_content::city_yields(&rules, &game, host),
+            ordinary_content::city_yields(&legacy, &game, host)
+        );
+    }
 }
