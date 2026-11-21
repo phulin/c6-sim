@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 35, matching installed definitions
-and mechanics revision 101. Older contracts reject explicitly. These JSON
+and mechanics revision 102. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -195,6 +195,9 @@ Revision 101 applies [Military Organization](policy-configuration.md) to Great
 General movement. Standalone Great People refresh their movement at the start
 of their owner's activation. Nonstandard movement allowances are optional saved
 fields within Game schema 35.
+
+Revision 102 fills [gaps in founding territory](city-economy.md) with nearby
+neutral plots when the first ring meets a foreign border or the map edge.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
