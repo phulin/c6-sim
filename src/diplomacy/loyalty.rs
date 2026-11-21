@@ -5,9 +5,10 @@ use crate::{
         CityCondition, LoyaltyWonderArea, PolicyEffect, active_policy_effects, city_condition,
         city_infrastructure_loyalty, loyalty_immune, loyalty_wonder_areas, ungoverned_loyalty,
     },
-    query::{CityYieldFacts, city_yield_facts, owner_city_yield_facts},
+    query::{self, CityYieldFacts, city_yield_facts, owner_city_yield_facts},
+    rules::{AttackMode, Domain, UnitAcquisition, UnitClass},
 };
-use std::cell::OnceCell;
+use std::{cell::OnceCell, cmp::Reverse, collections::BTreeSet};
 
 /// Public-rule components. Values are integer loyalty points per round.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -474,12 +475,16 @@ pub(super) fn ordinary_revolt(rules: &Ruleset, game: &mut Game, id: CityId) -> b
         .find(|(_, p)| p.kind == PlayerKind::FreeCities)
         .map(|(id, _)| id);
     let new_free = Player {
-        kind: PlayerKind::FreeCities, alive: true, ..Player::default()
+        kind: PlayerKind::FreeCities,
+        alive: true,
+        ..Player::default()
     };
-    let recipient = existing_free.and_then(|id| game.players.get(id)).unwrap_or(&new_free);
-    if crate::captured_infrastructure::prepare_for_player(
-        rules, game, id, recipient
-    ).is_err() { return false; }
+    let recipient = existing_free
+        .and_then(|id| game.players.get(id))
+        .unwrap_or(&new_free);
+    if crate::captured_infrastructure::prepare_for_player(rules, game, id, recipient).is_err() {
+        return false;
+    }
     let free = existing_free.unwrap_or_else(|| {
         game.players.insert(Player {
             name: "Free Cities".into(),
@@ -499,6 +504,7 @@ pub(super) fn ordinary_revolt(rules: &Ruleset, game: &mut Game, id: CityId) -> b
     if crate::engine::transfer_city(rules, game, id, free).is_ok() {
         write_loyalty(rules, game, id, |_| 100);
         game.cities.get_mut(id).unwrap().occupied = false;
+        spawn_free_city_defenders(rules, game, id, owner);
         if let Some(p) = game.players.get_mut(owner)
             && p.cities.is_empty()
             && p.units.is_empty()
@@ -510,6 +516,77 @@ pub(super) fn ordinary_revolt(rules: &Ruleset, game: &mut Game, id: CityId) -> b
         false
     }
 }
+
+fn spawn_free_city_defenders(rules: &Ruleset, game: &mut Game, city: CityId, previous: PlayerId) {
+    let previous = game.players.get(previous).unwrap();
+    let Some((kind, _)) = rules
+        .units
+        .iter()
+        .filter(|(key, unit)| {
+            unit.domain == Domain::Land
+                && unit.class == UnitClass::Melee
+                && unit.acquisition == UnitAcquisition::Trainable
+                && unit.attack_modes.contains(&AttackMode::Melee)
+                && !rules
+                    .unique_content
+                    .get(*key)
+                    .is_some_and(|unique| unique.kind == ContentKind::Unit)
+                && unit
+                    .requirements
+                    .technology
+                    .as_ref()
+                    .is_none_or(|tech| previous.technologies.contains(tech))
+                && unit
+                    .requirements
+                    .civic
+                    .as_ref()
+                    .is_none_or(|civic| previous.civics.contains(civic))
+        })
+        .max_by_key(|(key, unit)| (unit.era, unit.melee, Reverse(key.as_str())))
+    else {
+        return;
+    };
+
+    let state = game.cities.get(city).unwrap();
+    let owner = state.owner;
+    let blocked: BTreeSet<_> = game
+        .units
+        .iter()
+        .filter(|(id, unit)| {
+            state.territory.contains(&unit.plot)
+                && query::entry_blocks(
+                    UnitClass::Melee,
+                    rules.units.get(&unit.kind).map(|def| def.class),
+                    unit.owner == owner,
+                    crate::trade::is_active_trader(game, *id),
+                    crate::espionage::is_covert_unit(game, *id),
+                )
+        })
+        .map(|(_, unit)| unit.plot)
+        .collect();
+    let mut slots: Vec<_> = state
+        .territory
+        .iter()
+        .copied()
+        .filter_map(|plot| {
+            let tile = game.board.get(plot)?;
+            let distance = game.board.distance(state.plot, plot)?;
+            (distance <= 3
+                && tile.owner == Some(owner)
+                && tile.city.is_none_or(|other| other == city)
+                && query::is_passable_land(tile)
+                && crate::geography::passable(game, plot)
+                && !crate::fortifications::blocks_entry(game, owner, plot)
+                && !blocked.contains(&plot))
+            .then_some((distance, plot))
+        })
+        .collect();
+    slots.sort_unstable();
+    for (_, plot) in slots.into_iter().take(2) {
+        crate::engine::create_unit_in_city(rules, game, owner, kind, plot, city);
+    }
+}
+
 /// Reconcile the one pending acquisition authority before the next settlement.
 /// A Court offer commits the rebellion, even if its proposed recipient is lost.
 /// Only a still-zero, still-original-owned city may fall back to Free Cities.
