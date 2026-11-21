@@ -10,7 +10,7 @@ mod map_profiles;
 pub use crate::environment::DisasterIntensity;
 pub use game_speed::GameSpeed;
 pub use map_options::{Rainfall, Temperature, WorldAge};
-pub use map_profiles::MapProfile;
+pub use map_profiles::{MapProfile, SeaLevel};
 
 /// The Turn Limit option selected for a new game.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,6 +33,8 @@ pub struct GameConfig {
     pub temperature: Temperature,
     #[serde(default, skip_serializing_if = "Rainfall::is_standard")]
     pub rainfall: Rainfall,
+    #[serde(default, skip_serializing_if = "SeaLevel::is_standard")]
+    pub sea_level: SeaLevel,
     #[serde(default, skip_serializing_if = "GameSpeed::is_standard")]
     pub game_speed: GameSpeed,
     #[serde(default, skip_serializing_if = "DisasterIntensity::is_moderate")]
@@ -70,6 +72,7 @@ impl Default for GameConfig {
             world_age: WorldAge::default(),
             temperature: Temperature::default(),
             rainfall: Rainfall::default(),
+            sea_level: SeaLevel::default(),
             game_speed: GameSpeed::default(),
             disaster_intensity: DisasterIntensity::default(),
             max_religions: None,
@@ -105,34 +108,6 @@ impl GameConfig {
         };
         self.no_turn_limit = mode == TurnLimitMode::NoTurnLimit;
     }
-}
-
-fn land_mask(width: u32, height: u32, rng: &mut crate::rng::Rng) -> Vec<bool> {
-    let mut land: Vec<bool> = (0..width * height)
-        .map(|_| rng.below(100).unwrap() < 57)
-        .collect();
-    // Smooth nearby samples to form coherent continents rather than independent tiles.
-    for _ in 0..3 {
-        let old = land.clone();
-        for y in 0..height {
-            for x in 0..width {
-                let mut count = 0;
-                let mut samples = 0;
-                for dy in -1..=1 {
-                    for dx in -1..=1 {
-                        let nx = x as i32 + dx;
-                        let ny = y as i32 + dy;
-                        if nx >= 0 && ny >= 0 && nx < width as i32 && ny < height as i32 {
-                            samples += 1;
-                            count += i32::from(old[(ny as u32 * width + nx as u32) as usize]);
-                        }
-                    }
-                }
-                land[(y * width + x) as usize] = count * 2 >= samples;
-            }
-        }
-    }
-    land
 }
 
 use crate::{hex::Board, ids::*, model::*, rng::RngStreams, rules::Ruleset, store::Store};
@@ -312,11 +287,12 @@ pub fn new_game_with_roster(
     }
     let mut rng = RngStreams::new(config.seed);
     let mut board = Board::new(config.width, config.height, true, Plot::default());
-    let mask = match config.map_profile {
-        MapProfile::Continents => land_mask(config.width, config.height, &mut rng.map),
-        MapProfile::Pangaea => map_profiles::pangaea(&board, &mut rng.map),
-        MapProfile::IslandPlates => map_profiles::island_plates(&board, &mut rng.map),
-    };
+    let mask = map_profiles::generate_land_mask(
+        &board,
+        &mut rng.map,
+        config.map_profile,
+        config.sea_level,
+    );
     map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
     for id in board.ids().collect::<Vec<_>>() {
         if board.get(id).unwrap().terrain == Terrain::Ocean

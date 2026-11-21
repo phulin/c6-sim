@@ -25,6 +25,89 @@ impl FromStr for MapProfile {
     }
 }
 
+/// Controls the initial proportions of land and water during map generation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SeaLevel {
+    Low,
+    #[default]
+    Standard,
+    High,
+    Random,
+}
+
+impl SeaLevel {
+    pub(super) fn is_standard(&self) -> bool {
+        *self == Self::Standard
+    }
+
+    fn land_adjustment(self, rng: &Rng) -> i32 {
+        match self {
+            Self::Low => 1,
+            Self::Standard => 0,
+            Self::High => -1,
+            Self::Random => [1, 0, -1][Rng::new(!rng.state).below(3).unwrap() as usize],
+        }
+    }
+}
+
+impl FromStr for SeaLevel {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "low" => Ok(Self::Low),
+            "standard" => Ok(Self::Standard),
+            "high" => Ok(Self::High),
+            "random" => Ok(Self::Random),
+            _ => Err("sea level must be low, standard, high, or random"),
+        }
+    }
+}
+
+pub(super) fn generate_land_mask(
+    board: &Board,
+    rng: &mut Rng,
+    profile: MapProfile,
+    sea_level: SeaLevel,
+) -> Vec<bool> {
+    let adjustment = sea_level.land_adjustment(rng);
+    match profile {
+        MapProfile::Continents => continents(board.width, board.height, rng, adjustment),
+        MapProfile::Pangaea => pangaea(board, rng, adjustment),
+        MapProfile::IslandPlates => island_plates(board, rng, adjustment),
+    }
+}
+
+fn continents(width: u32, height: u32, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
+    let chance = 57_u32.saturating_add_signed(4 * adjustment);
+    let mut land: Vec<bool> = (0..width * height)
+        .map(|_| rng.below(100).unwrap() < chance)
+        .collect();
+    // Smooth nearby samples to form coherent continents rather than independent tiles.
+    for _ in 0..3 {
+        let old = land.clone();
+        for y in 0..height {
+            for x in 0..width {
+                let mut count = 0;
+                let mut samples = 0;
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let nx = x as i32 + dx;
+                        let ny = y as i32 + dy;
+                        if nx >= 0 && ny >= 0 && nx < width as i32 && ny < height as i32 {
+                            samples += 1;
+                            count += i32::from(old[(ny as u32 * width + nx as u32) as usize]);
+                        }
+                    }
+                }
+                land[(y * width + x) as usize] = count * 2 >= samples;
+            }
+        }
+    }
+    land
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tile {
     Water,
@@ -32,12 +115,26 @@ enum Tile {
     Land,
 }
 
+struct LandTargets {
+    standard: u32,
+    selected: u32,
+}
+
+impl LandTargets {
+    fn new(area: u32, percent: u32, adjustment: i32) -> Self {
+        Self {
+            standard: area * percent / 100,
+            selected: area * percent.saturating_add_signed(10 * adjustment) / 100,
+        }
+    }
+}
+
 fn grow_land(
     board: &Board,
     tiles: &mut [Tile],
     rng: &mut Rng,
     center: PlotId,
-    target: u32,
+    targets: LandTargets,
     contains: impl Fn(PlotId) -> bool,
 ) {
     let mut frontier = Vec::new();
@@ -60,26 +157,41 @@ fn grow_land(
     for plot in core() {
         queue_neighbors(plot, tiles, &mut frontier);
     }
-    for _ in (1 + neighbors.len() as u32)..target {
-        let Some(index) = rng.below(frontier.len() as u32) else {
+    // Keep the Standard roll sequence to preserve the centers and sizes rolled for later islands.
+    // High keeps a prefix of that growth. Low extends it with a copy of the map stream.
+    let mut extra = None;
+    for size in (1 + neighbors.len() as u32)..targets.standard.max(targets.selected) {
+        let growth_rng = if size < targets.standard {
+            &mut *rng
+        } else {
+            extra.get_or_insert_with(|| rng.clone())
+        };
+        let Some(index) = growth_rng.below(frontier.len() as u32) else {
             break;
         };
         let plot = frontier.swap_remove(index as usize);
-        tiles[plot.0 as usize] = Tile::Land;
+        if size < targets.selected {
+            tiles[plot.0 as usize] = Tile::Land;
+        }
         queue_neighbors(plot, tiles, &mut frontier);
     }
 }
 
-pub(super) fn pangaea(board: &Board, rng: &mut Rng) -> Vec<bool> {
+fn pangaea(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
     let (width, height) = (board.width, board.height);
     let mut tiles = vec![Tile::Water; board.plots.len()];
     let y = height / 4 + rng.below(height / 2).unwrap();
     let x = rng.below(width).unwrap();
-    let target = width * height * (56 + rng.below(8).unwrap()) / 100;
+    let targets = LandTargets::new(width * height, 56 + rng.below(8).unwrap(), adjustment);
     let rows = 1..height - 1;
-    grow_land(board, &mut tiles, rng, PlotId(y * width + x), target, |p| {
-        rows.contains(&(p.0 / width))
-    });
+    grow_land(
+        board,
+        &mut tiles,
+        rng,
+        PlotId(y * width + x),
+        targets,
+        |p| rows.contains(&(p.0 / width)),
+    );
     tiles.into_iter().map(|tile| tile == Tile::Land).collect()
 }
 
@@ -91,7 +203,7 @@ fn partition(length: u32, parts: u32) -> impl Iterator<Item = Range<u32>> {
     })
 }
 
-pub(super) fn island_plates(board: &Board, rng: &mut Rng) -> Vec<bool> {
+fn island_plates(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
     let (width, height) = (board.width, board.height);
     let mut tiles = vec![Tile::Water; board.plots.len()];
     // Setup requires width and height of at least eight. After reserving
@@ -108,8 +220,8 @@ pub(super) fn island_plates(board: &Board, rng: &mut Rng) -> Vec<bool> {
             let x = cols.start + 1 + rng.below(w - 2).unwrap();
             let y = rows.start + 1 + rng.below(h - 2).unwrap();
             let center = PlotId(y * width + (x + shift) % width);
-            let target = w * h * (45 + rng.below(44).unwrap()) / 100;
-            grow_land(board, &mut tiles, rng, center, target, |p| {
+            let targets = LandTargets::new(w * h, 45 + rng.below(44).unwrap(), adjustment);
+            grow_land(board, &mut tiles, rng, center, targets, |p| {
                 rows.contains(&(p.0 / width))
                     && cols.contains(&((p.0 % width + width - shift) % width))
             });

@@ -12,11 +12,17 @@ Select a new-game profile with `--map-profile` or the `map_profile` field on `Ga
 
 | Profile | Land generation |
 |---|---|
-| `continents` | The original simulator generator and default. It smooths a seeded land mask and preserves the existing seed-to-map and RNG sequence. |
+| `continents` | The original simulator generator and default. It smooths a seeded land mask. |
 | `pangaea` | One main landmass grows outward along hex edges from a seeded core. The top and bottom rows remain water. |
 | `island-plates` | Seeded chains grow separate islands of varying sizes. Each chain can shift horizontally around the wrapping map, and at least one water tile separates adjoining islands. |
 
 All profiles share latitude-based terrain, resources, balanced starts, cliffs, wonders and NPC placement. Pangaea and Island Plates require all-land first rings so start balancing preserves their water channels. If a map and seed cannot fit the requested starts four hexes apart, setup returns an error. The profile controls landmass generation independently of the `--map-size` rules category and the board's width and height. Snapshots store the generated board and RNG states for resuming play.
+
+## Sea Level
+
+Use `--sea-level low|standard|high|random` or the `sea_level` field on `GameConfig` to set how much land the map starts with. Low adds land and High adds water. Standard is the default and preserves the existing seed-to-map and RNG sequence. Random makes a uniform choice among Low, Standard and High from the map seed. [Civilization VI manual, Advanced Settings](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf#page=16) · [Civilization Wiki, Advanced Setup](https://civilization.fandom.com/wiki/Starting_a_new_game_(Civ6)#Advanced_Setup)
+
+On Continents, Low, Standard and High start with land sampling chances of 61%, 57% and 53% before smoothing. Pangaea and Island Plates add or subtract 10 percentage points from their Standard land-growth targets, within their existing cores and water boundaries. These are generator settings, so final land coverage can also reflect smoothing, start balancing and wonders. Runtime climate and sea-level rise continue to use their emissions-driven rules.
 
 ## World Age, Temperature and Rainfall
 

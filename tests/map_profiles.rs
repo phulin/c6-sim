@@ -4,7 +4,7 @@ use c6_sim::{
     model::{Feature, Game, OriginalVegetation, PlayerKind, Terrain, VegetationKind},
     query::{is_water, tile_yields},
     rules::Ruleset,
-    setup::{GameConfig, MapProfile, Rainfall, Temperature, WorldAge, new_game},
+    setup::{GameConfig, MapProfile, Rainfall, SeaLevel, Temperature, WorldAge, new_game},
 };
 use std::{collections::VecDeque, process::Command, sync::Arc};
 
@@ -271,7 +271,107 @@ fn terrain_options_compose_across_profiles_and_round_trip() {
 }
 
 #[test]
-fn terrain_options_deserialize_defaults_and_reject_invalid_values() {
+fn sea_level_changes_land_area_and_preserves_profile_topology_and_starts() {
+    let rules = Ruleset::stock();
+    for map_profile in [
+        MapProfile::Continents,
+        MapProfile::Pangaea,
+        MapProfile::IslandPlates,
+    ] {
+        for seed in [1, 9, 42] {
+            let mut land_counts = Vec::new();
+            for sea_level in [SeaLevel::Low, SeaLevel::Standard, SeaLevel::High] {
+                let game = new_game(
+                    &rules,
+                    GameConfig {
+                        map_profile,
+                        sea_level,
+                        seed,
+                        world_age: WorldAge::New,
+                        temperature: Temperature::Hot,
+                        rainfall: Rainfall::Wet,
+                        ..GameConfig::default()
+                    },
+                )
+                .unwrap_or_else(|e| panic!("{map_profile:?}, {sea_level:?}, seed {seed}: {e}"));
+                let components = land_components(&game.board);
+                let land: usize = components.iter().sum();
+                match map_profile {
+                    MapProfile::Continents => {}
+                    MapProfile::Pangaea => {
+                        assert!(components[0] * 100 >= land * 95);
+                        let width = game.board.width as usize;
+                        assert!(game.board.plots[..width].iter().all(is_water));
+                        assert!(
+                            game.board.plots[game.board.plots.len() - width..]
+                                .iter()
+                                .all(is_water)
+                        );
+                    }
+                    MapProfile::IslandPlates => {
+                        assert!(components.len() >= 8 && components[0] * 4 <= land);
+                    }
+                }
+                land_counts.push(land);
+                assert_balanced_starts(&rules, &game, 7);
+                assert_eq!(game.systems.environment.climate_phase, 0);
+                assert!(game.systems.environment.emissions.is_empty());
+            }
+            assert!(
+                land_counts[0] > land_counts[1] && land_counts[1] > land_counts[2],
+                "{map_profile:?}, seed {seed}: {land_counts:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn random_sea_level_reproduces_one_of_the_explicit_profiles() {
+    let rules = Arc::new(Ruleset::stock());
+    for map_profile in [
+        MapProfile::Continents,
+        MapProfile::Pangaea,
+        MapProfile::IslandPlates,
+    ] {
+        let defaults = GameConfig {
+            map_profile,
+            temperature: Temperature::Random,
+            rainfall: Rainfall::Random,
+            ..GameConfig::default()
+        };
+        let snapshot = |sea_level| {
+            let game = new_game(
+                &rules,
+                GameConfig {
+                    sea_level,
+                    ..defaults.clone()
+                },
+            )
+            .unwrap();
+            Simulator::new(rules.clone(), game)
+                .unwrap()
+                .snapshot_json()
+                .unwrap()
+        };
+        let random = snapshot(SeaLevel::Random);
+        assert_eq!(random, snapshot(SeaLevel::Random));
+        assert!(
+            [SeaLevel::Low, SeaLevel::Standard, SeaLevel::High]
+                .into_iter()
+                .any(|sea_level| snapshot(sea_level) == random)
+        );
+        assert_eq!(
+            Simulator::from_snapshot_json(rules.clone(), &random)
+                .unwrap()
+                .snapshot_json()
+                .unwrap(),
+            random
+        );
+    }
+}
+
+#[test]
+fn map_options_deserialize_defaults_and_reject_invalid_values() {
     let defaults = GameConfig::default();
     let serialized = serde_json::to_value(&defaults).unwrap();
     let legacy = serde_json::from_value::<GameConfig>(serialized.clone()).unwrap();
@@ -280,6 +380,7 @@ fn terrain_options_deserialize_defaults_and_reject_invalid_values() {
         world_age: WorldAge::New,
         temperature: Temperature::Random,
         rainfall: Rainfall::Wet,
+        sea_level: SeaLevel::High,
         ..defaults
     };
     let selected = serde_json::to_value(&config).unwrap();
@@ -287,6 +388,7 @@ fn terrain_options_deserialize_defaults_and_reject_invalid_values() {
         ("world_age", "new"),
         ("temperature", "random"),
         ("rainfall", "wet"),
+        ("sea_level", "high"),
     ] {
         assert!(serialized.get(key).is_none());
         assert_eq!(selected[key], expected);
@@ -301,7 +403,7 @@ fn terrain_options_deserialize_defaults_and_reject_invalid_values() {
 }
 
 #[test]
-fn cli_terrain_options_apply_only_to_new_games() {
+fn cli_map_options_apply_only_to_new_games() {
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_c6-sim"))
             .args(args)
@@ -317,6 +419,8 @@ fn cli_terrain_options_apply_only_to_new_games() {
         "hot",
         "--rainfall",
         "wet",
+        "--sea-level",
+        "low",
         "--turns",
         "1",
         "--json",
@@ -332,6 +436,7 @@ fn cli_terrain_options_apply_only_to_new_games() {
         ("--world-age", "world age"),
         ("--temperature", "temperature"),
         ("--rainfall", "rainfall"),
+        ("--sea-level", "sea level"),
     ] {
         let unknown = run(&[flag, "unavailable"]);
         assert!(!unknown.status.success());

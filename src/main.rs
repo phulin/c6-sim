@@ -15,7 +15,7 @@ Usage: c6-sim [--seed N] [--turns speed|N|none] [--width N] [--height N]\n\
               [--disaster-intensity 0|1|2|3|4]\n\
               [--map-profile continents|pangaea|island-plates]\n\
               [--world-age new|standard|old|random] [--temperature cold|standard|hot|random]\n\
-              [--rainfall arid|standard|wet|random]\n\
+              [--rainfall arid|standard|wet|random] [--sea-level low|standard|high|random]\n\
               [--map-size duel|tiny|small|standard|large|huge] [--max-religions N]\n\
               [--players N] [--city-states N] [--barbarians true|false] [--tribal-villages true|false]\n\
               [--victories all|none|TYPES]\n\
@@ -89,6 +89,7 @@ fn parse() -> Result<Option<Args>, String> {
     let mut world_age = None;
     let mut temperature = None;
     let mut rainfall = None;
+    let mut sea_level = None;
     let mut victory_conditions = None;
     let mut game_speed = None;
     let mut turn_limit_mode = None;
@@ -141,6 +142,9 @@ fn parse() -> Result<Option<Args>, String> {
             }
             "--rainfall" => {
                 rainfall = Some(args.next().ok_or("missing rainfall")?.parse()?);
+            }
+            "--sea-level" => {
+                sea_level = Some(args.next().ok_or("missing sea level")?.parse()?);
             }
             "--victories" => {
                 let value = args.next().ok_or("missing value for --victories")?;
@@ -280,6 +284,12 @@ fn parse() -> Result<Option<Args>, String> {
             return Err("--rainfall only applies to new games".into());
         }
         out.config.rainfall = setting;
+    }
+    if let Some(setting) = sea_level {
+        if out.load.is_some() {
+            return Err("--sea-level only applies to new games".into());
+        }
+        out.config.sea_level = setting;
     }
     if let Some(conditions) = victory_conditions {
         if out.load.is_some() {
