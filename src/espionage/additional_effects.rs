@@ -53,7 +53,7 @@ impl Operation {
                 );
                 crate::diplomacy::neutralize_governor(game, self.city, turns)
             }
-            Mission::FabricateScandal => scandal(game, actor, self.owner, rank),
+            Mission::FabricateScandal => scandal(rules, game, actor, self.owner, rank),
             Mission::GainSources | Mission::ListeningPost | Mission::Counterspy => false,
         }
     }
@@ -239,7 +239,13 @@ fn recruit_partisans(rules: &Ruleset, game: &mut Game, district: DistrictId) -> 
     pillage_district(game, district)
 }
 
-fn scandal(game: &mut Game, actor: PlayerId, city_state: PlayerId, rank: u8) -> bool {
+fn scandal(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+    rank: u8,
+) -> bool {
     if crate::diplomacy::suzerain(game, city_state) == Some(actor) {
         return false;
     }
@@ -260,14 +266,7 @@ fn scandal(game: &mut Game, actor: PlayerId, city_state: PlayerId, rank: u8) -> 
         })
         .map(|(id, _)| id);
     let Some(rival) = rival else { return false };
-    let envoys = game
-        .players
-        .get_mut(rival)
-        .unwrap()
-        .envoys
-        .get_mut(&city_state)
-        .unwrap();
-    *envoys = envoys.saturating_sub(3 + u32::from(rank));
+    crate::diplomacy::remove_city_state_envoys(rules, game, rival, city_state, 3 + u32::from(rank));
     true
 }
 

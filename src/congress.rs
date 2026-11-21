@@ -348,7 +348,7 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             "Congress enacted {:?} {:?} {:?}",
             e.resolution, e.side, e.target
         ));
-        immediate_effect(game, &e);
+        immediate_effect(rules, game, &e, &mut events);
         if let Resolution::ScoredCompetition(kind) = e.resolution {
             if side == Side::A {
                 let members = a

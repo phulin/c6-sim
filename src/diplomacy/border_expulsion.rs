@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 
 pub(super) enum AccessLoss<'a> {
     ExpiredAgreements(&'a BTreeSet<(PlayerId, PlayerId)>),
+    LostSuzerainty(&'a BTreeSet<(PlayerId, PlayerId)>),
     EarlyEmpire(PlayerId),
     CityTransfer(&'a BTreeSet<PlotId>),
     DeclaredWars(&'a BTreeSet<(PlayerId, PlayerId)>),
@@ -22,9 +23,9 @@ pub(super) enum AccessLoss<'a> {
 impl AccessLoss<'_> {
     fn affects(&self, plot: PlotId, owner: PlayerId, visitor: PlayerId) -> bool {
         match self {
-            Self::ExpiredAgreements(pairs) | Self::DeclaredWars(pairs) => {
-                pairs.contains(&(owner, visitor))
-            }
+            Self::ExpiredAgreements(pairs)
+            | Self::LostSuzerainty(pairs)
+            | Self::DeclaredWars(pairs) => pairs.contains(&(owner, visitor)),
             Self::EarlyEmpire(border_owner) => owner == *border_owner && visitor != owner,
             Self::CityTransfer(plots) | Self::LoyaltyFlip(plots) => {
                 plots.contains(&plot) && visitor != owner
@@ -82,6 +83,11 @@ pub(super) fn relocate(
         AccessLoss::ExpiredAgreements(_) => (
             "A unit was expelled after Open Borders expired",
             "Open Borders expired with no legal tile for a displaced unit",
+        ),
+        AccessLoss::LostSuzerainty(pairs) if pairs.is_empty() => return,
+        AccessLoss::LostSuzerainty(_) => (
+            "A unit was expelled after losing suzerainty",
+            "Suzerainty was lost with no legal tile for a displaced unit",
         ),
         AccessLoss::EarlyEmpire(_) => (
             "A unit was expelled after Early Empire closed the borders",

@@ -162,7 +162,12 @@ pub fn feature_clear_gold(game: &Game, feature: Feature, food: i32, production: 
         0
     }
 }
-pub(super) fn immediate_effect(game: &mut Game, e: &Enactment) {
+pub(super) fn immediate_effect(
+    rules: &Ruleset,
+    game: &mut Game,
+    e: &Enactment,
+    events: &mut Vec<String>,
+) {
     match (&e.resolution, &e.target, e.side) {
         (Resolution::ArmsControl, Target::Player(target), side) => {
             let stock = game
@@ -185,9 +190,10 @@ pub(super) fn immediate_effect(game: &mut Game, e: &Enactment) {
         }
         (Resolution::GovernanceDoctrine, Target::Governor(kind), Side::B) => {
             let turns = scaled_turns(game, 6);
-            for actor in majors(game) {
-                crate::diplomacy::neutralize_assigned_governor(game, actor, kind.key(), turns);
-            }
+            let actors = majors(game);
+            crate::diplomacy::neutralize_governors_of_kind(
+                rules, game, actors, *kind, turns, events,
+            );
         }
         _ => {}
     }

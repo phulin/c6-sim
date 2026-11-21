@@ -1297,31 +1297,7 @@ pub(super) fn activate(
                 }
                 PersonEffect::CityStateSuzerain => {
                     let cs = citystate(game, &target).unwrap();
-                    let max = game
-                        .players
-                        .iter()
-                        .filter(|(id, _)| *id != actor)
-                        .map(|(_, p)| p.envoys.get(&cs).copied().unwrap_or(0))
-                        .max()
-                        .unwrap_or(0);
-                    let own = game
-                        .players
-                        .get(actor)
-                        .unwrap()
-                        .envoys
-                        .get(&cs)
-                        .copied()
-                        .unwrap_or(0);
-                    game.players
-                        .get_mut(actor)
-                        .unwrap()
-                        .envoys
-                        .insert(cs, own.max(max + 1).max(3));
-                    for (id, p) in game.players.iter_mut() {
-                        if id != actor {
-                            p.envoys.remove(&cs);
-                        }
-                    }
+                    crate::diplomacy::replace_city_state_envoys(rules, game, actor, cs);
                 }
                 PersonEffect::AbsorbCityState => {
                     let cs = citystate(game, &target).unwrap();

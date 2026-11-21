@@ -75,6 +75,7 @@ pub(super) fn end_turn_may_reach_round(
 
 fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
     game.turn += 1;
+    crate::diplomacy::establish_city_state_governors(rules, game, events);
     events.extend(crate::systems::on_round(rules, game));
     settle_semantic_effects(rules, game, events);
 }

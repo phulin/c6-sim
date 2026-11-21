@@ -14,6 +14,7 @@ use crate::{
     ids::*,
     model::*,
     rules::Ruleset,
+    systems::is_at_war,
     yields::Yields,
 };
 pub use alliances::*;
@@ -22,7 +23,7 @@ pub use governors::*;
 pub use loyalty::*;
 pub use negotiation::*;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 pub use treaties::*;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -600,6 +601,22 @@ impl OfferResponse {
 }
 
 pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+    let governor_hosts = match &cmd {
+        Command::AssignGovernor {
+            kind: GovernorKind::Amani,
+            city,
+        } => [
+            amani_host(game, actor),
+            city.and_then(|id| game.cities.get(id).map(|c| c.owner)),
+        ],
+        Command::PromoteGovernor {
+            promotion: Promotion::Puppeteer,
+            ..
+        } => [amani_host(game, actor), None],
+        _ => [None, None],
+    };
+    let previous = peaceful_suzerains(game, governor_hosts.into_iter().flatten(), game.turn);
+    let mut events = Vec::new();
     match cmd {
         Command::Withdraw { offer } => {
             game.systems.diplomacy.offers[offer as usize].resolved = true;
@@ -744,7 +761,13 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
         Command::SendEnvoy { city_state } => {
             let p = game.players.get_mut(actor).unwrap();
             p.unassigned_envoys -= 1;
-            place_envoys(_rules, game, actor, city_state, EnvoyAward::Dispatch);
+            events.extend(place_envoys(
+                _rules,
+                game,
+                actor,
+                city_state,
+                EnvoyAward::Dispatch,
+            ));
         }
         Command::IssueQuest { target, quest } => {
             ensure_city_states(game);
@@ -757,13 +780,128 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
                 .insert(target, quest);
         }
     }
-    finish_action(_rules, game)
+    events.extend(finish_action(_rules, game));
+    let lost = lost_suzerainties(game, previous);
+    expel_former_suzerains(_rules, game, &lost, &mut events);
+    events
 }
 
 fn finish_action(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     align_city_state_wars(game);
     advance_levies(rules, game);
     vec!["Diplomatic action completed".into()]
+}
+
+fn amani_host(game: &Game, actor: PlayerId) -> Option<PlayerId> {
+    let governor = game
+        .players
+        .get(actor)?
+        .governors
+        .iter()
+        .find(|g| g.kind == "amani")?;
+    Some(game.cities.get(governor.city?)?.owner)
+}
+
+fn peaceful_suzerains(
+    game: &Game,
+    hosts: impl IntoIterator<Item = PlayerId>,
+    turn: u32,
+) -> BTreeSet<(PlayerId, PlayerId)> {
+    hosts
+        .into_iter()
+        .filter(|&cs| is_living_city_state(game, cs))
+        .filter_map(|cs| {
+            let major = suzerain_at(game, cs, turn)?;
+            (!is_at_war(game, cs, major)).then_some((cs, major))
+        })
+        .collect()
+}
+
+fn is_living_city_state(game: &Game, id: PlayerId) -> bool {
+    game.players
+        .get(id)
+        .is_some_and(|p| p.alive && p.kind == PlayerKind::CityState)
+}
+
+fn lost_suzerainties(
+    game: &Game,
+    previous: impl IntoIterator<Item = (PlayerId, PlayerId)>,
+) -> BTreeSet<(PlayerId, PlayerId)> {
+    previous
+        .into_iter()
+        .filter(|&(city_state, former)| suzerain(game, city_state) != Some(former))
+        .collect()
+}
+
+fn expel_former_suzerains(
+    rules: &Ruleset,
+    game: &mut Game,
+    lost: &BTreeSet<(PlayerId, PlayerId)>,
+    events: &mut Vec<String>,
+) {
+    border_expulsion::relocate(
+        rules,
+        game,
+        border_expulsion::AccessLoss::LostSuzerainty(lost),
+        events,
+    );
+}
+
+fn settle_suzerainty_change(
+    rules: &Ruleset,
+    game: &mut Game,
+    previous: BTreeSet<(PlayerId, PlayerId)>,
+    events: &mut Vec<String>,
+) {
+    let lost = lost_suzerainties(game, previous);
+    if lost.is_empty() {
+        return;
+    }
+    align_city_state_wars(game);
+    events.extend(advance_levies(rules, game));
+    expel_former_suzerains(rules, game, &lost, events);
+}
+
+/// Amani can become established as soon as the round counter advances.
+pub(crate) fn establish_city_state_governors(
+    rules: &Ruleset,
+    game: &mut Game,
+    events: &mut Vec<String>,
+) {
+    let due = game.players.iter().filter_map(|(_, p)| {
+        let governor = p.governors.iter().find(|g| {
+            p.alive
+                && p.kind == PlayerKind::Major
+                && g.kind == "amani"
+                && g.established_turn == game.turn
+        })?;
+        Some(game.cities.get(governor.city?)?.owner)
+    });
+    let previous = peaceful_suzerains(game, due, game.turn.saturating_sub(1));
+    settle_suzerainty_change(rules, game, previous, events);
+}
+
+pub(crate) fn neutralize_governors_of_kind(
+    rules: &Ruleset,
+    game: &mut Game,
+    actors: Vec<PlayerId>,
+    kind: GovernorKind,
+    turns: u32,
+    events: &mut Vec<String>,
+) {
+    let previous = if kind == GovernorKind::Amani {
+        peaceful_suzerains(
+            game,
+            actors.iter().filter_map(|&actor| amani_host(game, actor)),
+            game.turn,
+        )
+    } else {
+        BTreeSet::new()
+    };
+    for actor in actors {
+        neutralize_assigned_governor(game, actor, kind.key(), turns);
+    }
+    settle_suzerainty_change(rules, game, previous, events);
 }
 fn owns_completed_district(rules: &Ruleset, game: &Game, actor: PlayerId, kind: &str) -> bool {
     game.districts.iter().any(|(_, d)| {
@@ -1071,12 +1209,22 @@ fn effective_envoys_after_placement(
     city_state: PlayerId,
     placed: u32,
 ) -> u32 {
+    effective_envoys_at(game, actor, city_state, placed, game.turn)
+}
+
+fn effective_envoys_at(
+    game: &Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+    placed: u32,
+    turn: u32,
+) -> u32 {
     let Some(p) = game.players.get(actor) else {
         return 0;
     };
     let bonus = p.governors.iter().any(|g| {
         g.kind == "amani"
-            && g.established_turn <= game.turn
+            && g.established_turn <= turn
             && g.city
                 .and_then(|id| game.cities.get(id))
                 .is_some_and(|c| c.owner == city_state)
@@ -1104,11 +1252,15 @@ fn effective_envoys_after_placement(
     }
 }
 pub fn suzerain(game: &Game, city_state: PlayerId) -> Option<PlayerId> {
+    suzerain_at(game, city_state, game.turn)
+}
+
+fn suzerain_at(game: &Game, city_state: PlayerId, turn: u32) -> Option<PlayerId> {
     let mut ranks: Vec<_> = game
         .players
         .iter()
         .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
-        .map(|(id, _)| (effective_envoys(game, id, city_state), id))
+        .map(|(id, _)| (effective_envoys_at(game, id, city_state, 0, turn), id))
         .collect();
     ranks.sort_by(|a, b| b.cmp(a));
     let &(n, id) = ranks.first()?;
@@ -1386,6 +1538,50 @@ pub fn grant_envoys(
     place_envoys(rules, game, actor, city_state, EnvoyAward::Automatic(count));
 }
 
+pub(crate) fn remove_city_state_envoys(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+    count: u32,
+) {
+    let previous = peaceful_suzerains(game, [city_state], game.turn);
+    if let Some(envoys) = game
+        .players
+        .get_mut(actor)
+        .and_then(|p| p.envoys.get_mut(&city_state))
+    {
+        *envoys = envoys.saturating_sub(count);
+        settle_suzerainty_change(rules, game, previous, &mut Vec::new());
+    }
+}
+
+/// Replace the existing envoy assignments as part of Matthew Perry's activation.
+pub(crate) fn replace_city_state_envoys(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+) {
+    let previous = peaceful_suzerains(game, [city_state], game.turn);
+    let rival_max = game
+        .players
+        .iter()
+        .filter(|(id, _)| *id != actor)
+        .filter_map(|(_, p)| p.envoys.get(&city_state).copied())
+        .max()
+        .unwrap_or(0);
+    for (id, p) in game.players.iter_mut() {
+        if id == actor {
+            let envoys = p.envoys.entry(city_state).or_default();
+            *envoys = (*envoys).max(rival_max.saturating_add(1)).max(3);
+        } else {
+            p.envoys.remove(&city_state);
+        }
+    }
+    settle_suzerainty_change(rules, game, previous, &mut Vec::new());
+}
+
 /// Add actual Envoy presence and dispatch the side effects through one boundary.
 fn place_envoys(
     rules: &Ruleset,
@@ -1393,11 +1589,16 @@ fn place_envoys(
     actor: PlayerId,
     city_state: PlayerId,
     award: EnvoyAward,
-) {
+) -> Vec<String> {
     let Some(p) = game.players.get(actor) else {
-        return;
+        return Vec::new();
     };
     let previous_suzerain = suzerain(game, city_state);
+    let previous_access = previous_suzerain
+        .filter(|&major| {
+            is_living_city_state(game, city_state) && !is_at_war(game, city_state, major)
+        })
+        .map(|major| (city_state, major));
     let previous = p.envoys.get(&city_state).copied().unwrap_or(0);
     let count = match award {
         EnvoyAward::Dispatch | EnvoyAward::Quest => 1,
@@ -1484,4 +1685,11 @@ fn place_envoys(
     {
         crate::city_economy::grant_border_tiles(rules, game, capital, border_tiles);
     }
+    let mut events = Vec::new();
+    let lost = previous_access
+        .filter(|&(_, former)| displaced == Some(former))
+        .into_iter()
+        .collect();
+    expel_former_suzerains(rules, game, &lost, &mut events);
+    events
 }
