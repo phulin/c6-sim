@@ -695,16 +695,17 @@ fn begin_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
             "war declaration",
         );
     }
+    let target_is_city_state = game
+        .players
+        .get(target)
+        .is_some_and(|p| p.kind == PlayerKind::CityState);
     if matches!(
         declaration,
         WarDeclaration::Offensive {
             enkidu_exempt: false,
             ..
         }
-    ) && game
-        .players
-        .get(target)
-        .is_some_and(|p| p.kind == PlayerKind::CityState)
+    ) && target_is_city_state
     {
         let suz = suzerain(game, target);
         let friends: Vec<_> = game
@@ -725,6 +726,13 @@ fn begin_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
                 if suz == Some(observer) { 100 } else { 50 },
                 "war against tributary city-state",
             );
+        }
+    }
+    // Attribute grievances before forfeiture can break a tie for suzerainty.
+    if offensive && target_is_city_state {
+        let attacker = game.players.get_mut(actor).unwrap();
+        if attacker.kind == PlayerKind::Major {
+            attacker.envoys.remove(&target);
         }
     }
     game.systems.diplomacy.wars.insert(

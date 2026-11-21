@@ -641,10 +641,39 @@ fn training_and_harvest_hooks_follow_establishment_and_promotions() {
 }
 
 #[test]
-fn independent_citystate_peace_requires_explicit_citystate_response() {
+fn direct_citystate_war_forfeits_envoys_even_after_the_citystate_accepts_peace() {
     let (rules, mut game) = fixture();
     let a = PlayerId(0);
+    let b = PlayerId(1);
     let cs = PlayerId(2);
+    let home = city(&mut game, a, PlotId(1), 2);
+    let state = game.systems.diplomacy.city_states.get_mut(&cs).unwrap();
+    state.category = d::CityStateCategory::Scientific;
+    let state_city = game.players.get(cs).unwrap().cities[0];
+    let plot = game.cities.get(state_city).unwrap().plot;
+    let attacker = game.players.get_mut(a).unwrap();
+    attacker.capital = Some(home);
+    attacker.governor_titles = 1;
+    attacker
+        .known_plots
+        .insert(plot, game.board.get(plot).unwrap().clone());
+    attacker.envoys.insert(cs, 3);
+    attacker.unassigned_envoys = 1;
+    game.players.get_mut(b).unwrap().envoys.insert(cs, 5);
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::AppointGovernor {
+            kind: GovernorKind::Amani,
+            city: state_city,
+        },
+    );
+    game.turn = 5;
+    assert_eq!(d::effective_envoys(&game, a, cs), 5);
+    assert_eq!(d::suzerain(&game, cs), None);
+    assert_eq!(d::city_yields(&rules, &game, home).science, 100);
+
     act(
         &rules,
         &mut game,
@@ -654,7 +683,17 @@ fn independent_citystate_peace_requires_explicit_citystate_response() {
             casus_belli: CasusBelli::Surprise,
         },
     );
-    game.turn = 10;
+    let attacker = game.players.get(a).unwrap();
+    assert!(!attacker.envoys.contains_key(&cs));
+    assert_eq!(attacker.unassigned_envoys, 1);
+    assert_eq!(attacker.governors[0].city, None);
+    assert_eq!(d::effective_envoys(&game, a, cs), 0);
+    assert_eq!(d::effective_envoys(&game, b, cs), 5);
+    assert_eq!(d::suzerain(&game, cs), Some(b));
+    assert_eq!(d::grievances(&game, b, a), 50);
+    assert_eq!(d::city_yields(&rules, &game, home).science, 0);
+
+    game.turn = 15;
     let terms = Terms {
         peace: true,
         ..Terms::default()
@@ -687,6 +726,83 @@ fn independent_citystate_peace_requires_explicit_citystate_response() {
         },
     );
     assert!(!c6_sim::systems::is_at_war(&game, a, cs));
+    assert_eq!(d::effective_envoys(&game, a, cs), 0);
+    assert_eq!(d::city_yields(&rules, &game, home).science, 0);
+    act(&rules, &mut game, a, Command::SendEnvoy { city_state: cs });
+    assert_eq!(d::effective_envoys(&game, a, cs), 1);
+    assert_eq!(d::city_yields(&rules, &game, home).science, 100);
+}
+
+#[test]
+fn aligned_citystate_war_retains_envoys_and_peace_restores_their_yields() {
+    let (rules, mut game) = fixture();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    let cs = PlayerId(2);
+    let home = city(&mut game, a, PlotId(1), 2);
+    let state = game.systems.diplomacy.city_states.get_mut(&cs).unwrap();
+    state.category = d::CityStateCategory::Scientific;
+    let attacker = game.players.get_mut(a).unwrap();
+    attacker.capital = Some(home);
+    attacker.envoys.insert(cs, 2);
+    game.players.get_mut(b).unwrap().envoys.insert(cs, 3);
+    assert_eq!(d::city_yields(&rules, &game, home).science, 100);
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::DeclareWar {
+            target: b,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    assert!(c6_sim::systems::is_at_war(&game, a, cs));
+    let key = Diplomacy::key(a, cs);
+    assert_eq!(game.systems.diplomacy.wars[&key].aggressor, cs);
+    assert_eq!(game.systems.diplomacy.aligned_wars[&key], b);
+    assert_eq!(game.players.get(a).unwrap().envoys[&cs], 2);
+    assert_eq!(d::suzerain(&game, cs), Some(b));
+    assert_eq!(d::city_yields(&rules, &game, home).science, 0);
+
+    game.turn = 10;
+    let peace = Terms {
+        peace: true,
+        ..Terms::default()
+    };
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::Propose {
+            target: b,
+            give: peace.clone(),
+            receive: peace,
+            duration: 10,
+        },
+    );
+    act(
+        &rules,
+        &mut game,
+        b,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    assert!(!c6_sim::systems::is_at_war(&game, a, cs));
+    assert_eq!(game.players.get(a).unwrap().envoys[&cs], 2);
+    assert_eq!(d::city_yields(&rules, &game, home).science, 100);
+}
+
+#[test]
+fn citystate_war_obligation_retains_the_enrolled_majors_envoys() {
+    let (_, mut game) = fixture();
+    let major = PlayerId(0);
+    let cs = PlayerId(2);
+    game.players.get_mut(major).unwrap().envoys.insert(cs, 2);
+    d::enact_war_obligation(&mut game, major, cs).unwrap();
+    assert!(c6_sim::systems::is_at_war(&game, major, cs));
+    assert_eq!(game.players.get(major).unwrap().envoys[&cs], 2);
 }
 
 #[test]

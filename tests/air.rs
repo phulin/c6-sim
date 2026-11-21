@@ -438,6 +438,9 @@ fn nuclear_launch_settles_direct_wars_and_uses_the_original_blast_footprint() {
     let origin = city(&mut game, trader_owner.0, 7);
     city(&mut game, city_state.0, 4);
     city(&mut game, aligned_city_state.0, 15);
+    let attacker = game.players.get_mut(actor).unwrap();
+    attacker.envoys.insert(city_state, 2);
+    attacker.envoys.insert(aligned_city_state, 1);
     game.players
         .get_mut(defender)
         .unwrap()
@@ -518,6 +521,9 @@ fn nuclear_launch_settles_direct_wars_and_uses_the_original_blast_footprint() {
         state.aligned_wars[&Diplomacy::key(actor, aligned_city_state)],
         defender
     );
+    let envoys = &game.players.get(actor).unwrap().envoys;
+    assert!(!envoys.contains_key(&city_state));
+    assert_eq!(envoys[&aligned_city_state], 1);
     assert_eq!(diplomacy::grievances(game, aligned_city_state, actor), 0);
     assert!(state.quest_war_suspended.contains(&(city_state, actor)));
     assert!(!state.city_states[&city_state].quests.contains_key(&actor));
