@@ -368,14 +368,23 @@ fn center_is_automatic_once_and_population_yields_use_fractional_rates() {
     let c = game.cities.get_mut(city).unwrap();
     c.districts.clear();
     c.modifiers.clear();
-    c.population = 1;
-    c.amenities_bonus = 1;
     c.worked_plots.insert(c.plot);
-    let yields = c6_sim::query::city_yields(&rules, &game, city);
-    assert_eq!(yields.food, 200);
-    assert_eq!(yields.production, 100);
-    assert_eq!(yields.science, 50);
-    assert_eq!(yields.culture, 30);
+
+    for (population, culture) in [(1, 20), (4, 110), (5, 150), (6, 170), (10, 300), (11, 320)] {
+        let c = game.cities.get_mut(city).unwrap();
+        c.population = population;
+        c.amenities_bonus = population.div_ceil(2) as i32;
+        let yields = query::city_yields(&rules, &game, city);
+        assert_eq!(yields.food, 200);
+        assert_eq!(yields.production, 100);
+        assert_eq!(yields.science, population as i32 * 50);
+        assert_eq!(yields.culture, culture, "population {population}");
+    }
+
+    game.players.get_mut(actor).unwrap().capital = Some(city);
+    let capital_yields = query::city_yields(&rules, &game, city);
+    assert_eq!(capital_yields.science, 750);
+    assert_eq!(capital_yields.culture, 420);
     assert!(
         !economy::citizen_tiles(&rules, &game, city).contains(&game.cities.get(city).unwrap().plot)
     );

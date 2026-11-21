@@ -368,6 +368,19 @@ pub fn specialist_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     }
     y
 }
+
+pub(crate) fn population_yields(population: u32) -> Yields {
+    // The first citizen in each group of five contributes 20 Culture, the
+    // fifth contributes 40, and the others contribute 30, all in hundredths.
+    let culture_adjustment = if population.is_multiple_of(5) { 0 } else { 10 };
+    let population = i64::from(population);
+    Yields {
+        science: (population * 50).min(i64::from(i32::MAX)) as i32,
+        culture: (population * 30 - culture_adjustment).min(i64::from(i32::MAX)) as i32,
+        ..Yields::ZERO
+    }
+}
+
 fn focus_score(focus: CitizenFocus, y: Yields) -> i64 {
     let food = i64::from(y.food);
     let production = i64::from(y.production);

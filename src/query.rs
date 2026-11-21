@@ -403,8 +403,7 @@ fn city_yields_inner(
         y += worked_plot_yields(rules, game, id, p);
     }
     y += crate::city_economy::specialist_yields(rules, game, id);
-    y.science += (c.population as i32) * 50;
-    y.culture += (c.population as i32) * 30;
+    y += crate::city_economy::population_yields(c.population);
     for id in &c.districts {
         if let Some(d) = game.districts.get(*id)
             && crate::production::district_operational(d)
