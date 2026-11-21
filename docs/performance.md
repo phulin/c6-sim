@@ -113,6 +113,32 @@ development builds ran on the shared host, and the wide ranges limit the
 precision of the comparison. These measurements cover the synthetic refresh
 probe.
 
+## Repeated visibility refresh
+
+Sight sources trace line of sight for plots still missing from their owner's
+current sight. The contact scan tests entity visibility for unmet foreign
+owners and retains the original player, unit and city visitation order for
+first-meet effects.
+
+On 2026-11-21, release builds from `ec478d924ab9` and the same sources with these
+changes each ran `query_bench 200` three times, interleaved on vCPU 9 of the
+same AMD EPYC 7642 guest with rustc 1.98.1. Legal-command and known-tile counts
+matched in every fixture, and the probe's RNG assertions passed.
+
+| Board | Total units | Baseline refresh µs, median (range) | Updated refresh µs, median (range) |
+| --- | --- | --- | --- |
+| 24×16 | 10 | 102.2 (99.0–102.3) | 93.3 (93.3–100.9) |
+| 24×16 | 74 | 772.1 (750.1–788.7) | 733.3 (732.6–735.2) |
+| 24×16 | 266 | 1,765.7 (1,751.5–1,790.2) | 1,477.5 (1,449.5–1,545.6) |
+| 48×32 | 10 | 131.2 (129.5–134.8) | 121.5 (120.8–127.1) |
+| 48×32 | 74 | 1,072.0 (1,048.5–1,091.6) | 1,091.0 (1,072.7–1,097.3) |
+| 48×32 | 266 | 3,913.7 (3,891.6–4,736.8) | 3,960.7 (3,931.5–4,030.9) |
+
+Median refresh took 5–16% less time on the smaller board and 7% less on the
+larger starting fixture. The two denser large-board fixtures had overlapping
+ranges and medians 1–2% higher. These measurements cover repeated refresh on
+synthetic fixtures, and variability on the shared host limits precision.
+
 ## Tactical attack discovery
 
 The optional hostile probe uses the same boards, seed, and unit placement as

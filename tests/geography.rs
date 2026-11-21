@@ -272,6 +272,29 @@ fn sight_blocks_forests_mountains_and_respects_high_ground_and_sentry() {
     assert!(!line_of_sight(&g, PlotId(u32::MAX), b));
 }
 #[test]
+fn sight_refresh_can_reveal_a_plot_blocked_for_another_source() {
+    let (r, mut g, p) = fixture();
+    let woods = at(&g, 2, 4);
+    let behind_woods = at(&g, 3, 4);
+    g.board.get_mut(woods).unwrap().feature = Some(Feature::Woods);
+    unit(&mut g, p, "warrior", (1, 4));
+    let sentry = unit(&mut g, p, "scout", (1, 4));
+    g.units
+        .get_mut(sentry)
+        .unwrap()
+        .promotions
+        .insert("sentry".into());
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
+    assert!(g.players.get(p).unwrap().visible.contains(&behind_woods));
+
+    g.units.get_mut(sentry).unwrap().promotions.remove("sentry");
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
+    let viewer = g.players.get(p).unwrap();
+    assert!(!viewer.visible.contains(&behind_woods));
+    assert!(viewer.discovered.contains(&behind_woods));
+    assert!(viewer.known_plots.contains_key(&behind_woods));
+}
+#[test]
 fn appeal_is_pure_and_changes_after_adjacent_development() {
     let (r, mut g, _) = fixture();
     let a = at(&g, 2, 3);

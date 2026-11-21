@@ -134,6 +134,98 @@ fn observations_preserve_last_known_information_without_hidden_truth() {
 }
 
 #[test]
+fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
+    let mut rules = stock_ruleset();
+    // Keep the scout from initiating contact while it is two tiles away.
+    rules.units.get_mut("scout").unwrap().sight = 1;
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 1,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let first = PlayerId(0);
+    let second = PlayerId(1);
+    let city_state = PlayerId(2);
+    let city_state_player = game.players.get(city_state).unwrap();
+    let scout = city_state_player.units[0];
+    let capital = city_state_player.capital.unwrap();
+    let center = game.cities.get(capital).unwrap().plot;
+    let initial_viewer = game
+        .board
+        .ids()
+        .find(|&plot| game.board.distance(center, plot).unwrap() >= 8)
+        .unwrap();
+    let concealed_plot = game
+        .board
+        .ids()
+        .find(|&plot| game.board.distance(initial_viewer, plot) == Some(2))
+        .unwrap();
+    let adjacent_to_scout = game
+        .board
+        .neighbors(concealed_plot)
+        .into_iter()
+        .find(|&plot| game.board.distance(initial_viewer, plot) == Some(1))
+        .unwrap();
+    let adjacent_to_city = game.board.neighbors(center)[0];
+    for tile in &mut game.board.plots {
+        tile.feature = None;
+        tile.hills = false;
+        tile.terrain = Terrain::Grassland;
+    }
+    game.systems.geography = Default::default();
+    game.systems.diplomacy.first_meet_envoys.clear();
+    for (_, player) in game.players.iter_mut() {
+        player.met.clear();
+        player.envoys.clear();
+    }
+    for (_, unit) in game.units.iter_mut() {
+        if unit.owner == city_state {
+            unit.kind = "scout".into();
+            unit.plot = concealed_plot;
+            unit.promotions.insert("camouflage".into());
+        } else {
+            unit.plot = initial_viewer;
+        }
+    }
+    let rng = game.rng.clone();
+    visibility::refresh_visibility(&rules, &mut game);
+    for viewer in [first, second] {
+        let player = game.players.get(viewer).unwrap();
+        assert!(player.visible.contains(&concealed_plot));
+        assert!(!visibility::unit_visible(&rules, &game, viewer, scout));
+        assert!(!player.met.contains(&city_state));
+    }
+    assert!(game.systems.diplomacy.first_meet_envoys.is_empty());
+
+    for (_, unit) in game.units.iter_mut() {
+        match unit.owner {
+            id if id == first => unit.plot = adjacent_to_city,
+            id if id == second => unit.plot = adjacent_to_scout,
+            _ => {}
+        }
+    }
+    for _ in 0..2 {
+        visibility::refresh_visibility(&rules, &mut game);
+        let first_viewer = game.players.get(first).unwrap();
+        let second_viewer = game.players.get(second).unwrap();
+        assert!(first_viewer.visible.contains(&center));
+        assert!(!second_viewer.visible.contains(&center));
+        assert!(visibility::unit_visible(&rules, &game, second, scout));
+        assert!(first_viewer.met.contains(&city_state));
+        assert!(second_viewer.met.contains(&city_state));
+        assert_eq!(game.systems.diplomacy.first_meet_envoys[&city_state], first);
+        assert_eq!(first_viewer.envoys[&city_state], 1);
+        assert!(!second_viewer.envoys.contains_key(&city_state));
+        assert_eq!(game.rng, rng);
+    }
+}
+
+#[test]
 fn invalid_generation_config_is_an_error() {
     let rules = stock_ruleset();
     assert!(

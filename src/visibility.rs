@@ -372,23 +372,22 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
                 })
             })
             .collect();
-        let met: Vec<_> = game
+        let already_met = &game.players.get(id).unwrap().met;
+        let needs_contact = |owner| owner != id && !already_met.contains(&owner);
+        // Keep unit and city encounter order for the first-meet callbacks.
+        let new_contacts: Vec<_> = game
             .units
             .iter()
-            .filter(|(unit, _)| unit_visible_in(rules, game, id, *unit, &visible))
+            .filter(|(unit, u)| {
+                needs_contact(u.owner) && unit_visible_in(rules, game, id, *unit, &visible)
+            })
             .map(|(_, u)| u.owner)
             .chain(
                 game.cities
                     .iter()
-                    .filter(|(_, c)| visible.contains(&c.plot))
+                    .filter(|(_, c)| needs_contact(c.owner) && visible.contains(&c.plot))
                     .map(|(_, c)| c.owner),
             )
-            .filter(|p| *p != id)
-            .collect();
-        let new_contacts: Vec<_> = met
-            .iter()
-            .copied()
-            .filter(|target| !game.players.get(id).unwrap().met.contains(target))
             .collect();
         if let Some(player) = game.players.get_mut(id) {
             for &a in &visible {
@@ -403,7 +402,7 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
             player.discovered.extend(visible.iter().copied());
             player.known_plots.extend(known);
             player.visible = visible;
-            player.met.extend(met);
+            player.met.extend(new_contacts.iter().copied());
         }
         for target in new_contacts {
             crate::diplomacy::on_players_met(rules, game, id, target);
@@ -427,7 +426,8 @@ fn reveal_radius(
             if let Some(p) = game.board.id_at(crate::hex::Hex {
                 q: hex.q + dq,
                 r: hex.r + dr,
-            }) && crate::geography::line_of_sight_with_woods(game, center, p, ignore_woods)
+            }) && !visible.contains(&p)
+                && crate::geography::line_of_sight_with_woods(game, center, p, ignore_woods)
             {
                 visible.insert(p);
             }
