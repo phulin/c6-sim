@@ -307,7 +307,7 @@ fn city_center_and_encampment_protect_defenders() {
             ..Default::default()
         });
         sim.game.players.get_mut(RIVAL).unwrap().cities.push(city);
-        if let Some(kind) = district {
+        let site = if let Some(kind) = district {
             let id = sim.game.districts.insert(c6_sim::model::District {
                 city,
                 plot: dp,
@@ -315,9 +315,17 @@ fn city_center_and_encampment_protect_defenders() {
                 ..Default::default()
             });
             sim.game.board.get_mut(dp).unwrap().district = Some(id);
+            sim.game.cities.get_mut(city).unwrap().districts.push(id);
+            c6_sim::fortifications::initialize_district(&sim.rules, &mut sim.game, id);
+            c6_sim::fortifications::FortifiedSiteId::District(id)
         } else {
             sim.game.board.get_mut(dp).unwrap().city = Some(city);
-        }
+            c6_sim::fortifications::FortifiedSiteId::City(city)
+        };
+        assert!(sim.validate(ACTOR, &attack(a, d)).is_err());
+        // Defeated sites allow direct attacks but still exclude knockback.
+        c6_sim::fortifications::set_inner(&mut sim.game, site, 0);
+        assert!(sim.validate(ACTOR, &attack(a, d)).is_ok());
         sim.execute(ACTOR, attack(a, d)).unwrap();
         assert_eq!(sim.game.units.get(d).unwrap().plot, dp);
     }
