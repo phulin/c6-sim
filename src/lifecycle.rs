@@ -183,6 +183,7 @@ pub(crate) fn transfer_city(
 
     let state = game.cities.get_mut(city).unwrap();
     state.owner = recipient;
+    state.amenity_rebel_rounds = 0;
     state.governor = None;
     state.worked_plots.clear();
     crate::capital::city_gained(game, recipient, city);

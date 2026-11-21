@@ -1,15 +1,20 @@
-//! Approximate standard-mode outposts and one-shot tribal villages.
+//! Approximate standard-mode outposts, tribal villages and Amenity rebels.
 mod camps;
+mod partisans;
 mod rewards;
 mod scout_routes;
 mod view;
 
-use crate::ids::{CityId, PlotId, UnitId};
+use crate::{
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{Game, PlayerKind},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) use camps::clear_camp;
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
+pub(crate) use partisans::partisan_kind;
 pub use rewards::{Reward, collect_village, grant_reward, place_village, village_available};
 pub(crate) use scout_routes::ScoutRoutes;
 pub(crate) use view::policy_score_with_routes;
@@ -17,6 +22,13 @@ pub use view::{Observation, UnitMission, observe, policy_score};
 
 pub(crate) const BARBARIAN_HORSEMAN: &str = "barbarian_horseman";
 pub(crate) const BARBARIAN_HORSE_ARCHER: &str = "barbarian_horse_archer";
+
+pub(crate) fn barbarian(game: &Game) -> Option<PlayerId> {
+    game.players
+        .iter()
+        .find(|(_, p)| p.alive && p.kind == PlayerKind::Barbarian)
+        .map(|(id, _)| id)
+}
 
 /// One canonical outpost record. Plot improvements are independent.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

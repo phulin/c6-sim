@@ -1,21 +1,13 @@
 use super::*;
-use crate::ids::PlayerId;
 use crate::{
     hex::Hex,
-    model::{Game, PlayerKind, Terrain},
+    model::Terrain,
     rules::{AttackMode, Domain, Ruleset, UnitClass},
 };
 
 const PEACEFUL_INTERVAL: u32 = 15;
 const RECOVERY_TURNS: u32 = 10;
 const HORSE_RADIUS: i32 = 6;
-
-fn barbarian(game: &Game) -> Option<PlayerId> {
-    game.players
-        .iter()
-        .find(|(_, p)| p.alive && p.kind == PlayerKind::Barbarian)
-        .map(|(id, _)| id)
-}
 
 pub(super) fn open_land(game: &Game, plot: PlotId) -> bool {
     game.board.get(plot).is_some_and(|p| {
@@ -418,6 +410,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     if game.systems.npc.spawn_new_camps {
         respawn(rules, game, owner);
     }
+    super::partisans::advance_amenity_rebels(rules, game, owner, &mut events);
     events
 }
 

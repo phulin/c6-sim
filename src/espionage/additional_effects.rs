@@ -204,25 +204,10 @@ fn breach_dam(rules: &Ruleset, game: &mut Game, district: DistrictId) -> bool {
 }
 
 fn recruit_partisans(rules: &Ruleset, game: &mut Game, district: DistrictId) -> bool {
-    let Some(barbarian) = game
-        .players
-        .iter()
-        .find(|(_, p)| p.alive && p.kind == PlayerKind::Barbarian)
-        .map(|(id, _)| id)
-    else {
+    let Some(barbarian) = crate::npc::barbarian(game) else {
         return false;
     };
-    let Some((kind, _)) = rules
-        .units
-        .iter()
-        .filter(|(key, def)| {
-            def.domain == Domain::Land
-                && def.class == UnitClass::AntiCavalry
-                && def.era <= game.world.era
-                && !rules.unique_content.contains_key(*key)
-        })
-        .max_by_key(|(_, d)| (d.era, d.melee))
-    else {
+    let Some(kind) = crate::npc::partisan_kind(rules, game.world.era) else {
         return false;
     };
     let plot = game.districts.get(district).unwrap().plot;
