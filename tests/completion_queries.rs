@@ -1059,7 +1059,14 @@ fn observed_construction_has_spatial_production_and_unit_purchases_with_known_ma
     };
     assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::District{kind,..},..}if kind=="campus")));
     assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::Wonder{kind,..},..}if kind=="oracle")));
-    assert!(commands.iter().any(|c|matches!(c,Command::Purchase{item:Production::Unit(kind),currency:c6_sim::engine::Currency::Gold,..}if kind.kind=="scout")));
+    assert!(commands.iter().any(|c| matches!(
+        c,
+        Command::Purchase {
+            item: Production::Unit(kind),
+            currency: c6_sim::engine::Currency::Gold,
+            ..
+        } if kind.kind == "spec_ops"
+    )));
     assert!(!commands.iter().any(|c| matches!(c, Command::Purchase { item: Production::Unit(kind), .. } if kind.kind == "warrior")));
     for command in &commands {
         if matches!(
