@@ -7,11 +7,13 @@ use std::num::NonZeroU32;
 mod game_speed;
 mod map_options;
 mod map_profiles;
+mod resource_options;
 pub(crate) mod start_era;
 pub use crate::environment::DisasterIntensity;
 pub use game_speed::GameSpeed;
 pub use map_options::{Rainfall, Temperature, WorldAge};
 pub use map_profiles::{MapProfile, SeaLevel};
+pub use resource_options::Resources;
 pub use start_era::StartEra;
 
 /// The Turn Limit option selected for a new game.
@@ -37,6 +39,8 @@ pub struct GameConfig {
     pub rainfall: Rainfall,
     #[serde(default, skip_serializing_if = "SeaLevel::is_standard")]
     pub sea_level: SeaLevel,
+    #[serde(default, skip_serializing_if = "Resources::is_standard")]
+    pub resources: Resources,
     #[serde(default, skip_serializing_if = "GameSpeed::is_standard")]
     pub game_speed: GameSpeed,
     #[serde(default, skip_serializing_if = "StartEra::is_ancient")]
@@ -77,6 +81,7 @@ impl Default for GameConfig {
             temperature: Temperature::default(),
             rainfall: Rainfall::default(),
             sea_level: SeaLevel::default(),
+            resources: Resources::default(),
             game_speed: GameSpeed::default(),
             start_era: StartEra::default(),
             disaster_intensity: DisasterIntensity::default(),
@@ -342,6 +347,7 @@ pub fn new_game_with_roster(
         config.sea_level,
     );
     map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
+    let mut resources = resource_options::ResourceDistribution::new(config.resources, &rng.map);
     for id in board.ids().collect::<Vec<_>>() {
         if board.get(id).unwrap().terrain == Terrain::Ocean
             && board.neighbors(id).iter().any(|n| {
@@ -373,18 +379,7 @@ pub fn new_game_with_roster(
             plot.hills = false;
             plot.feature = Some(Feature::Reef);
         }
-        let terrain = board.get(id).unwrap().terrain;
-        if terrain != Terrain::Mountain && rng.map.below(100).unwrap() < 19 {
-            let options: Vec<_> = rules
-                .resources
-                .iter()
-                .filter(|(_, r)| r.can_generate_on(board.get(id).unwrap()))
-                .map(|(k, _)| k.clone())
-                .collect();
-            if let Some(n) = rng.map.below(options.len() as u32) {
-                board.get_mut(id).unwrap().resource = Some(options[n as usize].clone());
-            }
-        }
+        resources.place(board.get_mut(id).unwrap(), rules, &mut rng.map);
     }
     let mut starts: Vec<PlotId> = Vec::new();
     let offset = rng.map.below(area).unwrap();

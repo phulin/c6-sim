@@ -36,6 +36,12 @@ All three new-game settings default to Standard and work with each map profile. 
 
 For any setting, `random` makes a uniform choice among its three named profiles. The choice depends on the seed and map profile. The options apply after the land mask is generated and before resources and start balancing. Standard preserves the existing seed-to-map output. Downstream placement can respond to changed terrain or features.
 
+## Resources
+
+Use `--resources sparse|standard|abundant|random` or the `resources` field on `GameConfig` to set the density of ordinary bonus, luxury and strategic map deposits. Standard is the default and preserves the existing seeded map and RNG sequence. Random makes a uniform choice among Sparse, Standard and Abundant from the map RNG. [Civilization VI manual, Advanced Settings](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf#page=16) · [Civilization Wiki, Advanced Setup](https://civilization.fandom.com/wiki/Starting_a_new_game_(Civ6)#Advanced_Setup)
+
+Sparse, Standard and Abundant use approximate placement chances of 10%, 19% and 28% per non-mountain plot with at least one eligible resource. Each placement chooses uniformly among map resources eligible for the plot's terrain, features and hills. Sparse keeps a subset of Standard deposits and Abundant adds to them for the same seed and terrain settings. Starts keep their existing terrain balancing, and natural wonders and NPC sites can respond to deposit locations. Continent-specific luxury pools and guaranteed strategic deposits near starts are outside this generator's scope. Granted resources such as Cinnamon, Cloves and Toys follow their usual sources. [Civilization Wiki, Resource spawning](https://civilization.fandom.com/wiki/Resource_(Civ6)#Resource_spawning)
+
 ## Natural wonders
 
 All tile yields use hundredths internally. Adjacent grants stack for each adjacent tile of the instance. Torres del Paine doubles the underlying terrain/hill contribution once, excluding feature/resource/improvement contributions. The atomic-era Eye of the Sahara upgrade is checked against the world era.

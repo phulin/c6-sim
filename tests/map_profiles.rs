@@ -3,8 +3,10 @@ use c6_sim::{
     hex::Board,
     model::{Feature, Game, OriginalVegetation, PlayerKind, Terrain, VegetationKind},
     query::{is_water, tile_yields},
-    rules::Ruleset,
-    setup::{GameConfig, MapProfile, Rainfall, SeaLevel, Temperature, WorldAge, new_game},
+    rules::{ResourceClass, Ruleset},
+    setup::{
+        GameConfig, MapProfile, Rainfall, Resources, SeaLevel, Temperature, WorldAge, new_game,
+    },
 };
 use std::{collections::VecDeque, process::Command, sync::Arc};
 
@@ -371,6 +373,114 @@ fn random_sea_level_reproduces_one_of_the_explicit_profiles() {
 }
 
 #[test]
+fn resource_density_scales_all_three_classes_across_map_profiles() {
+    let rules = Ruleset::stock();
+    for map_profile in [
+        MapProfile::Continents,
+        MapProfile::Pangaea,
+        MapProfile::IslandPlates,
+    ] {
+        let mut counts = [[0; 3]; 3];
+        for seed in [1, 42] {
+            let generate = |resources| {
+                new_game(
+                    &rules,
+                    GameConfig {
+                        seed,
+                        map_profile,
+                        resources,
+                        sea_level: SeaLevel::Low,
+                        world_age: WorldAge::New,
+                        temperature: Temperature::Hot,
+                        rainfall: Rainfall::Wet,
+                        ..GameConfig::default()
+                    },
+                )
+                .unwrap()
+            };
+            let sparse = generate(Resources::Sparse);
+            let standard = generate(Resources::Standard);
+            let abundant = generate(Resources::Abundant);
+            for (game, class_counts) in [&sparse, &standard, &abundant].into_iter().zip(&mut counts)
+            {
+                assert_balanced_starts(&rules, game, 7);
+                assert_eq!(game.board.river_edges, standard.board.river_edges);
+                assert_eq!(game.rng.gameplay, standard.rng.gameplay);
+                assert_eq!(game.rng.policy, standard.rng.policy);
+                for plot in &game.board.plots {
+                    if let Some(key) = &plot.resource {
+                        let resource = &rules.resources[key];
+                        assert!(resource.can_generate_on(plot));
+                        let class = match resource.class {
+                            ResourceClass::Bonus => 0,
+                            ResourceClass::Luxury => 1,
+                            ResourceClass::Strategic => 2,
+                        };
+                        class_counts[class] += 1;
+                    }
+                }
+            }
+            for id in standard.board.ids() {
+                let baseline = &standard.board.get(id).unwrap().resource;
+                let sparse_deposit = &sparse.board.get(id).unwrap().resource;
+                if sparse_deposit.is_some() {
+                    assert_eq!(sparse_deposit, baseline);
+                }
+                if baseline.is_some() {
+                    assert_eq!(&abundant.board.get(id).unwrap().resource, baseline);
+                }
+            }
+        }
+        for class in 0..3 {
+            assert!(
+                counts[0][class] < counts[1][class] && counts[1][class] < counts[2][class],
+                "{map_profile:?}, class {class}: {counts:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn random_resources_reproduce_an_explicit_density() {
+    let rules = Arc::new(Ruleset::stock());
+    let defaults = GameConfig {
+        map_profile: MapProfile::Pangaea,
+        sea_level: SeaLevel::Random,
+        temperature: Temperature::Random,
+        rainfall: Rainfall::Random,
+        ..GameConfig::default()
+    };
+    let snapshot = |resources| {
+        let game = new_game(
+            &rules,
+            GameConfig {
+                resources,
+                ..defaults.clone()
+            },
+        )
+        .unwrap();
+        Simulator::new(rules.clone(), game)
+            .unwrap()
+            .snapshot_json()
+            .unwrap()
+    };
+    let random = snapshot(Resources::Random);
+    assert_eq!(random, snapshot(Resources::Random));
+    assert!(
+        [Resources::Sparse, Resources::Standard, Resources::Abundant]
+            .into_iter()
+            .any(|resources| snapshot(resources) == random)
+    );
+    assert_eq!(
+        Simulator::from_snapshot_json(rules, &random)
+            .unwrap()
+            .snapshot_json()
+            .unwrap(),
+        random
+    );
+}
+
+#[test]
 fn map_options_deserialize_defaults_and_reject_invalid_values() {
     let defaults = GameConfig::default();
     let serialized = serde_json::to_value(&defaults).unwrap();
@@ -381,6 +491,7 @@ fn map_options_deserialize_defaults_and_reject_invalid_values() {
         temperature: Temperature::Random,
         rainfall: Rainfall::Wet,
         sea_level: SeaLevel::High,
+        resources: Resources::Sparse,
         ..defaults
     };
     let selected = serde_json::to_value(&config).unwrap();
@@ -389,6 +500,7 @@ fn map_options_deserialize_defaults_and_reject_invalid_values() {
         ("temperature", "random"),
         ("rainfall", "wet"),
         ("sea_level", "high"),
+        ("resources", "sparse"),
     ] {
         assert!(serialized.get(key).is_none());
         assert_eq!(selected[key], expected);
@@ -421,6 +533,8 @@ fn cli_map_options_apply_only_to_new_games() {
         "wet",
         "--sea-level",
         "low",
+        "--resources",
+        "abundant",
         "--turns",
         "1",
         "--json",
@@ -437,6 +551,7 @@ fn cli_map_options_apply_only_to_new_games() {
         ("--temperature", "temperature"),
         ("--rainfall", "rainfall"),
         ("--sea-level", "sea level"),
+        ("--resources", "resources"),
     ] {
         let unknown = run(&[flag, "unavailable"]);
         assert!(!unknown.status.success());

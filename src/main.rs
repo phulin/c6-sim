@@ -17,6 +17,7 @@ Usage: c6-sim [--seed N] [--turns speed|N|none] [--width N] [--height N]\n\
               [--map-profile continents|pangaea|island-plates]\n\
               [--world-age new|standard|old|random] [--temperature cold|standard|hot|random]\n\
               [--rainfall arid|standard|wet|random] [--sea-level low|standard|high|random]\n\
+              [--resources sparse|standard|abundant|random]\n\
               [--map-size duel|tiny|small|standard|large|huge] [--max-religions N]\n\
               [--players N] [--city-states N] [--barbarians true|false] [--tribal-villages true|false]\n\
               [--victories all|none|TYPES]\n\
@@ -92,6 +93,7 @@ fn parse() -> Result<Option<Args>, String> {
     let mut temperature = None;
     let mut rainfall = None;
     let mut sea_level = None;
+    let mut resources = None;
     let mut victory_conditions = None;
     let mut game_speed = None;
     let mut start_era = None;
@@ -151,6 +153,9 @@ fn parse() -> Result<Option<Args>, String> {
             }
             "--sea-level" => {
                 sea_level = Some(args.next().ok_or("missing sea level")?.parse()?);
+            }
+            "--resources" => {
+                resources = Some(args.next().ok_or("missing resources setting")?.parse()?);
             }
             "--victories" => {
                 let value = args.next().ok_or("missing value for --victories")?;
@@ -302,6 +307,12 @@ fn parse() -> Result<Option<Args>, String> {
             return Err("--sea-level only applies to new games".into());
         }
         out.config.sea_level = setting;
+    }
+    if let Some(setting) = resources {
+        if out.load.is_some() {
+            return Err("--resources only applies to new games".into());
+        }
+        out.config.resources = setting;
     }
     if let Some(conditions) = victory_conditions {
         if out.load.is_some() {
