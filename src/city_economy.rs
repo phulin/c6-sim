@@ -585,24 +585,23 @@ pub fn citizen_tiles(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> 
         .filter(|p| *p != c.plot && workable.contains(p))
         .take(capacity)
         .collect();
+    let open_slots = capacity - chosen.len();
+    if open_slots == 0 {
+        return chosen;
+    }
     let mut remaining: Vec<_> = workable
         .into_iter()
         .filter(|p| *p != c.plot && !chosen.contains(p))
-        .collect();
-    remaining.sort_by_key(|p| {
-        (
-            std::cmp::Reverse(focus_score(
+        .map(|plot| {
+            let score = focus_score(
                 c.focus,
-                crate::query::worked_plot_yields(rules, game, city, *p),
-            )),
-            *p,
-        )
-    });
-    chosen.extend(
-        remaining
-            .into_iter()
-            .take(capacity.saturating_sub(chosen.len())),
-    );
+                crate::query::worked_plot_yields(rules, game, city, plot),
+            );
+            (std::cmp::Reverse(score), plot)
+        })
+        .collect();
+    remaining.sort_unstable();
+    chosen.extend(remaining.into_iter().take(open_slots).map(|(_, plot)| plot));
     chosen
 }
 pub fn assign_citizens(rules: &Ruleset, game: &mut Game, city: CityId) {
