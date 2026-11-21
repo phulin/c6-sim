@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 37, matching installed definitions
-and mechanics revision 139. Older contracts reject explicitly. These JSON
+and mechanics revision 140. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -322,6 +322,10 @@ established capital claims and living major civilizations.
 
 Revision 139 requires [Theological Combat](religion.md) attackers to afford
 the adjacent terrain edge and updates embarkation when they advance after a kill.
+
+Revision 140 applies [immediate defeat](tactics.md) when hostile capture takes
+an unfounded major civilization's last Settler. Decision publication checks for
+surviving major civilizations after each automated movement step.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
