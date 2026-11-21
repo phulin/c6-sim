@@ -855,6 +855,7 @@ pub fn requirements_met(player: &Player, r: &Requirements) -> bool {
             .as_ref()
             .is_none_or(|k| player.resources.get(k).is_some_and(|n| *n > 0))
 }
+/// Ruleset price before game speed and city or owner modifiers.
 pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
     match p {
         Production::Unit(k) => rules
@@ -1366,8 +1367,35 @@ pub fn research_cost(
     )
 }
 
-/// Contextual production costs, including research-scaled districts.
+/// Total Production required to complete this order in the current game.
 pub fn production_cost_in_city(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+) -> Option<i32> {
+    let cost = production_cost_basis(rules, game, city, item)?;
+    let scaled = match item {
+        Production::Unit(_) | Production::District { .. } | Production::Wonder { .. } => true,
+        Production::Building(key) => key != "flood_barrier",
+        Production::Project(_) | Production::Repair(_) => false,
+    };
+    Some(if scaled {
+        scale_production_cost(cost, crate::environment::speed_percent(game))
+    } else {
+        cost
+    })
+}
+
+fn scale_production_cost(cost: i32, percent: u32) -> i32 {
+    if cost <= 0 {
+        return cost;
+    }
+    (i64::from(cost) * i64::from(percent) / 100).clamp(1, i64::from(i32::MAX)) as i32
+}
+
+/// Current cost before game speed. District sites retain this basis for repairs and purchases.
+pub(crate) fn production_cost_basis(
     rules: &Ruleset,
     game: &Game,
     city: CityId,

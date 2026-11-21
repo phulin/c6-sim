@@ -83,14 +83,7 @@ pub fn repair_cost(
             if d.construction_cost > 0 {
                 d.construction_cost
             } else {
-                crate::query::production_cost_in_city(
-                    rules,
-                    game,
-                    city,
-                    &Production::District {
-                        kind: d.kind.clone(),
-                        plot: d.plot, layout: Default::default() },
-                )?
+                crate::city_economy::district_cost(rules, game, city, &d.kind)?
             }
         }
     };

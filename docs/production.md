@@ -13,12 +13,24 @@ that copy uses the same payment record. Buying a separate copy has its own
 quote and preserves the copy being trained. If deployment is blocked, the
 selected order retains its work and payment until a slot opens.
 
+Game Speed scales the Production required to train units (including formations)
+and construct ordinary buildings, districts, and wonders. The simulator applies
+the speed percentage after the ordinary cost modifiers, rounds down to a
+hundredth of Production, and keeps positive costs at a minimum of one hundredth.
+Banked work and per-turn output are measured in the same Production units at
+every speed. Projects, continuous processes, Flood Barriers, repairs, and
+Gold and Faith purchases use their own cost or output rules.
+[Civilization VI manual, Game Speed](https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf#page=13).
+
 Starting a district places it immediately, reserves the plot, removes eligible
 terrain features, improvements and bonus resources without a harvest, and
-records the quoted cost on the district. The placed site contributes to
+records the pre-speed cost on the district. The placed site contributes to
 adjacency and occupies a district slot. It gains its own operational benefits
-and building eligibility after completion. The same district identity and cost
-survive completion, and repairs use that historical cost. [Civilopedia district
+and building eligibility after completion. The district keeps its historical
+cost when research advances, when an order is resumed, and after completion.
+Production uses that cost with the game's speed percentage. Governor purchases
+of placed sites and district repairs use the historical cost directly.
+[Civilopedia district
 placement](https://www.civilopedia.net/en-US/rise-and-fall/concepts/cities_10/).
 [District cost and placement rules](https://civilization.fandom.com/wiki/District_%28Civ6%29).
 

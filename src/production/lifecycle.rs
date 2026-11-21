@@ -49,7 +49,7 @@ pub struct SelectionPlan {
     item: Production,
     existing: bool,
     finite: bool,
-    cost: Option<i32>,
+    cost_basis: Option<i32>,
     payment: Option<crate::unit_economy::ResourcePayment>,
 }
 
@@ -67,9 +67,9 @@ pub fn plan_start_or_resume(
     let owner = c.owner;
     let existing = c.production_bank.investment(&item).is_some();
     let finite = !continuous(rules, &item);
-    let cost = if !existing && finite {
+    let cost_basis = if !existing && finite {
         Some(
-            crate::query::production_cost_in_city(rules, game, city, &item)
+            crate::query::production_cost_basis(rules, game, city, &item)
                 .filter(|cost| *cost >= 0)
                 .ok_or("production cost unavailable")?,
         )
@@ -82,7 +82,7 @@ pub fn plan_start_or_resume(
         item,
         existing,
         finite,
-        cost,
+        cost_basis,
         payment,
     })
 }
@@ -99,7 +99,7 @@ pub(crate) fn apply_selection(
         item,
         existing,
         finite,
-        cost,
+        cost_basis,
         payment,
     } = plan;
     if !finite {
@@ -126,7 +126,7 @@ pub(crate) fn apply_selection(
             let id = game.districts.insert(District {
                 layout: layout.clone(),
                 construction: ConstructionStatus::Placed,
-                construction_cost: cost.expect("finite district quote"),
+                construction_cost: cost_basis.expect("finite district quote"),
                 city,
                 kind: kind.clone(),
                 plot: *plot,

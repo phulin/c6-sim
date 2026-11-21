@@ -1,0 +1,256 @@
+use c6_sim::{
+    city_economy,
+    engine::{Command, Simulator, complete_city_production},
+    ids::{CityId, PlayerId},
+    model::{Governor, Production, UnitFormation, UnitOrder},
+    production::{self, ConstructionStatus},
+    query,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    tactics::RepairTarget,
+};
+use std::sync::Arc;
+
+fn fixture(rules: Ruleset, speed_percent: u32) -> (Simulator, PlayerId, CityId) {
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.systems.environment.speed_percent = speed_percent;
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let actor = sim.game.active_player;
+    let settler = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == actor && unit.kind == "settler")
+        .unwrap()
+        .0;
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: "Production".into(),
+        },
+    )
+    .unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    (sim, actor, city)
+}
+
+#[test]
+fn game_speed_scales_ordinary_costs_at_hundredth_precision() {
+    let mut rules = Ruleset::stock();
+    rules.units.get_mut("warrior").unwrap().cost = 3_001;
+    rules.units.get_mut("scout").unwrap().cost = 1;
+    rules.buildings.get_mut("monument").unwrap().cost = i32::MAX;
+    let (mut sim, _, city) = fixture(rules, 0);
+    let warrior = Production::Unit("warrior".into());
+    let corps = Production::Unit(UnitOrder::new("warrior", UnitFormation::CorpsOrFleet));
+    let scout = Production::Unit("scout".into());
+    let monument = Production::Building("monument".into());
+    let city_center = sim.game.cities.get(city).unwrap().plot;
+    let wonder = Production::Wonder {
+        kind: "pyramids".into(),
+        plot: city_center,
+        layout: Default::default(),
+    };
+    sim.game
+        .systems
+        .environment
+        .hazards
+        .entry(city_center)
+        .or_default()
+        .lowland = Some(1);
+    let flood_barrier = Production::Building("flood_barrier".into());
+    let project = Production::Project("campus_research_grants".into());
+    let process = Production::Project("lijia_gold".into());
+    let price = |sim: &Simulator, item: &Production| {
+        query::production_cost_in_city(&sim.rules, &sim.game, city, item)
+    };
+    let base_wonder = price(&sim, &wonder).unwrap();
+    let barrier_cost = price(&sim, &flood_barrier).unwrap();
+    let project_cost = price(&sim, &project).unwrap();
+    assert!(barrier_cost > 0);
+    for (percent, warrior_cost, corps_cost) in [
+        (0, 3_001, 4_501),
+        (50, 1_500, 2_250),
+        (67, 2_010, 3_015),
+        (100, 3_001, 4_501),
+        (150, 4_501, 6_751),
+        (300, 9_003, 13_503),
+    ] {
+        sim.game.systems.environment.speed_percent = percent;
+        assert_eq!(price(&sim, &warrior), Some(warrior_cost));
+        assert_eq!(price(&sim, &corps), Some(corps_cost));
+        let resolved = if percent == 0 { 100 } else { percent as i32 };
+        assert_eq!(price(&sim, &wonder), Some(base_wonder * resolved / 100));
+        assert_eq!(
+            price(&sim, &monument),
+            Some((i64::from(i32::MAX) * i64::from(resolved) / 100).min(i64::from(i32::MAX)) as i32)
+        );
+        assert_eq!(price(&sim, &scout), Some((resolved / 100).max(1)));
+        assert_eq!(price(&sim, &flood_barrier), Some(barrier_cost));
+        assert_eq!(price(&sim, &project), Some(project_cost));
+        assert_eq!(price(&sim, &process), None);
+    }
+}
+
+#[test]
+fn completion_uses_the_quote_and_keeps_investments_and_overflow_in_production_units() {
+    let (mut sim, actor, city) = fixture(Ruleset::stock(), 150);
+    let scout = Production::Unit("scout".into());
+    let monument = Production::Building("monument".into());
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &scout).unwrap();
+    assert_eq!(cost, sim.rules.units["scout"].cost * 150 / 100);
+    let select = |sim: &mut Simulator, production| {
+        sim.execute(actor, Command::SetProduction { city, production })
+            .unwrap();
+    };
+
+    select(&mut sim, scout.clone());
+    let production_rate = query::production_yield(&sim.rules, &sim.game, city, 325);
+    let mut standard = sim.game.clone();
+    standard.systems.environment.speed_percent = 100;
+    assert_eq!(
+        production_rate,
+        query::production_yield(&sim.rules, &standard, city, 325)
+    );
+    production::add(&sim.rules, &mut sim.game, city, cost - 1).unwrap();
+    assert!(!complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut vec![]
+    ));
+    select(&mut sim, monument.clone());
+    production::add(&sim.rules, &mut sim.game, city, 75).unwrap();
+    select(&mut sim, scout.clone());
+    assert_eq!(production::progress(&sim.game, city), cost - 1);
+    production::add(&sim.rules, &mut sim.game, city, 8).unwrap();
+    assert!(complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut vec![]
+    ));
+    let bank = &sim.game.cities.get(city).unwrap().production_bank;
+    assert!(bank.investment(&scout).is_none());
+    assert_eq!(bank.invested(&monument), 75);
+    assert_eq!(bank.overflow, 7);
+    select(&mut sim, monument);
+    assert_eq!(production::progress(&sim.game, city), 82);
+}
+
+#[test]
+fn district_basis_survives_research_and_restore_and_keeps_purchase_and_repair_prices() {
+    let (mut sim, actor, city) = fixture(Ruleset::stock(), 67);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.technologies.insert("writing".into());
+    player.governors.push(Governor {
+        kind: "reyna".into(),
+        city: Some(city),
+        promotions: [
+            "harbormaster".into(),
+            "tax_collector".into(),
+            "contractor".into(),
+        ]
+        .into(),
+        established_turn: sim.game.turn,
+        established_departures: Default::default(),
+    });
+    sim.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
+    let plot = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|plot| {
+            query::can_place_district(&sim.rules, &sim.game, city, *plot, "campus").is_ok()
+        })
+        .unwrap();
+    let item = Production::District {
+        kind: "campus".into(),
+        plot,
+        layout: Default::default(),
+    };
+    let cost_basis = city_economy::district_cost(&sim.rules, &sim.game, city, "campus").unwrap();
+    let cost = cost_basis * 67 / 100;
+    let price =
+        |sim: &Simulator, item| query::production_cost_in_city(&sim.rules, &sim.game, city, item);
+    let purchase_price =
+        |sim: &Simulator| query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, false);
+    assert_eq!(price(&sim, &item), Some(cost));
+    assert_eq!(purchase_price(&sim), Some(cost_basis * 4));
+    production::select(&sim.rules, &mut sim.game, city, item.clone()).unwrap();
+    let district_id = sim.game.board.get(plot).unwrap().district.unwrap();
+    assert_eq!(
+        sim.game
+            .districts
+            .get(district_id)
+            .unwrap()
+            .construction_cost,
+        cost_basis
+    );
+    production::add(&sim.rules, &mut sim.game, city, cost - 1).unwrap();
+    production::select(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        Production::Unit("scout".into()),
+    )
+    .unwrap();
+
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player
+        .technologies
+        .extend(sim.rules.technologies.keys().cloned());
+    player.research = Default::default();
+    c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, actor);
+    let new_basis = city_economy::district_cost(&sim.rules, &sim.game, city, "campus").unwrap();
+    assert!(new_basis > cost_basis);
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
+    assert_eq!(price(&sim, &item), Some(cost));
+    assert_eq!(purchase_price(&sim), Some(cost_basis * 4));
+    production::select(&sim.rules, &mut sim.game, city, item.clone()).unwrap();
+    assert_eq!(production::progress(&sim.game, city), cost - 1);
+    assert!(!complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut vec![]
+    ));
+    production::add(&sim.rules, &mut sim.game, city, 1).unwrap();
+    assert!(complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut vec![]
+    ));
+    let district = sim.game.districts.get_mut(district_id).unwrap();
+    assert_eq!(district.construction, ConstructionStatus::Complete);
+    assert_eq!(district.construction_cost, cost_basis);
+    district.pillaged = true;
+    let repair = Production::Repair(RepairTarget::District(district_id));
+    assert_eq!(price(&sim, &repair), Some((cost_basis + 3) / 4));
+
+    sim.game
+        .districts
+        .get_mut(district_id)
+        .unwrap()
+        .construction_cost = 0;
+    assert_eq!(price(&sim, &repair), Some((new_basis + 3) / 4));
+}
