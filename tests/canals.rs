@@ -291,7 +291,7 @@ fn panama_reserves_completes_real_side_canals_and_rejects_forged_axis() {
         },
     };
     assert!(production::select(&rules, &mut game, city, side_order).is_err());
-    production::select(&rules, &mut game, city, Production::Unit("scout".into())).unwrap();
+    production::select(&rules, &mut game, city, Production::Unit("builder".into())).unwrap();
     production::select(&rules, &mut game, city, item).unwrap();
     finish(&rules, &mut game, city);
     assert!(canals::naval_passage(&rules, &game, side));
