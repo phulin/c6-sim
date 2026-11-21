@@ -139,13 +139,27 @@ fn military_organization_grants_actual_great_general_movement() {
         })
         .collect();
     let (flat, rough) = (adjacent[0], adjacent[1]);
-    for (id, hills) in [(flat, false), (rough, true)] {
+    let spare: Vec<_> = s
+        .game
+        .board
+        .neighbors(origin)
+        .into_iter()
+        .filter(|plot| {
+            ![flat, rough].contains(plot) && !s.game.units.iter().any(|(_, u)| u.plot == *plot)
+        })
+        .collect();
+    let (staging, coast) = (spare[0], spare[1]);
+    for (id, hills) in [(flat, false), (rough, true), (staging, false)] {
         let tile = s.game.board.get_mut(id).unwrap();
         tile.terrain = Terrain::Grassland;
         tile.feature = hills.then_some(Feature::Woods);
         tile.hills = hills;
         assert!(s.game.board.set_river(origin, id, hills));
     }
+    let tile = s.game.board.get_mut(coast).unwrap();
+    tile.terrain = Terrain::Coast;
+    tile.feature = None;
+    tile.hills = false;
     visibility::refresh_visibility(&s.rules, &mut s.game);
 
     let movement = |s: &Simulator, person| culture::person_position(&s.game, person).unwrap().1;
@@ -158,7 +172,7 @@ fn military_organization_grants_actual_great_general_movement() {
     };
     recruit(&mut s, Class::General);
     assert_eq!(movement(&s, 0), points(4));
-    s.execute(A, move_person(0, flat)).unwrap();
+    s.execute(A, move_person(0, staging)).unwrap();
     s.game.players.get_mut(A).unwrap().free_configuration = true;
     s.execute(A, loadout(policy)).unwrap();
     assert_eq!(movement(&s, 0), points(3));

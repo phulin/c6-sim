@@ -142,6 +142,9 @@ pub struct Observation {
     pub visible: BTreeSet<PlotId>,
     pub cities: Vec<(CityId, CityView)>,
     pub units: Vec<(UnitId, UnitView)>,
+    /// Current civilian slots used by standalone Great People.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub great_person_occupants: Vec<crate::query::GreatPersonOccupant>,
     /// Only the observer's city assignments and growth counters.
     pub city_economy: crate::city_economy::State,
     /// Own aircraft/arsenal and currently visible fallout.
@@ -742,6 +745,8 @@ fn observe_base(
     } else {
         Default::default()
     };
+    let great_person_occupants =
+        crate::query::great_person_occupants(game, |plot| player.visible.contains(&plot)).collect();
     Ok(Observation {
         domains: DomainViews::default(),
         construction: None,
@@ -811,6 +816,7 @@ fn observe_base(
         expedition_speed: None,
         cities,
         units,
+        great_person_occupants,
         city_economy,
         air,
         espionage,
@@ -851,6 +857,7 @@ fn populate_movement_facts(
         .units
         .iter()
         .map(|(_, u)| u.owner)
+        .chain(view.great_person_occupants.iter().map(|p| p.owner))
         .chain(view.cities.iter().map(|(_, c)| c.owner))
         // A visible border identifies its owner even when their units and cities
         // are out of sight. Navigation needs the same current entry grant that

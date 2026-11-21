@@ -296,9 +296,4 @@ fn forced_stop(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit, to: PlotId
                         .players
                         .get(unit.owner)
                         .is_some_and(|p| p.kind != PlayerKind::Barbarian))
-        || game.systems.culture.people.iter().any(|person| {
-            crate::query::at_war(game, unit.owner, person.owner)
-                && person.on_map().is_some_and(|(plot, _)| plot == to)
-                && crate::culture::person_active(game, person)
-        })
 }

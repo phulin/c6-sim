@@ -1123,6 +1123,96 @@ fn occupancy_landing(
     }
 }
 
+/// Standalone Great People occupy the civilian slot. Linked Prophets already
+/// appear in the unit store and must not be projected a second time.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct GreatPersonOccupant {
+    pub owner: PlayerId,
+    pub plot: PlotId,
+    pub land_surface: bool,
+}
+
+impl GreatPersonOccupant {
+    pub(crate) fn blocks(
+        self,
+        mover: OccupancyLayer,
+        actor: PlayerId,
+        surface: Option<bool>,
+    ) -> bool {
+        surface.is_none_or(|land| land == self.land_surface)
+            && occupancy_blocks(
+                mover,
+                Some(OccupancyLayer::Civilian),
+                self.owner == actor,
+                false,
+            )
+    }
+
+    fn landing(
+        self,
+        mover: OccupancyLayer,
+        definition: &UnitDef,
+        actor: PlayerId,
+        surface: Option<bool>,
+        hostile: bool,
+    ) -> Landing {
+        if surface.is_some_and(|land| land != self.land_surface) {
+            return Landing::Open;
+        }
+        let hostile_entry = hostile
+            && matches!(
+                mover,
+                OccupancyLayer::LandCombat | OccupancyLayer::NavalCombat
+            )
+            && definition.melee > 0;
+        occupancy_landing(
+            mover,
+            Some(OccupancyLayer::Civilian),
+            self.owner == actor,
+            hostile,
+            hostile_entry,
+            false,
+        )
+    }
+}
+
+pub(crate) fn great_person_occupants(
+    game: &Game,
+    mut includes: impl FnMut(PlotId) -> bool,
+) -> impl Iterator<Item = GreatPersonOccupant> {
+    game.systems
+        .culture
+        .people
+        .iter()
+        .filter_map(move |person| {
+            let crate::culture::PersonLocation::OnMap { plot, embarked, .. } = person.location
+            else {
+                return None;
+            };
+            (person.charges > 0 && includes(plot)).then(|| GreatPersonOccupant {
+                owner: person.owner,
+                plot,
+                land_surface: !embarked && !crate::culture::person_is_admiral(person),
+            })
+        })
+}
+
+pub(crate) fn great_person_slot_blocks_unit(
+    rules: &Ruleset,
+    kind: &str,
+    embarked: bool,
+    same_owner: bool,
+    surface: Option<bool>,
+) -> bool {
+    surface.is_none_or(|land| land == crate::bridges::deck_unit(rules, kind, embarked))
+        && occupancy_blocks(
+            OccupancyLayer::Civilian,
+            OccupancyLayer::for_unit(rules, kind, embarked),
+            same_owner,
+            kind == "spy",
+        )
+}
+
 pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
     matches!(assess_entry(rules, game, id, to, false), Entry::Known(landing) if landing.can_stop())
 }
@@ -1212,12 +1302,38 @@ fn assess_entry_for(
         .iter()
         .filter(|&(other, v)| other != id && v.plot == to && !participants.contains(&other))
         .peekable();
+    let mut people = great_person_occupants(game, |plot| plot == to).peekable();
     let mut landing = Landing::Open;
-    if occupants.peek().is_some() {
+    if occupants.peek().is_some() || people.peek().is_some() {
         let embarked = crate::bridges::embarked_after(rules, game, u, to);
         let mover = OccupancyLayer::new(d.domain, d.class, embarked);
         let bridge_deck = crate::bridges::deck(rules, game, to);
         let arriving_on_deck = d.domain == Domain::Land && !embarked;
+        let surface = bridge_deck.then_some(arriving_on_deck);
+        for person in people {
+            let entry = person.landing(
+                mover,
+                d,
+                u.owner,
+                surface,
+                at_war(game, u.owner, person.owner),
+            );
+            if classify_hidden
+                && matches!(entry, Landing::Blocked | Landing::PassThrough)
+                && person.owner != u.owner
+                && !game
+                    .players
+                    .get(u.owner)
+                    .is_some_and(|p| p.visible.contains(&to))
+            {
+                hidden = true;
+                continue;
+            }
+            landing = landing.combine(entry);
+            if landing == Landing::Blocked {
+                return Entry::Known(landing);
+            }
+        }
         for (other, v) in occupants {
             if bridge_deck
                 && arriving_on_deck != crate::bridges::deck_unit(rules, &v.kind, v.embarked)

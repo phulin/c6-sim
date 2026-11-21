@@ -713,7 +713,12 @@ pub(crate) fn observed_member_landing<'a>(
     let mut occupants = occupants
         .filter(|&(other, v)| other != id && v.plot == plot)
         .peekable();
-    if occupants.peek().is_none() {
+    let mut people = o
+        .great_person_occupants
+        .iter()
+        .filter(|p| p.plot == plot)
+        .peekable();
+    if occupants.peek().is_none() && people.peek().is_none() {
         return Landing::Open;
     }
     let embarked = observed_embarked_after(rules, o, unit, plot).unwrap_or(false);
@@ -721,6 +726,17 @@ pub(crate) fn observed_member_landing<'a>(
     let bridge_deck = crate::bridges::observed_deck(rules, o, plot);
     let arriving_on_deck = def.domain == Domain::Land && !embarked;
     let mut landing = Landing::Open;
+    let surface = bridge_deck.then_some(arriving_on_deck);
+    for person in people {
+        let hostile = o
+            .known_players
+            .get(&person.owner)
+            .is_some_and(|player| player.at_war);
+        landing = landing.combine(person.landing(mover, def, unit.owner, surface, hostile));
+        if landing == Landing::Blocked {
+            return landing;
+        }
+    }
     for (_, view) in occupants {
         if bridge_deck
             && arriving_on_deck != crate::bridges::deck_unit(rules, &view.kind, view.embarked)

@@ -3,6 +3,7 @@ use super::*;
 use crate::MovementPoints;
 use crate::civilization::{self, ContentKind};
 use crate::ordinary_content::{PolicyEffect, active_policy_effects};
+use crate::query::{self, OccupancyLayer, construction::GreatPersonPlacement};
 
 pub(super) const PERSON_BASE_MOVEMENT: MovementPoints = MovementPoints::from_quarters(16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -518,6 +519,53 @@ pub fn move_person_step(
         PersonLocation::Retired => unreachable!("mobile person"),
     }
 }
+
+fn unit_blocks_person_destination(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    to: PlotId,
+    surface: Option<bool>,
+    visible_only: bool,
+) -> bool {
+    game.units.iter().any(|(id, unit)| {
+        unit.plot == to
+            && query::great_person_slot_blocks_unit(
+                rules,
+                &unit.kind,
+                unit.embarked,
+                unit.owner == actor,
+                surface,
+            )
+            && (!visible_only || crate::visibility::unit_visible(rules, game, actor, id))
+    })
+}
+
+/// Resolve the committed step against concealed units after visible admission.
+pub(super) fn resolve_person_move(
+    rules: &Ruleset,
+    game: &mut Game,
+    index: u32,
+    to: PlotId,
+) -> bool {
+    let person = &game.systems.culture.people[index as usize];
+    let (from, movement) = person.on_map().expect("validated standalone Great Person");
+    let surface = crate::bridges::deck(rules, game, to)
+        .then(|| person_deck_edge(rules, game, person, from, to));
+    if unit_blocks_person_destination(rules, game, person.owner, to, surface, false) {
+        let PersonLocation::OnMap { movement, .. } =
+            &mut game.systems.culture.people[index as usize].location
+        else {
+            unreachable!("validated standalone Great Person");
+        };
+        *movement = MovementPoints::ZERO;
+        return false;
+    }
+    let cost = person_move_cost(rules, game, index, to);
+    move_person_step(rules, game, index, to, movement.spend(cost));
+    true
+}
+
 /// Forced loss of a land surface follows the existing bridge unit evacuation profile.
 pub(crate) fn embark_people_at(game: &mut Game, plot: PlotId) {
     for p in &mut game.systems.culture.people {
@@ -540,10 +588,9 @@ pub fn can_move(rules: &Ruleset, game: &Game, actor: PlayerId, person: u32, to: 
         return false;
     };
     let admiral = person_is_admiral(p);
-    let transition = !admiral
-        && p.embarked(game)
-            != (game.board.get(to).is_some_and(crate::query::is_water)
-                && !person_deck_edge(rules, game, p, current, to));
+    let deck_edge = person_deck_edge(rules, game, p, current, to);
+    let to_water = game.board.get(to).is_some_and(query::is_water);
+    let transition = !admiral && p.embarked(game) != (to_water && !deck_edge);
     p.owner == actor
         && p.charges > 0
         && (transition && !movement.is_empty()
@@ -565,14 +612,13 @@ pub fn can_move(rules: &Ruleset, game: &Game, actor: PlayerId, person: u32, to: 
                 current,
                 to,
                 p.embarked(game),
-                game.board.get(to).is_some_and(crate::query::is_water)
-                    && !person_deck_edge(rules, game, p, current, to),
+                to_water && !deck_edge,
             ))
         && (person_is_admiral(p)
             || p.embarked(game)
             || !crate::bridges::deck(rules, game, current)
-            || game.board.get(to).is_some_and(crate::query::is_water)
-            || person_deck_edge(rules, game, p, current, to))
+            || to_water
+            || deck_edge)
         && game.board.neighbors(current).contains(&to)
         && game
             .players
@@ -580,12 +626,8 @@ pub fn can_move(rules: &Ruleset, game: &Game, actor: PlayerId, person: u32, to: 
             .is_some_and(|a| a.visible.contains(&to))
         && game.board.get(to).is_some_and(|t| {
             t.terrain != Terrain::Mountain
-                && (person_deck_edge(rules, game, p, current, to)
-                    || person_terrain_access(game, p, t))
-                && (roster()
-                    .iter()
-                    .find(|d| d.id == p.definition)
-                    .is_none_or(|d| d.class != Class::Admiral)
+                && (deck_edge || person_terrain_access(game, p, t))
+                && (!admiral
                     || crate::query::is_water(t)
                     || t.city.is_some()
                     || crate::canals::naval_passage(rules, game, to))
@@ -596,6 +638,12 @@ pub fn can_move(rules: &Ruleset, game: &Game, actor: PlayerId, person: u32, to: 
                             || crate::systems::is_at_war(game, actor, o)
                     }))
         })
+        && {
+            let surface = crate::bridges::deck(rules, game, to).then_some(deck_edge);
+            !query::great_person_occupants(game, |plot| plot == to)
+                .any(|other| other.blocks(OccupancyLayer::Civilian, actor, surface))
+                && !unit_blocks_person_destination(rules, game, actor, to, surface, true)
+        }
 }
 fn target_plot(game: &Game, t: &Target) -> Option<PlotId> {
     match t {
@@ -2289,23 +2337,23 @@ pub fn grant_person(
         .ok_or("unknown player")?
         .great_people_points
         .get(class.key())
-        .copied()
-        .unwrap_or(0);
+        .copied();
     game.players
         .get_mut(actor)
         .unwrap()
         .great_people_points
-        .insert(class.key().into(), old.max(price));
+        .insert(class.key().into(), old.unwrap_or(0).max(price));
     let cmd = Command::Recruit {
         class,
         payment: Payment::Points,
     };
     if let Err(error) = validate(rules, game, actor, &cmd) {
-        game.players
-            .get_mut(actor)
-            .unwrap()
-            .great_people_points
-            .insert(class.key().into(), old);
+        let points = &mut game.players.get_mut(actor).unwrap().great_people_points;
+        if let Some(old) = old {
+            points.insert(class.key().into(), old);
+        } else {
+            points.remove(class.key());
+        }
         return Err(error);
     }
     apply(rules, game, actor, cmd);
@@ -2321,7 +2369,10 @@ pub fn grant_person(
         .get_mut(actor)
         .unwrap()
         .great_people_points
-        .insert(class.key().into(), after + price - (price - old).max(0));
+        .insert(
+            class.key().into(),
+            after + price - (price - old.unwrap_or(0)).max(0),
+        );
     Ok(())
 }
 pub(super) fn space_project(key: &str) -> bool {
@@ -2334,6 +2385,30 @@ pub(super) fn space_project(key: &str) -> bool {
                 | "exoplanet_expedition"
         )
 }
+
+pub(super) fn recruitment_cities(player: &Player) -> Vec<CityId> {
+    let mut cities = player.cities.clone();
+    cities.sort_unstable_by_key(|id| (Some(*id) != player.capital, *id));
+    cities
+}
+
+pub(super) fn recruitment_destination(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    class: Class,
+) -> Option<PlotId> {
+    if class == Class::Prophet && !rules.units.contains_key("great_prophet") {
+        return None;
+    }
+    let player = game.players.get(actor)?;
+    let placement = GreatPersonPlacement::truth(rules, game);
+    recruitment_cities(player).into_iter().find_map(|id| {
+        let city = game.cities.get(id).filter(|city| city.owner == actor)?;
+        placement.destination(rules, city, class == Class::Admiral, None)
+    })
+}
+
 pub fn transfer_person_destination(
     rules: &Ruleset,
     game: &Game,
@@ -2346,37 +2421,18 @@ pub fn transfer_person_destination(
     if c.owner != p.owner || !person_active(game, p) || movement.is_empty() {
         return None;
     }
-    let origin = game.board.get(current)?;
-    if origin.city.is_none()
-        && !game.districts.iter().any(|(_, d)| {
-            d.plot == current
-                && civilization::is_kind(rules, ContentKind::District, &d.kind, "harbor")
-                && owned(game, p.owner, d.city)
-        })
-    {
-        return None;
-    }
-    let admiral = roster()
-        .iter()
-        .any(|d| d.id == p.definition && d.class == Class::Admiral);
-    if admiral {
-        c.districts
-            .iter()
-            .filter_map(|d| game.districts.get(*d))
-            .find(|d| {
-                crate::production::district_operational(d)
-                    && civilization::is_kind(rules, ContentKind::District, &d.kind, "harbor")
-            })
-            .map(|d| d.plot)
-            .or_else(|| {
-                game.board
-                    .neighbors(c.plot)
-                    .into_iter()
-                    .find(|p| game.board.get(*p).is_some_and(crate::query::is_water))
-            })
-    } else {
-        Some(c.plot)
-    }
+    let origin = game
+        .board
+        .get(current)?
+        .city
+        .and_then(|id| game.cities.get(id))?;
+    (origin.owner == p.owner && origin.plot == current).then_some(())?;
+    GreatPersonPlacement::truth(rules, game).destination(
+        rules,
+        c,
+        person_is_admiral(p),
+        Some(current),
+    )
 }
 pub(crate) fn person_step_cost(from: &Plot, to: &Plot, river: bool) -> crate::MovementPoints {
     crate::query::movement::route_edge_cost(from, to, river).unwrap_or_else(|| {
@@ -2390,15 +2446,32 @@ pub(crate) fn person_step_cost(from: &Plot, to: &Plot, river: bool) -> crate::Mo
         )
     })
 }
-fn retreat_destination(game: &Game, owner: PlayerId, from: PlotId) -> Option<PlotId> {
+fn retreat_destination(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    from: PlotId,
+    admiral: bool,
+) -> Option<PlotId> {
     if !game.players.get(owner).is_some_and(|p| p.alive) {
         return None;
     }
+    let placement = GreatPersonPlacement::truth(rules, game);
     game.cities
         .iter()
         .filter(|(_, c)| c.owner == owner && c.plot != from)
-        .min_by_key(|(id, c)| (game.board.distance(from, c.plot).unwrap_or(u32::MAX), *id))
-        .map(|(_, c)| c.plot)
+        .filter_map(|(id, city)| {
+            placement
+                .destination(rules, city, admiral, Some(from))
+                .map(|plot| {
+                    (
+                        (game.board.distance(from, plot).unwrap_or(u32::MAX), id),
+                        plot,
+                    )
+                })
+        })
+        .min_by_key(|(order, _)| *order)
+        .map(|(_, plot)| plot)
 }
 /// A successful activation/retirement, never recruitment, defeat or charge revocation.
 /// Location is the expending person's tile, not a remote effect's target.
@@ -2480,7 +2553,7 @@ pub(super) fn retire_person(rules: &Ruleset, game: &mut Game, index: usize) {
     }
 }
 /// Military entry displaces Great People, preserving ownership and recruited history.
-/// With no available owned city center, remove the mobile actor rather than capturing it.
+/// With no available owned retreat site, remove the mobile actor.
 pub fn on_hostile_person_entry(
     rules: &Ruleset,
     game: &mut Game,
@@ -2523,7 +2596,8 @@ pub fn on_hostile_person_entry_on_surface(
         .collect();
     let mut events = vec![];
     for (index, owner) in affected {
-        if let Some(to) = retreat_destination(game, owner, plot) {
+        let admiral = person_is_admiral(&game.systems.culture.people[index]);
+        if let Some(to) = retreat_destination(rules, game, owner, plot, admiral) {
             if let PersonLocation::Unit(unit) = game.systems.culture.people[index].location {
                 crate::tactics::detach_unit(rules, game, unit);
             }
@@ -2559,11 +2633,12 @@ pub fn on_hostile_person_entry_on_surface(
         .map(|(id, u)| (id, u.owner))
         .collect();
     for (id, owner) in prophets {
-        if let Some(to) = retreat_destination(game, owner, plot) {
+        if let Some(to) = retreat_destination(rules, game, owner, plot, false) {
             crate::tactics::detach_unit(rules, game, id);
             let unit = game.units.get_mut(id).unwrap();
             unit.mark_activity();
             unit.plot = to;
+            unit.embarked = false;
             unit.movement = crate::MovementPoints::ZERO;
             events.push("great prophet retreated".into());
         } else {

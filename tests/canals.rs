@@ -841,10 +841,13 @@ fn on_map_people_keep_land_canal_surface_and_admiral_maritime_passage() {
         .remove("shipbuilding");
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    for person in people {
-        let c = Command::System(c6_sim::systems::SystemCommand::Culture(
-            c6_sim::culture::Command::MovePerson { person, to: plot },
-        ));
+    let move_person = |person, to| {
+        Command::System(c6_sim::systems::SystemCommand::Culture(
+            c6_sim::culture::Command::MovePerson { person, to },
+        ))
+    };
+    for (index, &person) in people.iter().enumerate() {
+        let c = move_person(person, plot);
         assert_eq!(
             c6_sim::culture::person_move_cost(&sim.rules, &sim.game, person, plot),
             MovementPoints::ONE
@@ -852,5 +855,14 @@ fn on_map_people_keep_land_canal_surface_and_admiral_maritime_passage() {
         assert!(sim.decision_frame().unwrap().action_space().contains(&c));
         sim.execute(actor, c).unwrap();
         assert!(!sim.game.systems.culture.people[person as usize].embarked(&sim.game));
+        if index == 0 {
+            assert!(
+                !sim.decision_frame()
+                    .unwrap()
+                    .action_space()
+                    .contains(&move_person(people[1], plot))
+            );
+            sim.execute(actor, move_person(person, bank)).unwrap();
+        }
     }
 }

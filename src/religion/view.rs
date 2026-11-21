@@ -610,44 +610,12 @@ fn deployment(
     city: CityId,
     kind: &str,
 ) -> Option<bool> {
-    let c = o.cities.iter().find(|(id, _)| *id == city)?.1.plot;
-    let d = rules.units.get(kind)?;
-    let mut unknown = false;
-    for plot in std::iter::once(c).chain(crate::action_space::neighbors(o, c)) {
-        let Some(t) = o.known_tiles.get(&plot) else {
-            unknown = true;
-            continue;
-        };
-        if matches!(
-            t.terrain,
-            Terrain::Coast | Terrain::Ocean | Terrain::Mountain
-        ) {
-            continue;
-        }
-        if !o.visible.contains(&plot) {
-            unknown = true;
-            continue;
-        }
-        if t.owner.is_some_and(|p| p != o.player_id) {
-            continue;
-        }
-        if o.units.iter().any(|(_, u)| {
-            u.kind != "spy"
-                && u.plot == plot
-                && (u.owner != o.player_id
-                    || rules.units.get(&u.kind).is_some_and(|other| {
-                        crate::query::construction::deployment_classes_conflict(
-                            other.class,
-                            d.class,
-                        )
-                    }))
-        }) {
-            continue;
-        }
-        if o.visible.contains(&plot) {
-            return Some(false);
-        }
-        unknown = true;
-    }
-    unknown.then_some(true)
+    let c = o
+        .cities
+        .iter()
+        .find(|(id, _)| *id == city)?
+        .1
+        .owned
+        .as_ref()?;
+    crate::query::construction::observed_deployment(rules, o, city, c, kind)
 }

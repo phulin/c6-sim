@@ -106,6 +106,439 @@ fn district(g: &Game, c: CityId, kind: &str) -> DistrictId {
         .find(|id| g.districts.get(**id).unwrap().kind == kind)
         .unwrap()
 }
+
+fn stacking_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    let id = game.units.insert(Unit {
+        owner,
+        kind: kind.into(),
+        plot,
+        hp: 100,
+        charges: 1,
+        movement: c6_sim::MovementPoints::from_whole(4),
+        ..Unit::default()
+    });
+    game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+fn remember_stacking_map(game: &mut Game, actor: PlayerId) {
+    game.players.get_mut(actor).unwrap().known_plots = game
+        .board
+        .ids()
+        .map(|plot| (plot, game.board.get(plot).unwrap().clone()))
+        .collect();
+}
+
+fn stacking_command(command: Command) -> c6_sim::engine::Command {
+    c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Culture(command))
+}
+
+#[test]
+fn civilian_endpoint_is_shared_by_unit_and_person_movement() {
+    use c6_sim::engine::{Command as EngineCommand, Simulator};
+    let (rules, mut game, _) = fixture();
+    let actor = game.active_player;
+    assert_eq!(actor, PlayerId(0));
+    let source = PlotId(65);
+    let target = PlotId(66);
+    let scientist = person(&mut game, "euclid", source);
+    let builder = stacking_unit(&mut game, actor, "builder", target);
+    let warrior = stacking_unit(&mut game, actor, "warrior", target);
+    remember_stacking_map(&mut game, actor);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let person_move = stacking_command(Command::MovePerson {
+        person: scientist,
+        to: target,
+    });
+    let builder_move = EngineCommand::MoveUnit {
+        unit: builder,
+        to: source,
+    };
+    let warrior_move = EngineCommand::MoveUnit {
+        unit: warrior,
+        to: source,
+    };
+    let frame = sim.decision_frame().unwrap();
+    assert!(!frame.action_space().contains(&person_move));
+    assert!(!frame.action_space().contains(&builder_move));
+    assert!(frame.action_space().contains(&warrior_move));
+    assert!(sim.execute(actor, person_move.clone()).is_err());
+    assert!(sim.execute(actor, builder_move).is_err());
+    sim.execute(actor, warrior_move).unwrap();
+    assert_eq!(sim.game.units.get(warrior).unwrap().plot, source);
+
+    sim.game.units.get_mut(builder).unwrap().plot = PlotId(67);
+    let writer = person(&mut sim.game, "homer", target);
+    assert!(sim.execute(actor, person_move.clone()).is_err());
+    sim.game.systems.culture.people[writer as usize].location = culture::PersonLocation::Retired;
+    sim.game.systems.culture.people[writer as usize].charges = 0;
+    let prophet = stacking_unit(&mut sim.game, actor, "great_prophet", target);
+    let prophet_record = person(&mut sim.game, "confucius", target);
+    let p = &mut sim.game.systems.culture.people[prophet_record as usize];
+    p.charges = 0;
+    p.location = culture::PersonLocation::Unit(prophet);
+    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert!(!view.great_person_occupants.iter().any(|p| p.plot == target));
+    assert!(sim.execute(actor, person_move.clone()).is_err());
+    sim.execute(
+        actor,
+        EngineCommand::MoveUnit {
+            unit: prophet,
+            to: PlotId(54),
+        },
+    )
+    .unwrap();
+    sim.execute(actor, person_move).unwrap();
+    assert_eq!(
+        culture::person_position(&sim.game, scientist).unwrap().0,
+        target
+    );
+}
+
+#[test]
+fn routed_civilian_can_pass_through_a_great_person_without_stacking() {
+    use c6_sim::engine::{Command as EngineCommand, Simulator};
+    let (rules, mut game, _) = fixture();
+    let actor = game.active_player;
+    let [source, occupied, destination] = [PlotId(68), PlotId(69), PlotId(70)];
+    let lane = [source, occupied, destination];
+    for plot in lane {
+        for next in game.board.neighbors(plot) {
+            if !lane.contains(&next) {
+                game.board.get_mut(next).unwrap().terrain = Terrain::Mountain;
+            }
+        }
+    }
+    game.systems.geography = Default::default();
+    let builder = stacking_unit(&mut game, actor, "builder", source);
+    let scientist = person(&mut game, "euclid", occupied);
+    remember_stacking_map(&mut game, actor);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    assert!(
+        sim.execute(
+            actor,
+            EngineCommand::MoveUnit {
+                unit: builder,
+                to: occupied
+            }
+        )
+        .is_err()
+    );
+    let frame = sim.decision_frame().unwrap();
+    assert_eq!(
+        c6_sim::unit_orders::plan_move_to(&sim.rules, frame.observation(), builder, destination),
+        Some(vec![occupied, destination]),
+    );
+    sim.execute(
+        actor,
+        EngineCommand::MoveTo {
+            unit: builder,
+            destination,
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(builder).unwrap().plot, destination);
+    assert_eq!(
+        culture::person_position(&sim.game, scientist).unwrap().0,
+        occupied
+    );
+}
+
+#[test]
+fn recruitment_keeps_the_candidate_and_payment_until_a_slot_opens() {
+    use c6_sim::engine::Simulator;
+    let (rules, mut game, city) = fixture();
+    let actor = PlayerId(0);
+    let center = game.cities.get(city).unwrap().plot;
+    let candidate = culture::candidate(&game, Class::Writer).unwrap().id.clone();
+    let occupying_person = person(&mut game, "euclid", center);
+    let neighbors = game.board.neighbors(center);
+    let fallback = *neighbors.iter().min().unwrap();
+    for plot in neighbors {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
+    }
+    remember_stacking_map(&mut game, actor);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let command = stacking_command(Command::Recruit {
+        class: Class::Writer,
+        payment: culture::Payment::Gold,
+    });
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    let before = serde_json::to_value(&sim.game).unwrap();
+    assert!(sim.execute(actor, command.clone()).is_err());
+    assert!(culture::grant_person(&sim.rules, &mut sim.game, actor, Class::Writer).is_err());
+    assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
+    assert!(c6_sim::query::deployment_plot(&sim.rules, &sim.game, city, "builder").is_none());
+
+    sim.game.board.get_mut(fallback).unwrap().terrain = Terrain::Grassland;
+    remember_stacking_map(&mut sim.game, actor);
+    assert_eq!(
+        c6_sim::query::deployment_plot(&sim.rules, &sim.game, city, "builder"),
+        Some(fallback)
+    );
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    sim.execute(actor, command).unwrap();
+    assert!(sim.game.systems.culture.claimed.contains(&candidate));
+    assert_eq!(
+        culture::person_position(&sim.game, occupying_person)
+            .unwrap()
+            .0,
+        center
+    );
+    assert_eq!(
+        culture::person_position(&sim.game, occupying_person + 1)
+            .unwrap()
+            .0,
+        fallback
+    );
+}
+
+fn add_stacking_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
+    let city = game.cities.insert(City {
+        owner,
+        founder: owner,
+        plot,
+        territory: [plot].into(),
+        ..City::default()
+    });
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.city = Some(city);
+    tile.owner = Some(owner);
+    game.players.get_mut(owner).unwrap().cities.push(city);
+    city
+}
+
+#[test]
+fn admiral_transfer_requires_a_free_maritime_slot_and_city_center_origin() {
+    use c6_sim::engine::Simulator;
+    let (rules, mut game, origin) = fixture();
+    let actor = PlayerId(0);
+    let origin_plot = game.cities.get(origin).unwrap().plot;
+    game.board.get_mut(PlotId(64)).unwrap().terrain = Terrain::Coast;
+    let destination_plot = PlotId(91);
+    let destination = add_stacking_city(&mut game, actor, destination_plot);
+    let harbor_plot = PlotId(90);
+    let harbor = game.districts.insert(District {
+        city: destination,
+        kind: "harbor".into(),
+        plot: harbor_plot,
+        ..District::default()
+    });
+    game.cities
+        .get_mut(destination)
+        .unwrap()
+        .districts
+        .push(harbor);
+    let harbor_tile = game.board.get_mut(harbor_plot).unwrap();
+    harbor_tile.terrain = Terrain::Coast;
+    harbor_tile.owner = Some(actor);
+    harbor_tile.district = Some(harbor);
+    let admiral = person(&mut game, "themistocles", origin_plot);
+    let builder = stacking_unit(&mut game, actor, "builder", harbor_plot);
+    game.units.get_mut(builder).unwrap().embarked = true;
+    stacking_unit(&mut game, actor, "settler", destination_plot);
+    stacking_unit(&mut game, actor, "galley", harbor_plot);
+    remember_stacking_map(&mut game, actor);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let transfer = stacking_command(Command::TransferPerson {
+        person: admiral,
+        city: destination,
+    });
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&transfer)
+    );
+    assert!(sim.execute(actor, transfer.clone()).is_err());
+    sim.game.units.get_mut(builder).unwrap().plot = PlotId(64);
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&transfer)
+    );
+    sim.execute(actor, transfer).unwrap();
+    assert_eq!(
+        culture::person_position(&sim.game, admiral).unwrap().0,
+        harbor_plot
+    );
+    assert!(!sim.game.systems.culture.people[admiral as usize].embarked(&sim.game));
+    sim.game.systems.culture.people[admiral as usize].location = culture::PersonLocation::OnMap {
+        plot: harbor_plot,
+        movement: c6_sim::MovementPoints::from_whole(4),
+        embarked: false,
+    };
+    assert!(
+        sim.execute(
+            actor,
+            stacking_command(Command::TransferPerson {
+                person: admiral,
+                city: origin,
+            })
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn concealed_naval_occupant_stops_an_admiral_after_commitment() {
+    use c6_sim::{MovementPoints, engine::Simulator};
+    let (rules, mut game, _) = fixture();
+    let actor = PlayerId(0);
+    let (source, target) = (PlotId(66), PlotId(67));
+    for plot in [source, target] {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    let admiral = person(&mut game, "themistocles", source);
+    let raider = stacking_unit(&mut game, PlayerId(1), "privateer", target);
+    game.units.get_mut(raider).unwrap().attacks_remaining = 1;
+    remember_stacking_map(&mut game, actor);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let command = stacking_command(Command::MovePerson {
+        person: admiral,
+        to: target,
+    });
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.observation().visible.contains(&target));
+    assert!(
+        !frame
+            .observation()
+            .units
+            .iter()
+            .any(|(id, _)| *id == raider)
+    );
+    assert!(frame.action_space().contains(&command));
+    sim.validate(actor, &command).unwrap();
+    let rng = serde_json::to_value(&sim.game.rng).unwrap();
+    let report = sim.execute(actor, command.clone()).unwrap();
+    let movement_events: Vec<_> = report
+        .events
+        .iter()
+        .map(String::as_str)
+        .filter(|event| event.starts_with("great person"))
+        .collect();
+    assert_eq!(movement_events, ["great person movement blocked"]);
+    assert_eq!(
+        culture::person_position(&sim.game, admiral),
+        Some((source, MovementPoints::ZERO))
+    );
+    assert_eq!(sim.game.units.get(raider).unwrap().plot, target);
+    assert_eq!(serde_json::to_value(&sim.game.rng).unwrap(), rng);
+
+    sim.game.units.get_mut(raider).unwrap().attacks_remaining = 0;
+    sim.game.systems.culture.people[admiral as usize].location = culture::PersonLocation::OnMap {
+        plot: source,
+        movement: MovementPoints::from_whole(4),
+        embarked: false,
+    };
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    assert!(sim.validate(actor, &command).is_err());
+}
+
+#[test]
+fn foreign_people_are_visible_only_in_sight_and_retreat_on_hostile_entry() {
+    use c6_sim::engine::{Command as EngineCommand, Simulator};
+    let (rules, mut game, capital) = fixture();
+    let owner = PlayerId(0);
+    let actor = PlayerId(1);
+    game.active_player = actor;
+    let home = game.cities.get(capital).unwrap().plot;
+    let fallback_plot = PlotId(90);
+    add_stacking_city(&mut game, owner, fallback_plot);
+    stacking_unit(&mut game, owner, "builder", home);
+    let target = PlotId(66);
+    let writer = person(&mut game, "homer", target);
+    let warrior = stacking_unit(&mut game, actor, "warrior", PlotId(67));
+    remember_stacking_map(&mut game, actor);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let command = EngineCommand::MoveUnit {
+        unit: warrior,
+        to: target,
+    };
+    let observed = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert!(
+        observed
+            .great_person_occupants
+            .iter()
+            .any(|p| p.plot == target && p.owner == owner)
+    );
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&target);
+    let observed = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert!(
+        !observed
+            .great_person_occupants
+            .iter()
+            .any(|p| p.plot == target)
+    );
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .insert(target);
+    sim.game.diplomacy.relation_mut(owner, actor).at_war = true;
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    sim.execute(actor, command).unwrap();
+    assert_eq!(sim.game.units.get(warrior).unwrap().plot, target);
+    assert_eq!(
+        culture::person_position(&sim.game, writer).unwrap().0,
+        fallback_plot
+    );
+    assert_eq!(
+        sim.game.systems.culture.people[writer as usize].owner,
+        owner
+    );
+}
 #[test]
 fn every_official_roster_entry_has_nonempty_executable_ability() {
     assert_eq!(culture::roster().len(), 202);
@@ -553,8 +986,7 @@ fn race_rng_cost_snapshot_pass_discount_and_patronage_consumption() {
         .unwrap()
         .great_people_points
         .insert("scientist".into(), 1000);
-    let c = g.players.get(PlayerId(0)).unwrap().capital.unwrap();
-    g.players.get_mut(PlayerId(1)).unwrap().cities.push(c);
+    let c = add_stacking_city(&mut g, PlayerId(1), PlotId(90));
     g.players.get_mut(PlayerId(1)).unwrap().capital = Some(c);
     let cmd = Command::Recruit {
         class: Class::Scientist,
@@ -1008,6 +1440,8 @@ fn culture_action_space_targets_visible_city_state_district_without_private_buil
 #[test]
 fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
     let (rules, mut game, city) = fixture();
+    let fallback_plot = PlotId(90);
+    add_stacking_city(&mut game, PlayerId(0), fallback_plot);
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     let abstract_person = person(&mut game, "homer", PlotId(66));
     let prophet_person = person(&mut game, "confucius", PlotId(66));
@@ -1073,7 +1507,7 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
     );
     assert_eq!(
         culture::person_position(&game, prophet_person),
-        Some((destination, c6_sim::MovementPoints::ZERO))
+        Some((fallback_plot, c6_sim::MovementPoints::ZERO))
     );
     assert_eq!(
         game.systems.culture.people[prophet_person as usize].location,

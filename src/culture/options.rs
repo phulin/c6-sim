@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     action_space::{ActionFamily, Availability, Family},
     civilization::{self, ContentKind},
+    query::{self, OccupancyLayer, construction::GreatPersonPlacement},
     visibility::Observation,
 };
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -230,28 +231,9 @@ fn free_slot(view: &CultureObservation, s: &Slot) -> bool {
     !view.works.iter().any(|(_, w)| w.location == *s)
 }
 fn has_unit_deployment(rules: &Ruleset, o: &Observation, city_id: CityId, kind: &str) -> bool {
-    let (Some(c), Some(definition)) = (city(o, city_id), rules.units.get(kind)) else {
-        return false;
-    };
-    std::iter::once(c.plot)
-        .chain(crate::action_space::neighbors(o, c.plot))
-        .any(|plot| {
-            o.known_tiles.get(&plot).is_some_and(|t| {
-                !crate::query::is_water(t)
-                    && t.terrain != Terrain::Mountain
-                    && t.owner.is_none_or(|p| p == o.player_id)
-            }) && !o.units.iter().any(|(_, u)| {
-                u.plot == plot
-                    && u.kind != "spy"
-                    && (u.owner != o.player_id
-                        || rules.units.get(&u.kind).is_some_and(|d| {
-                            crate::query::construction::deployment_classes_conflict(
-                                d.class,
-                                definition.class,
-                            )
-                        }))
-            })
-        })
+    city(o, city_id).is_some_and(|c| {
+        query::construction::observed_deployment(rules, o, city_id, c, kind) == Some(false)
+    })
 }
 fn movable(
     o: &Observation,
@@ -472,6 +454,16 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
     }
     let mut known = vec![];
     let mut conditional = vec![];
+    let placement = GreatPersonPlacement::observed(rules, o);
+    let cities = people::recruitment_cities(&o.player);
+    let recruitment = [false, true].map(|admiral| {
+        let placement = placement.as_ref()?;
+        cities
+            .iter()
+            .filter_map(|&id| city(o, id))
+            .filter_map(|city| placement.availability(rules, city, admiral, None))
+            .min()
+    });
     for t in &facts.recruitment {
         let points = o
             .player
@@ -503,15 +495,17 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
         {
             continue;
         }
-        if t.class == Class::Prophet
-            && !o
-                .player
-                .capital
-                .is_some_and(|c| has_unit_deployment(rules, o, c, "great_prophet"))
-        {
+        if t.class == Class::Prophet && !rules.units.contains_key("great_prophet") {
             continue;
         }
-        let into = &mut known;
+        let Some(site_unconfirmed) = recruitment[usize::from(t.class == Class::Admiral)] else {
+            continue;
+        };
+        let into = if site_unconfirmed {
+            &mut conditional
+        } else {
+            &mut known
+        };
         if points >= t.points {
             into.push(Command::Recruit {
                 class: t.class,
@@ -649,6 +643,24 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             {
                 continue;
             }
+            let surface = crate::bridges::observed_deck(rules, o, to)
+                .then_some(d.class != Class::Admiral && deck_edge);
+            if o.great_person_occupants
+                .iter()
+                .any(|p| p.plot == to && p.blocks(OccupancyLayer::Civilian, o.player_id, surface))
+                || o.units.iter().any(|(_, unit)| {
+                    unit.plot == to
+                        && query::great_person_slot_blocks_unit(
+                            rules,
+                            &unit.kind,
+                            unit.embarked,
+                            unit.owner == o.player_id,
+                            surface,
+                        )
+                })
+            {
+                continue;
+            }
             if t.owner.is_none_or(|owner| owner == o.player_id)
                 || matches!(d.id.as_str(), "matthew_perry" | "zhou_daguan")
                 || t.owner.is_some_and(|owner| {
@@ -659,35 +671,30 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
                 known.push(Command::MovePerson { person: *id, to });
             }
         }
-        if o.known_tiles
-            .get(&current)
-            .is_some_and(|t| t.city.is_some())
-            || o.owned_districts.iter().any(|(_, d)| {
-                d.plot == current
-                    && civilization::is_kind(rules, ContentKind::District, &d.kind, "harbor")
-            })
+        if let Some(placement) = &placement
+            && o.cities
+                .iter()
+                .any(|(_, c)| c.owned.is_some() && c.plot == current)
         {
-            for (city, c) in &o.cities {
-                if c.owned.is_some()
-                    && (d.class != Class::Admiral
-                        || o.owned_districts.iter().any(|(_, d)| {
-                            d.city == *city
-                                && civilization::is_kind(
-                                    rules,
-                                    ContentKind::District,
-                                    &d.kind,
-                                    "harbor",
-                                )
-                        })
-                        || crate::action_space::neighbors(o, c.plot)
-                            .iter()
-                            .any(|p| o.known_tiles.get(p).is_some_and(crate::query::is_water)))
-                {
-                    known.push(Command::TransferPerson {
-                        person: *id,
-                        city: *city,
-                    });
-                }
+            for (city, c) in o
+                .cities
+                .iter()
+                .filter_map(|(id, c)| c.owned.as_ref().map(|c| (id, c)))
+            {
+                let Some(site_unconfirmed) =
+                    placement.availability(rules, c, d.class == Class::Admiral, Some(current))
+                else {
+                    continue;
+                };
+                let into = if site_unconfirmed {
+                    &mut conditional
+                } else {
+                    &mut known
+                };
+                into.push(Command::TransferPerson {
+                    person: *id,
+                    city: *city,
+                });
             }
         }
         if linked {

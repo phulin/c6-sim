@@ -588,13 +588,11 @@ pub fn validate(
             !p.cities.is_empty()
                 && eligible_to_earn_person(rules, game, actor, *class)
                 && (*class != Class::Prophet
-                    || (!p.units.iter().any(|u| {
+                    || !p.units.iter().any(|u| {
                         game.units
                             .get(*u)
                             .is_some_and(|u| u.kind == "great_prophet")
-                    }) && p.capital.is_some_and(|c| {
-                        crate::query::deployment_plot(rules, game, c, "great_prophet").is_some()
-                    })))
+                    }))
                 && !game
                     .systems
                     .culture
@@ -615,6 +613,7 @@ pub fn validate(
                             && p.faith >= faith_patronage_cost(rules, game, actor, d)
                     }
                 }
+                && people::recruitment_destination(rules, game, actor, *class).is_some()
         }),
         Command::Pass { class } => candidate(game, *class).is_some_and(|d| {
             p.great_people_points.get(class.key()).copied().unwrap_or(0)
@@ -710,9 +709,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             move_person_to(game, person, plot, crate::MovementPoints::ZERO);
         }
         Command::MovePerson { person, to } => {
-            let cost = person_move_cost(rules, game, person, to);
-            let movement = person_position(game, person).unwrap().1;
-            move_person_step(rules, game, person, to, movement.spend(cost));
+            if !people::resolve_person_move(rules, game, person, to) {
+                return vec!["great person movement blocked".into()];
+            }
         }
         Command::PurchaseNaturalist { city } => {
             let cost = naturalist_cost(rules, game, actor);
@@ -740,6 +739,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
         Command::Recruit { class, payment } => {
             let d = candidate(game, class).unwrap();
+            let plot = people::recruitment_destination(rules, game, actor, class).unwrap();
             let cost = patronage_cost(game, actor, d);
             let recruitment_points = recruitment_cost(game, actor, d);
             people::advance_race(game, class);
@@ -766,9 +766,6 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             } + crate::civilization::complete::gp_extra_charges(game, actor, class);
             let mut linked_unit = None;
             if class == Class::Prophet {
-                let city = game.players.get(actor).unwrap().capital.unwrap();
-                let plot =
-                    crate::query::deployment_plot(rules, game, city, "great_prophet").unwrap();
                 let def = &rules.units["great_prophet"];
                 let unit = crate::lifecycle::insert_unit(
                     game,
@@ -793,13 +790,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 location: linked_unit.map(PersonLocation::Unit).unwrap_or_else(|| {
                     PersonLocation::OnMap {
                         embarked: false,
-                        plot: game
-                            .players
-                            .get(actor)
-                            .and_then(|p| p.capital)
-                            .and_then(|c| game.cities.get(c))
-                            .unwrap()
-                            .plot,
+                        plot,
                         movement: crate::MovementPoints::ZERO,
                     }
                 }),

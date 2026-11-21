@@ -2013,13 +2013,6 @@ fn eligibility(
     }
     Ok(assessment)
 }
-pub(crate) fn deployment_classes_conflict(existing: UnitClass, incoming: UnitClass) -> bool {
-    deployment_layers_conflict(
-        OccupancyLayer::new(Domain::Land, existing, false),
-        OccupancyLayer::new(Domain::Land, incoming, false),
-    )
-}
-
 fn deployment_layers_conflict(existing: OccupancyLayer, incoming: OccupancyLayer) -> bool {
     // Recruitment also reserves the Civilian and Support slots beside a Religious unit.
     match (existing, incoming) {
@@ -2090,11 +2083,83 @@ fn deployment_candidates(
     plots
 }
 #[derive(Clone, Copy)]
-struct DeploymentOccupant<'a> {
+struct DeploymentOccupant {
     owner: PlayerId,
-    kind: &'a str,
     plot: PlotId,
-    embarked: bool,
+    layer: Option<OccupancyLayer>,
+    covert: bool,
+    bridge_surface: Option<bool>,
+}
+
+fn deployment_occupants<'a>(
+    rules: &Ruleset,
+    units: impl Iterator<Item = (PlayerId, PlotId, &'a str, bool)>,
+    people: impl Iterator<Item = GreatPersonOccupant>,
+    bridge_deck: impl Fn(PlotId) -> bool,
+) -> Vec<DeploymentOccupant> {
+    units
+        .map(|(owner, plot, kind, embarked)| DeploymentOccupant {
+            owner,
+            plot,
+            layer: OccupancyLayer::for_unit(rules, kind, embarked),
+            covert: kind == "spy",
+            bridge_surface: bridge_deck(plot)
+                .then(|| crate::bridges::deck_unit(rules, kind, embarked)),
+        })
+        .chain(people.map(|p| DeploymentOccupant {
+            owner: p.owner,
+            plot: p.plot,
+            layer: Some(OccupancyLayer::Civilian),
+            covert: false,
+            bridge_surface: bridge_deck(p.plot).then_some(p.land_surface),
+        }))
+        .collect()
+}
+
+fn truth_deployment_occupants(rules: &Ruleset, game: &Game) -> Vec<DeploymentOccupant> {
+    deployment_occupants(
+        rules,
+        game.units
+            .iter()
+            .map(|(_, u)| (u.owner, u.plot, u.kind.as_str(), u.embarked)),
+        great_person_occupants(game, |_| true),
+        |plot| crate::bridges::deck(rules, game, plot),
+    )
+}
+
+fn observed_deployment_occupants(rules: &Ruleset, o: &Observation) -> Vec<DeploymentOccupant> {
+    deployment_occupants(
+        rules,
+        o.units
+            .iter()
+            .map(|(_, u)| (u.owner, u.plot, u.kind.as_str(), u.embarked)),
+        o.great_person_occupants.iter().copied(),
+        |plot| crate::bridges::observed_deck(rules, o, plot),
+    )
+}
+
+fn deployment_occupancy_blocks(
+    occupants: &[DeploymentOccupant],
+    incoming: OccupancyLayer,
+    owner: PlayerId,
+    plot: PlotId,
+    land: bool,
+    recruitment: bool,
+) -> bool {
+    occupants.iter().any(|unit| {
+        unit.plot == plot
+            && unit.bridge_surface.is_none_or(|surface| land == surface)
+            && !unit.covert
+            && !incoming.shares_tile_as_trader(unit.layer)
+            && (unit.owner != owner
+                || unit.layer.is_some_and(|existing| {
+                    if recruitment {
+                        deployment_layers_conflict(existing, incoming)
+                    } else {
+                        existing == incoming
+                    }
+                }))
+    })
 }
 
 fn deployment_slot(
@@ -2102,7 +2167,7 @@ fn deployment_slot(
     c: &City,
     key: &str,
     map: &PlacementMap<'_>,
-    occupants: &[DeploymentOccupant<'_>],
+    occupants: &[DeploymentOccupant],
     plot: PlotId,
 ) -> Check {
     if key == "spy" {
@@ -2112,15 +2177,14 @@ fn deployment_slot(
         return Check::No;
     };
     let incoming = OccupancyLayer::for_definition(key, d, false);
-    if occupants.iter().any(|unit| {
-        if unit.plot != plot || unit.kind == "spy" {
-            return false;
-        }
-        let existing = OccupancyLayer::for_unit(rules, unit.kind, unit.embarked);
-        !incoming.shares_tile_as_trader(existing)
-            && (unit.owner != c.owner
-                || existing.is_some_and(|existing| deployment_layers_conflict(existing, incoming)))
-    }) {
+    if deployment_occupancy_blocks(
+        occupants,
+        incoming,
+        c.owner,
+        plot,
+        d.domain == Domain::Land,
+        true,
+    ) {
         return Check::No;
     }
     map.check(plot, |p| {
@@ -2139,14 +2203,17 @@ fn deployment_slot(
     })
 }
 
-fn air_deployment_slot<'a>(
+fn air_deployment_slot(
     owner: PlayerId,
     plot: PlotId,
     tile: Option<&Plot>,
-    mut occupants: impl Iterator<Item = (PlayerId, &'a str, PlotId)>,
+    occupants: &[DeploymentOccupant],
 ) -> Check {
-    if occupants.any(|(actor, kind, at)| {
-        actor != owner && kind != "spy" && !crate::trade::is_trader(kind) && at == plot
+    if occupants.iter().any(|unit| {
+        unit.owner != owner
+            && !unit.covert
+            && unit.layer != Some(OccupancyLayer::Trader)
+            && unit.plot == plot
     }) {
         return Check::No;
     }
@@ -2155,13 +2222,127 @@ fn air_deployment_slot<'a>(
     })
 }
 
+/// Candidate sites and slot checks shared by execution and policy observations.
+pub(crate) struct GreatPersonPlacement<'a> {
+    map: PlacementMap<'a>,
+    occupants: Vec<DeploymentOccupant>,
+}
+
+impl<'a> GreatPersonPlacement<'a> {
+    pub(crate) fn truth(rules: &Ruleset, game: &'a Game) -> Self {
+        Self {
+            map: truth_map(game),
+            occupants: truth_deployment_occupants(rules, game),
+        }
+    }
+
+    pub(crate) fn observed(rules: &Ruleset, o: &'a Observation) -> Option<Self> {
+        Some(Self {
+            map: observed_map(o)?,
+            occupants: observed_deployment_occupants(rules, o),
+        })
+    }
+
+    fn candidates(
+        &self,
+        rules: &Ruleset,
+        city: &City,
+        admiral: bool,
+        source: Option<PlotId>,
+    ) -> impl Iterator<Item = (PlotId, Check)> {
+        let recruitment = source.is_none();
+        let mut choices = Vec::new();
+        let mut adjacent = self.map.geometry.neighbors(city.plot);
+        adjacent.sort_unstable();
+        if admiral {
+            let mut harbors: Vec<_> = deployment_district_plots(rules, city, &self.map, "harbor")
+                .map(|plot| (plot, self.map.check(plot, super::is_water)))
+                .collect();
+            harbors.sort_unstable_by_key(|(plot, _)| *plot);
+            choices.extend(harbors);
+            let coast = self.map.any(adjacent.iter().copied(), |plot| {
+                self.map.check(plot, super::is_water)
+            });
+            choices.push((city.plot, coast));
+            if recruitment {
+                choices.extend(adjacent.into_iter().map(|plot| {
+                    (
+                        plot,
+                        self.map
+                            .check(plot, |tile| tile.terrain == TileTerrain::Coast),
+                    )
+                }));
+            }
+        } else {
+            choices.push((
+                city.plot,
+                self.map.check(city.plot, land_deployment_terrain),
+            ));
+            if recruitment {
+                choices.extend(
+                    adjacent
+                        .into_iter()
+                        .map(|plot| (plot, self.map.check(plot, land_deployment_terrain))),
+                );
+            }
+        }
+        choices.into_iter().filter_map(move |(plot, terrain)| {
+            if source == Some(plot)
+                || deployment_occupancy_blocks(
+                    &self.occupants,
+                    OccupancyLayer::Civilian,
+                    city.owner,
+                    plot,
+                    !admiral,
+                    recruitment,
+                )
+            {
+                return None;
+            }
+            let territory = self.map.check(plot, |tile| {
+                tile.owner.is_none_or(|owner| owner == city.owner)
+            });
+            Some((plot, territory.and(terrain)))
+        })
+    }
+
+    pub(crate) fn destination(
+        &self,
+        rules: &Ruleset,
+        city: &City,
+        admiral: bool,
+        source: Option<PlotId>,
+    ) -> Option<PlotId> {
+        self.candidates(rules, city, admiral, source)
+            .find_map(|(plot, check)| (check == Check::Yes).then_some(plot))
+    }
+
+    /// Some(false) for a known slot, Some(true) for a slot possibly under fog.
+    pub(crate) fn availability(
+        &self,
+        rules: &Ruleset,
+        city: &City,
+        admiral: bool,
+        source: Option<PlotId>,
+    ) -> Option<bool> {
+        let check = self
+            .candidates(rules, city, admiral, source)
+            .fold(Check::No, |prior, (_, check)| prior.or(check));
+        match check {
+            Check::Yes => Some(false),
+            Check::Unknown => Some(true),
+            Check::No => None,
+        }
+    }
+}
+
 fn recruitment_deployment(
     rules: &Ruleset,
     c: &City,
     key: &str,
     air_deployment_plots: &BTreeSet<PlotId>,
     map: &PlacementMap<'_>,
-    occupants: &[DeploymentOccupant<'_>],
+    occupants: &[DeploymentOccupant],
 ) -> Check {
     if rules
         .units
@@ -2169,14 +2350,7 @@ fn recruitment_deployment(
         .is_some_and(|d| d.domain == Domain::Air)
     {
         return map.any(air_deployment_plots.iter().copied(), |plot| {
-            air_deployment_slot(
-                c.owner,
-                plot,
-                map.tile(plot),
-                occupants
-                    .iter()
-                    .map(|unit| (unit.owner, unit.kind, unit.plot)),
-            )
+            air_deployment_slot(c.owner, plot, map.tile(plot), occupants)
         });
     }
     map.any(deployment_candidates(rules, c, key, map, true), |plot| {
@@ -2442,6 +2616,7 @@ fn truth_deployment(
     recruitment: bool,
 ) -> Option<UnitDeployment> {
     let c = game.cities.get(city)?;
+    let occupants = truth_deployment_occupants(rules, game);
     if rules
         .units
         .get(key)
@@ -2455,11 +2630,7 @@ fn truth_deployment(
             None,
         )
         .find_map(|(base, plot)| {
-            let occupants = game
-                .units
-                .iter()
-                .map(|(_, u)| (u.owner, u.kind.as_str(), u.plot));
-            (air_deployment_slot(c.owner, plot, game.board.get(plot), occupants) == Check::Yes)
+            (air_deployment_slot(c.owner, plot, game.board.get(plot), &occupants) == Check::Yes)
                 .then_some(UnitDeployment {
                     plot,
                     air_base: Some(base),
@@ -2467,16 +2638,6 @@ fn truth_deployment(
         });
     }
     let map = truth_map(game);
-    let occupants: Vec<_> = game
-        .units
-        .iter()
-        .map(|(_, u)| DeploymentOccupant {
-            owner: u.owner,
-            kind: &u.kind,
-            plot: u.plot,
-            embarked: u.embarked,
-        })
-        .collect();
     deployment_candidates(rules, c, key, &map, recruitment)
         .into_iter()
         .find(|plot| deployment_slot(rules, c, key, &map, &occupants, *plot) == Check::Yes)
@@ -2496,16 +2657,7 @@ pub(crate) fn observed_deployment(
 ) -> Option<bool> {
     let definition = rules.units.get(key)?;
     let map = observed_map(o)?;
-    let occupants: Vec<_> = o
-        .units
-        .iter()
-        .map(|(_, u)| DeploymentOccupant {
-            owner: u.owner,
-            kind: &u.kind,
-            plot: u.plot,
-            embarked: u.embarked,
-        })
-        .collect();
+    let occupants = observed_deployment_occupants(rules, o);
     let slot = if definition.domain == Domain::Air {
         let Some(facts) = o
             .construction
@@ -2612,16 +2764,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             )
         })
         .collect();
-    let occupants: Vec<_> = o
-        .units
-        .iter()
-        .map(|(_, u)| DeploymentOccupant {
-            owner: u.owner,
-            kind: &u.kind,
-            plot: u.plot,
-            embarked: u.embarked,
-        })
-        .collect();
+    let occupants = observed_deployment_occupants(rules, o);
     let mut out = Vec::new();
     for (city, c, cf) in cities {
         let context = ConstructionContext {

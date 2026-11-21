@@ -74,6 +74,18 @@ fn execute(r: &c6_sim::rules::Ruleset, g: &mut Game, c: Command) {
 #[test]
 fn points_are_independent_and_recruit_requires_targeted_activation() {
     let (r, mut g, city) = fixture();
+    let center = g.cities.get(city).unwrap().plot;
+    let founding_settler = g.units.iter().find_map(|(id, unit)| {
+        (unit.owner == PlayerId(0) && unit.kind == "settler" && unit.plot == center).then_some(id)
+    });
+    if let Some(settler) = founding_settler {
+        g.units.remove(settler);
+        g.players
+            .get_mut(PlayerId(0))
+            .unwrap()
+            .units
+            .retain(|&id| id != settler);
+    }
     select(&mut g, Class::Writer, "homer");
     g.players
         .get_mut(PlayerId(0))
