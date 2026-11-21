@@ -2,6 +2,8 @@
 
 This is the independent approximate simulator's deterministic profile, not exact Civilization VI behavior or native parity. Existing conquest traits, population loss, occupation, conversion ordering and external Keep/Raze/Liberate decisions remain in their existing domains.
 
+At the military capture boundary, a newly occupied city with a foreign founder starts at 50 Loyalty. The captor's Statue of Liberty protection can set it to 100 immediately. Founder recapture uses the existing Loyalty value, subject to protection. The peaceful transfer path preserves the current meter subject to its own effects, and the Liberate decision restores 100 Loyalty for the founder. [City combat and occupied cities](https://civilization.fandom.com/wiki/City_combat_%28Civ6%29#Occupied_cities)
+
 The lethal military attack records the City site's incoming attack round. Before common transfer/content normalization, an immutable plan snapshots each existing site's old capacity and the old parent capacity for a newly acquired defensive role. Common transfer runs once. Before conquest callbacks, congress, CityCaptured and research publication, military aftermath applies to every final surviving defensive site:
 
 | Captor | Previous owner | Physical wall inventory | Final outer HP |

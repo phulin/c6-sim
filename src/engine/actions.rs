@@ -1432,6 +1432,9 @@ fn combat(
                     city.hp = 100;
                     city.population = population;
                     city.occupied = true;
+                    if city.founder != attacker.owner {
+                        crate::diplomacy::write_loyalty(rules, game, c, |_| 50);
+                    }
                     if game
                         .players
                         .get(attacker.owner)
