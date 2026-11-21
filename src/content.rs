@@ -2357,6 +2357,38 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             },
         );
     }
+    for (id, name, district, half_pressure_per_citizen) in [
+        (
+            "bread_and_circuses",
+            "Bread and Circuses",
+            "entertainment_complex",
+            1,
+        ),
+        (
+            "bread_and_circuses_coastal",
+            "Bread and Circuses (Coastal)",
+            "water_park",
+            2,
+        ),
+    ] {
+        r.projects.insert(
+            id.into(),
+            ProjectDef {
+                name: name.into(),
+                cost: 2_500,
+                district: Some(district.into()),
+                district_economy: Some(DistrictProjectEconomy {
+                    conversion: None,
+                    base_points: Default::default(),
+                }),
+                loyalty: Some(ProjectLoyalty {
+                    half_pressure_per_citizen,
+                    completion: 20,
+                }),
+                ..ProjectDef::default()
+            },
+        );
+    }
     for (id, name, cost, district, tech, civic) in [
         (
             "launch_earth_satellite",

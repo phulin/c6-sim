@@ -214,6 +214,18 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
 #[test]
 fn source_pressure_stacks_after_age_capital_project_and_respects_alliance() {
     let (r, mut g, _, home, away, _) = fixture();
+    let entertainment = g.districts.insert(District {
+        city: home,
+        kind: "entertainment_complex".into(),
+        plot: PlotId(1),
+        ..Default::default()
+    });
+    g.cities
+        .get_mut(home)
+        .unwrap()
+        .districts
+        .push(entertainment);
+    g.board.get_mut(PlotId(1)).unwrap().district = Some(entertainment);
     for age in [
         c6_sim::environment::Age::Dark,
         c6_sim::environment::Age::Normal,
@@ -223,14 +235,21 @@ fn source_pressure_stacks_after_age_capital_project_and_respects_alliance() {
         g.cities.get_mut(home).unwrap().production =
             Some(Production::Project("bread_and_circuses".into()));
         g.systems.culture.tourism_by_target.clear();
-        let base = diplomacy::citizen_pressure(&g, away);
-        let home_base = diplomacy::citizen_pressure(&g, home);
+        let base = diplomacy::citizen_pressure(&r, &g, away);
+        let home_base = diplomacy::citizen_pressure(&r, &g, home);
+        let distance = g.board.distance(PlotId(0), PlotId(5)).unwrap();
+        let factor = match age {
+            c6_sim::environment::Age::Dark => 1,
+            c6_sim::environment::Age::Normal => 2,
+            _ => 3,
+        };
+        assert_eq!(base[&A], 5 * i64::from(10 - distance) * (factor + 2 + 1));
         dominate(&mut g, A, B);
         let rng = g.rng.clone();
-        let after = diplomacy::citizen_pressure(&g, away);
+        let after = diplomacy::citizen_pressure(&r, &g, away);
         assert_eq!(after[&A], base[&A] * 125 / 100);
         assert_eq!(after[&B], base[&B]);
-        assert_eq!(diplomacy::citizen_pressure(&g, home), home_base);
+        assert_eq!(diplomacy::citizen_pressure(&r, &g, home), home_base);
         let delta = diplomacy::loyalty_change(&r, &g, away);
         g.cities.get_mut(away).unwrap().loyalty = 50;
         diplomacy::on_round(&r, &mut g);
@@ -251,7 +270,7 @@ fn source_pressure_stacks_after_age_capital_project_and_respects_alliance() {
             boost_elapsed: 0,
         },
     );
-    assert!(!diplomacy::citizen_pressure(&g, away).contains_key(&A));
+    assert!(!diplomacy::citizen_pressure(&r, &g, away).contains_key(&A));
 }
 #[test]
 fn route_outgoing_bonus_reaches_city_income_without_destination_reward() {

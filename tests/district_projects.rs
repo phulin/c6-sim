@@ -1,9 +1,10 @@
 use c6_sim::{
     congress::{Enactment, Resolution, Side, Target},
+    diplomacy,
     engine::{Command, Simulator, complete_city_production},
     ids::{CityId, DistrictId, PlayerId},
-    model::{District, Production, Religion},
-    production::{self, QueueEdit},
+    model::{City, District, Player, PlayerKind, Production, Religion},
+    production::{self, ConstructionStatus, QueueEdit},
     query, religion,
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
@@ -85,6 +86,38 @@ fn select(sim: &mut Simulator, actor: PlayerId, city: CityId, item: Production) 
         },
     )
     .unwrap();
+}
+
+fn found_nearby_city(sim: &mut Simulator, owner: PlayerId, source: CityId) -> CityId {
+    let command = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|command| matches!(command, Command::FoundCity { .. }))
+        .unwrap();
+    let Command::FoundCity { settler, .. } = command else {
+        unreachable!();
+    };
+    let source_plot = sim.game.cities.get(source).unwrap().plot;
+    let nearby: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .filter(|&plot| matches!(sim.game.board.distance(source_plot, plot), Some(4..=9)))
+        .collect();
+    let destination = nearby.into_iter().find(|&plot| {
+        sim.game.units.get_mut(settler).unwrap().plot = plot;
+        sim.validate(owner, &command).is_ok()
+    });
+    assert!(
+        destination.is_some(),
+        "no nearby city site for pressure test"
+    );
+    sim.execute(owner, command).unwrap();
+    let player = sim.game.players.get_mut(owner).unwrap();
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
+    player.cities[0]
 }
 
 #[test]
@@ -321,36 +354,7 @@ fn holy_site_prayers_sample_the_selected_order_after_turn_production() {
     sim.execute(actor, Command::EndTurn).unwrap();
 
     let neighbor = sim.game.active_player;
-    let command = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|command| matches!(command, Command::FoundCity { .. }))
-        .unwrap();
-    let Command::FoundCity { settler, .. } = command else {
-        unreachable!();
-    };
-    let source_plot = sim.game.cities.get(city).unwrap().plot;
-    // Place the test settler inside the normal passive pressure range.
-    let nearby: Vec<_> = sim
-        .game
-        .board
-        .ids()
-        .filter(|&plot| matches!(sim.game.board.distance(source_plot, plot), Some(4..=10)))
-        .collect();
-    let destination = nearby.into_iter().find(|&plot| {
-        sim.game.units.get_mut(settler).unwrap().plot = plot;
-        sim.validate(neighbor, &command).is_ok()
-    });
-    assert!(
-        destination.is_some(),
-        "no nearby city site for pressure test"
-    );
-    sim.execute(neighbor, command).unwrap();
-    let player = sim.game.players.get_mut(neighbor).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
-    let target = player.cities[0];
+    let target = found_nearby_city(&mut sim, neighbor, city);
     select(&mut sim, neighbor, target, scout.clone());
     sim.execute(neighbor, Command::EndTurn).unwrap();
 
@@ -399,4 +403,295 @@ fn holy_site_prayers_sample_the_selected_order_after_turn_production() {
         |sim: &Simulator| sim.game.cities.get(target).unwrap().religious_pressure[&faith];
     assert_eq!(pressure_at_target(&completing), 8);
     assert_eq!(pressure_at_target(&sim), 16);
+}
+
+#[test]
+fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
+    for (key, replacement, wrong_district) in [
+        ("bread_and_circuses", "street_carnival", "water_park"),
+        (
+            "bread_and_circuses_coastal",
+            "copacabana",
+            "entertainment_complex",
+        ),
+    ] {
+        let (mut sim, actor, city) = fixture(GameSpeed::Marathon);
+        let item = Production::Project(key.into());
+        let select = Command::SetProduction {
+            city,
+            production: item.clone(),
+        };
+        assert!(!sim.decision().legal_commands.contains(&select));
+        assert!(sim.execute(actor, select.clone()).is_err());
+
+        let district = install_project_district(&mut sim, actor, city, key);
+        let site = sim.game.districts.get_mut(district).unwrap();
+        site.kind = wrong_district.into();
+        assert!(sim.validate(actor, &select).is_err());
+        sim.game.districts.get_mut(district).unwrap().kind = replacement.into();
+        assert!(sim.decision().legal_commands.contains(&select));
+        sim.execute(actor, select.clone()).unwrap();
+
+        let cost = |sim: &Simulator| {
+            query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap()
+        };
+        assert_eq!(cost(&sim), 7_500);
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player
+            .technologies
+            .extend(sim.rules.technologies.keys().cloned());
+        player.research.selected = None;
+        assert_eq!(cost(&sim), 112_500);
+
+        sim.game.cities.get_mut(city).unwrap().loyalty = 70;
+        let player = sim.game.players.get(actor).unwrap();
+        let pre_award = (
+            player.gold,
+            player.faith,
+            player.great_people_points.clone(),
+        );
+        for (times, loyalty) in [(1, 90), (2, 100)] {
+            let required = cost(&sim);
+            production::add(&sim.rules, &mut sim.game, city, required).unwrap();
+            assert!(complete_city_production(
+                &sim.rules,
+                &mut sim.game,
+                city,
+                &mut vec![]
+            ));
+            let c = sim.game.cities.get(city).unwrap();
+            assert_eq!(c.completed_projects[key], times);
+            assert_eq!(c.loyalty, loyalty);
+            assert_eq!(c.production, None);
+            assert!(!complete_city_production(
+                &sim.rules,
+                &mut sim.game,
+                city,
+                &mut vec![]
+            ));
+            if times == 1 {
+                sim.execute(actor, select.clone()).unwrap();
+            }
+        }
+        let player = sim.game.players.get(actor).unwrap();
+        assert_eq!(
+            (
+                player.gold,
+                player.faith,
+                player.great_people_points.clone()
+            ),
+            pre_award
+        );
+    }
+}
+
+#[test]
+fn bread_and_circuses_pressure_requires_a_selected_operational_district() {
+    for (key, half_pressure) in [("bread_and_circuses", 1), ("bread_and_circuses_coastal", 2)] {
+        let (mut sim, actor, city) = fixture(GameSpeed::Standard);
+        let district = install_project_district(&mut sim, actor, city, key);
+        let c = sim.game.cities.get_mut(city).unwrap();
+        c.population = 5;
+        let source = c.plot;
+        let rival = sim.game.players.ids().find(|&id| id != actor).unwrap();
+        let targets = [4, 9, 10].map(|distance| {
+            let plot = sim
+                .game
+                .board
+                .ids()
+                .find(|&plot| sim.game.board.distance(source, plot) == Some(distance))
+                .unwrap();
+            sim.game.cities.insert(City {
+                owner: rival,
+                plot,
+                population: 1,
+                ..Default::default()
+            })
+        });
+        let pressure = |sim: &Simulator, target| {
+            diplomacy::citizen_pressure(&sim.rules, &sim.game, target)
+                .get(&actor)
+                .copied()
+                .unwrap_or(0)
+        };
+        let order = Production::Project(key.into());
+        let scout = Production::Unit("scout".into());
+        select(&mut sim, actor, city, scout.clone());
+        let base = [city, targets[0], targets[1], targets[2]].map(|target| pressure(&sim, target));
+        assert_eq!(base[3], 0);
+
+        sim.execute(
+            actor,
+            Command::EditProductionQueue {
+                city,
+                edit: QueueEdit::Append {
+                    item: order.clone(),
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(pressure(&sim, city), base[0]);
+        sim.execute(
+            actor,
+            Command::EditProductionQueue {
+                city,
+                edit: QueueEdit::SwapActive { index: 0 },
+            },
+        )
+        .unwrap();
+        for ((target, distance), baseline) in [city, targets[0], targets[1], targets[2]]
+            .into_iter()
+            .zip([0, 4, 9, 10])
+            .zip(base)
+        {
+            assert_eq!(
+                pressure(&sim, target),
+                baseline + 5 * (10 - distance) * half_pressure
+            );
+        }
+
+        production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
+        sim.game.districts.get_mut(district).unwrap().pillaged = true;
+        assert_eq!(pressure(&sim, city), base[0]);
+        assert!(query::can_produce(&sim.rules, &sim.game, city, &order).is_err());
+        production::add(&sim.rules, &mut sim.game, city, 60).unwrap();
+        assert_eq!(production::progress(&sim.game, city), 123);
+        sim.game.districts.get_mut(district).unwrap().pillaged = false;
+        sim.game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Placed;
+        assert_eq!(pressure(&sim, city), base[0]);
+        sim.game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Complete;
+        select(&mut sim, actor, city, scout);
+        assert_eq!(pressure(&sim, city), base[0]);
+        assert_eq!(
+            sim.game
+                .cities
+                .get(city)
+                .unwrap()
+                .production_bank
+                .invested(&order),
+            123
+        );
+    }
+}
+
+#[test]
+fn bread_and_circuses_round_pressure_samples_the_order_after_production() {
+    let (mut completing, actor, city) = fixture(GameSpeed::Marathon);
+    let key = "bread_and_circuses";
+    let project = Production::Project(key.into());
+    install_project_district(&mut completing, actor, city, key);
+    select(
+        &mut completing,
+        actor,
+        city,
+        Production::Unit("scout".into()),
+    );
+    completing.execute(actor, Command::EndTurn).unwrap();
+    let neighbor = completing.game.active_player;
+    let target = found_nearby_city(&mut completing, neighbor, city);
+    select(
+        &mut completing,
+        neighbor,
+        target,
+        Production::Unit("scout".into()),
+    );
+    completing.execute(neighbor, Command::EndTurn).unwrap();
+
+    let distance = completing
+        .game
+        .board
+        .distance(
+            completing.game.cities.get(city).unwrap().plot,
+            completing.game.cities.get(target).unwrap().plot,
+        )
+        .unwrap();
+    let source = completing.game.cities.get_mut(city).unwrap();
+    source.loyalty = 100;
+    source.population = 30 / (10 - distance);
+    let target_city = completing.game.cities.get_mut(target).unwrap();
+    target_city.loyalty = 70;
+    target_city.population = 3;
+    select(&mut completing, actor, city, project.clone());
+    let cost = query::production_cost_in_city(&completing.rules, &completing.game, city, &project)
+        .unwrap();
+    production::add(&completing.rules, &mut completing.game, city, cost).unwrap();
+    let mut repeating = Simulator {
+        rules: completing.rules.clone(),
+        game: completing.game.clone(),
+    };
+    repeating
+        .execute(
+            actor,
+            Command::EditProductionQueue {
+                city,
+                edit: QueueEdit::Append {
+                    item: project.clone(),
+                },
+            },
+        )
+        .unwrap();
+
+    completing.execute(actor, Command::EndTurn).unwrap();
+    repeating.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(completing.game.cities.get(city).unwrap().production, None);
+    assert_eq!(
+        repeating.game.cities.get(city).unwrap().production,
+        Some(project)
+    );
+    let without = diplomacy::loyalty_change(&completing.rules, &completing.game, target);
+    let with = diplomacy::loyalty_change(&repeating.rules, &repeating.game, target);
+    assert!(with < without);
+
+    let [without, with] = [completing, repeating].map(|mut sim| {
+        sim.execute(neighbor, Command::EndTurn).unwrap();
+        let loyalty = sim.game.cities.get(target).unwrap().loyalty;
+        assert_eq!(
+            loyalty,
+            70 + diplomacy::loyalty_change(&sim.rules, &sim.game, target)
+        );
+        loyalty
+    });
+    assert!(with < without);
+}
+
+#[test]
+fn bread_and_circuses_contributes_to_free_city_pressure() {
+    let (mut sim, actor, city) = fixture(GameSpeed::Standard);
+    let key = "bread_and_circuses_coastal";
+    install_project_district(&mut sim, actor, city, key);
+    let free_cities = sim.game.players.insert(Player {
+        kind: PlayerKind::FreeCities,
+        alive: true,
+        ..Default::default()
+    });
+    let plot = sim.game.cities.get(city).unwrap().plot;
+    let nearby = sim
+        .game
+        .board
+        .ids()
+        .find(|&tile| sim.game.board.distance(plot, tile) == Some(5))
+        .unwrap();
+    let target = sim.game.cities.insert(City {
+        owner: free_cities,
+        plot: nearby,
+        loyalty: 100,
+        population: 1,
+        ..Default::default()
+    });
+    sim.game
+        .players
+        .get_mut(free_cities)
+        .unwrap()
+        .cities
+        .push(target);
+    sim.game.board.get_mut(nearby).unwrap().city = Some(target);
+
+    select(&mut sim, actor, city, Production::Project(key.into()));
+    let pressure = diplomacy::citizen_pressure(&sim.rules, &sim.game, target)[&actor];
+    assert_eq!(pressure, 30);
+    diplomacy::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(
+        sim.game.systems.diplomacy.free_city_pressure[&target][&actor],
+        pressure
+    );
 }

@@ -304,12 +304,12 @@ fn normal_nuclear_detonation_opens_capital_goal_and_failed_goal_changes_pressure
         2
     );
     let other = game.players.get(PlayerId(2)).unwrap().capital.unwrap();
-    let before = d::citizen_pressure(&game, other)[&PlayerId(1)];
+    let before = d::citizen_pressure(&rules, &game, other)[&PlayerId(1)];
     game.turn = game.systems.congress.competitions[index].deadline;
     assert_eq!(c::emergency_city_loyalty(&game, capital), 0);
     c::on_round(&rules, &mut game);
     assert!(!game.systems.congress.emergency_results[0].members_won);
-    assert!(d::citizen_pressure(&game, other)[&PlayerId(1)] < before);
+    assert!(d::citizen_pressure(&rules, &game, other)[&PlayerId(1)] < before);
     air::on_round(&rules, &mut game);
     let mut sim = restore(&rules, game);
     let rng = sim.game.rng.clone();

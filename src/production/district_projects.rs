@@ -8,7 +8,7 @@ use crate::{
     yields::Yields,
 };
 
-/// A project's active district must still be usable when yields are calculated.
+/// A project's district must still be usable while it is being produced.
 pub(super) fn available(rules: &Ruleset, game: &Game, city: CityId, project: &ProjectDef) -> bool {
     let Some(c) = game.cities.get(city) else {
         return false;
@@ -28,13 +28,29 @@ pub(super) fn available(rules: &Ruleset, game: &Game, city: CityId, project: &Pr
 }
 
 pub(crate) fn active(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
-    matches!(
-        game.cities.get(city).and_then(|c| c.production.as_ref()),
-        Some(Production::Project(selected)) if selected == key
-    ) && rules
-        .projects
-        .get(key)
-        .is_some_and(|project| available(rules, game, city, project))
+    selected(game, city) == Some(key)
+        && rules
+            .projects
+            .get(key)
+            .is_some_and(|project| available(rules, game, city, project))
+}
+
+pub(crate) fn loyalty_pressure(rules: &Ruleset, game: &Game, city: CityId) -> i64 {
+    selected(game, city)
+        .and_then(|key| rules.projects.get(key))
+        .and_then(|project| {
+            project
+                .loyalty
+                .filter(|_| available(rules, game, city, project))
+        })
+        .map_or(0, |loyalty| i64::from(loyalty.half_pressure_per_citizen))
+}
+
+fn selected(game: &Game, city: CityId) -> Option<&str> {
+    match game.cities.get(city)?.production.as_ref()? {
+        Production::Project(key) => Some(key),
+        _ => None,
+    }
 }
 
 pub(crate) fn recurring_yield(

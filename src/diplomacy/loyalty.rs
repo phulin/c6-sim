@@ -43,7 +43,8 @@ pub fn loyalty_change(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 }
 pub fn loyalty_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> LoyaltyBreakdown {
     let counts = crate::civilization::court_love::work_counts(game);
-    loyalty_breakdown_with_works(rules, game, city, &counts, &citizen_pressure(game, city))
+    let pressure = citizen_pressure(rules, game, city);
+    loyalty_breakdown_with_works(rules, game, city, &counts, &pressure)
 }
 fn loyalty_breakdown_with_works(
     rules: &Ruleset,
@@ -175,10 +176,16 @@ fn loyalty_breakdown_with_works(
     out
 }
 /// Pressure scaled by twenty, preserving half-age factors without float arithmetic.
-pub fn citizen_pressure(game: &Game, city: CityId) -> BTreeMap<PlayerId, i64> {
-    citizen_pressure_with_facts(game, city, &crate::culture::DominanceFacts::new(game))
+pub fn citizen_pressure(rules: &Ruleset, game: &Game, city: CityId) -> BTreeMap<PlayerId, i64> {
+    citizen_pressure_with_facts(
+        rules,
+        game,
+        city,
+        &crate::culture::DominanceFacts::new(game),
+    )
 }
 fn citizen_pressure_with_facts(
+    rules: &Ruleset,
     game: &Game,
     city: CityId,
     dominance: &crate::culture::DominanceFacts,
@@ -187,7 +194,7 @@ fn citizen_pressure_with_facts(
         return BTreeMap::new();
     };
     let mut pressure = BTreeMap::new();
-    for (_, source) in game.cities.iter() {
+    for (source_id, source) in game.cities.iter() {
         let Some(p) = game.players.get(source.owner) else {
             continue;
         };
@@ -218,30 +225,16 @@ fn citizen_pressure_with_facts(
             crate::environment::Age::Normal => 2,
             _ => 3,
         };
-        let capital = if p
-            .capital
-            .and_then(|id| game.cities.get(id))
-            .is_some_and(|x| std::ptr::eq(x, source))
-        {
-            2
-        } else {
-            0
-        };
-        let project = if matches!(&source.production,Some(Production::Project(k)) if k=="bread_and_circuses")
-        {
-            2
-        } else {
-            1
-        };
+        let capital = 2 * i64::from(p.capital == Some(source_id));
+        let emergency = i64::from(crate::congress::emergency_loyalty_pressure_delta(
+            game,
+            source.owner,
+        ));
+        let project =
+            crate::production::district_projects::loyalty_pressure(rules, game, source_id);
         let value = i64::from(source.population)
             * i64::from(10 - distance)
-            * i64::from(
-                (factor
-                    + capital
-                    + crate::congress::emergency_loyalty_pressure_delta(game, source.owner))
-                .max(0),
-            )
-            * i64::from(project);
+            * (factor + capital + emergency + project).max(0);
         let value = if dominance.dominates(source.owner, c.owner) {
             value * 125 / 100
         } else {
@@ -269,7 +262,7 @@ pub fn loyalty_growth_percent(game: &Game, city: CityId) -> i32 {
 }
 /// Shared zero-loyalty resolver for upkeep and Foment Unrest.
 pub(crate) fn revolt_at_zero(rules: &Ruleset, game: &mut Game, id: CityId) -> bool {
-    let pressure = citizen_pressure(game, id);
+    let pressure = citizen_pressure(rules, game, id);
     let recipient = crate::civilization::court_love::recipient(rules, game, id, &pressure);
     resolve_revolt(rules, game, id, recipient)
 }
@@ -398,7 +391,7 @@ pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .cities
         .iter()
         .map(|(id, c)| {
-            let pressure = citizen_pressure_with_facts(game, id, &dominance);
+            let pressure = citizen_pressure_with_facts(rules, game, id, &dominance);
             let direct = crate::civilization::court_love::recipient(rules, game, id, &pressure);
             (
                 id,
@@ -515,7 +508,7 @@ pub(super) fn loyalty_breakdowns(
     let dominance = crate::culture::DominanceFacts::new(game);
     cities
         .map(|id| {
-            let pressure = citizen_pressure_with_facts(game, id, &dominance);
+            let pressure = citizen_pressure_with_facts(rules, game, id, &dominance);
             (
                 id,
                 loyalty_breakdown_with_works(rules, game, id, &counts, &pressure),

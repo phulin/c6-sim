@@ -281,7 +281,7 @@ fn levy_decision_frame_only_offers_an_executable_quote() {
 }
 #[test]
 fn low_loyalty_thresholds_and_age_pressure() {
-    let (_, mut g, c) = fixture();
+    let (r, mut g, c) = fixture();
     for (loyalty, yield_penalty, growth_penalty) in [
         (100, 0, 0),
         (76, 0, 0),
@@ -302,14 +302,14 @@ fn low_loyalty_thresholds_and_age_pressure() {
         .entry(PlayerId(0))
         .or_default()
         .age = c6_sim::environment::Age::Dark;
-    let dark = d::citizen_pressure(&g, c)[&PlayerId(0)];
+    let dark = d::citizen_pressure(&r, &g, c)[&PlayerId(0)];
     g.systems
         .environment
         .eras
         .get_mut(&PlayerId(0))
         .unwrap()
         .age = c6_sim::environment::Age::Golden;
-    assert_eq!(d::citizen_pressure(&g, c)[&PlayerId(0)], dark * 3);
+    assert_eq!(d::citizen_pressure(&r, &g, c)[&PlayerId(0)], dark * 3);
 }
 #[test]
 fn building_dependent_envoy_tiers() {

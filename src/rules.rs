@@ -707,10 +707,20 @@ pub struct DistrictProjectEconomy {
     pub base_points: BTreeMap<crate::culture::Class, u32>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct ProjectLoyalty {
+    /// Additional half-units of citizen pressure per citizen while active.
+    pub half_pressure_per_citizen: u8,
+    /// Whole Loyalty points granted to the city on completion.
+    pub completion: u8,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ProjectDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub district_economy: Option<DistrictProjectEconomy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loyalty: Option<ProjectLoyalty>,
     #[serde(default)]
     pub recovery: Option<crate::fortifications::RecoveryProcess>,
     #[serde(default)]

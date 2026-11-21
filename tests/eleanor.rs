@@ -355,7 +355,7 @@ fn cultural_alliance_blocks_citizens_but_work_term_is_separate_profile() {
             boost_elapsed: 0,
         },
     );
-    assert!(!d::citizen_pressure(&game, target).contains_key(&E));
+    assert!(!d::citizen_pressure(&rules, &game, target).contains_key(&E));
     assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, -1);
     game.cities.get_mut(target).unwrap().loyalty = 1;
     // No direct eligibility from Great Works alone when ordinary pressure is suppressed.

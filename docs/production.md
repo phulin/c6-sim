@@ -121,7 +121,7 @@ footprints instead of changing land terrain into water.
 
 ## Repeatable district projects
 
-| Project | During production | Base Great Person points at completion |
+| Project | During production | Completion award |
 | --- | --- | --- |
 | Campus Research Grants | 15% of Production as Science | 10 Scientist |
 | Holy Site Prayers | 15% of Production as Faith and double passive pressure from the city's majority religion | 10 Prophet |
@@ -130,8 +130,10 @@ footprints instead of changing land terrain into water.
 | Encampment Training | 15% of Production as Gold | 10 General |
 | Harbor Shipping | 15% of Production as Gold | 10 Admiral |
 | Industrial Zone Logistics | Full city Power | 10 Engineer |
+| Bread and Circuses | +0.5 Loyalty pressure per citizen | +20 local Loyalty |
+| Bread and Circuses (Coastal) | +1 Loyalty pressure per citizen | +20 local Loyalty |
 
-The active order uses the city's positive Production rate for that turn,
+A project that converts Production uses the city's positive rate for that turn,
 including project bonuses. The city gains the extra yield alongside full work
 on the project. A queued or interrupted project keeps any invested work. Chops,
 Production grants, and carried overflow contribute to completion without another
@@ -147,12 +149,27 @@ order. Trade routes and religious units use their own pressure calculations.
 [Gathering Storm Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/wonders/project_enhance_district_holy_site/),
 [religious pressure](https://civilization.fandom.com/wiki/Religion_%28Civ6%29#Conversion_by_Religious_Pressure).
 
+Bread and Circuses requires an operational Entertainment Complex, and Bread
+and Circuses (Coastal) requires an operational Water Park. District replacements
+qualify. The active order adds pressure in the city and within nine tiles,
+losing 10% of its local contribution per tile. The simulator adds this pressure
+to the source city's age, capital, and emergency weights before applying
+distance and cultural dominance. Round settlement uses the selected order
+after Production, including an eligible queued copy that just became active.
+Completion grants Loyalty immediately, up to 100. The land rate follows its
+Gathering Storm project text. The Coastal rate uses its Rise and Fall project
+text as the simulator's Gathering Storm approximation. General Loyalty guides
+also describe a profile that doubles population for both projects.
+[Land project](https://www.civilopedia.net/en-US/gathering-storm/wonders/project_bread_and_circuses/),
+[Coastal project](https://www.civilopedia.net/en-US/rise-and-fall/wonders/project_water_bread_and_circuses/),
+[Loyalty reference](https://civilization.fandom.com/wiki/Loyalty_%28Civ6%29).
+
 Development is the greater of the player's completed fractions of the
 Technology and Civics trees. Each known research node counts once. The base
 cost is 25 Production. The simulator approximates progression as
 `25 × (1 + 14 × development)` before applying Game Speed, matching the reported
 25 to 375 range on Standard speed. The live price updates as the player
-completes research, including during active work. Completion awards
+completes research, including during active work. Great Person awards use
 `base points × (1 + 7 × development)`, rounded down to whole points at every
 Game Speed. Patronage applies by class before earned points enter the race or
 convert to Faith through the ordinary Great Person rules.

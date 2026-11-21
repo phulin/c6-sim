@@ -1762,7 +1762,14 @@ pub(super) fn complete_production(
                 d.completion_yields.science,
                 d.completion_yields.culture,
             );
-            game.cities.get_mut(city).unwrap().food += d.completion_yields.food;
+            let c = game.cities.get_mut(city).unwrap();
+            c.food += d.completion_yields.food;
+            if let Some(loyalty) = d.loyalty {
+                c.loyalty = c
+                    .loyalty
+                    .saturating_add(i32::from(loyalty.completion))
+                    .clamp(0, 100);
+            }
             crate::production::add(rules, game, city, d.completion_yields.production)
                 .expect("valid production bank");
             if let Some(project) = crate::space_race::SpaceProject::from_key(&k) {
