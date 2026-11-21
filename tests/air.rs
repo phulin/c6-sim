@@ -566,6 +566,73 @@ fn airlift_advertised(r: &Ruleset, g: &Game, order: &Command) -> bool {
 }
 
 #[test]
+fn airlift_covers_both_city_center_neighborhoods_without_duplicate_orders() {
+    use c6_sim::{
+        action_space::{self, ActionFamily},
+        engine::{Command as EngineCommand, Simulator},
+        systems::SystemCommand,
+    };
+
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let source = airport(&mut game, 0, 2, 4);
+    let destination = airport(&mut game, 0, 8, 10);
+    let soldier = unit(&mut game, 0, "warrior", 1);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("rapid_deployment".into());
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+
+    // Both endpoints are adjacent to their City Center and three hexes from the Aerodrome.
+    let order = airlift_order(soldier, destination, 7);
+    let center = airlift_order(soldier, destination, 8);
+    let overlap = airlift_order(soldier, destination, 9);
+    let choices = air::legal_commands(&rules, &game, actor);
+    let observation = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    let space = action_space::from_observation(&rules, &observation);
+    for expected in [&order, &center, &overlap] {
+        assert_eq!(
+            choices.iter().filter(|choice| *choice == expected).count(),
+            1
+        );
+        let advertised = space
+            .families
+            .iter()
+            .filter_map(|family| match &family.choices {
+                ActionFamily::Air(choices) => Some(choices),
+                _ => None,
+            });
+        assert_eq!(
+            advertised
+                .flatten()
+                .filter(|choice| *choice == expected)
+                .count(),
+            1
+        );
+        assert!(air::validate(&rules, &game, actor, expected).is_ok());
+    }
+
+    let same_airport = airlift_order(soldier, source, 2);
+    assert!(!choices.contains(&same_airport));
+    assert!(air::validate(&rules, &game, actor, &same_airport).is_err());
+
+    let mut direct = game.clone();
+    air::apply(&rules, &mut direct, actor, order.clone());
+    assert_eq!(direct.units.get(soldier).unwrap().plot, PlotId(7));
+
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    sim.execute(actor, EngineCommand::System(SystemCommand::Air(order)))
+        .unwrap();
+    assert_eq!(sim.game.units.get(soldier).unwrap().plot, PlotId(7));
+}
+
+#[test]
 fn airlift_is_discovered_and_transports_a_linked_land_pair_with_fractional_movement() {
     use c6_sim::{
         MovementPoints,

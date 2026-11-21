@@ -7,18 +7,28 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
-#[derive(Clone, Copy)]
 struct Airport {
-    district: PlotId,
-    city: PlotId,
+    plots: Vec<PlotId>,
 }
 
 impl Airport {
-    fn operational(district: &District, city: PlotId) -> Option<Self> {
-        (district.kind == "aerodrome" && district.building_operational("airport")).then_some(Self {
-            district: district.plot,
-            city,
-        })
+    fn operational(district: &District, city: PlotId, geometry: HexGeometry) -> Option<Self> {
+        if district.kind != "aerodrome" || !district.building_operational("airport") {
+            return None;
+        }
+
+        let mut plots = Vec::with_capacity(14);
+        for center in [district.plot, city] {
+            if geometry.hex(center).is_none() {
+                continue;
+            }
+            for plot in std::iter::once(center).chain(geometry.neighbors(center)) {
+                if !plots.contains(&plot) {
+                    plots.push(plot);
+                }
+            }
+        }
+        Some(Self { plots })
     }
 }
 
@@ -29,7 +39,6 @@ enum View<'a> {
 
 struct Network<'a> {
     actor: PlayerId,
-    geometry: HexGeometry,
     airports: BTreeMap<DistrictId, Airport>,
     view: View<'a>,
 }
@@ -40,15 +49,15 @@ impl<'a> Network<'a> {
         if !player.alive || !player.civics.contains("rapid_deployment") {
             return None;
         }
+        let geometry = game.board.geometry();
         Some(Self {
             actor,
-            geometry: game.board.geometry(),
             airports: game
                 .districts
                 .iter()
                 .filter_map(|(id, d)| {
                     let city = game.cities.get(d.city).filter(|c| c.owner == actor)?;
-                    Airport::operational(d, city.plot).map(|airport| (id, airport))
+                    Airport::operational(d, city.plot, geometry).map(|airport| (id, airport))
                 })
                 .collect(),
             view: View::Game(game),
@@ -59,9 +68,9 @@ impl<'a> Network<'a> {
         if !o.player.alive || !o.player.civics.contains("rapid_deployment") {
             return None;
         }
+        let geometry = HexGeometry::new(o.width, o.height, o.wrap_x)?;
         Some(Self {
             actor: o.player_id,
-            geometry: HexGeometry::new(o.width, o.height, o.wrap_x)?,
             airports: o
                 .owned_districts
                 .iter()
@@ -70,15 +79,11 @@ impl<'a> Network<'a> {
                         .cities
                         .iter()
                         .find(|(city_id, city)| *city_id == d.city && city.owner == o.player_id)?;
-                    Airport::operational(d, city.plot).map(|airport| (*id, airport))
+                    Airport::operational(d, city.plot, geometry).map(|airport| (*id, airport))
                 })
                 .collect(),
             view: View::Observation(o),
         })
-    }
-
-    fn near(&self, a: PlotId, b: PlotId) -> bool {
-        self.geometry.distance(a, b).is_some_and(|d| d <= 1)
     }
 
     fn ready(&self, rules: &Ruleset, id: UnitId) -> Option<(&Unit, UnitClass, Option<UnitId>)> {
@@ -200,16 +205,16 @@ impl<'a> Network<'a> {
             .airports
             .get(&airport)
             .ok_or("airlift requires an owned, operational destination Airport")?;
-        if !self.airports.iter().any(|(id, source)| {
-            *id != airport
-                && (self.near(mover.plot, source.district) || self.near(mover.plot, source.city))
-        }) {
+        if !self
+            .airports
+            .iter()
+            .any(|(id, source)| *id != airport && source.plots.contains(&mover.plot))
+        {
             return Err("airlift requires a different owned, operational Airport near departure");
         }
-        if mover.plot == plot || !self.near(destination.district, plot) || !self.landing_known(plot)
-        {
+        if mover.plot == plot || !destination.plots.contains(&plot) || !self.landing_known(plot) {
             return Err(
-                "airlift requires a visible, passable landing tile at or next to the destination Aerodrome",
+                "airlift requires a visible, passable landing tile at or next to the destination Aerodrome or City Center",
             );
         }
         let mut plan = Assessment {
@@ -246,10 +251,7 @@ impl<'a> Network<'a> {
             let departure: BTreeSet<_> = self
                 .airports
                 .iter()
-                .filter_map(|(id, source)| {
-                    (self.near(mover.plot, source.district) || self.near(mover.plot, source.city))
-                        .then_some(*id)
-                })
+                .filter_map(|(id, source)| source.plots.contains(&mover.plot).then_some(*id))
                 .collect();
             if departure.is_empty() {
                 continue;
@@ -258,9 +260,7 @@ impl<'a> Network<'a> {
                 if departure.len() == 1 && departure.contains(&airport) {
                     continue;
                 }
-                for plot in std::iter::once(destination.district)
-                    .chain(self.geometry.neighbors(destination.district))
-                {
+                for &plot in &destination.plots {
                     if self.assess(rules, unit, airport, plot).is_ok() {
                         commands.push(Command::Airlift {
                             unit,
