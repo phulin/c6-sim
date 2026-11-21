@@ -1463,6 +1463,240 @@ fn open_borders_terms() -> Terms {
 }
 
 #[test]
+fn checked_war_declaration_expels_only_the_aggressors_nonexempt_surface_units() {
+    use c6_sim::{query, trade};
+
+    let (rules, mut game) = border_expiry_fixture();
+    let (attacker, defender) = (PlayerId(0), PlayerId(1));
+    for plot in [8, 9, 10, 11] {
+        border_plot(&mut game, plot, Some(defender), Terrain::Grassland);
+    }
+    border_plot(&mut game, 12, None, Terrain::Grassland);
+    border_plot(&mut game, 15, None, Terrain::Grassland);
+    border_plot(&mut game, 17, Some(attacker), Terrain::Grassland);
+    border_plot(&mut game, 18, Some(attacker), Terrain::Grassland);
+    let origin = city(&mut game, attacker, PlotId(18), 2);
+    let destination = city(&mut game, defender, PlotId(10), 2);
+    let warrior = border_unit(&mut game, attacker, 8, "warrior");
+    let missionary = border_unit(&mut game, attacker, 11, "missionary");
+    let spy = border_unit(&mut game, attacker, 10, "spy");
+    let defender_unit = border_unit(&mut game, defender, 17, "warrior");
+    let idle_trader = border_unit(&mut game, attacker, 11, "trader");
+    let trader = border_unit(&mut game, attacker, 9, "trader");
+    let route = game.trade_routes.insert(trade::TradeRoute {
+        owner: attacker,
+        origin,
+        destination,
+        trader,
+        path: vec![PlotId(18), PlotId(9), PlotId(10)],
+        path_domains: vec![],
+        path_index: 1,
+        returning: false,
+        elapsed_turns: 1,
+    });
+    let prepared = game.units.get_mut(warrior).unwrap();
+    prepared.fortified = true;
+    prepared.fortified_turns = 2;
+    prepared.standing_order = StandingOrder::MoveTo {
+        destination: PlotId(9),
+    };
+    let movement = prepared.movement;
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        defender,
+        attacker,
+        open_borders_terms(),
+        open_borders_terms(),
+        30,
+    );
+
+    let rng = game.rng.clone();
+    let events = d::apply_checked(
+        &rules,
+        &mut game,
+        attacker,
+        Command::DeclareWar {
+            target: defender,
+            casus_belli: CasusBelli::Surprise,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        events,
+        [
+            "Diplomatic action completed",
+            "A unit was expelled after a war declaration",
+            "A unit was expelled after a war declaration",
+        ]
+    );
+    assert!(c6_sim::systems::is_at_war(&game, attacker, defender));
+    assert!(!d::has_open_borders(&rules, &game, defender, attacker));
+    let relocated = game.units.get(warrior).unwrap();
+    assert_eq!(relocated.plot, PlotId(15));
+    assert_eq!(relocated.movement, movement);
+    assert_eq!(relocated.attacks_remaining, 1);
+    assert!(relocated.needs_orders());
+    assert!(!relocated.fortified);
+    assert_eq!(relocated.fortified_turns, 0);
+    assert_eq!(game.units.get(missionary).unwrap().plot, PlotId(11));
+    assert_eq!(game.units.get(spy).unwrap().plot, PlotId(10));
+    assert_eq!(game.units.get(defender_unit).unwrap().plot, PlotId(17));
+    assert_eq!(game.units.get(idle_trader).unwrap().plot, PlotId(12));
+    assert!(!game.trade_routes.contains(route));
+    let returned = game.units.get(trader).unwrap();
+    assert_eq!(returned.plot, PlotId(18));
+    assert_eq!(returned.movement, c6_sim::MovementPoints::ZERO);
+    assert_eq!(game.rng, rng);
+    assert_eq!(game.board.distance(relocated.plot, PlotId(8)), Some(1));
+    assert!(query::can_enter(&rules, &game, warrior, PlotId(8)));
+}
+
+#[test]
+fn war_declaration_preserves_early_staging_and_reports_a_blocked_landing() {
+    let (rules, mut game) = border_expiry_fixture();
+    let (attacker, defender) = (PlayerId(0), PlayerId(1));
+    for plot in [8, 9] {
+        border_plot(&mut game, plot, Some(defender), Terrain::Coast);
+    }
+    border_plot(&mut game, 15, None, Terrain::Grassland);
+    let galley = border_unit(&mut game, attacker, 8, "galley");
+    let declaration = Command::DeclareWar {
+        target: defender,
+        casus_belli: CasusBelli::Surprise,
+    };
+    let mut early = game.clone();
+    early
+        .players
+        .get_mut(defender)
+        .unwrap()
+        .civics
+        .remove("early_empire");
+    let events = d::apply_checked(&rules, &mut early, attacker, declaration.clone()).unwrap();
+    assert_eq!(events, ["Diplomatic action completed"]);
+    assert_eq!(early.units.get(galley).unwrap().plot, PlotId(8));
+
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        defender,
+        attacker,
+        open_borders_terms(),
+        Terms::default(),
+        30,
+    );
+    let events = d::apply_checked(&rules, &mut game, attacker, declaration).unwrap();
+    assert_eq!(
+        events,
+        [
+            "Diplomatic action completed",
+            "War declaration left no legal tile for a displaced unit",
+        ]
+    );
+    assert!(c6_sim::systems::is_at_war(&game, attacker, defender));
+    assert_eq!(game.units.get(galley).unwrap().plot, PlotId(8));
+}
+
+#[test]
+fn accepted_joint_war_expels_only_newly_declaring_partners() {
+    let (rules, mut game) = border_expiry_fixture();
+    let (first, second, defender) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    game.players.get_mut(defender).unwrap().kind = PlayerKind::Major;
+    let next_defender = game
+        .players
+        .insert(game.players.get(defender).unwrap().clone());
+    border_plot(&mut game, 0, Some(next_defender), Terrain::Grassland);
+    for plot in [8, 9] {
+        border_plot(&mut game, plot, Some(defender), Terrain::Grassland);
+    }
+    for plot in [15, 17] {
+        border_plot(&mut game, plot, None, Terrain::Grassland);
+    }
+    let first_unit = border_unit(&mut game, first, 8, "warrior");
+    let second_unit = border_unit(&mut game, second, 9, "warrior");
+    for partner in [first, second] {
+        let player = game.players.get_mut(partner).unwrap();
+        player.civics.insert("foreign_trade".into());
+        player.met.insert(next_defender);
+        accept_border_agreement(
+            &rules,
+            &mut game,
+            defender,
+            partner,
+            open_borders_terms(),
+            Terms::default(),
+            30,
+        );
+    }
+    act(
+        &rules,
+        &mut game,
+        first,
+        Command::Denounce { target: defender },
+    );
+    act(
+        &rules,
+        &mut game,
+        first,
+        Command::Denounce {
+            target: next_defender,
+        },
+    );
+    game.turn = 5;
+
+    for second_at_war in [false, true] {
+        let mut game = game.clone();
+        if second_at_war {
+            game.diplomacy.relation_mut(second, defender).at_war = true;
+        }
+        let terms = Terms {
+            joint_wars: vec![defender, next_defender],
+            ..Terms::default()
+        };
+        let offer = game.systems.diplomacy.offers.len() as u32;
+        act(
+            &rules,
+            &mut game,
+            first,
+            Command::Propose {
+                target: second,
+                give: terms.clone(),
+                receive: terms,
+                duration: 30,
+            },
+        );
+        assert_eq!(game.units.get(first_unit).unwrap().plot, PlotId(8));
+        assert_eq!(game.units.get(second_unit).unwrap().plot, PlotId(9));
+        let events = d::apply_checked(
+            &rules,
+            &mut game,
+            second,
+            Command::Respond {
+                offer,
+                accept: true,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            events
+                .iter()
+                .filter(|&event| event == "A unit was expelled after a war declaration")
+                .count(),
+            if second_at_war { 1 } else { 2 }
+        );
+        assert_eq!(game.units.get(first_unit).unwrap().plot, PlotId(15));
+        let second_plot = if second_at_war { PlotId(9) } else { PlotId(17) };
+        assert_eq!(game.units.get(second_unit).unwrap().plot, second_plot);
+        assert!(c6_sim::systems::is_at_war(&game, first, defender));
+        assert!(c6_sim::systems::is_at_war(&game, second, defender));
+        assert!(c6_sim::systems::is_at_war(&game, first, next_defender));
+        assert!(c6_sim::systems::is_at_war(&game, second, next_defender));
+    }
+}
+
+#[test]
 fn early_empire_completion_enforces_the_researchers_borders_before_the_next_decision() {
     use c6_sim::{
         engine::{Command as EngineCommand, Error as EngineError, ResolutionPhase, Simulator},

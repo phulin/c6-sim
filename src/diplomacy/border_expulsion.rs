@@ -1,8 +1,11 @@
 use crate::{
     air::{Aircraft, Base},
     ids::{PlayerId, PlotId, UnitId},
-    model::Game,
-    query::{self, movement::territorial_entry_allowed},
+    model::{Game, Unit},
+    query::{
+        self,
+        movement::{territorial_entry_allowed, unit_ignores_closed_borders},
+    },
     rules::{Domain, Ruleset, UnitClass},
     tactics,
 };
@@ -12,27 +15,52 @@ pub(super) enum AccessLoss<'a> {
     ExpiredAgreements(&'a BTreeSet<(PlayerId, PlayerId)>),
     EarlyEmpire(PlayerId),
     CityTransfer(&'a BTreeSet<PlotId>),
+    DeclaredWars(&'a BTreeSet<(PlayerId, PlayerId)>),
 }
 
 impl AccessLoss<'_> {
     fn affects(&self, plot: PlotId, owner: PlayerId, visitor: PlayerId) -> bool {
         match self {
-            Self::ExpiredAgreements(grants) => grants.contains(&(owner, visitor)),
+            Self::ExpiredAgreements(pairs) | Self::DeclaredWars(pairs) => {
+                pairs.contains(&(owner, visitor))
+            }
             Self::EarlyEmpire(border_owner) => owner == *border_owner && visitor != owner,
             Self::CityTransfer(plots) => plots.contains(&plot) && visitor != owner,
         }
     }
 
-    // Outside the deal footprint, a destination uses regular wartime entry.
-    fn hostile_on_transferred_plot(
+    fn requires_displacement(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        id: UnitId,
+        unit: &Unit,
+        owner: PlayerId,
+    ) -> bool {
+        if matches!(self, Self::DeclaredWars(_)) {
+            let class = rules.units[&unit.kind].class;
+            return !unit_ignores_closed_borders(rules, game, unit, class);
+        }
+        self.forbids_landing(game, unit.plot, owner, unit.owner)
+            || !territorial_entry_allowed(rules, game, id, Some(owner))
+    }
+
+    // These restrictions apply only to the forced landing. Ordinary entry
+    // into enemy territory is legal once the war has begun.
+    fn forbids_landing(
         &self,
         game: &Game,
         plot: PlotId,
         owner: PlayerId,
         visitor: PlayerId,
     ) -> bool {
-        matches!(self, Self::CityTransfer(plots) if plots.contains(&plot))
-            && crate::systems::is_at_war(game, owner, visitor)
+        match self {
+            Self::DeclaredWars(pairs) => pairs.contains(&(owner, visitor)),
+            Self::CityTransfer(plots) => {
+                plots.contains(&plot) && crate::systems::is_at_war(game, owner, visitor)
+            }
+            _ => false,
+        }
     }
 }
 
@@ -58,6 +86,11 @@ pub(super) fn relocate(
             "A unit was expelled after a city transfer",
             "City transfer left no legal tile for a displaced unit",
         ),
+        AccessLoss::DeclaredWars(pairs) if pairs.is_empty() => return,
+        AccessLoss::DeclaredWars(_) => (
+            "A unit was expelled after a war declaration",
+            "War declaration left no legal tile for a displaced unit",
+        ),
     };
     let mut displaced: BTreeSet<_> = game
         .units
@@ -69,8 +102,7 @@ pub(super) fn relocate(
                 && crate::unit_orders::has_route_domain(rules, unit)
                 && !crate::trade::is_active_trader(game, id)
                 && (!matches!(loss, AccessLoss::CityTransfer(_)) || unit.kind != "trader")
-                && (loss.hostile_on_transferred_plot(game, unit.plot, owner, unit.owner)
-                    || !territorial_entry_allowed(rules, game, id, Some(owner))))
+                && loss.requires_displacement(rules, game, id, unit, owner))
             .then_some(id)
         })
         .collect();
@@ -174,7 +206,7 @@ fn legal_landing(
         || !territorial_entry_allowed(rules, game, id, tile.owner)
         || tile
             .owner
-            .is_some_and(|owner| loss.hostile_on_transferred_plot(game, to, owner, unit.owner))
+            .is_some_and(|owner| loss.forbids_landing(game, to, owner, unit.owner))
         || crate::fortifications::blocks_entry(game, unit.owner, to)
         || tile
             .city

@@ -703,7 +703,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
         Command::DeclareWar {
             target,
             casus_belli,
-        } => declare_war(_rules, game, actor, target, casus_belli),
+        } => return declare_war(_rules, game, actor, target, casus_belli),
         Command::AppointGovernor { kind, city } => {
             unassign_city_governor(game, actor, city, kind);
             let turn = game.turn;

@@ -403,16 +403,13 @@ pub(crate) fn territorial_entry_allowed(
     let Some(def) = rules.units.get(&unit.kind) else {
         return false;
     };
-    let exempt = ignores_closed_borders(&unit.kind, def.class)
-        || unit.kind == "archaeologist"
-            && crate::ordinary_content::archaeologist_open_borders(rules, game, unit.owner);
     border_permission(
         owner.is_none_or(|owner| owner == unit.owner),
         owner.is_some_and(|owner| crate::systems::is_at_war(game, unit.owner, owner)),
         owner.is_some_and(|owner| {
             crate::diplomacy::has_open_borders(rules, game, owner, unit.owner)
         }),
-        exempt,
+        unit_ignores_closed_borders(rules, game, unit, def.class),
     )
 }
 
@@ -445,6 +442,17 @@ pub(crate) fn observed_territorial_entry_allowed(
 
 pub(crate) fn ignores_closed_borders(kind: &str, class: UnitClass) -> bool {
     kind == "rock_band" || class == UnitClass::Religious && kind != "inquisitor"
+}
+
+pub(crate) fn unit_ignores_closed_borders(
+    rules: &Ruleset,
+    game: &Game,
+    unit: &Unit,
+    class: UnitClass,
+) -> bool {
+    ignores_closed_borders(&unit.kind, class)
+        || unit.kind == "archaeologist"
+            && crate::ordinary_content::archaeologist_open_borders(rules, game, unit.owner)
 }
 
 fn member_cost(

@@ -525,6 +525,7 @@ pub(super) fn accept_offer(
     if offer.give.peace {
         settle_occupations(game, &offer);
     }
+    let mut declared_wars = BTreeSet::new();
     for ((from, to, terms), gold_cost) in [
         (offer.proposer, offer.target, offer.give),
         (offer.target, offer.proposer, offer.receive),
@@ -549,7 +550,7 @@ pub(super) fn accept_offer(
             record_gossip(game, from, GossipKind::Peace { target: to }, 0);
             reduce_war_weariness(game, from, 2000);
         }
-        apply_extended_terms(
+        declared_wars.extend(apply_extended_terms(
             rules,
             &declaration_exemptions,
             game,
@@ -557,7 +558,7 @@ pub(super) fn accept_offer(
             to,
             &terms,
             until,
-        );
+        ));
         let r = game.diplomacy.relation_mut(from, to);
         if terms.peace {
             r.at_war = false;
@@ -588,13 +589,22 @@ pub(super) fn accept_offer(
             );
         }
     }
-    if transferred_plots.is_empty() {
-        return super::finish_action(rules, game);
-    }
     // Each transfer has already evacuated fixed air bases. Settle any lost
     // luxury sources before checking which territorial permissions survive.
-    let mut events = reconcile_luxury_leases(rules, game);
+    let mut events = if transferred_plots.is_empty() {
+        vec![]
+    } else {
+        reconcile_luxury_leases(rules, game)
+    };
     events.extend(super::finish_action(rules, game));
+    // Place both partners' units against the completed deal. A unit cannot
+    // land inside a different border it must also leave under this offer.
+    super::border_expulsion::relocate(
+        rules,
+        game,
+        super::border_expulsion::AccessLoss::DeclaredWars(&declared_wars),
+        &mut events,
+    );
     super::border_expulsion::relocate(
         rules,
         game,
@@ -632,17 +642,49 @@ pub(super) fn declare_war(
     actor: PlayerId,
     target: PlayerId,
     casus_belli: CasusBelli,
-) {
+) -> Vec<String> {
     let exempt = crate::civilization::enkidu::declaration_exempt(rules, game, actor, target);
+    let declared_wars = begin_offensive_war(game, actor, target, casus_belli, exempt)
+        .into_iter()
+        .collect();
+    let mut events = super::finish_action(rules, game);
+    super::border_expulsion::relocate(
+        rules,
+        game,
+        super::border_expulsion::AccessLoss::DeclaredWars(&declared_wars),
+        &mut events,
+    );
+    events
+}
+
+/// Return the territorial owner and visitor for a newly hostile major border.
+fn begin_offensive_war(
+    game: &mut Game,
+    actor: PlayerId,
+    target: PlayerId,
+    casus_belli: CasusBelli,
+    enkidu_exempt: bool,
+) -> Option<(PlayerId, PlayerId)> {
+    if crate::systems::is_at_war(game, actor, target) {
+        return None;
+    }
+    let expels_units = game
+        .players
+        .get(actor)
+        .is_some_and(|player| player.kind == PlayerKind::Major)
+        && game.players.get(target).is_some_and(|player| {
+            player.kind == PlayerKind::Major && player.civics.contains("early_empire")
+        });
     begin_war(
         game,
         actor,
         target,
         WarDeclaration::Offensive {
             casus_belli,
-            enkidu_exempt: exempt,
+            enkidu_exempt,
         },
     );
+    expels_units.then_some((target, actor))
 }
 
 #[derive(Clone, Copy)]
@@ -1232,7 +1274,7 @@ fn apply_extended_terms(
     to: PlayerId,
     t: &Terms,
     until: u32,
-) {
+) -> Vec<(PlayerId, PlayerId)> {
     if t.embassy || t.delegation {
         if let Some(plot) = game
             .players
@@ -1269,21 +1311,15 @@ fn apply_extended_terms(
     for spy in &t.prisoners {
         crate::espionage::return_home(game, *spy);
     }
-    for &target in &t.joint_wars {
-        if !crate::systems::is_at_war(game, from, target) {
+    let declared_wars = t
+        .joint_wars
+        .iter()
+        .filter_map(|&target| {
             let casus = joint_casus(game, t, from, to, target);
             let exempt = declaration_exemptions[&(from, target)];
-            begin_war(
-                game,
-                from,
-                target,
-                WarDeclaration::Offensive {
-                    casus_belli: casus,
-                    enkidu_exempt: exempt,
-                },
-            );
-        }
-    }
+            begin_offensive_war(game, from, target, casus, exempt)
+        })
+        .collect();
     if let Some(kind) = t.alliance {
         record_gossip(game, from, GossipKind::Alliance { target: to, kind }, 0);
         let a = game
@@ -1302,6 +1338,7 @@ fn apply_extended_terms(
         a.kind = kind;
         a.until = until;
     }
+    declared_wars
 }
 /// Cancel both ongoing baskets when a promised domestic luxury source is lost.
 /// Completed immediate payments are retained; unrelated agreements remain active.
