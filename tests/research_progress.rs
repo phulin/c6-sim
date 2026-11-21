@@ -3,11 +3,12 @@ use std::sync::Arc;
 use c6_sim::{
     Simulator,
     civilization::CivilizationSelection,
-    engine::{Command, GameEvent, grant_research},
+    engine::{Command, GameEvent, Obligation, grant_research},
     ids::PlayerId,
     model::Era,
+    policy::DecisionFrame,
     query,
-    research::{self, ResearchKind::*},
+    research::{self, ResearchKind, ResearchKind::*},
     rules::Ruleset,
     setup::{GameConfig, new_game_with_roster},
 };
@@ -43,6 +44,355 @@ fn choose_tech(sim: &mut Simulator, actor: PlayerId, key: &str) {
         },
     )
     .unwrap();
+}
+
+fn destination(kind: ResearchKind, key: &str) -> Command {
+    Command::ChooseResearchDestination {
+        kind,
+        destination: key.into(),
+    }
+}
+
+fn tree(frame: &DecisionFrame, kind: ResearchKind) -> &research::planning::Graph {
+    frame
+        .observation()
+        .domains
+        .research_trees
+        .as_ref()
+        .unwrap()
+        .track(kind)
+}
+
+#[test]
+fn destination_preview_shares_prerequisites_and_quotes_banked_work() {
+    let mut sim = simulator();
+    let actor = sim.game.active_player;
+    research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 123).unwrap();
+    research::grant_boost(&sim.rules, &mut sim.game, actor, "wheel", Technology).unwrap();
+
+    let frame = sim.decision_frame().unwrap();
+    let plan = tree(&frame, Technology).plan("machinery").unwrap();
+    let keys = [
+        "mining",
+        "bronze_working",
+        "iron_working",
+        "wheel",
+        "engineering",
+        "machinery",
+    ];
+    assert!(plan.steps.iter().map(|step| step.key.as_str()).eq(keys));
+    let cost: i64 = keys
+        .into_iter()
+        .map(|key| {
+            i64::from(
+                research::remaining_cost(&sim.rules, &sim.game, actor, Technology, key).unwrap(),
+            )
+        })
+        .sum();
+    assert_eq!(plan.remaining_ordinary_cost, cost - 123);
+    assert_eq!(
+        plan.steps[3].remaining_cost,
+        sim.rules.technologies["wheel"].cost * 60 / 100
+    );
+    let choose_destination = destination(Technology, "machinery");
+    assert!(frame.action_space().contains(&choose_destination));
+    assert!(c6_sim::action_space::resolves(
+        &Obligation::Research,
+        &choose_destination
+    ));
+    assert!(!c6_sim::action_space::resolves(
+        &Obligation::Civic,
+        &choose_destination
+    ));
+    assert!(sim.validate(actor, &choose_destination).is_ok());
+    assert!(
+        sim.validate(
+            actor,
+            &Command::ChooseResearch {
+                technology: "machinery".into(),
+            },
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn destination_survives_snapshot_and_advances_at_the_next_ordinary_credit() {
+    let mut sim = simulator();
+    let actor = sim.game.active_player;
+    let pottery = sim.rules.technologies["pottery"].cost;
+    let writing = sim.rules.technologies["writing"].cost;
+    research::credit_income(
+        &sim.rules,
+        &mut sim.game,
+        actor,
+        Technology,
+        pottery + writing + 17,
+    )
+    .unwrap();
+
+    let first = sim
+        .execute(actor, destination(Technology, "writing"))
+        .unwrap();
+    let track = &sim.game.players.get(actor).unwrap().research;
+    assert_eq!(track.destination.as_deref(), Some("writing"));
+    assert_eq!(track.selected.as_deref(), Some("writing"));
+    assert_eq!(track.invested("writing"), 0);
+    assert_eq!(track.overflow, writing + 17);
+    assert!(
+        first
+            .events
+            .iter()
+            .any(|event| event == "Researched pottery")
+    );
+    assert!(
+        !first
+            .events
+            .iter()
+            .any(|event| event == "Researched writing")
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    for run in [&mut sim, &mut replay] {
+        research::credit_income(&run.rules, &mut run.game, actor, Technology, 0).unwrap();
+        let report = run
+            .execute(actor, destination(Technology, "bronze_working"))
+            .unwrap();
+        let track = &run.game.players.get(actor).unwrap().research;
+        assert_eq!(track.destination.as_deref(), Some("bronze_working"));
+        assert_eq!(track.selected.as_deref(), Some("mining"));
+        assert_eq!(track.invested("mining"), 17);
+        assert_eq!(track.overflow, 0);
+        assert!(
+            report
+                .events
+                .iter()
+                .any(|event| event == "Researched writing")
+        );
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+}
+
+#[test]
+fn replacing_cancelling_and_switching_destinations_preserves_item_work() {
+    let mut sim = simulator();
+    let actor = sim.game.active_player;
+    sim.execute(actor, destination(Technology, "writing"))
+        .unwrap();
+    research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 600).unwrap();
+    sim.execute(actor, destination(Technology, "archery"))
+        .unwrap();
+    research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 700).unwrap();
+
+    let cancel = Command::CancelResearchDestination { kind: Technology };
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&cancel));
+    assert!(
+        !frame
+            .action_space()
+            .contains(&destination(Technology, "archery"))
+    );
+    sim.execute(actor, cancel.clone()).unwrap();
+    assert!(sim.validate(actor, &cancel).is_err());
+    let track = &sim.game.players.get(actor).unwrap().research;
+    assert!(track.destination.is_none());
+    assert_eq!(track.selected.as_deref(), Some("animal_husbandry"));
+    assert_eq!(track.invested("animal_husbandry"), 700);
+    assert_eq!(track.invested("pottery"), 600);
+
+    sim.execute(actor, destination(Technology, "writing"))
+        .unwrap();
+    assert_eq!(
+        sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .research
+            .selected
+            .as_deref(),
+        Some("pottery")
+    );
+    choose_tech(&mut sim, actor, "mining");
+    let track = &sim.game.players.get(actor).unwrap().research;
+    assert!(track.destination.is_none());
+    assert_eq!(track.selected.as_deref(), Some("mining"));
+    assert_eq!(track.invested("pottery"), 600);
+    assert_eq!(track.invested("animal_husbandry"), 700);
+}
+
+#[test]
+fn completion_by_eureka_and_scripted_grant_updates_the_destination() {
+    let mut sim = simulator();
+    let actor = sim.game.active_player;
+    sim.execute(actor, destination(Technology, "machinery"))
+        .unwrap();
+    let mining = sim.rules.technologies["mining"].cost;
+    research::credit_income(
+        &sim.rules,
+        &mut sim.game,
+        actor,
+        Technology,
+        mining * 60 / 100,
+    )
+    .unwrap();
+    research::grant_boost(&sim.rules, &mut sim.game, actor, "mining", Technology).unwrap();
+    let track = &sim.game.players.get(actor).unwrap().research;
+    assert_eq!(track.selected.as_deref(), Some("bronze_working"));
+
+    research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 500).unwrap();
+    grant_research(&sim.rules, &mut sim.game, actor, "engineering", false).unwrap();
+    let player = sim.game.players.get(actor).unwrap();
+    let plan =
+        research::planning::plan(&sim.rules, &sim.game, player, Technology, "machinery").unwrap();
+    assert!(plan.steps.iter().map(|step| step.key.as_str()).eq([
+        "bronze_working",
+        "iron_working",
+        "machinery"
+    ]));
+
+    grant_research(&sim.rules, &mut sim.game, actor, "machinery", false).unwrap();
+    let track = &sim.game.players.get(actor).unwrap().research;
+    assert!(track.destination.is_none());
+    assert!(track.selected.is_none());
+    assert_eq!(track.invested("bronze_working"), 500);
+}
+
+#[test]
+fn civic_destination_uses_the_existing_free_civic_credit() {
+    let mut sim = simulator();
+    let actor = sim.game.active_player;
+    let civic = destination(Civic, "early_empire");
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&civic));
+    assert!(c6_sim::action_space::resolves(&Obligation::Civic, &civic));
+    assert!(!c6_sim::action_space::resolves(
+        &Obligation::Research,
+        &civic
+    ));
+    assert!(
+        tree(&frame, Civic)
+            .plan("early_empire")
+            .unwrap()
+            .steps
+            .iter()
+            .map(|step| step.key.as_str())
+            .eq(["code_of_laws", "foreign_trade", "early_empire"])
+    );
+    let bank = sim.rules.civics["early_empire"].cost + 19;
+    research::credit_income(&sim.rules, &mut sim.game, actor, Civic, bank).unwrap();
+    sim.game
+        .systems
+        .congress
+        .prize_credits
+        .entry(actor)
+        .or_default()
+        .free_civics = 2;
+
+    sim.execute(actor, civic).unwrap();
+    let player = sim.game.players.get(actor).unwrap();
+    assert!(player.civics.contains("code_of_laws"));
+    assert!(!player.civics.contains("foreign_trade"));
+    assert_eq!(
+        player.civic_research.selected.as_deref(),
+        Some("foreign_trade")
+    );
+    assert_eq!(player.civic_research.overflow, bank);
+    assert!(player.research.destination.is_none());
+
+    research::credit_income(&sim.rules, &mut sim.game, actor, Civic, 0).unwrap();
+    let player = sim.game.players.get(actor).unwrap();
+    assert!(player.civics.contains("foreign_trade"));
+    assert!(!player.civics.contains("early_empire"));
+    assert_eq!(player.civic_research.overflow, bank);
+    assert_eq!(
+        sim.game.systems.congress.prize_credits[&actor].free_civics,
+        0
+    );
+
+    let remaining =
+        research::remaining_cost(&sim.rules, &sim.game, actor, Civic, "early_empire").unwrap();
+    research::credit_income(&sim.rules, &mut sim.game, actor, Civic, 0).unwrap();
+    let player = sim.game.players.get(actor).unwrap();
+    assert!(player.civics.contains("early_empire"));
+    assert!(player.civic_research.selected.is_none());
+    assert!(player.civic_research.destination.is_none());
+    assert_eq!(player.civic_research.overflow, bank - remaining);
+}
+
+#[test]
+fn future_tree_destination_requires_all_unfinished_prerequisites_to_be_disclosed() {
+    let mut sim = simulator();
+    let actor = sim.game.active_player;
+    let key = "offworld_mission";
+    let command = destination(Technology, key);
+    let parents = sim.game.research_layout.technologies[key]
+        .prerequisites
+        .clone();
+    let hidden_ancestors: std::collections::BTreeSet<_> = parents
+        .iter()
+        .flat_map(|key| {
+            sim.game.research_layout.technologies[key]
+                .prerequisites
+                .clone()
+        })
+        .collect();
+    assert!(!hidden_ancestors.is_empty());
+
+    let initial = sim.decision_frame().unwrap();
+    assert!(!initial.action_space().contains(&command));
+    assert!(!tree(&initial, Technology).nodes.contains_key(key));
+    assert!(sim.validate(actor, &command).is_err());
+    research::grant_boost(&sim.rules, &mut sim.game, actor, key, Technology).unwrap();
+    for parent in &parents {
+        research::grant_boost(&sim.rules, &mut sim.game, actor, parent, Technology).unwrap();
+    }
+    let partial = sim.decision_frame().unwrap();
+    assert!(!partial.action_space().contains(&command));
+    let partial_tree = tree(&partial, Technology);
+    assert!(!partial_tree.nodes.contains_key(key));
+    assert!(partial_tree.nodes.values().all(|node| {
+        node.prerequisites
+            .iter()
+            .all(|parent| partial_tree.nodes.contains_key(parent))
+    }));
+    assert_eq!(
+        partial
+            .observation()
+            .domains
+            .research_layout
+            .as_ref()
+            .unwrap()
+            .technologies[key]
+            .prerequisites,
+        parents,
+    );
+    assert!(sim.validate(actor, &command).is_err());
+
+    for ancestor in &hidden_ancestors {
+        research::grant_boost(&sim.rules, &mut sim.game, actor, ancestor, Technology).unwrap();
+    }
+    let disclosed = sim.decision_frame().unwrap();
+    assert!(disclosed.action_space().contains(&command));
+    let plan = tree(&disclosed, Technology).plan(key).unwrap();
+    assert_eq!(plan.steps.last().unwrap().key, key);
+    for required in parents.iter().chain(&hidden_ancestors) {
+        assert!(plan.steps.iter().any(|step| step.key == *required));
+    }
+    sim.execute(actor, command).unwrap();
+    assert_eq!(
+        sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .research
+            .selected
+            .as_deref(),
+        Some(plan.steps[0].key.as_str())
+    );
 }
 
 #[test]
@@ -273,11 +623,14 @@ fn future_tech_requires_a_new_choice_and_stacks_project_production() {
     research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 2 * price + 19).unwrap();
     assert!(!research::grant_boost(&sim.rules, &mut sim.game, actor, key, Technology).unwrap());
 
-    choose_tech(&mut sim, actor, key);
+    let first_cycle = destination(Technology, key);
+    sim.execute(actor, first_cycle.clone()).unwrap();
     let player = sim.game.players.get(actor).unwrap();
     assert_eq!(Technology.repeatable_completions(player), 1);
     assert!(player.research.selected.is_none());
+    assert!(player.research.destination.is_none());
     assert_eq!(player.research.overflow, price + 19);
+    assert!(sim.validate(actor, &first_cycle).is_err());
     assert_eq!(
         research::remaining_cost(&sim.rules, &sim.game, actor, Technology, key),
         Some(price),

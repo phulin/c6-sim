@@ -100,6 +100,8 @@ impl RandomPolicy {
                             c,
                             Command::ChooseResearch { .. }
                                 | Command::ChooseCivic { .. }
+                                | Command::ChooseResearchDestination { .. }
+                                | Command::CancelResearchDestination { .. }
                                 | Command::SetProduction { .. }
                                 | Command::EditProductionQueue { .. }
                         )
@@ -230,7 +232,9 @@ impl NpcPolicy {
                 Production::Unit(_) => 6500,
                 _ => 5000,
             },
-            Command::ChooseResearch { .. } | Command::ChooseCivic { .. } => 7500,
+            Command::ChooseResearch { .. }
+            | Command::ChooseCivic { .. }
+            | Command::ChooseResearchDestination { .. } => 7500,
             Command::MoveUnit { unit, to } => {
                 let Some((_, own)) = o.units.iter().find(|(id, _)| id == unit) else {
                     return -10000;
@@ -340,6 +344,10 @@ impl NpcPolicy {
                         Command::EditProductionQueue { .. } => false,
                         Command::ChooseResearch { .. } => o.player.research.selected.is_none(),
                         Command::ChooseCivic { .. } => o.player.civic_research.selected.is_none(),
+                        Command::ChooseResearchDestination { kind, .. } => {
+                            kind.track(&o.player).selected.is_none()
+                        }
+                        Command::CancelResearchDestination { .. } => false,
                         // City states defend their territory without conquering a second city.
                         Command::Attack {
                             target: AttackTarget::City(_),

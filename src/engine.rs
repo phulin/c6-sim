@@ -297,6 +297,7 @@ pub fn grant_research(
             civic,
         },
     );
+    crate::research::advance_destination(rules, game, actor, kind);
     Ok(true)
 }
 

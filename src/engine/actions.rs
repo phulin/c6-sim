@@ -384,6 +384,14 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             ResearchKind::Civic.can_select(rules, game, p, civic),
             "civic unavailable",
         ),
+        Command::ChooseResearchDestination { kind, destination } => require(
+            kind.can_select_destination(rules, game, p, destination),
+            "research destination unavailable",
+        ),
+        Command::CancelResearchDestination { kind } => require(
+            kind.track(p).destination.is_some(),
+            "no research destination to cancel",
+        ),
         Command::AssignCitizen { city, plot, worked } => crate::city_economy::validate(
             rules,
             game,
@@ -859,6 +867,13 @@ fn apply_legacy(
         Command::ChooseCivic { civic } => {
             research::select(rules, game, actor, ResearchKind::Civic, civic)
                 .expect("validated civic selection");
+        }
+        Command::ChooseResearchDestination { kind, destination } => {
+            research::select_destination(rules, game, actor, kind, destination)
+                .expect("validated research destination");
+        }
+        Command::CancelResearchDestination { kind } => {
+            research::cancel_destination(game, actor, kind);
         }
         Command::AssignCitizen { city, plot, worked } => events.extend(crate::city_economy::apply(
             rules,

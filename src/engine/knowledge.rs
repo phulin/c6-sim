@@ -93,6 +93,28 @@ pub(crate) fn observed_primitive_choices(
         .into_iter()
         .filter(|c| actions::validate(rules, game, actor, c).is_ok())
         .collect();
+    // The projected trees have already resolved prerequisite eligibility.
+    if let Some(trees) = &view.domains.research_trees
+        && !view
+            .pending_obligations
+            .iter()
+            .any(|need| need.priority().blocking_message().is_some())
+    {
+        for kind in crate::research::ResearchKind::ALL {
+            let active = kind.track(&view.player).destination.as_deref();
+            for destination in trees.track(kind).nodes.keys() {
+                if active != Some(destination) {
+                    choices.push(Command::ChooseResearchDestination {
+                        kind,
+                        destination: destination.clone(),
+                    });
+                }
+            }
+            if active.is_some() {
+                choices.push(Command::CancelResearchDestination { kind });
+            }
+        }
+    }
     choices.extend(super::workers::observed_choices(rules, view));
     choices
 }

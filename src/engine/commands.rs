@@ -93,6 +93,13 @@ pub enum Command {
     ChooseCivic {
         civic: String,
     },
+    ChooseResearchDestination {
+        kind: crate::research::ResearchKind,
+        destination: String,
+    },
+    CancelResearchDestination {
+        kind: crate::research::ResearchKind,
+    },
     AssignCitizen {
         city: CityId,
         plot: PlotId,
@@ -160,10 +167,25 @@ impl Obligation {
     }
 
     pub(crate) fn resolves(&self, command: &Command) -> bool {
+        use crate::research::ResearchKind;
         use crate::systems::SystemCommand as S;
         match (self, command) {
             (Self::Research, Command::ChooseResearch { .. })
+            | (
+                Self::Research,
+                Command::ChooseResearchDestination {
+                    kind: ResearchKind::Technology,
+                    ..
+                },
+            )
             | (Self::Civic, Command::ChooseCivic { .. })
+            | (
+                Self::Civic,
+                Command::ChooseResearchDestination {
+                    kind: ResearchKind::Civic,
+                    ..
+                },
+            )
             | (Self::PolicyLoadout, Command::SetPolicies { .. })
             | (Self::PolicyLoadout, Command::SetGovernment { .. }) => true,
             (Self::Production(a), Command::SetProduction { city, .. }) => a == city,

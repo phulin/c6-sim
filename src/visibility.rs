@@ -150,6 +150,8 @@ pub struct Observation {
 pub struct DomainViews {
     #[serde(default)]
     pub research_layout: Option<crate::research::layout::View>,
+    #[serde(default)]
+    pub research_trees: Option<crate::research::planning::View>,
     /// Derived current Appeal only for visible owned plots; absent means unassessed.
     #[serde(default)]
     pub derived_appeal: Option<BTreeMap<PlotId, i16>>,
@@ -681,11 +683,9 @@ pub fn observe_with_rules(
     });
     view.harvest_work = Some(crate::engine::observed_harvest_work(game, actor));
     view.worker = Some(crate::engine::workers::observe(rules, game, &view));
-    view.action_choices = Some(crate::engine::observed_primitive_choices(
-        rules, game, &view,
-    ));
     view.domains = DomainViews {
         research_layout: Some(crate::research::layout::observe(rules, game, &view.player)),
+        research_trees: Some(crate::research::planning::observe(rules, game, &view.player)),
         derived_appeal: Some(
             view.visible
                 .iter()
@@ -723,6 +723,9 @@ pub fn observe_with_rules(
         environment: Some(environment),
         rock_bands: Some(crate::rock_bands::observation(rules, game, actor)),
     };
+    view.action_choices = Some(crate::engine::observed_primitive_choices(
+        rules, game, &view,
+    ));
     Ok(view)
 }
 

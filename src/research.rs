@@ -1,5 +1,6 @@
 //! Item-specific science and culture investment for the approximate simulator.
 pub mod layout;
+pub mod planning;
 
 use std::{cmp::Ordering, collections::BTreeMap};
 
@@ -11,7 +12,7 @@ use crate::{
     rules::{ResearchDef, Ruleset},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResearchKind {
     Technology,
     Civic,
@@ -103,12 +104,26 @@ impl ResearchKind {
         self.track(player).selected.as_deref() != Some(key)
             && self.available(rules, game, player, key)
     }
+
+    pub(crate) fn can_select_destination(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        player: &Player,
+        destination: &str,
+    ) -> bool {
+        self.track(player).destination.as_deref() != Some(destination)
+            && planning::ordered_items(rules, game, player, self, destination).is_some()
+    }
 }
 
 /// Selection directs future income. Previously invested work stays with its item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchTrack {
     pub selected: Option<Key>,
+    /// An external tree destination whose unfinished prerequisites determine selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination: Option<Key>,
     pub investments: BTreeMap<Key, i32>,
     pub overflow: i32,
     /// Completions after the first discovery of this track's repeatable item.
@@ -182,8 +197,64 @@ pub fn select(
     if !kind.can_select(rules, game, player, &key) {
         return Err("research unavailable".into());
     }
+    let track = kind.track_mut(game.players.get_mut(actor).unwrap());
+    track.destination = None;
+    track.selected = Some(key);
+    apply_selection(rules, game, actor, kind)
+}
+
+pub(crate) fn select_destination(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    kind: ResearchKind,
+    destination: Key,
+) -> Result<(), String> {
+    let player = game.players.get(actor).ok_or("unknown player")?;
+    if kind.track(player).destination.as_deref() == Some(&destination) {
+        return Err("research destination unavailable".into());
+    }
+    let next = planning::ordered_items(rules, game, player, kind, &destination)
+        .and_then(|items| items.first().map(|key| Key::from(*key)))
+        .ok_or("research destination unavailable")?;
+    let track = kind.track_mut(game.players.get_mut(actor).unwrap());
+    track.destination = Some(destination);
+    track.selected = Some(next);
+    apply_selection(rules, game, actor, kind)
+}
+
+pub(crate) fn cancel_destination(game: &mut Game, actor: PlayerId, kind: ResearchKind) {
     kind.track_mut(game.players.get_mut(actor).unwrap())
-        .selected = Some(key);
+        .destination = None;
+}
+
+/// Update the selection after any completion. Successors spend overflow during
+/// the next ordinary allocation, after effects from this completion can settle.
+pub(crate) fn advance_destination(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    kind: ResearchKind,
+) {
+    let player = game.players.get(actor).unwrap();
+    let Some(destination) = kind.track(player).destination.as_deref() else {
+        return;
+    };
+    let next = planning::ordered_items(rules, game, player, kind, destination)
+        .and_then(|items| items.first().map(|key| Key::from(*key)));
+    let track = kind.track_mut(game.players.get_mut(actor).unwrap());
+    track.selected = next;
+    if track.selected.is_none() {
+        track.destination = None;
+    }
+}
+
+fn apply_selection(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    kind: ResearchKind,
+) -> Result<(), String> {
     if kind.is_civic() && crate::congress::on_civic_selected(rules, game, actor) {
         return Ok(());
     }
@@ -212,6 +283,14 @@ pub fn credit_income(
     };
     if !kind.available(rules, game, player, &key) {
         return Err("selected research unavailable".into());
+    }
+    if kind.is_civic()
+        && track.destination.is_some()
+        && crate::congress::on_civic_selected(rules, game, actor)
+    {
+        kind.track_mut(game.players.get_mut(actor).unwrap())
+            .overflow = available.min(i64::from(i32::MAX)) as i32;
+        return Ok(());
     }
     let remaining = remaining_cost(rules, game, actor, kind, &key).expect("known research");
     let spent = available.min(i64::from(remaining)) as i32;
@@ -314,6 +393,13 @@ pub(crate) fn validate_player(rules: &Ruleset, game: &Game, player: &Player) -> 
             && !kind.available(rules, game, player, key)
         {
             return Err(format!("invalid selected research: {key}"));
+        }
+        if let Some(destination) = &track.destination {
+            let next = planning::ordered_items(rules, game, player, kind, destination)
+                .and_then(|items| items.first().copied());
+            if next.is_none() || next != track.selected.as_deref() {
+                return Err(format!("invalid research destination: {destination}"));
+            }
         }
         for (key, amount) in &track.investments {
             if *amount <= 0
