@@ -410,7 +410,7 @@ fn won(rules: &c6_sim::rules::Ruleset, game: &Game, player: PlayerId, kind: Vict
 }
 
 #[test]
-fn domination_needs_every_original_capital_including_unfounded_opponents() {
+fn domination_needs_every_original_capital_and_waits_for_living_unfounded_opponents() {
     let (rules, mut game) = empty_world();
     let a = PlayerId(0);
     let b = PlayerId(1);
@@ -428,6 +428,38 @@ fn domination_needs_every_original_capital_including_unfounded_opponents() {
     game.players.get_mut(a).unwrap().cities.push(rival);
     assert!(won(&rules, &game, a, VictoryKind::Domination));
 }
+
+#[test]
+fn domination_in_a_duel_requires_the_survivors_own_capital() {
+    let (rules, mut game) = empty_world();
+    let a = PlayerId(0);
+    game.players.get_mut(PlayerId(1)).unwrap().alive = false;
+
+    assert!(!won(&rules, &game, a, VictoryKind::Domination));
+    add_city(&mut game, a, a, PlotId(0), true);
+    assert!(won(&rules, &game, a, VictoryKind::Domination));
+}
+
+#[test]
+fn domination_still_requires_an_eliminated_rivals_original_capital() {
+    let (rules, mut game) = empty_world();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    let city_state = game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::CityState)
+        .unwrap()
+        .0;
+    add_city(&mut game, a, a, PlotId(0), true);
+    let rival = add_city(&mut game, city_state, b, PlotId(4), true);
+    game.players.get_mut(b).unwrap().alive = false;
+
+    assert!(!won(&rules, &game, a, VictoryKind::Domination));
+    c6_sim::engine::transfer_city(&rules, &mut game, rival, a).unwrap();
+    assert!(won(&rules, &game, a, VictoryKind::Domination));
+}
+
 #[test]
 fn religious_victory_requires_strict_majority_of_cities_in_each_major() {
     let (rules, mut game) = empty_world();

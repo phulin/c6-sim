@@ -22,17 +22,18 @@ fn evaluate_victories(rules: &Ruleset, game: &Game, activating: Option<PlayerId>
         .collect();
     let competing = majors.len() >= 2;
     let domination_owner = if competing && enabled(VictoryKind::Domination) {
-        majors.first().and_then(|(_, p)| {
-            let owner = game.cities.get(p.capital_identity?.domination_city)?.owner;
-            majors
-                .iter()
-                .all(|(_, p)| {
-                    p.capital_identity
-                        .and_then(|identity| game.cities.get(identity.domination_city))
-                        .is_some_and(|city| city.owner == owner)
-                })
-                .then_some(owner)
-        })
+        let mut holders = majors
+            .iter()
+            .filter(|(_, p)| p.alive || p.capital_identity.is_some())
+            .map(|(_, p)| {
+                p.capital_identity
+                    .and_then(|identity| game.cities.get(identity.domination_city))
+                    .map(|city| city.owner)
+            });
+        holders
+            .next()
+            .flatten()
+            .filter(|&owner| holders.all(|holder| holder == Some(owner)))
     } else {
         None
     };
