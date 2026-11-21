@@ -1378,7 +1378,8 @@ pub fn production_cost_in_city(
     let scaled = match item {
         Production::Unit(_) | Production::District { .. } | Production::Wonder { .. } => true,
         Production::Building(key) => key != "flood_barrier",
-        Production::Project(_) | Production::Repair(_) => false,
+        Production::Project(_) => !crate::fortifications::recovery(rules, item),
+        Production::Repair(_) => false,
     };
     Some(if scaled {
         scale_production_cost(cost, crate::environment::speed_percent(game))

@@ -16,4 +16,6 @@ Technology and civic prices combine the speed and world-era percentages, round d
 
 The setting also drives existing speed-aware behavior, including Trade Route minimums, spy clocks, World Congress timing, world era pacing and drought duration, government anarchy, Great Person thresholds, tourism conversion, religious unit and Rock Band purchases, and supported lump-sum rewards such as harvesting, pillaging, Tribal Villages and Barbarian Outposts. These systems keep their individual rounding and timing rules.
 
-General production prices, fortification repair, ordinary Gold purchases, food and border growth, per-turn yields, unit movement, and calendar progression are outside this speed model. An explicit `--turns` limit is measured in turns at every speed, and the default limit stays 500.
+Game Speed scales the Production cost of units, ordinary buildings, districts, wonders, and fixed-cost projects. Continuous processes, Flood Barriers, and repairs use their own rules. Banked Production, project rewards, and strategic payments keep their original amounts. See [city Production](production.md).
+
+Ordinary Gold purchases, food and border growth, per-turn yields, unit movement, and calendar progression are outside this speed model. An explicit `--turns` limit is measured in turns at every speed, and the default limit stays 500.

@@ -14,12 +14,16 @@ quote and preserves the copy being trained. If deployment is blocked, the
 selected order retains its work and payment until a slot opens.
 
 Game Speed scales the Production required to train units (including formations)
-and construct ordinary buildings, districts, and wonders. The simulator applies
-the speed percentage after the ordinary cost modifiers, rounds down to a
-hundredth of Production, and keeps positive costs at a minimum of one hundredth.
-Banked work and per-turn output are measured in the same Production units at
-every speed. Projects, continuous processes, Flood Barriers, repairs, and
-Gold and Faith purchases use their own cost or output rules.
+and construct ordinary buildings, districts, wonders, and fixed-cost city
+projects such as Campus Research Grants and Launch Earth Satellite. The
+simulator applies the speed percentage after the ordinary cost modifiers,
+rounds down to a hundredth of Production, and keeps positive costs at a minimum
+of one hundredth. Banked work and per-turn output are measured in the same
+Production units at every speed. Projects use their configured amounts for
+completion rewards and any required strategic resource payments.
+Continuous processes such as Lijia convert per-turn output without a completion
+target. Flood Barriers, repairs including Repair Outer Defenses, and Gold and
+Faith purchases use their own cost rules.
 [Civilization VI manual, Game Speed](https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf#page=13).
 
 Starting a district places it immediately, reserves the plot, removes eligible

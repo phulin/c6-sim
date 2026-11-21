@@ -1,6 +1,6 @@
 use c6_sim::{
     city_economy,
-    engine::{Command, Simulator, complete_city_production},
+    engine::{Command, Simulator, complete_city_production, grant_research},
     ids::{CityId, PlayerId},
     model::{Governor, Production, UnitFormation, UnitOrder},
     production::{self, ConstructionStatus},
@@ -53,6 +53,11 @@ fn game_speed_scales_ordinary_costs_at_hundredth_precision() {
     rules.units.get_mut("warrior").unwrap().cost = 3_001;
     rules.units.get_mut("scout").unwrap().cost = 1;
     rules.buildings.get_mut("monument").unwrap().cost = i32::MAX;
+    rules
+        .projects
+        .get_mut("campus_research_grants")
+        .unwrap()
+        .cost = 10_001;
     let (mut sim, _, city) = fixture(rules, 0);
     let warrior = Production::Unit("warrior".into());
     let corps = Production::Unit(UnitOrder::new("warrior", UnitFormation::CorpsOrFleet));
@@ -73,13 +78,24 @@ fn game_speed_scales_ordinary_costs_at_hundredth_precision() {
         .lowland = Some(1);
     let flood_barrier = Production::Building("flood_barrier".into());
     let project = Production::Project("campus_research_grants".into());
+    let satellite = Production::Project("launch_earth_satellite".into());
     let process = Production::Project("lijia_gold".into());
+    let outer_defenses = Production::Project("repair_outer_defenses".into());
+    let center_district = sim.game.board.get(city_center).unwrap().district.unwrap();
+    sim.game
+        .districts
+        .get_mut(center_district)
+        .unwrap()
+        .buildings
+        .install("ancient_walls".into());
+    sim.game.cities.get_mut(city).unwrap().outer_defense.damage = 2;
     let price = |sim: &Simulator, item: &Production| {
         query::production_cost_in_city(&sim.rules, &sim.game, city, item)
     };
     let base_wonder = price(&sim, &wonder).unwrap();
     let barrier_cost = price(&sim, &flood_barrier).unwrap();
-    let project_cost = price(&sim, &project).unwrap();
+    let satellite_basis = sim.rules.projects["launch_earth_satellite"].cost;
+    assert_eq!(query::production_cost(&sim.rules, &project), Some(10_001));
     assert!(barrier_cost > 0);
     for (percent, warrior_cost, corps_cost) in [
         (0, 3_001, 4_501),
@@ -100,8 +116,13 @@ fn game_speed_scales_ordinary_costs_at_hundredth_precision() {
         );
         assert_eq!(price(&sim, &scout), Some((resolved / 100).max(1)));
         assert_eq!(price(&sim, &flood_barrier), Some(barrier_cost));
-        assert_eq!(price(&sim, &project), Some(project_cost));
+        assert_eq!(price(&sim, &project), Some(10_001 * resolved / 100));
+        assert_eq!(
+            price(&sim, &satellite),
+            Some(satellite_basis * resolved / 100)
+        );
         assert_eq!(price(&sim, &process), None);
+        assert_eq!(price(&sim, &outer_defenses), Some(200));
     }
 }
 
@@ -149,6 +170,94 @@ fn completion_uses_the_quote_and_keeps_investments_and_overflow_in_production_un
     assert_eq!(bank.overflow, 7);
     select(&mut sim, monument);
     assert_eq!(production::progress(&sim.game, city), 82);
+}
+
+#[test]
+fn fixed_cost_project_uses_the_saved_speed_on_resume_and_completion() {
+    let (mut sim, actor, city) = fixture(Ruleset::stock(), 67);
+    let select = |sim: &mut Simulator, production| {
+        sim.execute(actor, Command::SetProduction { city, production })
+            .unwrap();
+    };
+    grant_research(&sim.rules, &mut sim.game, actor, "writing", false).unwrap();
+    let plot = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|plot| {
+            query::can_place_district(&sim.rules, &sim.game, city, *plot, "campus").is_ok()
+        })
+        .unwrap();
+    let campus = Production::District {
+        kind: "campus".into(),
+        plot,
+        layout: Default::default(),
+    };
+    let campus_cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &campus).unwrap();
+    select(&mut sim, campus);
+    production::add(&sim.rules, &mut sim.game, city, campus_cost).unwrap();
+    let mut trace = vec![];
+    assert!(complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut trace
+    ));
+
+    let key = "campus_research_grants";
+    let project = Production::Project(key.into());
+    let cost = sim.rules.projects[key].cost * 67 / 100;
+    select(&mut sim, project.clone());
+    production::add(&sim.rules, &mut sim.game, city, cost - 1).unwrap();
+    select(&mut sim, Production::Building("monument".into()));
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+
+    for sim in [&mut sim, &mut restored] {
+        assert_eq!(
+            query::production_cost_in_city(&sim.rules, &sim.game, city, &project),
+            Some(cost)
+        );
+        select(sim, project.clone());
+        assert_eq!(production::progress(&sim.game, city), cost - 1);
+        assert!(!complete_city_production(
+            &sim.rules,
+            &mut sim.game,
+            city,
+            &mut trace
+        ));
+        production::add(&sim.rules, &mut sim.game, city, 8).unwrap();
+        assert!(complete_city_production(
+            &sim.rules,
+            &mut sim.game,
+            city,
+            &mut trace
+        ));
+        let completed_city = sim.game.cities.get(city).unwrap();
+        assert_eq!(completed_city.completed_projects[key], 1);
+        assert!(
+            completed_city
+                .production_bank
+                .investment(&project)
+                .is_none()
+        );
+        assert_eq!(completed_city.production_bank.overflow, 7);
+        let player = sim.game.players.get(actor).unwrap();
+        assert_eq!(
+            player.great_people_points["scientist"],
+            sim.rules.projects[key].great_person_points
+        );
+        select(sim, project.clone());
+        assert_eq!(production::progress(&sim.game, city), 7);
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
 }
 
 #[test]
