@@ -181,7 +181,7 @@ fn build_selected_span_roads_snapshot_no_embark_and_observed_movement() {
     ));
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     assert!(!bridges::deck(&rules, &game, plot));
-    production::select(&rules, &mut game, city, Production::Unit("scout".into())).unwrap();
+    production::select(&rules, &mut game, city, Production::Unit("builder".into())).unwrap();
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     finish(&rules, &mut game, city);
     assert_eq!(
