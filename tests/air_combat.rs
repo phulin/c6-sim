@@ -393,29 +393,34 @@ fn strongest_interceptor_and_same_category_support_are_deterministic() {
     assert!(sim.game.units.get(a).unwrap().hp < baseline.game.units.get(a).unwrap().hp);
 }
 #[test]
-fn patrol_requires_owned_or_neutral_territory_even_with_alliance() {
+fn patrol_requires_more_than_open_borders_or_a_legacy_alliance_flag() {
     let (r, mut g) = fixture();
     city(&mut g, 0, 0);
     let a = unit(&mut g, 0, "fighter", 0);
     air::reconcile(&r, &mut g);
     g.board.get_mut(PlotId(2)).unwrap().owner = Some(PlayerId(2));
-    g.diplomacy.relation_mut(PlayerId(0), PlayerId(2)).alliance = true;
     g.players
         .get_mut(PlayerId(0))
         .unwrap()
         .known_plots
         .insert(PlotId(2), g.board.get(PlotId(2)).unwrap().clone());
+    assert!(c6_sim::diplomacy::has_open_borders(
+        &r,
+        &g,
+        PlayerId(2),
+        PlayerId(0)
+    ));
     let cmd = Command::Patrol {
         unit: a,
         plot: PlotId(2),
     };
     let before = g.rng.clone();
-    assert!(air::validate(&r, &g, PlayerId(0), &cmd).is_err());
-    assert!(!advertised(
-        &r,
-        &g,
-        &c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(cmd))
-    ));
+    let order = c6_sim::Command::System(c6_sim::systems::SystemCommand::Air(cmd.clone()));
+    for legacy_flag in [false, true] {
+        g.diplomacy.relation_mut(PlayerId(0), PlayerId(2)).alliance = legacy_flag;
+        assert!(air::validate(&r, &g, PlayerId(0), &cmd).is_err());
+        assert!(!advertised(&r, &g, &order));
+    }
     assert_eq!(g.rng, before);
     let neutral = Command::Patrol {
         unit: a,

@@ -217,6 +217,155 @@ fn patrol_intercepts_and_queries_preserve_rng() {
     assert!(g.units.get(bomber).is_none_or(|u| u.hp < 100));
     air::on_player_turn(&r, &mut g, PlayerId(1));
 }
+
+#[test]
+fn allied_patrol_is_offered_and_recalls_when_the_alliance_expires() {
+    let (mut rules, mut game) = fixture();
+    let (actor, ally) = (PlayerId(0), PlayerId(1));
+    let home = city(&mut game, actor.0, 0);
+    let destination = city(&mut game, ally.0, 2);
+    let plot = game.cities.get(destination).unwrap().plot;
+    let fighter = unit(&mut game, actor.0, "fighter", 0);
+    air::reconcile(&rules, &mut game);
+    for (player, other, city) in [(actor, ally, home), (ally, actor, destination)] {
+        let state = game.players.get_mut(player).unwrap();
+        state.met.insert(other);
+        state.research.selected = Some("pottery".into());
+        state.civic_research.selected = Some("code_of_laws".into());
+        state.gold = 10_000;
+        state.resources.insert("aluminum".into(), 10);
+        game.cities.get_mut(city).unwrap().loyalty = 100;
+        c6_sim::production::select(&rules, &mut game, city, Production::Unit("warrior".into()))
+            .unwrap();
+        configuration_fixture::repair_state(&mut rules, &mut game, player);
+    }
+    let key = Diplomacy::key(actor, ally);
+    let expires = game.turn + 1;
+    game.diplomacy.relation_mut(actor, ally).at_war = false;
+    game.systems.diplomacy.alliances.insert(
+        key,
+        diplomacy::Alliance {
+            a: actor,
+            b: ally,
+            kind: diplomacy::AllianceKind::Research,
+            experience: 0,
+            until: expires,
+            boost_elapsed: 0,
+        },
+    );
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let patrol = Command::Patrol {
+        unit: fighter,
+        plot,
+    };
+    let order = Core::System(SystemCommand::Air(patrol.clone()));
+    let rebase = Core::System(SystemCommand::Air(Command::Rebase {
+        unit: fighter,
+        base: Base::City(destination),
+    }));
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&order));
+    assert!(!frame.action_space().contains(&rebase));
+    assert!(sim.validate(actor, &rebase).is_err());
+    assert!(air::legal_commands(&sim.rules, &sim.game, actor).contains(&patrol));
+
+    // Remembered allied ownership does not provide a destination through fog.
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&plot);
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&order)
+    );
+    assert!(sim.validate(actor, &order).is_err());
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .insert(plot);
+
+    let before = sim.game.rng.clone();
+    sim.execute(actor, order.clone()).unwrap();
+    assert_eq!(sim.game.units.get(fighter).unwrap().plot, plot);
+    assert!(sim.game.units.get(fighter).unwrap().movement.is_empty());
+    assert_eq!(
+        sim.game.systems.air.aircraft[&fighter].base,
+        Base::City(home)
+    );
+    assert_eq!(sim.game.systems.air.aircraft[&fighter].patrol, Some(plot));
+    assert_eq!(sim.game.rng, before);
+
+    sim.execute(actor, Core::EndTurn).unwrap();
+    assert_eq!(sim.game.systems.air.aircraft[&fighter].patrol, Some(plot));
+    let report = sim.execute(ally, Core::EndTurn).unwrap();
+    assert_eq!(sim.game.turn, expires);
+    assert_eq!(sim.game.active_player, actor);
+    assert_eq!(
+        sim.game.units.get(fighter).map(|unit| unit.plot),
+        Some(PlotId(0)),
+        "round settlement events: {:?}",
+        report.events,
+    );
+    assert_eq!(
+        sim.game.systems.air.aircraft[&fighter].base,
+        Base::City(home)
+    );
+    assert_eq!(sim.game.systems.air.aircraft[&fighter].patrol, None);
+    assert!(diplomacy::has_open_borders(
+        &sim.rules, &sim.game, ally, actor
+    ));
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&order)
+    );
+    assert!(!air::legal_commands(&sim.rules, &sim.game, actor).contains(&patrol));
+    assert!(sim.execute(actor, order).is_err());
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+}
+
+#[test]
+fn patrol_reconciles_when_ownership_of_its_tile_changes() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let home = city(&mut game, actor.0, 0);
+    let fighter = unit(&mut game, actor.0, "fighter", 0);
+    let plot = PlotId(2);
+    air::reconcile(&rules, &mut game);
+    act(
+        &rules,
+        &mut game,
+        Command::Patrol {
+            unit: fighter,
+            plot,
+        },
+    );
+
+    game.board.get_mut(plot).unwrap().owner = Some(actor);
+    air::reconcile(&rules, &mut game);
+    assert_eq!(game.systems.air.aircraft[&fighter].patrol, Some(plot));
+    game.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
+    air::validate_state(&rules, &game).unwrap();
+    air::reconcile(&rules, &mut game);
+    assert_eq!(game.units.get(fighter).unwrap().plot, PlotId(0));
+    assert!(game.units.get(fighter).unwrap().movement.is_empty());
+    assert_eq!(game.systems.air.aircraft[&fighter].base, Base::City(home));
+    assert_eq!(game.systems.air.aircraft[&fighter].patrol, None);
+    air::validate_state(&rules, &game).unwrap();
+}
+
 #[test]
 fn antiair_is_automatic_without_policy_command() {
     let (r, mut g) = fixture();

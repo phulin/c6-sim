@@ -231,6 +231,13 @@ fn target_info(game: &Game, t: &Target) -> Option<(PlayerId, PlotId)> {
             .and_then(|d| Some((game.cities.get(d.city)?.owner, d.plot))),
     }
 }
+fn patrol_territory_allowed(game: &Game, actor: PlayerId, plot: PlotId) -> bool {
+    game.board.get(plot).is_some_and(|tile| {
+        tile.owner.is_none_or(|owner| {
+            owner == actor || crate::diplomacy::alliance(game, actor, owner).is_some()
+        })
+    })
+}
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
@@ -305,17 +312,17 @@ pub fn validate(
             let (_, home, _) = base_info(rules, game, game.systems.air.aircraft[unit].base)
                 .ok_or("missing base")?;
             if rules.units[&u.kind].class != UnitClass::AirFighter
-                || !game.players.get(actor).unwrap().visible.contains(plot)
-                || game
-                    .board
-                    .get(*plot)
-                    .is_none_or(|p| p.owner.is_some_and(|o| o != actor))
+                || !player.visible.contains(plot)
+                || !patrol_territory_allowed(game, actor, *plot)
                 || !game
                     .board
                     .distance(home, *plot)
                     .is_some_and(|d| d <= rules.units[&u.kind].movement.max(0) as u32)
             {
-                return Err("fighter patrol needs visible destination in range".into());
+                return Err(
+                    "fighter patrol needs a visible owned, neutral or allied destination in range"
+                        .into(),
+                );
             }
         }
         Command::ReturnToBase { unit } => {
@@ -615,8 +622,8 @@ fn aa_strength(rules: &Ruleset, u: &Unit) -> i32 {
         }
     }
 }
-/// Synchronizes cargo; airstrip access/loss evacuates planes, while city and
-/// carrier loss retain their existing destruction semantics.
+/// Synchronizes cargo and recalls patrols that lose access to their airspace.
+/// Loss of airstrip access evacuates planes, while city and carrier loss destroys them.
 pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let strips: BTreeSet<_> = game
         .systems
@@ -647,18 +654,21 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                     continue;
                 }
                 *count += 1;
-                if a.patrol.is_none() && u.plot != p {
-                    // Carried aircraft have not flown: transport does not break their rest.
-                    game.units.get_mut(id).unwrap().plot = p
-                } else if matches!(a.base, Base::Carrier(_))
-                    && !game
-                        .board
-                        .distance(p, u.plot)
-                        .is_some_and(|d| d <= rules.units[&u.kind].movement.max(0) as u32)
-                {
-                    game.units.get_mut(id).unwrap().mark_activity();
-                    game.units.get_mut(id).unwrap().plot = p;
+                if a.patrol.is_some_and(|plot| {
+                    !patrol_territory_allowed(game, owner, plot)
+                        || matches!(a.base, Base::Carrier(_))
+                            && !game
+                                .board
+                                .distance(p, plot)
+                                .is_some_and(|d| d <= rules.units[&u.kind].movement.max(0) as u32)
+                }) {
+                    let u = game.units.get_mut(id).unwrap();
+                    u.mark_activity();
+                    u.plot = p;
                     game.systems.air.aircraft.get_mut(&id).unwrap().patrol = None;
+                } else if a.patrol.is_none() && u.plot != p {
+                    // Carried aircraft have not flown: transport does not break their rest.
+                    game.units.get_mut(id).unwrap().plot = p;
                 }
             }
             _ => {
@@ -808,6 +818,8 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         {
             return Err("invalid aircraft basing or capacity".into());
         }
+        // Validate the patrol's structure here. Reconciliation enforces current
+        // ownership and alliance access, which may change during settlement.
         if let Some(patrol) = a.patrol
             && (rules.units[&u.kind].class != UnitClass::AirFighter
                 || !game
@@ -955,6 +967,22 @@ pub(crate) fn rebase_permissions(
         .collect()
 }
 
+fn patrol_territory_allowed_observed(o: &crate::visibility::Observation, plot: PlotId) -> bool {
+    o.known_tiles.get(&plot).is_some_and(|tile| {
+        tile.owner.is_none_or(|owner| {
+            owner == o.player_id
+                || o.known_players
+                    .get(&owner)
+                    .is_some_and(|p| p.alive && !p.at_war)
+                    && o.domains
+                        .diplomacy
+                        .as_ref()
+                        .and_then(|view| view.alliances.get(&Diplomacy::key(o.player_id, owner)))
+                        .is_some_and(|alliance| alliance.until > o.turn)
+        })
+    })
+}
+
 /// Air choices derived from owned units, infrastructure and visible tiles.
 /// Conditional families describe uncertainty in resolution.
 pub fn action_options(
@@ -1009,10 +1037,9 @@ pub fn action_options(
                         o.visible
                             .iter()
                             .filter(|p| {
-                                o.known_tiles.get(p).is_some_and(|t| {
-                                    t.owner.is_none_or(|owner| owner == o.player_id)
-                                }) && distance(o, *home, **p)
-                                    .is_some_and(|n| n <= d.movement.max(0) as u32)
+                                patrol_territory_allowed_observed(o, **p)
+                                    && distance(o, *home, **p)
+                                        .is_some_and(|n| n <= d.movement.max(0) as u32)
                             })
                             .map(|plot| Command::Patrol {
                                 unit: *id,
