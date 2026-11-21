@@ -216,7 +216,7 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
         }
         match super::resolve_city_production(rules, game, id, events) {
             ProductionResolution::DeploymentBlocked => events.push(format!(
-                "City {} production blocked by occupied deployment plots",
+                "City {} production blocked: no legal deployment slot",
                 id.0
             )),
             ProductionResolution::Unavailable => {

@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 35, matching installed definitions
-and mechanics revision 104. Older contracts reject explicitly. These JSON
+and mechanics revision 105. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -204,6 +204,9 @@ Revision 103 relocates units that lack access to territory transferred by a
 
 Revision 104 uses [Gathering Storm Aerodrome capacities](air.md), with two base
 slots and one more per operating Hangar and Airport.
+
+Revision 105 requires an operational Aerodrome for [aircraft recruitment](air.md)
+and bases newly recruited aircraft there or at that city's City Center.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
