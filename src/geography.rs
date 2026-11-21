@@ -1,7 +1,7 @@
 //! Publicly documented geography with independent deterministic map geometry and LOS.
 mod catalog;
 use crate::{
-    hex::{Board, Hex},
+    hex::{Board, Hex, HexGeometry},
     ids::*,
     model::*,
     rules::{Domain, Ruleset},
@@ -594,6 +594,65 @@ pub fn line_of_sight_with_woods(game: &Game, from: PlotId, to: PlotId, ignore_wo
     ) == Sight::Clear
 }
 
+/// Terrain-independent facts shared by the rays of one visibility refresh.
+pub(crate) struct GroundSight {
+    pub(crate) geometry: HexGeometry,
+    wrap_width: Option<i32>,
+    mountain_wonders: Vec<bool>,
+}
+
+impl GroundSight {
+    pub(crate) fn new(game: &Game) -> Option<Self> {
+        let board = &game.board;
+        let geometry = HexGeometry::new(board.width, board.height, board.wrap_x)?;
+        let wonders = &game.systems.geography.wonders;
+        let mut mountain_wonders = if wonders.is_empty() {
+            Vec::new()
+        } else {
+            vec![false; board.plots.len()]
+        };
+        // Write in reverse ID order so the first match in natural_wonder_at wins overlaps.
+        for wonder in wonders.values().rev() {
+            let mountain = definition(wonder.kind).mountain;
+            for &plot in &wonder.tiles {
+                if let Some(mark) = mountain_wonders.get_mut(plot.index()) {
+                    *mark = mountain;
+                }
+            }
+        }
+        Some(Self {
+            geometry,
+            wrap_width: board.wrap_x.then_some(board.width as i32),
+            mountain_wonders,
+        })
+    }
+
+    pub(crate) fn unobstructed(
+        &self,
+        board: &Board,
+        from: PlotId,
+        to: PlotId,
+        ignore_woods: bool,
+    ) -> bool {
+        sight_on_geometry(
+            self.geometry,
+            self.wrap_width,
+            from,
+            to,
+            ignore_woods,
+            |p| {
+                let tile = board.get(p)?;
+                let mountain = self
+                    .mountain_wonders
+                    .get(p.index())
+                    .copied()
+                    .unwrap_or(false);
+                Some((tile, mountain))
+            },
+        ) == Sight::Clear
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sight_with_facts<'a>(
     width: u32,
@@ -604,24 +663,42 @@ fn sight_with_facts<'a>(
     ignore_woods: bool,
     facts: impl Fn(PlotId) -> Option<(&'a Plot, bool)>,
 ) -> Sight {
-    let Some(geometry) = crate::hex::HexGeometry::new(width, height, wrap_x) else {
+    let Some(geometry) = HexGeometry::new(width, height, wrap_x) else {
         return Sight::Blocked;
     };
+    sight_on_geometry(
+        geometry,
+        wrap_x.then_some(width as i32),
+        from,
+        to,
+        ignore_woods,
+        facts,
+    )
+}
+
+fn sight_on_geometry<'a>(
+    geometry: HexGeometry,
+    wrap_width: Option<i32>,
+    from: PlotId,
+    to: PlotId,
+    ignore_woods: bool,
+    facts: impl Fn(PlotId) -> Option<(&'a Plot, bool)>,
+) -> Sight {
     let Some(a) = geometry.hex(from) else {
         return Sight::Blocked;
     };
     let Some(mut b) = geometry.hex(to) else {
         return Sight::Blocked;
     };
-    if wrap_x {
+    if let Some(width) = wrap_width {
         b = [
             b,
             Hex {
-                q: b.q + width as i32,
+                q: b.q + width,
                 r: b.r,
             },
             Hex {
-                q: b.q - width as i32,
+                q: b.q - width,
                 r: b.r,
             },
         ]

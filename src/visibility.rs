@@ -2,6 +2,7 @@
 pub use crate::engine::workers::Facts as WorkerFacts;
 use crate::{
     environment::{CIRCUMNAVIGATION_KEY, HistoricMoment, historic_moment},
+    geography::GroundSight,
     ids::*,
     model::*,
     space_race::SpaceRacePhase,
@@ -477,6 +478,8 @@ pub(crate) fn refresh_visibility_with_passage(
 ) {
     // Freeze every player's own sight before sharing: no stale or transitive sight.
     let plot_count = game.board.plots.len();
+    let ground_sight = GroundSight::new(game);
+    let ground_sight = ground_sight.as_ref();
     let mut base_sight: BTreeMap<_, _> = game
         .players
         .ids()
@@ -497,11 +500,25 @@ pub(crate) fn refresh_visibility_with_passage(
             Some(&carrier_ranges),
         )
         .unwrap_or(2);
-        reveal_radius(game, source.plot, range, source.line, visible);
+        reveal_radius(
+            ground_sight,
+            &game.board,
+            source.plot,
+            range,
+            source.line,
+            visible,
+        );
     }
     for (&id, visible) in &mut base_sight {
         for plot in crate::culture::people_sight_sources(game, id) {
-            reveal_radius(game, plot, 2, SightLine::Ground, visible);
+            reveal_radius(
+                ground_sight,
+                &game.board,
+                plot,
+                2,
+                SightLine::Ground,
+                visible,
+            );
         }
     }
     let mut suzerains = BTreeMap::new();
@@ -509,7 +526,8 @@ pub(crate) fn refresh_visibility_with_passage(
     for (_, city) in game.cities.iter() {
         if let Some(visible) = base_sight.get_mut(&city.owner) {
             reveal_radius(
-                game,
+                ground_sight,
+                &game.board,
                 city.plot,
                 CITY_SIGHT_RANGE,
                 SightLine::Ground,
@@ -544,7 +562,8 @@ pub(crate) fn refresh_visibility_with_passage(
             for (index, &unit) in passage.participants.iter().enumerate() {
                 if let Some(sight) = passage.sight_at(rules, game, unit, index, waypoint) {
                     reveal_radius(
-                        game,
+                        ground_sight,
+                        &game.board,
                         sight.source.plot,
                         sight.range,
                         sight.source.line,
@@ -586,7 +605,8 @@ pub(crate) fn refresh_visibility_with_passage(
             }
             for &center in centers {
                 reveal_radius(
-                    game,
+                    ground_sight,
+                    &game.board,
                     center,
                     CITY_SIGHT_RANGE,
                     SightLine::Ground,
@@ -779,16 +799,21 @@ impl SightPlots {
 }
 
 fn reveal_radius(
-    game: &Game,
+    ground_sight: Option<&GroundSight>,
+    board: &crate::hex::Board,
     center: PlotId,
     radius: u32,
     line: SightLine,
     visible: &mut SightPlots,
 ) {
-    let Some(hex) = game.board.hex(center) else {
+    if board.get(center).is_none() {
+        return;
+    }
+    let ground_sight = ground_sight.expect("invalid board dimensions");
+    let geometry = ground_sight.geometry;
+    let Some(hex) = geometry.hex(center) else {
         return;
     };
-    let geometry = game.board.geometry();
     let radius = radius as i32;
     for dq in -radius..=radius {
         for dr in (-radius).max(-dq - radius)..=radius.min(-dq + radius) {
@@ -796,7 +821,13 @@ fn reveal_radius(
                 q: hex.q + dq,
                 r: hex.r + dr,
             }) && !visible.contains(p)
-                && line.unobstructed(game, center, p)
+                && (matches!(line, SightLine::Flying)
+                    || ground_sight.unobstructed(
+                        board,
+                        center,
+                        p,
+                        matches!(line, SightLine::ThroughWoods),
+                    ))
             {
                 visible.record(p);
             }

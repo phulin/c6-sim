@@ -295,6 +295,38 @@ fn sight_refresh_can_reveal_a_plot_blocked_for_another_source() {
     assert!(viewer.known_plots.contains_key(&behind_woods));
 }
 #[test]
+fn sight_refresh_preserves_first_wonder_on_a_wrapped_ray() {
+    let (rules, mut game, player) = fixture();
+    game.board.wrap_x = true;
+    let source = at(&game, -2, 4);
+    let middle = at(&game, 9, 4);
+    let target = at(&game, 8, 4);
+    unit(&mut game, player, "warrior", (-2, 4));
+    let wonders = &mut game.systems.geography.wonders;
+    wonders.insert(
+        WonderId(2),
+        WonderInstance {
+            kind: NaturalWonder::MountEverest,
+            tiles: BTreeSet::from([middle]),
+        },
+    );
+    assert!(!line_of_sight(&game, source, target));
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    assert!(!game.players.get(player).unwrap().visible.contains(&target));
+
+    game.systems.geography.wonders.insert(
+        WonderId(1),
+        WonderInstance {
+            kind: NaturalWonder::FountainOfYouth,
+            tiles: BTreeSet::from([middle]),
+        },
+    );
+    assert!(line_of_sight(&game, source, target));
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    assert!(game.players.get(player).unwrap().visible.contains(&target));
+}
+
+#[test]
 fn appeal_is_pure_and_changes_after_adjacent_development() {
     let (r, mut g, _) = fixture();
     let a = at(&g, 2, 3);
