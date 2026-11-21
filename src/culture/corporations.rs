@@ -39,6 +39,13 @@ fn city_has(game: &Game, city: CityId, kind: &str) -> bool {
         })
     })
 }
+pub(super) fn industry_site(rules: &Ruleset, tile: &Plot) -> bool {
+    tile.city.is_none()
+        && tile.district.is_none()
+        && tile.wonder.is_none()
+        && tile.improvement.is_some()
+        && crate::resources::connected_deposit(rules, tile).is_some()
+}
 pub fn can_build_industry(
     rules: &Ruleset,
     game: &Game,
@@ -46,7 +53,10 @@ pub fn can_build_industry(
     unit: UnitId,
     plot: PlotId,
 ) -> bool {
-    let Some(key) = resource(game, plot) else {
+    let Some(tile) = game.board.get(plot) else {
+        return false;
+    };
+    let Some(key) = tile.resource.as_deref() else {
         return false;
     };
     let Some(city) = tile_city(game, plot) else {
@@ -56,8 +66,13 @@ pub fn can_build_industry(
         && game
             .players
             .get(actor)
-            .is_some_and(|p| p.technologies.contains("currency"))
+            .is_some_and(|p| p.technologies.contains("currency") && p.visible.contains(&plot))
         && owned(game, actor, city)
+        && tile.owner == Some(actor)
+        && industry_site(rules, tile)
+        && crate::resources::resource_revealed(rules, game, actor, key)
+        && crate::engine::workers::unrestricted(game, plot)
+        && !crate::tactics::unit_pending(game, unit)
         && game.units.get(unit).is_some_and(|u| {
             u.owner == actor
                 && u.plot == plot
@@ -200,7 +215,8 @@ pub fn product_project_completed(game: &mut Game, city: CityId) {
         .or_default() += 1;
 }
 pub fn can_place_product(game: &Game, actor: PlayerId, city: CityId, to: &Slot) -> bool {
-    owned(game, actor, city)
+    game.systems.culture.corporations.enabled
+        && owned(game, actor, city)
         && game
             .systems
             .culture

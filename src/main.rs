@@ -13,11 +13,13 @@ Usage: c6-sim [--seed N] [--turns N] [--width N] [--height N]\n\
               [--map-profile continents|pangaea|island-plates]\n\
               [--map-size duel|tiny|small|standard|large|huge] [--max-religions N]\n\
               [--players N] [--city-states N] [--barbarians true|false] [--tribal-villages true|false]\n\
+              [--monopolies-and-corporations]\n\
               [--civilizations KEYS] [--leaders KEYS] [--profile gs|standard]\n\
               [--list-civilizations] [--list-leaders]\n\
               [--games N] [--json] [--load FILE] [--save FILE] [--benchmark]\n\
 Major players use placeholder random policies; NPCs use simple deliberate strategies.\n\
 --json emits a summary; --save writes the full versioned simulator snapshot.\n\
+--monopolies-and-corporations enables the optional mode for a new game.\n\
 --benchmark includes policy selection, observations, legal queries, and simulation.\n\
 This is an approximate standalone model; it does not load Civilization VI saves.";
 struct Args {
@@ -67,6 +69,7 @@ fn parse() -> Result<Option<Args>, String> {
             }
             "--json" => out.json = true,
             "--benchmark" => out.benchmark = true,
+            "--monopolies-and-corporations" => out.config.monopolies_and_corporations = true,
             "--list-civilizations" => out.list_civilizations = true,
             "--list-leaders" => out.list_leaders = true,
             "--civilizations" | "--leaders" | "--profile" => {
@@ -154,6 +157,11 @@ fn parse() -> Result<Option<Args>, String> {
             return Err("--map-profile only applies to new games".into());
         }
         out.config.map_profile = profile;
+    }
+    if out.load.is_some() && out.config.monopolies_and_corporations {
+        return Err(
+            "--load uses the saved mode; --monopolies-and-corporations applies to new games".into(),
+        );
     }
     Ok(Some(out))
 }

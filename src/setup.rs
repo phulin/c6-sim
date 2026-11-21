@@ -22,6 +22,8 @@ pub struct GameConfig {
     pub barbarians: bool,
     #[serde(default = "default_tribal_villages")]
     pub tribal_villages: bool,
+    #[serde(default)]
+    pub monopolies_and_corporations: bool,
     pub turn_limit: u32,
 }
 const fn default_tribal_villages() -> bool {
@@ -41,6 +43,7 @@ impl Default for GameConfig {
             city_states: 3,
             barbarians: true,
             tribal_villages: default_tribal_villages(),
+            monopolies_and_corporations: false,
             turn_limit: 500,
         }
     }
@@ -220,6 +223,25 @@ pub fn new_game_with_roster(
     }
     rules.units.get("settler").ok_or("rules missing settler")?;
     let warrior = rules.units.get("warrior").ok_or("rules missing warrior")?;
+    if config.monopolies_and_corporations {
+        for (defined, name) in [
+            (rules.improvements.contains_key("industry"), "Industry"),
+            (
+                rules.improvements.contains_key("corporation"),
+                "Corporation",
+            ),
+            (
+                rules.projects.contains_key("create_product"),
+                "Create New Product",
+            ),
+        ] {
+            if !defined {
+                return Err(format!(
+                    "Monopolies and Corporations requires {name} in the ruleset"
+                ));
+            }
+        }
+    }
     let mut rng = RngStreams::new(config.seed);
     let mut board = Board::new(config.width, config.height, true, Plot::default());
     let mask = match config.map_profile {
@@ -399,6 +421,7 @@ pub fn new_game_with_roster(
         rng,
         systems: Default::default(),
     };
+    game.systems.culture.corporations.enabled = config.monopolies_and_corporations;
     for (i, start) in starts.iter().enumerate() {
         let major = (i as u32) < config.major_players;
         let owner = game.players.insert(Player {

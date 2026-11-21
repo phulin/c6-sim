@@ -208,6 +208,9 @@ fn project_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Resul
     if !crate::environment::project_allowed(game, city, kind) {
         return Err("project requires an operating power plant".into());
     }
+    if kind == "create_product" && !crate::culture::product_project_available(game, city) {
+        return Err("Create New Product requires Monopolies and Corporations, an operating Corporation, and an available product".into());
+    }
     Ok(())
 }
 fn city_facts(

@@ -599,7 +599,7 @@ fn optional_corporation_consumes_unused_merchant_and_products_require_external_p
         .unwrap()
         .technologies
         .extend(["currency".into(), "economics".into()]);
-    for plot in [PlotId(65), PlotId(66), PlotId(67)] {
+    for plot in [PlotId(66), PlotId(67), PlotId(68)] {
         let t = g.board.get_mut(plot).unwrap();
         t.owner = Some(actor);
         t.resource = Some("tea".into());
@@ -612,7 +612,7 @@ fn optional_corporation_consumes_unused_merchant_and_products_require_external_p
     let u = g.units.insert(Unit {
         owner: actor,
         kind: "builder".into(),
-        plot: PlotId(65),
+        plot: PlotId(66),
         charges: 1,
         movement: c6_sim::MovementPoints::from_whole(2),
         ..Unit::default()
@@ -620,7 +620,7 @@ fn optional_corporation_consumes_unused_merchant_and_products_require_external_p
     g.players.get_mut(actor).unwrap().units.push(u);
     let cmd = Command::BuildIndustry {
         unit: u,
-        plot: PlotId(65),
+        plot: PlotId(66),
     };
     culture::validate(&r, &g, actor, &cmd).unwrap();
     culture::apply(&r, &mut g, actor, cmd);
@@ -629,10 +629,10 @@ fn optional_corporation_consumes_unused_merchant_and_products_require_external_p
         culture::corporation_city_bonus(&g, c, culture::IndustryBonus::Science),
         15
     );
-    let p = person(&mut g, "marcus_licinius_crassus", PlotId(65));
+    let p = person(&mut g, "marcus_licinius_crassus", PlotId(66));
     let cmd = Command::CreateCorporation {
         person: p,
-        plot: PlotId(65),
+        plot: PlotId(66),
     };
     culture::validate(&r, &g, actor, &cmd).unwrap();
     culture::apply(&r, &mut g, actor, cmd);

@@ -21,7 +21,7 @@ pub struct Facts {
     pub placement: BTreeMap<PlotId, BTreeSet<String>>,
 }
 
-fn unrestricted(game: &Game, plot: PlotId) -> bool {
+pub(crate) fn unrestricted(game: &Game, plot: PlotId) -> bool {
     !crate::production::wonder_site_reserved(game, plot)
         && crate::geography::natural_wonder_at(game, plot).is_none()
         && !crate::culture::protected_plot(game, plot)
@@ -433,6 +433,9 @@ pub(crate) fn placement_truth(
     plot: PlotId,
     kind: &str,
 ) -> Result<(), &'static str> {
+    if matches!(kind, "industry" | "corporation") {
+        return Err("use the dedicated Industry or Corporation action");
+    }
     if !rules.improvements.contains_key(kind) {
         return Err("unknown improvement");
     }

@@ -33,6 +33,9 @@ pub struct CultureActionFacts {
     pub naval_ocean_access: bool,
     pub corporations_enabled: bool,
     pub controlled_luxury_sources: BTreeMap<String, usize>,
+    /// Owned cities with a completed Product ready for placement.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub product_placement_cities: BTreeSet<CityId>,
 }
 pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureActionFacts {
     let player = game.players.get(actor);
@@ -183,6 +186,20 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
                     super::corporations::control_count(rules, game, actor, key),
                 )
             })
+            .collect(),
+        product_placement_cities: game
+            .systems
+            .culture
+            .corporations
+            .pending_products
+            .iter()
+            .filter(|(city, count)| {
+                game.systems.culture.corporations.enabled
+                    && **count > 0
+                    && owned(game, actor, **city)
+                    && corporation_resource(game, **city).is_some()
+            })
+            .map(|(&city, _)| city)
             .collect(),
     }
 }
@@ -498,6 +515,18 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             known.push(Command::PurchaseNaturalist { city: *id });
         }
     }
+    if facts.corporations_enabled {
+        for &city in &facts.product_placement_cities {
+            for to in &view.slots {
+                if accepts(to, WorkKind::Product) && free_slot(view, to) {
+                    known.push(Command::PlaceProduct {
+                        city,
+                        to: to.clone(),
+                    });
+                }
+            }
+        }
+    }
     for (id, p) in &people.people {
         let linked = matches!(p.location, PersonLocation::Unit(_));
         let Some((current, movement)) = p.on_map().filter(|_| p.charges > 0).or_else(|| {
@@ -794,8 +823,12 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
         if facts.corporations_enabled
             && u.kind == "builder"
             && o.player.technologies.contains("currency")
+            && o.worker.as_ref().is_some_and(|f| {
+                f.ready_units.contains(&id) && f.unrestricted_sites.contains(&u.plot)
+            })
             && let Some(t) = o.known_tiles.get(&u.plot)
             && t.owner == Some(o.player_id)
+            && super::corporations::industry_site(rules, t)
             && let Some(key) = &t.resource
             && rules
                 .resources
