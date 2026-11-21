@@ -1,7 +1,7 @@
 //! Shared physical resource connections and static luxury availability.
 //! Strategic stock accumulation remains in `unit_economy`.
 use crate::{
-    ids::{CityId, PlayerId},
+    ids::{CityId, PlayerId, PlotId},
     model::{Game, Key, Plot},
     rules::{ResourceClass, Ruleset},
 };
@@ -19,12 +19,9 @@ pub(crate) fn resource_revealed(rules: &Ruleset, game: &Game, actor: PlayerId, k
 
 /// An occupied deposit connects after revelation even if there is no improvement.
 /// A partially built district already occupies the tile and reserves the deposit.
-pub(crate) fn connected_deposit<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<&'p str> {
+pub(crate) fn connected_tile_deposit<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<&'p str> {
     let key = tile.resource.as_deref()?;
     let def = rules.resources.get(key)?;
-    if tile.pillaged {
-        return None;
-    }
     let covered = tile.city.is_some() || tile.district.is_some() || tile.wonder.is_some();
     let improved = tile.improvement.as_ref().is_some_and(|improvement| {
         if improvement.pillaged {
@@ -52,26 +49,39 @@ pub(crate) fn connected_deposit<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<&
     (covered || improved).then_some(key)
 }
 
+pub(crate) fn connected_deposit<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    plot: PlotId,
+) -> Option<&'a str> {
+    let key = connected_tile_deposit(rules, game.board.get(plot)?)?;
+    deposit_accessible(game, plot).then_some(key)
+}
+
+fn deposit_accessible(game: &Game, plot: PlotId) -> bool {
+    !crate::air::fallout_at(game, plot) && !crate::environment::flood_at(game, plot)
+}
+
 /// A valid reservation covers a hidden deposit even before construction finishes.
 pub(crate) fn connected_site_deposit<'a>(
     rules: &Ruleset,
     game: &'a Game,
-    plot: crate::ids::PlotId,
+    plot: PlotId,
 ) -> Option<&'a str> {
     let tile = game.board.get(plot)?;
-    connected_deposit(rules, tile).or_else(|| {
+    let key = connected_tile_deposit(rules, tile).or_else(|| {
         let key = tile.resource.as_deref()?;
         let site = game.world.wonder_sites.get(&plot)?;
         let city = game.cities.get(site.city)?;
-        (!tile.pillaged
-            && tile.owner == Some(city.owner)
+        (tile.owner == Some(city.owner)
             && resource_revealed(rules, game, city.owner, key)
             && rules
                 .resources
                 .get(key)
                 .is_some_and(|r| r.class == ResourceClass::Strategic))
         .then_some(key)
-    })
+    })?;
+    deposit_accessible(game, plot).then_some(key)
 }
 
 /// Distinct connected and revealed resource types physically controlled in a city.
@@ -111,11 +121,15 @@ pub fn connected_luxuries(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTre
     if !game.players.get(actor).is_some_and(|p| p.alive) {
         return result;
     }
-    for tile in &game.board.plots {
-        if tile.owner != Some(actor) {
+    for plot in game.board.ids() {
+        if game
+            .board
+            .get(plot)
+            .is_none_or(|tile| tile.owner != Some(actor))
+        {
             continue;
         }
-        if let Some(key) = connected_deposit(rules, tile)
+        if let Some(key) = connected_deposit(rules, game, plot)
             && rules.resources[key].class == ResourceClass::Luxury
             && resource_revealed(rules, game, actor, key)
         {

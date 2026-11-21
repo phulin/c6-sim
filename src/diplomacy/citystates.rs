@@ -604,11 +604,11 @@ pub fn citystate_extra_city_yields(rules: &Ruleset, game: &Game, city: CityId) -
         let types: std::collections::BTreeSet<_> = c
             .territory
             .iter()
-            .filter_map(|&id| game.board.get(id))
-            .filter(|p| {
-                !p.pillaged
-                    && (p.city.is_some() || p.improvement.as_ref().is_some_and(|i| !i.pillaged))
+            .filter(|&&plot| {
+                !crate::air::fallout_at(game, plot) && !crate::environment::flood_at(game, plot)
             })
+            .filter_map(|&id| game.board.get(id))
+            .filter(|p| p.city.is_some() || p.improvement.as_ref().is_some_and(|i| !i.pillaged))
             .filter_map(|p| p.resource.as_ref())
             .filter(|k| rules.resources.contains_key(*k))
             .collect();
@@ -1926,7 +1926,7 @@ pub fn amenity_resource_keys(
             if let Some(c) = game.cities.get(id) {
                 for &plot in &c.territory {
                     if let Some(tile) = game.board.get(plot)
-                        && crate::resources::connected_deposit(rules, tile).is_some()
+                        && crate::resources::connected_deposit(rules, game, plot).is_some()
                         && tile.owner == Some(actor)
                         && let Some(key) = &tile.resource
                         && rules

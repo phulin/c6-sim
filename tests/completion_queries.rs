@@ -392,7 +392,7 @@ fn pillaging_a_route_preserves_intact_improvement_yields_and_housing() {
     });
     let yields = query::tile_yields(&rules, &game, plot);
     let housing = c6_sim::city_economy::housing_hundredths(&rules, &game, city_id);
-    game.board.get_mut(plot).unwrap().pillaged = true;
+    game.board.get_mut(plot).unwrap().route_pillaged = true;
     assert_eq!(query::tile_yields(&rules, &game, plot), yields);
     assert_eq!(
         c6_sim::city_economy::housing_hundredths(&rules, &game, city_id),
@@ -410,6 +410,159 @@ fn pillaging_a_route_preserves_intact_improvement_yields_and_housing() {
         c6_sim::city_economy::housing_hundredths(&rules, &game, city_id),
         housing - 50
     );
+}
+
+#[test]
+fn route_pillage_and_repair_leave_a_worked_iron_mine_connected() {
+    use c6_sim::{
+        Command, MovementPoints, RouteTier, Simulator, city_economy,
+        systems::SystemCommand,
+        tactics::{self, PillageTarget},
+        unit_economy::resource_income,
+    };
+    use std::sync::Arc;
+
+    let (rules, mut game, attacker, defender) = fixture();
+    let city_id = city(&mut game, defender, PlotId(20));
+    let plot = PlotId(21);
+    let exit = PlotId(22);
+    game.cities.get_mut(city_id).unwrap().territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(defender);
+    tile.hills = true;
+    tile.road = RouteTier::Ancient;
+    tile.resource = Some("iron".into());
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    let exit_tile = game.board.get_mut(exit).unwrap();
+    exit_tile.road = RouteTier::Ancient;
+    exit_tile.hills = true;
+    game.players
+        .get_mut(defender)
+        .unwrap()
+        .technologies
+        .extend([
+            rules.resources["iron"].reveal_technology.clone().unwrap(),
+            "apprenticeship".into(),
+        ]);
+    game.diplomacy.relation_mut(attacker, defender).at_war = true;
+    let warrior = game.units.insert(Unit {
+        owner: attacker,
+        plot,
+        kind: "warrior".into(),
+        hp: 100,
+        movement: MovementPoints::from_whole(4),
+        ..Default::default()
+    });
+    game.players.get_mut(attacker).unwrap().units.push(warrior);
+    game.active_player = attacker;
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let tactics = |command| Command::System(SystemCommand::Tactics(command));
+    let movement =
+        |sim: &Simulator| query::movement_cost(&sim.rules, &sim.game, warrior, exit).unwrap();
+    let economy = |sim: &Simulator| {
+        (
+            query::worked_plot_yields(&sim.rules, &sim.game, city_id, plot),
+            query::city_yields(&sim.rules, &sim.game, city_id).production,
+            resource_income(&sim.rules, &sim.game, defender),
+        )
+    };
+    assert_eq!(
+        city_economy::citizen_tiles(&sim.rules, &sim.game, city_id),
+        [plot]
+    );
+    assert_eq!(movement(&sim), MovementPoints::ONE);
+    let full = economy(&sim);
+    assert_eq!(full.2["iron"], 2);
+
+    sim.execute(
+        attacker,
+        tactics(tactics::Command::Pillage {
+            unit: warrior,
+            target: PillageTarget::Route,
+        }),
+    )
+    .unwrap();
+    let tile = sim.game.board.get(plot).unwrap();
+    assert_eq!(tile.road, RouteTier::Ancient);
+    assert!(tile.route_is_pillaged());
+    assert!(!tile.improvement.as_ref().unwrap().pillaged);
+    let saved = serde_json::to_value(tile).unwrap();
+    assert_eq!(saved["pillaged"], true);
+    let decoded: Plot = serde_json::from_value(saved).unwrap();
+    assert!(decoded.route_is_pillaged());
+    assert_eq!(movement(&sim), MovementPoints::from_whole(2));
+    assert_eq!(economy(&sim), full);
+
+    sim.execute(
+        attacker,
+        tactics(tactics::Command::Pillage {
+            unit: warrior,
+            target: PillageTarget::Improvement,
+        }),
+    )
+    .unwrap();
+    let damaged = economy(&sim);
+    assert!(damaged.0.production < full.0.production);
+    assert!(damaged.1 < full.1);
+    assert!(!damaged.2.contains_key("iron"));
+
+    sim.game.units.get_mut(warrior).unwrap().movement = MovementPoints::from_whole(2);
+    sim.execute(
+        attacker,
+        Command::MoveUnit {
+            unit: warrior,
+            to: exit,
+        },
+    )
+    .unwrap();
+    let builder = sim.game.units.insert(Unit {
+        owner: defender,
+        plot,
+        kind: "builder".into(),
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        charges: 3,
+        ..Default::default()
+    });
+    sim.game
+        .players
+        .get_mut(defender)
+        .unwrap()
+        .units
+        .push(builder);
+    sim.game.active_player = defender;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        defender,
+        tactics(tactics::Command::Repair {
+            unit: builder,
+            target: PillageTarget::Route,
+        }),
+    )
+    .unwrap();
+    let tile = sim.game.board.get(plot).unwrap();
+    assert_eq!(tile.operational_route(), RouteTier::Ancient);
+    assert!(tile.improvement.as_ref().unwrap().pillaged);
+    assert_eq!(economy(&sim), damaged);
+
+    sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::from_whole(2);
+    sim.execute(
+        defender,
+        tactics(tactics::Command::Repair {
+            unit: builder,
+            target: PillageTarget::Improvement,
+        }),
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(builder).unwrap().charges, 3);
+    assert_eq!(economy(&sim), full);
 }
 
 #[test]

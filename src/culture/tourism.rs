@@ -422,29 +422,21 @@ fn tourism_sources_in(
             })
         })
         .map(|id| {
+            if crate::air::fallout_at(game, id) || crate::environment::flood_at(game, id) {
+                return 0;
+            }
             let t = game.board.get(id).unwrap();
-            let base = crate::civilization::traits::plot_tourism(game, id);
             let improvement = t.improvement.as_ref().filter(|i| !i.pillaged);
-            let n = if t.pillaged {
-                0
+            let n = if improvement.is_some_and(|i| i.kind == "seaside_resort") {
+                let christ_the_redeemer = game
+                    .world
+                    .wonders
+                    .get("cristo_redentor")
+                    .is_some_and(|&c| owned(game, actor, c));
+                i64::from(crate::geography::appeal_value(game, id).max(0))
+                    * if christ_the_redeemer { 200 } else { 100 }
             } else {
-                match improvement.map(|i| i.kind.as_str()) {
-                    Some("seaside_resort") => {
-                        i64::from(crate::geography::appeal_value(game, id).max(0))
-                            * 100
-                            * if game
-                                .world
-                                .wonders
-                                .get("cristo_redentor")
-                                .is_some_and(|&c| owned(game, actor, c))
-                            {
-                                2
-                            } else {
-                                1
-                            }
-                    }
-                    _ => i64::from(base),
-                }
+                i64::from(crate::civilization::traits::plot_tourism(game, id))
             };
             let base_tourism = improvement
                 .and_then(|i| rules.improvements.get(&i.kind))
@@ -493,7 +485,7 @@ fn flight_improvement_tourism(rules: &Ruleset, game: &Game, plot: PlotId) -> i32
     let Some(source) = tile
         .improvement
         .as_ref()
-        .filter(|i| !i.pillaged && !tile.pillaged)
+        .filter(|i| !i.pillaged)
         .and_then(|i| rules.improvements.get(&i.kind))
         .and_then(|d| d.flight_tourism_source)
     else {
@@ -503,8 +495,6 @@ fn flight_improvement_tourism(rules: &Ruleset, game: &Game, plot: PlotId) -> i32
         return 0;
     };
     if !owner.technologies.contains("flight")
-        || crate::air::fallout_at(game, plot)
-        || crate::environment::flood_at(game, plot)
         || crate::geography::natural_wonder_at(game, plot).is_some()
         || tile.city.is_some()
         || tile.district.is_some()

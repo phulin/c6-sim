@@ -18,14 +18,14 @@ fn resource(game: &Game, plot: PlotId) -> Option<&str> {
 }
 pub(super) fn control_count(rules: &Ruleset, game: &Game, actor: PlayerId, key: &str) -> usize {
     game.board
-        .plots
-        .iter()
-        .filter(|t| {
+        .ids()
+        .filter_map(|plot| game.board.get(plot).map(|t| (plot, t)))
+        .filter(|(plot, t)| {
             t.resource.as_deref() == Some(key)
                 && t.owner.is_some_and(|o| {
                     o == actor || crate::diplomacy::suzerain(game, o) == Some(actor)
                 })
-                && crate::resources::connected_deposit(rules, t) == Some(key)
+                && crate::resources::connected_deposit(rules, game, *plot) == Some(key)
         })
         .count()
 }
@@ -44,7 +44,7 @@ pub(super) fn industry_site(rules: &Ruleset, tile: &Plot) -> bool {
         && tile.district.is_none()
         && tile.wonder.is_none()
         && tile.improvement.is_some()
-        && crate::resources::connected_deposit(rules, tile).is_some()
+        && crate::resources::connected_tile_deposit(rules, tile).is_some()
 }
 pub fn can_build_industry(
     rules: &Ruleset,
@@ -70,6 +70,7 @@ pub fn can_build_industry(
         && owned(game, actor, city)
         && tile.owner == Some(actor)
         && industry_site(rules, tile)
+        && !crate::environment::flood_at(game, plot)
         && crate::resources::resource_revealed(rules, game, actor, key)
         && crate::engine::workers::unrestricted(game, plot)
         && !crate::tactics::unit_pending(game, unit)

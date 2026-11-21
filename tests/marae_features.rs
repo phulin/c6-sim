@@ -230,7 +230,6 @@ fn installed_definitions_and_damage_control_bonuses_without_rng() {
     g.districts.get_mut(district).unwrap().construction =
         c6_sim::production::ConstructionStatus::Complete;
     // Pillaging an improvement does not remove the feature or stop the Marae.
-    g.board.get_mut(PlotId(66)).unwrap().pillaged = true;
     g.board.get_mut(PlotId(66)).unwrap().improvement = Some(Improvement {
         kind: "farm".into(),
         pillaged: true,

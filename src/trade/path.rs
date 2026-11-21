@@ -236,7 +236,7 @@ pub fn find_itinerary(
                     continue;
                 };
                 let state = (next, next_sea, budget);
-                let step = if tile.road.exists()
+                let step = if tile.operational_route().exists()
                     || !next_sea && crate::bridges::land_edge(rules, game, plot, next)
                     || foreign && (next_sea || tunnel)
                 {

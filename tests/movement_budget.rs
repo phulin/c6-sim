@@ -99,9 +99,9 @@ fn route_edges_use_exact_quarters_and_ancient_roads_do_not_bridge() {
     }
     route(&mut sim, RouteTier::Railroad, RouteTier::Industrial);
     assert_eq!(cost(&sim, id, TO), Mp::from_quarters(3));
-    sim.game.board.get_mut(FROM).unwrap().pillaged = true;
+    sim.game.board.get_mut(FROM).unwrap().route_pillaged = true;
     assert_eq!(cost(&sim, id, TO), Mp::from_whole(3));
-    sim.game.board.get_mut(FROM).unwrap().pillaged = false;
+    sim.game.board.get_mut(FROM).unwrap().route_pillaged = false;
     route(&mut sim, RouteTier::None, RouteTier::Railroad);
     assert_eq!(cost(&sim, id, TO), Mp::from_whole(3));
 }

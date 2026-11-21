@@ -99,12 +99,15 @@ fn dispatch_consumes_fuel_only_for_demand_and_queries_are_pure() {
 fn disasters_damage_and_fertilize_and_rng_roundtrips() {
     let (rules, mut g, p, c) = fixture();
     let plot = g.cities.get(c).unwrap().plot;
-    g.board.get_mut(plot).unwrap().river = true;
+    let tile = g.board.get_mut(plot).unwrap();
+    tile.river = true;
+    tile.road = c6_sim::RouteTier::Ancient;
     g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
         kind: "farm".into(),
         pillaged: false,
     });
     resolve_disaster(&rules, &mut g, DisasterKind::Flood, plot, 2);
+    assert!(g.board.get(plot).unwrap().route_is_pillaged());
     assert!(
         g.board
             .get(plot)
@@ -450,18 +453,35 @@ fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
         .entry(plot)
         .or_default()
         .lowland = Some(1);
-    g.board.get_mut(plot).unwrap().city = None;
-    g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+    let tile = g.board.get_mut(plot).unwrap();
+    tile.city = None;
+    tile.terrain = Terrain::Grassland;
+    tile.road = c6_sim::RouteTier::Ancient;
+    tile.improvement = Some(Improvement {
         kind: "farm".into(),
         pillaged: false,
     });
+    g.world.co2 = 750_000;
+    on_round(&rules, &mut g);
+    assert!(flood_at(&g, plot));
+    let tile = g.board.get(plot).unwrap();
+    assert!(tile.route_is_pillaged());
+    assert!(tile.improvement.as_ref().unwrap().pillaged);
+    assert_eq!(
+        c6_sim::query::tile_yields(&rules, &g, plot),
+        c6_sim::yields::Yields::ZERO
+    );
+
     // Five climate points reach Phase IV: one-meter lowlands submerge.
     g.world.co2 = 1_250_000;
     on_round(&rules, &mut g);
     assert_eq!(g.systems.environment.climate_phase, 4);
     assert!(g.systems.environment.hazards[&plot].submerged);
     assert_eq!(g.board.get(plot).unwrap().terrain, Terrain::Coast);
-    assert!(g.board.get(plot).unwrap().improvement.is_none());
+    let submerged = g.board.get(plot).unwrap();
+    assert!(submerged.improvement.is_none());
+    assert_eq!(submerged.road, c6_sim::RouteTier::None);
+    assert!(!submerged.route_pillaged);
     g.systems
         .environment
         .hazards

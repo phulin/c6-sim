@@ -114,10 +114,11 @@ pub(super) fn projects_zone_of_control(definition: &UnitDef, water: bool) -> boo
 }
 
 pub(crate) fn route_edge_cost(from: &Plot, to: &Plot, river: bool) -> Option<MovementPoints> {
-    if from.pillaged || to.pillaged || super::is_water(from) || super::is_water(to) {
+    if super::is_water(from) || super::is_water(to) {
         return None;
     }
-    from.road.edge_cost(to.road, river)
+    from.operational_route()
+        .edge_cost(to.operational_route(), river)
 }
 
 #[derive(Clone, Copy)]
@@ -162,10 +163,8 @@ fn step_cost(
         let route = |p: &Plot| {
             if super::is_water(p) {
                 crate::RouteTier::Modern
-            } else if p.pillaged {
-                crate::RouteTier::None
             } else {
-                p.road
+                p.operational_route()
             }
         };
         route(step.from)

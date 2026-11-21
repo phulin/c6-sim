@@ -171,7 +171,7 @@ pub fn yield_bonus(player: &Player, plot: &Plot) -> Yields {
     let Some(improvement) = &plot.improvement else {
         return Yields::ZERO;
     };
-    if improvement.pillaged || plot.pillaged {
+    if improvement.pillaged {
         return Yields::ZERO;
     }
     STAGES

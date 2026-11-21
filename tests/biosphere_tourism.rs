@@ -185,9 +185,11 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
         .as_mut()
         .unwrap()
         .pillaged = false;
-    s.game.board.get_mut(p[0]).unwrap().pillaged = true;
-    assert_eq!(tourism(&s, c), 24);
-    s.game.board.get_mut(p[0]).unwrap().pillaged = false;
+    let solar_tile = s.game.board.get_mut(p[0]).unwrap();
+    solar_tile.road = c6_sim::RouteTier::Ancient;
+    solar_tile.route_pillaged = true;
+    assert_eq!(tourism(&s, c), 36);
+    assert_eq!(diplomacy::renewable_extra_power(&s.game, c), 4);
     s.game
         .districts
         .get_mut(hydro)

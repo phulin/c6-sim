@@ -944,7 +944,7 @@ fn corporate_all_strategic_types_use_deposits_not_inventory_and_respect_caps() {
         tile.owner = Some(PlayerId(0));
         tile.terrain = def.valid_terrains[0];
         tile.resource = Some((*key).into());
-        tile.pillaged = false;
+        tile.route_pillaged = false;
         tile.improvement = Some(Improvement {
             kind: def.improvement.clone(),
             pillaged: false,

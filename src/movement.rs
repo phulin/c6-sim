@@ -155,7 +155,6 @@ impl TryFrom<u8> for RouteTier {
 /// Shared infrastructure identity; malformed pillaged captures are unusable.
 pub(crate) fn tunnel_portal(plot: &crate::model::Plot) -> bool {
     plot.terrain == crate::model::Terrain::Mountain
-        && !plot.pillaged
         && plot.improvement.as_ref().is_some_and(|improvement| {
             !improvement.pillaged
                 && matches!(improvement.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")

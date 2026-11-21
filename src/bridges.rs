@@ -152,7 +152,7 @@ pub(crate) fn complete(game: &mut Game, plot: PlotId, axis: u8) {
     for end in endpoints(game.board.geometry(), plot, axis).expect("admitted bridge axis") {
         let p = game.board.get_mut(end).unwrap();
         if crate::query::is_passable_land(p) {
-            p.road = p.road.max(crate::RouteTier::Modern);
+            p.upgrade_route(crate::RouteTier::Modern);
         }
     }
 }

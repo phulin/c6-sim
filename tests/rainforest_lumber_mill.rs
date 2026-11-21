@@ -205,7 +205,6 @@ fn retained_feature_yields_adjacency_appeal_charges_repair_and_snapshot() {
     );
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.improvement.as_mut().unwrap().pillaged = true;
-    tile.pillaged = true;
     assert_eq!(
         c6_sim::query::tile_yields(&sim.rules, &sim.game, plot).production,
         before.production

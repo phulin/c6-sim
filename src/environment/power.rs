@@ -803,7 +803,10 @@ pub(crate) fn renewable_installations(
     let improvements = c.into_iter().flat_map(move |c| {
         c.territory.iter().filter_map(move |id| {
             let p = game.board.get(*id)?;
-            if p.owner != Some(c.owner) || p.pillaged {
+            if p.owner != Some(c.owner)
+                || crate::air::fallout_at(game, *id)
+                || crate::environment::flood_at(game, *id)
+            {
                 return None;
             }
             let i = p.improvement.as_ref().filter(|i| !i.pillaged)?;

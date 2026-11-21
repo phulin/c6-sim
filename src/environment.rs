@@ -728,8 +728,8 @@ pub fn resolve_disaster(
             }
             i.pillaged = true;
         }
-        if !infrastructure_immune {
-            p.pillaged = true;
+        if !infrastructure_immune && p.road.exists() {
+            p.route_pillaged = true;
         }
         if !infrastructure_immune
             && volcano_profile.is_none_or(|v| v.district_damage)
@@ -913,7 +913,7 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
         h.flooded = true;
         affected.push(id);
         let p = game.board.get_mut(id).unwrap();
-        p.pillaged = true;
+        p.route_pillaged = p.road.exists();
         if let Some(i) = p.improvement.as_mut() {
             i.pillaged = true;
         }
@@ -936,6 +936,7 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             p.improvement = None;
             p.wonder = None;
             p.road = crate::RouteTier::None;
+            p.route_pillaged = false;
             if let Some(did) = p.district.take() {
                 crate::lifecycle::remove_district(rules, game, did);
             }

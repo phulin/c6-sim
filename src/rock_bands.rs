@@ -171,7 +171,8 @@ pub fn venue(rules: &Ruleset, game: &Game, unit: UnitId) -> Option<Venue> {
             .improvement
             .as_ref()
             .is_some_and(|i| i.kind == "seaside_resort" && !i.pillaged)
-        && !plot.pillaged
+        && !crate::air::fallout_at(game, u.plot)
+        && !crate::environment::flood_at(game, u.plot)
     {
         candidates.push((500, 1));
     }

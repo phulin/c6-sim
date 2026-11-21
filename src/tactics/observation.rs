@@ -257,7 +257,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                         target: PillageTarget::Improvement,
                     });
                 }
-                if tile.owner == Some(o.player_id) && tile.road.exists() && tile.pillaged {
+                if tile.owner == Some(o.player_id) && tile.route_is_pillaged() {
                     known.push(Command::Repair {
                         unit: *id,
                         target: PillageTarget::Route,
@@ -265,7 +265,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 }
             }
             if pillage::direct_pillager(rules, u) {
-                if tile.road.exists() && !tile.pillaged {
+                if tile.operational_route().exists() {
                     uncertain.push(Command::Pillage {
                         unit: *id,
                         target: PillageTarget::Route,

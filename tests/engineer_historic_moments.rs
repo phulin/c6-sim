@@ -249,16 +249,24 @@ fn railroad_wrap_uses_contiguous_operational_track_and_preserves_construction_co
     place_track(&mut sim.game, -3, 4);
     let near_seam = place_track(&mut sim.game, -2, 4);
     near_seam.road = RouteTier::Modern;
-    near_seam.pillaged = true;
+    near_seam.route_pillaged = true;
     let rng = sim.game.rng.clone();
     let carbon = sim.game.world.co2;
+    let new_route = plot(&sim.game, -1, 4);
+    let roadless = sim.game.board.get_mut(new_route).unwrap();
+    assert_eq!(roadless.road, RouteTier::None);
+    roadless.route_pillaged = true; // Legacy saves could mark roadless plots.
     build_rail(&mut sim, A, -1, 4);
+    assert_eq!(
+        sim.game.board.get(new_route).unwrap().operational_route(),
+        RouteTier::Railroad
+    );
     assert!(moments(&sim.game, A).is_empty());
     let wrapped_track = build_rail(&mut sim, A, -2, 4);
     assert!(moments(&sim.game, A).is_empty());
 
     let tile = plot(&sim.game, -2, 4);
-    assert!(sim.game.board.get(tile).unwrap().pillaged);
+    assert!(sim.game.board.get(tile).unwrap().route_pillaged);
     sim.game.board.get_mut(tile).unwrap().owner = Some(A);
     let repairer = unit(&mut sim.game, A, "builder", tile);
     sim.execute(
@@ -269,12 +277,12 @@ fn railroad_wrap_uses_contiguous_operational_track_and_preserves_construction_co
         }),
     )
     .unwrap();
-    assert!(!sim.game.board.get(tile).unwrap().pillaged);
+    assert!(!sim.game.board.get(tile).unwrap().route_pillaged);
     build_rail(&mut sim, A, -1, 5);
     assert!(moments(&sim.game, A).is_empty());
 
     // The only new pair on this construction reaches across the seam.
-    sim.game.board.get_mut(tile).unwrap().pillaged = true;
+    sim.game.board.get_mut(tile).unwrap().route_pillaged = true;
     place_track(&mut sim.game, -2, 3);
     let score = sim.game.players.get(A).unwrap().era_score;
     let engineer = build_rail(&mut sim, A, -1, 3);

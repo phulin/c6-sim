@@ -323,7 +323,7 @@ pub(super) fn launch(
     }
     for p in tiles {
         let tile = game.board.get_mut(p).unwrap();
-        tile.pillaged = true;
+        tile.route_pillaged = tile.road.exists();
         if let Some(i) = &mut tile.improvement {
             i.pillaged = true
         }

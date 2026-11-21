@@ -338,7 +338,7 @@ fn road_path(g: &mut Game, mut from: PlotId, to: PlotId, actor: PlayerId) {
     let road = crate::RouteTier::for_era(g.players.get(actor).unwrap().era);
     for _ in 0..15 {
         if let Some(p) = g.board.get_mut(from) {
-            p.road = p.road.max(road);
+            p.upgrade_route(road);
         }
         if from == to {
             break;

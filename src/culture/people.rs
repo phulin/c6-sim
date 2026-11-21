@@ -450,10 +450,8 @@ pub(crate) fn person_surface_cost(
         let route = |p: &Plot| {
             if crate::query::is_water(p) {
                 crate::RouteTier::Modern
-            } else if p.pillaged {
-                crate::RouteTier::None
             } else {
-                p.road
+                p.operational_route()
             }
         };
         return route(from).edge_cost(route(to), river).unwrap_or(Mp::ONE);

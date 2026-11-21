@@ -431,6 +431,17 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     assert!(air::validate_project(&g, PlayerId(0), "manhattan_project").is_err());
     air::on_project_completed(&mut g, PlayerId(0), "build_nuclear_device");
     let enemy_city = city(&mut g, 1, 3);
+    let center = g.board.get_mut(PlotId(3)).unwrap();
+    center.road = c6_sim::RouteTier::Ancient;
+    center.resource = Some("diamonds".into());
+    let mine = g.board.get_mut(PlotId(4)).unwrap();
+    mine.road = c6_sim::RouteTier::Ancient;
+    mine.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    let luxuries = |game: &Game| c6_sim::resources::connected_luxuries(&r, game, PlayerId(1));
+    assert_eq!(luxuries(&g)["diamonds"], 1);
     let religion = g.world.religions.insert(Religion::default());
     g.cities
         .get_mut(enemy_city)
@@ -478,6 +489,12 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     );
     assert_eq!(g.cities.get(enemy_city).unwrap().hp, 1);
     assert!(air::fallout_at(&g, PlotId(4)));
+    let mine = g.board.get(PlotId(4)).unwrap();
+    assert!(mine.route_is_pillaged());
+    assert!(mine.improvement.as_ref().unwrap().pillaged);
+    assert!(air::fallout_at(&g, PlotId(2)));
+    assert!(!g.board.get(PlotId(2)).unwrap().route_pillaged);
+    assert!(!luxuries(&g).contains_key("diamonds"));
     assert!(!air::fallout_at(&g, PlotId(5)));
     assert_eq!(diplomacy::grievances(&g, PlayerId(1), PlayerId(0)), 250);
     g.board.get_mut(PlotId(3)).unwrap().owner = Some(PlayerId(0));
@@ -485,6 +502,10 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     let before = g.rng.clone();
     act(&r, &mut g, Command::CleanFallout { unit: cleanup });
     assert!(!air::fallout_at(&g, PlotId(3)));
+    let center = g.board.get_mut(PlotId(3)).unwrap();
+    center.owner = Some(PlayerId(1));
+    assert!(center.route_is_pillaged());
+    assert_eq!(luxuries(&g)["diamonds"], 1);
     assert_eq!(g.units.get(cleanup).unwrap().charges, 2);
     assert_eq!(g.rng, before);
     g.turn += 10;

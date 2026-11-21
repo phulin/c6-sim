@@ -642,7 +642,7 @@ fn travel_quotes_use_known_road_sea_and_air_access() {
     let road = quote(&game);
     assert_eq!(road.mode, TravelMode::Road);
     assert_eq!(road.transport_turns, 1);
-    game.board.get_mut(PlotId(4)).unwrap().pillaged = true;
+    game.board.get_mut(PlotId(4)).unwrap().route_pillaged = true;
     assert_eq!(quote(&game), road);
     let mut ignorant = game.clone();
     act(

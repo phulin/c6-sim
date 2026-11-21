@@ -114,11 +114,16 @@ impl<'a> Evaluation<'a> {
         self.improvements.get_or_init(|| {
             self.game
                 .board
-                .plots
-                .iter()
-                .filter(|t| t.owner == Some(self.actor) && !t.pillaged)
-                .filter_map(|t| {
+                .ids()
+                .filter_map(|plot| {
+                    let t = self.game.board.get(plot)?;
                     let improvement = t.improvement.as_ref().filter(|i| !i.pillaged)?;
+                    if t.owner != Some(self.actor)
+                        || crate::air::fallout_at(self.game, plot)
+                        || crate::environment::flood_at(self.game, plot)
+                    {
+                        return None;
+                    }
                     Some(ImprovedPlot {
                         kind: base(self.rules, &improvement.kind),
                         resource: t.resource.as_deref(),

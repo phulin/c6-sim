@@ -312,7 +312,7 @@ pub fn grant_research(
     if road > previous_road {
         for tile in &mut game.board.plots {
             if tile.owner == Some(actor) && tile.road.exists() {
-                tile.road = tile.road.max(road);
+                tile.upgrade_route(road);
             }
         }
     }

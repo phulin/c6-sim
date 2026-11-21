@@ -222,7 +222,7 @@ impl<'a> Map<'a> {
         let origin = self.endpoint(plot, city);
         // City Centers serve as junctions. All other links need known intact roads.
         let roads = self.reachable(city.map(|_| plot), ROAD_REACH, |tile| {
-            tile.city.is_some() || (tile.road.exists() && !tile.pillaged)
+            tile.city.is_some() || tile.operational_route().exists()
         });
         let sea = self.reachable(
             origin.water.iter().copied().filter(|&p| self.open_water(p)),

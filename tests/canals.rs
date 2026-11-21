@@ -433,7 +433,7 @@ fn installed_capability_and_effect_follow_custom_keys() {
     finish(&rules, &mut game, city);
     assert!(canals::naval_passage(&rules, &game, plot));
     assert!(canals::naval_passage(&rules, &game, side));
-    game.board.get_mut(plot).unwrap().pillaged = true; // Road damage does not pillage a wonder.
+    game.board.get_mut(plot).unwrap().route_pillaged = true; // Road damage does not pillage a wonder.
     assert!(canals::naval_passage(&rules, &game, plot));
     assert!(
         c6_sim::tactics::pillage_reward(&rules, &game, game.active_player, "custom_lock", true)

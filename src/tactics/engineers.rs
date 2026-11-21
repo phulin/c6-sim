@@ -136,8 +136,7 @@ fn plot_and_neighbors(game: &Game, plot: PlotId) -> impl Iterator<Item = PlotId>
 }
 
 fn operational_railroad(tile: &Plot) -> bool {
-    tile.road == crate::RouteTier::Railroad
-        && !tile.pillaged
+    tile.operational_route() == crate::RouteTier::Railroad
         && !matches!(
             tile.terrain,
             Terrain::Coast | Terrain::Ocean | Terrain::Mountain
@@ -269,15 +268,18 @@ pub(super) fn apply(
                 .expect("validated engineer commitment");
         }
         EngineerWork::Road => {
-            game.board.get_mut(plot).unwrap().road =
-                crate::RouteTier::for_era(game.players.get(actor).unwrap().era);
+            let tier = crate::RouteTier::for_era(game.players.get(actor).unwrap().era);
+            game.board.get_mut(plot).unwrap().upgrade_route(tier);
         }
         EngineerWork::Railroad => {
             crate::environment::record_resource_burn(game, actor, "coal", 1);
             let p = game.players.get_mut(actor).unwrap();
             *p.resources.get_mut("iron").unwrap() -= 1;
             *p.resources.get_mut("coal").unwrap() -= 1;
-            game.board.get_mut(plot).unwrap().road = crate::RouteTier::Railroad;
+            game.board
+                .get_mut(plot)
+                .unwrap()
+                .upgrade_route(crate::RouteTier::Railroad);
             if let Some(city) = new_railroad_connection(game, actor, plot) {
                 historic_moment(game, actor, HistoricMoment::RailroadConnected { city });
             }

@@ -342,9 +342,21 @@ fn metadata_terrain_pillage_capture_reveal_and_covered_sources() {
     assert_eq!(copies(&sim, 0, "honey"), 0);
     tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = "camp".into();
     assert_eq!(copies(&sim, 0, "honey"), 1);
-    tile_mut(&mut sim, plot).pillaged = true;
+    let tile = tile_mut(&mut sim, plot);
+    tile.road = c6_sim::RouteTier::Ancient;
+    tile.route_pillaged = true;
+    assert_eq!(copies(&sim, 0, "honey"), 1);
+    tile_mut(&mut sim, plot)
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
     assert_eq!(copies(&sim, 0, "honey"), 0);
-    tile_mut(&mut sim, plot).pillaged = false;
+    tile_mut(&mut sim, plot)
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = false;
     tile_mut(&mut sim, plot).owner = Some(PlayerId(1));
     assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (0, 1));
     tile_mut(&mut sim, plot).resource = Some("amber".into());

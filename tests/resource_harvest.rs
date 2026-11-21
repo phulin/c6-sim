@@ -595,7 +595,7 @@ fn improvement_removal_is_charge_free_and_preserves_the_rest_of_the_tile() {
         });
         tile.feature = Some(Feature::Marsh);
         tile.road = c6_sim::RouteTier::Ancient;
-        tile.pillaged = true;
+        tile.route_pillaged = true;
         // Free work does not use the charge-requiring builder validator.
         sim.game.units.get_mut(builder).unwrap().charges = 0;
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -614,7 +614,7 @@ fn improvement_removal_is_charge_free_and_preserves_the_rest_of_the_tile() {
             assert_eq!(tile.resource.as_deref(), Some("rice"));
             assert_eq!(tile.feature, Some(Feature::Marsh));
             assert_eq!(tile.road, c6_sim::RouteTier::Ancient);
-            assert!(tile.pillaged);
+            assert!(tile.route_is_pillaged());
             let unit = run.game.units.get(builder).unwrap();
             assert_eq!(unit.charges, 0);
             assert!(unit.movement.is_empty());

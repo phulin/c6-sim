@@ -403,7 +403,7 @@ fn assess_core(rules: &Ruleset, input: Input<'_>, command: &Command) -> Result<P
             if !capabilities(rules, u).repair {
                 return Err("unit cannot repair improvements".into());
             }
-            if !tile.pillaged && !tile.improvement.as_ref().is_some_and(|i| i.pillaged) {
+            if !tile.route_is_pillaged() && !tile.improvement.as_ref().is_some_and(|i| i.pillaged) {
                 return Err("nothing to repair".into());
             }
             Ok(Plan::Repair {
@@ -657,7 +657,7 @@ impl Plan {
             }
             Self::Repair { unit, plot } => {
                 let tile = game.board.get_mut(plot).unwrap();
-                tile.pillaged = false;
+                tile.route_pillaged = false;
                 if let Some(i) = &mut tile.improvement {
                     i.pillaged = false;
                 }

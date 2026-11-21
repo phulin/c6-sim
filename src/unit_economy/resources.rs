@@ -69,7 +69,7 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
                 && tile.city.is_none()
                 && tile.district.is_none()
                 && tile.wonder.is_none()
-                && crate::resources::connected_deposit(rules, tile).is_some()
+                && crate::resources::connected_deposit(rules, game, plot).is_some()
             {
                 government
             } else {

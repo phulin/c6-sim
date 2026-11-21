@@ -149,14 +149,16 @@ fn repairs_are_free_repeated_and_require_a_remaining_charge() {
                 kind: "farm".into(),
                 pillaged: true,
             });
-            sim.game.board.get_mut(plot).unwrap().pillaged = true;
+            let tile = sim.game.board.get_mut(plot).unwrap();
+            tile.road = c6_sim::RouteTier::Ancient;
+            tile.route_pillaged = true;
             reset(&mut sim, unit);
             let command = Command::RepairTile { builder: unit };
             assert!(sim.decision().legal_commands.contains(&command), "{kind}");
             sim.execute(actor, command).unwrap();
             assert_eq!(sim.game.units.get(unit).unwrap().charges, initial);
             assert!(sim.game.units.get(unit).unwrap().movement.is_empty());
-            assert!(!sim.game.board.get(plot).unwrap().pillaged);
+            assert!(!sim.game.board.get(plot).unwrap().route_is_pillaged());
             assert!(
                 !sim.game
                     .board
@@ -170,7 +172,7 @@ fn repairs_are_free_repeated_and_require_a_remaining_charge() {
         }
         sim.game.units.get_mut(unit).unwrap().charges = 0;
         reset(&mut sim, unit);
-        sim.game.board.get_mut(plot).unwrap().pillaged = true;
+        sim.game.board.get_mut(plot).unwrap().route_pillaged = true;
         reject(&mut sim, actor, Command::RepairTile { builder: unit });
     }
 }
@@ -244,7 +246,9 @@ fn upgrade_keeps_earned_maintenance_and_remaining_charge_without_construction() 
     assert_ne!(sim.game.units.get(unit).unwrap().kind, "legion");
     assert_eq!(sim.game.units.get(unit).unwrap().charges, 1);
     reset(&mut sim, unit);
-    sim.game.board.get_mut(plot).unwrap().pillaged = true;
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.road = c6_sim::RouteTier::Ancient;
+    tile.route_pillaged = true;
     sim.execute(actor, Command::RepairTile { builder: unit })
         .unwrap();
     reset(&mut sim, unit);

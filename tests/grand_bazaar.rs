@@ -249,7 +249,14 @@ fn connection_revelation_terrain_coverage_and_stock_cap_are_shared() {
     assert!(!income.contains_key("horses"));
     assert!(!income.contains_key("coal"));
     assert_eq!(income["oil"], 4);
-    sim.game.board.get_mut(offshore).unwrap().pillaged = true;
+    sim.game
+        .board
+        .get_mut(offshore)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
     assert!(!unit_economy::resource_income(&sim.rules, &sim.game, actor).contains_key("oil"));
     sim.game
         .players

@@ -229,7 +229,7 @@ pub fn validate(
             }
             match target {
                 PillageTarget::Improvement => tile.improvement.as_ref().is_some_and(|i| i.pillaged),
-                PillageTarget::Route => tile.road.exists() && tile.pillaged,
+                PillageTarget::Route => tile.route_is_pillaged(),
                 _ => false,
             }
         }),
@@ -627,7 +627,7 @@ fn set_infrastructure_damage(
                 .unwrap()
                 .pillaged = !repair
         }
-        PillageTarget::Route => game.board.get_mut(plot).unwrap().pillaged = !repair,
+        PillageTarget::Route => game.board.get_mut(plot).unwrap().route_pillaged = !repair,
         PillageTarget::District => {
             game.districts.get_mut(district.unwrap()).unwrap().pillaged = !repair
         }

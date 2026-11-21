@@ -155,7 +155,7 @@ pub(super) fn route_yields_for_viewer(
                     15
                 } else if crate::bridges::deck(rules, game, plot)
                     || matches!(t.terrain, Terrain::Coast | Terrain::Ocean)
-                    || t.road == crate::RouteTier::Railroad
+                    || t.operational_route() == crate::RouteTier::Railroad
                     || route.domain_at(game, index) == RouteDomain::Sea
                         && crate::canals::naval_passage(rules, game, plot)
                 {
@@ -314,14 +314,14 @@ pub(super) fn route_yields_for_viewer(
                 out.gold += amount
                     * b.territory
                         .iter()
-                        .filter_map(|id| game.board.get(*id))
-                        .filter(|t| {
-                            t.owner == Some(b.owner)
-                                && crate::resources::connected_deposit(rules, t).is_some()
-                                && t.resource
-                                    .as_ref()
-                                    .and_then(|key| rules.resources.get(key))
-                                    .is_some_and(|r| r.class == crate::rules::ResourceClass::Luxury)
+                        .filter(|&&id| {
+                            game.board.get(id).is_some_and(|t| t.owner == Some(b.owner))
+                                && crate::resources::connected_deposit(rules, game, id).is_some_and(
+                                    |key| {
+                                        rules.resources[key].class
+                                            == crate::rules::ResourceClass::Luxury
+                                    },
+                                )
                         })
                         .count() as i32
             }

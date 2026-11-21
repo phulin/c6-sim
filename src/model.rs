@@ -114,8 +114,31 @@ pub struct Plot {
     pub improvement: Option<Improvement>,
     pub wonder: Option<Key>,
     pub road: crate::RouteTier,
-    pub pillaged: bool,
+    /// Damage to the road or Railroad on this plot.
+    #[serde(rename = "pillaged")]
+    pub route_pillaged: bool,
     pub appeal: i16,
+}
+impl Plot {
+    pub fn route_is_pillaged(&self) -> bool {
+        self.road.exists() && self.route_pillaged
+    }
+
+    pub fn operational_route(&self) -> crate::RouteTier {
+        if self.route_pillaged {
+            crate::RouteTier::None
+        } else {
+            self.road
+        }
+    }
+
+    pub(crate) fn upgrade_route(&mut self, tier: crate::RouteTier) {
+        if !self.road.exists() {
+            // Older saves could record plot damage before any road existed.
+            self.route_pillaged = false;
+        }
+        self.road = self.road.max(tier);
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Improvement {

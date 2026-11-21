@@ -259,7 +259,7 @@ pub(super) fn validate_direct(
     }
     match target {
         PillageTarget::Improvement => improvement_target_allowed(rules, tile),
-        PillageTarget::Route => tile.road.exists() && !tile.pillaged,
+        PillageTarget::Route => tile.operational_route().exists(),
         PillageTarget::District | PillageTarget::Building(_) => {
             world_district_target_allowed(rules, game, tile, target)
         }

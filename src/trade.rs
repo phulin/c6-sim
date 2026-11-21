@@ -519,7 +519,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                 .get_mut(tile)
                 .filter(|t| !crate::query::is_water(t))
             {
-                tile.road = tile.road.max(road);
+                tile.upgrade_route(road);
             }
         }
         if r.path_index == r.path.len() - 1 {

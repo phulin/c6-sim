@@ -208,9 +208,10 @@ fn ordinary_improvement_research_stages_are_additive_and_pillage_safe() {
     player.technologies.insert("synthetic_materials".into());
     let bonus = standard_rules::improvement_yield_bonus(&player, &plot);
     assert_eq!((bonus.food, bonus.production, bonus.gold), (100, 100, 200));
-    plot.pillaged = true;
+    plot.road = c6_sim::RouteTier::Ancient;
+    plot.route_pillaged = true;
     assert_eq!(
         standard_rules::improvement_yield_bonus(&player, &plot),
-        c6_sim::yields::Yields::ZERO
+        bonus
     );
 }

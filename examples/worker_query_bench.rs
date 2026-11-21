@@ -121,7 +121,7 @@ fn base_fixture(rules: Arc<Ruleset>) -> Result<(Game, Vec<PlotId>), Box<dyn std:
             };
             tile.resource = None;
             tile.improvement = None;
-            tile.pillaged = false;
+            tile.route_pillaged = false;
             tile.owner = Some(actor);
             sim.game
                 .cities

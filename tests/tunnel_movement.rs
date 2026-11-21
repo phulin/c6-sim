@@ -99,7 +99,9 @@ fn reject_unchanged(sim: &mut Simulator, id: UnitId, to: PlotId) {
 }
 #[test]
 fn shared_mixed_portals_cross_bare_mountain_chain_for_flat_two_points() {
-    let (mut sim, id, from, to, _) = fixture();
+    let (mut sim, id, from, to, mountains) = fixture();
+    // A legacy road-damage mark on a roadless portal leaves the tunnel intact.
+    sim.game.board.get_mut(mountains[0]).unwrap().route_pillaged = true;
     let exit = sim.game.board.get_mut(to).unwrap();
     exit.hills = true;
     exit.feature = Some(c6_sim::model::Feature::Woods);
@@ -128,7 +130,7 @@ fn shared_mixed_portals_cross_bare_mountain_chain_for_flat_two_points() {
 }
 #[test]
 fn no_mountain_stops_water_exits_disconnected_or_pillaged_portals() {
-    for variant in 0..6 {
+    for variant in 0..5 {
         let (mut sim, id, _, to, mountains) = fixture();
         let target = match variant {
             0 => mountains[3],
@@ -149,10 +151,6 @@ fn no_mountain_stops_water_exits_disconnected_or_pillaged_portals() {
                     .as_mut()
                     .unwrap()
                     .pillaged = true;
-                to
-            }
-            4 => {
-                sim.game.board.get_mut(mountains[0]).unwrap().pillaged = true;
                 to
             }
             _ => {

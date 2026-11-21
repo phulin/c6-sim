@@ -354,7 +354,7 @@ fn custom_definition_keys_and_modified_effects_are_authoritative_and_pure() {
     game.board.get_mut(n).unwrap().original_vegetation =
         c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Woods);
     game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
-    game.board.get_mut(plot).unwrap().pillaged = true;
+    game.board.get_mut(plot).unwrap().route_pillaged = true;
     let before = serde_json::to_string(&game).unwrap();
     for _ in 0..3 {
         assert_eq!(
@@ -384,7 +384,7 @@ fn tiny_wrapped_boards_count_each_physical_neighbor_once() {
     game.board.get_mut(PlotId(1)).unwrap().feature = Some(Feature::Reef);
     let (y, tourism) = query::improvement_adjacency::effects(&sim.rules, &game, PlotId(0));
     assert_eq!((y.production, y.culture, tourism), (100, 100, 100));
-    game.board.get_mut(PlotId(0)).unwrap().pillaged = true;
+    game.board.get_mut(PlotId(0)).unwrap().route_pillaged = true;
     assert_eq!(
         query::improvement_adjacency::effects(&sim.rules, &game, PlotId(0)),
         (y, tourism)

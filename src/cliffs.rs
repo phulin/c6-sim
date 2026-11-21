@@ -35,7 +35,11 @@ pub fn can_scale(rules: &Ruleset, unit: &Unit) -> bool {
 pub(crate) fn harbor(game: &Game, owner: PlayerId, at: PlotId) -> bool {
     game.board
         .get(at)
-        .filter(|p| p.owner == Some(owner) && !p.pillaged)
+        .filter(|p| {
+            p.owner == Some(owner)
+                && !crate::air::fallout_at(game, at)
+                && !crate::environment::flood_at(game, at)
+        })
         .and_then(|p| p.district)
         .and_then(|d| game.districts.get(d))
         .is_some_and(|d| {
