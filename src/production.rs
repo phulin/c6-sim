@@ -7,6 +7,7 @@ use crate::model::{Key, Production};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub(crate) mod district_projects;
 mod lifecycle;
 mod queue;
 mod sites;

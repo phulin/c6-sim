@@ -1736,15 +1736,7 @@ pub(super) fn complete_production(
             let p = game.players.get_mut(actor).unwrap();
             p.add_generated_gold(d.completion_yields.gold);
             p.add_generated_faith(d.completion_yields.faith);
-            if let Some(class) = &d.great_person_class {
-                crate::culture::earn_person_points(
-                    rules,
-                    game,
-                    actor,
-                    class,
-                    d.great_person_points,
-                );
-            }
+            crate::production::district_projects::award_points(rules, game, actor, d);
             research::credit_yields(
                 rules,
                 game,

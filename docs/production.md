@@ -38,13 +38,12 @@ matching entry. If unit deployment is blocked, the active order retains its
 work and payment until a slot opens.
 
 Game Speed scales the Production required to train units (including formations)
-and construct ordinary buildings, districts, wonders, and fixed-cost city
-projects such as Campus Research Grants and Launch Earth Satellite. The
-simulator applies the speed percentage after the ordinary cost modifiers,
+and construct ordinary buildings, districts, wonders, and finite city projects.
+The simulator applies the speed percentage after the ordinary cost modifiers,
 rounds down to a hundredth of Production, and keeps positive costs at a minimum
-of one hundredth. Banked work and per-turn output are measured in the same
-Production units at every speed. Projects use their configured amounts for
-completion rewards and any required strategic resource payments.
+of one hundredth. Banked work and per-turn output use the same Production units
+at every speed. Fixed-cost projects such as Launch Earth Satellite use their
+configured costs, completion rewards, and any strategic resource payments.
 Continuous processes such as Lijia convert per-turn output without a completion
 target. Flood Barriers, repairs including Repair Outer Defenses, and Gold and
 Faith purchases use their own cost rules.
@@ -119,3 +118,37 @@ bank owns all invested work. Initial clearing yields no harvest. Switching and
 resuming preserve both authorities, and race/destruction cleanup removes matching
 records. [Canals and Panama](canals.md) use typed ports and side-district
 footprints instead of changing land terrain into water.
+
+## Repeatable district projects
+
+| Project | During production | Base Great Person points at completion |
+| --- | --- | --- |
+| Campus Research Grants | 15% of Production as Science | 10 Scientist |
+| Holy Site Prayers | 15% of Production as Faith | 10 Prophet |
+| Theater Square Festival | 15% of Production as Culture | 5 each for Writer, Artist, and Musician |
+| Commercial Hub Investment | 30% of Production as Gold | 10 Merchant |
+| Encampment Training | 15% of Production as Gold | 10 General |
+| Harbor Shipping | 15% of Production as Gold | 10 Admiral |
+| Industrial Zone Logistics | Full city Power | 10 Engineer |
+
+The active order uses the city's positive Production rate for that turn,
+including project bonuses. The city gains the extra yield alongside full work
+on the project. A queued or interrupted project keeps any invested work. Chops,
+Production grants, and carried overflow contribute to completion without another
+recurring yield payment. The simulator models Holy Site Prayers' Faith and Great
+Prophet points. The extra religious pressure described for Gathering Storm is
+outside this economy profile. [City project list](https://civilization.fandom.com/wiki/List_of_projects_in_Civ6),
+[Industrial Zone Logistics](https://civilization.fandom.com/wiki/Industrial_Zone_Logistics_%28Civ6%29),
+[Holy Site Prayers](https://civilization.fandom.com/wiki/Holy_Site_Prayers_%28Civ6%29).
+
+Development is the greater of the player's completed fractions of the
+Technology and Civics trees. Each known research node counts once. The base
+cost is 25 Production. The simulator approximates progression as
+`25 × (1 + 14 × development)` before applying Game Speed, matching the reported
+25 to 375 range on Standard speed. The live price updates as the player
+completes research, including during active work. Completion awards
+`base points × (1 + 7 × development)`, rounded down to whole points at every
+Game Speed. Patronage applies by class before earned points enter the race or
+convert to Faith through the ordinary Great Person rules.
+[Project progression and awards](https://civilization.fandom.com/wiki/Project_%28Civ6%29),
+[Player observations of project costs](https://www.reddit.com/r/civ/comments/svxi3i).

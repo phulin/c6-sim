@@ -686,8 +686,31 @@ pub enum ProjectProcess {
     Faith,
     Gold,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DistrictProjectYield {
+    Gold,
+    Science,
+    Culture,
+    Faith,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct DistrictProjectConversion {
+    pub yield_kind: DistrictProjectYield,
+    pub percent: u8,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DistrictProjectEconomy {
+    pub conversion: Option<DistrictProjectConversion>,
+    /// Base awards in whole Great Person points before research progression.
+    pub base_points: BTreeMap<crate::culture::Class, u32>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ProjectDef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub district_economy: Option<DistrictProjectEconomy>,
     #[serde(default)]
     pub recovery: Option<crate::fortifications::RecoveryProcess>,
     #[serde(default)]

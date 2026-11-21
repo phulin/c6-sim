@@ -1326,8 +1326,7 @@ fn unneeded_prophet_income_and_project_points_convert_after_recruitment() {
     player.technologies.insert("astrology".into());
     let start_faith = player.faith;
     let key = "holy_site_prayers";
-    let prayer_faith = rules.projects[key].completion_yields.faith;
-    let prayer_points = rules.projects[key].great_person_points;
+    let prayer_points = 1_000;
     let holy_site_points =
         culture::great_people_points_per_turn(&rules, &game, actor)[&Class::Prophet];
     let recruit = Command::Recruit {
@@ -1339,7 +1338,7 @@ fn unneeded_prophet_income_and_project_points_convert_after_recruitment() {
     culture::on_player_turn(&rules, &mut game, actor);
     complete_great_people_project(&rules, &mut game, city, key);
     let player = game.players.get_mut(actor).unwrap();
-    assert_eq!(player.faith, start_faith + prayer_faith);
+    assert_eq!(player.faith, start_faith);
     assert_eq!(
         player.great_people_points["prophet"],
         holy_site_points + prayer_points
@@ -1365,7 +1364,7 @@ fn unneeded_prophet_income_and_project_points_convert_after_recruitment() {
     let player = sim.game.players.get(actor).unwrap();
     let banked = 137 + cost / 5;
     assert_eq!(player.great_people_points["prophet"], banked);
-    assert_eq!(player.faith, start_faith + prayer_faith);
+    assert_eq!(player.faith, start_faith);
 
     let era = sim.game.systems.environment.eras.entry(actor).or_default();
     era.age = Age::Golden;
@@ -1374,7 +1373,7 @@ fn unneeded_prophet_income_and_project_points_convert_after_recruitment() {
     culture::on_player_turn(&sim.rules, &mut sim.game, actor);
     complete_great_people_project(&sim.rules, &mut sim.game, city, key);
     let player = sim.game.players.get_mut(actor).unwrap();
-    let expected_faith = start_faith + prayer_faith * 2 + holy_site_points + prayer_points + 400;
+    let expected_faith = start_faith + holy_site_points + prayer_points + 400;
     assert_eq!(player.faith, expected_faith);
     assert_eq!(player.great_people_points["prophet"], banked);
 
@@ -1443,10 +1442,7 @@ fn great_person_awards_score_actual_points_until_the_race_is_exhausted() {
     complete_great_people_project(&rules, &mut game, city, key);
     let player = game.players.get(actor).unwrap();
     assert_eq!(player.great_people_points["scientist"], i32::MAX);
-    assert_eq!(
-        player.faith,
-        start_faith + converted_income + rules.projects[key].great_person_points
-    );
+    assert_eq!(player.faith, start_faith + converted_income + 1_000);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 370);
 }
 

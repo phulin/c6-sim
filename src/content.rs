@@ -2265,84 +2265,99 @@ fn add_governments(r: &mut Ruleset) {
 }
 
 fn add_projects_beliefs(r: &mut Ruleset) {
-    for (id, name, cost, district, tech, civic, output, great_person, points) in [
+    use crate::culture::Class;
+    use DistrictProjectYield::{Culture, Faith, Gold, Science};
+    for (id, name, district, tech, civic, conversion, classes, points) in [
         (
             "campus_research_grants",
             "Campus Research Grants",
-            100,
             "campus",
             "writing",
             "",
-            yields(0, 0, 0, 50, 0, 0),
-            "scientist",
-            5,
+            Some((Science, 15)),
+            &[Class::Scientist][..],
+            10,
         ),
         (
             "holy_site_prayers",
             "Holy Site Prayers",
-            100,
             "holy_site",
             "astrology",
             "",
-            yields(0, 0, 0, 0, 0, 50),
-            "prophet",
-            5,
+            Some((Faith, 15)),
+            &[Class::Prophet],
+            10,
         ),
         (
             "theater_square_festival",
             "Theater Square Festival",
-            100,
             "theater_square",
             "",
             "drama_and_poetry",
-            yields(0, 0, 0, 0, 50, 0),
-            "writer",
+            Some((Culture, 15)),
+            &[Class::Writer, Class::Artist, Class::Musician],
             5,
         ),
         (
             "commercial_hub_investment",
             "Commercial Hub Investment",
-            100,
             "commercial_hub",
             "currency",
             "",
-            yields(0, 0, 100, 0, 0, 0),
-            "merchant",
-            5,
+            Some((Gold, 30)),
+            &[Class::Merchant],
+            10,
         ),
         (
             "industrial_zone_logistics",
             "Industrial Zone Logistics",
-            100,
             "industrial_zone",
             "apprenticeship",
             "",
-            yields(0, 0, 50, 0, 0, 0),
-            "engineer",
-            5,
+            None,
+            &[Class::Engineer],
+            10,
         ),
         (
             "encampment_training",
             "Encampment Training",
-            100,
             "encampment",
             "bronze_working",
             "",
-            yields(0, 0, 50, 0, 0, 0),
-            "general",
-            5,
+            Some((Gold, 15)),
+            &[Class::General],
+            10,
         ),
         (
             "harbor_shipping",
             "Harbor Shipping",
-            100,
             "harbor",
             "celestial_navigation",
             "",
-            yields(0, 0, 100, 0, 0, 0),
-            "admiral",
-            5,
+            Some((Gold, 15)),
+            &[Class::Admiral],
+            10,
         ),
+    ] {
+        r.projects.insert(
+            id.into(),
+            ProjectDef {
+                name: name.into(),
+                cost: 2500,
+                district: Some(district.into()),
+                requirements: requirements(tech, civic, ""),
+                district_economy: Some(DistrictProjectEconomy {
+                    conversion: conversion.map(|(yield_kind, percent)| DistrictProjectConversion {
+                        yield_kind,
+                        percent,
+                    }),
+                    base_points: classes.iter().map(|&class| (class, points)).collect(),
+                }),
+                ..ProjectDef::default()
+            },
+        );
+    }
+    for (id, name, cost, district, tech, civic) in [
         (
             "launch_earth_satellite",
             "Launch Earth Satellite",
@@ -2350,9 +2365,6 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "spaceport",
             "rocketry",
             "",
-            Yields::ZERO,
-            "",
-            0,
         ),
         (
             "launch_moon_landing",
@@ -2361,9 +2373,6 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "spaceport",
             "satellites",
             "",
-            Yields::ZERO,
-            "",
-            0,
         ),
         (
             "launch_mars_colony",
@@ -2372,9 +2381,6 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "spaceport",
             "nanotechnology",
             "",
-            Yields::ZERO,
-            "",
-            0,
         ),
         (
             "launch_exoplanet_expedition",
@@ -2383,9 +2389,6 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "spaceport",
             "smart_materials",
             "",
-            Yields::ZERO,
-            "",
-            0,
         ),
         (
             "terrestrial_laser_station",
@@ -2394,9 +2397,6 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "spaceport",
             "offworld_mission",
             "",
-            Yields::ZERO,
-            "",
-            0,
         ),
         (
             "lagrange_laser_station",
@@ -2405,9 +2405,6 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "spaceport",
             "offworld_mission",
             "",
-            Yields::ZERO,
-            "",
-            0,
         ),
         (
             "manhattan_project",
@@ -2416,29 +2413,22 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "",
             "nuclear_fission",
             "",
-            Yields::ZERO,
-            "",
-            0,
         ),
     ] {
         r.projects.insert(
             id.into(),
             ProjectDef {
-                recovery: None,
-                process: None,
                 name: name.into(),
                 cost: cost * 100,
                 district: key(district),
                 requirements: requirements(tech, civic, ""),
-                completion_yields: output,
-                great_person_class: key(great_person),
-                great_person_points: points * 100,
                 start_resource: (id == crate::space_race::SpaceProject::LagrangeLaser.key()).then(
                     || crate::unit_economy::ResourcePayment {
                         resource: "aluminum".into(),
                         amount: 30,
                     },
                 ),
+                ..ProjectDef::default()
             },
         );
     }

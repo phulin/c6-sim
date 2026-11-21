@@ -216,9 +216,15 @@ fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
         Production::Project("campus_research_grants".into()),
     );
     production::add(&s.rules, &mut s.game, c, 77).unwrap();
-    let science = query::city_yields(&s.rules, &s.game, c).science;
+    let before = query::city_yields(&s.rules, &s.game, c);
     adopt(&mut s, "synthetic_technocracy");
-    assert_eq!(query::city_yields(&s.rules, &s.game, c).science, science);
+    let after = query::city_yields(&s.rules, &s.game, c);
+    let rate = query::production_yield(&s.rules, &s.game, c, after.production);
+    assert_eq!(after.production, before.production);
+    assert_eq!(
+        after.science - before.science,
+        rate * 15 / 100 - before.production * 15 / 100
+    );
     assert_eq!(production::progress(&s.game, c), 77);
     assert_eq!(query::production_yield(&s.rules, &s.game, c, 103), 133);
     s.game
@@ -304,6 +310,8 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
             .get("campus_research_grants"),
         None
     );
+    let science_difference = query::player_recurring_science(&s.rules, &s.game, PlayerId(0))
+        - query::player_recurring_science(&control.rules, &control.game, PlayerId(0));
     end(&mut s);
     end(&mut control);
     assert_eq!(
@@ -329,10 +337,7 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
             .copied()
             .unwrap_or(0)
     };
-    assert_eq!(
-        points(&s) - points(&control),
-        s.rules.projects["campus_research_grants"].great_person_points
-    );
+    assert_eq!(points(&s) - points(&control), 1_100);
     let progress = |s: &Simulator| {
         s.game
             .players
@@ -341,12 +346,7 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
             .research
             .invested("pottery")
     };
-    assert_eq!(
-        progress(&s) - progress(&control),
-        s.rules.projects["campus_research_grants"]
-            .completion_yields
-            .science
-    );
+    assert_eq!(progress(&s) - progress(&control), science_difference);
 }
 
 #[test]

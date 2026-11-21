@@ -441,15 +441,25 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
         crate::setup::game_difficulty::modifiers(game, c.owner).production_gold,
     );
     if let Some(Production::Project(key)) = &c.production
-        && let Some(process) = rules.projects.get(key).and_then(|d| d.process)
+        && let Some(project) = rules.projects.get(key)
     {
-        let production = production_yield(rules, game, id, y.production);
-        match process {
-            ProjectProcess::Food => y.food += production / 2,
-            ProjectProcess::Faith => y.faith += production / 2,
-            ProjectProcess::Gold => y.gold += production,
+        if let Some(process) = project.process {
+            let production = production_yield(rules, game, id, y.production);
+            match process {
+                ProjectProcess::Food => y.food += production / 2,
+                ProjectProcess::Faith => y.faith += production / 2,
+                ProjectProcess::Gold => y.gold += production,
+            }
+            y.production = 0;
+        } else {
+            y += crate::production::district_projects::recurring_yield(
+                rules,
+                game,
+                id,
+                project,
+                y.production,
+            );
         }
-        y.production = 0;
     }
     let y = crate::civilization::complete::final_city_yields(rules, game, id, y);
     game.players
@@ -1460,6 +1470,15 @@ pub(crate) fn production_cost_basis(
         Some(apply_percent(
             production_cost(rules, item)?,
             crate::ordinary_content::unit_production_cost_percent(rules, game, owner, key.as_str()),
+        ))
+    } else if let Production::Project(key) = item
+        && rules.projects.get(key)?.district_economy.is_some()
+    {
+        let owner = game.cities.get(city)?.owner;
+        Some(crate::production::district_projects::cost_basis(
+            rules,
+            game.players.get(owner)?,
+            production_cost(rules, item)?,
         ))
     } else {
         production_cost(rules, item)

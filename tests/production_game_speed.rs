@@ -173,7 +173,7 @@ fn completion_uses_the_quote_and_keeps_investments_and_overflow_in_production_un
 }
 
 #[test]
-fn fixed_cost_project_uses_the_saved_speed_on_resume_and_completion() {
+fn progressive_project_uses_the_saved_speed_on_resume_and_completion() {
     let (mut sim, actor, city) = fixture(Ruleset::stock(), 67);
     let select = |sim: &mut Simulator, production| {
         sim.execute(actor, Command::SetProduction { city, production })
@@ -210,7 +210,8 @@ fn fixed_cost_project_uses_the_saved_speed_on_resume_and_completion() {
 
     let key = "campus_research_grants";
     let project = Production::Project(key.into());
-    let cost = sim.rules.projects[key].cost * 67 / 100;
+    let base_cost = 2_500;
+    let cost = (base_cost + base_cost * 14 / sim.rules.technologies.len() as i32) * 67 / 100;
     select(&mut sim, project.clone());
     production::add(&sim.rules, &mut sim.game, city, cost - 1).unwrap();
     select(&mut sim, Production::Building("monument".into()));
@@ -247,10 +248,7 @@ fn fixed_cost_project_uses_the_saved_speed_on_resume_and_completion() {
         );
         assert_eq!(completed_city.production_bank.overflow, 7);
         let player = sim.game.players.get(actor).unwrap();
-        assert_eq!(
-            player.great_people_points["scientist"],
-            sim.rules.projects[key].great_person_points
-        );
+        assert_eq!(player.great_people_points["scientist"], 1_000);
         select(sim, project.clone());
         assert_eq!(production::progress(&sim.game, city), 7);
     }
