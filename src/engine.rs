@@ -226,6 +226,18 @@ fn resolve_city_production(
     if crate::production::progress(game, city) < cost {
         return ProductionResolution::NotReady;
     }
+    // Temporary building damage delays completion and keeps the selected investment.
+    if let Production::Unit(order) = &item
+        && crate::query::construction::missing_unit_local_building(
+            rules,
+            game,
+            city,
+            order.as_str(),
+        )
+        .is_some()
+    {
+        return ProductionResolution::NotReady;
+    }
     if crate::query::can_continue_production(rules, game, city, &item).is_err() {
         return ProductionResolution::Unavailable;
     }

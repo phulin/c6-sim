@@ -37,6 +37,15 @@ production. Purchasing or granting a queued unique structure removes its
 matching entry. If unit deployment is blocked, the active order retains its
 work and payment until a slot opens.
 
+Training or buying a Military Engineer requires Military Engineering and an
+operating Armory in that city. An Armory replacement qualifies. Adding a
+Military Engineer to the queue checks the same prerequisite. If the Armory
+stops operating, a waiting order stays in the queue and an active order keeps
+receiving Production. Starting and completing work wait for the building to
+be restored. The owner can switch to repair and then reselect the order with
+its original investment.
+[Military Engineer](https://www.civilopedia.net/en-US/gathering-storm/units/unit_military_engineer/).
+
 Game Speed scales the Production required to train units (including formations)
 and construct ordinary buildings, districts, wonders, and finite city projects.
 The simulator applies the speed percentage after the ordinary cost modifiers,

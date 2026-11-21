@@ -204,6 +204,7 @@ pub(super) fn install(rules: &mut Ruleset) {
                 can_remove_improvements: matches!(id, "builder" | "military_engineer"),
                 can_trade: id == "trader",
                 upgrades_to: key(upgrade),
+                required_local_building: (id == "military_engineer").then(|| "armory".into()),
                 requirements: Requirements {
                     technology: key(technology),
                     civic: key(civic),

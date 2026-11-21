@@ -199,6 +199,9 @@ pub struct UnitDef {
     /// Either researched cutoff blocks new production and purchases.
     #[serde(default)]
     pub obsolete_civic: Option<Key>,
+    /// Operating building required in the recruiting city for training and purchase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_local_building: Option<Key>,
     pub requirements: Requirements,
 }
 /// Charged work is separate from ordinary improvement construction.

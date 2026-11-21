@@ -175,6 +175,20 @@ pub struct ConstructionFacts {
     pub original_capital_continent: Option<ContinentId>,
 }
 
+pub(crate) fn missing_unit_local_building<'a>(
+    rules: &'a Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: &str,
+) -> Option<&'a str> {
+    rules
+        .units
+        .get(kind)?
+        .required_local_building
+        .as_deref()
+        .filter(|required| !crate::ordinary_content::has_building(rules, game, city, required))
+}
+
 fn unit_gate(
     rules: &Ruleset,
     game: &Game,
@@ -183,6 +197,13 @@ fn unit_gate(
     continuing: bool,
 ) -> Result<(), String> {
     let owner = game.cities.get(city).ok_or("unknown city")?.owner;
+    if let Some(required) = missing_unit_local_building(rules, game, city, kind) {
+        let name = rules
+            .buildings
+            .get(required)
+            .map_or(required, |d| d.name.as_str());
+        return Err(format!("unit requires an operating {name} in this city"));
+    }
     if kind == "spy" && !crate::espionage::can_produce_spy_in_city(game, owner, city) {
         return Err("spy capacity reached".into());
     }

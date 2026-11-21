@@ -804,6 +804,12 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             format!("invalid unit obsolescence research: {key}"),
         )?;
         require(
+            d.required_local_building
+                .as_ref()
+                .is_none_or(|k| rules.buildings.contains_key(k)),
+            format!("invalid unit recruitment building: {key}"),
+        )?;
+        require(
             d.start_movement_bonus.is_none_or(|bonus| {
                 let domain = match bonus.condition {
                     crate::rules::StartMovementCondition::CoastalWaters => {
