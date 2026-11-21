@@ -92,6 +92,27 @@ streams remain unchanged. Visibility refresh changes derived knowledge, so it is
 reported separately from pure queries. These timings are not a sampled profile
 of self-play, and their percentages cannot be extrapolated to a full game.
 
+## Sight-only visibility refresh
+
+On 2026-11-21, the release build at `31914e35de35` and a build with the sight
+query and direct-sight scan changes each ran `query_bench 300` three times on
+the same pinned virtual CPU with rustc 1.98.1. The probe reported identical
+legal-command and known-tile counts, and its RNG assertions passed.
+
+| Board | Total units | Baseline refresh µs, min–max | Updated refresh µs, min–max |
+| --- | --- | --- | --- |
+| 24×16 | 10 | 113–115 | 99–308 |
+| 24×16 | 74 | 864–1,101 | 779–1,835 |
+| 24×16 | 266 | 2,231–2,385 | 1,951–3,708 |
+| 48×32 | 10 | 145–171 | 136–412 |
+| 48×32 | 74 | 1,175–1,227 | 1,155–2,478 |
+| 48×32 | 266 | 4,476–14,169 | 4,093–9,695 |
+
+The fastest run per fixture took 2–13% less time after the change. Other
+development builds ran on the shared host, and the wide ranges limit the
+precision of the comparison. These measurements cover the synthetic refresh
+probe.
+
 ## Review and next measurements
 
 - Legal-command enumeration constructs and validates production, placement,

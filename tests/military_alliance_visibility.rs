@@ -2,6 +2,7 @@ use c6_sim::{
     Command, MovementPoints, Simulator,
     congress::{Competition, EmergencyKind},
     content::stock_ruleset,
+    culture::EmpireBonusKind,
     diplomacy::{self, Alliance, AllianceKind, Terms},
     hex::Board,
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -87,6 +88,93 @@ fn military_alliance(game: &mut Game, experience: u32, until: u32) {
 
 fn sees(game: &Game, player: PlayerId, plot: PlotId) -> bool {
     game.players.get(player).unwrap().visible.contains(&plot)
+}
+
+#[test]
+fn leader_promotion_and_naval_sight_extend_both_concealment_checks() {
+    let mut sim = fixture();
+    sim.game.players.get_mut(PLAYER).unwrap().leader = "joao_iii".into();
+    let destroyer = sim.game.players.get(PLAYER).unwrap().units[0];
+    let unit = sim.game.units.get_mut(destroyer).unwrap();
+    unit.kind = "destroyer".into();
+    unit.promotions.insert("spyglass".into());
+    let set_naval_sight = |game: &mut Game, bonus| {
+        game.systems
+            .culture
+            .people_effects
+            .empire
+            .entry(PLAYER)
+            .or_default()
+            .insert(EmpireBonusKind::NavalSight, bonus);
+    };
+    let sight = sim.rules.units["destroyer"].sight + 3;
+    let target_plot = PlotId(PLAYER_PLOT.0 + sight);
+    let target = add_unit(&mut sim.game, THIRD, "submarine", target_plot);
+    set_naval_sight(&mut sim.game, 1);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(
+        c6_sim::query::unit_stats(&sim.rules, &sim.game, destroyer)
+            .unwrap()
+            .sight,
+        sight
+    );
+    assert!(sees(&sim.game, PLAYER, target_plot));
+    assert!(visibility::unit_visible(
+        &sim.rules, &sim.game, PLAYER, target
+    ));
+    assert!(visibility::unit_spots(
+        &sim.rules, &sim.game, destroyer, target
+    ));
+
+    set_naval_sight(&mut sim.game, -1);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(
+        c6_sim::query::unit_stats(&sim.rules, &sim.game, destroyer)
+            .unwrap()
+            .sight,
+        sight - 1
+    );
+    assert!(!sees(&sim.game, PLAYER, target_plot));
+    assert!(!visibility::unit_visible(
+        &sim.rules, &sim.game, PLAYER, target
+    ));
+    assert!(!visibility::unit_spots(
+        &sim.rules, &sim.game, destroyer, target
+    ));
+
+    add_unit(&mut sim.game, PLAYER, "warrior", PlotId(target_plot.0 + 2));
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(sees(&sim.game, PLAYER, target_plot));
+    assert!(!visibility::unit_visible(
+        &sim.rules, &sim.game, PLAYER, target
+    ));
+}
+
+#[test]
+fn unknown_unit_kind_reveals_terrain_without_a_spotter_range() {
+    let mut sim = fixture();
+    let observer = sim.game.players.get(PLAYER).unwrap().units[0];
+    let unit = sim.game.units.get_mut(observer).unwrap();
+    unit.kind = "missing_definition".into();
+    unit.promotions.insert("camouflage".into());
+    let adjacent_plot = PlotId(PLAYER_PLOT.0 + 1);
+    let far_plot = PlotId(PLAYER_PLOT.0 + 2);
+    let adjacent = add_unit(&mut sim.game, THIRD, "submarine", adjacent_plot);
+    let far = add_unit(&mut sim.game, THIRD, "submarine", far_plot);
+
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(c6_sim::query::unit_stats(&sim.rules, &sim.game, observer).is_none());
+    assert!(sees(&sim.game, PLAYER, far_plot));
+    assert!(!sees(&sim.game, PLAYER, PlotId(PLAYER_PLOT.0 + 3)));
+    assert!(visibility::unit_visible(
+        &sim.rules, &sim.game, PLAYER, adjacent
+    ));
+    assert!(!visibility::unit_visible(
+        &sim.rules, &sim.game, PLAYER, far
+    ));
+    assert!(!visibility::unit_spots(
+        &sim.rules, &sim.game, observer, adjacent
+    ));
 }
 
 #[test]

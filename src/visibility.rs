@@ -284,8 +284,8 @@ fn unit_visible_in(
         let distance = game.board.distance(own.plot, unit.plot).unwrap_or(u32::MAX);
         distance <= 1
             || (crate::tactics::reveals_concealed(rules, game, detector)
-                && crate::query::unit_stats(rules, game, detector)
-                    .is_some_and(|stats| distance <= stats.sight)
+                && crate::query::unit_sight_range(rules, game, detector)
+                    .is_some_and(|range| distance <= range)
                 && crate::geography::line_of_sight_with_woods(
                     game,
                     own.plot,
@@ -297,43 +297,46 @@ fn unit_visible_in(
 
 /// Approximation: unit-defined sight without elevation occlusion, radius-three around cities.
 pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
-    let viewers: Vec<_> = game.players.ids().collect();
     // Freeze every player's own sight before sharing: no stale or transitive sight.
-    let mut base_sight = BTreeMap::new();
-    for &id in &viewers {
-        let mut visible = BTreeSet::new();
-        for (unit_id, unit) in game.units.iter().filter(|(_, u)| {
-            u.owner == id
-                && u.kind != "spy"
-                && rules
-                    .units
-                    .get(&u.kind)
-                    .is_none_or(|d| d.domain != crate::rules::Domain::Air)
-        }) {
-            reveal_radius(
-                game,
-                unit.plot,
-                crate::query::unit_stats(rules, game, unit_id).map_or(2, |d| d.sight),
-                crate::tactics::has(game, unit_id, "sentry"),
-                &mut visible,
-            );
+    let mut base_sight: BTreeMap<_, _> = game.players.ids().map(|id| (id, BTreeSet::new())).collect();
+    for (unit_id, unit) in game.units.iter() {
+        if unit.kind == "spy"
+            || rules
+                .units
+                .get(&unit.kind)
+                .is_some_and(|d| d.domain == crate::rules::Domain::Air)
+        {
+            continue;
         }
+        let Some(visible) = base_sight.get_mut(&unit.owner) else {
+            continue;
+        };
+        reveal_radius(
+            game,
+            unit.plot,
+            crate::query::unit_sight_range(rules, game, unit_id).unwrap_or(2),
+            crate::tactics::has(game, unit_id, "sentry"),
+            visible,
+        );
+    }
+    for (&id, visible) in &mut base_sight {
         for plot in crate::culture::people_sight_sources(game, id) {
-            reveal_radius(game, plot, 2, false, &mut visible);
+            reveal_radius(game, plot, 2, false, visible);
         }
-        for (_, city) in game.cities.iter().filter(|(_, c)| c.owner == id) {
-            reveal_radius(game, city.plot, 3, false, &mut visible);
+    }
+    for (_, city) in game.cities.iter() {
+        if let Some(visible) = base_sight.get_mut(&city.owner) {
+            reveal_radius(game, city.plot, 3, false, visible);
             visible.extend(city.territory.iter().copied());
         }
-        base_sight.insert(id, visible);
     }
     let mut military_partners = BTreeMap::<_, Vec<_>>::new();
     for (a, b) in crate::diplomacy::alliances_sharing_visibility(game) {
         military_partners.entry(a).or_default().push(b);
         military_partners.entry(b).or_default().push(a);
     }
-    for id in viewers {
-        let mut visible = base_sight[&id].clone();
+    for (&id, sight) in &base_sight {
+        let mut visible = sight.clone();
         let emergency_partners = crate::congress::emergency_vision_partners(game, id);
         let military = military_partners.get(&id).into_iter().flatten().copied();
         for partner in emergency_partners.into_iter().chain(military) {
@@ -753,7 +756,7 @@ pub(crate) fn unit_sight<'a>(
         rules,
         game,
         plot: unit.plot,
-        range: crate::query::unit_stats(rules, game, observer)?.sight,
+        range: crate::query::unit_sight_range(rules, game, observer)?,
         ignore_woods: crate::tactics::has(game, observer, "sentry"),
         reveals_concealed: crate::tactics::reveals_concealed(rules, game, observer),
     })

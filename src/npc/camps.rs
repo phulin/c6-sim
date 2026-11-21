@@ -254,7 +254,7 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) {
         game.systems.npc.units.get_mut(&id).unwrap().role = Role::Scout { report: None };
         return;
     }
-    let Some(stats) = crate::query::unit_stats(rules, game, id) else {
+    let Some(sight) = crate::query::unit_sight_range(rules, game, id) else {
         return;
     };
     let ignore_woods = crate::tactics::has(game, id, "sentry");
@@ -264,7 +264,7 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) {
             .filter(|(_, c)| c.owner != owner)
             .filter_map(|(id, c)| {
                 let distance = game.board.distance(position, c.plot)?;
-                (distance <= stats.sight
+                (distance <= sight
                     && crate::geography::line_of_sight_with_woods(
                         game,
                         position,

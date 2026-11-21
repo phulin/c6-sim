@@ -472,6 +472,32 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
     Some(own)
 }
 
+/// Effective sight without computing movement, combat strength, or escort effects.
+pub(crate) fn unit_sight_range(rules: &Ruleset, game: &Game, id: UnitId) -> Option<u32> {
+    let unit = game.units.get(id)?;
+    let definition = rules.units.get(&unit.kind)?;
+    game.players.get(unit.owner)?;
+    Some(effective_sight(rules, game, id, unit.owner, definition))
+}
+
+fn effective_sight(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    owner: PlayerId,
+    definition: &UnitDef,
+) -> u32 {
+    definition.sight
+        + crate::civilization::complete::sight_bonus(rules, game, id)
+        + crate::tactics::sight_bonus(game, id)
+        + if definition.domain == Domain::Sea {
+            crate::culture::empire_bonus(game, owner, crate::culture::EmpireBonusKind::NavalSight)
+                .max(0) as u32
+        } else {
+            0
+        }
+}
+
 /// Capture only the participants affected by a formation-changing operation.
 pub(crate) fn escort_allowances(
     rules: &Ruleset,
@@ -623,19 +649,7 @@ pub(crate) fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) ->
             } else {
                 0
             },
-        sight: d.sight
-            + crate::civilization::complete::sight_bonus(rules, game, id)
-            + crate::tactics::sight_bonus(game, id)
-            + if d.domain == Domain::Sea {
-                crate::culture::empire_bonus(
-                    game,
-                    unit.owner,
-                    crate::culture::EmpireBonusKind::NavalSight,
-                )
-                .max(0) as u32
-            } else {
-                0
-            },
+        sight: effective_sight(rules, game, id, unit.owner, d),
     })
 }
 /// Own-unit capabilities, independent of destination knowledge or occupancy.
