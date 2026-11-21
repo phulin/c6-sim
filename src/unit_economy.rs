@@ -3,6 +3,7 @@
 //! Calculation uses definitions, owned funds, and explicit facts. The adapter
 //! reads world state and performs neither price calculation nor affordability checks.
 use crate::{
+    civilization::{ContentAccess, ContentKind},
     model::{Key, Player, Unit, UnitOrder},
     ordinary_content::PolicyEffect,
     rules::{ResourceClass, Ruleset, UnitClass, UnitDef},
@@ -46,14 +47,17 @@ impl UnitAvailability {
 /// Identity authority remains `civilization::content_available`; replacements
 /// are evaluated using their own definitions, never the replaced base's unlock.
 pub fn availability(rules: &Ruleset, player: &Player, kind: &str) -> Option<UnitAvailability> {
+    availability_with_content(&ContentAccess::new(rules, player), kind)
+}
+
+pub(crate) fn availability_with_content(
+    content: &ContentAccess<'_>,
+    kind: &str,
+) -> Option<UnitAvailability> {
+    let (rules, player) = (content.rules, content.player);
     let def = rules.units.get(kind)?;
     Some(UnitAvailability {
-        owned_identity: crate::civilization::content_available(
-            rules,
-            player,
-            crate::civilization::ContentKind::Unit,
-            kind,
-        ),
+        owned_identity: content.available(ContentKind::Unit, kind),
         unlocked: def
             .requirements
             .technology
@@ -79,11 +83,11 @@ pub fn availability(rules: &Ruleset, player: &Player, kind: &str) -> Option<Unit
 /// Strategically fundable successors of the same military formation rank.
 /// City recruitment gates are checked separately by the acquisition caller.
 pub(crate) fn fundable_successors(
-    rules: &Ruleset,
-    player: &Player,
+    content: &ContentAccess<'_>,
     order: &UnitOrder,
     retained: i32,
 ) -> Vec<UnitOrder> {
+    let (rules, player) = (content.rules, content.player);
     let military = |def: &UnitDef| {
         !matches!(
             def.class,
@@ -97,16 +101,11 @@ pub(crate) fn fundable_successors(
     let mut visited = BTreeSet::new();
     let mut candidates = Vec::new();
     while let Some(base) = current.upgrades_to.as_deref() {
-        let next = crate::civilization::replacement_for(
-            rules,
-            player,
-            crate::civilization::ContentKind::Unit,
-            base,
-        );
+        let next = content.replacement_for(ContentKind::Unit, base);
         if next == order.as_str() || !visited.insert(next) {
             return Vec::new();
         }
-        let Some(state) = availability(rules, player, next) else {
+        let Some(state) = availability_with_content(content, next) else {
             break;
         };
         if !state.owned_identity || !state.unlocked {

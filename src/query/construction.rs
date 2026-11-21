@@ -1,6 +1,7 @@
 //! Construction predicates shared by execution and observation-only choices.
 use super::*;
 use crate::action_space::{ActionFamily, Availability, Family};
+use crate::civilization::ContentAccess;
 use crate::engine::{Command, Currency, Obligation};
 use crate::geography::ContinentId;
 use crate::hex::{Board, HexGeometry};
@@ -900,8 +901,7 @@ pub(crate) fn confirm_spatial_acquisition(
         ..Default::default()
     };
     let context = ConstructionContext {
-        rules,
-        player,
+        content: &ContentAccess::new(rules, player),
         city_id: city,
         city: c,
         city_facts: &city_facts,
@@ -923,8 +923,7 @@ pub(crate) fn confirm_spatial_acquisition(
 
 #[derive(Clone, Copy)]
 struct ConstructionContext<'a> {
-    rules: &'a Ruleset,
-    player: &'a Player,
+    content: &'a ContentAccess<'a>,
     city_id: CityId,
     city: &'a City,
     city_facts: &'a CityConstructionFacts,
@@ -935,14 +934,14 @@ struct ConstructionContext<'a> {
 }
 
 fn district_unlock(
-    rules: &Ruleset,
-    player: &Player,
+    content: &ContentAccess<'_>,
     kind: &str,
     requirements: &Requirements,
 ) -> Result<(), &'static str> {
-    if !civilization::content_available(rules, player, ContentKind::District, kind) {
+    if !content.available(ContentKind::District, kind) {
         return Err("district unavailable to this civilization");
     }
+    let (rules, player) = (content.rules, content.player);
     // Mandate adds an earlier ordinary Canal technology route. Custom
     // technologies and all other installed requirements retain authority.
     let unlocked = if requirements.technology.as_deref() == Some("steam_power")
@@ -982,8 +981,7 @@ fn district_placement_inner(
     bonus: bool,
 ) -> Result<Option<DistrictId>, String> {
     let ConstructionContext {
-        rules,
-        player,
+        content,
         city_id: city,
         city: c,
         city_facts,
@@ -991,8 +989,9 @@ fn district_placement_inner(
         map,
         ..
     } = *context;
+    let (rules, player) = (content.rules, content.player);
     let def = rules.districts.get(kind).ok_or("unknown district")?;
-    district_unlock(rules, player, kind, &def.requirements)?;
+    district_unlock(content, kind, &def.requirements)?;
     if kind == "city_center"
         || !c.territory.contains(&plot)
         || map.geometry.distance(c.plot, plot).is_none_or(|d| d > 3)
@@ -1187,7 +1186,7 @@ fn assess_district_purchase(
         )
     } else {
         let construction_cost = crate::district_pricing::quote(
-            context.rules,
+            context.content.rules,
             context
                 .facts
                 .district_pricing
@@ -1225,15 +1224,8 @@ fn canal_plans(
     let Some(h) = map.geometry.hex(plot) else {
         return (vec![], false);
     };
-    let Some(kind) = context.rules.districts.iter().find_map(|(k, d)| {
-        (d.naval_passage
-            && civilization::content_available(
-                context.rules,
-                context.player,
-                ContentKind::District,
-                k,
-            ))
-        .then_some(k)
+    let Some(kind) = context.content.rules.districts.iter().find_map(|(k, d)| {
+        (d.naval_passage && context.content.available(ContentKind::District, k)).then_some(k)
     }) else {
         return (vec![], false);
     };
@@ -1323,14 +1315,14 @@ fn wonder_placement(
     uncertain: &mut Option<String>,
 ) -> Result<(), String> {
     let ConstructionContext {
-        rules,
-        player,
+        content,
         city_id: city,
         city: c,
         facts,
         map,
         ..
     } = *context;
+    let (rules, player) = (content.rules, content.player);
     let def = rules.wonders.get(kind).ok_or("unknown wonder")?;
     if !facts.start_era.allows_wonder(rules, def) {
         return Err("wonder unavailable for the selected Start Era".into());
@@ -1570,13 +1562,13 @@ fn can_recruit_successor(
     method: AcquisitionMethod,
 ) -> bool {
     let ConstructionContext {
-        rules,
-        player,
+        content,
         city,
         city_facts,
         facts,
         ..
     } = *context;
+    let (rules, player) = (content.rules, content.player);
     let def = &rules.units[order.as_str()];
     if matches!(
         order.as_str(),
@@ -1626,8 +1618,7 @@ fn eligibility(
     method: AcquisitionMethod,
 ) -> Result<AcquisitionAssessment, String> {
     let ConstructionContext {
-        rules,
-        player,
+        content,
         city_id: city,
         city: c,
         city_facts: cf,
@@ -1635,6 +1626,7 @@ fn eligibility(
         map,
         ..
     } = *context;
+    let (rules, player) = (content.rules, content.player);
     let mut assessment = AcquisitionAssessment::default();
     let unknown = &mut assessment.uncertain;
     let scheduled = || {
@@ -1693,8 +1685,8 @@ fn eligibility(
                         .into(),
                 );
             }
-            let available =
-                unit_economy::availability(rules, player, k.as_str()).ok_or("unknown unit")?;
+            let available = unit_economy::availability_with_content(content, k.as_str())
+                .ok_or("unknown unit")?;
             if !available.owned_identity {
                 return Err("unit unavailable to this civilization".into());
             }
@@ -1728,7 +1720,7 @@ fn eligibility(
                 let successors = if let Some(projected) = context.fundable_successors {
                     projected
                 } else {
-                    derived = unit_economy::fundable_successors(rules, player, k, retained);
+                    derived = unit_economy::fundable_successors(content, k, retained);
                     &derived
                 };
                 if successors
@@ -1753,7 +1745,7 @@ fn eligibility(
         Production::Building(k) => {
             let d = rules.buildings.get(k).ok_or("unknown building")?;
             gate(cf.building_restrictions.get(k), unknown)?;
-            if !civilization::content_available(rules, player, ContentKind::Building, k) {
+            if !content.available(ContentKind::Building, k) {
                 return Err("building unavailable to this civilization".into());
             }
             let district = map
@@ -2194,11 +2186,12 @@ fn truth_acquisition_assessment(
 ) -> Result<AcquisitionAssessment, String> {
     let c = game.cities.get(city).ok_or("unknown city")?;
     let player = game.players.get(c.owner).ok_or("unknown owner")?;
+    let content = ContentAccess::new(rules, player);
     let successors = if let Production::Unit(order) = item
         && new_unit_commitment(c, item, method)
     {
         let retained = unit_economy::adapter::acquisition_retained_percent(game, city);
-        unit_economy::fundable_successors(rules, player, order, retained)
+        unit_economy::fundable_successors(&content, order, retained)
     } else {
         Vec::new()
     };
@@ -2251,8 +2244,7 @@ fn truth_acquisition_assessment(
     }
     let map = truth_map(game);
     let context = ConstructionContext {
-        rules,
-        player,
+        content: &content,
         city_id: city,
         city: c,
         city_facts: &cf,
@@ -2303,8 +2295,7 @@ pub fn canal_wonder_plans(
     let facts = placement_facts(game, c.owner);
     let map = truth_map(game);
     let context = ConstructionContext {
-        rules,
-        player,
+        content: &ContentAccess::new(rules, player),
         city_id: city,
         city: c,
         city_facts: &cf,
@@ -2332,8 +2323,7 @@ pub(crate) fn truth_wonder_placement(
     }
     let map = truth_map(game);
     let context = ConstructionContext {
-        rules,
-        player,
+        content: &ContentAccess::new(rules, player),
         city_id: city,
         city: c,
         city_facts: &cf,
@@ -2569,6 +2559,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
     let Some(map) = observed_map(o) else {
         return Vec::new();
     };
+    let content = ContentAccess::indexed(rules, &o.player);
     // Each acquisition method requires these owner-wide prerequisites. Apply
     // them before expanding the catalog into per-city candidates.
     let prerequisites_met = |requirements| super::requirements_met(&o.player, requirements);
@@ -2598,7 +2589,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
     let districts: Vec<_> = rules
         .districts
         .iter()
-        .filter(|(kind, def)| district_unlock(rules, &o.player, kind, &def.requirements).is_ok())
+        .filter(|(kind, def)| district_unlock(&content, kind, &def.requirements).is_ok())
         .collect();
     let wonders: Vec<_> = rules
         .wonders
@@ -2627,8 +2618,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
     let mut out = Vec::new();
     for (city, c, cf) in cities {
         let context = ConstructionContext {
-            rules,
-            player: &o.player,
+            content: &content,
             city_id: *city,
             city: c,
             city_facts: cf,

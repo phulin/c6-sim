@@ -140,20 +140,79 @@ fn owns(player: &Player, unique: &UniqueContent) -> bool {
 }
 /// Replacement bases are unavailable to their owner; other players retain them.
 pub fn content_available(rules: &Ruleset, player: &Player, kind: ContentKind, key: &str) -> bool {
-    if matches!(kind, ContentKind::District | ContentKind::Building)
-        && infrastructure::root(rules, kind, key).is_err()
-    {
-        return false;
-    }
-    if rules
-        .unique_content
-        .get(key)
-        .is_some_and(|u| u.kind == kind && (!u.constructible || !owns(player, u)))
-    {
-        return false;
-    }
-    replacement_for(rules, player, kind, key) == key
+    ContentAccess::new(rules, player).available(kind, key)
 }
+
+struct Replacement<'a> {
+    kind: ContentKind,
+    base: &'a str,
+    key: &'a str,
+}
+
+pub(crate) struct ContentAccess<'a> {
+    pub(crate) rules: &'a Ruleset,
+    pub(crate) player: &'a Player,
+    replacements: Option<Vec<Replacement<'a>>>,
+}
+impl<'a> ContentAccess<'a> {
+    pub(crate) fn new(rules: &'a Ruleset, player: &'a Player) -> Self {
+        Self {
+            rules,
+            player,
+            replacements: None,
+        }
+    }
+
+    /// Borrow the owner's replacement entries for a pass that needs repeated lookups.
+    pub(crate) fn indexed(rules: &'a Ruleset, player: &'a Player) -> Self {
+        let replacements = rules
+            .unique_content
+            .iter()
+            .filter(|(_, unique)| owns(player, unique))
+            .filter_map(|(key, unique)| {
+                Some(Replacement {
+                    kind: unique.kind,
+                    base: unique.replaces.as_deref()?,
+                    key,
+                })
+            })
+            .collect();
+        Self {
+            rules,
+            player,
+            replacements: Some(replacements),
+        }
+    }
+
+    pub(crate) fn available(&self, kind: ContentKind, key: &str) -> bool {
+        if matches!(kind, ContentKind::District | ContentKind::Building)
+            && infrastructure::root(self.rules, kind, key).is_err()
+        {
+            return false;
+        }
+        if self
+            .rules
+            .unique_content
+            .get(key)
+            .is_some_and(|u| u.kind == kind && (!u.constructible || !owns(self.player, u)))
+        {
+            return false;
+        }
+        self.replacement_for(kind, key) == key
+    }
+
+    pub(crate) fn replacement_for<'b>(&'b self, kind: ContentKind, base: &'b str) -> &'b str {
+        let Some(replacements) = &self.replacements else {
+            return replacement_for(self.rules, self.player, kind, base);
+        };
+        // Entries keep catalog key order, so the first matching replacement wins.
+        replacements
+            .iter()
+            .find(|entry| entry.kind == kind && entry.base == base)
+            .map_or(base, |entry| entry.key)
+    }
+}
+
 pub fn replacement_for<'a>(
     rules: &'a Ruleset,
     player: &Player,
@@ -299,4 +358,73 @@ pub fn validate_selection(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indexed_replacements_keep_kind_ownership_key_order_and_fallback() {
+        let mut rules = Ruleset::default();
+        let player = Player {
+            civilization: "custom_civilization".into(),
+            leader: "custom_leader".into(),
+            ..Player::default()
+        };
+        let unit = UniqueContent {
+            constructible: true,
+            kind: ContentKind::Unit,
+            civilization: Some(player.civilization.clone()),
+            leader: Some(player.leader.clone()),
+            replaces: Some("base".into()),
+        };
+        rules.unique_content.extend([
+            ("z_replacement".into(), unit.clone()),
+            (
+                "a_other_leader".into(),
+                UniqueContent {
+                    leader: Some("other".into()),
+                    ..unit.clone()
+                },
+            ),
+            (
+                "b_district".into(),
+                UniqueContent {
+                    kind: ContentKind::District,
+                    ..unit.clone()
+                },
+            ),
+            (
+                "c_generated".into(),
+                UniqueContent {
+                    constructible: false,
+                    ..unit
+                },
+            ),
+        ]);
+        let content = ContentAccess::indexed(&rules, &player);
+        assert_eq!(
+            content.replacement_for(ContentKind::Unit, "base"),
+            "c_generated"
+        );
+        assert_eq!(
+            content.replacement_for(ContentKind::District, "base"),
+            "b_district"
+        );
+        assert_eq!(
+            content.replacement_for(ContentKind::Unit, "unrelated"),
+            "unrelated"
+        );
+        assert!(!content.available(ContentKind::Unit, "base"));
+        assert!(!content.available(ContentKind::Unit, "c_generated"));
+        assert!(content.available(ContentKind::Unit, "z_replacement"));
+
+        rules.unique_content.remove("c_generated");
+        let content = ContentAccess::indexed(&rules, &player);
+        assert_eq!(
+            content.replacement_for(ContentKind::Unit, "base"),
+            "z_replacement"
+        );
+    }
 }
