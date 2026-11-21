@@ -145,6 +145,8 @@ fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
     );
     let player = s.game.players.get_mut(actor).unwrap();
     player.technologies = s.rules.technologies.keys().cloned().collect();
+    // Keep the Legion available before its Man-at-Arms upgrade.
+    player.technologies.remove("apprenticeship");
     player.civics = s.rules.civics.keys().cloned().collect();
     player.resources = s.rules.resources.keys().map(|k| (k.clone(), 100)).collect();
     assert!(
