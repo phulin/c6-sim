@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 36, matching installed definitions
-and mechanics revision 127. Older contracts reject explicitly. These JSON
+and mechanics revision 128. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -280,6 +280,9 @@ Center and first ring.
 
 Revision 127 deducts [visitors drawn by living rivals](culture.md) from
 domestic tourist totals used for Culture Victory and cultural dominance.
+
+Revision 128 checks [Diplomatic Victory](congress.md) at the start of the
+eligible major civilization's own activation.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
