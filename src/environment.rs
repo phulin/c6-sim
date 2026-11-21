@@ -964,6 +964,36 @@ const ERAS: [Era; 9] = [
     Era::Information,
     Era::Future,
 ];
+
+fn living_majors(game: &Game) -> impl Iterator<Item = (PlayerId, &Player)> {
+    game.players
+        .iter()
+        .filter(|(_, player)| player.alive && player.kind == PlayerKind::Major)
+}
+
+fn next_world_era(game: &Game) -> Option<Era> {
+    let current = ERAS.iter().position(|&era| era == game.world.era)?;
+    let &next = ERAS.get(current + 1)?;
+    let elapsed = game
+        .turn
+        .saturating_sub(game.systems.environment.world_era_started);
+    let speed = speed_percent(game);
+    if elapsed < 40 * speed / 100 {
+        return None;
+    }
+    if elapsed >= 60 * speed / 100 {
+        return Some(next);
+    }
+
+    let mut total = 0usize;
+    let mut advanced = 0;
+    for (_, player) in living_majors(game) {
+        total += 1;
+        advanced += usize::from(player.era >= next);
+    }
+    (total != 0 && advanced >= total.div_ceil(2)).then_some(next)
+}
+
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     advance_weather(rules, game);
     let phase = climate_phase_for_emissions(game);
@@ -974,31 +1004,12 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         game.systems.environment.climate_phase = phase;
         game.world.climate = i32::from(phase);
     }
-    let current = ERAS.iter().position(|e| *e == game.world.era).unwrap_or(0);
-    let majors: Vec<_> = game
-        .players
-        .iter()
-        .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
-        .map(|(id, p)| (id, p.era))
-        .collect();
-    let advanced = majors
-        .iter()
-        .filter(|(_, era)| *era > game.world.era)
-        .count();
-    let elapsed = game
-        .turn
-        .saturating_sub(game.systems.environment.world_era_started);
-    if current < 8
-        && (elapsed >= 40 * speed_percent(game) / 100
-            || (elapsed >= 20 * speed_percent(game) / 100
-                && !majors.is_empty()
-                && advanced * 2 >= majors.len()))
-    {
-        let era = ERAS[current + 1];
+    if let Some(era) = next_world_era(game) {
+        let majors: Vec<_> = living_majors(game).map(|(id, _)| id).collect();
         game.world.era = era;
         crate::diplomacy::on_quest_world_era_changed(game);
         game.systems.environment.world_era_started = game.turn;
-        for (id, _) in majors {
+        for id in majors {
             let score = game.players.get(id).unwrap().era_score;
             let cities = game.players.get(id).unwrap().cities.len() as i32;
             let e = game.systems.environment.eras.entry(id).or_default();

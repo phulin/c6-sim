@@ -5,7 +5,7 @@ use c6_sim::{
     ids::*,
     model::*,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, StartEra, new_game},
 };
 fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     let rules = Ruleset::stock();
@@ -132,7 +132,7 @@ fn disasters_damage_and_fertilize_and_rng_roundtrips() {
 fn era_transitions_require_external_dedication_and_awards_once() {
     let (rules, mut g, p, c) = fixture();
     award_era_score(&mut g, p, 30, "test achievement");
-    g.turn = 40;
+    g.turn = 60;
     on_round(&rules, &mut g);
     assert_eq!(g.world.era, Era::Classical);
     assert_eq!(g.systems.environment.eras[&p].age, Age::Golden);
@@ -150,6 +150,126 @@ fn era_transitions_require_external_dedication_and_awards_once() {
     let cost = purchase_cost(&g, p, &rules.units["builder"], false).unwrap();
     assert_eq!(cost, rules.units["builder"].gold_cost * 70 / 100);
     assert_eq!(city_yield_adjustment(&rules, &g, c).faith, 0);
+}
+
+#[test]
+fn world_era_advances_when_half_the_majors_reach_the_next_individual_era() {
+    let (rules, mut g, first, _) = fixture();
+    let second = PlayerId(1);
+    c6_sim::engine::grant_research(&rules, &mut g, first, "iron_working", false).unwrap();
+    assert_eq!(g.players.get(first).unwrap().era, Era::Classical);
+
+    g.turn = 40;
+    on_round(&rules, &mut g);
+    assert_eq!(g.world.era, Era::Ancient);
+
+    c6_sim::engine::grant_research(&rules, &mut g, second, "political_philosophy", true).unwrap();
+    assert_eq!(g.players.get(second).unwrap().era, Era::Classical);
+    assert_eq!(g.world.era, Era::Ancient);
+    g.turn += 1;
+    on_round(&rules, &mut g);
+    assert_eq!(g.world.era, Era::Classical);
+    assert_eq!(g.players.get(PlayerId(2)).unwrap().era, Era::Ancient);
+}
+
+#[test]
+fn world_era_progress_counts_only_living_major_civilizations() {
+    let (rules, mut g, first, _) = fixture();
+    for (_, player) in g.players.iter_mut() {
+        if player.kind == PlayerKind::CityState {
+            player.era = Era::Classical;
+        }
+    }
+    g.players.get_mut(first).unwrap().era = Era::Classical;
+    let eliminated = g.players.get_mut(PlayerId(3)).unwrap();
+    eliminated.alive = false;
+    eliminated.era = Era::Classical;
+
+    g.turn = 40;
+    on_round(&rules, &mut g);
+    assert_eq!(g.world.era, Era::Ancient);
+
+    g.players.get_mut(PlayerId(2)).unwrap().alive = false;
+    g.turn += 1;
+    on_round(&rules, &mut g);
+    assert_eq!(g.world.era, Era::Classical);
+}
+
+#[test]
+fn world_era_minimum_scales_with_game_speed_and_allows_one_transition() {
+    let rules = Ruleset::stock();
+    for (game_speed, minimum) in [
+        (GameSpeed::Online, 20),
+        (GameSpeed::Quick, 26),
+        (GameSpeed::Standard, 40),
+        (GameSpeed::Epic, 60),
+        (GameSpeed::Marathon, 120),
+    ] {
+        let mut g = new_game(
+            &rules,
+            GameConfig {
+                game_speed,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        for id in [PlayerId(0), PlayerId(1)] {
+            g.players.get_mut(id).unwrap().era = Era::Modern;
+        }
+        g.turn = minimum - 1;
+        on_round(&rules, &mut g);
+        assert_eq!(g.world.era, Era::Ancient, "{game_speed:?}");
+        g.turn += 1;
+        on_round(&rules, &mut g);
+        assert_eq!(g.world.era, Era::Classical, "{game_speed:?}");
+        assert_eq!(g.systems.environment.world_era_started, minimum);
+        g.turn += 1;
+        on_round(&rules, &mut g);
+        assert_eq!(g.world.era, Era::Classical, "{game_speed:?}");
+    }
+}
+
+#[test]
+fn world_era_deadline_uses_elapsed_rounds_from_a_later_start_and_stops_in_future() {
+    let rules = Ruleset::stock();
+    let mut g = new_game(
+        &rules,
+        GameConfig {
+            game_speed: GameSpeed::Marathon,
+            start_era: StartEra::Information,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let opening_turn = g.turn;
+    on_round(&rules, &mut g);
+    assert_eq!(g.world.era, Era::Information);
+    g.turn = opening_turn + 179;
+    on_round(&rules, &mut g);
+    assert_eq!(g.world.era, Era::Information);
+
+    let mut restored: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+    for game in [&mut g, &mut restored] {
+        game.turn += 1;
+        on_round(&rules, game);
+        assert_eq!(game.world.era, Era::Future);
+        assert_eq!(
+            game.systems.environment.world_era_started,
+            opening_turn + 180
+        );
+        assert_eq!(game.players.get(PlayerId(0)).unwrap().era, Era::Information);
+        game.turn += 180;
+        on_round(&rules, game);
+        assert_eq!(game.world.era, Era::Future);
+        assert_eq!(
+            game.systems.environment.world_era_started,
+            opening_turn + 180
+        );
+    }
+    assert_eq!(
+        serde_json::to_string(&g).unwrap(),
+        serde_json::to_string(&restored).unwrap()
+    );
 }
 #[test]
 fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
@@ -201,7 +321,7 @@ fn heroic_age_requires_three_distinct_external_choices() {
     let (rules, mut g, p, _) = fixture();
     g.systems.environment.eras.get_mut(&p).unwrap().age = Age::Dark;
     award_era_score(&mut g, p, 30, "heroic test");
-    g.turn = 40;
+    g.turn = 60;
     on_round(&rules, &mut g);
     assert_eq!(g.systems.environment.eras[&p].age, Age::Heroic);
     for dedication in [

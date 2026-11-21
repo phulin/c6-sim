@@ -107,7 +107,7 @@ fn offers(s: &Simulator, actor: PlayerId) -> bool {
 fn next_world_era(s: &mut Simulator) {
     // The final roster activation executes the real round/world-era boundary.
     s.game.active_player = CS;
-    s.game.turn = s.game.systems.environment.world_era_started + 39;
+    s.game.turn = s.game.systems.environment.world_era_started + 59;
     let era = s.game.world.era;
     s.execute(CS, Command::EndTurn).unwrap();
     assert!(s.game.world.era > era);

@@ -1029,14 +1029,14 @@ fn later_dedication_production_and_trade_benefits_use_actual_targets() {
     assert!(trader_plunder_immune(&g, p));
 }
 #[test]
-fn era_thresholds_remember_golden_dark_history_and_speed_changes_era_windows() {
+fn era_thresholds_remember_golden_dark_history_at_scaled_world_era_deadlines() {
     let (r, mut g, p, _, _) = fixture();
     g.systems.environment.speed_percent = 200;
     award_era_score(&mut g, p, 30, "score fixture");
-    g.turn = 40;
+    g.turn = 119;
     on_round(&r, &mut g);
     assert_eq!(g.world.era, Era::Ancient);
-    g.turn = 80;
+    g.turn = 120;
     on_round(&r, &mut g);
     let e = &g.systems.environment.eras[&p];
     assert_eq!(e.age, Age::Golden);
@@ -1045,7 +1045,7 @@ fn era_thresholds_remember_golden_dark_history_and_speed_changes_era_windows() {
     assert_eq!(e.golden_threshold, 30);
     assert_eq!(loyalty_pressure_multiplier(&g, p), 150);
     assert!(!dark_policy_available(&g, p));
-    g.turn = 160;
+    g.turn = 240;
     on_round(&r, &mut g);
     assert_eq!(g.systems.environment.eras[&p].age, Age::Dark);
     assert_eq!(loyalty_pressure_multiplier(&g, p), 50);
