@@ -3,8 +3,8 @@ use c6_sim::{
     engine::{Command as GameCommand, Error, Simulator},
     hex::{Board, HexGeometry},
     ids::{PlayerId, PlotId},
-    model::{Feature, Game, OriginalVegetation, PlayerKind, Plot, Terrain, VegetationKind},
-    query::{can_enter, is_passable_land, is_water, tile_yields},
+    model::{Feature, Game, OriginalVegetation, PlayerKind, Plot, Terrain, Unit, VegetationKind},
+    query::{can_enter, is_passable_land, is_water, movement_capabilities, tile_yields},
     rules::{ResourceClass, Ruleset},
     setup::{
         GameConfig, MapProfile, Rainfall, Resources, SeaLevel, Temperature, WorldAge, new_game,
@@ -218,6 +218,7 @@ fn profiles_use_only_the_map_stream_and_generated_games_round_trip() {
         MapProfile::IslandPlates,
         MapProfile::Terra,
         MapProfile::InlandSea,
+        MapProfile::Lakes,
     ] {
         let config = GameConfig {
             map_profile,
@@ -264,6 +265,160 @@ fn profiles_use_only_the_map_stream_and_generated_games_round_trip() {
         let restored = Simulator::from_snapshot_json(rules.clone(), &initial).unwrap();
         assert_eq!(restored.snapshot_json().unwrap(), initial);
     }
+}
+
+#[test]
+fn lakes_encloses_dispersed_basins_inside_a_playable_wrapping_landmass() {
+    let rules = Ruleset::stock();
+    for (width, height, major_players, city_states) in [
+        (8, 8, 1, 0),
+        (9, 17, 1, 1),
+        (17, 8, 2, 0),
+        (36, 24, 4, 3),
+        (56, 34, 10, 8),
+    ] {
+        for seed in [1, 9, 42] {
+            let game = new_game(
+                &rules,
+                GameConfig {
+                    map_profile: MapProfile::Lakes,
+                    width,
+                    height,
+                    major_players,
+                    city_states,
+                    seed,
+                    ..GameConfig::default()
+                },
+            )
+            .unwrap_or_else(|error| panic!("{width}x{height}, seed {seed}: {error}"));
+            let board = &game.board;
+            assert!(board.wrap_x);
+            let shore = |id| board.get(id).unwrap().terrain == Terrain::Coast;
+            let basins = connected_components(board, is_water);
+            assert!(basins.len() >= 2);
+            assert!(basins.iter().flatten().all(|&p| {
+                let row = p.0 / width;
+                row > 0 && row + 1 < height && shore(p)
+            }));
+            assert!(basins.iter().any(|basin| basin.len() <= 9));
+            if width >= 36 {
+                assert!(basins.iter().filter(|basin| basin.len() > 9).count() >= 2);
+                assert!(basins.iter().filter(|basin| basin.len() <= 9).count() >= 2);
+            }
+            let land = land_components(board);
+            assert!(land[0] * 3 > board.plots.len() * 2);
+            assert!(land[0] * 100 >= land.iter().sum::<usize>() * 95);
+            assert_balanced_starts(&rules, &game, (major_players + city_states) as usize);
+        }
+    }
+}
+
+#[test]
+fn lakes_sea_level_expands_the_same_basins_and_keeps_balanced_starts() {
+    let rules = Ruleset::stock();
+    for seed in [1, 9, 42] {
+        let boards = [SeaLevel::Low, SeaLevel::Standard, SeaLevel::High].map(|sea_level| {
+            let game = new_game(
+                &rules,
+                GameConfig {
+                    map_profile: MapProfile::Lakes,
+                    sea_level,
+                    seed,
+                    natural_wonder_pool: Some(Vec::new()),
+                    ..GameConfig::default()
+                },
+            )
+            .unwrap_or_else(|error| panic!("{sea_level:?}, seed {seed}: {error}"));
+            assert_balanced_starts(&rules, &game, 7);
+            assert!(land_components(&game.board)[0] > game.board.plots.len() / 2);
+            let basins = connected_components(&game.board, is_water);
+            assert!(basins.iter().any(|basin| basin.len() > 9));
+            assert!(basins.iter().any(|basin| basin.len() <= 9));
+            game.board
+        });
+        for pair in boards.windows(2) {
+            let [lower, higher] = pair else {
+                unreachable!()
+            };
+            assert_eq!(
+                connected_components(lower, is_water).len(),
+                connected_components(higher, is_water).len(),
+            );
+            assert!(
+                lower
+                    .plots
+                    .iter()
+                    .zip(&higher.plots)
+                    .all(|(a, b)| !is_water(a) || is_water(b))
+            );
+            assert!(
+                lower
+                    .plots
+                    .iter()
+                    .zip(&higher.plots)
+                    .any(|(a, b)| !is_water(a) && is_water(b))
+            );
+        }
+    }
+}
+
+#[test]
+fn lakes_use_existing_freshwater_and_shallow_water_navigation() {
+    use c6_sim::geography::has_freshwater;
+    let rules = Ruleset::stock();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            map_profile: MapProfile::Lakes,
+            natural_wonder_pool: Some(Vec::new()),
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let board = &game.board;
+    let basins = connected_components(board, is_water);
+    let sea = &basins[0];
+    let lake = basins.iter().find(|basin| basin.len() <= 9).unwrap();
+    assert!(sea.len() > 9);
+    let dry_shore = |basin: &[PlotId]| {
+        board
+            .ids()
+            .find(|&p| {
+                let plot = board.get(p).unwrap();
+                let neighbors = board.neighbors(p);
+                is_passable_land(plot)
+                    && !plot.river
+                    && std::iter::once(p)
+                        .chain(neighbors.iter().copied())
+                        .all(|id| board.get(id).unwrap().feature != Some(Feature::Oasis))
+                    && neighbors.iter().any(|n| basin.contains(n))
+                    && neighbors
+                        .iter()
+                        .all(|&n| !is_water(board.get(n).unwrap()) || basin.contains(&n))
+            })
+            .unwrap()
+    };
+    assert!(has_freshwater(&game, dry_shore(lake)));
+    assert!(!has_freshwater(&game, dry_shore(sea)));
+
+    let interior = sea
+        .iter()
+        .copied()
+        .find(|&p| board.neighbors(p).iter().all(|n| sea.contains(n)))
+        .unwrap();
+    let origin = board.neighbors(interior)[0];
+    let galley = game.units.insert(Unit {
+        owner: PlayerId(0),
+        kind: "galley".into(),
+        plot: origin,
+        ..Unit::default()
+    });
+    assert!(
+        !movement_capabilities(&rules, &game, galley)
+            .unwrap()
+            .can_enter_ocean
+    );
+    assert!(can_enter(&rules, &game, galley, interior));
 }
 
 #[test]
@@ -684,6 +839,7 @@ fn older_config_uses_continents_and_unknown_profiles_are_rejected() {
         (MapProfile::ContinentsAndIslands, "continents-and-islands"),
         (MapProfile::Fractal, "fractal"),
         (MapProfile::SplinteredFractal, "splintered-fractal"),
+        (MapProfile::Lakes, "lakes"),
     ] {
         let config = GameConfig {
             map_profile,
@@ -705,6 +861,7 @@ fn map_random_seed_reproduces_geography_independently_of_game_random_seed() {
         MapProfile::ContinentsAndIslands,
         MapProfile::Fractal,
         MapProfile::SplinteredFractal,
+        MapProfile::Lakes,
     ] {
         assert_map_random_seed_reproduces_geography(&rules, map_profile);
     }
@@ -858,6 +1015,7 @@ fn terrain_options_compose_across_profiles_and_round_trip() {
         MapProfile::SplinteredFractal,
         MapProfile::Terra,
         MapProfile::InlandSea,
+        MapProfile::Lakes,
     ] {
         let defaults = GameConfig {
             map_profile,
@@ -1007,6 +1165,7 @@ fn random_sea_level_reproduces_one_of_the_explicit_profiles() {
         MapProfile::Fractal,
         MapProfile::SplinteredFractal,
         MapProfile::Terra,
+        MapProfile::Lakes,
     ] {
         let defaults = GameConfig {
             map_profile,
@@ -1294,6 +1453,7 @@ fn cli_selects_profiles_for_new_games() {
         "splintered-fractal",
         "terra",
         "inland-sea",
+        "lakes",
     ] {
         let result = run(&["--map-profile", profile, "--turns", "1", "--json"]);
         assert!(
@@ -1311,7 +1471,7 @@ fn cli_selects_profiles_for_new_games() {
     assert!(String::from_utf8_lossy(&help.stdout).contains("continents-and-islands"));
     assert!(String::from_utf8_lossy(&help.stdout).contains("|fractal|splintered-fractal|"));
     assert!(String::from_utf8_lossy(&help.stdout).contains("|terra"));
-    assert!(String::from_utf8_lossy(&help.stdout).contains("|inland-sea"));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("|inland-sea|lakes"));
     let incompatible = run(&["--map-profile", "inland-sea", "--sea-level", "high"]);
     assert!(!incompatible.status.success());
     assert!(

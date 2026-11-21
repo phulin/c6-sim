@@ -342,6 +342,7 @@ pub fn new_game_with_roster(
     roster: &[crate::civilization::CivilizationSelection],
 ) -> Result<Game, String> {
     let inland_sea = config.map_profile == MapProfile::InlandSea;
+    let lakes = config.map_profile == MapProfile::Lakes;
     if inland_sea && config.sea_level != SeaLevel::Standard {
         return Err("Inland Sea requires Standard Sea Level".into());
     }
@@ -435,12 +436,13 @@ pub fn new_game_with_roster(
     let mut resources = resource_options::ResourceDistribution::new(config.resources, &rng.map);
     for id in board.ids().collect::<Vec<_>>() {
         if board.get(id).unwrap().terrain == Terrain::Ocean
-            && board.neighbors(id).iter().any(|n| {
-                !matches!(
-                    board.get(*n).unwrap().terrain,
-                    Terrain::Ocean | Terrain::Coast
-                )
-            })
+            && (lakes
+                || board.neighbors(id).iter().any(|n| {
+                    !matches!(
+                        board.get(*n).unwrap().terrain,
+                        Terrain::Ocean | Terrain::Coast
+                    )
+                }))
         {
             board.get_mut(id).unwrap().terrain = Terrain::Coast;
         }
@@ -769,12 +771,12 @@ pub fn new_game_with_roster(
     if !config.start_era.is_ancient() || difficulty.is_some() {
         wonder_reservations.extend(game.units.iter().map(|(_, u)| u.plot));
     }
-    if inland_sea {
+    if inland_sea || lakes {
         // Keep the land perimeter intact when placing natural lake wonders.
         let (width, height) = (game.board.width, game.board.height);
         wonder_reservations.extend(game.board.ids().filter(|p| {
             let (col, row) = (p.0 % width, p.0 / width);
-            col == 0 || col == width - 1 || row == 0 || row == height - 1
+            row == 0 || row == height - 1 || inland_sea && (col == 0 || col == width - 1)
         }));
     }
     crate::geography::initialize_preserving(

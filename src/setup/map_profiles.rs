@@ -15,6 +15,7 @@ pub enum MapProfile {
     SplinteredFractal,
     Terra,
     InlandSea,
+    Lakes,
 }
 
 impl FromStr for MapProfile {
@@ -30,8 +31,9 @@ impl FromStr for MapProfile {
             "splintered-fractal" => Ok(Self::SplinteredFractal),
             "terra" => Ok(Self::Terra),
             "inland-sea" => Ok(Self::InlandSea),
+            "lakes" => Ok(Self::Lakes),
             _ => Err(
-                "map profile must be continents, continents-and-islands, pangaea, island-plates, fractal, splintered-fractal, terra, or inland-sea",
+                "map profile must be continents, continents-and-islands, pangaea, island-plates, fractal, splintered-fractal, terra, inland-sea, or lakes",
             ),
         }
     }
@@ -97,6 +99,7 @@ pub(super) fn generate_land_mask(
         ),
         MapProfile::Terra => terra(board, rng, adjustment),
         MapProfile::InlandSea => inland_sea(board, rng),
+        MapProfile::Lakes => lakes(board, rng, adjustment),
     }
 }
 
@@ -190,17 +193,17 @@ fn continents(width: u32, height: u32, rng: &mut Rng, adjustment: i32) -> Vec<bo
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tile {
-    Water,
+    Outside,
     Frontier,
-    Land,
+    Inside,
 }
 
-struct LandTargets {
+struct GrowthTargets {
     standard: u32,
     selected: u32,
 }
 
-impl LandTargets {
+impl GrowthTargets {
     fn new(area: u32, percent: u32, adjustment: i32) -> Self {
         Self {
             standard: area * percent / 100,
@@ -282,7 +285,7 @@ fn fractal(board: &Board, rng: &mut Rng, adjustment: i32, splintered: bool) -> V
 
     let area = board.width * board.height;
     let standard = if splintered { 55 } else { 54 };
-    let targets = LandTargets::new(area, standard, adjustment);
+    let targets = GrowthTargets::new(area, standard, adjustment);
     let cutoff = (area - targets.selected) as usize;
     // Raise or lower the waterline on the same landscape at every Sea Level.
     ranked.select_nth_unstable(cutoff);
@@ -293,19 +296,19 @@ fn fractal(board: &Board, rng: &mut Rng, adjustment: i32, splintered: bool) -> V
     land
 }
 
-fn grow_land(
+fn grow_region(
     board: &Board,
     tiles: &mut [Tile],
     rng: &mut Rng,
     core: &[PlotId],
-    targets: LandTargets,
+    targets: GrowthTargets,
     contains: impl Fn(PlotId) -> bool,
 ) {
     let mut frontier = Vec::new();
     let queue_neighbors = |from, tiles: &mut [Tile], frontier: &mut Vec<PlotId>| {
         for neighbor in board.neighbors(from) {
             let tile = &mut tiles[neighbor.0 as usize];
-            if *tile == Tile::Water && contains(neighbor) {
+            if *tile == Tile::Outside && contains(neighbor) {
                 *tile = Tile::Frontier;
                 frontier.push(neighbor);
             }
@@ -313,13 +316,13 @@ fn grow_land(
     };
 
     for &plot in core {
-        tiles[plot.0 as usize] = Tile::Land;
+        tiles[plot.0 as usize] = Tile::Inside;
     }
     for &plot in core {
         queue_neighbors(plot, tiles, &mut frontier);
     }
-    // Keep the Standard roll sequence to preserve the centers and sizes rolled for later islands.
-    // High keeps a prefix of that growth. Low extends it with a copy of the map stream.
+    // Keep the Standard roll sequence so later region centers and sizes stay fixed.
+    // A larger footprint extends that growth with a copy of the map stream.
     let mut extra = None;
     for size in core.len() as u32..targets.standard.max(targets.selected) {
         let growth_rng = if size < targets.standard {
@@ -332,7 +335,7 @@ fn grow_land(
         };
         let plot = frontier.swap_remove(index as usize);
         if size < targets.selected {
-            tiles[plot.0 as usize] = Tile::Land;
+            tiles[plot.0 as usize] = Tile::Inside;
         }
         queue_neighbors(plot, tiles, &mut frontier);
     }
@@ -347,12 +350,12 @@ fn interior_core(board: &Board, center: PlotId) -> Vec<PlotId> {
 
 fn pangaea(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
     let (width, height) = (board.width, board.height);
-    let mut tiles = vec![Tile::Water; board.plots.len()];
+    let mut tiles = vec![Tile::Outside; board.plots.len()];
     let y = height / 4 + rng.below(height / 2).unwrap();
     let x = rng.below(width).unwrap();
-    let targets = LandTargets::new(width * height, 56 + rng.below(8).unwrap(), adjustment);
+    let targets = GrowthTargets::new(width * height, 56 + rng.below(8).unwrap(), adjustment);
     let rows = 1..height - 1;
-    grow_land(
+    grow_region(
         board,
         &mut tiles,
         rng,
@@ -360,7 +363,7 @@ fn pangaea(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
         targets,
         |p| rows.contains(&(p.0 / width)),
     );
-    tiles.into_iter().map(|tile| tile == Tile::Land).collect()
+    tiles.into_iter().map(|tile| tile == Tile::Inside).collect()
 }
 
 fn partition(length: u32, parts: u32) -> impl Iterator<Item = Range<u32>> {
@@ -371,9 +374,48 @@ fn partition(length: u32, parts: u32) -> impl Iterator<Item = Range<u32>> {
     })
 }
 
+fn lakes(board: &Board, rng: &mut Rng, land_adjustment: i32) -> Vec<bool> {
+    let (width, height) = (board.width, board.height);
+    let column_count = (width / 12).max(2);
+    let band_count = (height / 11).max(1);
+    let small_basin_parity = rng.below(2).unwrap() as usize;
+    let mut tiles = vec![Tile::Outside; board.plots.len()];
+    for (band, rows) in partition(height, band_count).enumerate() {
+        // A dry row between bands and a dry column between basins keep the
+        // main landmass connected, including at each band's wrap seam.
+        let rows = rows.start.max(1)..rows.end - 1;
+        let shift = rng.below(width).unwrap();
+        for (sector, cols) in partition(width, column_count).enumerate() {
+            let cols = cols.start..cols.end - 1;
+            let w = cols.end - cols.start;
+            let h = rows.end - rows.start;
+            let x = cols.start + rng.below(w).unwrap();
+            let y = rows.start + rng.below(h).unwrap();
+            let center = PlotId(y * width + (x + shift) % width);
+            let (standard, step) = if (band + sector) % 2 == small_basin_parity {
+                // Even at High Sea Level, these basins stay within the
+                // simulator's nine-tile limit for freshwater lakes.
+                (4 + rng.below(4).unwrap(), 2)
+            } else {
+                let area = w * h;
+                (area * (32 + rng.below(14).unwrap()) / 100, area / 8)
+            };
+            let targets = GrowthTargets {
+                standard,
+                selected: standard.saturating_add_signed(-(step as i32) * land_adjustment),
+            };
+            grow_region(board, &mut tiles, rng, &[center], targets, |p| {
+                rows.contains(&(p.0 / width))
+                    && cols.contains(&((p.0 % width + width - shift) % width))
+            });
+        }
+    }
+    tiles.into_iter().map(|tile| tile != Tile::Inside).collect()
+}
+
 fn continents_and_islands(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
     let (width, height) = (board.width, board.height);
-    let mut tiles = vec![Tile::Water; board.plots.len()];
+    let mut tiles = vec![Tile::Outside; board.plots.len()];
     let shift = rng.below(width).unwrap();
     let north_first = rng.below(2).unwrap() as usize;
     let mainland_count = (width / 18).clamp(2, 4);
@@ -401,12 +443,12 @@ fn continents_and_islands(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<
         };
         let x = cols.start + 1 + rng.below(mainland_width - 2).unwrap();
         let y = mainland.start + 1 + rng.below(mainland_height - 2).unwrap();
-        let targets = LandTargets::new(
+        let targets = GrowthTargets::new(
             mainland_width * mainland_height,
             72 + rng.below(12).unwrap(),
             adjustment,
         );
-        grow_land(
+        grow_region(
             board,
             &mut tiles,
             rng,
@@ -424,19 +466,19 @@ fn continents_and_islands(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<
                 let h = rows.end - rows.start;
                 let x = island_cols.start + rng.below(w).unwrap();
                 let y = rows.start + rng.below(h).unwrap();
-                let targets = LandTargets::new(w * h, 27 + rng.below(30).unwrap(), adjustment);
-                grow_land(board, &mut tiles, rng, &[plot_at(x, y)], targets, |p| {
+                let targets = GrowthTargets::new(w * h, 27 + rng.below(30).unwrap(), adjustment);
+                grow_region(board, &mut tiles, rng, &[plot_at(x, y)], targets, |p| {
                     contains(p, &island_cols, &rows)
                 });
             }
         }
     }
-    tiles.into_iter().map(|tile| tile == Tile::Land).collect()
+    tiles.into_iter().map(|tile| tile == Tile::Inside).collect()
 }
 
 fn terra(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
     let (width, height) = (board.width, board.height);
-    let mut tiles = vec![Tile::Water; board.plots.len()];
+    let mut tiles = vec![Tile::Outside; board.plots.len()];
     let shift = rng.below(width).unwrap();
     // Two seaways keep the landmasses separate even with horizontal wrap.
     let channel_width = (width / 12).clamp(1, 4);
@@ -460,21 +502,21 @@ fn terra(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
         } else {
             vec![center]
         };
-        let targets = LandTargets::new(
+        let targets = GrowthTargets::new(
             span * (rows.end - rows.start),
             density + rng.below(9).unwrap(),
             adjustment,
         );
-        grow_land(board, &mut tiles, rng, &core, targets, |p| {
+        grow_region(board, &mut tiles, rng, &core, targets, |p| {
             cols.contains(&((p.0 % width + width - shift) % width)) && rows.contains(&(p.0 / width))
         });
     }
-    tiles.into_iter().map(|tile| tile == Tile::Land).collect()
+    tiles.into_iter().map(|tile| tile == Tile::Inside).collect()
 }
 
 fn island_plates(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
     let (width, height) = (board.width, board.height);
-    let mut tiles = vec![Tile::Water; board.plots.len()];
+    let mut tiles = vec![Tile::Outside; board.plots.len()];
     // Setup requires width and height of at least eight. After reserving
     // channels each region is at least 3 by 7, enough for the core ring.
     let chain_count = (height / 9).max(1);
@@ -489,8 +531,8 @@ fn island_plates(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
             let x = cols.start + 1 + rng.below(w - 2).unwrap();
             let y = rows.start + 1 + rng.below(h - 2).unwrap();
             let center = PlotId(y * width + (x + shift) % width);
-            let targets = LandTargets::new(w * h, 45 + rng.below(44).unwrap(), adjustment);
-            grow_land(
+            let targets = GrowthTargets::new(w * h, 45 + rng.below(44).unwrap(), adjustment);
+            grow_region(
                 board,
                 &mut tiles,
                 rng,
@@ -503,5 +545,5 @@ fn island_plates(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
             );
         }
     }
-    tiles.into_iter().map(|tile| tile == Tile::Land).collect()
+    tiles.into_iter().map(|tile| tile == Tile::Inside).collect()
 }
