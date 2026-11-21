@@ -12,6 +12,9 @@ pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
 pub use rewards::{Reward, collect_village, grant_reward, place_village, village_available};
 pub use view::{Observation, UnitMission, observe, policy_score};
 
+pub(crate) const BARBARIAN_HORSEMAN: &str = "barbarian_horseman";
+pub(crate) const BARBARIAN_HORSE_ARCHER: &str = "barbarian_horse_archer";
+
 /// One canonical outpost record. Plot improvements are independent.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Camp {

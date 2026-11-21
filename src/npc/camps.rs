@@ -1,12 +1,14 @@
 use super::*;
 use crate::ids::PlayerId;
 use crate::{
+    hex::Hex,
     model::{Game, PlayerKind, Terrain},
-    rules::{Domain, Ruleset, UnitClass},
+    rules::{AttackMode, Domain, Ruleset, UnitClass},
 };
 
 const PEACEFUL_INTERVAL: u32 = 15;
 const RECOVERY_TURNS: u32 = 10;
+const HORSE_RADIUS: i32 = 6;
 
 fn barbarian(game: &Game) -> Option<PlayerId> {
     game.players
@@ -37,14 +39,31 @@ fn classify(game: &Game, plot: PlotId) -> CampKind {
             .is_some_and(|t| t.terrain == Terrain::Coast)
     }) {
         CampKind::Naval
-    } else if game.board.ids().any(|p| {
-        game.board.get(p).unwrap().resource.as_deref() == Some("horses")
-            && game.board.distance(plot, p).is_some_and(|d| d <= 6)
-    }) {
+    } else if nearby_horses(game, plot) {
         CampKind::Horse
     } else {
         CampKind::Land
     }
+}
+
+fn nearby_horses(game: &Game, plot: PlotId) -> bool {
+    let Some(center) = game.board.hex(plot) else {
+        return false;
+    };
+    let geometry = game.board.geometry();
+    (-HORSE_RADIUS..=HORSE_RADIUS).any(|dq| {
+        ((-HORSE_RADIUS).max(-dq - HORSE_RADIUS)..=HORSE_RADIUS.min(-dq + HORSE_RADIUS)).any(|dr| {
+            geometry
+                .id_at(Hex {
+                    q: center.q + dq,
+                    r: center.r + dr,
+                })
+                .and_then(|p| game.board.get(p))
+                .is_some_and(|p| {
+                    p.resource.as_deref() == Some("horses") && crate::query::is_passable_land(p)
+                })
+        })
+    })
 }
 
 /// Insert the outpost. Initial defenders and scouts use the shared round spawner.
@@ -74,6 +93,25 @@ fn unit_for(
     ranged: bool,
 ) -> Option<String> {
     use UnitClass::*;
+    let mounted_baseline = if kind == CampKind::Horse && matches!(role, Role::Raider { .. }) {
+        let (key, mode) = if ranged {
+            (BARBARIAN_HORSE_ARCHER, AttackMode::Ranged)
+        } else {
+            (BARBARIAN_HORSEMAN, AttackMode::Melee)
+        };
+        rules
+            .units
+            .get(key)
+            .filter(|d| d.domain == Domain::Land && d.attack_modes.contains(&mode))
+            .map(|_| key)
+    } else {
+        None
+    };
+    // Ordinary mounted outposts keep the specialist in their ranged wave slots.
+    // Editable catalogs without the specialists use the ordinary unit pools.
+    if ranged && let Some(key) = mounted_baseline {
+        return Some(key.into());
+    }
     let (classes, baseline, fallback): (&[_], &str, Option<&str>) = match (kind, role, ranged) {
         (_, Role::Guardian, _) => (&[AntiCavalry], "spearman", Some("warrior")),
         (CampKind::Naval, Role::Scout { .. }, _) => (&[NavalMelee], "galley", None),
@@ -84,7 +122,7 @@ fn unit_for(
         }
         (CampKind::Horse, Role::Raider { .. }, false) => (
             &[LightCavalry, HeavyCavalry],
-            "heavy_chariot",
+            mounted_baseline.unwrap_or("heavy_chariot"),
             Some("warrior"),
         ),
         (_, Role::Raider { .. }, true) => (&[Ranged], "slinger", None),
@@ -108,7 +146,8 @@ fn unit_for(
         .iter()
         .filter(|(key, d)| {
             classes.contains(&d.class)
-                && !rules.unique_content.contains_key(*key)
+                && (!rules.unique_content.contains_key(*key)
+                    || mounted_baseline == Some(key.as_str()))
                 && (key.as_str() == baseline
                     || (d.requirements.technology.as_ref().is_none_or(|tech| {
                         majors

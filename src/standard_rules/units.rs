@@ -1,7 +1,9 @@
 //! Public GS unit costs, stats, unlocks and ordinary upgrade chains.
 use crate::{
+    civilization::{ContentKind, UniqueContent},
     model::Era,
-    rules::{Domain, Requirements, Ruleset, UnitClass, UnitDef},
+    npc::{BARBARIAN_HORSE_ARCHER, BARBARIAN_HORSEMAN},
+    rules::{Domain, Requirements, Ruleset, UnitAcquisition, UnitClass, UnitDef},
 };
 type Row = (
     &'static str,
@@ -32,6 +34,8 @@ const UNITS: &[Row] = &[
     ("spearman", "Spearman", UnitClass::AntiCavalry, Domain::Land, 65, 260, 1, 2, 25, 0, 0, 0, "bronze_working", "", "", "pikeman"),
     ("archer", "Archer", UnitClass::Ranged, Domain::Land, 60, 240, 1, 2, 15, 25, 0, 2, "archery", "", "", "crossbowman"),
     ("heavy_chariot", "Heavy Chariot", UnitClass::HeavyCavalry, Domain::Land, 65, 260, 1, 2, 28, 0, 0, 0, "wheel", "", "", "knight"),
+    (BARBARIAN_HORSEMAN, "Barbarian Horseman", UnitClass::LightCavalry, Domain::Land, 40, 160, 1, 3, 20, 0, 0, 0, "", "", "", ""),
+    (BARBARIAN_HORSE_ARCHER, "Barbarian Horse Archer", UnitClass::Ranged, Domain::Land, 35, 140, 1, 3, 10, 15, 0, 1, "", "", "", ""),
     ("swordsman", "Swordsman", UnitClass::Melee, Domain::Land, 90, 360, 2, 2, 35, 0, 0, 0, "iron_working", "", "iron", "man_at_arms"),
     ("horseman", "Horseman", UnitClass::LightCavalry, Domain::Land, 80, 320, 2, 4, 36, 0, 0, 0, "horseback_riding", "", "horses", "courser"),
     ("catapult", "Catapult", UnitClass::Siege, Domain::Land, 120, 480, 2, 2, 25, 0, 35, 2, "engineering", "", "", "trebuchet"),
@@ -112,6 +116,7 @@ pub(super) fn install(rules: &mut Ruleset) {
         upgrade,
     ) in UNITS
     {
+        let outpost_unit = matches!(id, BARBARIAN_HORSEMAN | BARBARIAN_HORSE_ARCHER);
         let era = rules
             .technologies
             .get(technology)
@@ -181,6 +186,11 @@ pub(super) fn install(rules: &mut Ruleset) {
                 ranged,
                 bombard,
                 range,
+                acquisition: if outpost_unit {
+                    UnitAcquisition::GrantedOnly
+                } else {
+                    UnitAcquisition::Trainable
+                },
                 charges: match id {
                     "builder" => 3,
                     "military_engineer" => 2,
@@ -200,6 +210,18 @@ pub(super) fn install(rules: &mut Ruleset) {
                 ..UnitDef::default()
             },
         );
+        if outpost_unit {
+            rules.unique_content.insert(
+                id.into(),
+                UniqueContent {
+                    constructible: false,
+                    kind: ContentKind::Unit,
+                    civilization: None,
+                    leader: None,
+                    replaces: None,
+                },
+            );
+        }
     }
     // Public per-unit infobox cutoffs; absent entries remain unconfirmed.
     for (kind, technology) in [

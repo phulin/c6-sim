@@ -3,8 +3,8 @@ mod vegetation_fixture;
 use c6_sim::{
     engine::{AttackTarget, Command, Simulator},
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Game, Player, PlayerKind, Terrain, Unit},
-    npc::{self, CampKind, CampPhase, Role},
+    model::{Game, Player, PlayerKind, Production, Terrain, Unit},
+    npc::{self, CampKind, CampPhase, RaidTarget, Role},
     policy::{NpcPolicy, Policy},
     rng::{Rng, RngStreams},
     rules::{Domain, Ruleset},
@@ -356,6 +356,117 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
     assert!(npc::remove_camp(&mut sim.game, home));
     assert!(!sim.game.systems.npc.units.contains_key(&raider));
     assert!(sim.game.units.contains(raider));
+}
+
+#[test]
+fn outpost_type_uses_passable_horse_land_in_range_and_gives_coast_priority() {
+    let mut sim = blank();
+    barbarian(&mut sim.game);
+    sim.game.board.wrap_x = true;
+    let home = PlotId(120);
+    let near = PlotId(138);
+    let far = PlotId(137);
+    let shore = sim.game.board.neighbors(home)[0];
+    assert_eq!(sim.game.board.distance(home, near), Some(6));
+    assert_eq!(sim.game.board.distance(home, far), Some(7));
+    sim.game.board.get_mut(far).unwrap().resource = Some("horses".into());
+    let tile = sim.game.board.get_mut(near).unwrap();
+    tile.resource = Some("horses".into());
+    tile.terrain = Terrain::Mountain;
+
+    npc::place_camp(&mut sim.game, home).unwrap();
+    assert_eq!(sim.game.world.camps[&home].kind, CampKind::Land);
+    npc::remove_camp(&mut sim.game, home);
+    sim.game.board.get_mut(near).unwrap().terrain = Terrain::Grassland;
+    npc::place_camp(&mut sim.game, home).unwrap();
+    assert_eq!(sim.game.world.camps[&home].kind, CampKind::Horse);
+    npc::remove_camp(&mut sim.game, home);
+    sim.game.board.get_mut(shore).unwrap().terrain = Terrain::Coast;
+    npc::place_camp(&mut sim.game, home).unwrap();
+    assert_eq!(sim.game.world.camps[&home].kind, CampKind::Naval);
+}
+
+#[test]
+fn mounted_wave_uses_generated_raiders_and_progresses_as_majors_research() {
+    let mut sim = blank();
+    let actor = PlayerId(0);
+    let owner = barbarian(&mut sim.game);
+    c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, owner);
+    let home = PlotId(100);
+    let city_plot = PlotId(250);
+    let city = found(&mut sim, city_plot);
+    sim.game.board.get_mut(PlotId(102)).unwrap().resource = Some("horses".into());
+    npc::place_camp(&mut sim.game, home).unwrap();
+
+    for kind in ["barbarian_horseman", "barbarian_horse_archer"] {
+        let item = Production::Unit(kind.into());
+        assert!(c6_sim::query::can_produce(&sim.rules, &sim.game, city, &item).is_err());
+        assert!(c6_sim::query::can_purchase(&sim.rules, &sim.game, city, &item, false).is_err());
+    }
+
+    let target = RaidTarget {
+        city,
+        plot: city_plot,
+    };
+    let camp = sim.game.world.camps.get_mut(&home).unwrap();
+    camp.phase = CampPhase::Raiding {
+        target,
+        remaining: 4,
+    };
+    camp.next_spawn_turn = sim.game.turn;
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let rng = sim.game.rng.clone();
+    for (index, expected) in [
+        "barbarian_horse_archer",
+        "barbarian_horseman",
+        "barbarian_horse_archer",
+        "horseman",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index == 2 {
+            for game in [&mut sim.game, &mut replay.game] {
+                let researched = &mut game.players.get_mut(actor).unwrap().technologies;
+                researched
+                    .extend(["animal_husbandry", "archery", "horseback_riding"].map(str::to_owned));
+            }
+        }
+        let events = npc::on_round(&sim.rules, &mut sim.game);
+        assert_eq!(events, npc::on_round(&replay.rules, &mut replay.game));
+        let raiders: Vec<_> = sim
+            .game
+            .systems
+            .npc
+            .units
+            .iter()
+            .filter(|(_, mission)| {
+                mission.home == home
+                    && mission.role
+                        == Role::Raider {
+                            target: Some(target),
+                        }
+            })
+            .map(|(&id, _)| sim.game.units.get(id).unwrap())
+            .collect();
+        assert_eq!(raiders.len(), index + 1);
+        let latest = raiders.last().unwrap();
+        assert_eq!(latest.owner, owner);
+        assert_eq!(latest.kind, expected);
+        assert_eq!(sim.game.board.distance(home, latest.plot), Some(1));
+        assert_eq!(sim.game.rng, rng);
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            replay.snapshot_json().unwrap()
+        );
+        sim.game.turn += 1;
+        replay.game.turn += 1;
+    }
+    assert!(matches!(
+        sim.game.world.camps[&home].phase,
+        CampPhase::Recovering { .. }
+    ));
 }
 
 #[test]

@@ -4,6 +4,8 @@ Ordinary games seed two tribal villages and one outpost per major player where t
 
 An outpost is one record keyed by its plot. It supports a guardian, a scout and periodic raiders. A scout away from its camp can spot a foreign city using its own sight. Reaching the camp or an adjacent tile delivers the report and starts a wave. A naval camp launches its scout and raiders onto nearby coast. Surviving units retain their reported target through recovery. Removing a camp stops its spawns and clears its unit assignments. Submergence removes either site without granting a reward. Natural wonder footprints exclude both sites. Its survivors then follow the usual NPC policy. Barbarian melee capture automatically razes cities other than original capitals through the city cleanup path, while a civilization's original capital can be reduced to zero health and stays in play.
 
+New outposts next to Coast become naval. An inland outpost becomes mounted when a passable Horse deposit is within six hexes at placement, including across a wrapped map edge. Other inland outposts field infantry. Mounted outposts start with Barbarian Horsemen for melee slots and field Barbarian Horse Archers for ranged wave slots. Both specialists have three base movement points and come from outposts. The Horse Archer uses the simulator's ordinary Ranged class combat and movement rules. Higher-ranked melee cavalry become eligible through the outpost's shared major-research threshold, while the mounted ranged slot keeps its specialist.
+
 Entering a village with a major civilization's land unit grants a reward and consumes the village. A coastal raider can claim an adjacent visible village with the ordinary `CoastalRaid` command and stays aboard. Villages and outposts are displayed while visible. Foreign players cannot inspect scout reports, raids or spawn schedules. NPC policy receives its own mission destinations and picks from its normal observed action space.
 
 Villages and Sumeria's Epic Quest use the same pool. The gameplay RNG selects among eligible reward families, then among eligible weighted outcomes, then among research items if needed. The pool supports gold, faith, technology and civic boosts, a free technology, relics, envoys, Diplomatic Favor, governor titles, units, healing, experience, strategic stock and population. Gold and faith values and turn thresholds scale by game speed. Deployment space, available research, relic storage, trade capacity, stockpile capacity and the visiting unit constrain rewards. A recon visitor earns five additional XP when claiming a village. Envoys and governor titles remain available for normal external assignment decisions.
@@ -13,6 +15,9 @@ Camp spacing, schedules, wave sizes, available unit substitutions, village densi
 Public mechanics references
 
 - [Civilopedia, Barbarians](https://www.civilopedia.net/en-US/gathering-storm/concepts/world_6/)
+- [Civilization VI manual, Barbarian Outposts](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf#page=91)
+- [Civilopedia, Barbarian Horseman](https://www.civilopedia.net/en-US/rise-and-fall/units/unit_barbarian_horseman/)
+- [Civilopedia, Barbarian Horse Archer](https://www.civilopedia.net/en-US/gathering-storm/units/unit_barbarian_horse_archer/)
 - [Civilopedia, Tribal Villages](https://www.civilopedia.net/en-US/gathering-storm/concepts/world_5/)
 - [Civilopedia, Sumeria](https://www.civilopedia.net/en-US/gathering-storm/civilizations/civilization_sumeria/)
 - [Civilization Wiki, Barbarian](https://civilization.fandom.com/wiki/Barbarian_%28Civ6%29)
