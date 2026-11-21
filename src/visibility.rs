@@ -1,6 +1,11 @@
 //! Player knowledge snapshots. Observing a game never reads RNG or reveals hidden truth.
 pub use crate::engine::workers::Facts as WorkerFacts;
-use crate::{ids::*, model::*};
+use crate::{
+    environment::{CIRCUMNAVIGATION_KEY, HistoricMoment, historic_moment},
+    ids::*,
+    model::*,
+    space_race::SpaceRacePhase,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -221,6 +226,7 @@ pub(crate) fn reveal_attempted_plot(
     {
         known.resource = None;
     }
+    let circumnavigated = completes_circumnavigation(game, actor, std::iter::once(plot));
     let player = game.players.get_mut(actor).unwrap();
     player.discovered.insert(plot);
     player.visible.insert(plot);
@@ -233,6 +239,45 @@ pub(crate) fn reveal_attempted_plot(
                 .insert(edge, game.board.has_cliff(plot, next));
         }
     }
+    if circumnavigated {
+        historic_moment(game, actor, HistoricMoment::Circumnavigated);
+    }
+}
+
+fn completes_circumnavigation(
+    game: &Game,
+    actor: PlayerId,
+    revealed: impl ExactSizeIterator<Item = PlotId>,
+) -> bool {
+    let player = game.players.get(actor).expect("known explorer");
+    let width = game.board.width;
+    if player.kind != PlayerKind::Major
+        || !player.alive
+        || player.space_race != SpaceRacePhase::BeforeLaunch
+        || player.discovered.len() + revealed.len() < width as usize
+        || game
+            .systems
+            .environment
+            .historic_moments
+            .get(&actor)
+            .is_some_and(|moments| moments.contains(CIRCUMNAVIGATION_KEY))
+    {
+        return false;
+    }
+
+    // A plot ID encodes its row and horizontal offset column. Probe each column
+    // at most once and check the rest of the map only when coverage expands.
+    let new_plot_columns: BTreeSet<_> = revealed
+        .filter(|plot| !player.discovered.contains(plot))
+        .map(|plot| plot.0 % width)
+        .collect();
+    let previously_charted = |column| {
+        (0..game.board.height).any(|row| player.discovered.contains(&PlotId(row * width + column)))
+    };
+    new_plot_columns
+        .iter()
+        .any(|&column| !previously_charted(column))
+        && (0..width).all(|column| new_plot_columns.contains(&column) || previously_charted(column))
 }
 
 /// Add satellite terrain without granting line of sight or updating stale intelligence.
@@ -558,9 +603,12 @@ pub(crate) fn refresh_visibility_with_passage(
                 .collect::<BTreeSet<_>>()
         });
         let observed = glimpsed.as_ref().unwrap_or(&visible);
-        let already_met = &game.players.get(id).unwrap().met;
+        let observer = game.players.get(id).unwrap();
+        let major_observer = observer.alive && observer.kind == PlayerKind::Major;
+        let already_met = &observer.met;
         let needs_contact = |owner| owner != id && !already_met.contains(&owner);
         // Keep unit and city encounter order for the first-meet callbacks.
+        let mut encountered = BTreeSet::new();
         let new_contacts: Vec<_> = game
             .units
             .iter()
@@ -584,7 +632,11 @@ pub(crate) fn refresh_visibility_with_passage(
                     .filter(|(_, c)| needs_contact(c.owner) && observed.contains(&c.plot))
                     .map(|(_, c)| c.owner),
             )
+            .filter(|&target| encountered.insert(target))
             .collect();
+        let circumnavigated = major_observer
+            && observed != &observer.visible
+            && completes_circumnavigation(game, id, observed.iter().copied());
         if let Some(player) = game.players.get_mut(id) {
             record_visible_cliffs(
                 &game.board,
@@ -628,8 +680,29 @@ pub(crate) fn refresh_visibility_with_passage(
             player.visible = visible;
             player.met.extend(new_contacts.iter().copied());
         }
+        let mut met_major = false;
         for target in new_contacts {
             crate::diplomacy::on_players_met(rules, game, id, target);
+            if major_observer
+                && game
+                    .players
+                    .get(target)
+                    .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+            {
+                historic_moment(game, id, HistoricMoment::MetCivilization { player: target });
+                met_major = true;
+            }
+        }
+        if met_major {
+            let met = &game.players.get(id).unwrap().met;
+            if game.players.iter().all(|(rival, p)| {
+                rival == id || !p.alive || p.kind != PlayerKind::Major || met.contains(&rival)
+            }) {
+                historic_moment(game, id, HistoricMoment::MetAllCivilizations);
+            }
+        }
+        if circumnavigated {
+            historic_moment(game, id, HistoricMoment::Circumnavigated);
         }
     }
     crate::geography::refresh_discoveries_with_passage(

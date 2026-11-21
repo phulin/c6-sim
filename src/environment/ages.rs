@@ -389,7 +389,7 @@ impl HistoricMoment {
                 0,
             ),
             MetAllCivilizations => ("met-all".into(), 3, None, 0),
-            Circumnavigated => ("circumnavigation".into(), 3, None, 0),
+            Circumnavigated => (CIRCUMNAVIGATION_KEY.into(), 3, None, 0),
             TechnologyEra { era } => (format!("technology-era:{era:?}"), 1, None, 0),
             CivicEra { era } => (format!("civic-era:{era:?}"), 1, None, 0),
             Wonder { key, .. } => (format!("wonder:{key}"), 3, None, 0),
@@ -566,6 +566,7 @@ impl HistoricMoment {
     }
 }
 pub(crate) const FIRST_RAILROAD_KEY: &str = "first-railroad";
+pub(crate) const CIRCUMNAVIGATION_KEY: &str = "circumnavigation";
 
 pub fn historic_moment(game: &mut Game, actor: PlayerId, moment: HistoricMoment) {
     record_historic_moment(game, actor, moment, true);
@@ -647,7 +648,7 @@ fn record_historic_moment(
         HistoricMoment::ReligionCompleted | HistoricMoment::NationalPark { .. } => Some(4),
         HistoricMoment::PantheonFounded => Some(2),
         HistoricMoment::FirstShipwreck => Some(3),
-        HistoricMoment::MetAllCivilizations => Some(5),
+        HistoricMoment::MetAllCivilizations | HistoricMoment::Circumnavigated => Some(5),
         HistoricMoment::CityPopulation { population, .. }
             if [10, 15, 20, 25].contains(population) =>
         {
