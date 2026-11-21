@@ -29,6 +29,8 @@ pub struct DistrictPurchaseTerms {
     currency: Currency,
     governor_percent: i32,
     city_percent: i32,
+    #[serde(default)]
+    speed_percent: u32,
 }
 
 impl DistrictPurchaseTerms {
@@ -44,10 +46,16 @@ impl DistrictPurchaseTerms {
             .saturating_mul(multiplier)
             .saturating_mul(self.governor_percent)
             / 100;
-        Some(
-            (i64::from(base) * i64::from(self.city_percent) / 100).clamp(0, i64::from(i32::MAX))
-                as i32,
-        )
+        let city_cost =
+            (i64::from(base) * i64::from(self.city_percent) / 100).clamp(0, i64::from(i32::MAX));
+        // Legacy imported facts omit speed, matching the saved game's Standard
+        // zero encoding. Placement/history costs remain independent of this quote.
+        let speed = if self.speed_percent == 0 {
+            100
+        } else {
+            self.speed_percent
+        };
+        Some((city_cost * i64::from(speed) / 100).clamp(0, i64::from(i32::MAX)) as i32)
     }
 }
 
@@ -77,6 +85,7 @@ fn district_purchase_terms(
     };
     Some(DistrictPurchaseTerms {
         currency,
+        speed_percent: crate::environment::speed_percent(game),
         governor_percent: crate::diplomacy::district_purchase_cost_percent(game, city),
         city_percent: (crate::civilization::complete::city_purchase_percent(game, city)
             - crate::government::purchase_discount(
@@ -2408,4 +2417,51 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         }
     }
     out
+}
+
+#[cfg(test)]
+mod district_purchase_speed_tests {
+    use super::*;
+
+    #[test]
+    fn district_quote_scales_after_existing_rates_and_preserves_legacy_terms() {
+        for currency in [Currency::Gold, Currency::Faith] {
+            let legacy = serde_json::json!({
+                "currency": currency,
+                "governor_percent": 73,
+                "city_percent": 80,
+            });
+            let standard: DistrictPurchaseTerms = serde_json::from_value(legacy).unwrap();
+            let multiplier = if currency == Currency::Gold { 4 } else { 2 };
+            let existing = (10_001 * multiplier * 73 / 100) * 80 / 100;
+            assert_eq!(standard.cost(10_001, currency), Some(existing));
+            for speed in [50, 67, 100, 150, 300] {
+                let terms = DistrictPurchaseTerms {
+                    speed_percent: speed,
+                    ..standard
+                };
+                assert_eq!(
+                    terms.cost(10_001, currency),
+                    Some(existing * speed as i32 / 100)
+                );
+                assert_eq!(
+                    DistrictPurchaseTerms {
+                        city_percent: 0,
+                        ..terms
+                    }
+                    .cost(10_001, currency),
+                    Some(0)
+                );
+            }
+            assert_eq!(
+                DistrictPurchaseTerms {
+                    speed_percent: 300,
+                    city_percent: i32::MAX,
+                    ..standard
+                }
+                .cost(i32::MAX, currency),
+                Some(i32::MAX)
+            );
+        }
+    }
 }

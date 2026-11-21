@@ -330,121 +330,163 @@ fn governor(game: &mut Game, actor: PlayerId, city: CityId, faith: bool) {
 
 #[test]
 fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_observation() {
-    for faith in [false, true] {
-        for placed in [false, true] {
-            let (rules, mut game, actor, cities) = fixture();
-            seed(&rules, &mut game, actor, cities, false);
-            let target = item(&rules, &game, cities[0], "theater_square");
-            if placed {
-                production::select(&rules, &mut game, cities[0], target.clone()).unwrap();
-            }
-            let other = Production::Unit("scout".into());
-            production::select(&rules, &mut game, cities[0], other.clone()).unwrap();
-            production::add(&rules, &mut game, cities[0], 123).unwrap();
-            governor(&mut game, actor, cities[0], faith);
-            let construction = if placed { 6_000 } else { 10_000 };
-            let charge = construction * if faith { 2 } else { 4 };
-            let p = game.players.get_mut(actor).unwrap();
-            p.gold = charge;
-            p.faith = charge;
-            let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-            let command = Command::Purchase {
-                city: cities[0],
-                item: target.clone(),
-                currency: if faith {
-                    Currency::Faith
-                } else {
-                    Currency::Gold
-                },
-            };
-            assert_eq!(
-                query::purchase_cost(&sim.rules, &sim.game, actor, cities[0], &target, faith),
-                Some(charge)
-            );
-            let frame = sim.decision_frame().unwrap();
-            assert!(frame.action_space().contains(&command));
-            let mut observed = frame.observation().clone();
-            let valid_space = c6_sim::action_space::from_observation(&sim.rules, &observed);
-            assert!(
-                !valid_space
-                    .unavailable_domains
-                    .iter()
-                    .any(|entry| entry.reason.contains("district pricing"))
-            );
-            observed
-                .construction
-                .as_mut()
-                .unwrap()
-                .district_pricing
-                .as_mut()
-                .unwrap()
-                .actor = PlayerId(u32::MAX);
-            let invalid_space = c6_sim::action_space::from_observation(&sim.rules, &observed);
-            assert!(
-                invalid_space
-                    .unavailable_domains
-                    .iter()
-                    .any(
-                        |entry| entry.domain == c6_sim::action_space::ActionDomain::Primitive
-                            && entry.reason.contains("district pricing")
-                    )
-            );
-            if !placed {
-                assert!(!invalid_space.contains(&command));
-            }
-            observed.construction.as_mut().unwrap().district_pricing = None;
-            let missing_space = c6_sim::action_space::from_observation(&sim.rules, &observed);
-            assert!(
-                missing_space
-                    .unavailable_domains
-                    .iter()
-                    .any(
-                        |entry| entry.domain == c6_sim::action_space::ActionDomain::Primitive
-                            && entry.reason.contains("district pricing")
-                    )
-            );
-            // Missing fresh context cannot produce an affirmative spatial purchase choice.
-            if !placed {
+    for speed in [0, 50, 67, 100, 150, 300] {
+        for faith in [false, true] {
+            for placed in [false, true] {
+                let (rules, mut game, actor, cities) = fixture();
+                seed(&rules, &mut game, actor, cities, false);
+                let target = item(&rules, &game, cities[0], "theater_square");
+                if placed {
+                    production::select(&rules, &mut game, cities[0], target.clone()).unwrap();
+                }
+                let other = Production::Unit("scout".into());
+                production::select(&rules, &mut game, cities[0], other.clone()).unwrap();
+                production::add(&rules, &mut game, cities[0], 123).unwrap();
+                governor(&mut game, actor, cities[0], faith);
+                let construction = if placed { 6_000 } else { 10_000 };
+                game.systems.environment.speed_percent = speed;
+                let percent = if speed == 0 { 100 } else { speed as i32 };
+                let charge = construction * if faith { 2 } else { 4 } * percent / 100;
+                let p = game.players.get_mut(actor).unwrap();
+                p.gold = charge;
+                p.faith = charge;
+                let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+                let command = Command::Purchase {
+                    city: cities[0],
+                    item: target.clone(),
+                    currency: if faith {
+                        Currency::Faith
+                    } else {
+                        Currency::Gold
+                    },
+                };
+                assert_eq!(
+                    query::purchase_cost(&sim.rules, &sim.game, actor, cities[0], &target, faith),
+                    Some(charge)
+                );
+                assert_eq!(
+                    query::purchase_cost(&sim.rules, &sim.game, actor, cities[0], &target, !faith),
+                    None,
+                    "governor purchase must retain its explicit currency"
+                );
+                let frame = sim.decision_frame().unwrap();
+                assert!(frame.action_space().contains(&command));
+                // Legacy imported observation terms omit speed and resolve to
+                // Standard even when the live game uses another preset.
+                fn omit_term_speed(value: &mut serde_json::Value) {
+                    match value {
+                        serde_json::Value::Object(fields) => {
+                            if fields.contains_key("governor_percent") {
+                                fields.remove("speed_percent");
+                            }
+                            for child in fields.values_mut() {
+                                omit_term_speed(child);
+                            }
+                        }
+                        serde_json::Value::Array(items) => {
+                            for child in items {
+                                omit_term_speed(child);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let mut legacy = serde_json::to_value(frame.observation()).unwrap();
+                omit_term_speed(&mut legacy);
+                let legacy = serde_json::from_value(legacy).unwrap();
+                assert_eq!(
+                    c6_sim::action_space::from_observation(&sim.rules, &legacy).contains(&command),
+                    percent >= 100,
+                );
+                let mut observed = frame.observation().clone();
+                let valid_space = c6_sim::action_space::from_observation(&sim.rules, &observed);
                 assert!(
-                    !c6_sim::action_space::from_observation(&sim.rules, &observed)
+                    !valid_space
+                        .unavailable_domains
+                        .iter()
+                        .any(|entry| entry.reason.contains("district pricing"))
+                );
+                observed
+                    .construction
+                    .as_mut()
+                    .unwrap()
+                    .district_pricing
+                    .as_mut()
+                    .unwrap()
+                    .actor = PlayerId(u32::MAX);
+                let invalid_space = c6_sim::action_space::from_observation(&sim.rules, &observed);
+                assert!(
+                    invalid_space
+                        .unavailable_domains
+                        .iter()
+                        .any(
+                            |entry| entry.domain == c6_sim::action_space::ActionDomain::Primitive
+                                && entry.reason.contains("district pricing")
+                        )
+                );
+                if !placed {
+                    assert!(!invalid_space.contains(&command));
+                }
+                observed.construction.as_mut().unwrap().district_pricing = None;
+                let missing_space = c6_sim::action_space::from_observation(&sim.rules, &observed);
+                assert!(
+                    missing_space
+                        .unavailable_domains
+                        .iter()
+                        .any(
+                            |entry| entry.domain == c6_sim::action_space::ActionDomain::Primitive
+                                && entry.reason.contains("district pricing")
+                        )
+                );
+                // Missing fresh context cannot produce an affirmative spatial purchase choice.
+                if !placed {
+                    assert!(
+                        !c6_sim::action_space::from_observation(&sim.rules, &observed)
+                            .contains(&command)
+                    );
+                }
+                let before = serde_json::to_string(&sim.game).unwrap();
+                let poor = sim.game.players.get_mut(actor).unwrap();
+                if faith {
+                    poor.faith -= 1;
+                } else {
+                    poor.gold -= 1;
+                }
+                let rejected = serde_json::to_string(&sim.game).unwrap();
+                let poor_observation =
+                    c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+                assert!(
+                    !c6_sim::action_space::from_observation(&sim.rules, &poor_observation)
                         .contains(&command)
                 );
+                assert!(sim.execute(actor, command.clone()).is_err());
+                assert_eq!(serde_json::to_string(&sim.game).unwrap(), rejected);
+                sim.game = serde_json::from_str(&before).unwrap();
+                sim.execute(actor, command).unwrap();
+                let Production::District { plot, .. } = target else {
+                    unreachable!()
+                };
+                let d = sim
+                    .game
+                    .districts
+                    .get(sim.game.board.get(plot).unwrap().district.unwrap())
+                    .unwrap();
+                assert_eq!(d.construction_cost, construction);
+                assert_eq!(d.construction, ConstructionStatus::Complete);
+                assert_eq!(
+                    if faith {
+                        sim.game.players.get(actor).unwrap().faith
+                    } else {
+                        sim.game.players.get(actor).unwrap().gold
+                    },
+                    0
+                );
+                assert_eq!(
+                    sim.game.cities.get(cities[0]).unwrap().production.as_ref(),
+                    Some(&other)
+                );
+                assert_eq!(production::progress(&sim.game, cities[0]), 123);
             }
-            let before = serde_json::to_string(&sim.game).unwrap();
-            let poor = sim.game.players.get_mut(actor).unwrap();
-            if faith {
-                poor.faith -= 1;
-            } else {
-                poor.gold -= 1;
-            }
-            let rejected = serde_json::to_string(&sim.game).unwrap();
-            assert!(sim.execute(actor, command.clone()).is_err());
-            assert_eq!(serde_json::to_string(&sim.game).unwrap(), rejected);
-            sim.game = serde_json::from_str(&before).unwrap();
-            sim.execute(actor, command).unwrap();
-            let Production::District { plot, .. } = target else {
-                unreachable!()
-            };
-            let d = sim
-                .game
-                .districts
-                .get(sim.game.board.get(plot).unwrap().district.unwrap())
-                .unwrap();
-            assert_eq!(d.construction_cost, construction);
-            assert_eq!(d.construction, ConstructionStatus::Complete);
-            assert_eq!(
-                if faith {
-                    sim.game.players.get(actor).unwrap().faith
-                } else {
-                    sim.game.players.get(actor).unwrap().gold
-                },
-                0
-            );
-            assert_eq!(
-                sim.game.cities.get(cities[0]).unwrap().production.as_ref(),
-                Some(&other)
-            );
-            assert_eq!(production::progress(&sim.game, cities[0]), 123);
         }
     }
 }
