@@ -746,10 +746,40 @@ pub(crate) fn reconcile_escort_allowances(
 }
 
 pub(crate) fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats> {
+    unescorted_stats(rules, game, id, false)
+}
+
+/// Embarked land combat units substitute their owner's research-era strength
+/// for base melee. Both uses of melee share the same stat modifiers.
+pub(crate) fn unit_defensive_strength(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {
+    unescorted_stats(rules, game, id, true).map(|stats| stats.melee)
+}
+
+fn unescorted_stats(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    defending: bool,
+) -> Option<UnitStats> {
     let unit = game.units.get(id)?;
     let d = rules.units.get(&unit.kind)?;
-    let melee =
-        crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner).unwrap_or(d.melee);
+    let player = game.players.get(unit.owner)?;
+    let melee = if defending
+        && d.melee > 0
+        && OccupancyLayer::new(d.domain, d.class, unit.embarked) == OccupancyLayer::EmbarkedCombat
+    {
+        let base = match player.era {
+            Era::Ancient => 10,
+            Era::Classical | Era::Medieval => 15,
+            Era::Renaissance => 30,
+            Era::Industrial => 35,
+            Era::Modern => 50,
+            Era::Atomic | Era::Information | Era::Future => 55,
+        };
+        base + crate::civilization::complete::embarked_defense_bonus(rules, player)
+    } else {
+        crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner).unwrap_or(d.melee)
+    };
     let wound_reduction: i32 =
         crate::ordinary_content::active_policy_effects(rules, game, unit.owner)
             .filter_map(|effect| {
@@ -770,7 +800,6 @@ pub(crate) fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) ->
     let (aura_strength, aura_movement) = crate::culture::military_aura(rules, game, id);
     let (retired_strength, retired_movement, _) =
         crate::culture::unit_retirement_bonuses(rules, game, id);
-    let player = game.players.get(unit.owner)?;
     let class = class_key(d.class);
     let context = Context {
         terrain: game.board.get(unit.plot).map(|p| p.terrain),

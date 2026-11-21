@@ -421,6 +421,10 @@ pub fn experience_percent(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
         + i32::from(u.kind == "impi") * 25
 }
 
+pub(crate) fn embarked_defense_bonus(rules: &Ruleset, owner: &Player) -> i32 {
+    if has(rules, owner, Trait::Mana) { 5 } else { 0 }
+}
+
 pub fn movement_bonus(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
     let Some(u) = g.units.get(id) else { return 0 };
     let mut n = 0;

@@ -1172,7 +1172,7 @@ fn combat(
     let defense = match &target {
         AttackTarget::Unit(t) => {
             let u = game.units.get(*t).unwrap();
-            query::unit_stats(rules, game, *t).unwrap().melee
+            query::unit_defensive_strength(rules, game, *t).unwrap()
                 + crate::tactics::combat_modifier(
                     rules,
                     game,
@@ -1218,6 +1218,10 @@ fn combat(
     let support_target = defender
         .as_ref()
         .is_some_and(|u| rules.units[&u.kind].class == crate::rules::UnitClass::Support);
+    let embarked_defender = defender.as_ref().is_some_and(|u| {
+        query::OccupancyLayer::for_unit(rules, &u.kind, u.embarked)
+            == Some(query::OccupancyLayer::EmbarkedCombat)
+    });
     let damage = if support_target {
         if ranged {
             65
@@ -1228,7 +1232,7 @@ fn combat(
         let roll = 24 + game.rng.gameplay.below(13).unwrap();
         crate::tactics::combat_damage(attack - defense, roll)
     };
-    let retaliation = if ranged || support_target {
+    let retaliation = if ranged || support_target || embarked_defender {
         0
     } else {
         let roll = 24 + game.rng.gameplay.below(13).unwrap() as i32;

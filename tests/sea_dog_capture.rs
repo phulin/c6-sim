@@ -353,7 +353,8 @@ fn surviving_victim_and_nonnative_naval_capability_do_not_capture() {
             g.units.get_mut(b).unwrap().hp = 100;
         } else {
             r.units.get_mut("sea_dog").unwrap().domain = c6_sim::rules::Domain::Land;
-            g.units.get_mut(a).unwrap().embarked = true;
+            let shore = g.units.get(a).unwrap().plot;
+            g.board.get_mut(shore).unwrap().terrain = Terrain::Grassland;
         }
         let mut expected = g.rng.clone();
         expected.gameplay.below(13);

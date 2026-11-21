@@ -305,11 +305,12 @@ fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
             || !crate::ordinary_content::active_policy_effects(rules, game, actor).any(|effect| {
                 effect == &crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
             }))
-        && (!sea
+        && (!(sea || unit.embarked)
             || territory_class.is_friendly()
             || crate::geography::healing_bonus(game, id) >= 100
-            || (crate::tactics::heals_neutral_sea(game, id)
-                || crate::civilization::complete::heals_neutral_sea(rules, game, id)));
+            || (sea
+                && (crate::tactics::heals_neutral_sea(game, id)
+                    || crate::civilization::complete::heals_neutral_sea(rules, game, id))));
     let full_heal = sea && city_naval_full_heal(rules, game, actor, unit.plot);
     let active_heal = crate::tactics::heals_after_attack(game, id);
     let heal_bonus = crate::tactics::heal_bonus(rules, game, id)

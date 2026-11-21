@@ -422,7 +422,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let defender = game.units.get(target).unwrap();
             let strength = city_ranged_strength(rules, game, city)
                 + crate::congress::emergency_city_strike_bonus(game, actor, defender.owner);
-            let defense = crate::query::unit_stats(rules, game, target).unwrap().melee
+            let defense = crate::query::unit_defensive_strength(rules, game, target).unwrap()
                 + crate::civilization::enkidu::strength(rules, game, defender.owner, actor)
                 + combat_modifier(
                     rules,

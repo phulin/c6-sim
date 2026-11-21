@@ -175,6 +175,10 @@ impl<'a> Assessment<'a> {
             "unit does not support attack mode",
         )?;
         require(
+            !self.unit.embarked || mode == AttackMode::Melee,
+            "embarked units can only attack when landing",
+        )?;
+        require(
             match mode {
                 AttackMode::Melee => self.stats.melee,
                 AttackMode::Ranged => self.stats.ranged,
@@ -291,6 +295,13 @@ impl<'a> ModeAssessment<'_, 'a> {
             )?;
         }
         let ranged = self.mode != AttackMode::Melee;
+        require(
+            ranged
+                || !target.embarked
+                || self.attacker.definition.domain != Domain::Land
+                || self.attacker.definition.class == UnitClass::GiantDeathRobot,
+            "land melee cannot attack embarked units",
+        )?;
         require(
             target
                 .distance
@@ -440,6 +451,14 @@ fn admit_path(
     let ranged = mode != AttackMode::Melee;
     if !ranged {
         require(!path.cliff, "cliff blocks land assault")?;
+        let water = path.traversal.tile.is_some_and(crate::query::is_water);
+        require(
+            !water
+                || definition.domain != Domain::Land
+                || definition.class == UnitClass::GiantDeathRobot
+                || (!unit.embarked && path.land_edge),
+            "land melee cannot attack onto water",
+        )?;
         if path.target_deck
             && let Some(d) = target.definition
         {
@@ -447,7 +466,7 @@ fn admit_path(
             // land connection while already on land (the execution convention).
             let embarked_after = definition.domain == Domain::Land
                 && definition.class != UnitClass::GiantDeathRobot
-                && path.traversal.tile.is_some_and(crate::query::is_water)
+                && water
                 && (unit.embarked || !path.land_edge);
             let arriving_deck = definition.domain == Domain::Land && !embarked_after;
             require(

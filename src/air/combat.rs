@@ -158,13 +158,16 @@ fn support(rules: &Ruleset, game: &Game, defender: UnitId, target: PlotId, fight
         .count() as i32
 }
 pub(super) fn strike_defense(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
+    let unit = game.units.get(id).unwrap();
+    if unit.embarked && rules.units[&unit.kind].domain == Domain::Land {
+        return crate::query::unit_defensive_strength(rules, game, id).unwrap();
+    }
     let aa = aa_base(rules, game, id);
     if aa > 0 {
-        aa + support(rules, game, id, game.units.get(id).unwrap().plot, false)
+        aa + support(rules, game, id, unit.plot, false)
     } else {
-        crate::query::unit_stats(rules, game, id)
+        crate::query::unit_defensive_strength(rules, game, id)
             .unwrap()
-            .melee
             .max(10)
     }
 }
