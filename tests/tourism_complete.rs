@@ -81,21 +81,108 @@ fn district(g: &mut Game, city: CityId, kind: &str, plot: PlotId, buildings: &[&
 }
 #[test]
 fn per_opponent_floors_initial_count_and_death_are_canonical() {
-    let (_, mut g, _, _) = fixture();
+    let (r, mut g, _, _) = fixture();
     let a = PlayerId(0);
     let b = PlayerId(1);
     let c = PlayerId(2);
     culture::record_culture(&mut g, b, 100000);
     culture::accrue_tourism(&mut g, a, b, 59999);
     culture::accrue_tourism(&mut g, a, c, 59999);
+    culture::accrue_tourism(&mut g, c, b, 59999);
     assert_eq!(culture::visiting_tourists(&g, a), 0);
+    assert_eq!(culture::domestic_tourists(&g, b), 10);
     culture::accrue_tourism(&mut g, a, b, 1);
     assert_eq!(culture::visiting_tourists(&g, a), 1);
-    assert_eq!(culture::domestic_tourists(&g, b), 10);
+    assert_eq!(culture::domestic_tourists(&g, b), 9);
+    culture::accrue_tourism(&mut g, c, b, 1);
+    assert_eq!(culture::domestic_tourists(&g, b), 8);
+    g.players.get_mut(c).unwrap().alive = false;
+    assert_eq!(culture::visiting_tourists(&g, c), 0);
+    assert_eq!(culture::domestic_tourists(&g, b), 9);
     g.players.get_mut(b).unwrap().alive = false;
     assert_eq!(culture::visiting_tourists(&g, a), 0);
+    assert_eq!(culture::domestic_tourists(&g, b), 0);
     assert_eq!(culture::tourist_threshold(&g), 60000);
     assert_eq!(g.systems.culture.tourism_by_target[&a][&b], 60000);
+    assert_eq!(g.systems.culture.tourism_by_target[&c][&b], 60000);
+    assert_eq!(
+        culture::observation(&r, &g, a).race,
+        [(a, 0, 0), (b, 0, 0), (c, 0, 0)]
+    );
+}
+
+#[test]
+fn online_tourist_totals_agree_across_race_dominance_and_victory() {
+    let (r, mut g, _, _) = fixture();
+    let [a, b, c] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    g.systems.environment.speed_percent = c6_sim::setup::GameSpeed::Online.percent();
+    let threshold = culture::tourist_threshold(&g);
+    assert_eq!(threshold, 30000);
+    culture::record_culture(&mut g, a, 5000);
+    culture::record_culture(&mut g, b, 25000);
+    culture::record_culture(&mut g, c, 5000);
+    culture::accrue_tourism(&mut g, a, b, 2 * threshold);
+    culture::accrue_tourism(&mut g, c, b, threshold);
+    culture::accrue_tourism(&mut g, a, c, threshold - 1);
+    let won = |g: &Game| {
+        c6_sim::systems::victories(&r, g)
+            .iter()
+            .any(|v| v.player == a && v.kind == VictoryKind::Culture)
+    };
+    assert_eq!(
+        culture::observation(&r, &g, a).race,
+        [(a, 1, 2), (b, 2, 0), (c, 1, 1)]
+    );
+    assert!(!culture::culturally_dominates(&g, a, b));
+    assert!(!culture::DominanceFacts::new(&g).dominates(a, b));
+    assert!(!won(&g));
+
+    culture::accrue_tourism(&mut g, a, c, 1);
+    assert_eq!(culture::domestic_tourists(&g, c), 0);
+    assert_eq!(
+        culture::observation(&r, &g, a).race,
+        [(a, 1, 3), (b, 2, 0), (c, 0, 1)]
+    );
+    assert!(culture::culturally_dominates(&g, a, b));
+    assert!(culture::DominanceFacts::new(&g).dominates(a, b));
+    assert!(won(&g));
+
+    culture::accrue_tourism(&mut g, a, c, threshold);
+    assert_eq!(culture::domestic_tourists(&g, c), 0);
+    assert_eq!(culture::visiting_tourists(&g, a), 4);
+    assert_eq!(
+        culture::observation(&r, &g, a).race,
+        [(a, 1, 4), (b, 2, 0), (c, 0, 1)]
+    );
+}
+
+#[test]
+fn tourist_totals_clamp_after_deduction_and_ignore_ineligible_flows() {
+    let (r, mut g, _, _) = fixture();
+    let [a, b, c] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    let threshold = culture::tourist_threshold(&g);
+    g.systems
+        .culture
+        .lifetime_culture
+        .insert(b, (i64::from(u32::MAX) + 2) * 10000);
+    culture::accrue_tourism(&mut g, a, b, 4 * threshold);
+    culture::accrue_tourism(&mut g, c, b, i64::MAX);
+    g.players.get_mut(c).unwrap().kind = PlayerKind::CityState;
+    culture::accrue_tourism(&mut g, b, b, i64::MAX);
+    assert_eq!(culture::visiting_tourists(&g, b), 0);
+    assert_eq!(culture::domestic_tourists(&g, b), u32::MAX - 2);
+    assert_eq!(
+        culture::observation(&r, &g, a).race,
+        [(a, 0, 4), (b, u32::MAX - 2, 0)]
+    );
+
+    culture::accrue_tourism(&mut g, a, b, i64::MAX);
+    assert_eq!(culture::visiting_tourists(&g, a), u32::MAX);
+    assert_eq!(culture::domestic_tourists(&g, b), 0);
+    assert_eq!(
+        culture::observation(&r, &g, a).race,
+        [(a, 0, u32::MAX), (b, 0, 0)]
+    );
 }
 #[test]
 fn art_theming_categories_creators_and_cooldown() {

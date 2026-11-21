@@ -480,27 +480,27 @@ fn culture_victory_must_exceed_largest_opponent_domestic_total() {
     game.systems
         .culture
         .lifetime_culture
-        .insert(PlayerId(1), 100_000);
+        .insert(PlayerId(1), 300_000);
     let third = game.players.insert(Player {
         name: "Third".into(),
         alive: true,
         ..Player::default()
     });
-    game.systems.culture.lifetime_culture.insert(third, 200_000);
+    game.systems.culture.lifetime_culture.insert(third, 210_000);
     let threshold = c6_sim::culture::tourist_threshold(&game);
     game.systems
         .culture
         .tourism_by_target
         .entry(a)
         .or_default()
-        .insert(PlayerId(1), 20 * threshold);
+        .extend([(PlayerId(1), 19 * threshold), (third, threshold)]);
     assert!(!won(&rules, &game, a, VictoryKind::Culture));
     game.systems
         .culture
         .tourism_by_target
         .entry(a)
         .or_default()
-        .insert(PlayerId(1), 21 * threshold);
+        .insert(PlayerId(1), 20 * threshold);
     assert!(won(&rules, &game, a, VictoryKind::Culture));
 }
 #[test]

@@ -727,20 +727,14 @@ pub fn record_culture(game: &mut Game, actor: PlayerId, amount: i32) {
     *n = n.saturating_add(i64::from(amount.max(0)));
 }
 pub fn tourist_threshold(game: &Game) -> i64 {
+    let major_count = game.systems.culture.initial_major_count.unwrap_or_else(|| {
+        game.players
+            .iter()
+            .filter(|(_, p)| p.kind == PlayerKind::Major)
+            .count() as u32
+    });
     (20000 * i64::from(crate::environment::speed_percent(game)) / 100)
-        * i64::from(
-            game.systems
-                .culture
-                .initial_major_count
-                .unwrap_or_else(|| {
-                    game.players
-                        .iter()
-                        .filter(|(_, p)| p.kind == PlayerKind::Major)
-                        .count()
-                        .max(1) as u32
-                })
-                .max(1),
-        )
+        .saturating_mul(i64::from(major_count.max(1)))
 }
 pub fn accrue_tourism(game: &mut Game, actor: PlayerId, target: PlayerId, amount: i64) {
     if game.systems.culture.initial_major_count.is_none() {
@@ -762,50 +756,134 @@ pub fn accrue_tourism(game: &mut Game, actor: PlayerId, target: PlayerId, amount
         .or_default();
     *n = n.saturating_add(amount.max(0));
 }
-/// Derived views; lifetime Culture and target pressure are the authoritative counters.
-pub fn domestic_tourists(game: &Game, actor: PlayerId) -> u32 {
-    (game
+pub(super) fn living_major(game: &Game, player: PlayerId) -> bool {
+    game.players
+        .get(player)
+        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+}
+
+fn gross_domestic_tourists(game: &Game, origin: PlayerId) -> i64 {
+    let culture = game
         .systems
         .culture
         .lifetime_culture
-        .get(&actor)
+        .get(&origin)
         .copied()
-        .unwrap_or(0)
-        / (10000 * i64::from(crate::environment::speed_percent(game)) / 100))
-        .clamp(0, i64::from(u32::MAX)) as u32
+        .unwrap_or_default();
+    let threshold = 10000 * i64::from(crate::environment::speed_percent(game)) / 100;
+    culture.max(0) / threshold
 }
-pub fn visiting_tourists(game: &Game, actor: PlayerId) -> u32 {
+
+fn whole_visits(pressure: i64, threshold: i64) -> i64 {
+    pressure.max(0) / threshold
+}
+
+fn tourist_count(count: i64) -> u32 {
+    count.clamp(0, i64::from(u32::MAX)) as u32
+}
+
+/// Remaining domestic tourists after rival visits. Lifetime Culture and tourism
+/// pressure remain the authoritative counters.
+pub fn domestic_tourists(game: &Game, origin: PlayerId) -> u32 {
+    if !living_major(game, origin) {
+        return 0;
+    }
+    let gross = gross_domestic_tourists(game, origin);
+    if gross == 0 {
+        return 0;
+    }
     let threshold = tourist_threshold(game);
-    game.systems
+    let drawn = game
+        .systems
         .culture
         .tourism_by_target
-        .get(&actor)
-        .into_iter()
-        .flat_map(|flows| flows.iter())
-        .filter(|(target, _)| {
-            game.players
-                .get(**target)
-                .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
-        })
-        .map(|(_, pressure)| pressure.max(&0) / threshold)
-        .sum::<i64>()
-        .min(i64::from(u32::MAX)) as u32
+        .iter()
+        .filter(|(actor, _)| **actor != origin && living_major(game, **actor))
+        .filter_map(|(_, pressures)| pressures.get(&origin))
+        .map(|&pressure| whole_visits(pressure, threshold))
+        .fold(0i64, i64::saturating_add);
+    tourist_count(gross - drawn)
 }
-pub fn has_culture_victory(game: &Game, actor: PlayerId) -> bool {
-    let Some(p) = game.players.get(actor) else {
-        return false;
+
+pub fn visiting_tourists(game: &Game, actor: PlayerId) -> u32 {
+    if !living_major(game, actor) {
+        return 0;
+    }
+    let Some(pressures) = game.systems.culture.tourism_by_target.get(&actor) else {
+        return 0;
     };
-    p.alive
-        && p.kind == PlayerKind::Major
-        && game
-            .players
-            .iter()
-            .any(|(id, q)| id != actor && q.alive && q.kind == PlayerKind::Major)
-        && game
-            .players
-            .iter()
-            .filter(|(id, q)| *id != actor && q.alive && q.kind == PlayerKind::Major)
-            .all(|(id, _)| visiting_tourists(game, actor) > domestic_tourists(game, id))
+    let threshold = tourist_threshold(game);
+    let visiting = pressures
+        .iter()
+        .filter(|(origin, _)| **origin != actor && living_major(game, **origin))
+        .map(|(_, &pressure)| whole_visits(pressure, threshold))
+        .fold(0i64, i64::saturating_add);
+    tourist_count(visiting)
+}
+
+#[derive(Default)]
+pub(super) struct TouristCounts {
+    domestic: i64,
+    visiting: i64,
+}
+
+impl TouristCounts {
+    pub(super) fn domestic(&self) -> u32 {
+        tourist_count(self.domestic)
+    }
+
+    pub(super) fn visiting(&self) -> u32 {
+        tourist_count(self.visiting)
+    }
+}
+
+/// Count each flow once when several players' totals are needed together.
+pub(super) fn tourist_counts(game: &Game) -> BTreeMap<PlayerId, TouristCounts> {
+    let mut counts: BTreeMap<_, _> = game
+        .players
+        .iter()
+        .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
+        .map(|(id, _)| {
+            (
+                id,
+                TouristCounts {
+                    domestic: gross_domestic_tourists(game, id),
+                    visiting: 0,
+                },
+            )
+        })
+        .collect();
+    let threshold = tourist_threshold(game);
+    for (&actor, pressures) in &game.systems.culture.tourism_by_target {
+        if !counts.contains_key(&actor) {
+            continue;
+        }
+        let mut visiting = 0i64;
+        for (&origin, &pressure) in pressures {
+            if origin != actor
+                && let Some(origin_counts) = counts.get_mut(&origin)
+            {
+                let visits = whole_visits(pressure, threshold);
+                origin_counts.domestic = (origin_counts.domestic - visits).max(0);
+                visiting = visiting.saturating_add(visits);
+            }
+        }
+        counts.get_mut(&actor).unwrap().visiting = visiting;
+    }
+    counts
+}
+
+pub fn has_culture_victory(game: &Game, actor: PlayerId) -> bool {
+    let visiting = visiting_tourists(game, actor);
+    if visiting == 0 {
+        return false;
+    }
+    let mut rivals = game
+        .players
+        .iter()
+        .filter(|(id, p)| *id != actor && p.alive && p.kind == PlayerKind::Major)
+        .peekable();
+    rivals.peek().is_some() && rivals.all(|(id, _)| visiting > domestic_tourists(game, id))
 }
 fn relic_destination(
     game: &Game,
@@ -889,6 +967,8 @@ pub struct CultureObservation {
 }
 pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureObservation {
     let met = game.players.get(actor).map(|p| &p.met);
+    let tourists = tourist_counts(game);
+    let no_tourists = TouristCounts::default();
     CultureObservation {
         actions: None,
         works: game
@@ -915,7 +995,10 @@ pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureObse
             .filter(|(id, p)| {
                 p.kind == PlayerKind::Major && (*id == actor || met.is_some_and(|m| m.contains(id)))
             })
-            .map(|(id, _)| (id, domestic_tourists(game, id), visiting_tourists(game, id)))
+            .map(|(id, _)| {
+                let counts = tourists.get(&id).unwrap_or(&no_tourists);
+                (id, counts.domestic(), counts.visiting())
+            })
             .collect(),
         tourism: tourism(rules, game, actor),
         lifetime_pressure: game
