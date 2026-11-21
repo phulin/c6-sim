@@ -16,18 +16,52 @@ fn tile_city(game: &Game, plot: PlotId) -> Option<CityId> {
 fn resource(game: &Game, plot: PlotId) -> Option<&str> {
     game.board.get(plot)?.resource.as_deref()
 }
-pub(super) fn control_count(rules: &Ruleset, game: &Game, actor: PlayerId, key: &str) -> usize {
+fn controls_connected_deposit(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    owner: PlayerId,
+    plot: PlotId,
+) -> bool {
+    (owner == actor || crate::diplomacy::suzerain(game, owner) == Some(actor))
+        && crate::resources::connected_deposit(rules, game, plot).is_some()
+}
+fn control_count(rules: &Ruleset, game: &Game, actor: PlayerId, key: &str) -> usize {
     game.board
-        .ids()
-        .filter_map(|plot| game.board.get(plot).map(|t| (plot, t)))
-        .filter(|(plot, t)| {
-            t.resource.as_deref() == Some(key)
-                && t.owner.is_some_and(|o| {
-                    o == actor || crate::diplomacy::suzerain(game, o) == Some(actor)
+        .plots
+        .iter()
+        .enumerate()
+        .filter(|&(index, tile)| {
+            tile.resource.as_deref() == Some(key)
+                && tile.owner.is_some_and(|owner| {
+                    controls_connected_deposit(rules, game, actor, owner, PlotId(index as u32))
                 })
-                && crate::resources::connected_deposit(rules, game, *plot) == Some(key)
         })
         .count()
+}
+pub(super) fn controlled_luxury_sources(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> BTreeMap<String, usize> {
+    let mut counts: BTreeMap<_, _> = rules
+        .resources
+        .iter()
+        .filter(|(_, def)| def.class == ResourceClass::Luxury)
+        .map(|(key, _)| (key.clone(), 0))
+        .collect();
+    if counts.is_empty() {
+        return counts;
+    }
+    for (index, tile) in game.board.plots.iter().enumerate() {
+        if let Some(owner) = tile.owner
+            && let Some(count) = tile.resource.as_deref().and_then(|key| counts.get_mut(key))
+            && controls_connected_deposit(rules, game, actor, owner, PlotId(index as u32))
+        {
+            *count += 1;
+        }
+    }
+    counts
 }
 fn city_has(game: &Game, city: CityId, kind: &str) -> bool {
     game.cities.get(city).is_some_and(|c| {

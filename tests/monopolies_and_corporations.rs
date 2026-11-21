@@ -3,16 +3,17 @@ use c6_sim::{
     civilization::CivilizationSelection,
     culture::{self, Command as CultureCommand, Slot},
     engine::{complete_city_production, grant_building},
+    environment::HazardMetadata,
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{District, Improvement, Production, Unit},
+    model::{District, Improvement, Production, Terrain, Unit},
     policy::run_self_play,
     production,
-    rules::Ruleset,
+    rules::{ResourceClass, Ruleset},
     setup::{GameConfig, new_game, new_game_with_roster},
     systems::SystemCommand,
     visibility::{observe_with_rules, refresh_visibility},
 };
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 const ACTOR: PlayerId = PlayerId(0);
 
@@ -226,6 +227,98 @@ fn only_opt_in_requires_all_mode_definitions() {
             new_game(&rules, config(true)).unwrap_err(),
             format!("Monopolies and Corporations requires {name} in the ruleset")
         );
+    }
+}
+
+#[test]
+fn observation_counts_connected_luxuries_with_or_without_the_mode() {
+    let mut rules = Ruleset::stock();
+    rules
+        .resources
+        .insert("custom_luxury".into(), rules.resources["tea"].clone());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            city_states: 1,
+            ..config(false)
+        },
+    )
+    .unwrap();
+    let rival = PlayerId(1);
+    let &city_state = game.systems.diplomacy.city_states.keys().next().unwrap();
+    let city = game.players.get(city_state).unwrap().capital.unwrap();
+    let center = game.cities.get(city).unwrap().plot;
+    game.players
+        .get_mut(ACTOR)
+        .unwrap()
+        .envoys
+        .insert(city_state, 3);
+
+    for tile in &mut game.board.plots {
+        tile.resource = None;
+    }
+    game.board.get_mut(center).unwrap().resource = Some("custom_luxury".into());
+    let mut empty_plots = game.board.plots.iter_mut().enumerate().filter(|(_, tile)| {
+        tile.city.is_none() && tile.district.is_none() && tile.wonder.is_none()
+    });
+    let mut add_deposit = |key: &str, owner| {
+        let (index, tile) = empty_plots.next().unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.owner = owner;
+        tile.resource = Some(key.into());
+        tile.improvement = Some(Improvement {
+            kind: "plantation".into(),
+            pillaged: false,
+        });
+        (PlotId(index as u32), tile)
+    };
+    add_deposit("tea", Some(ACTOR));
+    add_deposit("tea", Some(ACTOR)).1.improvement = None;
+    add_deposit("tea", Some(ACTOR)).1.terrain = Terrain::Ocean;
+    add_deposit("tea", Some(ACTOR))
+        .1
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    let (flooded, _) = add_deposit("tea", Some(ACTOR));
+    let (fallout, _) = add_deposit("tea", Some(ACTOR));
+    add_deposit("tea", Some(rival));
+    add_deposit("tea", None);
+    add_deposit("bananas", Some(ACTOR));
+    game.systems.environment.hazards.insert(
+        flooded,
+        HazardMetadata {
+            flooded: true,
+            ..Default::default()
+        },
+    );
+    game.systems.air.fallout.insert(fallout, game.turn + 1);
+
+    let mut expected: BTreeMap<_, _> = rules
+        .resources
+        .iter()
+        .filter(|(_, def)| def.class == ResourceClass::Luxury)
+        .map(|(key, _)| (key.clone(), 0))
+        .collect();
+    expected.insert("tea".into(), 1);
+    for (enabled, rival_envoys, custom_count) in [(false, 0, 1), (true, 0, 1), (true, 3, 0)] {
+        game.systems.culture.corporations.enabled = enabled;
+        game.players
+            .get_mut(rival)
+            .unwrap()
+            .envoys
+            .insert(city_state, rival_envoys);
+        expected.insert("custom_luxury".into(), custom_count);
+        let facts = observe_with_rules(&rules, &game, ACTOR)
+            .unwrap()
+            .domains
+            .culture
+            .unwrap()
+            .actions
+            .unwrap();
+        assert_eq!(facts.corporations_enabled, enabled);
+        assert_eq!(facts.controlled_luxury_sources, expected);
     }
 }
 

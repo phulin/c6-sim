@@ -178,17 +178,9 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
             .collect(),
         naval_ocean_access: empire_bonus(game, actor, EmpireBonusKind::NavalOcean) > 0,
         corporations_enabled: game.systems.culture.corporations.enabled,
-        controlled_luxury_sources: rules
-            .resources
-            .iter()
-            .filter(|(_, r)| r.class == ResourceClass::Luxury)
-            .map(|(key, _)| {
-                (
-                    key.clone(),
-                    super::corporations::control_count(rules, game, actor, key),
-                )
-            })
-            .collect(),
+        controlled_luxury_sources: super::corporations::controlled_luxury_sources(
+            rules, game, actor,
+        ),
         product_placement_cities: game
             .systems
             .culture
