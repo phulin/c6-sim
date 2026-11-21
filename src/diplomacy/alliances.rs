@@ -35,6 +35,9 @@ impl Alliance {
             None
         }
     }
+    fn grants_shared_visibility(&self) -> bool {
+        self.kind == AllianceKind::Military && self.level() >= 2
+    }
 }
 pub fn alliance(game: &Game, a: PlayerId, b: PlayerId) -> Option<&Alliance> {
     game.systems
@@ -157,7 +160,17 @@ pub fn alliance_free_promotion(game: &Game, actor: PlayerId) -> bool {
     })
 }
 pub fn alliance_shared_visibility(game: &Game, a: PlayerId, b: PlayerId) -> bool {
-    alliance(game, a, b).is_some_and(|a| a.kind == AllianceKind::Military && a.level() >= 2)
+    alliance(game, a, b).is_some_and(Alliance::grants_shared_visibility)
+}
+pub(crate) fn alliances_sharing_visibility(
+    game: &Game,
+) -> impl Iterator<Item = (PlayerId, PlayerId)> + '_ {
+    game.systems
+        .diplomacy
+        .alliances
+        .values()
+        .filter(|alliance| alliance.grants_shared_visibility() && alliance.active(game))
+        .map(|alliance| (alliance.a, alliance.b))
 }
 pub fn alliance_shared_suzerain(game: &Game, actor: PlayerId, cs: PlayerId) -> bool {
     game.systems.diplomacy.alliances.values().any(|a| {

@@ -327,9 +327,16 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
         }
         base_sight.insert(id, visible);
     }
+    let mut military_partners = BTreeMap::<_, Vec<_>>::new();
+    for (a, b) in crate::diplomacy::alliances_sharing_visibility(game) {
+        military_partners.entry(a).or_default().push(b);
+        military_partners.entry(b).or_default().push(a);
+    }
     for id in viewers {
-        let mut visible = base_sight.get(&id).cloned().unwrap_or_default();
-        for partner in crate::congress::emergency_vision_partners(game, id) {
+        let mut visible = base_sight[&id].clone();
+        let emergency_partners = crate::congress::emergency_vision_partners(game, id);
+        let military = military_partners.get(&id).into_iter().flatten().copied();
+        for partner in emergency_partners.into_iter().chain(military) {
             if let Some(sight) = base_sight.get(&partner) {
                 visible.extend(sight.iter().copied());
             }

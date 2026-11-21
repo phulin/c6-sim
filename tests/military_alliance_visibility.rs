@@ -1,0 +1,253 @@
+use c6_sim::{
+    Command, MovementPoints, Simulator,
+    congress::{Competition, EmergencyKind},
+    content::stock_ruleset,
+    diplomacy::{self, Alliance, AllianceKind, Terms},
+    hex::Board,
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{Diplomacy, Game, Plot, Terrain, Unit},
+    setup::{GameConfig, new_game},
+    systems::SystemCommand,
+    visibility,
+};
+
+const PLAYER: PlayerId = PlayerId(0);
+const ALLY: PlayerId = PlayerId(1);
+const THIRD: PlayerId = PlayerId(2);
+const PLAYER_PLOT: PlotId = PlotId(2);
+const ALLY_PLOT: PlotId = PlotId(10);
+const THIRD_PLOT: PlotId = PlotId(18);
+
+fn fixture() -> Simulator {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 3,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.board = Board::new(24, 8, false, Plot::default());
+    game.units = Default::default();
+    game.systems.geography = Default::default();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+        player.known_cliff_edges.clear();
+        player.discovered.clear();
+        player.known_plots.clear();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    add_unit(&mut game, PLAYER, "warrior", PLAYER_PLOT);
+    add_unit(&mut game, ALLY, "warrior", ALLY_PLOT);
+    add_unit(&mut game, THIRD, "warrior", THIRD_PLOT);
+    for (actor, partner) in [(PLAYER, ALLY), (ALLY, PLAYER)] {
+        let p = game.players.get_mut(actor).unwrap();
+        p.met.insert(partner);
+        p.civics.insert("civil_service".into());
+        p.policies = ["civil_prestige".into(), "retainers".into()].into();
+    }
+    Simulator {
+        game,
+        rules: rules.into(),
+    }
+}
+
+fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    let id = game.units.insert(Unit {
+        kind: kind.into(),
+        plot,
+        owner,
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+fn military_alliance(game: &mut Game, experience: u32, until: u32) {
+    game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(PLAYER, ALLY),
+        Alliance {
+            a: PLAYER,
+            b: ALLY,
+            kind: AllianceKind::Military,
+            experience,
+            until,
+            boost_elapsed: 0,
+        },
+    );
+}
+
+fn sees(game: &Game, player: PlayerId, plot: PlotId) -> bool {
+    game.players.get(player).unwrap().visible.contains(&plot)
+}
+
+#[test]
+fn round_publication_grants_level_two_sight_and_expires_it_into_fog() {
+    let mut sim = fixture();
+    let turn = sim.game.turn;
+    military_alliance(&mut sim.game, 7900, turn + 2);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(!sees(&sim.game, PLAYER, ALLY_PLOT));
+    assert!(!sees(&sim.game, ALLY, PLAYER_PLOT));
+
+    sim.game.active_player = THIRD;
+    sim.execute(THIRD, Command::EndTurn).unwrap();
+    assert!(diplomacy::alliance_shared_visibility(
+        &sim.game, PLAYER, ALLY
+    ));
+    assert!(sees(&sim.game, PLAYER, ALLY_PLOT));
+    assert!(sees(&sim.game, ALLY, PLAYER_PLOT));
+
+    sim.game.board.get_mut(ALLY_PLOT).unwrap().terrain = Terrain::Plains;
+    sim.game.active_player = THIRD;
+    sim.execute(THIRD, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.turn, turn + 2);
+    let view = visibility::observe_with_rules(&sim.rules, &sim.game, PLAYER).unwrap();
+    assert!(view.visible.contains(&PLAYER_PLOT));
+    assert!(!view.visible.contains(&ALLY_PLOT));
+    assert_eq!(view.known_tiles[&ALLY_PLOT].terrain, Terrain::Grassland);
+    assert!(view.player.discovered.contains(&ALLY_PLOT));
+    assert!(view.units.iter().all(|(_, unit)| unit.owner != ALLY));
+}
+
+#[test]
+fn renewing_and_moving_share_current_tiles_with_viewer_redaction() {
+    let mut sim = fixture();
+    let turn = sim.game.turn;
+    military_alliance(&mut sim.game, 8000, turn);
+    sim.game.diplomacy.relation_mut(PLAYER, ALLY).friendship = true;
+    let ally_unit = sim.game.players.get(ALLY).unwrap().units[0];
+    let public_unit = add_unit(&mut sim.game, THIRD, "warrior", PlotId(9));
+    let concealed = add_unit(&mut sim.game, THIRD, "scout", PlotId(34));
+    sim.game
+        .units
+        .get_mut(concealed)
+        .unwrap()
+        .promotions
+        .insert("camouflage".into());
+    let spy = add_unit(&mut sim.game, THIRD, "spy", ALLY_PLOT);
+    let old_plot = PlotId(8);
+    let new_plot = PlotId(13);
+    sim.game.board.get_mut(ALLY_PLOT).unwrap().resource = Some("uranium".into());
+    let ally = sim.game.players.get_mut(ALLY).unwrap();
+    ally.technologies.insert("combined_arms".into());
+    let explored = PlotId(23);
+    ally.discovered.insert(explored);
+    ally.known_plots.insert(explored, Plot::default());
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    let terms = Terms {
+        alliance: Some(AllianceKind::Military),
+        ..Default::default()
+    };
+    sim.execute(
+        PLAYER,
+        Command::System(SystemCommand::Diplomacy(diplomacy::Command::Propose {
+            target: ALLY,
+            give: terms.clone(),
+            receive: terms,
+            duration: 30,
+        })),
+    )
+    .unwrap();
+    assert!(!sees(&sim.game, PLAYER, ALLY_PLOT));
+    sim.execute(PLAYER, Command::EndTurn).unwrap();
+    let rng = sim.game.rng.clone();
+    sim.execute(
+        ALLY,
+        Command::System(SystemCommand::Diplomacy(diplomacy::Command::Respond {
+            offer: 0,
+            accept: true,
+        })),
+    )
+    .unwrap();
+    let view = visibility::observe_with_rules(&sim.rules, &sim.game, PLAYER).unwrap();
+    assert!(view.visible.contains(&old_plot));
+    assert!(!view.visible.contains(&new_plot));
+    assert_eq!(view.known_tiles[&ALLY_PLOT].resource, None);
+    assert_eq!(
+        sim.game.players.get(ALLY).unwrap().known_plots[&ALLY_PLOT]
+            .resource
+            .as_deref(),
+        Some("uranium")
+    );
+    assert!(!view.known_tiles.contains_key(&explored));
+    assert!(
+        view.units
+            .iter()
+            .any(|(id, unit)| *id == public_unit && unit.owned.is_none())
+    );
+    assert!(
+        view.units
+            .iter()
+            .all(|(id, _)| *id != concealed && *id != spy)
+    );
+    assert!(visibility::unit_visible(
+        &sim.rules, &sim.game, ALLY, concealed
+    ));
+    assert!(!visibility::unit_visible(
+        &sim.rules, &sim.game, PLAYER, concealed
+    ));
+    assert_eq!(sim.game.rng, rng);
+
+    sim.execute(
+        ALLY,
+        Command::MoveUnit {
+            unit: ally_unit,
+            to: PlotId(11),
+        },
+    )
+    .unwrap();
+    let view = visibility::observe_with_rules(&sim.rules, &sim.game, PLAYER).unwrap();
+    assert!(view.visible.contains(&new_plot));
+    assert!(!view.visible.contains(&old_plot));
+    assert!(view.known_tiles.contains_key(&old_plot));
+}
+
+#[test]
+fn sight_does_not_cross_agreements_and_war_retracts_only_alliance_sight() {
+    let mut sim = fixture();
+    let turn = sim.game.turn;
+    military_alliance(&mut sim.game, 24000, turn + 30);
+    sim.game.systems.congress.competitions.push(Competition {
+        kind: EmergencyKind::Military {
+            victim: ALLY,
+            aggressor: PLAYER,
+            city: CityId(0),
+        },
+        invited: vec![ALLY, THIRD],
+        responses: [(ALLY, true), (THIRD, true)].into(),
+        scores: Default::default(),
+        deadline: turn + 30,
+        started: true,
+        resolved: false,
+        ballots: Default::default(),
+        opens: turn,
+        announced: true,
+        last_scored_turn: turn,
+        away_turns: 0,
+        previous_open_borders: Default::default(),
+    });
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(sees(&sim.game, PLAYER, ALLY_PLOT));
+    assert!(sees(&sim.game, ALLY, THIRD_PLOT));
+    assert!(sees(&sim.game, ALLY, PLAYER_PLOT));
+    assert!(sees(&sim.game, THIRD, ALLY_PLOT));
+    assert!(!sees(&sim.game, PLAYER, THIRD_PLOT));
+    assert!(!sees(&sim.game, THIRD, PLAYER_PLOT));
+
+    diplomacy::enact_emergency_war(&mut sim.game, ALLY, PLAYER);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(!sees(&sim.game, PLAYER, ALLY_PLOT));
+    assert!(sees(&sim.game, PLAYER, PLAYER_PLOT));
+    assert!(sees(&sim.game, ALLY, THIRD_PLOT));
+    assert!(!sees(&sim.game, ALLY, PLAYER_PLOT));
+}
