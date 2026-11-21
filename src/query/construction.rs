@@ -1828,6 +1828,12 @@ fn deployment_class(class: UnitClass) -> bool {
         UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
     )
 }
+fn land_deployment_terrain(p: &Plot) -> bool {
+    !matches!(
+        p.terrain,
+        TileTerrain::Coast | TileTerrain::Ocean | TileTerrain::Mountain
+    )
+}
 fn harbor_plots(rules: &Ruleset, c: &City, map: &PlacementMap<'_>) -> Vec<PlotId> {
     c.districts
         .iter()
@@ -1890,10 +1896,7 @@ fn deployment_slot(
     map.check(plot, |p| {
         p.owner.is_none_or(|owner| owner == c.owner)
             && match d.domain {
-                Domain::Land => !matches!(
-                    p.terrain,
-                    TileTerrain::Coast | TileTerrain::Ocean | TileTerrain::Mountain
-                ),
+                Domain::Land => land_deployment_terrain(p),
                 Domain::Sea => {
                     super::is_water(p)
                         || p.city.is_some()
@@ -2123,6 +2126,47 @@ pub(super) fn truth_deployment(
     deployment_candidates(rules, c, key, &map)
         .into_iter()
         .find(|plot| deployment_slot(rules, c, key, &cf, &map, &occupants, *plot) == Check::Yes)
+}
+
+/// Some(false) if a slot is known, Some(true) if one may exist under fog, None if blocked.
+pub(crate) fn observed_deployment(
+    rules: &Ruleset,
+    o: &Observation,
+    city: CityId,
+    c: &City,
+    key: &str,
+) -> Option<bool> {
+    let definition = rules.units.get(key)?;
+    let map = observed_map(o)?;
+    let occupants: Vec<_> = o
+        .units
+        .iter()
+        .map(|(_, u)| (u.owner, u.kind.as_str(), u.plot))
+        .collect();
+    let fallback = CityConstructionFacts::default();
+    let city_facts = o
+        .construction
+        .as_ref()
+        .and_then(|facts| facts.cities.get(&city));
+    if city_facts.is_none() && definition.domain == Domain::Air {
+        return Some(true);
+    }
+    let cf = city_facts.unwrap_or(&fallback);
+    match map.any(deployment_candidates(rules, c, key, &map), |plot| {
+        // Remembered impassable land terrain still rules out Warrior Monk deployment.
+        if definition.domain == Domain::Land
+            && o.known_tiles
+                .get(&plot)
+                .is_some_and(|p| !land_deployment_terrain(p))
+        {
+            return Check::No;
+        }
+        deployment_slot(rules, c, key, cf, &map, &occupants, plot)
+    }) {
+        Check::Yes => Some(false),
+        Check::Unknown => Some(true),
+        Check::No => None,
+    }
 }
 
 /// Finite production and purchase choices and unconfirmed placements from actor knowledge.

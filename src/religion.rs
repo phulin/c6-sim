@@ -2,6 +2,7 @@
 mod beliefs;
 mod effects;
 mod promotions;
+mod purchase;
 mod view;
 use crate::lifecycle::remove_unit;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
@@ -10,6 +11,9 @@ pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs}
 pub(crate) use beliefs::{housing_sources, represented_religions};
 pub use effects::*;
 pub use promotions::{apostle_promotions, promotion_choices};
+use purchase::PurchaseKind;
+pub(crate) use purchase::{PurchasePlan, apply_purchase, prepare_purchase};
+pub use purchase::{purchase_allowed, purchase_cost};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub use view::{CityReligionFacts, Observation, action_options, observe};
@@ -233,6 +237,9 @@ fn holy_site(rules: &Ruleset, game: &Game, city: CityId) -> bool {
         })
     })
 }
+fn religious_kind(kind: &str) -> bool {
+    matches!(kind, "apostle" | "missionary" | "inquisitor" | "guru")
+}
 fn unit<'a>(
     game: &'a Game,
     actor: PlayerId,
@@ -243,119 +250,6 @@ fn unit<'a>(
         .get(id)
         .filter(|u| u.owner == actor && u.hp > 0 && kind.is_none_or(|k| u.kind == k))
         .ok_or_else(|| "owned living religious unit required".into())
-}
-pub fn purchase_cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Option<i32> {
-    let c = game.cities.get(city)?;
-    let religion = majority(c)?;
-    let actor = c.owner;
-    if !matches!(
-        kind,
-        "missionary" | "apostle" | "guru" | "inquisitor" | "warrior_monk"
-    ) {
-        return None;
-    }
-    let base = i64::from(rules.units.get(kind)?.faith_cost);
-    if base <= 0 {
-        return None;
-    }
-    let count = i64::from(
-        game.systems
-            .religion
-            .purchase_counts
-            .get(&actor)
-            .and_then(|v| v.get(kind))
-            .copied()
-            .unwrap_or(0),
-    );
-    let mut cost = base
-        + if kind == "warrior_monk" {
-            0
-        } else {
-            count * 500
-        };
-    cost = cost
-        * i64::from((100 - crate::government::purchase_discount(rules, game, actor, true)).max(0))
-        / 100;
-    let wonder_discount: i32 = crate::ordinary_content::wonder_effects(rules, game, actor)
-        .filter_map(|(_, _, effect)| match effect {
-            crate::ordinary_content::WonderEffect::ReligiousUnitPurchaseDiscount(key, percent)
-                if key == kind =>
-            {
-                Some(*percent)
-            }
-            _ => None,
-        })
-        .sum();
-    cost = cost * i64::from((100 - wonder_discount).max(0)) / 100;
-    if kind == "warrior_monk" {
-        cost =
-            cost * i64::from(
-                (100 - crate::diplomacy::citystate_unit_purchase_discount(game, city)).max(0),
-            ) / 100;
-    }
-    cost = cost * i64::from(crate::environment::speed_percent(game)) / 100;
-    if has(game, religion, "holy_order")
-        && effective_religion(game, actor) == Some(religion)
-        && matches!(kind, "missionary" | "apostle")
-    {
-        cost = cost * 70 / 100;
-    }
-    let policy = crate::ordinary_content::unit_production_cost_percent(rules, game, actor, kind);
-    i32::try_from(cost * i64::from(100 + policy) / 100).ok()
-}
-
-pub fn purchase_allowed(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    city: CityId,
-    kind: &str,
-) -> Result<(), String> {
-    let c = game
-        .cities
-        .get(city)
-        .filter(|c| c.owner == actor)
-        .ok_or("owned city required")?;
-    let religion = majority(c).ok_or("city requires a majority religion")?;
-    if !holy_site(rules, game, city)
-        || !building(
-            rules,
-            game,
-            city,
-            if kind == "missionary" {
-                "shrine"
-            } else {
-                "temple"
-            },
-        )
-    {
-        return Err("active Holy Site and shrine/temple required".into());
-    }
-    if kind == "inquisitor" && !game.systems.religion.inquisitions.contains(&religion) {
-        return Err("religion has not launched an inquisition".into());
-    }
-    if kind == "warrior_monk" && !follower_belief_active(rules, game, city, "warrior_monks") {
-        return Err("Warrior Monks belief required".into());
-    }
-    let cost = purchase_cost(rules, game, city, kind).ok_or("unsupported religious unit")?;
-    if game.players.get(actor).is_none_or(|p| p.faith < cost) {
-        return Err("insufficient faith".into());
-    }
-    if kind == "warrior_monk" {
-        return crate::query::deployment_plot(rules, game, city, kind)
-            .map(|_| ())
-            .ok_or("no legal Warrior Monk deployment".into());
-    }
-    if game.units.iter().any(|(_, u)| {
-        u.plot == c.plot
-            && matches!(
-                u.kind.as_str(),
-                "missionary" | "apostle" | "guru" | "inquisitor"
-            )
-    }) {
-        return Err("religious unit occupies city".into());
-    }
-    Ok(())
 }
 pub fn validate(
     rules: &Ruleset,
@@ -767,6 +661,12 @@ fn wonder_founding_site(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId
 
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     // Defense in depth for direct library callers: failed commands are atomic.
+    if let Command::Purchase { city, kind } = &cmd {
+        return match prepare_purchase(rules, game, actor, *city, kind) {
+            Ok(plan) => apply_purchase(rules, game, actor, plan),
+            Err(error) => vec![format!("rejected religion command: {error}")],
+        };
+    }
     if let Err(error) = validate(rules, game, actor, &cmd) {
         return vec![format!("rejected religion command: {error}")];
     }
@@ -1077,36 +977,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 },
             );
         }
-        Command::Purchase { city, kind } => {
-            let cost = purchase_cost(rules, game, city, &kind).unwrap();
-            let c = game.cities.get(city).unwrap();
-            let religion = majority(c).unwrap();
-            let plot = if kind == "warrior_monk" {
-                crate::query::deployment_plot(rules, game, city, &kind).unwrap()
-            } else {
-                c.plot
-            };
-            let id = crate::engine::create_unit_in_city(rules, game, actor, &kind, plot, city);
-            let u = game.units.get_mut(id).unwrap();
-            u.religion = Some(religion);
-            game.players.get_mut(actor).unwrap().faith -= cost;
-            *game
-                .systems
-                .religion
-                .purchase_counts
-                .entry(actor)
-                .or_default()
-                .entry(kind.clone())
-                .or_default() += 1;
-            unit_created(rules, game, id, city);
-
-            if let Some(stats) = crate::query::unit_stats(rules, game, id) {
-                game.units
-                    .get_mut(id)
-                    .unwrap()
-                    .reset_movement(stats.movement);
-            }
-        }
+        Command::Purchase { .. } => unreachable!("purchase has a prepared action"),
     }
     vec!["religion command completed".into()]
 }
@@ -1364,16 +1235,10 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
         }
     }
     for &city in &p.cities {
-        for kind in [
-            "missionary",
-            "apostle",
-            "guru",
-            "inquisitor",
-            "warrior_monk",
-        ] {
+        for kind in PurchaseKind::ALL {
             out.push(Command::Purchase {
                 city,
-                kind: kind.into(),
+                kind: kind.key().into(),
             });
         }
     }

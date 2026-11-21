@@ -188,16 +188,11 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<Observat
                     .filter(|key| building(rules, game, id, key))
                     .map(String::from)
                     .collect();
-                let prices = [
-                    "missionary",
-                    "apostle",
-                    "guru",
-                    "inquisitor",
-                    "warrior_monk",
-                ]
-                .into_iter()
-                .map(|kind| (kind.into(), purchase_cost(rules, game, id, kind)))
-                .collect();
+                let prices = PurchaseKind::ALL
+                    .into_iter()
+                    .map(PurchaseKind::key)
+                    .map(|kind| (kind.into(), purchase_cost(rules, game, id, kind)))
+                    .collect();
                 (
                     id,
                     CityReligionFacts {
@@ -280,10 +275,16 @@ pub fn action_options(
     let mut add = |command, conditional: bool| {
         out.push(Family {
             availability: if conditional {
-                Availability::Conditional {
-                    reason:
+                let reason = match command {
+                    Command::Purchase { .. } => {
+                        "Deployment depends on unseen terrain, ownership or occupancy"
+                    }
+                    _ => {
                         "Requires undiscovered occupancy, ownership, or foreign religious identity"
-                            .into(),
+                    }
+                };
+                Availability::Conditional {
+                    reason: reason.into(),
                 }
             } else {
                 Availability::Known
@@ -522,60 +523,22 @@ pub fn action_options(
             }
         }
     }
-    for (city, c) in &o.cities {
-        if c.owner != o.player_id {
-            continue;
-        }
-        let Some(f) = v.cities.get(city) else {
+    for (city, view) in &o.cities {
+        let Some(c) = view.owned.as_ref().filter(|c| c.owner == o.player_id) else {
             continue;
         };
-        let Some(religion) = v.city_majorities.get(city).copied().flatten() else {
+        let Some(facts) = v.cities.get(city) else {
             continue;
         };
-        if !f.holy_site {
-            continue;
-        }
-        for kind in [
-            "missionary",
-            "apostle",
-            "guru",
-            "inquisitor",
-            "warrior_monk",
-        ] {
-            if !f.active_buildings.contains(if kind == "missionary" {
-                "shrine"
-            } else {
-                "temple"
-            }) || f
-                .prices
-                .get(kind)
-                .copied()
-                .flatten()
-                .is_none_or(|cost| cost > v.faith)
-                || (kind == "inquisitor" && !v.inquisitions.contains(&religion))
-                || (kind == "warrior_monk" && !f.warrior_monks)
-            {
-                continue;
-            }
-            let status = if kind == "warrior_monk" {
-                deployment(rules, o, *city, kind)
-            } else if o
-                .units
-                .iter()
-                .any(|(_, u)| u.plot == c.plot && religious_kind(&u.kind))
-            {
-                None
-            } else {
-                Some(!o.visible.contains(&c.plot))
-            };
-            if let Some(conditional) = status {
+        for kind in PurchaseKind::ALL {
+            if let Some(conditional) = purchase::observed(rules, o, v, *city, c, facts, kind) {
                 add(
                     Command::Purchase {
                         city: *city,
-                        kind: kind.into(),
+                        kind: kind.key().into(),
                     },
                     conditional,
-                )
+                );
             }
         }
     }
@@ -631,9 +594,6 @@ pub fn action_options(
         }
     }
     out
-}
-fn religious_kind(kind: &str) -> bool {
-    matches!(kind, "apostle" | "missionary" | "inquisitor" | "guru")
 }
 fn civilian(class: crate::rules::UnitClass) -> bool {
     matches!(

@@ -75,6 +75,7 @@ pub(super) enum PreparedAction<'r, C> {
     Airlift {
         plan: crate::air::AirliftPlan,
     },
+    ReligiousPurchase(crate::religion::PurchasePlan),
     SelectProduction(crate::production::SelectionPlan),
     Purchase {
         city: CityId,
@@ -438,6 +439,13 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             return crate::systems::prepare_trade(rules, game, actor, cmd)
                 .map(PreparedAction::Trade);
         }
+        Command::System(crate::systems::SystemCommand::Religion(
+            crate::religion::Command::Purchase { city, kind },
+        )) => {
+            require(p.alive, "player eliminated")?;
+            return crate::religion::prepare_purchase(rules, game, actor, *city, kind)
+                .map(PreparedAction::ReligiousPurchase);
+        }
         Command::System(cmd) => crate::systems::validate(rules, game, actor, cmd),
         Command::EndTurn => {
             let targets = crate::captured_infrastructure::upkeep_loyalty_targets(game, actor);
@@ -596,6 +604,9 @@ pub(super) fn apply(
         }
         PreparedAction::Airlift { plan } => {
             events.extend(crate::air::apply_airlift(rules, game, plan));
+        }
+        PreparedAction::ReligiousPurchase(plan) => {
+            events.extend(crate::religion::apply_purchase(rules, game, actor, plan));
         }
         PreparedAction::SelectProduction(plan) => {
             crate::production::apply_selection(rules, game, plan);
