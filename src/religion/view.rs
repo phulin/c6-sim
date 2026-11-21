@@ -471,16 +471,17 @@ pub fn action_options(
         if u.movement.is_empty() || u.attacks_remaining == 0 {
             continue;
         }
-        let military = rules.units.get(&u.kind).is_some_and(|d| !civilian(d.class));
+        let can_condemn = promotions::can_condemn_with(rules, u);
+        let can_attack =
+            matches!(u.kind.as_str(), "apostle" | "inquisitor") && u.religion.is_some();
+        if !can_condemn && !can_attack {
+            continue;
+        }
         for (target, t) in &o.units {
-            if t.owner == o.player_id
-                || !o.visible.contains(&t.plot)
-                || !near(u.plot, t.plot)
-                || !religious_kind(&t.kind)
-            {
+            if t.owner == o.player_id || !o.visible.contains(&t.plot) || !religious_kind(&t.kind) {
                 continue;
             }
-            if military {
+            if can_condemn && u.plot == t.plot {
                 match o.known_players.get(&t.owner) {
                     Some(p) if p.at_war => add(
                         Command::Condemn {
@@ -506,8 +507,8 @@ pub fn action_options(
                     _ => {}
                 }
             }
-            if matches!(u.kind.as_str(), "apostle" | "inquisitor")
-                && u.religion.is_some()
+            if can_attack
+                && near(u.plot, t.plot)
                 && t.hp > 0
                 && !(u.embarked && t.embarked)
                 && !v.religious_allies.contains(&t.owner)
@@ -594,14 +595,6 @@ pub fn action_options(
         }
     }
     out
-}
-fn civilian(class: crate::rules::UnitClass) -> bool {
-    matches!(
-        class,
-        crate::rules::UnitClass::Civilian
-            | crate::rules::UnitClass::Religious
-            | crate::rules::UnitClass::Support
-    )
 }
 /// Some(false): a known destination; Some(true): an unknown candidate; None: blocked.
 fn deployment(

@@ -374,6 +374,75 @@ fn condemning_an_apostle_immediately_clears_its_religious_records_and_replays() 
 }
 
 #[test]
+fn condemn_heretic_requires_an_explicit_action_on_the_same_tile() {
+    use c6_sim::{action_space::Availability, religion::Command as ReligionCommand};
+
+    let (mut sim, line) = move_to_fixture();
+    let rival = PlayerId(1);
+    let military = add(&mut sim, OWNER, "warrior", line[0]);
+    let religious = add(&mut sim, rival, "missionary", line[1]);
+    sim.game.players.get_mut(OWNER).unwrap().met.insert(rival);
+    sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let condemn = Command::System(SystemCommand::Religion(ReligionCommand::Condemn {
+        military,
+        religious,
+    }));
+    let step = Command::MoveUnit {
+        unit: military,
+        to: line[1],
+    };
+    let frame = sim.decision_frame().unwrap();
+    assert!(
+        frame
+            .observation()
+            .units
+            .iter()
+            .any(|(id, _)| *id == religious)
+    );
+    assert!(frame.action_space().availability(&condemn).is_none());
+    assert!(frame.action_space().contains(&step));
+    assert!(sim.execute(OWNER, condemn.clone()).is_err());
+
+    sim.execute(OWNER, step).unwrap();
+    assert_eq!(sim.game.units.get(military).unwrap().plot, line[1]);
+    assert_eq!(sim.game.units.get(religious).unwrap().plot, line[1]);
+    assert!(matches!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .availability(&condemn),
+        Some(Availability::Known)
+    ));
+    sim.execute(OWNER, condemn).unwrap();
+    assert!(!sim.game.units.contains(religious));
+    let attacker = sim.game.units.get(military).unwrap();
+    assert!(attacker.movement.is_empty());
+    assert_eq!(attacker.attacks_remaining, 0);
+}
+
+#[test]
+fn religious_units_can_move_onto_foreign_surface_combat_units() {
+    for at_war in [false, true] {
+        let (mut sim, line) = move_to_fixture();
+        let rival = PlayerId(1);
+        let religious = add(&mut sim, OWNER, "missionary", line[0]);
+        let military = add(&mut sim, rival, "warrior", line[1]);
+        sim.game.players.get_mut(OWNER).unwrap().met.insert(rival);
+        sim.game.diplomacy.relation_mut(OWNER, rival).at_war = at_war;
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let step = Command::MoveUnit {
+            unit: religious,
+            to: line[1],
+        };
+        assert!(sim.decision_frame().unwrap().action_space().contains(&step));
+        sim.execute(OWNER, step).unwrap();
+        assert_eq!(sim.game.units.get(religious).unwrap().plot, line[1]);
+        assert_eq!(sim.game.units.get(military).unwrap().plot, line[1]);
+    }
+}
+
+#[test]
 fn loaded_levied_carrier_rejects_atomically() {
     let mut sim = fixture();
     let plot = center(&sim);

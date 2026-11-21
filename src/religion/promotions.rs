@@ -177,6 +177,19 @@ pub(super) fn convert_barbarians(rules: &Ruleset, game: &mut Game, actor: Player
     }
     charge(rules, game, id);
 }
+pub(super) fn can_condemn_with(rules: &Ruleset, unit: &Unit) -> bool {
+    !unit.movement.is_empty()
+        && unit.attacks_remaining > 0
+        && rules.units.get(&unit.kind).is_some_and(|d| {
+            !matches!(
+                d.class,
+                crate::rules::UnitClass::Civilian
+                    | crate::rules::UnitClass::Religious
+                    | crate::rules::UnitClass::Support
+            )
+        })
+}
+
 pub(super) fn validate_condemn(
     rules: &Ruleset,
     game: &Game,
@@ -186,29 +199,17 @@ pub(super) fn validate_condemn(
 ) -> Result<(), String> {
     let a = unit(game, actor, m, None)?;
     let b = game.units.get(r).ok_or("unknown religious unit")?;
-    if a.movement.is_empty()
-        || a.attacks_remaining == 0
-        || rules.units.get(&a.kind).is_none_or(|d| {
-            matches!(
-                d.class,
-                crate::rules::UnitClass::Civilian
-                    | crate::rules::UnitClass::Religious
-                    | crate::rules::UnitClass::Support
-            )
-        })
-        || !matches!(
-            b.kind.as_str(),
-            "apostle" | "missionary" | "inquisitor" | "guru"
-        )
+    if !can_condemn_with(rules, a)
+        || !religious_kind(&b.kind)
         || b.owner == actor
+        || a.plot != b.plot
         || (!crate::systems::is_at_war(game, actor, b.owner)
             && !b.religion.is_some_and(|religion| {
                 crate::congress::can_condemn_at_peace(game, actor, religion)
             }))
-        || !near(game, a.plot, b.plot, 1)
         || !game.players.get(actor).unwrap().visible.contains(&b.plot)
     {
-        return Err("adjacent visible enemy religious unit, war or Congress authorization, and military action required".into());
+        return Err("visible foreign religious unit on the same tile, war or Congress authorization, and military action required".into());
     }
     Ok(())
 }

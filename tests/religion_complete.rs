@@ -442,7 +442,7 @@ fn martyr_combat_creates_relic_and_condemnation_does_not() {
         .unwrap()
         .promotions
         .insert("martyr".into());
-    let military = add_unit(&mut g, PlayerId(0), PlotId(10), "warrior", None, 0);
+    let military = add_unit(&mut g, PlayerId(0), PlotId(11), "warrior", None, 0);
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     let cmd = Command::Condemn {
         military,
@@ -880,6 +880,7 @@ fn unique_founder_districts_use_their_registered_base_families() {
 fn observed_religion_choices_do_not_read_foreign_unit_faith_or_rng() {
     use c6_sim::action_space::{ActionFamily, Availability};
     let (r, mut g, a, _) = fixture();
+    assert_eq!(g.board.distance(PlotId(10), PlotId(11)), Some(1));
     let faith = found(&r, &mut g, a);
     let own = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
     let enemy = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(faith), 3);
@@ -1014,7 +1015,7 @@ fn congress_religion_resolution_controls_combat_and_foreign_condemnation() {
     let mut favored = g.clone();
     religion::apply(&r, &mut favored, PlayerId(0), combat);
     assert!(favored.units.get(defender).unwrap().hp < ordinary.units.get(defender).unwrap().hp);
-    let military = add_unit(&mut g, PlayerId(0), PlotId(10), "warrior", None, 0);
+    let military = add_unit(&mut g, PlayerId(0), PlotId(11), "warrior", None, 0);
     let condemn = Command::Condemn {
         military,
         religious: defender,
@@ -1035,7 +1036,7 @@ fn congress_religion_resolution_controls_combat_and_foreign_condemnation() {
     let own = add_unit(
         &mut g,
         PlayerId(0),
-        PlotId(10),
+        PlotId(11),
         "missionary",
         Some(rival),
         3,

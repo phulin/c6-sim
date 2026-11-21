@@ -698,8 +698,7 @@ fn condemnation_preserves_surviving_faith_rewards_without_fez_or_spread() {
     }
     assert_eq!(religion::majority(g.cities.get(c[0]).unwrap()), None);
     g.world.religions.get_mut(f[2]).unwrap().holy_city = Some(c[0]);
-    let plot = g.board.neighbors(PlotId(13))[0];
-    let military = unit(&mut g, A, "warrior", plot);
+    let military = unit(&mut g, A, "warrior", PlotId(13));
     let religious = unit(&mut g, C, "missionary", PlotId(13));
     g.units.get_mut(religious).unwrap().religion = Some(f[2]);
     g.diplomacy.relation_mut(A, C).at_war = true;

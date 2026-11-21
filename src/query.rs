@@ -1109,7 +1109,12 @@ fn occupancy_landing(
     hostile_entry: bool,
     covert: bool,
 ) -> Landing {
-    if covert || mover.shares_tile_as_trader(other) {
+    // Sharing the religious layer leaves any Condemn Heretic action to the player.
+    let shares_religious_tile = mover.is_surface_combat()
+        && other == Some(OccupancyLayer::Religious)
+        || mover == OccupancyLayer::Religious
+            && other.is_some_and(OccupancyLayer::is_surface_combat);
+    if covert || mover.shares_tile_as_trader(other) || shares_religious_tile {
         return Landing::Open;
     }
     if hostile_entry {

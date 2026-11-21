@@ -1,6 +1,6 @@
 //! Independent public-reference rules. These tests make no native parity claim.
 use c6_sim::{
-    action_space::ActionFamily,
+    action_space::{ActionFamily, Availability},
     congress::{self as congress, *},
     content::stock_ruleset,
     culture::{self, Slot, Work, WorkKind},
@@ -766,6 +766,10 @@ fn religion_ballot_allows_peace_condemnation_with_real_favor_and_removal() {
         founder: PlayerId(1),
         ..Default::default()
     });
+    let alternate_faith = game.world.religions.insert(Religion {
+        founder: PlayerId(2),
+        ..Default::default()
+    });
     let plot = game
         .units
         .get(game.players.get(ACTOR).unwrap().units[0])
@@ -779,7 +783,7 @@ fn religion_ballot_allows_peace_condemnation_with_real_favor_and_removal() {
         .get_mut(ACTOR)
         .unwrap()
         .visible
-        .insert(adjacent);
+        .extend([plot, adjacent]);
     game.players.get_mut(ACTOR).unwrap().met.insert(PlayerId(1));
     let condemn = Command::Condemn {
         military,
@@ -793,11 +797,35 @@ fn religion_ballot_allows_peace_condemnation_with_real_favor_and_removal() {
         Target::Religion(faith),
         Side::B,
     );
+    let availability = |game: &Game| {
+        let view = visibility::observe_with_rules(&rules, game, ACTOR).unwrap();
+        assert!(
+            view.units
+                .iter()
+                .any(|(id, u)| *id == missionary && u.owned.is_none())
+        );
+        religion::action_options(&rules, &view)
+            .into_iter()
+            .find_map(|family| match family.choices {
+                ActionFamily::Religion(commands) if commands.contains(&condemn) => {
+                    Some(family.availability)
+                }
+                _ => None,
+            })
+    };
+    assert!(religion::validate(&rules, &game, ACTOR, &condemn).is_err());
+    assert!(availability(&game).is_none());
+
+    game.units.get_mut(missionary).unwrap().plot = plot;
     religion::validate(&rules, &game, ACTOR, &condemn).unwrap();
-    let view = visibility::observe_with_rules(&rules, &game, ACTOR).unwrap();
-    assert!(religion::action_options(&rules, &view).iter().any(
-        |f| matches!(&f.choices, ActionFamily::Religion(commands) if commands.contains(&condemn))
+    assert!(matches!(
+        availability(&game),
+        Some(Availability::Conditional { .. })
     ));
+    let mut other_faith = game.clone();
+    other_faith.units.get_mut(missionary).unwrap().religion = Some(alternate_faith);
+    assert!(religion::validate(&rules, &other_faith, ACTOR, &condemn).is_err());
+    assert_eq!(availability(&other_faith), availability(&game));
     let before = game.players.get(ACTOR).unwrap().diplomatic_favor;
     religion::apply(&rules, &mut game, ACTOR, condemn);
     assert_eq!(
