@@ -1,7 +1,7 @@
 //! Policy facts transcribed from the public Gathering Storm Civilopedia.
 use super::*;
 use crate::{
-    modifier::{Operation, Value},
+    modifier::{Condition, Operation, RecipientCondition, RecipientKind, Rule, Value},
     production_rules::{UnitProductionModifier, UnitSelector},
 };
 use CityCondition::*;
@@ -1009,7 +1009,17 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["scripture"],
-            effects: vec![CityYields(Capital, y(0, 0, 100, 0, 0, 100))],
+            effects: vec![CityYieldModifier(Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![
+                    RecipientCondition::SameOwner,
+                    RecipientCondition::Fact(Condition::Capital),
+                ],
+                operations: vec![
+                    Operation::Add(Value::Gold(100)),
+                    Operation::Add(Value::Faith(100)),
+                ],
+            })],
         },
         PolicyRule {
             key: "gothic_architecture",
@@ -2946,7 +2956,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["rationalism"],
-            effects: vec![CityYields(CityCondition::All, y(0, 100, 0, 0, 0, 0))],
+            effects: vec![CityYieldModifier(Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![RecipientCondition::SameOwner],
+                operations: vec![Operation::Add(Value::Production(100))],
+            })],
         },
         PolicyRule {
             key: "veterancy",

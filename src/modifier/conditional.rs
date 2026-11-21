@@ -4,6 +4,7 @@ use crate::{
     hex::Board,
     ids::{CityId, PlayerId, PlotId},
     model::{City, Feature, Game, Plot},
+    ordinary_content::{PolicyEffect, active_policy_definitions},
     rules::Ruleset,
     yields::Yields,
 };
@@ -127,6 +128,20 @@ pub struct WonderModifier<'a> {
     pub adjustments: Adjustments,
 }
 
+/// An applicable rule declared by a policy active for the city's current owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PolicyModifier<'a> {
+    pub policy: &'a str,
+    pub owner: PlayerId,
+    pub effect_index: usize,
+    pub adjustments: Adjustments,
+}
+
+pub(crate) enum CityPolicyEffect<'a> {
+    Modifier(PolicyModifier<'a>),
+    Other(&'a PolicyEffect),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct RecipientLocation {
     pub owner: PlayerId,
@@ -200,14 +215,14 @@ impl<'a> RecipientFacts<'a> {
     fn matches(
         &self,
         game: &'a Game,
-        source_city: CityId,
+        source_city: Option<CityId>,
         source_owner: PlayerId,
         source_plot: impl Fn() -> Option<PlotId>,
         condition: &RecipientCondition,
     ) -> bool {
         match condition {
             RecipientCondition::SameOwner => self.location.same_owner(source_owner),
-            RecipientCondition::SameCity => self.city_id == source_city,
+            RecipientCondition::SameCity => source_city == Some(self.city_id),
             RecipientCondition::WithinRadius(radius) => source_plot()
                 .is_some_and(|plot| self.location.within_radius(&game.board, plot, *radius)),
             RecipientCondition::ExcludesFeature(feature) => {
@@ -216,9 +231,27 @@ impl<'a> RecipientFacts<'a> {
             RecipientCondition::Fact(Condition::Terrain(terrain)) => {
                 self.plot.is_some_and(|plot| plot.terrain == *terrain)
             }
+            RecipientCondition::Fact(Condition::Capital) => {
+                crate::capital::is_current(game, self.city_id)
+            }
             RecipientCondition::Fact(Condition::Always) => true,
             RecipientCondition::Fact(condition) => condition.matches(self.context(game)),
         }
+    }
+
+    fn assess(
+        &self,
+        game: &'a Game,
+        source_city: Option<CityId>,
+        source_owner: PlayerId,
+        source_plot: impl Fn() -> Option<PlotId>,
+        rule: &Rule,
+    ) -> Option<Adjustments> {
+        (rule.recipient == self.kind
+            && rule.conditions.iter().all(|condition| {
+                self.matches(game, source_city, source_owner, &source_plot, condition)
+            }))
+        .then(|| Adjustments::from_operations(&rule.operations))
     }
 }
 
@@ -269,29 +302,69 @@ pub fn wonder_modifiers<'a>(
                     .iter()
                     .enumerate()
                     .filter_map(move |(index, rule)| {
-                        let facts = facts.as_ref()?;
-                        (rule.recipient == facts.kind
-                            && rule.conditions.iter().all(|condition| {
-                                facts.matches(
-                                    game,
-                                    city,
-                                    owner,
-                                    || {
-                                        *source_plot.get_or_init(|| {
-                                            crate::ordinary_content::wonder_plot(game, city, key)
-                                        })
-                                    },
-                                    condition,
-                                )
-                            }))
-                        .then(|| WonderModifier {
+                        let adjustments = facts.as_ref()?.assess(
+                            game,
+                            Some(city),
+                            owner,
+                            || {
+                                *source_plot.get_or_init(|| {
+                                    crate::ordinary_content::wonder_plot(game, city, key)
+                                })
+                            },
+                            rule,
+                        )?;
+                        Some(WonderModifier {
                             wonder: key,
                             city,
                             rule_index: Some(index),
-                            adjustments: Adjustments::from_operations(&rule.operations),
+                            adjustments,
                         })
                     });
             legacy.into_iter().chain(matched)
+        })
+}
+
+/// Resolve matching city policy rules in active policy key and effect order.
+pub fn city_policy_modifiers<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+) -> impl Iterator<Item = PolicyModifier<'a>> + 'a {
+    city_policy_effects(rules, game, city).filter_map(|effect| match effect {
+        CityPolicyEffect::Modifier(modifier) => Some(modifier),
+        CityPolicyEffect::Other(_) => None,
+    })
+}
+
+pub(crate) fn city_policy_effects<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+) -> impl Iterator<Item = CityPolicyEffect<'a>> + 'a {
+    RecipientFacts::resolve(game, Recipient::City(city))
+        .into_iter()
+        .flat_map(move |facts| {
+            let owner = facts.location.owner;
+            active_policy_definitions(rules, game, owner)
+                .flat_map(|(key, policy)| {
+                    policy
+                        .effects
+                        .iter()
+                        .enumerate()
+                        .map(move |(index, effect)| (key, index, effect))
+                })
+                .filter_map(move |(policy, effect_index, effect)| {
+                    let PolicyEffect::CityYieldModifier(rule) = effect else {
+                        return Some(CityPolicyEffect::Other(effect));
+                    };
+                    let adjustments = facts.assess(game, None, owner, || None, rule)?;
+                    Some(CityPolicyEffect::Modifier(PolicyModifier {
+                        policy,
+                        owner,
+                        effect_index,
+                        adjustments,
+                    }))
+                })
         })
 }
 

@@ -6,10 +6,12 @@ use serde::{Deserialize, Serialize};
 
 mod conditional;
 pub use conditional::{
-    Adjustments, Operation, Recipient, RecipientCondition, RecipientKind, Rule, Value, Values,
-    WonderModifier, wonder_modifiers,
+    Adjustments, Operation, PolicyModifier, Recipient, RecipientCondition, RecipientKind, Rule,
+    Value, Values, WonderModifier, city_policy_modifiers, wonder_modifiers,
 };
-pub(crate) use conditional::{RecipientLocation, city_modifiers, plot_modifiers};
+pub(crate) use conditional::{
+    CityPolicyEffect, RecipientLocation, city_modifiers, city_policy_effects, plot_modifiers,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {

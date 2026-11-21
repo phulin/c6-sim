@@ -588,7 +588,10 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
     }
     Ok(())
 }
-fn validate_modifier_condition(rules: &Ruleset, condition: &Condition) -> Result<(), String> {
+pub(crate) fn validate_modifier_condition(
+    rules: &Ruleset,
+    condition: &Condition,
+) -> Result<(), String> {
     match condition {
         Condition::HasTechnology(k) => require(
             rules.technologies.contains_key(k),

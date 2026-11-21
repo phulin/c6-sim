@@ -1,6 +1,6 @@
 //! Pure consumers of immutable ordinary rules. All values retain hundredths.
 use super::*;
-use crate::modifier::{city_modifiers, plot_modifiers};
+use crate::modifier::{CityPolicyEffect, city_modifiers, city_policy_effects, plot_modifiers};
 pub fn wonder_effects<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -185,7 +185,14 @@ pub(crate) fn city_yields_without_modifiers(rules: &Ruleset, game: &Game, city: 
         return Yields::ZERO;
     };
     let mut out = Yields::ZERO;
-    for effect in active_policy_effects(rules, game, c.owner) {
+    for effect in city_policy_effects(rules, game, city) {
+        let effect = match effect {
+            CityPolicyEffect::Modifier(modifier) => {
+                out += modifier.adjustments.add.yields;
+                continue;
+            }
+            CityPolicyEffect::Other(effect) => effect,
+        };
         match effect {
             PolicyEffect::CityYields(cond, y) if city_condition(rules, game, city, cond) => {
                 out += *y

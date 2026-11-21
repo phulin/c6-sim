@@ -110,6 +110,8 @@ pub enum PolicyEffect {
     WallHousing(i32),
     ClassCombat(Vec<UnitClass>, i32),
     CityYields(CityCondition, Yields),
+    /// A conditional flat city yield using the definition-owned modifier rules.
+    CityYieldModifier(crate::modifier::Rule),
     CityYieldPercent(CityCondition, Yields),
     Housing(CityCondition, i32),
     Amenities(CityCondition, i32),
@@ -388,9 +390,16 @@ pub fn active_policy_effects<'a>(
     game: &'a Game,
     actor: PlayerId,
 ) -> impl Iterator<Item = &'a PolicyEffect> + 'a {
+    active_policy_definitions(rules, game, actor).flat_map(|(_, policy)| policy.effects.iter())
+}
+
+pub(crate) fn active_policy_definitions<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = (&'a str, &'a PolicyDef)> + 'a {
     active_policy_keys(rules, game, actor)
-        .filter_map(|key| rules.policies.get(key))
-        .flat_map(|policy| policy.effects.iter())
+        .filter_map(|key| rules.policies.get(key).map(|policy| (key.as_str(), policy)))
 }
 
 /// Trusted Player-only evaluator: callers must prevalidate world-dependent eligibility.

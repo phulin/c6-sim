@@ -1,5 +1,7 @@
 //! One policy eligibility and slot formula for validation and redacted projections.
 use super::*;
+use crate::modifier::{Condition, Operation, RecipientCondition, RecipientKind, Rule, Value};
+
 pub(crate) fn city_condition_references_valid(rules: &Ruleset, condition: &CityCondition) -> bool {
     match condition {
         CityCondition::District(key) | CityCondition::NoDistrict(key) => {
@@ -51,6 +53,7 @@ pub(crate) fn validate_policy_definition(
         | PolicyEffect::UpgradeResourceDiscount(percent) => (0..=100).contains(percent),
         PolicyEffect::Production(selector, _) => selector_valid(selector),
         PolicyEffect::UnitProduction(modifier) => modifier.is_valid(rules),
+        PolicyEffect::CityYieldModifier(rule) => city_yield_modifier_valid(rules, rule),
         PolicyEffect::CityYields(condition, _)
         | PolicyEffect::CityYieldPercent(condition, _)
         | PolicyEffect::Housing(condition, _)
@@ -76,6 +79,32 @@ pub(crate) fn validate_policy_definition(
         return Err(format!("invalid policy effect: {key}"));
     }
     Ok(())
+}
+
+fn city_yield_modifier_valid(rules: &Ruleset, rule: &Rule) -> bool {
+    rule.recipient == RecipientKind::City
+        && !rule.operations.is_empty()
+        && rule.operations.iter().all(|operation| {
+            matches!(
+                operation,
+                Operation::Add(
+                    Value::Food(_)
+                        | Value::Production(_)
+                        | Value::Gold(_)
+                        | Value::Science(_)
+                        | Value::Culture(_)
+                        | Value::Faith(_)
+                )
+            )
+        })
+        && rule.conditions.iter().all(|condition| match condition {
+            RecipientCondition::SameCity | RecipientCondition::WithinRadius(_) => false,
+            RecipientCondition::Fact(fact) => {
+                !matches!(fact, Condition::UnitClass(_))
+                    && crate::validation::validate_modifier_condition(rules, fact).is_ok()
+            }
+            RecipientCondition::SameOwner | RecipientCondition::ExcludesFeature(_) => true,
+        })
 }
 
 pub fn policy_allowed(
