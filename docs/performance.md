@@ -318,6 +318,35 @@ A second batch with the updated build alongside concurrent compilation
 measured 13.04–13.66 µs in the fresh fixture and 169.33–178.02 µs in the
 developed fixture. The timed region contains the eligibility query.
 
+## End Turn with contested luxuries
+
+```sh
+cargo build --locked --release --example query_bench
+taskset -c 8 target/release/examples/query_bench 100 --city-yield-settlement
+```
+
+The ordinary fixture founds one city on a generated 24×16 board with seed 42.
+The developed fixture places 16 synthetic cities with Campuses, Entertainment
+Complexes, and five contested luxury types on a 48×32 board. The timed region
+covers `Simulator::execute` for End Turn. Fixture setup, cloning the starting
+state, and serializing the ordered command report and resulting game are outside
+the timed region.
+
+End Turn shares one owner's luxury assignment while sampling city yields and
+Production rates. Growth and subsequent systems use the live Amenity queries.
+
+On 2026-11-21, the baseline `3ab756c` and updated release builds ran three times
+each on the same pinned AMD EPYC 7642 vCPU with rustc 1.98.1. Each run timed 100
+End Turns per fixture after warmup. The ordered checksums matched in every run.
+
+| Fixture | Cities | Luxury types | Ordered checksum | Baseline µs, median (range) | Updated µs, median (range) |
+| --- | --- | --- | --- | --- | --- |
+| Ordinary | 1 | 0 | `66e2fe80a466858c` | 511.95 (457.60–608.27) | 446.53 (443.58–455.45) |
+| Developed | 16 | 5 | `c55c9fde6fe5b715` | 19,749.58 (19,279.86–20,351.59) | 7,354.39 (7,213.82–7,383.67) |
+
+The developed fixture took 63% less time at the median. The ordinary fixture's
+baseline timing varied by 151 µs across the three runs on the shared host.
+
 ## Review and next measurements
 
 - Legal-command enumeration constructs and validates production, placement,

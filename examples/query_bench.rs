@@ -7,15 +7,19 @@ use c6_sim::{
     environment,
     hex::Board,
     ids::{PlayerId, PlotId},
-    model::{City, District, Era, Improvement, PlayerKind, Plot, Terrain, Unit},
-    query::construction::observed_production_options,
+    model::{City, District, Era, Improvement, PlayerKind, Plot, Production, Terrain, Unit},
+    query::{self, construction::observed_production_options},
     research_boosts::{self, Event, Historical},
     rules::Ruleset,
     setup::{GameConfig, new_game},
     tactics, trade,
     visibility::{observe, observe_with_rules, refresh_visibility},
 };
-use std::{hint::black_box, sync::Arc, time::Instant};
+use std::{
+    hint::black_box,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 fn micros(iterations: u32, mut operation: impl FnMut()) -> f64 {
     for _ in 0..3 {
@@ -501,6 +505,138 @@ fn research_triggers_probe(
     Ok(())
 }
 
+fn city_yield_settlement_probe(
+    rules: Arc<Ruleset>,
+    iterations: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    println!("fixture,cities,luxury_types,ordered_checksum,end_turn_us");
+    for developed in [false, true] {
+        let game = new_game(
+            &rules,
+            GameConfig {
+                seed: 42,
+                width: if developed { 48 } else { 24 },
+                height: if developed { 32 } else { 16 },
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )?;
+        let mut sim = Simulator::new(rules.clone(), game)?;
+        let actor = sim.game.active_player;
+        let luxuries = ["diamonds", "honey", "silk", "spices", "wine"];
+        if developed {
+            // Synthetic cities with mixed populations and local Amenity sources.
+            let game = &mut sim.game;
+            game.board = Board::new(48, 32, false, Plot::default());
+            for i in 0..16 {
+                let plot = PlotId((5 + 5 * (i / 4)) * 48 + 5 + 5 * (i % 4));
+                let city = game.cities.insert(City {
+                    owner: actor,
+                    founder: actor,
+                    plot,
+                    population: 7 + i % 6,
+                    amenities_bonus: (i % 3) as i32,
+                    hp: 200,
+                    loyalty: 100,
+                    territory: [plot].into(),
+                    ..City::default()
+                });
+                let tile = game.board.get_mut(plot).unwrap();
+                tile.terrain = Terrain::Grassland;
+                tile.owner = Some(actor);
+                tile.city = Some(city);
+                game.players.get_mut(actor).unwrap().cities.push(city);
+                for (site, (kind, buildings)) in game.board.neighbors(plot).into_iter().zip([
+                    ("campus", &["library", "university"][..]),
+                    ("entertainment_complex", &["arena", "zoo"][..]),
+                ]) {
+                    let d = game.districts.insert(District {
+                        city,
+                        plot: site,
+                        kind: kind.into(),
+                        buildings: buildings.iter().map(|b| (*b).into()).collect(),
+                        ..District::default()
+                    });
+                    let tile = game.board.get_mut(site).unwrap();
+                    tile.terrain = Terrain::Grassland;
+                    tile.owner = Some(actor);
+                    tile.district = Some(d);
+                    let city = game.cities.get_mut(city).unwrap();
+                    city.districts.push(d);
+                    city.territory.insert(site);
+                }
+            }
+            let player = game.players.get_mut(actor).unwrap();
+            assert_eq!(player.cities.len(), 16);
+            for key in luxuries {
+                assert!((1..16).contains(&rules.resources[key].amenity_cities));
+                player.resources.insert(key.into(), 1);
+            }
+            assert!(
+                game.players
+                    .get(actor)
+                    .unwrap()
+                    .cities
+                    .iter()
+                    .any(|&id| query::luxury_amenities(&rules, game, id) > 0)
+            );
+        } else {
+            let founding = sim
+                .decision()
+                .legal_commands
+                .into_iter()
+                .find(|command| matches!(command, Command::FoundCity { .. }))
+                .ok_or("setup actor has no legal founding command")?;
+            sim.execute(actor, founding)?;
+        }
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+        for city in player.cities.clone() {
+            sim.execute(
+                actor,
+                Command::SetProduction {
+                    city,
+                    production: Production::Unit("warrior".into()),
+                },
+            )?;
+        }
+        let run = || {
+            let mut sample = Simulator {
+                rules: rules.clone(),
+                game: sim.game.clone(),
+            };
+            let started = Instant::now();
+            let report = sample.execute(actor, Command::EndTurn).unwrap();
+            (started.elapsed(), sample.game, report)
+        };
+        for _ in 0..3 {
+            black_box(run());
+        }
+        let (_, settled, report) = run();
+        let checksum = serde_json::to_vec(&(&report, &settled))?
+            .into_iter()
+            .fold(0xcbf29ce484222325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            });
+        let elapsed = (0..iterations)
+            .map(|_| black_box(run()).0)
+            .sum::<Duration>()
+            .as_secs_f64()
+            * 1e6
+            / f64::from(iterations);
+        let fixture = if developed { "developed" } else { "ordinary" };
+        let luxury_types = c6_sim::resources::luxury_availability(&rules, &sim.game, actor).len();
+        println!(
+            "{fixture},{},{luxury_types},{checksum:016x},{elapsed:.3}",
+            sim.game.cities.len()
+        );
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let iterations = std::env::args()
         .nth(1)
@@ -521,6 +657,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().any(|arg| arg == "--research-triggers") {
         return research_triggers_probe(&rules, iterations);
+    }
+    if std::env::args().any(|arg| arg == "--city-yield-settlement") {
+        return city_yield_settlement_probe(rules, iterations);
     }
     println!(
         "width,height,added_units,total_units,known_tiles,legal_commands,decision_us,observe_us,refresh_us,snapshot_us{}",

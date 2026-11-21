@@ -639,6 +639,74 @@ fn luxury_allocation_uses_earlier_type_grants_and_live_luxury_policy() {
 }
 
 #[test]
+fn settlement_freezes_luxury_yields_but_growth_uses_live_allocation() {
+    use c6_sim::{
+        city_economy,
+        engine::{Command, Simulator},
+        modifier::{Condition, Effect, Modifier, Target},
+        rules::{ResourceAcquisition, ResourceClass, ResourceDef},
+    };
+
+    let (mut rules, mut game, owner, _) = fixture();
+    let first = city(&mut game, owner, PlotId(26));
+    let second = city(&mut game, owner, PlotId(76));
+    rules.resources.insert(
+        "ceramics".into(),
+        ResourceDef {
+            class: ResourceClass::Luxury,
+            acquisition: ResourceAcquisition::Granted,
+            amenity_cities: 1,
+            ..Default::default()
+        },
+    );
+    let first_food = city_economy::growth_threshold_for_game(&game, 2);
+    let first_city = game.cities.get_mut(first).unwrap();
+    first_city.population = 2;
+    first_city.food = first_food;
+    first_city.modifiers.push(Modifier {
+        target: Target::City,
+        condition: Condition::Always,
+        effect: Effect::Amenities(1),
+    });
+    let player = game.players.get_mut(owner).unwrap();
+    player.resources.insert("ceramics".into(), 1);
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
+    let production = Production::Unit("warrior".into());
+    for id in [first, second] {
+        let c = game.cities.get_mut(id).unwrap();
+        c.housing_bonus = 10;
+        for plot in game.board.neighbors(c.plot).into_iter().take(2) {
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.terrain = Terrain::Grassland;
+            tile.owner = Some(owner);
+            c.territory.insert(plot);
+        }
+        c6_sim::production::select(&rules, &mut game, id, production.clone()).unwrap();
+    }
+    assert_eq!(query::luxury_amenities(&rules, &game, first), 0);
+    assert_eq!(query::luxury_amenities(&rules, &game, second), 1);
+    let frozen = query::city_yields(&rules, &game, second);
+    let frozen_production = query::production_yield(&rules, &game, second, frozen.production);
+    assert!(frozen.food > 200);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    sim.execute(owner, Command::EndTurn).unwrap();
+
+    assert_eq!(sim.game.cities.get(first).unwrap().population, 3);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, first), 1);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, second), 0);
+    let second_city = sim.game.cities.get(second).unwrap();
+    assert_eq!(
+        second_city.production_bank.invested(&production),
+        frozen_production
+    );
+    assert_eq!(second_city.food, (frozen.food - 200) * 85 / 100);
+}
+
+#[test]
 fn warrior_monks_cannot_bypass_religion_purchase_by_training() {
     let (rules, mut game, a, _) = fixture();
     let city_id = city(&mut game, a, PlotId(20));

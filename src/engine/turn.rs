@@ -148,13 +148,10 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
         // Recheck an idle head after settling income, environment and availability.
         crate::production::advance_queue(rules, game, id);
     }
-    // Freeze the yield and production-rate inputs from the settled power network.
-    // A city's completion cannot release capacity to another city this settlement.
-    let work: Vec<_> = cities
-        .into_iter()
-        .filter(|id| game.cities.contains(*id))
-        .map(|id| {
-            let yields = query::city_yields(rules, game, id);
+    // Freeze city yields and production rates before growth and completion change
+    // the luxury assignment, power network, or other inputs.
+    let work: Vec<_> = query::owner_city_yields(rules, game, actor, &cities)
+        .map(|(id, yields)| {
             let production = query::production_yield(rules, game, id, yields.production);
             (id, yields, production)
         })
