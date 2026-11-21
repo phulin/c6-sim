@@ -2,6 +2,7 @@ use super::*;
 use crate::research::{self, ResearchKind};
 use crate::{
     civilization::{self, ContentKind},
+    hex::Hex,
     model::Player,
     query,
     research_boosts::{self, Event as BoostEvent, Historical},
@@ -1807,6 +1808,67 @@ pub(super) fn normalize_followers(game: &mut Game, city: CityId) {
     crate::religion::on_population_changed(game, city, old);
 }
 
+fn founding_territory(
+    game: &Game,
+    actor: PlayerId,
+    center: PlotId,
+    bonus: u32,
+) -> BTreeSet<PlotId> {
+    const CLAIM_RADIUS: i32 = 3;
+
+    let geometry = game.board.geometry();
+    let origin = geometry.hex(center).unwrap();
+    // Count clipped directions separately from wrapped aliases of real plots.
+    let mut replacements = (0..Hex::DIRECTIONS.len())
+        .filter(|&direction| geometry.id_at(origin.neighbor(direction)).is_none())
+        .count() as u32;
+    let mut territory = BTreeSet::from([center]);
+    for plot in geometry.neighbors(center) {
+        let tile = game.board.get(plot).unwrap();
+        match tile.owner {
+            Some(owner) if owner != actor => replacements += 1,
+            Some(_) if crate::lifecycle::plot_anchors_city(game, plot, tile) => {}
+            _ => {
+                territory.insert(plot);
+            }
+        }
+    }
+
+    let extra = replacements.saturating_add(bonus);
+    if extra == 0 {
+        return territory;
+    }
+
+    let mut candidates = BTreeSet::new();
+    for dr in -CLAIM_RADIUS..=CLAIM_RADIUS {
+        let min_dq = (-CLAIM_RADIUS).max(-dr - CLAIM_RADIUS);
+        let max_dq = CLAIM_RADIUS.min(-dr + CLAIM_RADIUS);
+        for dq in min_dq..=max_dq {
+            let Some(plot) = geometry.id_at(Hex {
+                q: origin.q + dq,
+                r: origin.r + dr,
+            }) else {
+                continue;
+            };
+            if !territory.contains(&plot)
+                && game
+                    .board
+                    .get(plot)
+                    .is_some_and(|tile| tile.owner.is_none())
+            {
+                candidates.insert((geometry.distance(center, plot).unwrap(), plot));
+            }
+        }
+    }
+    territory.extend(
+        candidates
+            .into_iter()
+            .take(extra as usize)
+            .map(|(_, plot)| plot),
+    );
+    territory
+}
+
 fn found_city(
     rules: &Ruleset,
     game: &mut Game,
@@ -1825,31 +1887,9 @@ fn found_city(
     };
     let profile = start.city(first_city);
     let opening_settler = game.units.get(settler).unwrap().opening_settler_for == Some(actor);
-    let mut territory: BTreeSet<_> = game
-        .board
-        .neighbors(plot)
-        .into_iter()
-        .filter(|&p| {
-            let tile = game.board.get(p).unwrap();
-            tile.owner.is_none()
-                || (tile.owner == Some(actor)
-                    && !crate::lifecycle::plot_anchors_city(game, p, tile))
-        })
-        .collect();
-    territory.insert(plot);
     let extra =
         civilization::founding_extra_tiles(rules, player).saturating_add(profile.extra_tiles);
-    let mut candidates: Vec<_> = game
-        .board
-        .ids()
-        .filter(|p| {
-            !territory.contains(p)
-                && game.board.distance(plot, *p).is_some_and(|d| d <= 3)
-                && game.board.get(*p).unwrap().owner.is_none()
-        })
-        .collect();
-    candidates.sort_by_key(|p| (game.board.distance(plot, *p).unwrap(), *p));
-    territory.extend(candidates.into_iter().take(extra as usize));
+    let territory = founding_territory(game, actor, plot, extra);
     let founded = City {
         owner: actor,
         founder: actor,

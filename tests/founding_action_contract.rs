@@ -4,13 +4,15 @@ use c6_sim::{
     Command, MovementPoints, Simulator, action_space,
     content::stock_ruleset,
     founding::Blocker,
-    hex::Hex,
+    hex::{Board, Hex},
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{City, Improvement, Plot, Production, Terrain, Unit},
     production::{ConstructionStatus, QueueEdit},
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, StartEra, new_game},
     visibility::{self, Observation},
 };
+use std::collections::BTreeSet;
+
 const ACTOR: PlayerId = PlayerId(0);
 const OWNER: PlayerId = PlayerId(1);
 const SITE: PlotId = PlotId(0);
@@ -358,7 +360,8 @@ fn add_donor(sim: &mut Simulator, settler: UnitId, center: PlotId) -> (CityId, U
 }
 
 fn claim_for_donor(sim: &mut Simulator, donor: CityId, plot: PlotId) {
-    sim.game.board.get_mut(plot).unwrap().owner = Some(ACTOR);
+    let owner = sim.game.cities.get(donor).unwrap().owner;
+    sim.game.board.get_mut(plot).unwrap().owner = Some(owner);
     sim.game
         .cities
         .get_mut(donor)
@@ -528,6 +531,7 @@ fn founding_leaves_placed_production_sites_and_city_specific_plots_with_the_dono
         assert!(!territory.contains(&plot));
     }
     assert!(territory.contains(&neutral));
+    assert_eq!(territory.len(), 3);
     assert_eq!(donor_state.production.as_ref(), Some(&district));
     assert_eq!(donor_state.production_bank.queue, [wonder]);
     let campus_id = sim.game.board.get(campus).unwrap().district.unwrap();
@@ -544,4 +548,163 @@ fn founding_leaves_placed_production_sites_and_city_specific_plots_with_the_dono
     assert_eq!(sim.game.systems.culture.parks[0].city, donor);
     let saved = sim.snapshot_json().unwrap();
     Simulator::from_snapshot_json(sim.rules, &saved).unwrap();
+}
+
+#[test]
+fn founding_replaces_foreign_first_ring_plots_in_distance_and_id_order() {
+    let (mut sim, settler) = fixture();
+    let at = |q, r| sim.game.board.id_at(Hex { q, r }).unwrap();
+    let site = at(5, 5);
+    let foreign_center = at(9, 5);
+    let foreign_first_ring = [at(6, 5), at(6, 4)];
+    let foreign_second_ring = at(5, 3);
+    let replacements = [at(6, 3), at(7, 3)];
+    sim.game.units.get_mut(settler).unwrap().plot = site;
+    let foreign_city = city(&mut sim, foreign_center);
+    for plot in foreign_first_ring
+        .into_iter()
+        .chain([foreign_center, foreign_second_ring])
+    {
+        claim_for_donor(&mut sim, foreign_city, plot);
+    }
+    let retained = sim.game.cities.get(foreign_city).unwrap().territory.clone();
+    let expected: BTreeSet<_> = sim
+        .game
+        .board
+        .neighbors(site)
+        .into_iter()
+        .filter(|plot| !foreign_first_ring.contains(plot))
+        .chain([site])
+        .chain(replacements)
+        .collect();
+
+    let rng = serde_json::to_value(&sim.game.rng).unwrap();
+    sim.execute(ACTOR, command(settler)).unwrap();
+
+    let founded = sim.game.board.get(site).unwrap().city.unwrap();
+    assert_eq!(sim.game.cities.get(founded).unwrap().territory, expected);
+    assert_eq!(
+        sim.game.cities.get(foreign_city).unwrap().territory,
+        retained
+    );
+    for plot in retained {
+        assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(OWNER));
+    }
+    for plot in expected {
+        assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(ACTOR));
+    }
+    assert_eq!(serde_json::to_value(&sim.game.rng).unwrap(), rng);
+}
+
+#[test]
+fn founding_replaces_clipped_directions_and_applies_start_era_bonus() {
+    for wrap_x in [false, true] {
+        let (mut sim, settler) = fixture();
+        sim.game.board.wrap_x = wrap_x;
+        sim.game.world.start_era = StartEra::Classical;
+        sim.game.world.era = StartEra::Classical.era();
+        let width = sim.game.board.width;
+        let outer = if wrap_x {
+            vec![PlotId(2), PlotId(width - 2), PlotId(width + 1)]
+        } else {
+            vec![
+                PlotId(2),
+                PlotId(width + 1),
+                PlotId(2 * width),
+                PlotId(2 * width + 1),
+                PlotId(3),
+            ]
+        };
+        let expected: BTreeSet<_> = sim
+            .game
+            .board
+            .neighbors(SITE)
+            .into_iter()
+            .chain([SITE])
+            .chain(outer)
+            .collect();
+        assert_eq!(expected.len(), 8);
+
+        sim.execute(ACTOR, command(settler)).unwrap();
+
+        let founded = sim.game.board.get(SITE).unwrap().city.unwrap();
+        assert_eq!(sim.game.cities.get(founded).unwrap().territory, expected);
+    }
+}
+
+#[test]
+fn founding_counts_a_foreign_tile_once_when_directions_wrap_to_it() {
+    let (mut sim, settler) = fixture();
+    sim.game.board = Board::new(
+        2,
+        8,
+        true,
+        Plot {
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        },
+    );
+    let site = PlotId(6);
+    let foreign = PlotId(7);
+    let replacement = PlotId(2);
+    let foreign_center = PlotId(14);
+    sim.game.units.get_mut(settler).unwrap().plot = site;
+    let foreign_city = city(&mut sim, foreign_center);
+    claim_for_donor(&mut sim, foreign_city, foreign_center);
+    claim_for_donor(&mut sim, foreign_city, foreign);
+    let expected: BTreeSet<_> = sim
+        .game
+        .board
+        .neighbors(site)
+        .into_iter()
+        .filter(|&plot| plot != foreign)
+        .chain([site, replacement])
+        .collect();
+
+    sim.execute(ACTOR, command(settler)).unwrap();
+
+    let founded = sim.game.board.get(site).unwrap().city.unwrap();
+    assert_eq!(sim.game.cities.get(founded).unwrap().territory, expected);
+}
+
+#[test]
+fn founding_replaces_only_as_many_gaps_as_neutral_plots_within_three_hexes() {
+    for available in [None, Some(PlotId(3))] {
+        let (mut sim, settler) = fixture();
+        sim.game.board.wrap_x = false;
+        let beyond_radius = PlotId(sim.game.board.width * 4);
+        let foreign_center = PlotId(4);
+        let foreign_city = city(&mut sim, foreign_center);
+        claim_for_donor(&mut sim, foreign_city, foreign_center);
+        let occupied: Vec<_> = sim
+            .game
+            .board
+            .ids()
+            .filter(|&plot| {
+                Some(plot) != available
+                    && sim
+                        .game
+                        .board
+                        .distance(SITE, plot)
+                        .is_some_and(|distance| (2..=3).contains(&distance))
+            })
+            .collect();
+        for plot in occupied {
+            claim_for_donor(&mut sim, foreign_city, plot);
+        }
+        let expected: BTreeSet<_> = sim
+            .game
+            .board
+            .neighbors(SITE)
+            .into_iter()
+            .chain([SITE])
+            .chain(available)
+            .collect();
+
+        sim.execute(ACTOR, command(settler)).unwrap();
+
+        let founded = sim.game.board.get(SITE).unwrap().city.unwrap();
+        assert_eq!(sim.game.cities.get(founded).unwrap().territory, expected);
+        assert_eq!(sim.game.board.get(beyond_radius).unwrap().owner, None);
+    }
 }
