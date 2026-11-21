@@ -1720,7 +1720,7 @@ pub fn on_citystate_event(
                     Era::Renaissance | Era::Industrial => 6,
                     _ => 9,
                 };
-                grant_envoys(rules, game, *actor, cs, envoys);
+                place_envoys(rules, game, *actor, cs, EnvoyAward::Liberation(envoys));
                 align_city_state_wars(game);
             }
         }
@@ -1973,7 +1973,7 @@ pub(super) fn complete_quest(
         .diplomacy
         .quest_completed_era
         .insert((cs, actor, game.world.era));
-    grant_envoys(rules, game, actor, cs, 1);
+    place_envoys(rules, game, actor, cs, EnvoyAward::Quest);
     true
 }
 pub(super) fn fail_quest(game: &mut Game, cs: PlayerId, actor: PlayerId, quest: &Quest) -> bool {

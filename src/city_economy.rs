@@ -67,6 +67,9 @@ pub fn tile_purchase_cost(rules: &Ruleset, game: &Game, city: CityId, plot: Plot
         return None;
     }
     let p = game.players.get(c.owner)?;
+    if p.kind == PlayerKind::CityState {
+        return None;
+    }
     Some(tile_cost_for_facts(
         tile_purchase_research_percent(rules, p, game.world.start_era),
         game.board.distance(c.plot, plot)?,
@@ -687,7 +690,12 @@ pub fn advance_borders(
         return vec![];
     };
     let owner = c.owner;
-    if !crate::congress::border_growth_allowed(game, owner) {
+    if game
+        .players
+        .get(owner)
+        .is_some_and(|p| p.kind == PlayerKind::CityState)
+        || !crate::congress::border_growth_allowed(game, owner)
+    {
         return vec![];
     }
     let percent = 100

@@ -735,7 +735,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
         Command::SendEnvoy { city_state } => {
             let p = game.players.get_mut(actor).unwrap();
             p.unassigned_envoys -= 1;
-            grant_envoys(_rules, game, actor, city_state, 1);
+            place_envoys(_rules, game, actor, city_state, EnvoyAward::Dispatch);
         }
         Command::IssueQuest { target, quest } => {
             ensure_city_states(game);
@@ -1053,6 +1053,15 @@ pub fn ensure_city_states(game: &mut Game) {
 }
 /// Counts real envoys plus an established Amani; no policy is selected.
 pub fn effective_envoys(game: &Game, actor: PlayerId, city_state: PlayerId) -> u32 {
+    effective_envoys_after_placement(game, actor, city_state, 0)
+}
+
+fn effective_envoys_after_placement(
+    game: &Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+    placed: u32,
+) -> u32 {
     let Some(p) = game.players.get(actor) else {
         return 0;
     };
@@ -1069,6 +1078,7 @@ pub fn effective_envoys(game: &Game, actor: PlayerId, city_state: PlayerId) -> u
         .get(&city_state)
         .copied()
         .unwrap_or(0)
+        .saturating_add(placed)
         .saturating_add(bonus);
     if bonus > 0
         && p.governors.iter().any(|g| {
@@ -1348,8 +1358,15 @@ pub fn apply_checked(
     crate::culture::reconcile_archaeologists(rules, game);
     Ok(events)
 }
-/// Add actual envoy presence and dispatch religion effects through one boundary.
-/// Costs in the caller's unassigned pool are handled by the initiating action.
+#[derive(Clone, Copy)]
+enum EnvoyAward {
+    Dispatch,
+    Quest,
+    Automatic(u32),
+    Liberation(u32),
+}
+
+/// Award automatic Envoys, such as first contact or a Great Person's ability.
 pub fn grant_envoys(
     rules: &Ruleset,
     game: &mut Game,
@@ -1357,13 +1374,47 @@ pub fn grant_envoys(
     city_state: PlayerId,
     count: u32,
 ) {
+    place_envoys(rules, game, actor, city_state, EnvoyAward::Automatic(count));
+}
+
+/// Add actual Envoy presence and dispatch the side effects through one boundary.
+fn place_envoys(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+    award: EnvoyAward,
+) {
     let Some(p) = game.players.get(actor) else {
         return;
     };
     let previous_suzerain = suzerain(game, city_state);
-    let first = p.envoys.get(&city_state).copied().unwrap_or(0) == 0;
+    let previous = p.envoys.get(&city_state).copied().unwrap_or(0);
+    let count = match award {
+        EnvoyAward::Dispatch | EnvoyAward::Quest => 1,
+        EnvoyAward::Automatic(count) | EnvoyAward::Liberation(count) => count,
+    };
+    let border_tiles = match award {
+        EnvoyAward::Dispatch | EnvoyAward::Quest => {
+            // Evaluate the base Envoy before adding this award's bonus copies.
+            let effective = effective_envoys_after_placement(game, actor, city_state, 1);
+            u32::from(
+                p.alive
+                    && p.kind == PlayerKind::Major
+                    && effective >= 2
+                    && game.players.iter().all(|(id, rival)| {
+                        id == actor
+                            || !rival.alive
+                            || rival.kind != PlayerKind::Major
+                            || effective > effective_envoys(game, id, city_state)
+                    }),
+            )
+        }
+        EnvoyAward::Automatic(_) => 0,
+        EnvoyAward::Liberation(count) => count,
+    };
     use crate::ordinary_content::{PolicyEffect, active_policy_effects};
-    let league = first
+    let league = previous == 0
         && active_policy_effects(rules, game, actor)
             .any(|effect| effect == &PolicyEffect::FirstEnvoyDouble);
     let containment = active_policy_effects(rules, game, actor)
@@ -1373,9 +1424,12 @@ pub fn grant_envoys(
             .and_then(|s| game.players.get(s))
             .is_some_and(|q| q.government != p.government);
     let policy_multiplier = if league || containment { 2 } else { 1 };
-    let actual = count.saturating_mul(policy_multiplier).saturating_mul(
-        crate::civilization::complete::envoy_multiplier(rules, game, actor, city_state),
-    );
+    let actual = count
+        .saturating_mul(policy_multiplier)
+        .saturating_mul(crate::civilization::complete::envoy_multiplier(
+            rules, game, actor, city_state,
+        ))
+        .min(u32::MAX - previous);
     *game
         .players
         .get_mut(actor)
@@ -1407,4 +1461,18 @@ pub fn grant_envoys(
         );
     }
     finish_envoy_levies(rules, game, actor, city_state, enemy_controller);
+    let border_tiles = border_tiles.min(actual);
+    if border_tiles > 0
+        && let Some(capital) = game
+            .players
+            .get(city_state)
+            .filter(|p| p.alive && p.kind == PlayerKind::CityState)
+            .and_then(|p| p.capital)
+        && game
+            .cities
+            .get(capital)
+            .is_some_and(|c| c.owner == city_state)
+    {
+        crate::city_economy::grant_border_tiles(rules, game, capital, border_tiles);
+    }
 }
