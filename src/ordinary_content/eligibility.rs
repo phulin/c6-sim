@@ -54,6 +54,7 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::Production(selector, _) => selector_valid(selector),
         PolicyEffect::UnitProduction(modifier) => modifier.is_valid(rules),
         PolicyEffect::WonderProduction(modifier) => modifier.is_valid(),
+        PolicyEffect::ItemProduction(modifier) => modifier.is_valid(rules),
         PolicyEffect::CityYieldModifier(rule) => city_yield_modifier_valid(rules, rule),
         PolicyEffect::CityYields(condition, _)
         | PolicyEffect::CityYieldPercent(condition, _)

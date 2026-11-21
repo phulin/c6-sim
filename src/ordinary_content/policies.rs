@@ -2,8 +2,8 @@
 use super::*;
 use crate::{
     modifier::{
-        Condition, Operation, RecipientCondition, RecipientKind, Rule, Value,
-        WonderProductionModifier,
+        Condition, ItemProductionModifier, ItemProductionSelector, Operation, RecipientCondition,
+        RecipientKind, Rule, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
@@ -387,9 +387,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["gothic_architecture", "skyscrapers"],
-            effects: vec![WonderProduction(WonderProductionModifier {
-                from: Era::Ancient,
-                through: Era::Classical,
+            effects: vec![ItemProduction(ItemProductionModifier {
+                selector: ItemProductionSelector::Wonders {
+                    from: Era::Ancient,
+                    through: Era::Classical,
+                },
                 operation: Operation::AddPercent(Value::Production(15)),
             })],
         },
@@ -441,7 +443,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 CulturePerSpecialtyDistrict(100),
-                Production(NonSpecialtyDistricts, 25),
+                ItemProduction(ItemProductionModifier {
+                    selector: ItemProductionSelector::NonSpecialtyDistricts,
+                    operation: Operation::AddPercent(Value::Production(25)),
+                }),
                 FaithEntertainmentPurchase,
             ],
         },
@@ -1039,9 +1044,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["skyscrapers"],
-            effects: vec![WonderProduction(WonderProductionModifier {
-                from: Era::Ancient,
-                through: Era::Renaissance,
+            effects: vec![ItemProduction(ItemProductionModifier {
+                selector: ItemProductionSelector::Wonders {
+                    from: Era::Ancient,
+                    through: Era::Renaissance,
+                },
                 operation: Operation::AddPercent(Value::Production(15)),
             })],
         },
@@ -1298,10 +1305,13 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: true,
             obsolete_by: &[],
             effects: vec![
-                Production(
-                    ProductionSelector::Wonders(Era::Industrial, Era::Future),
-                    10,
-                ),
+                ItemProduction(ItemProductionModifier {
+                    selector: ItemProductionSelector::Wonders {
+                        from: Era::Industrial,
+                        through: Era::Future,
+                    },
+                    operation: Operation::AddPercent(Value::Production(10)),
+                }),
                 CampusAdjacencyProduction,
             ],
         },
@@ -1612,7 +1622,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["lightning_warfare"],
-            effects: vec![Production(DefensiveBuildings, 100)],
+            effects: vec![ItemProduction(ItemProductionModifier {
+                selector: ItemProductionSelector::DefensiveBuildings,
+                operation: Operation::AddPercent(Value::Production(100)),
+            })],
         },
         PolicyRule {
             key: "limitanei",
@@ -2643,7 +2656,13 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: true,
             obsolete_by: &[],
             effects: vec![
-                Production(Districts(vec!["spaceport".into(), "aerodrome".into()]), 30),
+                ItemProduction(ItemProductionModifier {
+                    selector: ItemProductionSelector::Districts(vec![
+                        "spaceport".into(),
+                        "aerodrome".into(),
+                    ]),
+                    operation: Operation::AddPercent(Value::Production(30)),
+                }),
                 CityYieldPercent(District("spaceport".into()), y(0, 15, 0, 15, 0, 0)),
             ],
         },
@@ -2661,9 +2680,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![WonderProduction(WonderProductionModifier {
-                from: Era::Ancient,
-                through: Era::Future,
+            effects: vec![ItemProduction(ItemProductionModifier {
+                selector: ItemProductionSelector::Wonders {
+                    from: Era::Ancient,
+                    through: Era::Future,
+                },
                 operation: Operation::AddPercent(Value::Production(15)),
             })],
         },
@@ -2982,10 +3003,13 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Production(
-                DistrictsAndBuildings(vec!["encampment".into(), "harbor".into()]),
-                30,
-            )],
+            effects: vec![ItemProduction(ItemProductionModifier {
+                selector: ItemProductionSelector::DistrictsAndBuildings(vec![
+                    "encampment".into(),
+                    "harbor".into(),
+                ]),
+                operation: Operation::AddPercent(Value::Production(30)),
+            })],
         },
         PolicyRule {
             key: "wars_of_religion",

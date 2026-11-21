@@ -29,6 +29,14 @@ The mixed-item family helpers now calculate non-unit rates only. Tests for relig
 
 ## Wonder production policies
 
-Corvée, Gothic Architecture and Skyscrapers each declare `AddPercent(Production(15))` through `PolicyEffect::WonderProduction`. Their selectors cover wonders from the Ancient Era through the Classical, Renaissance and Future eras respectively. The era comes from the installed wonder's technology prerequisite or, when that lookup yields no result, its civic prerequisite. The policy eligibility checks still account for research, available government slots and obsolescence.
+Corvée, Gothic Architecture and Skyscrapers each declare `AddPercent(Production(15))` through `PolicyEffect::ItemProduction` and `ItemProductionSelector::Wonders`. Their selectors cover wonders from the Ancient Era through the Classical, Renaissance and Future eras respectively. The era comes from the installed wonder's technology prerequisite or, when that lookup yields no result, its civic prerequisite. The policy eligibility checks still account for research, available government slots and obsolescence.
 
 The operation adds to other matching percentages in the queued order rate used for turn accrual. The rate calculation multiplies and rounds once. City Production yields are calculated upstream. Custom rulesets can install these operations under any policy key and can still use the older `PolicyEffect::Production(ProductionSelector::Wonders(..), percent)` form.
+
+## Building and district production policies
+
+`ItemProductionModifier` separates a typed non-unit item selector from the common `AddPercent(Production(..))` operation. Selectors cover named building families, defensive buildings, named district families, districts and their buildings, non-specialty districts, and inclusive wonder era ranges. District and named building selectors use the installed replacement relationships. Defensive buildings retain the simulator's positive-defense approximation. Invalid references, empty named selections, reversed era ranges and operations other than a Production percentage are rejected at Ruleset admission.
+
+Limes declares a defensive-building operation; Veterancy declares one operation for Encampments, Harbors and their buildings. Existing unit production behavior remains in its separate evaluator. Culture Industry and Sky and Stars keep their existing district clauses in this representation; Heartbeat of Steam keeps its existing wonder clause. This representation does not expand their eligibility or optional-mode support.
+
+Legacy `PolicyEffect::Production` selectors and the earlier `PolicyEffect::WonderProduction` declaration remain accepted. Both share item matching with the new declaration. Matching rates stack into the existing item-rate calculation, preserving other modifiers and one final rounding. They affect queued-item Production and turn accrual without changing upstream city yields or their cached values. Tests cover scope, installed replacements, arbitrary policy identity, JSON round trips, edited operations, legacy stacking, invalid declarations and turn accrual.

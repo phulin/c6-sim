@@ -14,6 +14,107 @@ pub(crate) use conditional::{
     CityPolicyEffect, RecipientLocation, city_modifiers, city_policy_effects, plot_modifiers,
 };
 
+/// Selects a non-unit construction item independently of its rate operation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemProductionSelector {
+    Buildings(Vec<Key>),
+    DefensiveBuildings,
+    Districts(Vec<Key>),
+    DistrictsAndBuildings(Vec<Key>),
+    NonSpecialtyDistricts,
+    Wonders { from: Era, through: Era },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemProductionModifier {
+    pub selector: ItemProductionSelector,
+    pub operation: Operation,
+}
+
+impl ItemProductionModifier {
+    pub(crate) fn is_valid(&self, rules: &crate::rules::Ruleset) -> bool {
+        self.selector.is_valid(rules) && self.percent().is_some()
+    }
+
+    pub(crate) fn percent(&self) -> Option<i32> {
+        match self.operation {
+            Operation::AddPercent(Value::Production(percent)) => Some(percent),
+            _ => None,
+        }
+    }
+}
+
+impl ItemProductionSelector {
+    pub(crate) fn is_valid(&self, rules: &crate::rules::Ruleset) -> bool {
+        match self {
+            Self::Buildings(keys) => {
+                !keys.is_empty() && keys.iter().all(|k| rules.buildings.contains_key(k))
+            }
+            Self::Districts(keys) | Self::DistrictsAndBuildings(keys) => {
+                !keys.is_empty() && keys.iter().all(|k| rules.districts.contains_key(k))
+            }
+            Self::Wonders { from, through } => from <= through,
+            Self::DefensiveBuildings | Self::NonSpecialtyDistricts => true,
+        }
+    }
+
+    pub(crate) fn matches(
+        &self,
+        rules: &crate::rules::Ruleset,
+        item: &crate::model::Production,
+    ) -> bool {
+        use crate::{
+            civilization::{ContentKind, is_kind},
+            model::Production,
+        };
+        let district_matches = |kind: &str, keys: &[Key]| {
+            keys.iter()
+                .any(|base| is_kind(rules, ContentKind::District, kind, base))
+        };
+        match (self, item) {
+            (Self::Buildings(keys), Production::Building(kind)) => keys
+                .iter()
+                .any(|base| is_kind(rules, ContentKind::Building, kind, base)),
+            (Self::DefensiveBuildings, Production::Building(kind)) => rules
+                .buildings
+                .get(kind)
+                .is_some_and(|building| building.defense > 0),
+            (
+                Self::Districts(keys) | Self::DistrictsAndBuildings(keys),
+                Production::District { kind, .. },
+            ) => district_matches(kind, keys),
+            (Self::DistrictsAndBuildings(keys), Production::Building(kind)) => rules
+                .buildings
+                .get(kind)
+                .is_some_and(|building| district_matches(&building.district, keys)),
+            (Self::NonSpecialtyDistricts, Production::District { kind, .. }) => rules
+                .districts
+                .get(kind)
+                .is_some_and(|district| !district.specialty),
+            (Self::Wonders { from, through }, Production::Wonder { kind, .. }) => rules
+                .wonders
+                .get(kind)
+                .and_then(|wonder| {
+                    wonder
+                        .requirements
+                        .technology
+                        .as_ref()
+                        .and_then(|key| rules.technologies.get(key))
+                        .or_else(|| {
+                            wonder
+                                .requirements
+                                .civic
+                                .as_ref()
+                                .and_then(|key| rules.civics.get(key))
+                        })
+                })
+                .is_some_and(|research| (*from..=*through).contains(&research.era)),
+            _ => false,
+        }
+    }
+}
+
 /// A definition-owned production rate modifier on wonder orders within an inclusive era range.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

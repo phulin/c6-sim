@@ -567,6 +567,9 @@ pub fn production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &Pro
             {
                 *percent
             }
+            PolicyEffect::ItemProduction(modifier) if modifier.selector.matches(rules, item) => {
+                modifier.percent().unwrap_or(0)
+            }
             PolicyEffect::WonderProduction(modifier)
                 if wonder_production_matches(rules, item, modifier.from, modifier.through) =>
             {
@@ -595,34 +598,17 @@ fn non_unit_production_matches(
         | AircraftAndCarriers
         | AllUnitsExceptRockBands => false,
         DefensiveBuildings => {
-            matches!(item,Production::Building(k)if rules.buildings.get(k).is_some_and(|b|b.defense>0))
+            crate::modifier::ItemProductionSelector::DefensiveBuildings.matches(rules, item)
         }
-        DistrictsAndBuildings(ks) => match item {
-            Production::District { kind, .. } => ks.iter().any(|base| {
-                crate::civilization::is_kind(
-                    rules,
-                    crate::civilization::ContentKind::District,
-                    kind,
-                    base,
-                )
-            }),
-            Production::Building(k) => rules.buildings.get(k).is_some_and(|b| {
-                ks.iter().any(|base| {
-                    crate::civilization::is_kind(
-                        rules,
-                        crate::civilization::ContentKind::District,
-                        &b.district,
-                        base,
-                    )
-                })
-            }),
-            _ => false,
-        },
-        Districts(ks) => {
-            matches!(item,Production::District{kind,..}if ks.iter().any(|base|crate::civilization::is_kind(rules,crate::civilization::ContentKind::District,kind,base)))
+        DistrictsAndBuildings(keys) => {
+            crate::modifier::ItemProductionSelector::DistrictsAndBuildings(keys.clone())
+                .matches(rules, item)
+        }
+        Districts(keys) => {
+            crate::modifier::ItemProductionSelector::Districts(keys.clone()).matches(rules, item)
         }
         NonSpecialtyDistricts => {
-            matches!(item,Production::District{kind,..}if rules.districts.get(kind).is_some_and(|d|!d.specialty))
+            crate::modifier::ItemProductionSelector::NonSpecialtyDistricts.matches(rules, item)
         }
         Wonders(from, through) => wonder_production_matches(rules, item, *from, *through),
         Projects => matches!(item, Production::Project(_)),
@@ -637,28 +623,9 @@ fn non_unit_production_matches(
     }
 }
 fn wonder_production_matches(rules: &Ruleset, item: &Production, from: Era, through: Era) -> bool {
-    let Production::Wonder { kind, .. } = item else {
-        return false;
-    };
-    rules
-        .wonders
-        .get(kind)
-        .and_then(|wonder| {
-            wonder
-                .requirements
-                .technology
-                .as_ref()
-                .and_then(|key| rules.technologies.get(key))
-                .or_else(|| {
-                    wonder
-                        .requirements
-                        .civic
-                        .as_ref()
-                        .and_then(|key| rules.civics.get(key))
-                })
-        })
-        .is_some_and(|research| (from..=through).contains(&research.era))
+    crate::modifier::ItemProductionSelector::Wonders { from, through }.matches(rules, item)
 }
+
 pub fn plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Yields {
     plot_yields_from_base(rules, game, city, plot, Yields::ZERO)
 }
