@@ -1263,6 +1263,7 @@ fn add_buildings(r: &mut Ruleset) {
                 specialist_slots: 0,
                 specialist_yield_bonus: Yields::ZERO,
                 effects: Vec::new(),
+                modifier_rules: Vec::new(),
                 cavalry_training_movement: 0,
                 great_people_points: Vec::new(),
                 name: name.into(),

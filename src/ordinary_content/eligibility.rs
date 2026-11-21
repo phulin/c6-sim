@@ -1,6 +1,6 @@
 //! One policy eligibility and slot formula for validation and redacted projections.
 use super::*;
-use crate::modifier::{Condition, Operation, RecipientCondition, RecipientKind, Rule, Value};
+use crate::modifier::{RecipientCondition, Rule};
 
 pub(crate) fn city_condition_references_valid(rules: &Ruleset, condition: &CityCondition) -> bool {
     match condition {
@@ -82,28 +82,12 @@ pub(crate) fn validate_policy_definition(
 }
 
 fn city_yield_modifier_valid(rules: &Ruleset, rule: &Rule) -> bool {
-    rule.recipient == RecipientKind::City
-        && !rule.operations.is_empty()
-        && rule.operations.iter().all(|operation| {
+    crate::validation::validate_additive_city_yield_rule(rules, rule).is_ok()
+        && !rule.conditions.iter().any(|condition| {
             matches!(
-                operation,
-                Operation::Add(
-                    Value::Food(_)
-                        | Value::Production(_)
-                        | Value::Gold(_)
-                        | Value::Science(_)
-                        | Value::Culture(_)
-                        | Value::Faith(_)
-                )
+                condition,
+                RecipientCondition::SameCity | RecipientCondition::WithinRadius(_)
             )
-        })
-        && rule.conditions.iter().all(|condition| match condition {
-            RecipientCondition::SameCity | RecipientCondition::WithinRadius(_) => false,
-            RecipientCondition::Fact(fact) => {
-                !matches!(fact, Condition::UnitClass(_))
-                    && crate::validation::validate_modifier_condition(rules, fact).is_ok()
-            }
-            RecipientCondition::SameOwner | RecipientCondition::ExcludesFeature(_) => true,
         })
 }
 

@@ -1,10 +1,15 @@
 //! Ordinary building abilities, separate from their base and powered yields.
 use super::*;
+use crate::modifier::{
+    Operation, RecipientCondition, RecipientKind, Rule, Value, city_building_modifiers,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum BuildingEffect {
     /// Strongest operating source per city; ordinary Market/Lighthouse slots do not stack.
     CityTradeCapacity(u32),
+    /// Compatibility with existing custom building definitions.
     MaximumLoyaltyCulture(i32),
     Loyalty(i32),
     FarmBonusResourceFood(i32),
@@ -50,7 +55,7 @@ use BuildingEffect::*;
 const BUILDING_ABILITIES: &[BuildingAbility] = &[
     BuildingAbility {
         key: "monument",
-        effects: &[MaximumLoyaltyCulture(100), Loyalty(1)],
+        effects: &[Loyalty(1)],
     },
     BuildingAbility {
         key: "water_mill",
@@ -164,6 +169,16 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
             }
         }
     }
+    if let Some(def) = rules.buildings.get_mut("monument") {
+        let rule = Rule {
+            recipient: RecipientKind::City,
+            conditions: vec![RecipientCondition::LoyaltyAtLeast(100)],
+            operations: vec![Operation::Add(Value::Culture(100))],
+        };
+        if !def.modifier_rules.contains(&rule) {
+            def.modifier_rules.push(rule);
+        }
+    }
     let inherited: Vec<_> = rules
         .unique_content
         .iter()
@@ -172,14 +187,24 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
                 return None;
             }
             let base = unique.replaces.as_ref()?;
-            Some((key.clone(), rules.buildings.get(base)?.effects.clone()))
+            let definition = rules.buildings.get(base)?;
+            Some((
+                key.clone(),
+                definition.effects.clone(),
+                definition.modifier_rules.clone(),
+            ))
         })
         .collect();
-    for (key, effects) in inherited {
+    for (key, effects, modifier_rules) in inherited {
         if let Some(def) = rules.buildings.get_mut(&key) {
             for effect in effects {
                 if !def.effects.contains(&effect) {
                     def.effects.push(effect);
+                }
+            }
+            for rule in modifier_rules {
+                if !def.modifier_rules.contains(&rule) {
+                    def.modifier_rules.push(rule);
                 }
             }
         }
@@ -240,18 +265,23 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
     }
 }
 
-fn operating_definitions<'a>(
+pub(crate) fn operating_building_definitions<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: CityId,
-) -> impl Iterator<Item = (&'a str, &'a BuildingDef)> + 'a {
+) -> impl Iterator<Item = (DistrictId, PlotId, &'a str, &'a BuildingDef)> + 'a {
     game.cities
         .get(city)
         .into_iter()
         .flat_map(|c| c.districts.iter())
-        .filter_map(|id| game.districts.get(*id))
-        .flat_map(|d| d.operating_buildings())
-        .filter_map(|key| rules.buildings.get(key).map(|def| (key.as_str(), def)))
+        .filter_map(|&id| Some((id, game.districts.get(id)?)))
+        .filter(move |(_, district)| district.city == city)
+        .flat_map(|(id, district)| {
+            district
+                .operating_buildings()
+                .map(move |key| (id, district.plot, key))
+        })
+        .filter_map(|(id, plot, key)| Some((id, plot, key.as_str(), rules.buildings.get(key)?)))
 }
 
 pub fn building_effects<'a>(
@@ -259,7 +289,8 @@ pub fn building_effects<'a>(
     game: &'a Game,
     city: CityId,
 ) -> impl Iterator<Item = BuildingEffect> + 'a {
-    operating_definitions(rules, game, city).flat_map(|(_, d)| d.effects.iter().copied())
+    operating_building_definitions(rules, game, city)
+        .flat_map(|(_, _, _, d)| d.effects.iter().copied())
 }
 /// Capacity follows current ownership and operational installed definitions, including foreign uniques.
 pub fn building_trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
@@ -320,6 +351,9 @@ pub fn ordinary_building_yields(rules: &Ruleset, game: &Game, city: CityId) -> Y
             }
             _ => {}
         }
+    }
+    for modifier in city_building_modifiers(rules, game, city) {
+        out += modifier.adjustments.add.yields;
     }
     out
 }
@@ -427,8 +461,8 @@ pub(crate) fn ordinary_building_housing_sources(
     evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>,
 ) {
     use crate::query::housing::{HousingEffect, HousingSource};
-    for (key, definition) in
-        operating_definitions(evaluation.rules, evaluation.game, evaluation.city_id)
+    for (_, _, key, definition) in
+        operating_building_definitions(evaluation.rules, evaluation.game, evaluation.city_id)
     {
         for &effect in &definition.effects {
             if let CoastalCityHousing(amount) = effect {
@@ -479,7 +513,8 @@ pub fn ordinary_building_amenities(rules: &Ruleset, game: &Game, city: CityId) -
                 .get(key)
                 .is_some_and(|d| d.effects.contains(&effect))
         };
-        let local = operating_definitions(rules, game, city).any(|(key, _)| matches(key));
+        let local =
+            operating_building_definitions(rules, game, city).any(|(_, _, key, _)| matches(key));
         let extended = game
             .cities
             .iter()
@@ -617,4 +652,45 @@ pub fn ordinary_building_allowed(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::civilization::{ContentKind, UniqueContent};
+
+    #[test]
+    fn stock_installation_inherits_building_rules_once() {
+        let mut rules = Ruleset::stock();
+        let rule = Rule {
+            recipient: RecipientKind::City,
+            conditions: vec![RecipientCondition::LoyaltyAtLeast(100)],
+            operations: vec![Operation::Add(Value::Culture(100))],
+        };
+        assert_eq!(rules.buildings["monument"].modifier_rules, [rule.clone()]);
+
+        let mut replacement = rules.buildings["monument"].clone();
+        let own_rule = Rule {
+            recipient: RecipientKind::City,
+            conditions: vec![],
+            operations: vec![Operation::Add(Value::Faith(100))],
+        };
+        replacement.modifier_rules = vec![own_rule.clone()];
+        rules.buildings.insert("memorial".into(), replacement);
+        rules.unique_content.insert(
+            "memorial".into(),
+            UniqueContent {
+                constructible: true,
+                kind: ContentKind::Building,
+                civilization: Some("rome".into()),
+                leader: None,
+                replaces: Some("monument".into()),
+            },
+        );
+        install_building_effects(&mut rules);
+        install_building_effects(&mut rules);
+
+        assert_eq!(rules.buildings["monument"].modifier_rules, [rule.clone()]);
+        assert_eq!(rules.buildings["memorial"].modifier_rules, [own_rule, rule]);
+    }
 }

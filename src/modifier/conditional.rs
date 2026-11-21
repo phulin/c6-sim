@@ -2,9 +2,9 @@
 use super::{Condition, Context};
 use crate::{
     hex::Board,
-    ids::{CityId, PlayerId, PlotId},
+    ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{City, Feature, Game, Plot},
-    ordinary_content::{PolicyEffect, active_policy_definitions},
+    ordinary_content::{PolicyEffect, active_policy_definitions, operating_building_definitions},
     rules::Ruleset,
     yields::Yields,
 };
@@ -30,6 +30,8 @@ pub enum RecipientCondition {
     SameCity,
     WithinRadius(u32),
     ExcludesFeature(Feature),
+    /// The recipient city's current Loyalty, including the city assigned to a plot.
+    LoyaltyAtLeast(i32),
     Fact(Condition),
 }
 
@@ -137,6 +139,17 @@ pub struct PolicyModifier<'a> {
     pub adjustments: Adjustments,
 }
 
+/// An applicable rule from an operating building in the recipient city.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuildingModifier<'a> {
+    pub building: &'a str,
+    pub district: DistrictId,
+    pub city: CityId,
+    pub owner: PlayerId,
+    pub rule_index: usize,
+    pub adjustments: Adjustments,
+}
+
 pub(crate) enum CityPolicyEffect<'a> {
     Modifier(PolicyModifier<'a>),
     Other(&'a PolicyEffect),
@@ -228,6 +241,7 @@ impl<'a> RecipientFacts<'a> {
             RecipientCondition::ExcludesFeature(feature) => {
                 self.plot.is_some_and(|plot| plot.feature != Some(*feature))
             }
+            RecipientCondition::LoyaltyAtLeast(minimum) => self.city.loyalty >= *minimum,
             RecipientCondition::Fact(Condition::Terrain(terrain)) => {
                 self.plot.is_some_and(|plot| plot.terrain == *terrain)
             }
@@ -365,6 +379,36 @@ pub(crate) fn city_policy_effects<'a>(
                         adjustments,
                     }))
                 })
+        })
+}
+
+/// Resolve matching rules in city district order, then building key and rule order.
+pub fn city_building_modifiers<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+) -> impl Iterator<Item = BuildingModifier<'a>> + 'a {
+    let facts = RecipientFacts::resolve(game, Recipient::City(city));
+    operating_building_definitions(rules, game, city)
+        .flat_map(|(district, plot, building, definition)| {
+            definition
+                .modifier_rules
+                .iter()
+                .enumerate()
+                .map(move |(index, rule)| (district, plot, building, index, rule))
+        })
+        .filter_map(move |(district, plot, building, rule_index, rule)| {
+            let facts = facts.as_ref()?;
+            let owner = facts.location.owner;
+            let adjustments = facts.assess(game, Some(city), owner, || Some(plot), rule)?;
+            Some(BuildingModifier {
+                building,
+                district,
+                city,
+                owner,
+                rule_index,
+                adjustments,
+            })
         })
 }
 

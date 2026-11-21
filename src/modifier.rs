@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 
 mod conditional;
 pub use conditional::{
-    Adjustments, Operation, PolicyModifier, Recipient, RecipientCondition, RecipientKind, Rule,
-    Value, Values, WonderModifier, city_policy_modifiers, wonder_modifiers,
+    Adjustments, BuildingModifier, Operation, PolicyModifier, Recipient, RecipientCondition,
+    RecipientKind, Rule, Value, Values, WonderModifier, city_building_modifiers,
+    city_policy_modifiers, wonder_modifiers,
 };
 pub(crate) use conditional::{
     CityPolicyEffect, RecipientLocation, city_modifiers, city_policy_effects, plot_modifiers,

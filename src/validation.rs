@@ -2,7 +2,7 @@
 use crate::{
     ids::*,
     model::*,
-    modifier::{Condition, Modifier},
+    modifier::{Condition, Modifier, Operation, RecipientCondition, RecipientKind, Rule, Value},
     rules::{Requirements, Ruleset},
 };
 use std::collections::BTreeSet;
@@ -609,9 +609,52 @@ fn validate_modifiers(rules: &Ruleset, modifiers: &[Modifier]) -> Result<(), Str
         .iter()
         .try_for_each(|m| validate_modifier_condition(rules, &m.condition))
 }
-fn validate_wonder_modifier(rules: &Ruleset, rule: &crate::modifier::Rule) -> Result<(), String> {
-    use crate::modifier::{Operation, RecipientCondition, RecipientKind, Value};
 
+fn validate_recipient_condition(
+    rules: &Ruleset,
+    condition: &RecipientCondition,
+) -> Result<(), String> {
+    match condition {
+        RecipientCondition::LoyaltyAtLeast(minimum) => require(
+            (0..=100).contains(minimum),
+            "modifier Loyalty threshold must be 0 to 100",
+        ),
+        RecipientCondition::Fact(Condition::UnitClass(_)) => {
+            Err("modifier condition requires a unit recipient".into())
+        }
+        RecipientCondition::Fact(condition) => validate_modifier_condition(rules, condition),
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn validate_additive_city_yield_rule(
+    rules: &Ruleset,
+    rule: &Rule,
+) -> Result<(), String> {
+    require(
+        rule.recipient == RecipientKind::City
+            && !rule.operations.is_empty()
+            && rule.operations.iter().all(|operation| {
+                matches!(
+                    operation,
+                    Operation::Add(
+                        Value::Food(_)
+                            | Value::Production(_)
+                            | Value::Gold(_)
+                            | Value::Science(_)
+                            | Value::Culture(_)
+                            | Value::Faith(_)
+                    )
+                )
+            }),
+        "modifier requires additive city yields",
+    )?;
+    rule.conditions
+        .iter()
+        .try_for_each(|condition| validate_recipient_condition(rules, condition))
+}
+
+fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
     require(
         !rule.operations.is_empty(),
         "wonder modifier has no operations",
@@ -625,16 +668,9 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &crate::modifier::Rule) -> Re
             )?;
         }
     }
-    for condition in &rule.conditions {
-        if let RecipientCondition::Fact(condition) = condition {
-            require(
-                !matches!(condition, Condition::UnitClass(_)),
-                "wonder modifier condition requires a unit recipient",
-            )?;
-            validate_modifier_condition(rules, condition)?;
-        }
-    }
-    Ok(())
+    rule.conditions
+        .iter()
+        .try_for_each(|condition| validate_recipient_condition(rules, condition))
 }
 fn validate_requirements(rules: &Ruleset, r: &Requirements) -> Result<(), String> {
     require(
@@ -750,6 +786,10 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         )?;
         validate_requirements(rules, &d.requirements)?;
         validate_modifiers(rules, &d.modifiers)?;
+        for rule in &d.modifier_rules {
+            validate_additive_city_yield_rule(rules, rule)
+                .map_err(|error| format!("invalid building modifier: {key}: {error}"))?;
+        }
     }
     for d in rules.improvements.values() {
         validate_requirements(rules, &d.requirements)?;
