@@ -113,6 +113,48 @@ development builds ran on the shared host, and the wide ranges limit the
 precision of the comparison. These measurements cover the synthetic refresh
 probe.
 
+## Tactical attack discovery
+
+The optional hostile probe uses the same boards, seed, and unit placement as
+the default query probe. The two major players start at war and the added
+warriors are ready to attack. `attack_targets` counts targets across all attack
+families from the same observation. `tactics_us` times tactical action
+enumeration with that observation already built. `decision_us` includes the
+rest of decision enumeration and observation construction.
+
+```sh
+cargo build --release --example query_bench
+taskset -c 4 target/release/examples/query_bench 120 --hostile
+```
+
+Dense observations lazily index visible enemy units, cities, and fortified
+districts by plot. The mode's range bounds the plots examined. Candidates are
+then visited in observation order and evaluated by the existing combat
+assessment. Small observations and modes whose ranges would require many row
+lookups use a linear scan.
+
+On 2026-11-21, the same hostile probe ran three times against production at
+`b8459cb37f1e` and three times with the attack discovery change. Both builds
+used the default release profile and rustc 1.98.1 on the same pinned AMD EPYC
+7642 virtual CPU. Each run used 120 timed decision and tactical calls per
+fixture. Legal-command, attack-target, and known-tile counts matched. The RNG
+assertions passed throughout.
+
+| Board | Total units | Legal commands | Attack targets | Tactical baseline µs, median (range) | Tactical updated µs, median (range) | Decision µs, median before / after |
+| --- | --- | --- | --- | --- | --- | --- |
+| 24×16 | 10 | 29 | 0 | 3.15 (3.02–3.20) | 2.99 (2.87–3.09) | 1,241 / 1,240 |
+| 24×16 | 74 | 143 | 3 | 184 (182–187) | 71 (64–141) | 2,484 / 2,464 |
+| 24×16 | 266 | 391 | 30 | 2,558 (2,490–2,756) | 776 (753–1,607) | 13,797 / 12,201 |
+| 48×32 | 10 | 29 | 0 | 3.05 (3.04–3.12) | 3.02 (3.00–3.02) | 1,694 / 2,173 |
+| 48×32 | 74 | 127 | 1 | 183 (181–184) | 81 (63–149) | 3,040 / 3,005 |
+| 48×32 | 266 | 467 | 1 | 2,545 (2,503–2,620) | 700 (683–1,492) | 16,417 / 14,241 |
+
+Median tactical enumeration took 70–72% less time at 266 units. Other
+development builds ran on the shared host and widened the timing ranges.
+Dense full-decision timings overlapped between builds and include work from
+other action families. The probe measures a synthetic query workload with a
+fully visible board.
+
 ## Review and next measurements
 
 - Legal-command enumeration constructs and validates production, placement,
@@ -121,10 +163,10 @@ probe.
   creates two purchase candidates. Reject obviously ineligible families before
   allocating owned strings if larger rulesets make this dominant. Preserve the
   existing ordering and final validation.
-- Attack enumeration now filters hostility, visibility and distance before
-  creating commands. It still scans global unit/city stores per owned unit;
-  consider an occupancy index only when dense-army measurements justify its
-  maintenance cost.
+- Ordinary attack discovery uses a temporary plot index in dense observations.
+  Other tactical families, including escorts and formations, still scan units
+  per owned unit. Measure their contribution separately if dense decisions are
+  a concern.
 - Every accepted command refreshes sight and known tiles for every player,
   including commands that do not change map visibility. With more entities this
   repeats radius sets, tree inserts, terrain clones and entity scans. A narrow

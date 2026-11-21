@@ -2,6 +2,9 @@
 use super::*;
 use crate::action_space::{ActionFamily, Availability, Family, distance, neighbors};
 
+#[path = "attack_discovery.rs"]
+mod attack_discovery;
+
 /// A concealment ability; attack-reveal duration belongs to core unit state.
 pub fn concealed(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     game.units.get(id).is_some_and(|u| {
@@ -136,6 +139,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
     let mut out = Vec::new();
     let mut known = Vec::new();
     let mut uncertain = paradrop::action_options(rules, o);
+    let mut attack_targets = attack_discovery::Targets::new(o, s);
     for (id, v) in &o.units {
         let Some(u) = v
             .owned
@@ -206,35 +210,11 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 };
                 let mut targets = Vec::new();
                 let mut unconfirmed = Vec::new();
-                // Keep unit-then-city ordering; borrow each target directly.
-                for (target, sight) in o
-                    .units
-                    .iter()
-                    .map(|(target, view)| {
-                        (
-                            crate::engine::AttackTarget::Unit(*target),
-                            mode_assessment.observed_unit(view),
-                        )
-                    })
-                    .chain(o.cities.iter().map(|(target, view)| {
-                        (
-                            crate::engine::AttackTarget::City(*target),
-                            mode_assessment.observed_city(view),
-                        )
-                    }))
-                    .chain(s.fortified_sites.iter().map(|(target, view)| {
-                        (
-                            crate::engine::AttackTarget::District(*target),
-                            mode_assessment.observed_site(view),
-                        )
-                    }))
-                {
-                    match sight {
-                        Ok(crate::geography::Sight::Clear) => targets.push(target),
-                        Ok(crate::geography::Sight::Unconfirmed) => unconfirmed.push(target),
-                        _ => {}
-                    }
-                }
+                attack_targets.visit(u.plot, &mode_assessment, |target, sight| match sight {
+                    Ok(crate::geography::Sight::Clear) => targets.push(target),
+                    Ok(crate::geography::Sight::Unconfirmed) => unconfirmed.push(target),
+                    _ => {}
+                });
                 if !unconfirmed.is_empty() {
                     out.push(Family {
                         availability: Availability::Unconfirmed {

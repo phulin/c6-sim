@@ -101,7 +101,10 @@ fn arena(kind: &str, distance: u32) -> (Simulator, UnitId, UnitId) {
 }
 fn attacks(s: &Simulator) -> Vec<(Availability, Command)> {
     let o = visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-    tactics::action_options(&s.rules, &o)
+    observed_attacks(&s.rules, &o)
+}
+fn observed_attacks(rules: &Ruleset, o: &visibility::Observation) -> Vec<(Availability, Command)> {
+    tactics::action_options(rules, o)
         .into_iter()
         .flat_map(|f| {
             if let ActionFamily::Attack(a) = f.choices {
@@ -386,4 +389,137 @@ fn sparse_melee_observations_keep_unknown_entry_conditional() {
     let before = serde_json::to_vec(&s.game).unwrap();
     assert!(s.execute(PlayerId(0), c).is_err());
     assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
+}
+
+#[test]
+fn dense_import_preserves_wrapped_targets_input_order_and_custom_range() {
+    let (s, a, _) = arena("immortal", 1);
+    let mut sparse = visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
+    sparse.width = 2;
+    sparse.height = 8;
+    sparse.wrap_x = true;
+    sparse.visible = (0..15).map(PlotId).collect();
+    sparse.known_tiles = (0..16)
+        .map(|i| (PlotId(i), s.game.board.get(PlotId(i)).unwrap().clone()))
+        .collect();
+    sparse.owned_unit_stats.get_mut(&a).unwrap().range = 2;
+    let enemy = |plot| visibility::UnitView {
+        owner: PlayerId(1),
+        kind: "warrior".into(),
+        plot: PlotId(plot),
+        hp: 100,
+        embarked: false,
+        patrolling: false,
+        owned: None,
+    };
+    sparse.units.retain(|(id, _)| *id == a);
+    sparse.units.extend([
+        (UnitId(8), enemy(2)),
+        (UnitId(3), enemy(1)),
+        (UnitId(8), enemy(2)),
+    ]);
+    sparse.cities = [(CityId(7), PlotId(3)), (CityId(2), PlotId(0))]
+        .into_iter()
+        .map(|(id, plot)| {
+            (
+                id,
+                visibility::CityView {
+                    owner: PlayerId(1),
+                    founder: PlayerId(1),
+                    name: String::new(),
+                    plot,
+                    population: 1,
+                    hp: 100,
+                    walls: 0,
+                    capital: false,
+                    protected_capital: false,
+                    owned: None,
+                },
+            )
+        })
+        .collect();
+    sparse.domains.tactics.as_mut().unwrap().fortified_sites =
+        [(DistrictId(9), PlotId(0)), (DistrictId(4), PlotId(3))]
+            .into_iter()
+            .map(|(id, plot)| {
+                (
+                    id,
+                    c6_sim::fortifications::FortifiedSiteView {
+                        city: CityId(7),
+                        owner: PlayerId(1),
+                        plot,
+                        inner_hp: 100,
+                        capacity: 0,
+                        remaining: 0,
+                        completed: true,
+                        owned: None,
+                    },
+                )
+            })
+            .collect();
+
+    let mut dense = sparse.clone();
+    let distant = (20..80).rev().map(UnitId).collect::<Vec<_>>();
+    dense
+        .units
+        .extend(distant.iter().map(|&id| (id, enemy(14))));
+    dense
+        .units
+        .extend([(UnitId(80), enemy(15)), (UnitId(81), enemy(16))]);
+
+    let expected = observed_attacks(&s.rules, &sparse);
+    assert_eq!(observed_attacks(&s.rules, &dense), expected);
+    let melee = expected
+        .iter()
+        .filter_map(|(_, command)| match command {
+            Command::Attack {
+                mode: AttackMode::Melee,
+                target,
+                ..
+            } => Some(*target),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        melee,
+        [
+            AttackTarget::Unit(UnitId(8)),
+            AttackTarget::Unit(UnitId(3)),
+            AttackTarget::Unit(UnitId(8)),
+            AttackTarget::City(CityId(7)),
+            AttackTarget::City(CityId(2)),
+            AttackTarget::District(DistrictId(4)),
+            AttackTarget::District(DistrictId(9)),
+        ]
+    );
+
+    let mut unclear = dense.clone();
+    unclear.visible.remove(&PlotId(2));
+    unclear.visible.remove(&PlotId(3));
+    unclear.units.push((UnitId(82), enemy(4)));
+    assert!(
+        observed_attacks(&s.rules, &unclear)
+            .iter()
+            .any(|(availability, offered)| {
+                matches!(availability, Availability::Unconfirmed { .. })
+                    && offered == &command(a, UnitId(82), AttackMode::Ranged)
+            })
+    );
+
+    dense.owned_unit_stats.get_mut(&a).unwrap().range = u32::MAX;
+    let ranged = observed_attacks(&s.rules, &dense)
+        .into_iter()
+        .filter_map(|(_, command)| match command {
+            Command::Attack {
+                mode: AttackMode::Ranged,
+                target: AttackTarget::Unit(id),
+                ..
+            } => Some(id),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ranged,
+        [vec![UnitId(8), UnitId(3), UnitId(8)], distant].concat()
+    );
 }

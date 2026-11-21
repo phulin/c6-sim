@@ -82,6 +82,10 @@ fn require(ok: bool, error: &'static str) -> Result<(), &'static str> {
     if ok { Ok(()) } else { Err(error) }
 }
 
+pub(super) fn observed_enemy(o: &crate::visibility::Observation, owner: PlayerId) -> bool {
+    owner != o.player_id && o.known_players.get(&owner).is_some_and(|p| p.at_war)
+}
+
 /// Cheap shared actor rejection precedes stat, support and target work.
 fn ready(unit: &Unit, definition: &crate::rules::UnitDef) -> Result<(), &'static str> {
     require(unit.kind != "spy", "use Espionage commands for spies")?;
@@ -264,6 +268,14 @@ impl<'a> Assessment<'a> {
 }
 
 impl<'a> ModeAssessment<'_, 'a> {
+    pub(super) fn max_target_distance(&self) -> u32 {
+        if self.mode == AttackMode::Melee {
+            1
+        } else {
+            self.attacker.stats.range
+        }
+    }
+
     /// Cheap shared target predicates run before support, aircraft or path queries.
     fn target(&self, target: &Target<'_>) -> Result<(), &'static str> {
         require(target.at_war, "target must be at war")?;
@@ -282,7 +294,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         require(
             target
                 .distance
-                .is_some_and(|n| n <= if ranged { self.attacker.stats.range } else { 1 }),
+                .is_some_and(|n| n <= self.max_target_distance()),
             "target out of range",
         )?;
         require(
@@ -316,8 +328,7 @@ impl<'a> ModeAssessment<'_, 'a> {
             hp: u.hp,
             definition: Some(definition),
             embarked: u.embarked,
-            at_war: u.owner != o.player_id
-                && o.known_players.get(&u.owner).is_some_and(|p| p.at_war),
+            at_war: observed_enemy(o, u.owner),
             visible: o.visible.contains(&u.plot),
             distance: crate::action_space::distance(o, a.unit.plot, u.plot),
         };
@@ -343,8 +354,7 @@ impl<'a> ModeAssessment<'_, 'a> {
             hp: c.hp,
             definition: None,
             embarked: false,
-            at_war: c.owner != o.player_id
-                && o.known_players.get(&c.owner).is_some_and(|p| p.at_war),
+            at_war: observed_enemy(o, c.owner),
             visible: o.visible.contains(&c.plot),
             distance: crate::action_space::distance(o, a.unit.plot, c.plot),
         };
@@ -365,8 +375,7 @@ impl<'a> ModeAssessment<'_, 'a> {
             hp: s.inner_hp,
             definition: None,
             embarked: false,
-            at_war: s.owner != o.player_id
-                && o.known_players.get(&s.owner).is_some_and(|p| p.at_war),
+            at_war: observed_enemy(o, s.owner),
             visible: o.visible.contains(&s.plot),
             distance: crate::action_space::distance(o, a.unit.plot, s.plot),
         };

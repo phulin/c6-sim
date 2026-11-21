@@ -1,11 +1,13 @@
 //! Synthetic scaling probe, not a full-game benchmark.
 //! cargo run --release --example query_bench -- 200
 use c6_sim::{
+    action_space::ActionFamily,
     content::stock_ruleset,
     engine::Simulator,
-    model::Unit,
+    model::{PlayerKind, Unit},
     setup::{GameConfig, new_game},
-    visibility::{observe, refresh_visibility},
+    tactics,
+    visibility::{observe, observe_with_rules, refresh_visibility},
 };
 use std::{hint::black_box, sync::Arc, time::Instant};
 
@@ -27,9 +29,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .transpose()?
         .unwrap_or(200)
         .max(1);
+    let hostile = std::env::args().any(|arg| arg == "--hostile");
     let rules = Arc::new(stock_ruleset());
     println!(
-        "width,height,added_units,total_units,known_tiles,legal_commands,decision_us,observe_us,refresh_us,snapshot_us"
+        "width,height,added_units,total_units,known_tiles,legal_commands,decision_us,observe_us,refresh_us,snapshot_us{}",
+        if hostile {
+            ",attack_targets,tactics_us"
+        } else {
+            ""
+        }
     );
     for (width, height) in [(24, 16), (48, 32)] {
         for added in [0, 64, 256] {
@@ -47,6 +55,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 },
             )?;
             let players: Vec<_> = game.players.ids().collect();
+            if hostile {
+                let actor = game.active_player;
+                let rival = game
+                    .players
+                    .iter()
+                    .find(|(id, p)| *id != actor && p.kind == PlayerKind::Major)
+                    .unwrap()
+                    .0;
+                game.diplomacy.relation_mut(actor, rival).at_war = true;
+                game.players.get_mut(actor).unwrap().met.insert(rival);
+                game.players.get_mut(rival).unwrap().met.insert(actor);
+            }
             // Deliberately synthetic dense armies: occupancy/terrain are not gameplay fixtures.
             // Every player knows the entire board to expose candidate and snapshot scaling.
             for n in 0..added {
@@ -58,6 +78,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     plot,
                     hp: 100,
                     movement: c6_sim::MovementPoints::from_whole(2),
+                    attacks_remaining: u32::from(hostile),
                     ..Unit::default()
                 });
                 game.players.get_mut(owner).unwrap().units.push(id);
@@ -82,6 +103,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let decision = micros(iterations, || {
                 black_box(sim.decision());
             });
+            let attack = if hostile {
+                let o = observe_with_rules(&rules, &sim.game, actor).unwrap();
+                let targets = tactics::action_options(&rules, &o)
+                    .iter()
+                    .filter_map(|f| match &f.choices {
+                        ActionFamily::Attack(a) => Some(a.targets.len()),
+                        _ => None,
+                    })
+                    .sum::<usize>();
+                let time = micros(iterations, || {
+                    black_box(tactics::action_options(&rules, &o));
+                });
+                format!(",{targets},{time:.3}")
+            } else {
+                String::new()
+            };
             let observation = micros(iterations, || {
                 black_box(observe(&sim.rules, &sim.game, actor).unwrap());
             });
@@ -92,7 +129,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let refresh = micros(iterations, || refresh_visibility(&rules, &mut sim.game));
             assert_eq!(rng, sim.game.rng, "queries/visibility must not consume RNG");
             println!(
-                "{width},{height},{added},{},{},{legal},{decision:.3},{observation:.3},{refresh:.3},{snapshot:.3}",
+                "{width},{height},{added},{},{},{legal},{decision:.3},{observation:.3},{refresh:.3},{snapshot:.3}{attack}",
                 sim.game.units.len(),
                 sim.game.players.get(actor).unwrap().known_plots.len()
             );
