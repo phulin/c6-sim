@@ -126,6 +126,9 @@ pub struct Observation {
     /// Public match settings shared by every player.
     #[serde(default, skip_serializing_if = "VictoryConditions::all_enabled")]
     pub victory_conditions: VictoryConditions,
+    /// The resolved turn limit, if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_limit: Option<u32>,
     pub width: u32,
     pub height: u32,
     pub wrap_x: bool,
@@ -546,6 +549,7 @@ fn observe_base(
         player_id,
         turn: game.turn,
         victory_conditions: game.world.victory_conditions.clone(),
+        turn_limit: game.world.finite_turn_limit().map(std::num::NonZeroU32::get),
         width: game.board.width,
         height: game.board.height,
         wrap_x: game.board.wrap_x,

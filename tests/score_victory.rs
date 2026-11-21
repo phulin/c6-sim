@@ -10,9 +10,10 @@ use c6_sim::{
         City, District, Game, Phase, Player, PlayerKind, Religion, Unit, Victory,
         VictoryConditions, VictoryKind,
     },
+    policy::run_self_play_with_action_budget,
     production::ConstructionStatus,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, TurnLimitMode, new_game},
     space_race::{EXPEDITION_DESTINATION, Expedition, SpaceRacePhase},
     systems::{ScoreBreakdown, score_breakdown, victories},
     tactics::{self, PillageTarget},
@@ -294,6 +295,11 @@ fn end_turn_stores_score_winner_at_the_round_limit() {
         (winner.player, winner.kind, winner.turn),
         (A, VictoryKind::Score, 2)
     );
+    sim.game.world.winner.as_mut().unwrap().turn = 1;
+    assert!(matches!(
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()),
+        Err(Error::Snapshot(msg)) if msg.contains("Score Victory requires reaching the turn limit")
+    ));
 }
 
 #[test]
@@ -385,10 +391,20 @@ fn absent_settings_preserve_all_enabled_config_snapshot_and_observation() {
     assert_eq!(loaded.snapshot_json().unwrap(), json);
 
     let frame = sim.decision_frame().unwrap();
-    let observation_json = serde_json::to_value(frame.observation()).unwrap();
+    assert_eq!(
+        frame.observation().turn_limit,
+        Some(match_config().turn_limit)
+    );
+    let mut observation_json = serde_json::to_value(frame.observation()).unwrap();
     assert!(observation_json.get("victory_conditions").is_none());
+    assert_eq!(observation_json["turn_limit"], match_config().turn_limit);
+    observation_json
+        .as_object_mut()
+        .unwrap()
+        .remove("turn_limit");
     let observation: Observation = serde_json::from_value(observation_json).unwrap();
     assert_eq!(observation.victory_conditions, VictoryConditions::default());
+    assert_eq!(observation.turn_limit, None);
 }
 
 #[test]
@@ -463,6 +479,140 @@ fn enabled_victory_takes_precedence_at_the_limit_with_score_disabled() {
         (winner.player, winner.kind, winner.turn),
         (A, VictoryKind::Diplomacy, 2)
     );
+}
+
+#[test]
+fn no_turn_limit_disables_score_and_keeps_other_victories_after_turn_500() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut config = match_config();
+    config.set_turn_limit_mode(TurnLimitMode::NoTurnLimit);
+    let config_json = serde_json::to_string(&config).unwrap();
+    let config: GameConfig = serde_json::from_str(&config_json).unwrap();
+    assert_eq!(config.turn_limit_mode(), Ok(TurnLimitMode::NoTurnLimit));
+    assert!(
+        new_game(
+            &rules,
+            GameConfig {
+                turn_limit: 2,
+                ..config.clone()
+            }
+        )
+        .is_err()
+    );
+    let mut game = new_game(&rules, config).unwrap();
+    assert_eq!(game.world.finite_turn_limit(), None);
+    assert_eq!(
+        game.world.victory_conditions,
+        VictoryConditions::from_enabled(
+            VictoryKind::ALL
+                .into_iter()
+                .filter(|&kind| kind != VictoryKind::Score)
+        )
+    );
+    game.turn = 500;
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    assert_eq!(sim.decision_frame().unwrap().observation().turn_limit, None);
+    end_first_activation(&mut sim, A);
+    let report = end_first_activation(&mut sim, B);
+    assert_eq!((report.round, report.next_player), (501, Some(A)));
+    assert!(victories(&rules, &sim.game).is_empty());
+
+    let json = sim.snapshot_json().unwrap();
+    let mut invalid: serde_json::Value = serde_json::from_str(&json).unwrap();
+    invalid["game"]["world"]["victory_conditions"] =
+        serde_json::to_value(VictoryConditions::default()).unwrap();
+    assert!(matches!(
+        Simulator::from_snapshot_json(rules.clone(), &invalid.to_string()),
+        Err(Error::Snapshot(msg)) if msg.contains("No Turn Limit requires Score Victory to be disabled")
+    ));
+    let mut invalid: serde_json::Value = serde_json::from_str(&json).unwrap();
+    invalid["game"]["phase"] = "Finished".into();
+    assert!(matches!(
+        Simulator::from_snapshot_json(rules.clone(), &invalid.to_string()),
+        Err(Error::Snapshot(msg)) if msg.contains("phase inconsistent")
+    ));
+    let mut resumed = Simulator::from_snapshot_json(rules, &json).unwrap();
+    assert_eq!(resumed.snapshot_json().unwrap(), json);
+    resumed
+        .game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .diplomatic_victory_points = 20;
+    let summary = run_self_play_with_action_budget(&mut resumed, 64).unwrap();
+    assert!(summary.finished);
+    let winner = summary.winner.unwrap();
+    assert_eq!(
+        (winner.player, winner.kind, winner.turn),
+        (A, VictoryKind::Diplomacy, 501)
+    );
+}
+
+#[test]
+fn cli_saves_the_resolved_limit_and_resumes_after_an_action_budget() {
+    let binary = std::path::Path::new(env!("CARGO_BIN_EXE_c6-sim"));
+    let snapshot = binary.with_file_name(format!("test-turn-limit-{}.json", std::process::id()));
+    for (mode, resolved, score) in [("speed", 250, true), ("500", 500, true), ("none", 0, false)] {
+        let output = std::process::Command::new(binary)
+            .args([
+                "--turns",
+                mode,
+                "--game-speed",
+                "online",
+                "--victories",
+                "score",
+                "--action-budget",
+                "1",
+                "--json",
+                "--save",
+            ])
+            .arg(&snapshot)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let batch: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(batch["games"][0]["actions"], 1);
+        assert_eq!(batch["games"][0]["finished"], false);
+        assert_eq!(batch["games"][0]["winner"], serde_json::Value::Null);
+        let src = std::fs::read_to_string(&snapshot).unwrap();
+        let game = Simulator::from_snapshot_json(Arc::new(Ruleset::stock()), &src)
+            .unwrap()
+            .game;
+        assert_eq!(game.world.turn_limit, resolved);
+        assert_eq!(
+            game.world.victory_conditions.is_enabled(VictoryKind::Score),
+            score
+        );
+        let output = std::process::Command::new(binary)
+            .args(["--action-budget", "2", "--json", "--load"])
+            .arg(&snapshot)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&snapshot).unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let batch: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(batch["games"][0]["actions"], 2);
+        assert_eq!(batch["games"][0]["finished"], false);
+    }
+    for args in [
+        ["--turns", "0", "--json", "--benchmark"],
+        ["--load", "saved.json", "--turns", "none"],
+    ] {
+        let output = std::process::Command::new(binary)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--turns"));
+    }
 }
 
 #[test]

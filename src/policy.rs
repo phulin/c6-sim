@@ -406,10 +406,31 @@ pub struct ArenaSummary {
 /// Seeds come from the persisted policy stream at each activation; activation-boundary resumes reproduce.
 /// Mid-activation snapshots preserve gameplay, but not an external policy's private history.
 pub fn run_self_play(sim: &mut Simulator) -> Result<ArenaSummary, String> {
+    run_self_play_inner(sim, None)
+}
+
+/// Run at most `action_budget` actions without changing the match's turn limit or victory rules.
+pub fn run_self_play_with_action_budget(
+    sim: &mut Simulator,
+    action_budget: u64,
+) -> Result<ArenaSummary, String> {
+    run_self_play_inner(sim, Some(action_budget))
+}
+
+fn run_self_play_inner(
+    sim: &mut Simulator,
+    action_budget: Option<u64>,
+) -> Result<ArenaSummary, String> {
+    let safety_limit = sim.game.world.finite_turn_limit().map(|limit| {
+        u64::from(limit.get())
+            .saturating_add(1)
+            .saturating_mul(sim.game.players.len() as u64)
+            .saturating_mul(512)
+    });
     let mut policies: BTreeMap<PlayerId, Box<dyn Policy>> = BTreeMap::new();
     let mut activation = None;
     let mut actions = 0u64;
-    loop {
+    while action_budget.is_none_or(|budget| actions < budget) {
         let frame = match sim.decision_frame() {
             Ok(frame) => frame,
             Err(Error::GameOver) => break,
@@ -438,12 +459,7 @@ pub fn run_self_play(sim: &mut Simulator) -> Result<ArenaSummary, String> {
             })?;
         sim.execute(player, command).map_err(|e| e.to_string())?;
         actions += 1;
-        if actions
-            > u64::from(sim.game.world.turn_limit)
-                .saturating_add(1)
-                .saturating_mul(sim.game.players.len() as u64)
-                .saturating_mul(512)
-        {
+        if safety_limit.is_some_and(|limit| actions > limit) {
             return Err("self-play action safety limit reached".into());
         }
     }

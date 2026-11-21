@@ -3,14 +3,14 @@ use c6_sim::{
     content::stock_ruleset,
     engine::Simulator,
     model::{VictoryConditions, VictoryKind},
-    policy::{ArenaSummary, run_self_play},
-    setup::{GameConfig, new_game, new_game_with_roster},
+    policy::{ArenaSummary, run_self_play, run_self_play_with_action_budget},
+    setup::{GameConfig, TurnLimitMode, new_game, new_game_with_roster},
 };
 use serde::Serialize;
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 const HELP: &str = "c6-sim: approximate Civilization-inspired self-play\n\
-Usage: c6-sim [--seed N] [--turns N] [--width N] [--height N]\n\
+Usage: c6-sim [--seed N] [--turns speed|N|none] [--width N] [--height N]\n\
               [--game-speed online|quick|standard|epic|marathon]\n\
               [--disaster-intensity 0|1|2|3|4]\n\
               [--map-profile continents|pangaea|island-plates]\n\
@@ -22,9 +22,12 @@ Usage: c6-sim [--seed N] [--turns N] [--width N] [--height N]\n\
               [--monopolies-and-corporations]\n\
               [--civilizations KEYS] [--leaders KEYS] [--profile gs|standard]\n\
               [--list-civilizations] [--list-leaders]\n\
-              [--games N] [--json] [--load FILE] [--save FILE] [--benchmark]\n\
+              [--games N] [--action-budget N] [--json] [--load FILE] [--save FILE] [--benchmark]\n\
 Major players use placeholder random policies; NPCs use simple deliberate strategies.\n\
 --json emits a summary; --save writes the full versioned simulator snapshot.\n\
+--turns sets the turn limit for a new game. By Game Speed (speed) is the default.\n\
+Use a positive number for Custom or none for No Turn Limit, which disables Score Victory.\n\
+--action-budget stops self-play after N actions per game and can save an unfinished match.\n\
 --victories selects enabled conditions for a new game (default all).\n\
 TYPES is a comma-separated list of domination, science, culture, religious, diplomatic, score.\n\
 --disaster-intensity sets natural disaster frequency and severity for a new game.\n\
@@ -35,6 +38,7 @@ This is an approximate standalone model; it does not load Civilization VI saves.
 struct Args {
     config: GameConfig,
     games: u32,
+    action_budget: Option<u64>,
     json: bool,
     load: Option<PathBuf>,
     save: Option<PathBuf>,
@@ -71,6 +75,7 @@ fn parse() -> Result<Option<Args>, String> {
     let mut out = Args {
         config: GameConfig::default(),
         games: 1,
+        action_budget: None,
         json: false,
         load: None,
         save: None,
@@ -86,6 +91,7 @@ fn parse() -> Result<Option<Args>, String> {
     let mut rainfall = None;
     let mut victory_conditions = None;
     let mut game_speed = None;
+    let mut turn_limit_mode = None;
     let mut disaster_intensity = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -96,6 +102,26 @@ fn parse() -> Result<Option<Args>, String> {
         match arg.as_str() {
             "--game-speed" => {
                 game_speed = Some(args.next().ok_or("missing game speed")?.parse()?);
+            }
+            "--turns" => {
+                let value = args.next().ok_or("missing value for --turns")?;
+                turn_limit_mode = Some(match value.as_str() {
+                    "speed" => TurnLimitMode::ByGameSpeed,
+                    "none" => TurnLimitMode::NoTurnLimit,
+                    _ => TurnLimitMode::Custom(
+                        value
+                            .parse()
+                            .map_err(|_| "--turns requires speed, a positive u32, or none")?,
+                    ),
+                });
+            }
+            "--action-budget" => {
+                let value = args.next().ok_or("missing value for --action-budget")?;
+                out.action_budget = Some(
+                    value
+                        .parse()
+                        .map_err(|_| "--action-budget requires a nonnegative u64")?,
+                );
             }
             "--disaster-intensity" => {
                 disaster_intensity = Some(
@@ -154,8 +180,8 @@ fn parse() -> Result<Option<Args>, String> {
                     }
                 }
             }
-            "--seed" | "--turns" | "--width" | "--height" | "--players" | "--city-states"
-            | "--games" | "--load" | "--save" | "--barbarians" | "--tribal-villages" => {
+            "--seed" | "--width" | "--height" | "--players" | "--city-states" | "--games"
+            | "--load" | "--save" | "--barbarians" | "--tribal-villages" => {
                 let v = args
                     .next()
                     .ok_or_else(|| format!("missing value for {arg}"))?;
@@ -190,7 +216,6 @@ fn parse() -> Result<Option<Args>, String> {
                 let number =
                     u32::try_from(number).map_err(|_| format!("{arg} exceeds u32 range"))?;
                 match arg.as_str() {
-                    "--turns" => out.config.turn_limit = number,
                     "--width" => out.config.width = number,
                     "--height" => out.config.height = number,
                     "--players" => out.config.major_players = number,
@@ -219,6 +244,12 @@ fn parse() -> Result<Option<Args>, String> {
             return Err("--game-speed only applies to new games".into());
         }
         out.config.game_speed = speed;
+    }
+    if let Some(mode) = turn_limit_mode {
+        if out.load.is_some() {
+            return Err("--load uses the saved turn limit. --turns applies to new games".into());
+        }
+        out.config.set_turn_limit_mode(mode);
     }
     if let Some(intensity) = disaster_intensity {
         if out.load.is_some() {
@@ -394,7 +425,11 @@ fn run() -> Result<(), String> {
             };
             Simulator::new(rules.clone(), game).map_err(|e| e.to_string())?
         };
-        summaries.push(run_self_play(&mut sim)?);
+        let summary = match args.action_budget {
+            Some(budget) => run_self_play_with_action_budget(&mut sim, budget)?,
+            None => run_self_play(&mut sim)?,
+        };
+        summaries.push(summary);
         if let Some(path) = &args.save {
             std::fs::write(path, sim.snapshot_json().map_err(|e| e.to_string())?)
                 .map_err(|e| format!("{}: {e}", path.display()))?;

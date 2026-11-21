@@ -2,6 +2,7 @@
 //! research layouts use gameplay RNG after existing setup generation.
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
+use std::num::NonZeroU32;
 
 mod game_speed;
 mod map_options;
@@ -10,6 +11,15 @@ pub use crate::environment::DisasterIntensity;
 pub use game_speed::GameSpeed;
 pub use map_options::{Rainfall, Temperature, WorldAge};
 pub use map_profiles::MapProfile;
+
+/// The Turn Limit option selected for a new game.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TurnLimitMode {
+    #[default]
+    ByGameSpeed,
+    Custom(NonZeroU32),
+    NoTurnLimit,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameConfig {
@@ -39,7 +49,12 @@ pub struct GameConfig {
     pub tribal_villages: bool,
     #[serde(default)]
     pub monopolies_and_corporations: bool,
+    /// A positive custom limit. Zero selects the Game Speed limit unless `no_turn_limit` is set.
+    #[serde(default)]
     pub turn_limit: u32,
+    /// Selects No Turn Limit. Requires `turn_limit` to be zero.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_turn_limit: bool,
     #[serde(default, skip_serializing_if = "VictoryConditions::all_enabled")]
     pub victory_conditions: VictoryConditions,
 }
@@ -66,9 +81,29 @@ impl Default for GameConfig {
             barbarians: true,
             tribal_villages: default_tribal_villages(),
             monopolies_and_corporations: false,
-            turn_limit: 500,
+            turn_limit: 0,
+            no_turn_limit: false,
             victory_conditions: VictoryConditions::default(),
         }
+    }
+}
+
+impl GameConfig {
+    pub fn turn_limit_mode(&self) -> Result<TurnLimitMode, &'static str> {
+        match (NonZeroU32::new(self.turn_limit), self.no_turn_limit) {
+            (None, false) => Ok(TurnLimitMode::ByGameSpeed),
+            (Some(limit), false) => Ok(TurnLimitMode::Custom(limit)),
+            (None, true) => Ok(TurnLimitMode::NoTurnLimit),
+            (Some(_), true) => Err("custom turn limit conflicts with No Turn Limit"),
+        }
+    }
+
+    pub fn set_turn_limit_mode(&mut self, mode: TurnLimitMode) {
+        self.turn_limit = match mode {
+            TurnLimitMode::Custom(limit) => limit.get(),
+            TurnLimitMode::ByGameSpeed | TurnLimitMode::NoTurnLimit => 0,
+        };
+        self.no_turn_limit = mode == TurnLimitMode::NoTurnLimit;
     }
 }
 
@@ -217,7 +252,7 @@ pub fn new_game(rules: &Ruleset, config: GameConfig) -> Result<Game, String> {
 /// Default setup chooses distinct catalog identities in stable key order.
 pub fn new_game_with_roster(
     rules: &Ruleset,
-    config: GameConfig,
+    mut config: GameConfig,
     roster: &[crate::civilization::CivilizationSelection],
 ) -> Result<Game, String> {
     if roster.len() != config.major_players as usize {
@@ -240,10 +275,20 @@ pub fn new_game_with_roster(
         || config.major_players == 0
         || count > 64
         || count.saturating_mul(25) > area
-        || config.turn_limit == 0
     {
-        return Err("map requires dimensions >=8, <=1,000,000 plots, 1..64 players, 25 plots/player, and positive turn limit".into());
+        return Err(
+            "map requires dimensions >=8, <=1,000,000 plots, 1..64 players, and 25 plots/player"
+                .into(),
+        );
     }
+    let turn_limit = match config.turn_limit_mode()? {
+        TurnLimitMode::ByGameSpeed => config.game_speed.default_turn_limit(),
+        TurnLimitMode::Custom(limit) => limit.get(),
+        TurnLimitMode::NoTurnLimit => {
+            config.victory_conditions.disable(VictoryKind::Score);
+            0
+        }
+    };
     rules.units.get("settler").ok_or("rules missing settler")?;
     let warrior = rules.units.get("warrior").ok_or("rules missing warrior")?;
     if config.monopolies_and_corporations {
@@ -401,7 +446,7 @@ pub fn new_game_with_roster(
         diplomacy: Diplomacy::default(),
         trade_routes: Store::new(),
         world: World {
-            turn_limit: config.turn_limit,
+            turn_limit,
             victory_conditions: config.victory_conditions,
             ..World::default()
         },

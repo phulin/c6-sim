@@ -6,13 +6,23 @@ Victory by default. Set `GameConfig::victory_conditions` with
 list of conditions, such as `--victories science,diplomatic,score`. The CLI
 accepts `all`, `none`, or any selection of `domination`, `science`, `culture`,
 `religious`, `diplomatic`, and `score`. Snapshots preserve the selected
-conditions, and policy observations include them. [Gathering Storm Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/concepts/victory_1/)
+conditions, and policy observations include them and any finite turn limit. [Gathering Storm Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/concepts/victory_1/)
 
 At the configured turn limit, the simulator awards Score Victory to the highest
 scoring living major civilization if Score Victory is enabled and no other
 enabled victory condition is satisfied. When Score Victory is disabled and no
 enabled victory condition is satisfied, the match ends without a winner at
-the limit.
+the limit. With No Turn Limit, the simulator disables Score Victory at setup
+and continues checking the other enabled victory conditions as play progresses.
+See [Game Speed](game-speed.md) for the Turn Limit setup modes.
+
+The CLI's optional `--action-budget N` caps the actions in each self-play run.
+A run that stops while decisions remain reports `finished: false` and can save
+a resumable snapshot with `--save`. Zero actions saves the starting or loaded
+position. The budget leaves the saved turn limit and victory conditions intact.
+Resuming mid-activation recreates the self-play policy for that activation.
+Unlimited matches without an action budget can continue indefinitely. Finite
+matches also retain a self-play safety guard that reports an error if exceeded.
 
 A major civilization that is alive with a starting settler can qualify before
 founding a city. Scoring applies to individual major civilizations.

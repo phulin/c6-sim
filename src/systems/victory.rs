@@ -77,7 +77,7 @@ pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
     }
     if enabled(VictoryKind::Score)
         && result.is_empty()
-        && game.turn >= game.world.turn_limit
+        && game.world.turn_limit_reached(game.turn)
         && let Some((id, _)) = majors
             .iter()
             .filter_map(|(id, _)| score_breakdown(rules, game, *id).map(|score| (*id, score)))

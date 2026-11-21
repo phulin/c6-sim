@@ -2,15 +2,19 @@
 
 Select a speed for new games with `--game-speed online|quick|standard|epic|marathon` or the library's `GameConfig.game_speed` field. The presets use these cost and duration percentages. [Official game setup manual](https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf) · [Civilization Wiki speed overview](https://civilization.fandom.com/wiki/Speed_(Civ6))
 
-| Game Speed | Percentage of Standard |
-| --- | ---: |
-| Online | 50% |
-| Quick | 67% |
-| Standard (default) | 100% |
-| Epic | 150% |
-| Marathon | 300% |
+| Game Speed | Percentage of Standard | Turn limit By Game Speed |
+| --- | ---: | ---: |
+| Online | 50% | 250 |
+| Quick | 67% | 330 |
+| Standard (default) | 100% | 500 |
+| Epic | 150% | 750 |
+| Marathon | 300% | 1500 |
 
 The snapshot stores the resolved percentage in `game.systems.environment.speed_percent`. Standard keeps the historic zero encoding, which resolves to 100%. Valid hand-authored percentages still work. Loading uses the saved value and rejects an explicit `--game-speed` option.
+
+New games default to By Game Speed (`--turns speed`). Custom (`--turns N`) sets a positive limit in turns at any speed. No Turn Limit (`--turns none`) disables Score Victory. Library callers can select these modes with `GameConfig::set_turn_limit_mode` and `setup::TurnLimitMode`, or set a positive `GameConfig.turn_limit` for a Custom limit. [Civilization Wiki advanced setup](https://civilization.fandom.com/wiki/Starting_a_new_game_(Civ6)#Advanced_Setup)
+
+Snapshots store the resolved limit in `game.world.turn_limit` as a positive number of turns or zero for No Turn Limit. Loading uses the saved limit and rejects an explicit `--turns` option. `World::finite_turn_limit()` and policy observations expose the limit as optional.
 
 Technology and civic prices combine the speed and world-era percentages, round down once, and have a minimum of one. This applies to seeded Future-era layouts and repeatable research. Eurekas and Inspirations calculate their credit from that price, and previously invested work and ordinary income keep their original amounts. See [research investment](research-progress.md) for completion, overflow, and scripted grants.
 
@@ -24,4 +28,4 @@ Ordinary city Gold and Faith purchases of units and buildings scale the existing
 
 Religious units, Rock Bands, and Naturalists account for speed in their respective Faith purchase formulas. For Naturalists, Game Speed scales the base price and the increase per previous purchase before applying the government discount and land-unit cost modifier. Tile purchases use their existing Gold pricing.
 
-Border growth, per-turn yields, unit movement, and calendar progression are outside this speed model. An explicit `--turns` limit is measured in turns at every speed, and the default limit stays 500.
+Border growth, per-turn yields, unit movement, and calendar progression are outside this speed model.

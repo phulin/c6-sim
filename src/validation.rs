@@ -187,9 +187,11 @@ fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
     Ok(())
 }
 fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    require(game.turn > 0, "turn must be positive")?;
     require(
-        game.turn > 0 && game.world.turn_limit > 0,
-        "turn and turn limit must be positive",
+        game.world.finite_turn_limit().is_some()
+            || !game.world.victory_conditions.is_enabled(VictoryKind::Score),
+        "No Turn Limit requires Score Victory to be disabled",
     )?;
     require(
         game.players
@@ -206,8 +208,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
         Phase::Finished => {
             game.world.winner.is_some()
                 || !has_alive_major
-                || (game.turn >= game.world.turn_limit
-                    && !game.world.victory_conditions.is_enabled(VictoryKind::Score))
+                || game.world.turn_limit_reached_without_score(game.turn)
         }
     };
     require(
@@ -540,6 +541,10 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
         require(
             game.world.victory_conditions.is_enabled(w.kind),
             "winner uses a disabled victory condition",
+        )?;
+        require(
+            w.kind != VictoryKind::Score || game.world.turn_limit_reached(w.turn),
+            "Score Victory requires reaching the turn limit",
         )?;
     }
     for &key in game.diplomacy.relations.keys() {

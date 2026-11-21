@@ -7,7 +7,7 @@ use c6_sim::{
     query,
     research::{self, ResearchKind},
     rules::Ruleset,
-    setup::{GameConfig, GameSpeed, new_game},
+    setup::{GameConfig, GameSpeed, TurnLimitMode, new_game},
     trade::{self, TradeRoute},
 };
 
@@ -27,14 +27,21 @@ fn presets_set_the_saved_scale_and_preserve_the_explicit_turn_limit() {
     );
     assert_eq!(original.systems.environment.speed_percent, 0);
 
-    for (name, speed, percent) in [
-        ("online", GameSpeed::Online, 50),
-        ("quick", GameSpeed::Quick, 67),
-        ("standard", GameSpeed::Standard, 100),
-        ("epic", GameSpeed::Epic, 150),
-        ("marathon", GameSpeed::Marathon, 300),
+    for (name, speed, percent, limit) in [
+        ("online", GameSpeed::Online, 50, 250),
+        ("quick", GameSpeed::Quick, 67, 330),
+        ("standard", GameSpeed::Standard, 100, 500),
+        ("epic", GameSpeed::Epic, 150, 750),
+        ("marathon", GameSpeed::Marathon, 300, 1500),
     ] {
         assert_eq!(name.parse(), Ok(speed));
+        let by_speed = GameConfig {
+            game_speed: speed,
+            ..GameConfig::default()
+        };
+        assert_eq!(by_speed.turn_limit_mode(), Ok(TurnLimitMode::ByGameSpeed));
+        let by_speed = new_game(&rules, by_speed).unwrap();
+        assert_eq!(by_speed.world.turn_limit, limit);
         let chosen = GameConfig {
             game_speed: speed,
             ..config.clone()

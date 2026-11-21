@@ -1,6 +1,7 @@
 use crate::{hex::Board, ids::*, modifier::Modifier, rng::RngStreams, store::Store};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
 pub type Key = String;
 /// Explicit rule metadata independent of custom board dimensions and roster size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -615,10 +616,27 @@ pub struct World {
     pub climate: i32,
     pub co2: i32,
     pub winner: Option<Victory>,
+    /// Resolved match limit. Zero represents No Turn Limit in snapshots.
     pub turn_limit: u32,
     #[serde(default, skip_serializing_if = "VictoryConditions::all_enabled")]
     pub victory_conditions: VictoryConditions,
 }
+
+impl World {
+    pub fn finite_turn_limit(&self) -> Option<NonZeroU32> {
+        NonZeroU32::new(self.turn_limit)
+    }
+
+    pub fn turn_limit_reached(&self, turn: u32) -> bool {
+        self.finite_turn_limit()
+            .is_some_and(|limit| turn >= limit.get())
+    }
+
+    pub(crate) fn turn_limit_reached_without_score(&self, turn: u32) -> bool {
+        self.turn_limit_reached(turn) && !self.victory_conditions.is_enabled(VictoryKind::Score)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum VictoryKind {
     Domination,
@@ -658,6 +676,10 @@ impl VictoryConditions {
 
     pub fn is_enabled(&self, kind: VictoryKind) -> bool {
         self.0.contains(&kind)
+    }
+
+    pub(crate) fn disable(&mut self, kind: VictoryKind) {
+        self.0.remove(&kind);
     }
 
     pub fn all_enabled(&self) -> bool {

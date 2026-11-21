@@ -25,6 +25,17 @@ impl GameSpeed {
         }
     }
 
+    /// Turn limit for the By Game Speed setup option.
+    pub const fn default_turn_limit(self) -> u32 {
+        match self {
+            Self::Online => 250,
+            Self::Quick => 330,
+            Self::Standard => 500,
+            Self::Epic => 750,
+            Self::Marathon => 1500,
+        }
+    }
+
     pub(super) fn is_standard(&self) -> bool {
         *self == Self::Standard
     }
