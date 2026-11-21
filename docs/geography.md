@@ -6,6 +6,18 @@ This module implements the 34 ordinary natural wonders available with Gathering 
 
 The map script uses connected land components and splits large landmasses into two seeded Voronoi regions. This approximates map geography; continent identities and same/different-continent queries are authoritative gameplay state. A smaller island receives its own identity. Placement uses only the map RNG, performs a bounded deterministic search for legal footprints, and can place fewer wonders when the selected habitats have no legal positions. The general land/desert/tundra/coastal/ocean/lake habitat restrictions are implemented; the official map generator's detailed latitude, surrounding-terrain, cliff-edge and exclusion-distance rules are not reproduced. Setup reserves every balanced land starting center and its first ring from generated wonder footprints, including the original land fallback for ocean-start civilizations. This prevents lake wonders from turning a balanced neighboring land plot into Coast. The reservations are transient setup inputs; explicit `place_wonder` calls keep their ordinary placement rules. No arbitrary tile or unit is destroyed to force placement.
 
+## Map generation profiles
+
+Select a new-game profile with `--map-profile` or the `map_profile` field on `GameConfig`. The settings use familiar map names with independent, seeded approximations. [Civilization VI manual, page 15](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf#page=15)
+
+| Profile | Land generation |
+|---|---|
+| `continents` | The original simulator generator and default. It smooths a seeded land mask and preserves the existing seed-to-map and RNG sequence. |
+| `pangaea` | One main landmass grows outward along hex edges from a seeded core. The top and bottom rows remain water. |
+| `island-plates` | Seeded chains grow separate islands of varying sizes. Each chain can shift horizontally around the wrapping map, and at least one water tile separates adjoining islands. |
+
+All profiles share latitude-based terrain, resources, balanced starts, cliffs, wonders and NPC placement. Pangaea and Island Plates require all-land first rings so start balancing preserves their water channels. If a map and seed cannot fit the requested starts four hexes apart, setup returns an error. The profile controls landmass generation independently of the `--map-size` rules category and the board's width and height. Snapshots store the generated board and RNG states for resuming play.
+
 ## Natural wonders
 
 All tile yields use hundredths internally. Adjacent grants stack for each adjacent tile of the instance. Torres del Paine doubles the underlying terrain/hill contribution once, excluding feature/resource/improvement contributions. The atomic-era Eye of the Sahara upgrade is checked against the world era.

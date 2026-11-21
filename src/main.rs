@@ -10,6 +10,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 const HELP: &str = "c6-sim: approximate Civilization-inspired self-play\n\
 Usage: c6-sim [--seed N] [--turns N] [--width N] [--height N]\n\
+              [--map-profile continents|pangaea|island-plates]\n\
               [--map-size duel|tiny|small|standard|large|huge] [--max-religions N]\n\
               [--players N] [--city-states N] [--barbarians true|false] [--tribal-villages true|false]\n\
               [--civilizations KEYS] [--leaders KEYS] [--profile gs|standard]\n\
@@ -44,6 +45,7 @@ fn parse() -> Result<Option<Args>, String> {
         list_civilizations: false,
         list_leaders: false,
     };
+    let mut map_profile = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
@@ -51,6 +53,9 @@ fn parse() -> Result<Option<Args>, String> {
             return Ok(None);
         }
         match arg.as_str() {
+            "--map-profile" => {
+                map_profile = Some(args.next().ok_or("missing map profile")?.parse()?);
+            }
             "--map-size" => out.config.map_size = args.next().ok_or("missing map size")?.parse()?,
             "--max-religions" => {
                 out.config.max_religions = Some(
@@ -143,6 +148,12 @@ fn parse() -> Result<Option<Args>, String> {
     }
     if out.load.is_some() && (out.civilizations.is_some() || out.leaders.is_some()) {
         return Err("--load uses the saved roster; roster flags only apply to new games".into());
+    }
+    if let Some(profile) = map_profile {
+        if out.load.is_some() {
+            return Err("--map-profile only applies to new games".into());
+        }
+        out.config.map_profile = profile;
     }
     Ok(Some(out))
 }

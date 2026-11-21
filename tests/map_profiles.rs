@@ -1,0 +1,239 @@
+use c6_sim::{
+    engine::Simulator,
+    hex::Board,
+    model::{Game, PlayerKind, Terrain},
+    query::{is_water, tile_yields},
+    rules::Ruleset,
+    setup::{GameConfig, MapProfile, new_game},
+};
+use std::{collections::VecDeque, process::Command, sync::Arc};
+
+fn land_components(board: &Board) -> Vec<usize> {
+    let mut unvisited: Vec<_> = board.plots.iter().map(|plot| !is_water(plot)).collect();
+    let mut sizes = Vec::new();
+    for id in board.ids() {
+        if !std::mem::take(&mut unvisited[id.0 as usize]) {
+            continue;
+        }
+        let mut frontier = VecDeque::from([id]);
+        let mut size = 0;
+        while let Some(plot) = frontier.pop_front() {
+            size += 1;
+            for next in board.neighbors(plot) {
+                if std::mem::take(&mut unvisited[next.0 as usize]) {
+                    frontier.push_back(next);
+                }
+            }
+        }
+        sizes.push(size);
+    }
+    sizes.sort_unstable_by(|a, b| b.cmp(a));
+    sizes
+}
+
+fn assert_balanced_starts(rules: &Ruleset, game: &Game, count: usize) {
+    let mut starts = Vec::new();
+    for (_, player) in game
+        .players
+        .iter()
+        .filter(|(_, p)| p.kind != PlayerKind::Barbarian)
+    {
+        let start = game.units.get(player.units[0]).unwrap().plot;
+        assert!(game.board.has_river(start));
+        assert!(tile_yields(rules, game, start).food >= 200);
+        assert!(
+            std::iter::once(start)
+                .chain(game.board.neighbors(start))
+                .all(|p| {
+                    game.board.get(p).unwrap().terrain == Terrain::Grassland
+                        && c6_sim::geography::natural_wonder_at(game, p).is_none()
+                })
+        );
+        assert!(
+            starts
+                .iter()
+                .all(|&p| game.board.distance(start, p).unwrap() >= 4)
+        );
+        starts.push(start);
+    }
+    assert_eq!(starts.len(), count);
+}
+
+#[test]
+fn seeded_profiles_have_distinct_topology_and_preserve_balanced_starts() {
+    let rules = Ruleset::stock();
+    for seed in [1, 9, 42] {
+        let pangaea = new_game(
+            &rules,
+            GameConfig {
+                seed,
+                map_profile: MapProfile::Pangaea,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let island_plates = new_game(
+            &rules,
+            GameConfig {
+                seed,
+                map_profile: MapProfile::IslandPlates,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let pangaea_sizes = land_components(&pangaea.board);
+        let island_sizes = land_components(&island_plates.board);
+        assert!(
+            pangaea_sizes[0] * 100 >= pangaea_sizes.iter().sum::<usize>() * 95,
+            "seed {seed}: {pangaea_sizes:?}"
+        );
+        assert!(
+            island_sizes.len() >= 4 && island_sizes[0] * 4 <= island_sizes.iter().sum::<usize>(),
+            "seed {seed}: {island_sizes:?}"
+        );
+        for game in [&pangaea, &island_plates] {
+            assert!(game.board.plots.iter().any(|p| p.terrain == Terrain::Coast));
+            assert!(game.board.plots.iter().any(|p| p.terrain == Terrain::Ocean));
+            assert_balanced_starts(&rules, game, 7);
+        }
+    }
+}
+
+#[test]
+fn profiles_use_only_the_map_stream_and_generated_games_round_trip() {
+    let rules = Arc::new(Ruleset::stock());
+    let base = new_game(&rules, GameConfig::default()).unwrap();
+    for map_profile in [MapProfile::Pangaea, MapProfile::IslandPlates] {
+        let config = GameConfig {
+            map_profile,
+            ..GameConfig::default()
+        };
+        let first = new_game(&rules, config.clone()).unwrap();
+        let again = new_game(&rules, config.clone()).unwrap();
+        let different_seed = new_game(&rules, GameConfig { seed: 7, ..config }).unwrap();
+        assert_eq!(first.rng.gameplay, base.rng.gameplay);
+        assert_eq!(first.rng.policy, base.rng.policy);
+        assert_ne!(first.rng.map, base.rng.map);
+        assert_eq!(first.research_layout, base.research_layout);
+        assert!(
+            first
+                .board
+                .plots
+                .iter()
+                .zip(&different_seed.board.plots)
+                .any(|(a, b)| is_water(a) != is_water(b))
+        );
+        let initial = Simulator::new(rules.clone(), first)
+            .unwrap()
+            .snapshot_json()
+            .unwrap();
+        let repeat = Simulator::new(rules.clone(), again)
+            .unwrap()
+            .snapshot_json()
+            .unwrap();
+        assert_eq!(initial, repeat);
+        let restored = Simulator::from_snapshot_json(rules.clone(), &initial).unwrap();
+        assert_eq!(restored.snapshot_json().unwrap(), initial);
+    }
+}
+
+#[test]
+fn profiles_validate_dimensions_and_fit_tiny_and_rectangular_custom_maps() {
+    let rules = Ruleset::stock();
+    for map_profile in [MapProfile::Pangaea, MapProfile::IslandPlates] {
+        let too_small = new_game(
+            &rules,
+            GameConfig {
+                map_profile,
+                width: 7,
+                height: 8,
+                major_players: 1,
+                city_states: 0,
+                ..GameConfig::default()
+            },
+        );
+        assert!(too_small.unwrap_err().contains("dimensions >=8"));
+        let crowded = new_game(
+            &rules,
+            GameConfig {
+                map_profile,
+                seed: 0,
+                width: 8,
+                height: 8,
+                major_players: 2,
+                city_states: 0,
+                ..GameConfig::default()
+            },
+        );
+        assert!(
+            crowded
+                .unwrap_err()
+                .contains("unable to place separated starts")
+        );
+        for (width, height, major_players, city_states) in
+            [(8, 8, 1, 0), (9, 17, 1, 1), (17, 8, 2, 0)]
+        {
+            let game = new_game(
+                &rules,
+                GameConfig {
+                    map_profile,
+                    width,
+                    height,
+                    major_players,
+                    city_states,
+                    ..GameConfig::default()
+                },
+            )
+            .unwrap_or_else(|error| panic!("{map_profile:?} {width}x{height}: {error}"));
+            assert_eq!((game.board.width, game.board.height), (width, height));
+            assert_balanced_starts(&rules, &game, (major_players + city_states) as usize);
+            if map_profile == MapProfile::IslandPlates {
+                assert!(land_components(&game.board).len() >= 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn older_config_uses_continents_and_unknown_profiles_are_rejected() {
+    let rules = Ruleset::stock();
+    let config = GameConfig::default();
+    let mut serialized = serde_json::to_value(&config).unwrap();
+    assert_eq!(serialized["map_profile"], "continents");
+    serialized.as_object_mut().unwrap().remove("map_profile");
+    let legacy: GameConfig = serde_json::from_value(serialized.clone()).unwrap();
+    assert_eq!(legacy, config);
+    assert_eq!(
+        serde_json::to_vec(&new_game(&rules, legacy).unwrap()).unwrap(),
+        serde_json::to_vec(&new_game(&rules, config).unwrap()).unwrap(),
+    );
+    serialized["map_profile"] = "unavailable".into();
+    assert!(serde_json::from_value::<GameConfig>(serialized).is_err());
+}
+
+#[test]
+fn cli_selects_profiles_for_new_games() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_c6-sim"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for profile in ["continents", "pangaea", "island-plates"] {
+        let result = run(&["--map-profile", profile, "--turns", "1", "--json"]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(serde_json::from_slice::<serde_json::Value>(&result.stdout).is_ok());
+    }
+    let unknown = run(&["--map-profile", "unavailable"]);
+    assert!(!unknown.status.success());
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("map profile must be"));
+    let load = run(&["--load", "unused.json", "--map-profile", "continents"]);
+    assert!(!load.status.success());
+    assert!(
+        String::from_utf8_lossy(&load.stderr).contains("--map-profile only applies to new games")
+    );
+}

@@ -3,10 +3,15 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
 
+mod map_profiles;
+pub use map_profiles::MapProfile;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameConfig {
     #[serde(default)]
     pub map_size: crate::model::MapSize,
+    #[serde(default)]
+    pub map_profile: MapProfile,
     #[serde(default)]
     pub max_religions: Option<u32>,
     pub seed: u64,
@@ -27,6 +32,7 @@ impl Default for GameConfig {
     fn default() -> Self {
         Self {
             map_size: crate::model::MapSize::Standard,
+            map_profile: MapProfile::default(),
             max_religions: None,
             seed: 1,
             width: 36,
@@ -215,8 +221,12 @@ pub fn new_game_with_roster(
     rules.units.get("settler").ok_or("rules missing settler")?;
     let warrior = rules.units.get("warrior").ok_or("rules missing warrior")?;
     let mut rng = RngStreams::new(config.seed);
-    let mask = land_mask(config.width, config.height, &mut rng.map);
     let mut board = Board::new(config.width, config.height, true, Plot::default());
+    let mask = match config.map_profile {
+        MapProfile::Continents => land_mask(config.width, config.height, &mut rng.map),
+        MapProfile::Pangaea => map_profiles::pangaea(&board, &mut rng.map),
+        MapProfile::IslandPlates => map_profiles::island_plates(&board, &mut rng.map),
+    };
     for id in board.ids().collect::<Vec<_>>() {
         let row = id.0 / config.width;
         let latitude = (2 * i64::from(row) - i64::from(config.height - 1)).unsigned_abs() * 100
@@ -301,6 +311,7 @@ pub fn new_game_with_roster(
     }
     let mut starts: Vec<PlotId> = Vec::new();
     let offset = rng.map.below(area).unwrap();
+    let preserve_coastline = config.map_profile != MapProfile::Continents;
     for _ in 0..count {
         let mut best = None;
         for i in 0..area {
@@ -320,8 +331,12 @@ pub fn new_game_with_roster(
             if distance < 4 {
                 continue;
             }
-            let fertile = board
-                .neighbors(p)
+            let neighbors = board.neighbors(p);
+            // First-ring balancing must not fill a water channel on the new profiles.
+            if preserve_coastline && neighbors.iter().any(|n| !mask[n.0 as usize]) {
+                continue;
+            }
+            let fertile = neighbors
                 .iter()
                 .filter(|n| crate::query::is_passable_land(board.get(**n).unwrap()))
                 .count() as u32;
@@ -331,7 +346,11 @@ pub fn new_game_with_roster(
             }
         }
         let p = best
-            .ok_or("unable to place separated starts; use a larger map or different seed")?
+            .ok_or(if preserve_coastline {
+                "unable to place separated starts with all-land first rings for this map profile. Try a larger map, fewer players, or a different seed."
+            } else {
+                "unable to place separated starts; use a larger map or different seed"
+            })?
             .0;
         // Explicit start balancing: a compact fertile patch guarantees workable early cities.
         for n in std::iter::once(p).chain(board.neighbors(p)) {
