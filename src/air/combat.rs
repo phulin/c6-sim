@@ -169,6 +169,11 @@ pub(super) fn strike_defense(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     }
 }
 
+pub(super) fn diplomatic_strength(game: &Game, owner: PlayerId, opponent: PlayerId) -> i32 {
+    crate::diplomacy::visibility_combat_bonus(game, owner, opponent)
+        + crate::diplomacy::alliance_combat_bonus(game, owner, opponent)
+}
+
 fn strength(
     rules: &Ruleset,
     game: &Game,
@@ -189,7 +194,7 @@ fn strength(
             .max(10)
     };
     base + crate::civilization::enkidu::strength(rules, game, u.owner, v.owner)
-        + crate::query::diplomatic_combat_bonus(game, u.owner, v.owner)
+        + diplomatic_strength(game, u.owner, v.owner)
         + crate::tactics::combat_modifier(
             rules,
             game,

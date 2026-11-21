@@ -1,12 +1,15 @@
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
+    Simulator,
     air::{self, Command, Target},
     content::stock_ruleset,
+    diplomacy::{Alliance, AllianceKind},
     ids::*,
     model::*,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    tactics::combat_damage,
 };
 fn fixture() -> (Ruleset, Game) {
     let mut r = stock_ruleset();
@@ -83,6 +86,176 @@ fn patrol(g: &mut Game, id: UnitId, plot: u32) {
     g.units.get_mut(id).unwrap().plot = PlotId(plot);
     g.systems.air.aircraft.get_mut(&id).unwrap().patrol = Some(PlotId(plot));
 }
+
+fn printing(game: &mut Game, owner: PlayerId) {
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .insert("printing".into());
+}
+
+fn military_alliance(game: &mut Game, owner: PlayerId, enemy: PlayerId) {
+    let partner = PlayerId(2);
+    game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(owner, partner),
+        Alliance {
+            a: owner,
+            b: partner,
+            kind: AllianceKind::Military,
+            experience: 0,
+            until: game.turn + 30,
+            boost_elapsed: 0,
+        },
+    );
+    game.diplomacy.relation_mut(partner, enemy).at_war = true;
+}
+
+#[test]
+fn dogfight_counts_each_visibility_advantage_once() {
+    let (r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    city(&mut g, 1, 4);
+    let attacker = unit(&mut g, 0, "fighter", 0);
+    let defender = unit(&mut g, 1, "fighter", 4);
+    air::reconcile(&r, &mut g);
+    patrol(&mut g, defender, 3);
+
+    let mut expected_rng = g.rng.clone();
+    let attack_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let defense_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    for (owner, advantage) in [(PlayerId(0), 3), (PlayerId(1), -3)] {
+        let mut sim = Simulator {
+            rules: r.clone().into(),
+            game: g.clone(),
+        };
+        printing(&mut sim.game, owner);
+        sim.execute(PlayerId(0), order(attacker, defender)).unwrap();
+        assert_eq!(
+            sim.game.units.get(defender).unwrap().hp,
+            100 - combat_damage(advantage, attack_roll)
+        );
+        assert_eq!(
+            sim.game.units.get(attacker).unwrap().hp,
+            100 - combat_damage(-advantage, defense_roll)
+        );
+        assert_eq!(sim.game.rng, expected_rng);
+    }
+}
+
+#[test]
+fn fighter_interception_counts_alliance_strength_only_in_a_shared_war() {
+    let (r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    city(&mut g, 1, 4);
+    let attacker = unit(&mut g, 0, "fighter", 0);
+    let interceptor = unit(&mut g, 1, "fighter", 4);
+    let target = unit(&mut g, 1, "tank", 3);
+    air::reconcile(&r, &mut g);
+    patrol(&mut g, interceptor, 4);
+    printing(&mut g, PlayerId(0));
+    military_alliance(&mut g, PlayerId(1), PlayerId(0));
+
+    let mut expected_rng = g.rng.clone();
+    let interception_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let retaliation_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    // The interceptor has +5 from the shared war, and the attacking fighter has +3 from Printing.
+    for (shared_war, advantage) in [(true, 2), (false, -3)] {
+        let mut sim = Simulator {
+            rules: r.clone().into(),
+            game: g.clone(),
+        };
+        sim.game
+            .diplomacy
+            .relation_mut(PlayerId(0), PlayerId(2))
+            .at_war = shared_war;
+        sim.execute(PlayerId(0), order(attacker, target)).unwrap();
+        assert_eq!(sim.game.units.get(target).unwrap().hp, 100);
+        assert_eq!(
+            sim.game.units.get(attacker).unwrap().hp,
+            100 - combat_damage(advantage, interception_roll)
+        );
+        assert_eq!(
+            sim.game.units.get(interceptor).unwrap().hp,
+            100 - combat_damage(-advantage, retaliation_roll)
+        );
+        assert_eq!(sim.game.rng, expected_rng);
+    }
+}
+
+#[test]
+fn aa_interception_and_bombardment_each_apply_their_own_diplomatic_strength() {
+    let (mut r, g, bomber, target, aa) = aa_fixture();
+    let bomber_def = r.units.get_mut("bomber").unwrap();
+    bomber_def.melee = 100; // The SAM has 100 AA strength.
+    bomber_def.bombard = 80;
+    r.units.get_mut("tank").unwrap().melee = 80;
+
+    let mut expected_rng = g.rng.clone();
+    let interception_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let bombardment_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    for (ally, enemy, advantage) in [
+        (PlayerId(0), PlayerId(1), 2),
+        (PlayerId(1), PlayerId(0), -2),
+    ] {
+        let mut sim = Simulator {
+            rules: r.clone().into(),
+            game: g.clone(),
+        };
+        military_alliance(&mut sim.game, ally, enemy);
+        printing(&mut sim.game, enemy);
+        sim.execute(PlayerId(0), order(bomber, target)).unwrap();
+
+        let wounds = combat_damage(-advantage, interception_roll);
+        assert_eq!(sim.game.units.get(aa).unwrap().hp, 100);
+        assert_eq!(sim.game.units.get(bomber).unwrap().hp, 100 - wounds);
+        assert_eq!(
+            sim.game.units.get(target).unwrap().hp,
+            100 - combat_damage(advantage - wounds / 10, bombardment_roll)
+        );
+        assert_eq!(sim.game.rng, expected_rng);
+    }
+}
+
+#[test]
+fn city_strike_applies_attacking_alliance_bonus_and_visibility_margin() {
+    let (mut r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    let target = city(&mut g, 1, 3);
+    let bomber = unit(&mut g, 0, "bomber", 0);
+    air::reconcile(&r, &mut g);
+    printing(&mut g, PlayerId(1));
+    r.units.get_mut("bomber").unwrap().bombard =
+        c6_sim::tactics::city_defense_strength(&r, &g, target);
+    let mut expected_rng = g.rng.clone();
+    let roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    for (ally, enemy, advantage) in [
+        (PlayerId(0), PlayerId(1), 2),
+        (PlayerId(1), PlayerId(0), -3),
+    ] {
+        let mut sim = Simulator {
+            rules: r.clone().into(),
+            game: g.clone(),
+        };
+        military_alliance(&mut sim.game, ally, enemy);
+        sim.execute(
+            PlayerId(0),
+            c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(Command::Strike {
+                unit: bomber,
+                target: Target::City(target),
+            })),
+        )
+        .unwrap();
+        let city = sim.game.cities.get(target).unwrap();
+        assert_eq!(city.hp, 200);
+        assert_eq!(
+            city.outer_defense.damage,
+            combat_damage(advantage, roll) as u32
+        );
+        assert_eq!(sim.game.rng, expected_rng);
+    }
+}
+
 #[test]
 fn dogfight_discovery_execution_and_snapshot_state() {
     let (mut r, mut g) = fixture();

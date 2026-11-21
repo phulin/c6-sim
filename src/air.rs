@@ -461,12 +461,20 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 let city_was_zero = matches!(target,Target::City(id) if game.cities.get(id).is_some_and(|c|c.hp<=0));
                 let opponent_kind = game.players.get(defender_owner).unwrap().kind;
                 let stats = crate::query::unit_stats(rules, game, unit).unwrap();
+                let diplomacy = match target {
+                    Target::Unit(_) => combat::diplomatic_strength(game, actor, defender_owner),
+                    Target::City(_) | Target::District(_) => {
+                        crate::query::diplomatic_combat_bonus(game, actor, defender_owner)
+                            + crate::diplomacy::alliance_combat_bonus(game, actor, defender_owner)
+                    }
+                };
                 let attack = if fighter { stats.ranged } else { stats.bombard }
-                    + crate::query::diplomatic_combat_bonus(game, actor, defender_owner)
+                    + diplomacy
                     + crate::tactics::combat_modifier(rules, game, unit, &ctx);
                 let defense = match target {
                     Target::Unit(id) => {
                         combat::strike_defense(rules, game, id)
+                            + combat::diplomatic_strength(game, defender_owner, actor)
                             + crate::tactics::combat_modifier(
                                 rules,
                                 game,
