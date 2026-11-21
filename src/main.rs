@@ -2,6 +2,7 @@ use c6_sim::{
     civilization::CivilizationSelection,
     content::stock_ruleset,
     engine::Simulator,
+    model::{VictoryConditions, VictoryKind},
     policy::{ArenaSummary, run_self_play},
     setup::{GameConfig, new_game, new_game_with_roster},
 };
@@ -13,12 +14,15 @@ Usage: c6-sim [--seed N] [--turns N] [--width N] [--height N]\n\
               [--map-profile continents|pangaea|island-plates]\n\
               [--map-size duel|tiny|small|standard|large|huge] [--max-religions N]\n\
               [--players N] [--city-states N] [--barbarians true|false] [--tribal-villages true|false]\n\
+              [--victories all|none|TYPES]\n\
               [--monopolies-and-corporations]\n\
               [--civilizations KEYS] [--leaders KEYS] [--profile gs|standard]\n\
               [--list-civilizations] [--list-leaders]\n\
               [--games N] [--json] [--load FILE] [--save FILE] [--benchmark]\n\
 Major players use placeholder random policies; NPCs use simple deliberate strategies.\n\
 --json emits a summary; --save writes the full versioned simulator snapshot.\n\
+--victories selects enabled conditions for a new game (default all).\n\
+TYPES is a comma-separated list of domination, science, culture, religious, diplomatic, score.\n\
 --monopolies-and-corporations enables the optional mode for a new game.\n\
 --benchmark includes policy selection, observations, legal queries, and simulation.\n\
 This is an approximate standalone model; it does not load Civilization VI saves.";
@@ -34,6 +38,29 @@ struct Args {
     list_civilizations: bool,
     list_leaders: bool,
 }
+fn parse_victory_conditions(value: &str) -> Result<VictoryConditions, String> {
+    let value = value.trim();
+    if value == "all" {
+        return Ok(VictoryConditions::default());
+    }
+    if value == "none" {
+        return Ok(VictoryConditions::from_enabled([]));
+    }
+    let kinds = value
+        .split(',')
+        .map(|kind| match kind.trim() {
+            "domination" => Ok(VictoryKind::Domination),
+            "science" => Ok(VictoryKind::Science),
+            "culture" => Ok(VictoryKind::Culture),
+            "religious" => Ok(VictoryKind::Religion),
+            "diplomatic" => Ok(VictoryKind::Diplomacy),
+            "score" => Ok(VictoryKind::Score),
+            kind => Err(format!("unknown victory type {kind:?}. See --help")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(VictoryConditions::from_enabled(kinds))
+}
+
 fn parse() -> Result<Option<Args>, String> {
     let mut out = Args {
         config: GameConfig::default(),
@@ -48,6 +75,7 @@ fn parse() -> Result<Option<Args>, String> {
         list_leaders: false,
     };
     let mut map_profile = None;
+    let mut victory_conditions = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
@@ -57,6 +85,10 @@ fn parse() -> Result<Option<Args>, String> {
         match arg.as_str() {
             "--map-profile" => {
                 map_profile = Some(args.next().ok_or("missing map profile")?.parse()?);
+            }
+            "--victories" => {
+                let value = args.next().ok_or("missing value for --victories")?;
+                victory_conditions = Some(parse_victory_conditions(&value)?);
             }
             "--map-size" => out.config.map_size = args.next().ok_or("missing map size")?.parse()?,
             "--max-religions" => {
@@ -157,6 +189,14 @@ fn parse() -> Result<Option<Args>, String> {
             return Err("--map-profile only applies to new games".into());
         }
         out.config.map_profile = profile;
+    }
+    if let Some(conditions) = victory_conditions {
+        if out.load.is_some() {
+            return Err(
+                "--load uses the saved victory conditions. --victories applies to new games".into(),
+            );
+        }
+        out.config.victory_conditions = conditions;
     }
     if out.load.is_some() && out.config.monopolies_and_corporations {
         return Err(

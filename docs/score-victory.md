@@ -1,11 +1,23 @@
 # Score victory
 
-At the configured turn limit, the simulator awards Score victory to the highest
-scoring living major civilization if no other victory condition is satisfied.
+New games enable Domination, Science, Culture, Religious, Diplomatic, and Score
+Victory by default. Set `GameConfig::victory_conditions` with
+`model::VictoryConditions::from_enabled` or pass `--victories` with a comma-separated
+list of conditions, such as `--victories science,diplomatic,score`. The CLI
+accepts `all`, `none`, or any selection of `domination`, `science`, `culture`,
+`religious`, `diplomatic`, and `score`. Snapshots preserve the selected
+conditions, and policy observations include them. [Gathering Storm Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/concepts/victory_1/)
+
+At the configured turn limit, the simulator awards Score Victory to the highest
+scoring living major civilization if Score Victory is enabled and no other
+enabled victory condition is satisfied. When Score Victory is disabled and no
+enabled victory condition is satisfied, the match ends without a winner at
+the limit.
+
 A major civilization that is alive with a starting settler can qualify before
-founding a city. City-states, Free Cities, barbarians, and eliminated civilizations
-are ineligible. Team scoring and per-victory setup toggles are outside the
-current game model. [Gathering Storm Civilopedia](https://www.civilopedia.net/pl/gathering-storm/concepts/victory_6/) · [Civilization VI wiki](https://civilization.fandom.com/wiki/Victory_(Civ6)#Score/Time)
+founding a city. Scoring applies to individual major civilizations.
+City-states, Free Cities, barbarians, and eliminated civilizations are
+ineligible. [Gathering Storm Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/concepts/victory_6/) · [Civilization VI wiki](https://civilization.fandom.com/wiki/Victory_(Civ6)#Score/Time)
 
 | Component | Points in this simulator |
 | --- | ---: |

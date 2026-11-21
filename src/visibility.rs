@@ -123,6 +123,9 @@ pub struct Observation {
     #[serde(default)]
     pub expedition_speed: Option<u32>,
     pub turn: u32,
+    /// Public match settings shared by every player.
+    #[serde(default, skip_serializing_if = "VictoryConditions::all_enabled")]
+    pub victory_conditions: VictoryConditions,
     pub width: u32,
     pub height: u32,
     pub wrap_x: bool,
@@ -532,6 +535,7 @@ fn observe_base(
         action_choices: None,
         player_id,
         turn: game.turn,
+        victory_conditions: game.world.victory_conditions.clone(),
         width: game.board.width,
         height: game.board.height,
         wrap_x: game.board.wrap_x,

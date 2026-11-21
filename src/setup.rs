@@ -25,6 +25,8 @@ pub struct GameConfig {
     #[serde(default)]
     pub monopolies_and_corporations: bool,
     pub turn_limit: u32,
+    #[serde(default, skip_serializing_if = "VictoryConditions::all_enabled")]
+    pub victory_conditions: VictoryConditions,
 }
 const fn default_tribal_villages() -> bool {
     true
@@ -45,6 +47,7 @@ impl Default for GameConfig {
             tribal_villages: default_tribal_villages(),
             monopolies_and_corporations: false,
             turn_limit: 500,
+            victory_conditions: VictoryConditions::default(),
         }
     }
 }
@@ -416,6 +419,7 @@ pub fn new_game_with_roster(
         trade_routes: Store::new(),
         world: World {
             turn_limit: config.turn_limit,
+            victory_conditions: config.victory_conditions,
             ..World::default()
         },
         rng,

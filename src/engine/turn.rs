@@ -1,4 +1,5 @@
 use super::{events::settle_semantic_effects, *};
+use crate::model::VictoryKind;
 use crate::query;
 pub(super) fn end_turn(
     rules: &Ruleset,
@@ -33,10 +34,16 @@ pub(super) fn advance_after_activation(
     } else {
         next
     };
-    if let Some(victory) = crate::systems::victories(rules, game).into_iter().next() {
+    let victory = crate::systems::victories(rules, game).into_iter().next();
+    let turn_limit_without_score = game.turn >= game.world.turn_limit
+        && !game.world.victory_conditions.is_enabled(VictoryKind::Score);
+    if victory.is_some() || turn_limit_without_score {
         game.active_player = next;
-        game.world.winner = Some(victory);
+        game.world.winner = victory;
         game.phase = Phase::Finished;
+        if game.world.winner.is_none() {
+            events.push("Turn limit reached without a winner".into());
+        }
         return;
     }
     begin_activation(rules, game, next, events);

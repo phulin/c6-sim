@@ -203,11 +203,16 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
         .any(|(_, p)| p.alive && p.kind == PlayerKind::Major);
     let phase_valid = match game.phase {
         Phase::Decisions => game.world.winner.is_none() && has_alive_major,
-        Phase::Finished => game.world.winner.is_some() || !has_alive_major,
+        Phase::Finished => {
+            game.world.winner.is_some()
+                || !has_alive_major
+                || (game.turn >= game.world.turn_limit
+                    && !game.world.victory_conditions.is_enabled(VictoryKind::Score))
+        }
     };
     require(
         phase_valid,
-        "phase inconsistent with winner or surviving major players",
+        "phase inconsistent with winner, surviving major players, or turn limit",
     )?;
     let mut cities = BTreeSet::new();
     let mut units = BTreeSet::new();
@@ -531,6 +536,10 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
         require(
             game.players.get(w.player).is_some_and(|p| p.alive) && w.turn <= game.turn,
             "invalid winner player or turn",
+        )?;
+        require(
+            game.world.victory_conditions.is_enabled(w.kind),
+            "winner uses a disabled victory condition",
         )?;
     }
     for &key in game.diplomacy.relations.keys() {

@@ -616,8 +616,10 @@ pub struct World {
     pub co2: i32,
     pub winner: Option<Victory>,
     pub turn_limit: u32,
+    #[serde(default, skip_serializing_if = "VictoryConditions::all_enabled")]
+    pub victory_conditions: VictoryConditions,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum VictoryKind {
     Domination,
     Science,
@@ -626,6 +628,43 @@ pub enum VictoryKind {
     Diplomacy,
     Score,
 }
+
+impl VictoryKind {
+    pub const ALL: [Self; 6] = [
+        Self::Domination,
+        Self::Science,
+        Self::Culture,
+        Self::Religion,
+        Self::Diplomacy,
+        Self::Score,
+    ];
+}
+
+/// The enabled victory conditions for a match. The default enables all six.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct VictoryConditions(BTreeSet<VictoryKind>);
+
+impl Default for VictoryConditions {
+    fn default() -> Self {
+        Self::from_enabled(VictoryKind::ALL)
+    }
+}
+
+impl VictoryConditions {
+    pub fn from_enabled(kinds: impl IntoIterator<Item = VictoryKind>) -> Self {
+        Self(kinds.into_iter().collect())
+    }
+
+    pub fn is_enabled(&self, kind: VictoryKind) -> bool {
+        self.0.contains(&kind)
+    }
+
+    pub fn all_enabled(&self) -> bool {
+        self.0.len() == VictoryKind::ALL.len()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Victory {
     pub player: PlayerId,

@@ -2,33 +2,40 @@ use std::sync::Arc;
 
 use c6_sim::{
     Command, MovementPoints, Simulator,
+    capital::CapitalIdentity,
     culture::{Person, PersonLocation},
+    engine::{Error, Report},
     ids::{CityId, PlayerId, PlotId},
-    model::{City, District, Game, Phase, Player, PlayerKind, Religion, Unit, VictoryKind},
+    model::{
+        City, District, Game, Phase, Player, PlayerKind, Religion, Unit, Victory,
+        VictoryConditions, VictoryKind,
+    },
     production::ConstructionStatus,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    space_race::{EXPEDITION_DESTINATION, Expedition, SpaceRacePhase},
     systems::{ScoreBreakdown, score_breakdown, victories},
     tactics::{self, PillageTarget},
+    visibility::Observation,
 };
 
 const A: PlayerId = PlayerId(0);
 const B: PlayerId = PlayerId(1);
 
+fn match_config() -> GameConfig {
+    GameConfig {
+        major_players: 2,
+        city_states: 0,
+        barbarians: false,
+        tribal_villages: false,
+        turn_limit: 2,
+        ..GameConfig::default()
+    }
+}
+
 fn fixture() -> (Ruleset, Game) {
     let rules = Ruleset::stock();
-    let game = new_game(
-        &rules,
-        GameConfig {
-            major_players: 2,
-            city_states: 0,
-            barbarians: false,
-            tribal_villages: false,
-            turn_limit: 2,
-            ..GameConfig::default()
-        },
-    )
-    .unwrap();
+    let game = new_game(&rules, match_config()).unwrap();
     (rules, game)
 }
 
@@ -257,31 +264,250 @@ fn eligible_survivors_use_component_ties_and_other_victories_take_precedence() {
     assert!(victories(&rules, &game).is_empty());
 }
 
+fn end_first_activation(sim: &mut Simulator, actor: PlayerId) -> Report {
+    sim.execute(
+        actor,
+        Command::ChooseResearch {
+            technology: "mining".into(),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        actor,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    sim.execute(actor, Command::EndTurn).unwrap()
+}
+
 #[test]
 fn end_turn_stores_score_winner_at_the_round_limit() {
     let (rules, game) = fixture();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    for (actor, technology) in [(A, "mining"), (B, "pottery")] {
-        sim.execute(
-            actor,
-            Command::ChooseResearch {
-                technology: technology.into(),
-            },
-        )
-        .unwrap();
-        sim.execute(
-            actor,
-            Command::ChooseCivic {
-                civic: "code_of_laws".into(),
-            },
-        )
-        .unwrap();
-        sim.execute(actor, Command::EndTurn).unwrap();
-    }
+    end_first_activation(&mut sim, A);
+    end_first_activation(&mut sim, B);
     assert_eq!(sim.game.phase, Phase::Finished);
     let winner = sim.game.world.winner.as_ref().unwrap();
     assert_eq!(
         (winner.player, winner.kind, winner.turn),
         (A, VictoryKind::Score, 2)
     );
+}
+
+#[test]
+fn victory_conditions_filter_each_satisfied_condition_and_score_fallback() {
+    let (rules, mut game) = fixture();
+    let capital = city(&mut game, A, 0, 3);
+    let captured = city(&mut game, A, 4, 3);
+    game.cities.get_mut(captured).unwrap().founder = B;
+    let rival = city(&mut game, B, 8, 3);
+    for (actor, plot, city) in [(A, 0, capital), (B, 4, captured)] {
+        game.players.get_mut(actor).unwrap().capital_identity = Some(CapitalIdentity {
+            first_founded_plot: PlotId(plot),
+            domination_city: city,
+        });
+    }
+    let religion = game.world.religions.insert(Religion {
+        founder: A,
+        holy_city: Some(capital),
+        ..Religion::default()
+    });
+    for id in [capital, captured, rival] {
+        game.cities
+            .get_mut(id)
+            .unwrap()
+            .religion_followers
+            .insert(religion, 3);
+    }
+    let player = game.players.get_mut(A).unwrap();
+    player.religion = Some(religion);
+    player.diplomatic_victory_points = 20;
+    player.space_race = SpaceRacePhase::Expedition(Expedition {
+        light_years: EXPEDITION_DESTINATION,
+        lagrange_stations: 0,
+    });
+    let threshold = c6_sim::culture::tourist_threshold(&game);
+    game.systems
+        .culture
+        .tourism_by_target
+        .entry(A)
+        .or_default()
+        .insert(B, threshold);
+    game.turn = game.world.turn_limit;
+
+    let outcomes = |game: &Game| {
+        victories(&rules, game)
+            .iter()
+            .map(|v| (v.player, v.kind))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        outcomes(&game),
+        VictoryKind::ALL
+            .into_iter()
+            .filter(|&kind| kind != VictoryKind::Score)
+            .map(|kind| (A, kind))
+            .collect::<Vec<_>>(),
+    );
+    for kind in VictoryKind::ALL {
+        game.world.victory_conditions = VictoryConditions::from_enabled([kind]);
+        assert_eq!(outcomes(&game), [(A, kind)]);
+    }
+    game.world.victory_conditions = VictoryConditions::from_enabled([]);
+    assert!(outcomes(&game).is_empty());
+    assert!(score_breakdown(&rules, &game, A).unwrap().total() > 0);
+}
+
+#[test]
+fn absent_settings_preserve_all_enabled_config_snapshot_and_observation() {
+    let config_json = serde_json::to_value(match_config()).unwrap();
+    assert!(config_json.get("victory_conditions").is_none());
+    let config: GameConfig = serde_json::from_value(config_json).unwrap();
+    assert_eq!(config.victory_conditions, VictoryConditions::default());
+
+    let (rules, game) = fixture();
+    let rules = Arc::new(rules);
+    let sim = Simulator::new(rules.clone(), game).unwrap();
+    let json = sim.snapshot_json().unwrap();
+    let snapshot: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(
+        snapshot["game"]["world"]
+            .get("victory_conditions")
+            .is_none()
+    );
+    let loaded = Simulator::from_snapshot_json(rules, &json).unwrap();
+    assert_eq!(
+        loaded.game.world.victory_conditions,
+        VictoryConditions::default()
+    );
+    assert_eq!(loaded.snapshot_json().unwrap(), json);
+
+    let frame = sim.decision_frame().unwrap();
+    let observation_json = serde_json::to_value(frame.observation()).unwrap();
+    assert!(observation_json.get("victory_conditions").is_none());
+    let observation: Observation = serde_json::from_value(observation_json).unwrap();
+    assert_eq!(observation.victory_conditions, VictoryConditions::default());
+}
+
+#[test]
+fn winnerless_turn_limit_finishes_and_resumes_with_persisted_settings() {
+    let rules = Arc::new(Ruleset::stock());
+    let settings = VictoryConditions::from_enabled([VictoryKind::Science]);
+    let config = GameConfig {
+        victory_conditions: settings.clone(),
+        ..match_config()
+    };
+    let config_json = serde_json::to_string(&config).unwrap();
+    let mut game = new_game(&rules, serde_json::from_str(&config_json).unwrap()).unwrap();
+    game.players.get_mut(A).unwrap().diplomatic_victory_points = 20;
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    let frame = sim.decision_frame().unwrap();
+    let observation_json = serde_json::to_string(frame.observation()).unwrap();
+    let observation: Observation = serde_json::from_str(&observation_json).unwrap();
+    assert_eq!(observation.victory_conditions, settings);
+
+    assert_eq!(end_first_activation(&mut sim, A).next_player, Some(B));
+    let json = sim.snapshot_json().unwrap();
+    let mut resumed = Simulator::from_snapshot_json(rules.clone(), &json).unwrap();
+    assert_eq!(resumed.game.world.victory_conditions, settings);
+    let report = end_first_activation(&mut resumed, B);
+    assert_eq!(report.round, 2);
+    assert_eq!(report.next_player, None);
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|e| e == "Turn limit reached without a winner")
+    );
+    assert_eq!(resumed.game.phase, Phase::Finished);
+    assert!(resumed.game.world.winner.is_none());
+    assert!(matches!(resumed.decision_frame(), Err(Error::GameOver)));
+
+    let json = resumed.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(rules.clone(), &json).unwrap();
+    assert!(matches!(restored.decision_frame(), Err(Error::GameOver)));
+    assert_eq!(restored.snapshot_json().unwrap(), json);
+
+    resumed.game.world.winner = Some(Victory {
+        player: A,
+        kind: VictoryKind::Diplomacy,
+        turn: 2,
+    });
+    let invalid = resumed.snapshot_json().unwrap();
+    assert!(matches!(
+        Simulator::from_snapshot_json(rules, &invalid),
+        Err(Error::Snapshot(msg)) if msg.contains("disabled victory condition")
+    ));
+}
+
+#[test]
+fn enabled_victory_takes_precedence_at_the_limit_with_score_disabled() {
+    let rules = Arc::new(Ruleset::stock());
+    let config = GameConfig {
+        victory_conditions: VictoryConditions::from_enabled([VictoryKind::Diplomacy]),
+        ..match_config()
+    };
+    let game = new_game(&rules, config).unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    end_first_activation(&mut sim, A);
+    sim.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .diplomatic_victory_points = 20;
+    end_first_activation(&mut sim, B);
+    let winner = sim.game.world.winner.as_ref().unwrap();
+    assert_eq!(
+        (winner.player, winner.kind, winner.turn),
+        (A, VictoryKind::Diplomacy, 2)
+    );
+}
+
+#[test]
+fn cli_selects_victory_conditions_for_new_games() {
+    let cli = || std::process::Command::new(env!("CARGO_BIN_EXE_c6-sim"));
+    for (selection, kind) in [
+        ("score", Some("Score")),
+        ("none", None),
+        ("religious,diplomatic", None),
+    ] {
+        let output = cli()
+            .args([
+                "--players",
+                "2",
+                "--city-states",
+                "0",
+                "--barbarians",
+                "false",
+                "--turns",
+                "2",
+            ])
+            .args(["--victories", selection, "--json"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let game = &result["games"][0];
+        assert_eq!(game["turn"], 2);
+        assert_eq!(game["finished"], true);
+        assert_eq!(game["winner"]["kind"].as_str(), kind);
+    }
+
+    for (args, expected) in [
+        (&["--victories", "other"][..], "unknown victory type"),
+        (
+            &["--victories", "all", "--load", "saved.json"][..],
+            "--load uses the saved victory conditions",
+        ),
+    ] {
+        let output = cli().args(args).output().unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
+    }
 }

@@ -1,39 +1,48 @@
 use super::*;
 /// All satisfied conditions in deterministic player/condition order.
 pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
+    let enabled = |kind| game.world.victory_conditions.is_enabled(kind);
     let majors: Vec<_> = game
         .players
         .iter()
         .filter(|(_, p)| p.kind == PlayerKind::Major)
         .collect();
     let competing = majors.len() >= 2;
-    let domination_owner = majors.first().and_then(|(_, p)| {
-        let owner = game.cities.get(p.capital_identity?.domination_city)?.owner;
-        majors
-            .iter()
-            .all(|(_, p)| {
-                p.capital_identity
-                    .and_then(|identity| game.cities.get(identity.domination_city))
-                    .is_some_and(|city| city.owner == owner)
-            })
-            .then_some(owner)
-    });
+    let domination_owner = if competing && enabled(VictoryKind::Domination) {
+        majors.first().and_then(|(_, p)| {
+            let owner = game.cities.get(p.capital_identity?.domination_city)?.owner;
+            majors
+                .iter()
+                .all(|(_, p)| {
+                    p.capital_identity
+                        .and_then(|identity| game.cities.get(identity.domination_city))
+                        .is_some_and(|city| city.owner == owner)
+                })
+                .then_some(owner)
+        })
+    } else {
+        None
+    };
     let mut result = vec![];
     for &(id, p) in &majors {
         if !p.alive {
             continue;
         }
         let mut won = Vec::new();
-        if competing && domination_owner == Some(id) {
+        if domination_owner == Some(id) {
             won.push(VictoryKind::Domination);
         }
-        if p.space_race.has_arrived() {
+        if enabled(VictoryKind::Science) && p.space_race.has_arrived() {
             won.push(VictoryKind::Science);
         }
-        if competing && crate::culture::has_culture_victory(game, id) {
+        if enabled(VictoryKind::Culture)
+            && competing
+            && crate::culture::has_culture_victory(game, id)
+        {
             won.push(VictoryKind::Culture);
         }
-        if let Some(religion) = p.religion
+        if enabled(VictoryKind::Religion)
+            && let Some(religion) = p.religion
             && competing
             && majors.iter().filter(|(_, q)| q.alive).all(|(other, _)| {
                 let cities: Vec<_> = game
@@ -55,7 +64,7 @@ pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
         {
             won.push(VictoryKind::Religion);
         }
-        if p.diplomatic_victory_points >= 20 {
+        if enabled(VictoryKind::Diplomacy) && p.diplomatic_victory_points >= 20 {
             won.push(VictoryKind::Diplomacy);
         }
         for kind in won {
@@ -66,7 +75,8 @@ pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
             });
         }
     }
-    if result.is_empty()
+    if enabled(VictoryKind::Score)
+        && result.is_empty()
         && game.turn >= game.world.turn_limit
         && let Some((id, _)) = majors
             .iter()
