@@ -856,6 +856,8 @@ pub fn terrain_entry_allowed_with_passage(
     }
 }
 
+/// Class grouping independent of domain and embarkation. Gameplay placement
+/// also accounts for the unit's domain and destination embarkation state.
 pub fn stacking_layer(class: UnitClass) -> u8 {
     match class {
         UnitClass::Support => 3,
@@ -865,6 +867,45 @@ pub fn stacking_layer(class: UnitClass) -> u8 {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OccupancyLayer {
+    LandCombat,
+    EmbarkedCombat,
+    NavalCombat,
+    Air,
+    Civilian,
+    Religious,
+    Support,
+}
+
+impl OccupancyLayer {
+    pub(crate) fn new(domain: Domain, class: UnitClass, embarked: bool) -> Self {
+        match (domain, class, embarked) {
+            (Domain::Air, _, _) => Self::Air,
+            (_, UnitClass::Civilian, _) => Self::Civilian,
+            (_, UnitClass::Religious, _) => Self::Religious,
+            (_, UnitClass::Support, _) => Self::Support,
+            (Domain::Sea, _, _) => Self::NavalCombat,
+            (Domain::Land, _, true) => Self::EmbarkedCombat,
+            (Domain::Land, _, false) => Self::LandCombat,
+        }
+    }
+
+    pub(crate) fn for_unit(rules: &Ruleset, kind: &str, embarked: bool) -> Option<Self> {
+        let definition = rules.units.get(kind)?;
+        Some(Self::new(definition.domain, definition.class, embarked))
+    }
+
+    pub(crate) fn is_surface_combat(self) -> bool {
+        matches!(
+            self,
+            Self::LandCombat | Self::EmbarkedCombat | Self::NavalCombat
+        )
+    }
+}
+
+/// Class-only stacking check. This treats all military classes alike when
+/// callers lack domain and embarkation state.
 pub fn entry_blocks(
     mover_class: UnitClass,
     other_class: Option<UnitClass>,
@@ -872,11 +913,26 @@ pub fn entry_blocks(
     active_trader: bool,
     covert: bool,
 ) -> bool {
+    let class_layer = |class| OccupancyLayer::new(Domain::Land, class, false);
+    occupancy_blocks(
+        class_layer(mover_class),
+        other_class.map(class_layer),
+        same_owner,
+        active_trader,
+        covert,
+    )
+}
+
+pub(crate) fn occupancy_blocks(
+    mover: OccupancyLayer,
+    other: Option<OccupancyLayer>,
+    same_owner: bool,
+    active_trader: bool,
+    covert: bool,
+) -> bool {
     !covert
-        && !(stacking_layer(mover_class) == 0 && active_trader)
-        && (!same_owner
-            || other_class
-                .is_some_and(|class| stacking_layer(class) == stacking_layer(mover_class)))
+        && !(active_trader && (mover.is_surface_combat() || mover == OccupancyLayer::Air))
+        && (!same_owner || other == Some(mover))
 }
 
 pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
@@ -949,26 +1005,34 @@ fn assess_entry(
     if hidden && !classify_hidden {
         return Entry::KnownBlock;
     }
-    for (other, v) in game.units.iter() {
-        if other != id
-            && v.plot == to
-            && !(crate::bridges::deck(rules, game, to)
-                && (d.domain == Domain::Land
-                    && !crate::bridges::embarked_after(rules, game, u, to))
-                    != crate::bridges::deck_unit(rules, &v.kind, v.embarked))
-            && !crate::tactics::hostile_entry_allowed(rules, game, id, other)
-            && entry_blocks(
-                d.class,
-                rules.units.get(&v.kind).map(|d| d.class),
-                v.owner == u.owner,
-                crate::trade::is_active_trader(game, other),
-                v.kind == "spy",
-            )
-        {
-            if !classify_hidden || crate::visibility::unit_visible(rules, game, u.owner, other) {
-                return Entry::KnownBlock;
+    let mut occupants = game
+        .units
+        .iter()
+        .filter(|&(other, v)| other != id && v.plot == to)
+        .peekable();
+    if occupants.peek().is_some() {
+        let embarked = crate::bridges::embarked_after(rules, game, u, to);
+        let mover = OccupancyLayer::new(d.domain, d.class, embarked);
+        let bridge_deck = crate::bridges::deck(rules, game, to);
+        let arriving_on_deck = d.domain == Domain::Land && !embarked;
+        for (other, v) in occupants {
+            if (!bridge_deck
+                || arriving_on_deck == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
+                && !crate::tactics::hostile_entry_allowed(rules, game, id, other)
+                && occupancy_blocks(
+                    mover,
+                    OccupancyLayer::for_unit(rules, &v.kind, v.embarked),
+                    v.owner == u.owner,
+                    crate::trade::is_active_trader(game, other),
+                    v.kind == "spy",
+                )
+            {
+                if !classify_hidden || crate::visibility::unit_visible(rules, game, u.owner, other)
+                {
+                    return Entry::KnownBlock;
+                }
+                hidden = true;
             }
-            hidden = true;
         }
     }
     if hidden {

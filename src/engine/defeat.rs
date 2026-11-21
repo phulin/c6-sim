@@ -248,9 +248,9 @@ fn naval_prize_plot(
                         .is_some_and(|a| a.base == crate::air::Base::Carrier(victim_id));
                 unit.plot == *plot
                     && !doomed_cargo
-                    && crate::query::entry_blocks(
-                        class,
-                        rules.units.get(&unit.kind).map(|d| d.class),
+                    && crate::query::occupancy_blocks(
+                        crate::query::OccupancyLayer::NavalCombat,
+                        crate::query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked),
                         unit.owner == killer.actor,
                         crate::trade::is_active_trader(game, id),
                         unit.kind == "spy",

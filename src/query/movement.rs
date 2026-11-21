@@ -616,7 +616,7 @@ pub(crate) fn observed_member_can_enter<'a>(
     unit: &Unit,
     plot: PlotId,
     active_traders: &std::collections::BTreeSet<UnitId>,
-    mut occupants: impl Iterator<Item = (UnitId, &'a crate::visibility::UnitView)>,
+    occupants: impl Iterator<Item = (UnitId, &'a crate::visibility::UnitView)>,
 ) -> bool {
     if crate::cliffs::observed_blocked(rules, o, id, unit, plot) {
         return false;
@@ -660,35 +660,39 @@ pub(crate) fn observed_member_can_enter<'a>(
     let Some(def) = rules.units.get(&unit.kind) else {
         return true;
     };
-    !occupants.any(|(other, v)| {
-        let arriving_deck = crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
-            && crate::bridges::observed_land_edge(rules, o, unit.plot, plot);
-        if other == id
-            || v.plot != plot
-            || crate::bridges::observed_deck(rules, o, plot)
-                && arriving_deck != crate::bridges::deck_unit(rules, &v.kind, v.embarked)
-        {
-            return false;
-        }
-        if crate::query::stacking_layer(def.class) == 0
-            && v.kind == "trader"
-            && o.domains.trade.is_none()
-        {
-            return false;
-        }
-        !crate::tactics::observed_hostile_entry_for(rules, o, id, unit, v)
-            && crate::query::entry_blocks(
-                def.class,
-                rules.units.get(&v.kind).map(|d| d.class),
-                v.owner == o.player_id,
-                active_traders.contains(&other),
-                v.kind == "spy",
-            )
-    }) && !o
-        .geography
-        .wonders
-        .values()
-        .any(|w| w.tiles.contains(&plot) && !crate::geography::definition(w.kind).passable)
+    let mut occupants = occupants
+        .filter(|&(other, v)| other != id && v.plot == plot)
+        .peekable();
+    let blocked = occupants.peek().is_some() && {
+        let embarked = observed_embarked_after(rules, o, unit, plot).unwrap_or(false);
+        let mover = super::OccupancyLayer::new(def.domain, def.class, embarked);
+        let bridge_deck = crate::bridges::observed_deck(rules, o, plot);
+        let arriving_on_deck = def.domain == crate::rules::Domain::Land && !embarked;
+        occupants.any(|(other, v)| {
+            if bridge_deck
+                && arriving_on_deck != crate::bridges::deck_unit(rules, &v.kind, v.embarked)
+            {
+                return false;
+            }
+            if mover.is_surface_combat() && v.kind == "trader" && o.domains.trade.is_none() {
+                return false;
+            }
+            !crate::tactics::observed_hostile_entry_for(rules, o, id, unit, v)
+                && crate::query::occupancy_blocks(
+                    mover,
+                    super::OccupancyLayer::for_unit(rules, &v.kind, v.embarked),
+                    v.owner == o.player_id,
+                    active_traders.contains(&other),
+                    v.kind == "spy",
+                )
+        })
+    };
+    !blocked
+        && !o
+            .geography
+            .wonders
+            .values()
+            .any(|w| w.tiles.contains(&plot) && !crate::geography::definition(w.kind).passable)
         && !o
             .cities
             .iter()
@@ -765,19 +769,20 @@ pub(crate) fn observed_route_step(
     if cost.strict && future_full < cost.price {
         return None;
     }
-    let embarked = observed_embarked_after(rules, observation, id, unit, to)?;
+    let embarked = observed_embarked_after(rules, observation, unit, to)?;
     Some((cost.price, embarked))
 }
 
 fn observed_embarked_after(
     rules: &Ruleset,
     observation: &Observation,
-    id: UnitId,
     unit: &Unit,
     to: PlotId,
 ) -> Option<bool> {
+    let definition = rules.units.get(&unit.kind)?;
     Some(
-        observation.movement_cost_profiles.get(&id)?.land_transition
+        definition.domain == crate::rules::Domain::Land
+            && definition.class != UnitClass::GiantDeathRobot
             && super::is_water(observation.known_tiles.get(&to)?)
             && (unit.embarked
                 || !crate::bridges::observed_land_edge(rules, observation, unit.plot, to)),
@@ -924,9 +929,8 @@ pub(crate) fn observed_affordability_for<'a>(
         }
         members.push((member, peer));
     }
-    let future = |(member, peer)| {
-        observed_embarked_after(rules, observation, member, peer, to)
-            .map(|embarked| (peer, embarked))
+    let future = |(_, peer)| {
+        observed_embarked_after(rules, observation, peer, to).map(|embarked| (peer, embarked))
     };
     let future_members: Option<Vec<_>> = members.iter().copied().map(future).collect();
     let landing = match future_members {

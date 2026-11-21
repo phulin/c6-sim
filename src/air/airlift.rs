@@ -168,6 +168,7 @@ impl<'a> Network<'a> {
                         rules,
                         class,
                         &unit.kind,
+                        unit.embarked,
                         unit.owner == self.actor,
                         trade::is_active_trader(game, id),
                     )
@@ -179,6 +180,7 @@ impl<'a> Network<'a> {
                         rules,
                         class,
                         &unit.kind,
+                        unit.embarked,
                         unit.owner == self.actor,
                         o.domains
                             .trade
@@ -306,15 +308,16 @@ fn blocks(
     rules: &Ruleset,
     mover: UnitClass,
     kind: &str,
+    embarked: bool,
     same_owner: bool,
     active_trader: bool,
 ) -> bool {
     // Based aircraft occupy dedicated air slots rather than a land stacking layer.
-    let other = rules.units.get(kind);
-    !other.is_some_and(|definition| definition.domain == Domain::Air)
-        && query::entry_blocks(
-            mover,
-            other.map(|definition| definition.class),
+    let other = query::OccupancyLayer::for_unit(rules, kind, embarked);
+    other != Some(query::OccupancyLayer::Air)
+        && query::occupancy_blocks(
+            query::OccupancyLayer::new(Domain::Land, mover, false),
+            other,
             same_owner,
             active_trader,
             kind == "spy",
@@ -364,6 +367,7 @@ pub(crate) fn prepare(
                     rules,
                     class,
                     &unit.kind,
+                    unit.embarked,
                     unit.owner == actor,
                     trade::is_active_trader(game, id),
                 )

@@ -2022,15 +2022,22 @@ fn eligibility(
     Ok(assessment)
 }
 pub(crate) fn deployment_classes_conflict(existing: UnitClass, incoming: UnitClass) -> bool {
+    deployment_layers_conflict(
+        OccupancyLayer::new(Domain::Land, existing, false),
+        OccupancyLayer::new(Domain::Land, incoming, false),
+    )
+}
+
+fn deployment_layers_conflict(existing: OccupancyLayer, incoming: OccupancyLayer) -> bool {
     // Recruitment also reserves the Civilian and Support slots beside a Religious unit.
     match (existing, incoming) {
-        (UnitClass::Religious, class) | (class, UnitClass::Religious) => {
+        (OccupancyLayer::Religious, layer) | (layer, OccupancyLayer::Religious) => {
             matches!(
-                class,
-                UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
+                layer,
+                OccupancyLayer::Civilian | OccupancyLayer::Support | OccupancyLayer::Religious
             )
         }
-        _ => super::stacking_layer(existing) == super::stacking_layer(incoming),
+        _ => existing == incoming,
     }
 }
 fn land_deployment_terrain(p: &Plot) -> bool {
@@ -2087,12 +2094,20 @@ fn deployment_candidates(
     plots.extend(map.geometry.neighbors(c.plot));
     plots
 }
+#[derive(Clone, Copy)]
+struct DeploymentOccupant<'a> {
+    owner: PlayerId,
+    kind: &'a str,
+    plot: PlotId,
+    embarked: bool,
+}
+
 fn deployment_slot(
     rules: &Ruleset,
     c: &City,
     key: &str,
     map: &PlacementMap<'_>,
-    occupants: &[(PlayerId, &str, PlotId)],
+    occupants: &[DeploymentOccupant<'_>],
     plot: PlotId,
 ) -> Check {
     if key == "spy" {
@@ -2101,15 +2116,13 @@ fn deployment_slot(
     let Some(d) = rules.units.get(key) else {
         return Check::No;
     };
-    if occupants.iter().any(|(owner, kind, at)| {
-        *kind != "spy"
-            && *at == plot
-            && (*owner != c.owner
-                || d.domain != Domain::Air
-                    && rules
-                        .units
-                        .get(*kind)
-                        .is_some_and(|other| deployment_classes_conflict(other.class, d.class)))
+    let incoming = OccupancyLayer::new(d.domain, d.class, false);
+    if occupants.iter().any(|unit| {
+        unit.kind != "spy"
+            && unit.plot == plot
+            && (unit.owner != c.owner
+                || OccupancyLayer::for_unit(rules, unit.kind, unit.embarked)
+                    .is_some_and(|existing| deployment_layers_conflict(existing, incoming)))
     }) {
         return Check::No;
     }
@@ -2149,7 +2162,7 @@ fn recruitment_deployment(
     key: &str,
     air_deployment_plots: &BTreeSet<PlotId>,
     map: &PlacementMap<'_>,
-    occupants: &[(PlayerId, &str, PlotId)],
+    occupants: &[DeploymentOccupant<'_>],
 ) -> Check {
     if rules
         .units
@@ -2157,7 +2170,14 @@ fn recruitment_deployment(
         .is_some_and(|d| d.domain == Domain::Air)
     {
         return map.any(air_deployment_plots.iter().copied(), |plot| {
-            air_deployment_slot(c.owner, plot, map.tile(plot), occupants.iter().copied())
+            air_deployment_slot(
+                c.owner,
+                plot,
+                map.tile(plot),
+                occupants
+                    .iter()
+                    .map(|unit| (unit.owner, unit.kind, unit.plot)),
+            )
         });
     }
     map.any(deployment_candidates(rules, c, key, map, true), |plot| {
@@ -2453,7 +2473,12 @@ fn truth_deployment(
     let occupants: Vec<_> = game
         .units
         .iter()
-        .map(|(_, u)| (u.owner, u.kind.as_str(), u.plot))
+        .map(|(_, u)| DeploymentOccupant {
+            owner: u.owner,
+            kind: &u.kind,
+            plot: u.plot,
+            embarked: u.embarked,
+        })
         .collect();
     deployment_candidates(rules, c, key, &map, recruitment)
         .into_iter()
@@ -2477,7 +2502,12 @@ pub(crate) fn observed_deployment(
     let occupants: Vec<_> = o
         .units
         .iter()
-        .map(|(_, u)| (u.owner, u.kind.as_str(), u.plot))
+        .map(|(_, u)| DeploymentOccupant {
+            owner: u.owner,
+            kind: &u.kind,
+            plot: u.plot,
+            embarked: u.embarked,
+        })
         .collect();
     let slot = if definition.domain == Domain::Air {
         let Some(facts) = o
@@ -2587,7 +2617,12 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
     let occupants: Vec<_> = o
         .units
         .iter()
-        .map(|(_, u)| (u.owner, u.kind.as_str(), u.plot))
+        .map(|(_, u)| DeploymentOccupant {
+            owner: u.owner,
+            kind: &u.kind,
+            plot: u.plot,
+            embarked: u.embarked,
+        })
         .collect();
     let mut out = Vec::new();
     for (city, c, cf) in cities {

@@ -554,9 +554,9 @@ fn spawn_free_city_defenders(rules: &Ruleset, game: &mut Game, city: CityId, pre
         .iter()
         .filter(|(id, unit)| {
             state.territory.contains(&unit.plot)
-                && query::entry_blocks(
-                    UnitClass::Melee,
-                    rules.units.get(&unit.kind).map(|def| def.class),
+                && query::occupancy_blocks(
+                    query::OccupancyLayer::LandCombat,
+                    query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked),
                     unit.owner == owner,
                     crate::trade::is_active_trader(game, *id),
                     crate::espionage::is_covert_unit(game, *id),

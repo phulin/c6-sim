@@ -1,7 +1,7 @@
 use c6_sim::{
     MovementPoints as Mp, Simulator,
     content::stock_ruleset,
-    engine::Command,
+    engine::{AttackTarget, Command},
     ids::*,
     model::*,
     query,
@@ -34,7 +34,9 @@ fn fixture(water: bool) -> Simulator {
             .extend(["shipbuilding".into(), "cartography".into()]);
     }
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for p in &mut game.board.plots {
         p.terrain = if water {
             Terrain::Coast
@@ -56,20 +58,22 @@ fn fixture(water: bool) -> Simulator {
     }
 }
 fn add(s: &mut Simulator, kind: &str, remaining: Mp) -> UnitId {
+    add_at(s, PlayerId(0), kind, PlotId(0), remaining)
+}
+fn add_at(s: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId, remaining: Mp) -> UnitId {
     let d = &s.rules.units[kind];
     let id = s.game.units.insert(Unit {
-        owner: PlayerId(0),
+        owner,
         kind: kind.into(),
-        plot: PlotId(0),
+        plot,
         hp: 100,
         movement: remaining,
         movement_start: Some(Mp::from_whole(d.movement)),
         attacks_remaining: 1,
-        embarked: d.domain == Domain::Land
-            && s.game.board.get(PlotId(0)).unwrap().terrain == Terrain::Coast,
+        embarked: d.domain == Domain::Land && query::is_water(s.game.board.get(plot).unwrap()),
         ..Default::default()
     });
-    s.game.players.get_mut(PlayerId(0)).unwrap().units.push(id);
+    s.game.players.get_mut(owner).unwrap().units.push(id);
     id
 }
 fn order(s: &mut Simulator, c: Tactical) {
@@ -447,27 +451,156 @@ fn queued_escort_moves_all_three_across_an_embarkation_edge() {
 fn naval_escort_can_carry_embarked_combat_and_support_together() {
     let mut s = fixture(true);
     let actor = PlayerId(0);
+    let meeting = PlotId(0);
+    let [next, shore, ..] = s.game.board.neighbors(meeting)[..] else {
+        panic!("fixture requires two neighboring plots");
+    };
+    s.game.board.get_mut(shore).unwrap().terrain = Terrain::Grassland;
+    s.game.systems.geography = Default::default();
     let ship = add(&mut s, "jong", Mp::from_whole(4));
-    let warrior = add(&mut s, "warrior", Mp::from_whole(2));
-    let ram = add(&mut s, "battering_ram", Mp::from_whole(2));
+    let warrior = add_at(&mut s, actor, "warrior", shore, Mp::from_whole(2));
+    let ram = add_at(&mut s, actor, "battering_ram", shore, Mp::from_whole(2));
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    let embark = Command::MoveUnit {
+        unit: warrior,
+        to: meeting,
+    };
+    let frame = s.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&embark));
+    assert_eq!(
+        c6_sim::unit_orders::plan_move_to(&s.rules, frame.observation(), warrior, meeting),
+        Some(vec![meeting]),
+    );
+    s.execute(actor, embark).unwrap();
+    assert!(s.game.units.get(warrior).unwrap().embarked);
+    s.execute(
+        actor,
+        Command::MoveUnit {
+            unit: ram,
+            to: meeting,
+        },
+    )
+    .unwrap();
     linked(&mut s, ship, warrior);
     linked(&mut s, ship, ram);
-    let next = s.game.board.neighbors(PlotId(0))[0];
     let move_group = Command::MoveUnit {
         unit: warrior,
         to: next,
     };
-    let outsider = add(&mut s, "galley", Mp::ONE);
-    s.game.units.get_mut(outsider).unwrap().plot = next;
-    assert!(s.validate(actor, &move_group).is_err());
-    s.execute(actor, Command::DisbandUnit { unit: outsider })
-        .unwrap();
+    for kind in ["galley", "warrior"] {
+        let outsider = add_at(&mut s, actor, kind, next, Mp::ONE);
+        assert!(
+            s.validate(actor, &move_group).is_err(),
+            "{kind} occupies a member's slot"
+        );
+        assert!(
+            !s.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(&move_group)
+        );
+        s.execute(actor, Command::DisbandUnit { unit: outsider })
+            .unwrap();
+    }
+    let snapshot = s.snapshot_json().unwrap();
+    let mut s = Simulator::from_snapshot_json(s.rules, &snapshot).unwrap();
     s.execute(actor, move_group).unwrap();
     for member in [ship, warrior, ram] {
         let moved = s.game.units.get(member).unwrap();
         assert_eq!(moved.plot, next);
         assert_eq!(moved.movement, Mp::from_whole(3));
     }
+}
+
+#[test]
+fn city_center_admits_a_ship_and_completes_a_land_unit_beside_friendly_aircraft() {
+    let mut s = fixture(true);
+    let actor = PlayerId(0);
+    let center = PlotId(0);
+    let coast = s.game.board.neighbors(center)[0];
+    s.game.board.get_mut(center).unwrap().terrain = Terrain::Grassland;
+    s.game.systems.geography = Default::default();
+    let settler = add(&mut s, "settler", Mp::from_whole(2));
+    s.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: "Fleet base".into(),
+        },
+    )
+    .unwrap();
+    let city = s.game.board.get(center).unwrap().city.unwrap();
+    let aircraft = add(&mut s, "fighter", Mp::ONE);
+    c6_sim::air::reconcile(&s.rules, &mut s.game);
+    assert_eq!(
+        s.game.systems.air.aircraft[&aircraft].base,
+        c6_sim::air::Base::City(city)
+    );
+    let ship = add_at(&mut s, actor, "galley", coast, Mp::from_whole(3));
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    let dock = Command::MoveUnit {
+        unit: ship,
+        to: center,
+    };
+    assert!(s.decision_frame().unwrap().action_space().contains(&dock));
+    s.execute(actor, dock).unwrap();
+
+    let production = Production::Unit("warrior".into());
+    s.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: production.clone(),
+        },
+    )
+    .unwrap();
+    let cost = query::production_cost_in_city(&s.rules, &s.game, city, &production).unwrap();
+    c6_sim::production::add(&s.rules, &mut s.game, city, cost).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &s.rules,
+        &mut s.game,
+        city,
+        &mut Vec::new()
+    ));
+    let (_, warrior) = s
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.kind == "warrior")
+        .unwrap();
+    assert_eq!(warrior.plot, center);
+    assert!(!warrior.embarked);
+    assert_eq!(s.game.units.get(ship).unwrap().plot, center);
+    c6_sim::air::validate_state(&s.rules, &s.game).unwrap();
+}
+
+#[test]
+fn naval_melee_cannot_advance_past_a_surviving_hostile_embarked_unit() {
+    let mut s = fixture(true);
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    let origin = PlotId(0);
+    let to = s.game.board.neighbors(origin)[0];
+    s.game.systems.geography = Default::default();
+    s.game.diplomacy.relation_mut(actor, rival).at_war = true;
+    let attacker = add(&mut s, "galley", Mp::from_whole(3));
+    let defender = add_at(&mut s, rival, "galley", to, Mp::from_whole(3));
+    let transport = add_at(&mut s, rival, "warrior", to, Mp::from_whole(2));
+    s.game.units.get_mut(defender).unwrap().hp = 1;
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    s.execute(
+        actor,
+        Command::Attack {
+            attacker,
+            target: AttackTarget::Unit(defender),
+            mode: AttackMode::Melee,
+        },
+    )
+    .unwrap();
+    assert!(!s.game.units.contains(defender));
+    assert_eq!(s.game.units.get(transport).unwrap().plot, to);
+    assert_eq!(s.game.units.get(attacker).unwrap().plot, origin);
+    assert!(!query::can_enter(&s.rules, &s.game, attacker, to));
 }
 
 #[test]

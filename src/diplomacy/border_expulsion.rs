@@ -259,9 +259,9 @@ fn legal_landing(
             && (!deck
                 || landing_on_deck
                     == crate::bridges::deck_unit(rules, &occupant.kind, occupant.embarked))
-            && query::entry_blocks(
-                definition.class,
-                rules.units.get(&occupant.kind).map(|def| def.class),
+            && query::occupancy_blocks(
+                query::OccupancyLayer::new(definition.domain, definition.class, embarked),
+                query::OccupancyLayer::for_unit(rules, &occupant.kind, occupant.embarked),
                 occupant.owner == unit.owner,
                 crate::trade::is_active_trader(game, other),
                 crate::espionage::is_covert_unit(game, other),

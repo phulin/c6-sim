@@ -1470,16 +1470,7 @@ fn combat(
     }
     if game.units.get(id).unwrap().hp <= 0 {
         super::defeat::resolve(rules, game, id, &defending_killer, events);
-    } else if advance
-        && !ranged
-        && !game.units.iter().any(|(other, unit)| {
-            other != id
-                && unit.owner == attacker.owner
-                && unit.plot == plot
-                && query::stacking_layer(rules.units[&unit.kind].class)
-                    == query::stacking_layer(rules.units[&attacker.kind].class)
-        })
-    {
+    } else if advance && !ranged && advance_slot_open(rules, game, id, &attacker, plot) {
         // A successful military capture can fill the defeated unit's slot.
         combat_displace(rules, game, id, plot, &advancing_escort, events);
     }
@@ -1498,6 +1489,35 @@ fn combat(
     }
     events.push(format!("Attack dealt {damage}; retaliation {retaliation}"));
 }
+
+fn advance_slot_open(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    attacker: &Unit,
+    to: PlotId,
+) -> bool {
+    let embarked = crate::bridges::embarked_after(rules, game, attacker, to);
+    let layer = query::OccupancyLayer::for_unit(rules, &attacker.kind, embarked);
+    let deck = crate::bridges::deck(rules, game, to);
+    let arriving_on_deck = crate::bridges::deck_unit(rules, &attacker.kind, embarked);
+    !game.units.iter().any(|(other, unit)| {
+        if other == id
+            || unit.plot != to
+            || deck
+                && arriving_on_deck != crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
+        {
+            return false;
+        }
+        let occupied = query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked);
+        if unit.owner == attacker.owner {
+            occupied == layer
+        } else {
+            occupied.is_some_and(query::OccupancyLayer::is_surface_combat)
+        }
+    })
+}
+
 /// A retreat detaches the defender. Automatic advance carries its original
 /// formation when every member can enter the vacated destination.
 fn combat_displace(

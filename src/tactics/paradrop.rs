@@ -6,7 +6,7 @@ use crate::{
     ids::*,
     model::{Game, Player, Plot, Unit},
     query::{self, movement},
-    rules::{Domain, Ruleset, UnitClass},
+    rules::{Domain, Ruleset},
     territory, trade,
     visibility::{self, Observation},
 };
@@ -228,25 +228,26 @@ impl<'a> Assessment<'a> {
                     .then_some(u.plot)
                 })
                 .collect(),
-            View::Observation(o) => o
-                .units
-                .iter()
-                .filter_map(|(id, u)| {
-                    landing_blocker(
-                        self.rules,
-                        &u.kind,
-                        u.hp,
-                        u.owner == self.actor,
-                        o.known_players.get(&u.owner).is_some_and(|p| p.at_war),
-                        u.patrolling,
-                        o.domains
-                            .trade
-                            .as_ref()
-                            .is_some_and(|trade| trade.routes.iter().any(|r| r.trader == *id)),
-                    )
-                    .then_some(u.plot)
-                })
-                .collect(),
+            View::Observation(o) => {
+                o.units
+                    .iter()
+                    .filter_map(|(id, u)| {
+                        (u.hp > 0
+                            && landing_blocker(
+                                self.rules,
+                                &u.kind,
+                                u.embarked,
+                                u.owner == self.actor,
+                                o.known_players.get(&u.owner).is_some_and(|p| p.at_war),
+                                u.patrolling,
+                                o.domains.trade.as_ref().is_some_and(|trade| {
+                                    trade.routes.iter().any(|r| r.trader == *id)
+                                }),
+                            ))
+                        .then_some(u.plot)
+                    })
+                    .collect()
+            }
         }
     }
 
@@ -296,26 +297,24 @@ fn landing_land(actor: PlayerId, tile: &Plot) -> bool {
 fn landing_blocker(
     rules: &Ruleset,
     kind: &str,
-    hp: i32,
+    embarked: bool,
     same_owner: bool,
     at_war: bool,
     patrolling: bool,
     active_trader: bool,
 ) -> bool {
-    let definition = rules.units.get(kind);
-    hp > 0
-        && if definition.is_some_and(|d| d.domain == Domain::Air) {
-            at_war && patrolling
-        } else {
-            // Every eligible mover uses the military stacking layer.
-            query::entry_blocks(
-                UnitClass::Recon,
-                definition.map(|d| d.class),
-                same_owner,
-                active_trader,
-                kind == "spy",
-            )
-        }
+    let other = query::OccupancyLayer::for_unit(rules, kind, embarked);
+    if other == Some(query::OccupancyLayer::Air) {
+        at_war && patrolling
+    } else {
+        query::occupancy_blocks(
+            query::OccupancyLayer::LandCombat,
+            other,
+            same_owner,
+            active_trader,
+            kind == "spy",
+        )
+    }
 }
 
 fn air_patrol(game: &Game, id: UnitId, plot: PlotId) -> bool {
@@ -333,15 +332,16 @@ fn game_landing_blocker(
     id: UnitId,
     u: &Unit,
 ) -> bool {
-    landing_blocker(
-        rules,
-        &u.kind,
-        u.hp,
-        u.owner == actor,
-        query::at_war(game, actor, u.owner),
-        air_patrol(game, id, u.plot),
-        trade::is_active_trader(game, id),
-    )
+    u.hp > 0
+        && landing_blocker(
+            rules,
+            &u.kind,
+            u.embarked,
+            u.owner == actor,
+            query::at_war(game, actor, u.owner),
+            air_patrol(game, id, u.plot),
+            trade::is_active_trader(game, id),
+        )
 }
 
 pub(crate) struct Plan {

@@ -67,7 +67,9 @@ The point enters the unit's saved activation allowance. Moving or deploying into
 
 ### Surface stacking
 
-A combat unit, a Support unit and a Civilian unit under the same owner can share one surface of a tile, with one slot for each category. Ordinary movement, Airlift landing and border expulsion use this occupancy rule. City production and purchases use those slots with an additional deployment restriction between Religious units and Civilian or Support units. Units link into an escort through a separate order. This is an approximate simulator rule based on the stacking description in the [Civilization VI manual](https://downloads.2kgames.com/civilization/vi/manuals/eu/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf).
+Land combat, embarked land combat and naval combat use separate slots. A friendly ship can share a water tile with one embarked combat unit, one Civilian and one Support unit. Great Admirals use the Great Person system and can share that tile. The simulator applies the land and naval slot distinction wherever both domains can enter, including coastal City Centers and navigable Canals. The Golden Gate Bridge separates the deck from the water below. [Civilization VI manual](https://downloads.2kgames.com/civilization/vi/manuals/eu/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf), [Gathering Storm Civilopedia Formations](https://www.civilopedia.net/en-US/gathering-storm/concepts/combat_12/), [Gathering Storm Civilopedia Embarking Units](https://www.civilopedia.net/en-US/gathering-storm/concepts/movement_5/).
+
+Movement checks the arriving unit's embarkation state and the other unit's current state. Airlift, Paradrop, border expulsion, and city deployment use the same slot distinctions with their own destination restrictions. Recruitment reserves the Civilian and Support slots beside a Religious unit. Friendly aircraft use air-base capacity. A surviving foreign combat unit on the same surface blocks automatic melee advance even when its slot differs from the attacker's. Shared City Center and Canal occupancy and the advance rule are simulator interpretations.
 
 ### Escort Formations
 
