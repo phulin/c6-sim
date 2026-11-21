@@ -217,14 +217,19 @@ fn settle_effects(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
 /// effects from the refresh or triggers settle before publishing the decision.
 pub(super) fn publish_decisions(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
     settle_effects(rules, game, trace);
-    // Contacts are recorded once per player pair. Each successful trigger
-    // permanently consumes one boost for a player and catalog entry.
+    // Each city-state awards its first-meet envoys once. Each successful
+    // research trigger consumes one boost for a player and catalog entry.
     loop {
         game.flow.phase = ResolutionPhase::Visibility;
+        let first_meets = game.systems.diplomacy.first_meet_envoys.len();
         crate::visibility::refresh_visibility(rules, game);
         crate::unit_orders::reconcile(rules, game, trace);
         if !game.flow.pending_events.is_empty() {
             settle_effects(rules, game, trace);
+            continue;
+        }
+        // A contact can change suzerainty without queuing another event.
+        if game.systems.diplomacy.first_meet_envoys.len() > first_meets {
             continue;
         }
 

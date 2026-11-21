@@ -302,10 +302,13 @@ fn unit_visible_in(
     })
 }
 
-/// Approximation: unit-defined sight without elevation occlusion, radius-three around cities.
+const CITY_SIGHT_RANGE: u32 = 3;
+
+/// Refresh unit, city and shared sight using the simulator's terrain rules.
 pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
     // Freeze every player's own sight before sharing: no stale or transitive sight.
-    let mut base_sight: BTreeMap<_, _> = game.players.ids().map(|id| (id, BTreeSet::new())).collect();
+    let mut base_sight: BTreeMap<_, _> =
+        game.players.ids().map(|id| (id, BTreeSet::new())).collect();
     for (unit_id, unit) in game.units.iter() {
         if unit.kind == "spy"
             || rules
@@ -331,10 +334,23 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
             reveal_radius(game, plot, 2, false, visible);
         }
     }
+    let mut suzerains = BTreeMap::new();
+    let mut suzerain_sources = BTreeMap::<_, Vec<_>>::new();
     for (_, city) in game.cities.iter() {
         if let Some(visible) = base_sight.get_mut(&city.owner) {
-            reveal_radius(game, city.plot, 3, false, visible);
+            reveal_radius(game, city.plot, CITY_SIGHT_RANGE, false, visible);
             visible.extend(city.territory.iter().copied());
+        }
+        let suzerain = suzerains.entry(city.owner).or_insert_with(|| {
+            let owner = game.players.get(city.owner)?;
+            if owner.kind != PlayerKind::CityState || !owner.alive {
+                return None;
+            }
+            crate::diplomacy::suzerain(game, city.owner)
+                .filter(|&actor| !crate::systems::is_at_war(game, actor, city.owner))
+        });
+        if let Some(actor) = *suzerain {
+            suzerain_sources.entry(actor).or_default().push(city.plot);
         }
     }
     let mut military_partners = BTreeMap::<_, Vec<_>>::new();
@@ -350,6 +366,10 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
             if let Some(sight) = base_sight.get(&partner) {
                 visible.extend(sight.iter().copied());
             }
+        }
+        // Suzerainty grants city-center sight directly, outside the shareable base sight.
+        for &center in suzerain_sources.get(&id).into_iter().flatten() {
+            reveal_radius(game, center, CITY_SIGHT_RANGE, false, &mut visible);
         }
         let technologies = &game.players.get(id).unwrap().technologies;
         let known: Vec<_> = visible
