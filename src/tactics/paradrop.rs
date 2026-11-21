@@ -5,7 +5,7 @@ use crate::{
     hex::HexGeometry,
     ids::*,
     model::{Game, Player, Plot, Unit},
-    query::{self, movement},
+    query::{self, GreatPersonOccupant, OccupancyLayer, movement},
     rules::{Domain, Ruleset},
     territory,
     visibility::{self, Observation},
@@ -218,8 +218,11 @@ impl<'a> Assessment<'a> {
     }
 
     fn known_blockers(&self) -> BTreeSet<PlotId> {
+        let person_blocks = |person: &GreatPersonOccupant| {
+            person.blocks(OccupancyLayer::LandCombat, self.actor, None)
+        };
         match self.view {
-            View::KnownGame { game, .. } => game
+            View::KnownGame { game, player } => game
                 .units
                 .iter()
                 .filter_map(|(id, u)| {
@@ -227,6 +230,11 @@ impl<'a> Assessment<'a> {
                         && visibility::unit_visible(self.rules, game, self.actor, id))
                     .then_some(u.plot)
                 })
+                .chain(
+                    query::great_person_occupants(game, |plot| player.visible.contains(&plot))
+                        .filter(person_blocks)
+                        .map(|person| person.plot),
+                )
                 .collect(),
             View::Observation(o) => o
                 .units
@@ -243,6 +251,13 @@ impl<'a> Assessment<'a> {
                         ))
                     .then_some(u.plot)
                 })
+                .chain(
+                    o.great_person_occupants
+                        .iter()
+                        .copied()
+                        .filter(person_blocks)
+                        .map(|person| person.plot),
+                )
                 .collect(),
         }
     }
@@ -298,16 +313,11 @@ fn landing_blocker(
     at_war: bool,
     patrolling: bool,
 ) -> bool {
-    let other = query::OccupancyLayer::for_unit(rules, kind, embarked);
-    if other == Some(query::OccupancyLayer::Air) {
+    let other = OccupancyLayer::for_unit(rules, kind, embarked);
+    if other == Some(OccupancyLayer::Air) {
         at_war && patrolling
     } else {
-        query::occupancy_blocks(
-            query::OccupancyLayer::LandCombat,
-            other,
-            same_owner,
-            kind == "spy",
-        )
+        query::occupancy_blocks(OccupancyLayer::LandCombat, other, same_owner, kind == "spy")
     }
 }
 
@@ -337,6 +347,28 @@ fn game_landing_blocker(
         )
 }
 
+fn game_landing_blocked(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    to: PlotId,
+    known_only: bool,
+) -> bool {
+    game.units.iter().any(|(id, unit)| {
+        unit.plot == to
+            && game_landing_blocker(rules, game, actor, id, unit)
+            && (!known_only || visibility::unit_visible(rules, game, actor, id))
+    }) || query::great_person_occupants(game, |plot| {
+        plot == to
+            && (!known_only
+                || game
+                    .players
+                    .get(actor)
+                    .is_some_and(|p| p.visible.contains(&to)))
+    })
+    .any(|person| person.blocks(OccupancyLayer::LandCombat, actor, None))
+}
+
 pub(crate) struct Plan {
     actor: PlayerId,
     unit: UnitId,
@@ -361,11 +393,7 @@ pub(crate) fn prepare(
         "Paradrop requires a ready unescorted unit on friendly land or near an accessible airfield outside enemy zone of control",
     )?;
     if !assessment.known_landing(id, unit, to, range)
-        || game.units.iter().any(|(other, occupant)| {
-            occupant.plot == to
-                && game_landing_blocker(rules, game, actor, other, occupant)
-                && visibility::unit_visible(rules, game, actor, other)
-        })
+        || game_landing_blocked(rules, game, actor, to, true)
     {
         return Err("Paradrop requires a visible, accessible landing tile within range".into());
     }
@@ -402,9 +430,7 @@ pub(crate) fn prepare(
         })
         || !geography::passable(game, to)
         || crate::fortifications::blocks_entry(game, actor, to)
-        || game.units.iter().any(|(other, unit)| {
-            unit.plot == to && game_landing_blocker(rules, game, actor, other, unit)
-        });
+        || game_landing_blocked(rules, game, actor, to, false);
     Ok(Plan {
         actor,
         from,

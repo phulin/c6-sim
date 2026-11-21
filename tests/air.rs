@@ -1864,7 +1864,10 @@ fn aircraft_recruitment_preserves_active_and_queued_orders_through_pillage() {
     sim.execute(actor, Core::EndTurn).unwrap();
     let city = sim.game.cities.get(home).unwrap();
     assert_eq!(city.production.as_ref(), Some(&item));
-    assert_eq!(city.production_bank.queue, [item.clone()]);
+    assert_eq!(
+        city.production_bank.queue.as_slice(),
+        std::slice::from_ref(&item)
+    );
     let retained = city.production_bank.investment(&item).unwrap();
     assert_eq!(retained.upfront_resources, invested.upfront_resources);
     assert!(retained.invested >= invested.invested);
@@ -1882,8 +1885,14 @@ fn aircraft_recruitment_preserves_active_and_queued_orders_through_pillage() {
     assert!(!recruitment_advertised(&sim, &retry));
     assert!(sim.validate(actor, &retry).is_err());
     assert_eq!(
-        sim.game.cities.get(home).unwrap().production_bank.queue,
-        [item.clone()]
+        sim.game
+            .cities
+            .get(home)
+            .unwrap()
+            .production_bank
+            .queue
+            .as_slice(),
+        std::slice::from_ref(&item)
     );
 
     sim.game.districts.get_mut(district).unwrap().pillaged = false;
@@ -2172,6 +2181,116 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
     g.units.get_mut(soldier).unwrap().movement = MovementPoints::ONE;
     g.units.get_mut(soldier).unwrap().embarked = true;
     rejected(&r, &g, &order);
+}
+
+#[test]
+fn airlift_applies_great_person_stacking_to_every_landing_participant() {
+    use c6_sim::{
+        MovementPoints,
+        culture::{Person, PersonLocation},
+        tactics,
+    };
+
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    airport(&mut game, 0, 0, 2);
+    let destination = airport(&mut game, 0, 8, 9);
+    let soldier = unit(&mut game, 0, "warrior", 0);
+    let builder = unit(&mut game, 0, "builder", 0);
+    let missionary = unit(&mut game, 0, "missionary", 2);
+    let prophet = unit(&mut game, 0, "great_prophet", 8);
+    game.systems.culture.people.push(Person {
+        definition: "confucius".into(),
+        owner: actor,
+        charges: 0,
+        location: PersonLocation::Unit(prophet),
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("rapid_deployment".into());
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+
+    let allowed = |game: &Game, order: &Command, expected: bool| {
+        assert_eq!(airlift_advertised(&rules, game, order), expected);
+        assert_eq!(
+            air::legal_commands(&rules, game, actor).contains(order),
+            expected
+        );
+        assert_eq!(air::validate(&rules, game, actor, order).is_ok(), expected);
+    };
+    let builder_order = airlift_order(builder, destination, 9);
+    let soldier_order = airlift_order(soldier, destination, 9);
+    let foreign_order = airlift_order(soldier, destination, 10);
+    allowed(&game, &airlift_order(builder, destination, 8), false);
+    allowed(&game, &airlift_order(missionary, destination, 8), true);
+    allowed(&game, &airlift_order(soldier, destination, 8), true);
+    allowed(&game, &builder_order, true);
+    allowed(&game, &foreign_order, true);
+
+    for (definition, owner, plot) in [("euclid", actor, 9), ("homer", PlayerId(1), 10)] {
+        game.systems.culture.people.push(Person {
+            definition: definition.into(),
+            owner,
+            charges: 1,
+            location: PersonLocation::OnMap {
+                plot: PlotId(plot),
+                embarked: false,
+                movement: MovementPoints::from_whole(4),
+            },
+            activations: 0,
+            charge_grants: Default::default(),
+        });
+    }
+    allowed(&game, &builder_order, false);
+    allowed(&game, &soldier_order, true);
+    allowed(&game, &foreign_order, false);
+
+    tactics::apply(
+        &rules,
+        &mut game,
+        actor,
+        tactics::Command::LinkEscort {
+            military: soldier,
+            civilian: builder,
+        },
+    );
+    assert_eq!(tactics::escort(&game, soldier), Some(builder));
+    allowed(&game, &soldier_order, false);
+    allowed(&game, &builder_order, false);
+    tactics::apply(
+        &rules,
+        &mut game,
+        actor,
+        tactics::Command::UnlinkEscort { unit: soldier },
+    );
+
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    sim.execute(actor, Core::System(SystemCommand::Air(soldier_order)))
+        .unwrap();
+    assert_eq!(sim.game.units.get(soldier).unwrap().plot, PlotId(9));
+    assert_eq!(sim.game.units.get(builder).unwrap().plot, PlotId(0));
+    assert_eq!(sim.game.units.get(prophet).unwrap().plot, PlotId(8));
+    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert_eq!(
+        view.great_person_occupants
+            .iter()
+            .filter(|person| person.plot == PlotId(9))
+            .count(),
+        1
+    );
+    assert!(
+        view.great_person_occupants
+            .iter()
+            .all(|person| person.plot != PlotId(8))
+    );
 }
 
 #[test]

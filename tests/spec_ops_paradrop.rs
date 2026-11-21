@@ -3,6 +3,7 @@ use c6_sim::{
     action_space::{ActionFamily, Availability},
     air::{Aircraft, Base},
     content::stock_ruleset,
+    culture::{Person, PersonLocation},
     engine::MovementResult,
     hex::Board,
     ids::*,
@@ -349,6 +350,64 @@ fn occupied_owned_airfields_do_not_extend_paradrop_range() {
         allowed(&sim, unit, TWELVE, false);
         allowed(&sim, unit, PlotId(39), true);
     }
+}
+
+#[test]
+fn paradrop_shares_friendly_great_person_slots_and_rejects_foreign_great_people() {
+    let (mut sim, unit) = fixture(true);
+    sim.game.board.get_mut(FROM).unwrap().owner = Some(ACTOR);
+    sim.game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
+    let foreign_landing = PlotId(57);
+    let prophet_landing = PlotId(58);
+    show_all(&mut sim);
+    allowed(&sim, unit, foreign_landing, true);
+
+    let prophet = add_unit(&mut sim, ACTOR, "great_prophet", prophet_landing);
+    sim.game.systems.culture.people.push(Person {
+        definition: "confucius".into(),
+        owner: ACTOR,
+        charges: 0,
+        location: PersonLocation::Unit(prophet),
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    assert!(actor_view(&sim).great_person_occupants.is_empty());
+    allowed(&sim, unit, prophet_landing, true);
+
+    for (definition, owner, plot) in [
+        ("euclid", ACTOR, SEVEN_WRAPPED),
+        ("homer", OTHER, foreign_landing),
+    ] {
+        sim.game.systems.culture.people.push(Person {
+            definition: definition.into(),
+            owner,
+            charges: 1,
+            location: PersonLocation::OnMap {
+                plot,
+                embarked: false,
+                movement: MovementPoints::from_whole(4),
+            },
+            activations: 0,
+            charge_grants: Default::default(),
+        });
+    }
+    allowed(&sim, unit, foreign_landing, false);
+    allowed(&sim, unit, SEVEN_WRAPPED, true);
+
+    let report = sim.execute(ACTOR, paradrop(unit, SEVEN_WRAPPED)).unwrap();
+    assert_eq!(
+        report.movement.unwrap().result,
+        MovementResult::Moved { to: SEVEN_WRAPPED }
+    );
+    assert_eq!(sim.game.units.get(prophet).unwrap().plot, prophet_landing);
+    let view = actor_view(&sim);
+    assert_eq!(
+        view.great_person_occupants
+            .iter()
+            .filter(|person| person.plot == SEVEN_WRAPPED)
+            .count(),
+        1
+    );
 }
 
 #[test]
