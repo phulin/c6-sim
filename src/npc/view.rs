@@ -50,11 +50,20 @@ pub fn observe(game: &Game, actor: PlayerId) -> Observation {
     }
 }
 
-/// Camp policy priorities are based exclusively on actor-visible facts.
+/// Camp policy priorities for callers scoring a single observed command.
 pub fn policy_score(
     o: &crate::visibility::Observation,
     npc: &Observation,
     command: &Command,
+) -> Option<i64> {
+    policy_score_with_routes(o, npc, command, &ScoutReturnRoutes::default())
+}
+
+pub(crate) fn policy_score_with_routes(
+    o: &crate::visibility::Observation,
+    npc: &Observation,
+    command: &Command,
+    routes: &ScoutReturnRoutes,
 ) -> Option<i64> {
     let (unit, to) = match command {
         Command::MoveUnit { unit, to } => (unit, to),
@@ -69,7 +78,17 @@ pub fn policy_score(
         UnitMission::Guard => return Some(-9000),
         UnitMission::Scout {
             return_to: Some(home),
-        } => (*home, 7500),
+        } => {
+            const RETURN_PRIORITY: i64 = 7500;
+            if let Some(preferred) = routes.preferred(*unit, *to) {
+                return Some(if preferred {
+                    RETURN_PRIORITY + 100
+                } else {
+                    900
+                });
+            }
+            (*home, RETURN_PRIORITY)
+        }
         UnitMission::Scout { return_to: None } => {
             let frontier = crate::action_space::neighbors(o, *to)
                 .into_iter()

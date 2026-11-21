@@ -1,0 +1,236 @@
+use c6_sim::{
+    MovementPoints,
+    engine::{Command, Simulator},
+    hex::Hex,
+    ids::{PlayerId, PlotId, UnitId},
+    model::{Game, Player, PlayerKind, Plot, Terrain, Unit},
+    npc::{self, CampPhase, CampUnit, RaidTarget, Role},
+    policy::{NpcPolicy, Policy},
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    visibility::refresh_visibility,
+};
+use std::sync::Arc;
+
+struct RouteFixture {
+    sim: Simulator,
+    barbarian: PlayerId,
+    scout: UnitId,
+    home: PlotId,
+    dead_end: PlotId,
+    path: [PlotId; 6],
+    target: RaidTarget,
+}
+
+fn unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    let id = game.units.insert(Unit {
+        owner,
+        kind: kind.into(),
+        plot,
+        hp: 100,
+        movement: MovementPoints::from_whole(3),
+        ..Unit::default()
+    });
+    game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+fn detour() -> RouteFixture {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            width: 24,
+            height: 16,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    game.units = Default::default();
+    game.systems.geography = Default::default();
+    game.systems.environment.hazards.clear();
+    game.board.cliff_edges.clear();
+    game.board.river_edges.clear();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+        player.visible.clear();
+        player.discovered.clear();
+        player.known_plots.clear();
+        player.known_cliff_edges.clear();
+    }
+    let geometry = game.board.geometry();
+    let at = |dq, dr| {
+        geometry
+            .id_at(Hex {
+                q: 5 + dq,
+                r: 6 + dr,
+            })
+            .unwrap()
+    };
+    let origin = at(0, 0);
+    let home = at(4, 0);
+    let dead_end = at(1, 0);
+    let path = [(0, -1), (1, -2), (2, -2), (3, -2), (4, -2), (4, -1)].map(|(dq, dr)| at(dq, dr));
+    let city_plot = at(-3, 5);
+    for tile in &mut game.board.plots {
+        *tile = Plot {
+            terrain: Terrain::Mountain,
+            ..Plot::default()
+        };
+    }
+    for plot in [origin, home, dead_end, city_plot].into_iter().chain(path) {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+    }
+    let major = PlayerId(0);
+    game.active_player = major;
+    let settler = unit(&mut game, major, "settler", city_plot);
+    let mut sim = Simulator { rules, game };
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        major,
+        Command::FoundCity {
+            settler,
+            name: "Reported City".into(),
+        },
+    )
+    .unwrap();
+    let target = RaidTarget {
+        city: sim.game.board.get(city_plot).unwrap().city.unwrap(),
+        plot: city_plot,
+    };
+    let barbarian = sim.game.players.insert(Player {
+        kind: PlayerKind::Barbarian,
+        alive: true,
+        ..Player::default()
+    });
+    npc::place_camp(&mut sim.game, home).unwrap();
+    let scout = unit(&mut sim.game, barbarian, "scout", origin);
+    sim.game.systems.npc.units.insert(
+        scout,
+        CampUnit {
+            home,
+            role: Role::Scout {
+                report: Some(target),
+            },
+        },
+    );
+    sim.game.active_player = barbarian;
+    // The Scout previously surveyed this route. Only its current neighborhood
+    // is visible now, so later segments must come from remembered terrain.
+    let player = sim.game.players.get_mut(barbarian).unwrap();
+    player.visible = geometry
+        .neighbors(origin)
+        .into_iter()
+        .chain([origin])
+        .collect();
+    player.discovered = player
+        .visible
+        .iter()
+        .copied()
+        .chain(path)
+        .chain([home])
+        .collect();
+    player.known_plots = player
+        .discovered
+        .iter()
+        .map(|&plot| (plot, sim.game.board.get(plot).unwrap().clone()))
+        .collect();
+    RouteFixture {
+        sim,
+        barbarian,
+        scout,
+        home,
+        dead_end,
+        path,
+        target,
+    }
+}
+
+#[test]
+fn returning_scout_takes_the_detour_and_reports_from_the_ring() {
+    let RouteFixture {
+        mut sim,
+        barbarian,
+        scout,
+        home,
+        dead_end,
+        path,
+        target,
+    } = detour();
+    let origin = sim.game.units.get(scout).unwrap().plot;
+    let separation = |plot| sim.game.board.distance(plot, home).unwrap();
+    assert!(separation(dead_end) < separation(origin));
+    assert!(separation(path[0]) > separation(origin));
+    assert_eq!(separation(path[5]), 1);
+    let mut policy = NpcPolicy::new(4);
+    for (index, to) in path.into_iter().enumerate() {
+        sim.game.units.get_mut(scout).unwrap().movement = MovementPoints::from_whole(3);
+        assert_eq!(sim.game.world.camps[&home].phase, CampPhase::Scouting);
+        let frame = sim.decision_frame().unwrap();
+        if index == 0 {
+            assert!(frame.action_space().contains(&Command::MoveUnit {
+                unit: scout,
+                to: dead_end,
+            }));
+        }
+        let command = Command::MoveUnit { unit: scout, to };
+        assert!(frame.action_space().contains(&command));
+        assert_eq!(policy.choose_frame(&frame), Some(command.clone()));
+        sim.execute(barbarian, command).unwrap();
+    }
+    assert!(matches!(
+        sim.game.world.camps[&home].phase,
+        CampPhase::Raiding { target: reported, .. } if reported == target
+    ));
+}
+
+#[test]
+fn returning_scout_uses_the_same_observed_route_or_fallback_across_hidden_changes() {
+    let RouteFixture {
+        mut sim,
+        barbarian,
+        scout,
+        dead_end,
+        path,
+        ..
+    } = detour();
+    let hidden = path[2];
+    let mut blocked = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    assert!(
+        !sim.game
+            .players
+            .get(barbarian)
+            .unwrap()
+            .visible
+            .contains(&hidden)
+    );
+    blocked.game.board.get_mut(hidden).unwrap().terrain = Terrain::Mountain;
+    for (forget, to) in [(false, path[0]), (true, dead_end)] {
+        let expected = Some(Command::MoveUnit { unit: scout, to });
+        let mut choices = Vec::new();
+        for world in [&mut sim, &mut blocked] {
+            let player = world.game.players.get_mut(barbarian).unwrap();
+            if forget {
+                player.discovered.remove(&hidden);
+                player.known_plots.remove(&hidden);
+            }
+            let frame = world.decision_frame().unwrap();
+            let decision = world.decision();
+            let mut policy = NpcPolicy::new(19);
+            let chosen = policy.choose_frame(&frame);
+            assert_eq!(
+                NpcPolicy::new(19).choose(frame.observation(), &decision),
+                chosen
+            );
+            choices.push(chosen);
+        }
+        assert_eq!(choices, [expected.clone(), expected]);
+    }
+}

@@ -7,6 +7,7 @@ use crate::action_space::{ActionFamily, ActionSpace, resolves};
 use crate::engine::{AttackTarget, Command, Decision, Error, Obligation, Simulator};
 use crate::ids::PlayerId;
 use crate::model::{Phase, PlayerKind, Production};
+use crate::npc::ScoutReturnRoutes;
 use crate::rng::Rng;
 use crate::visibility::Observation;
 use serde::{Deserialize, Serialize};
@@ -152,9 +153,9 @@ impl NpcPolicy {
             activation: Activation::new(40),
         }
     }
-    fn score(o: &Observation, c: &Command) -> i64 {
+    fn score(o: &Observation, c: &Command, scout_routes: &ScoutReturnRoutes) -> i64 {
         if let Some(npc) = &o.domains.npc
-            && let Some(score) = crate::npc::policy_score(o, npc, c)
+            && let Some(score) = crate::npc::policy_score_with_routes(o, npc, c, scout_routes)
         {
             return score;
         }
@@ -354,11 +355,19 @@ impl NpcPolicy {
                 }
             })
             .collect();
-        let best = choices.iter().map(|c| Self::score(o, c)).max()?;
-        let best: Vec<_> = choices
-            .into_iter()
-            .filter(|c| Self::score(o, c) == best)
-            .collect();
+        let routes = ScoutReturnRoutes::for_choices(o, choices.iter().copied());
+        let mut best_score = i64::MIN;
+        let mut best = Vec::new();
+        for command in choices {
+            let score = Self::score(o, command, &routes);
+            if score > best_score {
+                best_score = score;
+                best.clear();
+            }
+            if score == best_score {
+                best.push(command);
+            }
+        }
         let selected = best[self.rng.below(best.len() as u32)? as usize].clone();
         self.activation.record(&selected);
         Some(selected)
