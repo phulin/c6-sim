@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 35, matching installed definitions
-and mechanics revision 68. Older contracts reject explicitly. These JSON
+and mechanics revision 69. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -87,6 +87,10 @@ root family. The public `culture::transfer_person_destination` query now takes
 Revision 68 tracks consecutive rounds of city Amenity Unrest or Revolt for
 [rebel partisans](city-economy.md). City state retains the counter between
 rounds. Recovery and ownership transfer reset it.
+
+Revision 69 uses the five-citizen [Culture yield cycle](city-economy.md) in
+recurring city yields. [Continents and Islands](geography.md#map-generation-profiles)
+is a new-game option. Snapshots retain the resulting board and random streams.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
