@@ -3,6 +3,7 @@ pub mod construction;
 pub mod housing;
 pub mod improvement_adjacency;
 pub mod movement;
+use crate::city_economy::{HappinessLevel, amenity_demand};
 use crate::civilization::{self, ContentKind};
 use crate::modifier::{Adjustments, Context, Effect, Modifier, Target, city_modifiers};
 use crate::{ids::*, model::*, rules::*, yields::Yields};
@@ -79,8 +80,13 @@ pub fn workable_plot_from_facts_with_rules(
 pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     housing::whole(rules, game, city)
 }
+/// Net Amenities after population demand.
 pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     amenities_with_modifiers(rules, game, city, city_modifiers(rules, game, city))
+}
+
+pub fn happiness(rules: &Ruleset, game: &Game, city: CityId) -> HappinessLevel {
+    HappinessLevel::from_amenities(amenities(rules, game, city))
 }
 
 fn amenities_with_modifiers(
@@ -136,7 +142,7 @@ fn amenities_with_modifiers(
         + crate::diplomacy::special_improvement_amenities(game, city_id)
         + crate::culture::regional_bonuses(game, city_id).1
         - crate::bankruptcy::amenity_penalty(game, city.owner)
-        - (city.population.saturating_sub(1) / 2) as i32;
+        - amenity_demand(city.population);
     apply_percent(
         total.saturating_add(wonder_modifiers.add.amenities),
         wonder_modifiers.percent.amenities,
@@ -409,14 +415,9 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     y = apply_yield_percent(y, percent);
     let y = crate::diplomacy::modify_city_yields(rules, game, id, y)
         .scale_percent(100 + crate::civilization::traits::city_yield_percent(rules, game, id));
-    let happiness = match amenities_with_modifiers(rules, game, id, wonder_modifiers) {
-        n if n >= 5 => 20,
-        3..=4 => 10,
-        -2..=-1 => -10,
-        -4..=-3 => -20,
-        n if n <= -5 => -40,
-        _ => 0,
-    };
+    let happiness =
+        HappinessLevel::from_amenities(amenities_with_modifiers(rules, game, id, wonder_modifiers))
+            .non_food_yield_percent();
     let happiness = if happiness > 0 {
         apply_percent(
             happiness,

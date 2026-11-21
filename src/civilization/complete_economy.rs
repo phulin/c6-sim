@@ -504,13 +504,11 @@ pub fn city_percent(r: &Ruleset, g: &Game, id: CityId) -> Yields {
     };
     let mut out = Yields::ZERO;
     if has(r, p, Trait::ScottishEnlightenment) {
-        let amenities = crate::query::amenities(r, g, id);
-        let n = if amenities >= 5 {
-            10
-        } else if amenities >= 3 {
-            5
-        } else {
-            0
+        use crate::city_economy::HappinessLevel;
+        let n = match crate::query::happiness(r, g, id) {
+            HappinessLevel::Ecstatic => 10,
+            HappinessLevel::Happy => 5,
+            _ => 0,
         };
         out.science += n;
         out.production += n;

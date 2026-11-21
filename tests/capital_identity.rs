@@ -247,6 +247,8 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
     }
     assert_eq!(palace_slots(&sim, old), 1);
     assert_eq!(palace_slots(&sim, next), 0);
+    // Cover population demand in both cases to isolate the Palace's flat yields.
+    sim.game.cities.get_mut(old).unwrap().amenities_bonus = 1;
     let capital_yields = query::city_yields(&sim.rules, &sim.game, old);
     let mut without_palace = sim.game.clone();
     without_palace.players.get_mut(DIDO).unwrap().capital = None;

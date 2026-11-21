@@ -110,6 +110,7 @@ fn colossus_adds_host_gold_and_grants_one_trader_on_completion() {
     let other = city(&mut game, OWNER, 4, 4);
     let host = city(&mut game, OWNER, 9, 4);
     let rival = city(&mut game, RIVAL, 11, 0);
+    game.cities.get_mut(host).unwrap().amenities_bonus = 1;
     let harbor = plot(&game, 10, 3);
     district(&mut game, host, harbor, "harbor", &[]);
     game.board.get_mut(harbor).unwrap().terrain = Terrain::Coast;
@@ -182,7 +183,7 @@ fn colosseum_uses_the_completed_plot_and_its_current_owner() {
         .unwrap()
         .civics
         .insert("games_and_recreation".into());
-    for id in [host, rival] {
+    for id in [host, six, rival] {
         let existing = query::amenities(&rules, &game, id);
         game.cities.get_mut(id).unwrap().amenities_bonus -= existing;
     }
@@ -216,7 +217,7 @@ fn colosseum_uses_the_completed_plot_and_its_current_owner() {
     let mut round = game.clone();
     let recipient = round.cities.get_mut(six).unwrap();
     recipient.loyalty = 50;
-    recipient.amenities_bonus = 2;
+    recipient.amenities_bonus += 2;
     recipient.modifiers.push(Modifier {
         target: Target::City,
         condition: Condition::Always,
@@ -272,6 +273,7 @@ fn petra_adds_yields_only_to_the_host_citys_owned_desert_without_floodplains() {
     let other = city(&mut game, OWNER, 4, 4);
     let host = city(&mut game, OWNER, 9, 4);
     let rival = city(&mut game, RIVAL, 11, 0);
+    game.cities.get_mut(host).unwrap().amenities_bonus = 1;
     let site = plot(&game, 10, 4);
     claim(&mut game, host, site).terrain = Terrain::Desert;
     let desert = plot(&game, 8, 4);
@@ -456,8 +458,9 @@ fn stock_local_percent_rules_stack_before_rounding_and_preserve_legacy_pipeline(
             .modifier_rules
             .clear();
     }
+    game.cities.get_mut(host).unwrap().amenities_bonus = 1;
     let base = query::city_yields(&baseline, &game, host);
-    assert!((0..=2).contains(&query::amenities(&rules, &game, host)));
+    assert_eq!(query::amenities(&rules, &game, host), 0);
     game.cities.get_mut(host).unwrap().modifiers.push(Modifier {
         target: Target::City,
         condition: Condition::Always,
@@ -508,7 +511,7 @@ fn stock_local_percent_rules_stack_before_rounding_and_preserve_legacy_pipeline(
         .push(WonderEffect::CityYieldPercent(CityCondition::All, percent));
     for (amenities, loyalty) in [(0, 100), (5, 100), (-4, 50), (3, 25)] {
         let state = game.cities.get_mut(host).unwrap();
-        state.amenities_bonus = amenities;
+        state.amenities_bonus = amenities + 1;
         state.loyalty = loyalty;
         assert_eq!(
             query::city_yields(&rules, &game, host),

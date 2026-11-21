@@ -1,10 +1,14 @@
 use c6_sim::{
-    city_economy::{self as economy, Command},
+    city_economy::{self as economy, Command, HappinessLevel},
+    diplomacy::loyalty_breakdown,
     engine::{Command as EngineCommand, Simulator},
     ids::*,
     model::*,
+    modifier::{Condition, Effect, Modifier, Target},
+    query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    yields::Yields,
 };
 use std::{collections::BTreeSet, sync::Arc};
 fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
@@ -90,6 +94,122 @@ fn purchase_is_explicit_connected_and_insufficient_gold_does_not_mutate() {
     assert!(economy::tile_purchase_cost(&rules, &game, city, far).is_none());
 }
 #[test]
+fn amenity_demand_counts_the_first_two_citizens_and_the_palace_supplies_two() {
+    let (rules, mut game, actor, city) = fixture();
+    assert_eq!(game.cities.get(city).unwrap().population, 1);
+    assert_eq!(query::amenities(&rules, &game, city), 1);
+    assert_eq!(
+        query::happiness(&rules, &game, city),
+        HappinessLevel::Content
+    );
+
+    for (population, demand) in [(1, 1), (2, 1), (3, 2), (4, 2), (5, 3), (6, 3)] {
+        game.cities.get_mut(city).unwrap().population = population;
+        game.players.get_mut(actor).unwrap().capital = Some(city);
+        assert_eq!(query::amenities(&rules, &game, city), 2 - demand);
+        game.players.get_mut(actor).unwrap().capital = None;
+        assert_eq!(query::amenities(&rules, &game, city), -demand);
+    }
+}
+
+#[test]
+fn happiness_bands_adjust_non_food_yields_and_positive_surplus_once() {
+    use HappinessLevel::*;
+
+    let (rules, mut game, _, city) = fixture();
+    let c = game.cities.get_mut(city).unwrap();
+    c.housing_bonus = 20;
+    c.modifiers.push(Modifier {
+        target: Target::City,
+        condition: Condition::Always,
+        effect: Effect::FlatYields(Yields {
+            food: 500,
+            faith: 137,
+            ..Yields::ZERO
+        }),
+    });
+    let initial_balance = query::amenities(&rules, &game, city);
+    assert_eq!(query::happiness(&rules, &game, city), Content);
+    let content_yields = query::city_yields(&rules, &game, city);
+    let surplus = content_yields.food - 200;
+    assert!(surplus > 0);
+    for (balance, level, yields_percent, growth_percent) in [
+        (-8, Revolt, 60, 0),
+        (-7, Revolt, 60, 0),
+        (-6, Unrest, 70, 0),
+        (-5, Unrest, 70, 0),
+        (-4, Unhappy, 80, 70),
+        (-3, Unhappy, 80, 70),
+        (-2, Displeased, 90, 85),
+        (-1, Displeased, 90, 85),
+        (0, Content, 100, 100),
+        (2, Content, 100, 100),
+        (3, Happy, 110, 110),
+        (4, Happy, 110, 110),
+        (5, Ecstatic, 120, 120),
+        (6, Ecstatic, 120, 120),
+    ] {
+        let c = game.cities.get_mut(city).unwrap();
+        c.amenities_bonus = balance - initial_balance;
+        c.food = 0;
+        assert_eq!(query::happiness(&rules, &game, city), level);
+        let yields = query::city_yields(&rules, &game, city);
+        assert_eq!(
+            yields,
+            Yields {
+                food: content_yields.food,
+                ..content_yields.scale_percent(yields_percent)
+            },
+            "{level:?}"
+        );
+        assert_eq!(economy::growth_percent(&rules, &game, city), growth_percent);
+        assert!(economy::advance_growth(&rules, &mut game, city, yields.food).is_empty());
+        assert_eq!(
+            game.cities.get(city).unwrap().food,
+            surplus * growth_percent / 100
+        );
+    }
+}
+
+#[test]
+fn arena_amenities_raise_the_happiness_contribution_to_loyalty() {
+    let (rules, mut game, _, city) = fixture();
+    let plot = query::workable_plots_with_rules(&rules, &game, city)
+        .into_iter()
+        .find(|plot| *plot != game.cities.get(city).unwrap().plot)
+        .unwrap();
+    let entertainment = game.districts.insert(District {
+        city,
+        plot,
+        kind: "entertainment_complex".into(),
+        ..District::default()
+    });
+    game.board.get_mut(plot).unwrap().district = Some(entertainment);
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(entertainment);
+
+    assert_eq!(
+        query::happiness(&rules, &game, city),
+        HappinessLevel::Content
+    );
+    let before = loyalty_breakdown(&rules, &game, city);
+    assert_eq!(before.happiness, 0);
+
+    game.districts
+        .get_mut(entertainment)
+        .unwrap()
+        .buildings
+        .install("arena".into());
+    assert_eq!(query::happiness(&rules, &game, city), HappinessLevel::Happy);
+    let after = loyalty_breakdown(&rules, &game, city);
+    assert_eq!(after.happiness, 3);
+    assert_eq!(after.total(), before.total() + 3);
+}
+
+#[test]
 fn food_threshold_and_half_housing_growth_boundaries() {
     assert_eq!(economy::growth_threshold(1), 1500);
     assert_eq!(economy::growth_threshold(2), 2400);
@@ -109,7 +229,7 @@ fn food_threshold_and_half_housing_growth_boundaries() {
     c.housing_bonus = 0;
     c.population = 1;
     c.food = 1499;
-    c.amenities_bonus = 0;
+    c.amenities_bonus = 1;
     assert_eq!(economy::growth_percent(&rules, &game, city), 50);
     economy::advance_growth(&rules, &mut game, city, 202);
     assert_eq!(game.cities.get(city).unwrap().population, 2);
@@ -249,6 +369,7 @@ fn center_is_automatic_once_and_population_yields_use_fractional_rates() {
     c.districts.clear();
     c.modifiers.clear();
     c.population = 1;
+    c.amenities_bonus = 1;
     c.worked_plots.insert(c.plot);
     let yields = c6_sim::query::city_yields(&rules, &game, city);
     assert_eq!(yields.food, 200);

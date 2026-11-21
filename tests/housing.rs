@@ -189,7 +189,7 @@ fn current_fractional_housing_drives_growth_accrual_at_the_stop_boundary() {
     let (rules, mut game, _, city, [farm, _, _]) = fixture();
     let c = game.cities.get_mut(city).unwrap();
     c.population = 7;
-    c.amenities_bonus = 3;
+    c.amenities_bonus = 4;
     assert_eq!(query::housing(&rules, &game, city), 2);
     assert_eq!(breakdown(&rules, &game, city).hundredths, 250);
     assert_eq!(economy::growth_percent(&rules, &game, city), 25);

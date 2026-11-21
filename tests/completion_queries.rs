@@ -109,6 +109,9 @@ fn current_alliance_changes_both_route_endpoints_and_expires() {
     let (rules, mut game, a, b) = fixture();
     let origin = city(&mut game, a, PlotId(20));
     let destination = city(&mut game, b, PlotId(90));
+    for city in [origin, destination] {
+        game.cities.get_mut(city).unwrap().amenities_bonus = 1;
+    }
     let trader = game.units.insert(Unit {
         owner: a,
         kind: "trader".into(),
@@ -354,8 +357,10 @@ fn pantheon_and_policy_share_adjacency_and_preserve_non_adjacency_yields() {
 fn happiness_improves_nonfood_yields_and_earned_bonus_uses_current_amenities() {
     let (rules, mut game, a, _) = fixture();
     let city_id = city(&mut game, a, PlotId(20));
+    let demand = 1;
+    game.cities.get_mut(city_id).unwrap().amenities_bonus = demand;
     let ordinary = query::city_yields(&rules, &game, city_id);
-    game.cities.get_mut(city_id).unwrap().amenities_bonus = 5;
+    game.cities.get_mut(city_id).unwrap().amenities_bonus = demand + 5;
     let ecstatic = query::city_yields(&rules, &game, city_id);
     assert_eq!(ecstatic.food, ordinary.food);
     assert_eq!(ecstatic.production, ordinary.production * 120 / 100);
@@ -368,7 +373,7 @@ fn happiness_improves_nonfood_yields_and_earned_bonus_uses_current_amenities() {
         .insert(c6_sim::culture::EmpireBonusKind::HappinessYields, 40);
     let enhanced = query::city_yields(&rules, &game, city_id);
     assert_eq!(enhanced.production, ordinary.production * 128 / 100);
-    game.cities.get_mut(city_id).unwrap().amenities_bonus = 0;
+    game.cities.get_mut(city_id).unwrap().amenities_bonus = demand;
     assert_eq!(query::city_yields(&rules, &game, city_id), ordinary);
 }
 

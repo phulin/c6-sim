@@ -81,13 +81,11 @@ pub fn gp_city_points(r: &Ruleset, g: &Game, id: CityId, class: Class) -> i32 {
         }
     }
     if has(r, p, Trait::ScottishEnlightenment) {
-        let amenities = crate::query::amenities(r, g, id);
-        let happy = if amenities >= 5 {
-            2
-        } else if amenities >= 3 {
-            1
-        } else {
-            0
+        use crate::city_economy::HappinessLevel;
+        let happy = match crate::query::happiness(r, g, id) {
+            HappinessLevel::Ecstatic => 2,
+            HappinessLevel::Happy => 1,
+            _ => 0,
         };
         if (class == Class::Scientist
             && c.districts

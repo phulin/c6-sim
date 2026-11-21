@@ -463,6 +463,59 @@ fn normalize_assignments(rules: &Ruleset, game: &mut Game, city: CityId) {
         });
     }
 }
+/// Happiness is derived from the city's Amenity balance under Gathering Storm rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HappinessLevel {
+    Ecstatic,
+    Happy,
+    Content,
+    Displeased,
+    Unhappy,
+    Unrest,
+    Revolt,
+}
+
+impl HappinessLevel {
+    pub fn from_amenities(balance: i32) -> Self {
+        match balance {
+            5.. => Self::Ecstatic,
+            3..=4 => Self::Happy,
+            0..=2 => Self::Content,
+            -2..=-1 => Self::Displeased,
+            -4..=-3 => Self::Unhappy,
+            -6..=-5 => Self::Unrest,
+            ..=-7 => Self::Revolt,
+        }
+    }
+
+    pub(crate) fn non_food_yield_percent(self) -> i32 {
+        match self {
+            Self::Ecstatic => 20,
+            Self::Happy => 10,
+            Self::Content => 0,
+            Self::Displeased => -10,
+            Self::Unhappy => -20,
+            Self::Unrest => -30,
+            Self::Revolt => -40,
+        }
+    }
+
+    fn growth_percent(self) -> i32 {
+        match self {
+            Self::Ecstatic => 120,
+            Self::Happy => 110,
+            Self::Content => 100,
+            Self::Displeased => 85,
+            Self::Unhappy => 70,
+            Self::Unrest | Self::Revolt => 0,
+        }
+    }
+}
+
+pub(crate) fn amenity_demand(population: u32) -> i32 {
+    i32::try_from(population.div_ceil(2)).unwrap_or(i32::MAX)
+}
+
 /// Publicly documented standard-speed threshold 15+8*(pop-1)+(pop-1)^1.5 food.
 pub fn growth_threshold(population: u32) -> i32 {
     standard_growth_threshold(population).min(i32::MAX as u128) as i32
@@ -500,14 +553,7 @@ pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     } else {
         100
     };
-    let amenity = match crate::query::amenities(rules, game, city) {
-        n if n >= 5 => 120,
-        3..=4 => 110,
-        -2..=-1 => 85,
-        -4..=-3 => 70,
-        n if n <= -5 => 0,
-        _ => 100,
-    };
+    let amenity = crate::query::happiness(rules, game, city).growth_percent();
     let bonus = crate::ordinary_content::growth_percent(rules, game, city)
         + crate::religion::population_growth_percent(game, city)
         + crate::diplomacy::growth_percent(game, city)

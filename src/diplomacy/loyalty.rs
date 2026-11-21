@@ -1,4 +1,5 @@
 use super::*;
+use crate::city_economy::HappinessLevel;
 /// Public-rule components. Values are integer loyalty points per round.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoyaltyBreakdown {
@@ -88,12 +89,12 @@ fn loyalty_breakdown_with_works(
                     .sum()
             }),
         governor: if governor.is_some() { 8 } else { 0 },
-        happiness: match c.amenities_bonus {
-            i32::MIN..=-3 => -6,
-            -2..=-1 => -3,
-            3..=4 => 3,
-            5..=i32::MAX => 6,
-            _ => 0,
+        happiness: match crate::query::happiness(rules, game, city) {
+            HappinessLevel::Ecstatic => 6,
+            HappinessLevel::Happy => 3,
+            HappinessLevel::Content => 0,
+            HappinessLevel::Displeased => -3,
+            HappinessLevel::Unhappy | HappinessLevel::Unrest | HappinessLevel::Revolt => -6,
         },
         occupation: if c.occupied && !garrison { -5 } else { 0 },
         monument: i32::from(c.districts.iter().any(|&id| {
