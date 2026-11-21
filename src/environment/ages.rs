@@ -304,6 +304,9 @@ pub enum HistoricMoment {
     Canal {
         plot: PlotId,
     },
+    MountainTunnel {
+        plot: PlotId,
+    },
     RailroadConnected {
         city: CityId,
     },
@@ -545,7 +548,8 @@ impl HistoricMoment {
             NationalPark { plot } => (format!("national-park:{}", plot.0), 3, None, 0),
             SeasideResort { .. } => ("first-seaside-resort".into(), 2, None, 0),
             Canal { .. } => ("first-canal".into(), 2, None, 0),
-            RailroadConnected { .. } => ("first-railroad".into(), 2, None, 0),
+            MountainTunnel { .. } => ("first-mountain-tunnel".into(), 2, None, 0),
+            RailroadConnected { .. } => (FIRST_RAILROAD_KEY.into(), 2, None, 0),
             PowerConnected { .. } => ("first-power".into(), 2, None, 0),
             GreenImprovement { .. } => ("first-green-improvement".into(), 2, None, 0),
             ImprovedAfterDisaster { .. } => ("first-improvement-after-disaster".into(), 1, None, 0),
@@ -561,6 +565,8 @@ impl HistoricMoment {
         }
     }
 }
+pub(crate) const FIRST_RAILROAD_KEY: &str = "first-railroad";
+
 pub fn historic_moment(game: &mut Game, actor: PlayerId, moment: HistoricMoment) {
     record_historic_moment(game, actor, moment, true);
 }
@@ -653,6 +659,7 @@ fn record_historic_moment(
         HistoricMoment::SeasideResort { .. } => Some(3),
         HistoricMoment::GreenImprovement { .. }
         | HistoricMoment::PowerConnected { .. }
+        | HistoricMoment::MountainTunnel { .. }
         | HistoricMoment::RailroadConnected { .. } => Some(3),
         HistoricMoment::FirstUnit { class } if class == "air" => Some(5),
         HistoricMoment::FirstUnit { class } if class == "sea" => Some(3),
@@ -1153,6 +1160,9 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
             }
             if kind == "seaside_resort" {
                 moments.push((*actor, HistoricMoment::SeasideResort { plot: *plot }));
+            }
+            if kind == "mountain_tunnel" {
+                moments.push((*actor, HistoricMoment::MountainTunnel { plot: *plot }));
             }
         }
         _ => (),

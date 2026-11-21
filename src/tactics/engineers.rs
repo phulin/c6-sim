@@ -1,4 +1,6 @@
 use super::*;
+use crate::environment::FIRST_RAILROAD_KEY;
+use std::collections::VecDeque;
 
 pub(super) fn airstrip_site(tile: &Plot, actor: PlayerId) -> bool {
     tile.owner.is_none_or(|owner| owner == actor)
@@ -128,6 +130,125 @@ pub(super) fn validate(
         Err("engineer work prerequisites unmet".into())
     }
 }
+
+fn plot_and_neighbors(game: &Game, plot: PlotId) -> impl Iterator<Item = PlotId> {
+    std::iter::once(plot).chain(game.board.neighbors(plot))
+}
+
+fn operational_railroad(tile: &Plot) -> bool {
+    tile.road == crate::RouteTier::Railroad
+        && !tile.pillaged
+        && !matches!(
+            tile.terrain,
+            Terrain::Coast | Terrain::Ocean | Terrain::Mountain
+        )
+}
+
+struct PreviousRailroadComponents<'a> {
+    game: &'a Game,
+    actor: PlayerId,
+    built: PlotId,
+    components: BTreeMap<PlotId, usize>,
+    endpoints: Vec<BTreeSet<CityId>>,
+}
+
+impl PreviousRailroadComponents<'_> {
+    fn city_at(&self, plot: PlotId) -> Option<CityId> {
+        let id = self.game.board.get(plot)?.city?;
+        let city = self.game.cities.get(id)?;
+        (city.owner == self.actor && city.plot == plot).then_some(id)
+    }
+
+    fn track_at(&self, plot: PlotId) -> bool {
+        plot != self.built && self.game.board.get(plot).is_some_and(operational_railroad)
+    }
+
+    fn component(&mut self, start: PlotId) -> Option<usize> {
+        if let Some(&index) = self.components.get(&start) {
+            return Some(index);
+        }
+        if !self.track_at(start) {
+            return None;
+        }
+
+        let index = self.endpoints.len();
+        let mut endpoints = BTreeSet::new();
+        let mut pending = VecDeque::from([start]);
+        self.components.insert(start, index);
+        while let Some(plot) = pending.pop_front() {
+            endpoints.extend(self.city_at(plot));
+            for neighbor in self.game.board.neighbors(plot) {
+                endpoints.extend(self.city_at(neighbor));
+                if self.track_at(neighbor)
+                    && let std::collections::btree_map::Entry::Vacant(entry) =
+                        self.components.entry(neighbor)
+                {
+                    entry.insert(index);
+                    pending.push_back(neighbor);
+                }
+            }
+        }
+        self.endpoints.push(endpoints);
+        Some(index)
+    }
+}
+
+fn new_railroad_connection(game: &Game, actor: PlayerId, built: PlotId) -> Option<CityId> {
+    if game
+        .systems
+        .environment
+        .historic_moments
+        .get(&actor)
+        .is_some_and(|history| history.contains(FIRST_RAILROAD_KEY))
+        || !game.board.get(built).is_some_and(operational_railroad)
+    {
+        return None;
+    }
+
+    let mut previous = PreviousRailroadComponents {
+        game,
+        actor,
+        built,
+        components: BTreeMap::new(),
+        endpoints: Vec::new(),
+    };
+    let mut cities: BTreeSet<_> = plot_and_neighbors(game, built)
+        .filter_map(|p| previous.city_at(p))
+        .collect();
+    for plot in game.board.neighbors(built) {
+        if let Some(index) = previous.component(plot) {
+            cities.extend(&previous.endpoints[index]);
+        }
+    }
+
+    // An unrailed City Center can be an endpoint of several disjoint lines.
+    // Include all its prior lines so a spur or parallel line cannot reaward
+    // an existing connection, even if that prior line is elsewhere.
+    let mut remaining = cities.iter().copied().peekable();
+    while let Some(city) = remaining.next()
+        && remaining.peek().is_some()
+    {
+        let center = game.cities.get(city)?.plot;
+        let old_lines: Vec<_> = plot_and_neighbors(game, center)
+            .filter_map(|plot| previous.component(plot))
+            .collect();
+        if old_lines
+            .iter()
+            .any(|&index| cities.is_subset(&previous.endpoints[index]))
+        {
+            return None;
+        }
+        if remaining.clone().any(|other| {
+            old_lines
+                .iter()
+                .all(|&index| !previous.endpoints[index].contains(&other))
+        }) {
+            return Some(city);
+        }
+    }
+    None
+}
+
 pub(super) fn apply(
     rules: &Ruleset,
     game: &mut Game,
@@ -157,6 +278,9 @@ pub(super) fn apply(
             *p.resources.get_mut("iron").unwrap() -= 1;
             *p.resources.get_mut("coal").unwrap() -= 1;
             game.board.get_mut(plot).unwrap().road = crate::RouteTier::Railroad;
+            if let Some(city) = new_railroad_connection(game, actor, plot) {
+                historic_moment(game, actor, HistoricMoment::RailroadConnected { city });
+            }
         }
         _ => {
             let key = match work {
