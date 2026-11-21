@@ -1963,7 +1963,8 @@ fn open_borders_expiry_uses_individual_slots_when_an_escort_cannot_land_together
     let military = border_unit(&mut game, visitor, 8, "warrior");
     let civilian = border_unit(&mut game, visitor, 8, "builder");
     let land_blocker = border_unit(&mut game, visitor, 9, "builder");
-    let water_blocker = border_unit(&mut game, visitor, 15, "galley");
+    let water_blocker = border_unit(&mut game, visitor, 15, "warrior");
+    game.units.get_mut(water_blocker).unwrap().embarked = true;
     c6_sim::tactics::apply(
         &rules,
         &mut game,
