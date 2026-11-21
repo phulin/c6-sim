@@ -1,0 +1,297 @@
+use c6_sim::{
+    Simulator,
+    civilization::CivilizationSelection,
+    ids::PlotId,
+    model::{Game, PlayerKind, Terrain},
+    rules::{ResourceClass, Ruleset},
+    setup::{
+        GameConfig, MapProfile, Resources, StartEra, StartPosition, new_game, new_game_with_roster,
+    },
+};
+use std::{collections::BTreeSet, process::Command, sync::Arc};
+
+fn major_starts(game: &Game) -> Vec<PlotId> {
+    game.players
+        .iter()
+        .filter(|(_, player)| player.kind == PlayerKind::Major)
+        .map(|(_, player)| game.units.get(player.units[0]).unwrap().plot)
+        .collect()
+}
+
+fn ring_quality(rules: &Ruleset, game: &Game, start: PlotId) -> (usize, usize) {
+    let mut food = 0;
+    let mut production = 0;
+    for plot in game.board.neighbors(start) {
+        let plot = game.board.get(plot).unwrap();
+        assert_eq!(plot.terrain, Terrain::Grassland);
+        assert!(plot.feature.is_none());
+        let bonus = plot
+            .resource
+            .as_ref()
+            .map(|key| &rules.resources[key])
+            .filter(|def| def.reveal_technology.is_none())
+            .map(|def| def.yields)
+            .unwrap_or_default();
+        food += usize::from(200 + bonus.food >= 300);
+        production += usize::from(i32::from(plot.hills) * 100 + bonus.production >= 100);
+    }
+    (food, production)
+}
+
+#[test]
+fn seeded_start_modes_improve_major_rings_while_preserving_placement_and_geography() {
+    let rules = Arc::new(Ruleset::stock());
+    for map_profile in [
+        MapProfile::Continents,
+        MapProfile::Pangaea,
+        MapProfile::IslandPlates,
+    ] {
+        for seed in [1, 9, 42] {
+            let config = GameConfig {
+                seed,
+                map_profile,
+                ..GameConfig::default()
+            };
+            let generate = |start_position| {
+                new_game(
+                    &rules,
+                    GameConfig {
+                        start_position,
+                        ..config.clone()
+                    },
+                )
+                .unwrap()
+            };
+            let standard = generate(StartPosition::Standard);
+            let balanced = generate(StartPosition::Balanced);
+            let legendary = generate(StartPosition::Legendary);
+            let starts = major_starts(&standard);
+            assert_eq!(starts.len(), 4);
+            assert_eq!(major_starts(&balanced), starts);
+            assert_eq!(major_starts(&legendary), starts);
+            let rings: BTreeSet<_> = starts
+                .iter()
+                .flat_map(|&p| standard.board.neighbors(p))
+                .collect();
+            for game in [&balanced, &legendary] {
+                assert_eq!(game.board.cliff_edges, standard.board.cliff_edges);
+                assert_eq!(game.board.river_edges, standard.board.river_edges);
+                assert_eq!(game.rng, standard.rng);
+                assert_eq!(game.world.camps, standard.world.camps);
+                assert_eq!(game.systems.npc.villages, standard.systems.npc.villages);
+                for (city, entry) in standard.cities.iter() {
+                    assert_eq!(game.cities.get(city).unwrap().plot, entry.plot);
+                }
+                for (id, plot) in game.board.ids().zip(&game.board.plots) {
+                    let before = standard.board.get(id).unwrap();
+                    assert_eq!(plot.terrain, before.terrain);
+                    if !rings.contains(&id) {
+                        assert_eq!(plot.hills, before.hills);
+                        assert_eq!(plot.resource, before.resource);
+                    }
+                    if let Some(key) = &plot.resource {
+                        assert!(rules.resources[key].can_generate_on(plot));
+                    }
+                }
+            }
+            let mut standard_to_balanced = false;
+            let mut balanced_to_legendary = false;
+            for (i, &start) in starts.iter().enumerate() {
+                assert!(standard.board.has_river(start));
+                for &other in &starts[..i] {
+                    assert!(standard.board.distance(other, start).unwrap() >= 4);
+                }
+                let (sf, sp) = ring_quality(&rules, &standard, start);
+                let (bf, bp) = ring_quality(&rules, &balanced, start);
+                let (lf, lp) = ring_quality(&rules, &legendary, start);
+                assert!(sf <= bf && bf <= lf && sp <= bp && bp <= lp);
+                assert!(bp >= 2 && lp >= 4, "{seed}, {map_profile:?}, {start:?}");
+                standard_to_balanced |= (sf, sp) != (bf, bp);
+                balanced_to_legendary |= (bf, bp) != (lf, lp);
+            }
+            assert!(standard_to_balanced && balanced_to_legendary);
+        }
+    }
+}
+
+#[test]
+fn first_ring_deposit_tuning_respects_the_resolved_resources_setting() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut all_snapshots = Vec::new();
+    for (resources, limit) in [
+        (Resources::Sparse, 1),
+        (Resources::Standard, 2),
+        (Resources::Abundant, 3),
+    ] {
+        let generate = |start_position| {
+            new_game(
+                &rules,
+                GameConfig {
+                    resources,
+                    start_position,
+                    ..GameConfig::default()
+                },
+            )
+            .unwrap()
+        };
+        let baseline = generate(StartPosition::Standard);
+        for (position, food_target, limit) in [
+            (StartPosition::Balanced, 1, limit),
+            (StartPosition::Legendary, 2, limit + 1),
+        ] {
+            let game = generate(position);
+            for start in major_starts(&baseline) {
+                let ring = game.board.neighbors(start);
+                let occupied_before = ring
+                    .iter()
+                    .filter(|&&id| baseline.board.get(id).unwrap().resource.is_some())
+                    .count();
+                let mut occupied_after = 0;
+                for id in ring {
+                    let plot = game.board.get(id).unwrap();
+                    let before = baseline.board.get(id).unwrap();
+                    if before.resource.is_some() {
+                        assert_eq!(plot.resource, before.resource);
+                    }
+                    if let Some(key) = &plot.resource {
+                        occupied_after += 1;
+                        if before.resource.is_none() {
+                            let def = &rules.resources[key];
+                            assert_eq!(def.class, ResourceClass::Bonus);
+                            assert!(def.reveal_technology.is_none());
+                            assert!(def.yields.food >= 100);
+                        }
+                    }
+                }
+                assert!(occupied_after <= limit.max(occupied_before));
+                let (food, _) = ring_quality(&rules, &game, start);
+                assert!(food >= food_target || occupied_after >= limit);
+            }
+            if position == StartPosition::Legendary {
+                all_snapshots.push(
+                    Simulator::new(rules.clone(), game)
+                        .unwrap()
+                        .snapshot_json()
+                        .unwrap(),
+                );
+            }
+        }
+    }
+    let random = || {
+        let game = new_game(
+            &rules,
+            GameConfig {
+                resources: Resources::Random,
+                start_position: StartPosition::Legendary,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        Simulator::new(rules.clone(), game)
+            .unwrap()
+            .snapshot_json()
+            .unwrap()
+    };
+    let snapshot = random();
+    assert_eq!(snapshot, random());
+    assert!(all_snapshots.contains(&snapshot));
+    assert_eq!(
+        Simulator::from_snapshot_json(rules, &snapshot)
+            .unwrap()
+            .snapshot_json()
+            .unwrap(),
+        snapshot
+    );
+}
+
+#[test]
+fn later_start_era_keeps_land_deployment_and_kupe_ocean_start() {
+    let rules = Arc::new(Ruleset::stock());
+    let roster = [("maori", "kupe"), ("phoenicia", "dido"), ("rome", "trajan")].map(
+        |(civilization, leader)| CivilizationSelection {
+            civilization: civilization.into(),
+            leader: leader.into(),
+        },
+    );
+    let generate = |start_position| {
+        new_game_with_roster(
+            &rules,
+            GameConfig {
+                map_profile: MapProfile::IslandPlates,
+                start_era: StartEra::Information,
+                start_position,
+                major_players: 3,
+                ..GameConfig::default()
+            },
+            &roster,
+        )
+        .unwrap()
+    };
+    let standard = generate(StartPosition::Standard);
+    let kupe = standard.players.get(c6_sim::ids::PlayerId(0)).unwrap();
+    assert!(
+        kupe.units
+            .iter()
+            .all(|&id| standard.units.get(id).unwrap().embarked)
+    );
+    let deployment = |game: &Game| {
+        game.units
+            .iter()
+            .map(|(id, unit)| (id, unit.owner, unit.plot, unit.embarked))
+            .collect::<Vec<_>>()
+    };
+    let baseline = deployment(&standard);
+    for mode in [StartPosition::Balanced, StartPosition::Legendary] {
+        let game = generate(mode);
+        assert_eq!(deployment(&game), baseline);
+        assert_eq!(game.world.start_era, StartEra::Information);
+        Simulator::new(rules.clone(), game).unwrap();
+    }
+}
+
+#[test]
+fn cli_and_config_select_start_position_for_new_games() {
+    let serialized = serde_json::to_value(GameConfig::default()).unwrap();
+    assert!(serialized.get("start_position").is_none());
+    let legacy = serde_json::from_value::<GameConfig>(serialized).unwrap();
+    assert_eq!(legacy.start_position, StartPosition::Standard);
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_c6-sim"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for (label, position) in [
+        ("standard", StartPosition::Standard),
+        ("balanced", StartPosition::Balanced),
+        ("legendary", StartPosition::Legendary),
+    ] {
+        let config = GameConfig {
+            start_position: position,
+            ..legacy.clone()
+        };
+        let serialized = serde_json::to_value(config.clone()).unwrap();
+        if position != StartPosition::Standard {
+            assert_eq!(serialized["start_position"], label);
+        }
+        assert_eq!(
+            serde_json::from_value::<GameConfig>(serialized).unwrap(),
+            config
+        );
+        let result = run(&["--start-position", label, "--action-budget", "0", "--json"]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    let invalid = run(&["--start-position", "random"]);
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("start position must be"));
+    let load = run(&["--load", "unused.json", "--start-position", "balanced"]);
+    assert!(!load.status.success());
+    assert!(
+        String::from_utf8_lossy(&load.stderr)
+            .contains("--start-position only applies to new games")
+    );
+}

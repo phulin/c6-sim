@@ -61,6 +61,15 @@ impl ResourceDistribution {
         Self { chance, extra }
     }
 
+    pub(super) fn start_deposit_limit(&self) -> usize {
+        match self.chance {
+            SPARSE_CHANCE => 1,
+            STANDARD_CHANCE => 2,
+            ABUNDANT_CHANCE => 3,
+            _ => unreachable!("unknown resource generation chance"),
+        }
+    }
+
     pub(super) fn place(&mut self, plot: &mut Plot, rules: &Ruleset, map: &mut Rng) {
         if plot.terrain == Terrain::Mountain {
             return;

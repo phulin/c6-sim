@@ -9,12 +9,14 @@ mod map_options;
 mod map_profiles;
 mod resource_options;
 pub(crate) mod start_era;
+mod start_positions;
 pub use crate::environment::DisasterIntensity;
 pub use game_speed::GameSpeed;
 pub use map_options::{Rainfall, Temperature, WorldAge};
 pub use map_profiles::{MapProfile, SeaLevel};
 pub use resource_options::Resources;
 pub use start_era::StartEra;
+pub use start_positions::StartPosition;
 
 /// The Turn Limit option selected for a new game.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,6 +43,8 @@ pub struct GameConfig {
     pub sea_level: SeaLevel,
     #[serde(default, skip_serializing_if = "Resources::is_standard")]
     pub resources: Resources,
+    #[serde(default, skip_serializing_if = "StartPosition::is_standard")]
+    pub start_position: StartPosition,
     #[serde(default, skip_serializing_if = "GameSpeed::is_standard")]
     pub game_speed: GameSpeed,
     #[serde(default, skip_serializing_if = "StartEra::is_ancient")]
@@ -82,6 +86,7 @@ impl Default for GameConfig {
             rainfall: Rainfall::default(),
             sea_level: SeaLevel::default(),
             resources: Resources::default(),
+            start_position: StartPosition::default(),
             game_speed: GameSpeed::default(),
             start_era: StartEra::default(),
             disaster_intensity: DisasterIntensity::default(),
@@ -443,6 +448,12 @@ pub fn new_game_with_roster(
         starts.push(p);
     }
     crate::cliffs::generate(&mut board, &mut rng.map);
+    config.start_position.enrich(
+        &mut board,
+        rules,
+        &starts[..config.major_players as usize],
+        resources.start_deposit_limit(),
+    );
     if config.max_religions == Some(0) {
         return Err("religion limit must be positive".into());
     }
