@@ -1,0 +1,371 @@
+use std::sync::Arc;
+
+use c6_sim::{
+    Command, MovementPoints, Simulator,
+    engine::{Report, transfer_city},
+    ids::{PlayerId, PlotId, UnitId},
+    model::{Game, OriginalVegetation, Phase, PlayerKind, StandingOrder, Terrain, Unit},
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    systems::SystemCommand,
+    tactics::{Command as TacticalCommand, PillageTarget},
+    visibility::refresh_visibility,
+};
+
+const ACTOR: PlayerId = PlayerId(0);
+const RIVAL: PlayerId = PlayerId(1);
+const THIRD: PlayerId = PlayerId(2);
+const APPROACH: PlotId = PlotId(99);
+const CAPTURE: PlotId = PlotId(100);
+
+fn starting_unit(sim: &Simulator, owner: PlayerId, kind: &str) -> UnitId {
+    sim.game
+        .players
+        .get(owner)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|&id| sim.game.units.get(id).unwrap().kind == kind)
+        .unwrap()
+}
+
+fn simulator(rules: Ruleset, major_players: u32, barbarians: bool) -> Simulator {
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 24,
+            height: 16,
+            major_players,
+            city_states: 0,
+            barbarians,
+            tribal_villages: false,
+            natural_wonder_pool: Some(vec![]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    sim.game.board.cliff_edges.clear();
+    for (_, player) in sim.game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
+    sim.game.world.camps.clear();
+    sim
+}
+
+fn set_terrain(game: &mut Game, plot: PlotId, terrain: Terrain) {
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.terrain = terrain;
+    tile.feature = None;
+    tile.original_vegetation = OriginalVegetation::Absent;
+    tile.hills = false;
+}
+
+fn fixture(rules: Ruleset) -> Simulator {
+    let mut sim = simulator(rules, 3, false);
+    for (owner, kind, plot) in [
+        (ACTOR, "warrior", APPROACH),
+        (ACTOR, "settler", PlotId(110)),
+        (RIVAL, "settler", CAPTURE),
+        (RIVAL, "warrior", PlotId(132)),
+        (THIRD, "settler", PlotId(300)),
+        (THIRD, "warrior", PlotId(308)),
+    ] {
+        let id = starting_unit(&sim, owner, kind);
+        sim.game.units.get_mut(id).unwrap().plot = plot;
+        set_terrain(&mut sim.game, plot, Terrain::Grassland);
+    }
+    sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim
+}
+
+fn tactical(command: TacticalCommand) -> Command {
+    Command::System(SystemCommand::Tactics(command))
+}
+
+fn capture(sim: &mut Simulator, target: UnitId) {
+    let unit = starting_unit(sim, ACTOR, "warrior");
+    sim.execute(
+        ACTOR,
+        tactical(TacticalCommand::CaptureCivilian { unit, target }),
+    )
+    .unwrap();
+}
+
+fn add_settler(sim: &mut Simulator, owner: PlayerId, plot: PlotId, kind: &str) -> UnitId {
+    let mut unit = sim
+        .game
+        .units
+        .get(starting_unit(sim, owner, "settler"))
+        .unwrap()
+        .clone();
+    unit.kind = kind.into();
+    unit.plot = plot;
+    let id = sim.game.units.insert(unit);
+    sim.game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+fn found(sim: &mut Simulator, actor: PlayerId, settler: UnitId) {
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: "First City".into(),
+        },
+    )
+    .unwrap();
+}
+
+fn end_turn(sim: &mut Simulator, actor: PlayerId) -> Report {
+    for _ in 0..16 {
+        let decision = sim.decision();
+        assert_eq!(decision.player, actor);
+        if decision.mandatory.is_empty() {
+            return sim.execute(actor, Command::EndTurn).unwrap();
+        }
+        let choice = decision
+            .legal_commands
+            .iter()
+            .find(|command| decision.is_required_command(command))
+            .unwrap();
+        sim.execute(actor, choice.clone()).unwrap();
+    }
+    panic!("mandatory choices failed to make progress");
+}
+
+#[test]
+fn hostile_entry_resolves_capture_and_occupied_slot_defeat() {
+    for occupied in [false, true] {
+        let mut sim = fixture(Ruleset::stock());
+        let target = starting_unit(&sim, RIVAL, "settler");
+        let attacker = starting_unit(&sim, ACTOR, "warrior");
+        let civilian = starting_unit(&sim, ACTOR, "settler");
+        let enemy_warrior = starting_unit(&sim, RIVAL, "warrior");
+        sim.game.units.get_mut(target).unwrap().standing_order = StandingOrder::MoveTo {
+            destination: PlotId(132),
+        };
+        sim.game
+            .units
+            .get_mut(enemy_warrior)
+            .unwrap()
+            .standing_order = StandingOrder::AutomateExploration;
+        if occupied {
+            sim.game.units.get_mut(civilian).unwrap().plot = CAPTURE;
+        }
+        let before_rng = sim.game.rng.clone();
+        let report = sim
+            .execute(
+                ACTOR,
+                Command::MoveTo {
+                    unit: attacker,
+                    destination: CAPTURE,
+                },
+            )
+            .unwrap();
+
+        let loser = sim.game.players.get(RIVAL).unwrap();
+        assert!(!loser.alive);
+        assert!(loser.units.is_empty());
+        assert!(loser.capital_identity.is_none());
+        assert!(!sim.game.units.contains(enemy_warrior));
+        assert_eq!(sim.game.units.get(attacker).unwrap().plot, CAPTURE);
+        assert_eq!(report.next_player, Some(ACTOR));
+        assert_eq!(report.round, 1);
+        assert_eq!(sim.game.rng, before_rng);
+        if occupied {
+            assert!(!sim.game.units.contains(target));
+            assert_eq!(sim.game.units.get(civilian).unwrap().owner, ACTOR);
+        } else {
+            let captured = sim.game.units.get(target).unwrap();
+            assert_eq!(captured.owner, ACTOR);
+            assert_eq!(captured.plot, CAPTURE);
+            assert_eq!(captured.standing_order, StandingOrder::None);
+            assert!(captured.movement.is_empty());
+            assert!(sim.game.players.get(ACTOR).unwrap().units.contains(&target));
+        }
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn coastal_capture_preserves_the_settlers_founding_rights() {
+    let mut sim = fixture(Ruleset::stock());
+    let target = starting_unit(&sim, RIVAL, "settler");
+    let ship = starting_unit(&sim, ACTOR, "warrior");
+    sim.game.units.get_mut(ship).unwrap().kind = "privateer".into();
+    sim.game.board.get_mut(APPROACH).unwrap().terrain = Terrain::Coast;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        ACTOR,
+        tactical(TacticalCommand::CoastalRaid {
+            unit: ship,
+            plot: CAPTURE,
+            target: PillageTarget::Civilian(target),
+        }),
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(ship).unwrap().plot, APPROACH);
+    assert!(!sim.game.players.get(RIVAL).unwrap().alive);
+    assert_eq!(sim.game.units.get(target).unwrap().owner, ACTOR);
+
+    end_turn(&mut sim, ACTOR);
+    end_turn(&mut sim, THIRD);
+    found(&mut sim, ACTOR, target);
+    let claim = sim
+        .game
+        .players
+        .get(ACTOR)
+        .unwrap()
+        .capital_identity
+        .unwrap();
+    assert_eq!(claim.first_founded_plot, CAPTURE);
+    assert_eq!(
+        sim.game.cities.get(claim.domination_city).unwrap().founder,
+        ACTOR
+    );
+}
+
+#[test]
+fn another_founder_protects_an_unfounded_rival() {
+    let mut rules = Ruleset::stock();
+    let mut custom = rules.units["settler"].clone();
+    custom.name = "Pioneer".into();
+    rules.units.insert("pioneer".into(), custom);
+    let mut sim = fixture(rules);
+    let target = starting_unit(&sim, RIVAL, "settler");
+    let pioneer = add_settler(&mut sim, RIVAL, PlotId(132), "pioneer");
+
+    capture(&mut sim, target);
+    assert!(sim.game.players.get(RIVAL).unwrap().alive);
+    sim.game.active_player = RIVAL;
+    found(&mut sim, RIVAL, pioneer);
+    let claim = sim
+        .game
+        .players
+        .get(RIVAL)
+        .unwrap()
+        .capital_identity
+        .unwrap();
+    assert_eq!(claim.first_founded_plot, PlotId(132));
+}
+
+#[test]
+fn an_owned_city_or_an_established_capital_claim_prevents_starting_settler_defeat() {
+    for founder in [RIVAL, THIRD] {
+        let mut sim = fixture(Ruleset::stock());
+        let target = starting_unit(&sim, RIVAL, "settler");
+        let settler = if founder == RIVAL {
+            add_settler(&mut sim, RIVAL, PlotId(132), "settler")
+        } else {
+            starting_unit(&sim, THIRD, "settler")
+        };
+        sim.game.active_player = founder;
+        found(&mut sim, founder, settler);
+        let city = sim.game.players.get(founder).unwrap().cities[0];
+        let new_owner = if founder == RIVAL { THIRD } else { RIVAL };
+        transfer_city(&sim.rules, &mut sim.game, city, new_owner).unwrap();
+        sim.game.active_player = ACTOR;
+        refresh_visibility(&sim.rules, &mut sim.game);
+        capture(&mut sim, target);
+        assert!(sim.game.players.get(RIVAL).unwrap().alive);
+        assert_eq!(sim.game.units.get(target).unwrap().owner, ACTOR);
+    }
+}
+
+#[test]
+fn voluntarily_returning_the_last_settler_leaves_the_giver_alive() {
+    let mut sim = fixture(Ruleset::stock());
+    let settler = starting_unit(&sim, ACTOR, "settler");
+    let tactics = &mut sim.game.systems.tactics;
+    tactics.civilian_origins.insert(settler, THIRD);
+    tactics.liberation.insert(settler, THIRD);
+    sim.execute(
+        ACTOR,
+        tactical(TacticalCommand::ResolveCivilian {
+            unit: settler,
+            liberate: true,
+        }),
+    )
+    .unwrap();
+    let giver = sim.game.players.get(ACTOR).unwrap();
+    assert!(giver.alive);
+    assert_eq!(giver.units, [starting_unit(&sim, ACTOR, "warrior")]);
+    assert_eq!(sim.game.units.get(settler).unwrap().owner, THIRD);
+}
+
+#[test]
+fn npc_route_stops_when_capture_eliminates_the_only_major() {
+    for resumed in [false, true] {
+        let mut sim = simulator(Ruleset::stock(), 1, true);
+        let barbarian = sim
+            .game
+            .players
+            .iter()
+            .find_map(|(id, player)| (player.kind == PlayerKind::Barbarian).then_some(id))
+            .unwrap();
+        let settler = starting_unit(&sim, ACTOR, "settler");
+        sim.game.units.get_mut(settler).unwrap().plot = CAPTURE;
+        let rival_warrior = starting_unit(&sim, ACTOR, "warrior");
+        let destination = PlotId(101);
+        sim.game.units.get_mut(rival_warrior).unwrap().plot = PlotId(300);
+        let corridor = [APPROACH, CAPTURE, destination];
+        for plot in corridor {
+            for border in sim.game.board.neighbors(plot) {
+                if !corridor.contains(&border) {
+                    set_terrain(&mut sim.game, border, Terrain::Mountain);
+                }
+            }
+            set_terrain(&mut sim.game, plot, Terrain::Grassland);
+        }
+        sim.game.board.set_river(APPROACH, CAPTURE, false);
+        sim.game.board.set_river(CAPTURE, destination, false);
+        let attacker = sim.game.units.insert(Unit {
+            owner: barbarian,
+            kind: "warrior".into(),
+            plot: APPROACH,
+            hp: 100,
+            movement: MovementPoints::from_whole(2),
+            ..Default::default()
+        });
+        sim.game
+            .players
+            .get_mut(barbarian)
+            .unwrap()
+            .units
+            .push(attacker);
+        refresh_visibility(&sim.rules, &mut sim.game);
+
+        let report = if resumed {
+            sim.game.units.get_mut(attacker).unwrap().standing_order =
+                StandingOrder::MoveTo { destination };
+            end_turn(&mut sim, ACTOR)
+        } else {
+            sim.game.active_player = barbarian;
+            sim.execute(
+                barbarian,
+                Command::MoveTo {
+                    unit: attacker,
+                    destination,
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(sim.game.units.get(attacker).unwrap().plot, CAPTURE);
+        assert_eq!(sim.game.units.get(settler).unwrap().owner, barbarian);
+        assert_eq!(sim.game.phase, Phase::Finished);
+        assert!(sim.game.world.winner.is_none());
+        assert_eq!(report.next_player, None);
+        assert_eq!(
+            report
+                .events
+                .iter()
+                .filter(|event| event.contains("no surviving major civilizations"))
+                .count(),
+            1
+        );
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    }
+}

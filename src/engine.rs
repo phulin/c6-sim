@@ -126,16 +126,6 @@ impl Simulator {
         if let Some(unit) = routed_unit {
             routes::advance(&self.rules, &mut self.game, unit, &mut events);
         }
-        if !self
-            .game
-            .players
-            .iter()
-            .any(|(_, p)| p.alive && p.kind == PlayerKind::Major)
-        {
-            self.game.phase = Phase::Finished;
-            self.game.world.winner = None;
-            events.push("Game finished without a winner: no surviving major civilizations".into());
-        }
         events::publish_decisions(&self.rules, &mut self.game, &mut events);
         if resume_routes || (opening_turn, actor) != (self.game.turn, self.game.active_player) {
             routes::advance_activation(&self.rules, &mut self.game, &mut events);

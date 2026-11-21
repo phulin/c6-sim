@@ -1,7 +1,7 @@
 //! Semantic effects emitted once by authoritative transitions and resolved in a fixed order.
 use crate::{
     ids::*,
-    model::{Era, Game, Production},
+    model::{Era, Game, Phase, PlayerKind, Production},
     rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
@@ -259,5 +259,15 @@ pub(super) fn publish_decisions_with_passage(
     }
     // Resolve all queued recruitments before failing any remaining Great Person quests.
     crate::diplomacy::reconcile_great_person_quests(rules, game);
+    if game.phase != Phase::Finished
+        && !game
+            .players
+            .iter()
+            .any(|(_, player)| player.alive && player.kind == PlayerKind::Major)
+    {
+        game.phase = Phase::Finished;
+        game.world.winner = None;
+        trace.push("Game finished without a winner: no surviving major civilizations".into());
+    }
     game.flow.phase = ResolutionPhase::Decisions;
 }

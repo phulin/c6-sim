@@ -109,6 +109,12 @@ fn domination_after_an_unfounded_rival_loses_its_starting_settler() {
     )
     .unwrap();
     assert_eq!(sim.game.units.get(lost_settler).unwrap().owner, conqueror);
+    let eliminated = sim.game.players.get(unfounded).unwrap();
+    assert!(!eliminated.alive);
+    assert!(eliminated.capital_identity.is_none());
+    assert!(!sim.game.units.contains(last_warrior));
+    assert_eq!(sim.game.turn, 1);
+    assert_eq!(sim.game.active_player, conqueror);
     end_turn(&mut sim, conqueror);
 
     sim.execute(
@@ -122,11 +128,7 @@ fn domination_after_an_unfounded_rival_loses_its_starting_settler() {
     let rival_capital = sim.game.players.get(rival).unwrap().capital.unwrap();
     end_turn(&mut sim, rival);
 
-    sim.execute(unfounded, Command::DisbandUnit { unit: last_warrior })
-        .unwrap();
-    let eliminated = sim.game.players.get(unfounded).unwrap();
-    assert!(!eliminated.alive);
-    assert!(eliminated.capital_identity.is_none());
+    assert_eq!(sim.game.active_player, conqueror);
     assert_eq!(sim.game.phase, Phase::Decisions);
     assert!(sim.game.world.winner.is_none());
     assert!(systems::victories(&sim.rules, &sim.game).is_empty());
