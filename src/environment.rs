@@ -1374,37 +1374,41 @@ pub fn city_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let own = power_breakdown(rules, game, city);
-    let mall = i32::from(own.powered_buildings.contains("shopping_mall"));
-    let mut stadium = 0;
-    let mut aquatics = 0;
-    let extra = crate::diplomacy::citystate_regional_range(game, c.owner);
-    for (_, d) in game.districts.iter().filter(|(_, d)| {
-        !d.pillaged
-            && game
+    let power = actor_power_lookup(rules, game, c.owner);
+    let mut power_by_city = BTreeMap::new();
+    let extra =
+        std::cell::LazyCell::new(|| crate::diplomacy::citystate_regional_range(game, c.owner));
+    let (mut mall, mut stadium, mut aquatics) = (false, false, false);
+    for (_, d) in game.districts.iter() {
+        let has_mall = !mall && d.city == city && d.building_operational("shopping_mall");
+        let has_stadium = !stadium && d.building_operational("stadium");
+        let has_aquatics = !aquatics && d.building_operational("aquatic_center");
+        if !(has_mall || has_stadium || has_aquatics)
+            || !game
                 .cities
                 .get(d.city)
                 .is_some_and(|source| source.owner == c.owner)
-    }) {
-        let powered = power_breakdown(rules, game, d.city);
-        if d.building_operational("stadium")
-            && game
-                .board
-                .distance(d.plot, c.plot)
-                .is_some_and(|n| n <= 6 + extra)
-            && powered.powered_buildings.contains("stadium")
         {
-            stadium = 2;
+            continue;
         }
-        if d.building_operational("aquatic_center")
-            && game
-                .board
-                .distance(d.plot, c.plot)
-                .is_some_and(|n| n <= 9 + extra)
-            && powered.powered_buildings.contains("aquatic_center")
+        let distance = (has_stadium || has_aquatics)
+            .then(|| game.board.distance(d.plot, c.plot))
+            .flatten();
+        let reaches = |radius| distance.is_some_and(|n| n <= radius || n <= radius + *extra);
+        let supplies_stadium = has_stadium && reaches(6);
+        let supplies_aquatics = has_aquatics && reaches(9);
+        if (has_mall || supplies_stadium || supplies_aquatics)
+            && *power_by_city
+                .entry(d.city)
+                .or_insert_with(|| power(d.city).is_powered())
         {
-            aquatics = 2;
+            mall |= has_mall;
+            stadium |= supplies_stadium;
+            aquatics |= supplies_aquatics;
+            if mall && stadium && aquatics {
+                break;
+            }
         }
     }
-    mall + stadium + aquatics
+    i32::from(mall) + 2 * i32::from(stadium) + 2 * i32::from(aquatics)
 }

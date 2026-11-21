@@ -254,6 +254,37 @@ The complete list counts and ordered checksums matched across all runs.
 Concurrent development builds widened the timing ranges. These timings cover
 only the trade observation.
 
+## Powered Amenity queries
+
+```sh
+cargo build --release --example query_bench
+target/release/examples/query_bench 300 --power-amenities
+```
+
+The probe queries the powered Amenity bonus for every city on a synthetic
+48×32 board with seed 42. One player owns four or 24 cities with five districts
+each. Coal Power Plants settle Power before new Research Labs add load to some
+cities. The fixture with Amenity buildings distributes Shopping Malls, Stadiums,
+and Aquatics Centers across the cities.
+
+The query now checks operational buildings, ownership, and district range
+before checking Power. Eligible districts in the same source city use the same
+Power result, and each query can replay its owner's paid network at most once.
+
+On 2026-11-21, the same probe ran twice against baseline `51191e8` and twice
+against the updated query on an AMD EPYC 7642 host with rustc 1.98.1. Each run
+timed 300 sweeps after three warmup sweeps. Checksums cover the ordered Amenity
+results for every city and matched across all runs.
+
+| Cities | Districts | Amenity buildings | Ordered checksum | Baseline µs/sweep | Updated µs/sweep |
+| --- | --- | --- | --- | --- | --- |
+| 4 | 20 | Present | `efd3185e588b8c53` | 145–199 | 8.32–9.65 |
+| 24 | 120 | Absent | `81d23fd7003c2305` | 12,390–12,538 | 51.0–52.7 |
+| 24 | 120 | Present | `33f4db6638c823a4` | 13,145–13,182 | 187–221 |
+
+These timings cover the powered Amenity query. The processes were unpinned and
+development builds ran concurrently.
+
 ## Review and next measurements
 
 - Legal-command enumeration constructs and validates production, placement,

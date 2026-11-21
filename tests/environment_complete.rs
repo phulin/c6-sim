@@ -46,6 +46,167 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId, DistrictId) {
     g.board.get_mut(plot).unwrap().district = Some(d);
     (rules, g, p, c, d)
 }
+
+fn add_power_test_district(
+    game: &mut Game,
+    city: CityId,
+    plot: PlotId,
+    kind: &str,
+    building: Option<&str>,
+) -> DistrictId {
+    let district = game.districts.insert(District {
+        city,
+        plot,
+        kind: kind.into(),
+        buildings: building.into_iter().map(str::to_owned).collect(),
+        ..District::default()
+    });
+    let c = game.cities.get_mut(city).unwrap();
+    c.districts.push(district);
+    c.territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.district = Some(district);
+    tile.owner = Some(c.owner);
+    district
+}
+
+#[test]
+fn amenity_buildings_require_full_live_power_in_their_source_city() {
+    let (rules, mut game, actor, city, plant) = fixture();
+    let mall = add_power_test_district(
+        &mut game,
+        city,
+        PlotId(1),
+        "neighborhood",
+        Some("shopping_mall"),
+    );
+    let source = game.cities.insert(City {
+        owner: actor,
+        plot: PlotId(4),
+        ..City::default()
+    });
+    let player = game.players.get_mut(actor).unwrap();
+    player.cities.push(source);
+    player.resources.insert("coal".into(), 2);
+    add_power_test_district(
+        &mut game,
+        source,
+        PlotId(5),
+        "entertainment_complex",
+        Some("stadium"),
+    );
+    assert_eq!(city_amenities(&rules, &game, city), 0);
+    on_player_turn(&rules, &mut game, actor);
+    assert_eq!(city_amenities(&rules, &game, city), 3);
+    assert_eq!(city_amenities(&rules, &game, source), 2);
+
+    add_power_test_district(
+        &mut game,
+        source,
+        PlotId(6),
+        "water_park",
+        Some("aquatic_center"),
+    );
+    let power = effective_power(&rules, &game, source);
+    assert_eq!((power.supplied, power.demand), (2, 4));
+    assert_eq!(city_amenities(&rules, &game, city), 1);
+
+    let set_lab_pillaged = |game: &mut Game, pillaged| {
+        game.districts
+            .get_mut(plant)
+            .unwrap()
+            .buildings
+            .set_pillaged("research_lab", pillaged);
+    };
+    set_lab_pillaged(&mut game, true);
+    assert_eq!(city_amenities(&rules, &game, city), 5);
+    set_lab_pillaged(&mut game, false);
+    assert_eq!(city_amenities(&rules, &game, city), 1);
+
+    add_power_test_district(&mut game, source, PlotId(7), "hansa", None);
+    game.cities.get_mut(source).unwrap().production =
+        Some(Production::Project("industrial_zone_logistics".into()));
+    assert_eq!(city_amenities(&rules, &game, city), 5);
+    let buildings = &mut game.districts.get_mut(mall).unwrap().buildings;
+    buildings.set_pillaged("shopping_mall", true);
+    assert_eq!(city_amenities(&rules, &game, city), 4);
+    let buildings = &mut game.districts.get_mut(mall).unwrap().buildings;
+    buildings.remove("shopping_mall");
+    buildings.install("food_market".into());
+    assert_eq!(city_amenities(&rules, &game, city), 4);
+}
+
+#[test]
+fn powered_regional_amenities_use_district_range_and_do_not_stack_by_type() {
+    use c6_sim::{
+        diplomacy::{CityState, CityStateCategory, CityStateIdentity},
+        hex::Board,
+        production::ConstructionStatus,
+    };
+
+    let (rules, mut game, actor, city, _) = fixture();
+    game.board = Board::new(32, 12, false, Plot::default());
+    let other = game
+        .players
+        .iter()
+        .find(|(id, p)| *id != actor && p.kind == PlayerKind::Major)
+        .unwrap()
+        .0;
+    let add_source = |game: &mut Game, owner, plot, district_plot, kind, building| {
+        let source = game.cities.insert(City {
+            owner,
+            plot: PlotId(plot),
+            production: Some(Production::Project("industrial_zone_logistics".into())),
+            ..City::default()
+        });
+        add_power_test_district(game, source, PlotId(plot + 32), "industrial_zone", None);
+        add_power_test_district(game, source, PlotId(district_plot), kind, Some(building))
+    };
+    let near = add_source(&mut game, actor, 5, 6, "entertainment_complex", "stadium");
+    let far = add_source(&mut game, actor, 8, 9, "entertainment_complex", "stadium");
+    let aquatics = add_source(&mut game, actor, 11, 12, "water_park", "aquatic_center");
+    let aquatics_city = game.districts.get(aquatics).unwrap().city;
+    add_power_test_district(
+        &mut game,
+        aquatics_city,
+        PlotId(10),
+        "entertainment_complex",
+        Some("stadium"),
+    );
+    add_source(&mut game, other, 2, 3, "entertainment_complex", "stadium");
+    assert_eq!(city_amenities(&rules, &game, city), 2);
+    game.districts.get_mut(near).unwrap().pillaged = true;
+    assert_eq!(city_amenities(&rules, &game, city), 0);
+
+    let mexico_city = game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Player::default()
+    });
+    game.systems.diplomacy.city_states.insert(
+        mexico_city,
+        CityState {
+            identity: CityStateIdentity::Other("mexico_city".into()),
+            category: CityStateCategory::Industrial,
+            quests: Default::default(),
+        },
+    );
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .envoys
+        .insert(mexico_city, 3);
+    assert_eq!(city_amenities(&rules, &game, city), 4);
+    game.districts.get_mut(near).unwrap().pillaged = false;
+    assert_eq!(city_amenities(&rules, &game, city), 4);
+
+    game.districts.get_mut(far).unwrap().pillaged = true;
+    game.districts.get_mut(near).unwrap().pillaged = true;
+    assert_eq!(city_amenities(&rules, &game, city), 2);
+    game.districts.get_mut(aquatics).unwrap().construction = ConstructionStatus::Placed;
+    assert_eq!(city_amenities(&rules, &game, city), 0);
+}
+
 #[test]
 fn live_power_retains_paid_generation_across_demand_and_stock_changes() {
     let (r, mut g, p, c, d) = fixture();

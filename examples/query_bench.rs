@@ -4,9 +4,10 @@ use c6_sim::{
     action_space::ActionFamily,
     content::stock_ruleset,
     engine::{Command, Simulator},
+    environment,
     hex::Board,
     ids::{PlayerId, PlotId},
-    model::{City, PlayerKind, Plot, Terrain, Unit},
+    model::{City, District, PlayerKind, Plot, Terrain, Unit},
     query::construction::observed_production_options,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -257,6 +258,120 @@ fn construction_probe(
     Ok(())
 }
 
+fn power_amenities_probe(
+    rules: &Ruleset,
+    iterations: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    println!("cities,districts,amenity_buildings,ordered_checksum,all_cities_us");
+    for (count, amenities) in [(4, true), (24, false), (24, true)] {
+        let mut game = new_game(
+            rules,
+            GameConfig {
+                seed: 42,
+                width: 48,
+                height: 32,
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )?;
+        game.board = Board::new(48, 32, false, Plot::default());
+        let actor = game.active_player;
+        let mut cities = Vec::new();
+        let mut campuses = Vec::new();
+        for i in 0..count {
+            let plot = PlotId((7 + 4 * (i / 6)) * 48 + 10 + 4 * (i % 6));
+            let city = game.cities.insert(City {
+                owner: actor,
+                founder: actor,
+                plot,
+                population: 15,
+                territory: [plot].into(),
+                ..City::default()
+            });
+            cities.push(city);
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.city = Some(city);
+            tile.owner = Some(actor);
+            game.players.get_mut(actor).unwrap().cities.push(city);
+            let sites = game.board.neighbors(plot);
+            let buildings = [
+                ("campus", None),
+                ("industrial_zone", Some("factory")),
+                (
+                    "neighborhood",
+                    Some("shopping_mall").filter(|_| amenities && i % 4 == 0),
+                ),
+                (
+                    "entertainment_complex",
+                    Some("stadium").filter(|_| amenities && i % 4 == 1),
+                ),
+                (
+                    "water_park",
+                    Some("aquatic_center").filter(|_| amenities && i % 4 == 2),
+                ),
+            ];
+            for (plot, (kind, building)) in sites.into_iter().zip(buildings) {
+                let mut d = District {
+                    city,
+                    kind: kind.into(),
+                    plot,
+                    buildings: building.into_iter().map(str::to_owned).collect(),
+                    ..District::default()
+                };
+                if kind == "industrial_zone" && i % 3 == 0 {
+                    d.buildings.install("coal_power_plant".into());
+                }
+                let id = game.districts.insert(d);
+                if kind == "campus" && i % 3 == 0 {
+                    campuses.push(id);
+                }
+                let city = game.cities.get_mut(city).unwrap();
+                city.districts.push(id);
+                city.territory.insert(plot);
+                let tile = game.board.get_mut(plot).unwrap();
+                tile.district = Some(id);
+                tile.owner = Some(actor);
+                if kind == "water_park" {
+                    tile.terrain = Terrain::Coast;
+                }
+            }
+        }
+        game.players.get_mut(actor).unwrap().resources.insert(
+            "coal".into(),
+            i32::try_from((count * if amenities { 4 } else { 2 }).div_ceil(4))?,
+        );
+        environment::on_player_turn(rules, &mut game, actor);
+        // New load after settlement makes the live query revisit some deliveries.
+        for campus in campuses {
+            game.districts
+                .get_mut(campus)
+                .unwrap()
+                .buildings
+                .install("research_lab".into());
+        }
+        let query = |city| environment::city_amenities(rules, &game, city);
+        let checksum = cities
+            .iter()
+            .copied()
+            .map(query)
+            .fold(0xcbf29ce484222325_u64, |hash, value| {
+                (hash ^ value as u64).wrapping_mul(0x100000001b3)
+            });
+        let elapsed = micros(iterations, || {
+            for &city in &cities {
+                black_box(query(city));
+            }
+        });
+        println!(
+            "{count},{},{amenities},{checksum:016x},{elapsed:.3}",
+            game.districts.len()
+        );
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let iterations = std::env::args()
         .nth(1)
@@ -271,6 +386,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().any(|arg| arg == "--trade") {
         return trade_probe(&rules, iterations);
+    }
+    if std::env::args().any(|arg| arg == "--power-amenities") {
+        return power_amenities_probe(&rules, iterations);
     }
     println!(
         "width,height,added_units,total_units,known_tiles,legal_commands,decision_us,observe_us,refresh_us,snapshot_us{}",
