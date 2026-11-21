@@ -73,6 +73,102 @@ fn assert_balanced_starts(rules: &Ruleset, game: &Game, count: usize) {
 }
 
 #[test]
+fn fractal_profiles_vary_landmass_sizes_and_splintered_has_more_shoreline() {
+    let rules = Ruleset::stock();
+    let seeds = [0, 1, 2, 5, 9, 13, 21, 34, 42, 91];
+    let mut fractal_largest_shares = Vec::new();
+    let mut coastal_shares = [0; 2];
+    let mut maps_crossing_seam = [0; 2];
+    for seed in seeds {
+        for (i, map_profile) in [MapProfile::Fractal, MapProfile::SplinteredFractal]
+            .into_iter()
+            .enumerate()
+        {
+            let game = new_game(
+                &rules,
+                GameConfig {
+                    seed,
+                    map_profile,
+                    ..GameConfig::default()
+                },
+            )
+            .unwrap_or_else(|error| panic!("{map_profile:?}, seed {seed}: {error}"));
+            assert_balanced_starts(&rules, &game, 7);
+            let board = &game.board;
+            assert!(board.wrap_x);
+            assert!(board.plots.iter().any(|p| p.terrain == Terrain::Ocean));
+            let landmasses = land_components(board);
+            let total_land: usize = landmasses.iter().sum();
+            if map_profile == MapProfile::Fractal {
+                fractal_largest_shares.push(landmasses[0] * 100 / total_land);
+            }
+            let coastal_land = board
+                .ids()
+                .filter(|&p| {
+                    !is_water(board.get(p).unwrap())
+                        && board
+                            .neighbors(p)
+                            .iter()
+                            .any(|&n| is_water(board.get(n).unwrap()))
+                })
+                .count();
+            coastal_shares[i] += coastal_land * 100 / total_land;
+            maps_crossing_seam[i] += usize::from((0..board.height).any(|row| {
+                let west = PlotId(row * board.width);
+                let east = PlotId(west.0 + board.width - 1);
+                board.neighbors(west).contains(&east)
+                    && !is_water(board.get(west).unwrap())
+                    && !is_water(board.get(east).unwrap())
+            }));
+        }
+    }
+    let variation =
+        fractal_largest_shares.iter().max().unwrap() - fractal_largest_shares.iter().min().unwrap();
+    assert!(variation >= 20, "{fractal_largest_shares:?}");
+    assert!(
+        coastal_shares[1] > coastal_shares[0] + 8 * seeds.len(),
+        "{coastal_shares:?}"
+    );
+    assert!(maps_crossing_seam.iter().all(|&count| count >= 2));
+}
+
+#[test]
+fn fractal_sea_level_moves_the_waterline_and_keeps_balanced_starts() {
+    let rules = Ruleset::stock();
+    for map_profile in [MapProfile::Fractal, MapProfile::SplinteredFractal] {
+        for seed in [0, 1, 9, 42] {
+            let [low, standard, high] =
+                [SeaLevel::Low, SeaLevel::Standard, SeaLevel::High].map(|sea_level| {
+                    let game = new_game(
+                        &rules,
+                        GameConfig {
+                            seed,
+                            map_profile,
+                            sea_level,
+                            natural_wonder_pool: Some(Vec::new()),
+                            ..GameConfig::default()
+                        },
+                    )
+                    .unwrap_or_else(|error| {
+                        panic!("{map_profile:?}, {sea_level:?}, seed {seed}: {error}")
+                    });
+                    assert_balanced_starts(&rules, &game, 7);
+                    game.board.plots.iter().map(is_water).collect::<Vec<_>>()
+                });
+            for (lower, higher) in [(&low, &standard), (&standard, &high)] {
+                assert!(lower.iter().zip(higher).all(|(a, b)| !a || *b));
+                let flooded = lower
+                    .iter()
+                    .zip(higher)
+                    .filter(|(a, b)| !**a && **b)
+                    .count();
+                assert!((lower.len() * 9..=lower.len() * 11).contains(&(flooded * 100)));
+            }
+        }
+    }
+}
+
+#[test]
 fn seeded_profiles_have_distinct_topology_and_preserve_balanced_starts() {
     let rules = Ruleset::stock();
     for seed in [1, 9, 42] {
@@ -584,25 +680,41 @@ fn older_config_uses_continents_and_unknown_profiles_are_rejected() {
     serialized["map_profile"] = "unavailable".into();
     assert!(serde_json::from_value::<GameConfig>(serialized).is_err());
 
-    let islands = GameConfig {
-        map_profile: MapProfile::ContinentsAndIslands,
-        ..GameConfig::default()
-    };
-    let serialized = serde_json::to_value(&islands).unwrap();
-    assert_eq!(serialized["map_profile"], "continents-and-islands");
-    assert_eq!(
-        serde_json::from_value::<GameConfig>(serialized).unwrap(),
-        islands
-    );
+    for (map_profile, name) in [
+        (MapProfile::ContinentsAndIslands, "continents-and-islands"),
+        (MapProfile::Fractal, "fractal"),
+        (MapProfile::SplinteredFractal, "splintered-fractal"),
+    ] {
+        let config = GameConfig {
+            map_profile,
+            ..GameConfig::default()
+        };
+        let serialized = serde_json::to_value(&config).unwrap();
+        assert_eq!(serialized["map_profile"], name);
+        assert_eq!(
+            serde_json::from_value::<GameConfig>(serialized).unwrap(),
+            config
+        );
+    }
 }
 
 #[test]
 fn map_random_seed_reproduces_geography_independently_of_game_random_seed() {
     let rules = Ruleset::stock();
+    for map_profile in [
+        MapProfile::ContinentsAndIslands,
+        MapProfile::Fractal,
+        MapProfile::SplinteredFractal,
+    ] {
+        assert_map_random_seed_reproduces_geography(&rules, map_profile);
+    }
+}
+
+fn assert_map_random_seed_reproduces_geography(rules: &Ruleset, map_profile: MapProfile) {
     let options = GameConfig {
         seed: 0,
         map_seed: Some(0),
-        map_profile: MapProfile::ContinentsAndIslands,
+        map_profile,
         world_age: WorldAge::Random,
         temperature: Temperature::Random,
         rainfall: Rainfall::Random,
@@ -610,9 +722,9 @@ fn map_random_seed_reproduces_geography_independently_of_game_random_seed() {
         resources: Resources::Random,
         ..GameConfig::default()
     };
-    let baseline = new_game(&rules, options.clone()).unwrap();
+    let baseline = new_game(rules, options.clone()).unwrap();
     let shared_map = new_game(
-        &rules,
+        rules,
         GameConfig {
             seed: 7,
             ..options.clone()
@@ -620,7 +732,7 @@ fn map_random_seed_reproduces_geography_independently_of_game_random_seed() {
     )
     .unwrap();
     let different_map = new_game(
-        &rules,
+        rules,
         GameConfig {
             seed: shared_map.seed,
             map_seed: Some(42),
@@ -671,7 +783,7 @@ fn map_random_seed_reproduces_geography_independently_of_game_random_seed() {
     );
 
     let legacy = new_game(
-        &rules,
+        rules,
         GameConfig {
             map_seed: None,
             ..options
@@ -742,6 +854,8 @@ fn terrain_options_compose_across_profiles_and_round_trip() {
         MapProfile::ContinentsAndIslands,
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
+        MapProfile::Fractal,
+        MapProfile::SplinteredFractal,
         MapProfile::Terra,
         MapProfile::InlandSea,
     ] {
@@ -858,7 +972,7 @@ fn sea_level_changes_land_area_and_preserves_profile_topology_and_starts() {
                     MapProfile::Terra => {
                         assert!(components.len() == 2 && components[0] > components[1]);
                     }
-                    MapProfile::InlandSea => unreachable!("Inland Sea has fixed Sea Level"),
+                    _ => unreachable!("this profile is covered by a separate Sea Level test"),
                 }
                 land_counts.push(land);
                 assert_balanced_starts(&rules, &game, 7);
@@ -890,6 +1004,8 @@ fn random_sea_level_reproduces_one_of_the_explicit_profiles() {
         MapProfile::ContinentsAndIslands,
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
+        MapProfile::Fractal,
+        MapProfile::SplinteredFractal,
         MapProfile::Terra,
     ] {
         let defaults = GameConfig {
@@ -1174,6 +1290,8 @@ fn cli_selects_profiles_for_new_games() {
         "continents-and-islands",
         "pangaea",
         "island-plates",
+        "fractal",
+        "splintered-fractal",
         "terra",
         "inland-sea",
     ] {
@@ -1191,6 +1309,7 @@ fn cli_selects_profiles_for_new_games() {
     let help = run(&["--help"]);
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("continents-and-islands"));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("|fractal|splintered-fractal|"));
     assert!(String::from_utf8_lossy(&help.stdout).contains("|terra"));
     assert!(String::from_utf8_lossy(&help.stdout).contains("|inland-sea"));
     let incompatible = run(&["--map-profile", "inland-sea", "--sea-level", "high"]);

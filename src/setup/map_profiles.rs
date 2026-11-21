@@ -11,6 +11,8 @@ pub enum MapProfile {
     ContinentsAndIslands,
     Pangaea,
     IslandPlates,
+    Fractal,
+    SplinteredFractal,
     Terra,
     InlandSea,
 }
@@ -24,10 +26,12 @@ impl FromStr for MapProfile {
             "continents-and-islands" => Ok(Self::ContinentsAndIslands),
             "pangaea" => Ok(Self::Pangaea),
             "island-plates" => Ok(Self::IslandPlates),
+            "fractal" => Ok(Self::Fractal),
+            "splintered-fractal" => Ok(Self::SplinteredFractal),
             "terra" => Ok(Self::Terra),
             "inland-sea" => Ok(Self::InlandSea),
             _ => Err(
-                "map profile must be continents, continents-and-islands, pangaea, island-plates, terra, or inland-sea",
+                "map profile must be continents, continents-and-islands, pangaea, island-plates, fractal, splintered-fractal, terra, or inland-sea",
             ),
         }
     }
@@ -85,6 +89,12 @@ pub(super) fn generate_land_mask(
         MapProfile::ContinentsAndIslands => continents_and_islands(board, rng, adjustment),
         MapProfile::Pangaea => pangaea(board, rng, adjustment),
         MapProfile::IslandPlates => island_plates(board, rng, adjustment),
+        MapProfile::Fractal | MapProfile::SplinteredFractal => fractal(
+            board,
+            rng,
+            adjustment,
+            profile == MapProfile::SplinteredFractal,
+        ),
         MapProfile::Terra => terra(board, rng, adjustment),
         MapProfile::InlandSea => inland_sea(board, rng),
     }
@@ -197,6 +207,90 @@ impl LandTargets {
             selected: area * percent.saturating_add_signed(10 * adjustment) / 100,
         }
     }
+}
+
+/// Interpolated random heights on a cylindrical grid. The last column blends
+/// back into the first, and odd rows sample half a tile farther east.
+struct ValueNoise {
+    columns: u32,
+    rows: u32,
+    heights: Vec<i32>,
+}
+
+impl ValueNoise {
+    const SCALE: i32 = 1024;
+
+    fn new(board: &Board, cells: u32, rng: &mut Rng) -> Self {
+        let short_side = board.width.min(board.height);
+        let columns = (cells * board.width / short_side).min(board.width / 2);
+        let rows = (cells * board.height / short_side).min(board.height / 2);
+        let heights = (0..columns * (rows + 1))
+            .map(|_| rng.below(16_384).unwrap() as i32 - 8192)
+            .collect();
+        Self {
+            columns,
+            rows,
+            heights,
+        }
+    }
+
+    fn sample(&self, board: &Board, x: u32, y: u32) -> i32 {
+        let (left, x_weight) = Self::axis(2 * x + (y & 1), self.columns, 2 * board.width);
+        let (top, y_weight) = Self::axis(y, self.rows, board.height);
+        let right = (left + 1) % self.columns;
+        let height = |x, y| self.heights[(y * self.columns + x) as usize];
+        let north = Self::blend(height(left, top), height(right, top), x_weight);
+        let south = Self::blend(height(left, top + 1), height(right, top + 1), x_weight);
+        Self::blend(north, south, y_weight)
+    }
+
+    fn axis(position: u32, cells: u32, span: u32) -> (u32, i32) {
+        let scaled = u64::from(position) * u64::from(cells);
+        let span = u64::from(span);
+        let t = ((scaled % span) * Self::SCALE as u64 / span) as i32;
+        let weight = (t * t / Self::SCALE) * (3 * Self::SCALE - 2 * t) / Self::SCALE;
+        ((scaled / span) as u32, weight)
+    }
+
+    fn blend(left: i32, right: i32, weight: i32) -> i32 {
+        left + (right - left) * weight / Self::SCALE
+    }
+}
+
+fn fractal(board: &Board, rng: &mut Rng, adjustment: i32, splintered: bool) -> Vec<bool> {
+    let grain = 2 + rng.below(4).unwrap();
+    let coarse = ValueNoise::new(board, grain, rng);
+    let middle = ValueNoise::new(board, 2 * grain, rng);
+    let fine = ValueNoise::new(board, 4 * grain, rng);
+    let mut ranked: Vec<_> = board
+        .ids()
+        .map(|plot| {
+            let (x, y) = (plot.0 % board.width, plot.0 / board.width);
+            let coarse = coarse.sample(board, x, y);
+            let middle = middle.sample(board, x, y);
+            let fine = fine.sample(board, x, y);
+            let height = if splintered {
+                // Follow winding ridges near the middle field's zero contour.
+                // Coarse and fine heights break up the ridges and vary their width.
+                3 * coarse - 5 * middle.abs() + 2 * fine
+            } else {
+                4 * coarse + 4 * middle + fine
+            };
+            (height, plot)
+        })
+        .collect();
+
+    let area = board.width * board.height;
+    let standard = if splintered { 55 } else { 54 };
+    let targets = LandTargets::new(area, standard, adjustment);
+    let cutoff = (area - targets.selected) as usize;
+    // Raise or lower the waterline on the same landscape at every Sea Level.
+    ranked.select_nth_unstable(cutoff);
+    let mut land = vec![false; board.plots.len()];
+    for &(_, plot) in &ranked[cutoff..] {
+        land[plot.0 as usize] = true;
+    }
+    land
 }
 
 fn grow_land(
