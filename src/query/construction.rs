@@ -2548,6 +2548,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
 #[cfg(test)]
 mod district_purchase_speed_tests {
     use super::*;
+    use crate::setup::StartEra;
 
     #[test]
     fn district_quote_scales_after_existing_rates_and_preserves_legacy_terms() {
@@ -2560,14 +2561,17 @@ mod district_purchase_speed_tests {
             let standard: DistrictPurchaseTerms = serde_json::from_value(legacy).unwrap();
             let multiplier = if currency == Currency::Gold { 4 } else { 2 };
             let existing = (10_001 * multiplier * 73 / 100) * 80 / 100;
-            assert_eq!(standard.cost(10_001, currency), Some(existing));
+            assert_eq!(
+                standard.cost(10_001, currency, StartEra::Ancient),
+                Some(existing)
+            );
             for speed in [50, 67, 100, 150, 300] {
                 let terms = DistrictPurchaseTerms {
                     speed_percent: speed,
                     ..standard
                 };
                 assert_eq!(
-                    terms.cost(10_001, currency),
+                    terms.cost(10_001, currency, StartEra::Ancient),
                     Some(existing * speed as i32 / 100)
                 );
                 assert_eq!(
@@ -2575,7 +2579,7 @@ mod district_purchase_speed_tests {
                         city_percent: 0,
                         ..terms
                     }
-                    .cost(10_001, currency),
+                    .cost(10_001, currency, StartEra::Ancient),
                     Some(0)
                 );
             }
@@ -2585,7 +2589,7 @@ mod district_purchase_speed_tests {
                     city_percent: i32::MAX,
                     ..standard
                 }
-                .cost(i32::MAX, currency),
+                .cost(i32::MAX, currency, StartEra::Ancient),
                 Some(i32::MAX)
             );
         }
