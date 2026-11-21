@@ -5,7 +5,7 @@
 use crate::{
     ids::PlotId,
     model::{City, Era, Key, Player},
-    modifier::{Condition, Context, Effect, Modifier, Target},
+    modifier::{Condition, Context, Effect, Modifier, Operation, Target, Value},
     ordinary_content::{PolicyEffect, ProductionSelector},
     rules::{Domain, Ruleset, UnitClass, UnitDef},
 };
@@ -64,6 +64,23 @@ pub enum UnitSelector {
     Any(Vec<UnitSelector>),
 }
 impl UnitSelector {
+    fn is_valid(&self, rules: &Ruleset) -> bool {
+        match self {
+            Self::Key(key) => rules.units.contains_key(key),
+            Self::Classes { classes, .. } => !classes.is_empty(),
+            Self::ClassesBetween {
+                classes,
+                from,
+                through,
+            } => !classes.is_empty() && from <= through,
+            Self::ExceptKeys(keys) => keys.iter().all(|key| rules.units.contains_key(key)),
+            Self::Any(selectors) => {
+                !selectors.is_empty() && selectors.iter().all(|selector| selector.is_valid(rules))
+            }
+            _ => true,
+        }
+    }
+
     pub fn matches(&self, key: &str, unit: &UnitDef) -> bool {
         match self {
             Self::All => true,
@@ -121,6 +138,31 @@ pub struct ProductionFact {
     pub kind: ProductionFactKind,
     pub value: i32,
 }
+/// A definition-owned modifier on an eligible unit order's production rate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnitProductionModifier {
+    pub selector: UnitSelector,
+    pub operation: Operation,
+    /// An optional fact that must be positive.
+    #[serde(default)]
+    pub requires: Option<ProductionFactKind>,
+    /// An optional fact that multiplies the declared percentage.
+    #[serde(default)]
+    pub scale: Option<ProductionFactKind>,
+}
+impl UnitProductionModifier {
+    pub(crate) fn is_valid(&self, rules: &Ruleset) -> bool {
+        self.percent().is_some() && self.selector.is_valid(rules)
+    }
+
+    fn percent(&self) -> Option<i32> {
+        match self.operation {
+            Operation::AddPercent(Value::Production(percent)) => Some(percent),
+            _ => None,
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitProductionRule {
     pub id: Key,
@@ -174,6 +216,25 @@ impl ProductionContext<'_> {
             .find(|f| f.kind == kind)
             .map_or(0, |f| f.value)
     }
+    fn declared_percent(
+        &self,
+        selector: &UnitSelector,
+        requires: Option<ProductionFactKind>,
+        scale: Option<ProductionFactKind>,
+        quantity: i32,
+        percent: i32,
+    ) -> i32 {
+        if quantity == 0
+            || !selector.matches(self.unit_key, self.unit)
+            || requires.is_some_and(|fact| self.fact(fact) <= 0)
+        {
+            return 0;
+        }
+        percent
+            .saturating_mul(quantity)
+            .saturating_mul(scale.map_or(1, |fact| self.fact(fact)))
+    }
+
     fn quantity(&self, rule: &UnitProductionRule) -> i32 {
         match &rule.source {
             ProductionRuleSource::Policy(_) | ProductionRuleSource::Wonder(_) => 0,
@@ -230,14 +291,31 @@ pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
     for key in context.eligible_policies {
         if let Some(policy) = context.rules.policies.get(key) {
             for (index, effect) in policy.effects.iter().enumerate() {
-                if let PolicyEffect::Production(selector, percent) = effect
-                    && *percent != 0
-                    && policy_selector_matches(selector, context.unit_key, context.unit)
-                {
+                let percent = match effect {
+                    PolicyEffect::Production(selector, percent)
+                        if policy_selector_matches(selector, context.unit_key, context.unit) =>
+                    {
+                        *percent
+                    }
+                    PolicyEffect::UnitProduction(modifier) => {
+                        let Some(percent) = modifier.percent() else {
+                            continue;
+                        };
+                        context.declared_percent(
+                            &modifier.selector,
+                            modifier.requires,
+                            modifier.scale,
+                            1,
+                            percent,
+                        )
+                    }
+                    _ => continue,
+                };
+                if percent != 0 {
                     contributions.push(ProductionContribution {
                         rule: format!("policy:{key}:{index}"),
                         source: ProductionRuleSource::Policy(key.clone()),
-                        percent: *percent,
+                        percent,
                     });
                 }
             }
@@ -278,22 +356,19 @@ pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
         }
     }
     for rule in &context.rules.unit_production_rules {
-        let quantity = context.quantity(rule);
-        if quantity != 0
-            && rule.selector.matches(context.unit_key, context.unit)
-            && rule.requires.is_none_or(|f| context.fact(f) > 0)
-        {
-            let percent = rule
-                .percent
-                .saturating_mul(quantity)
-                .saturating_mul(rule.scale.map_or(1, |f| context.fact(f)));
-            if percent != 0 {
-                contributions.push(ProductionContribution {
-                    rule: rule.id.clone(),
-                    source: rule.source.clone(),
-                    percent,
-                });
-            }
+        let percent = context.declared_percent(
+            &rule.selector,
+            rule.requires,
+            rule.scale,
+            context.quantity(rule),
+            rule.percent,
+        );
+        if percent != 0 {
+            contributions.push(ProductionContribution {
+                rule: rule.id.clone(),
+                source: rule.source.clone(),
+                percent,
+            });
         }
     }
     // General city percentages were applied by city_yields already. Only the

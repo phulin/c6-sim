@@ -1,5 +1,9 @@
 //! Policy facts transcribed from the public Gathering Storm Civilopedia.
 use super::*;
+use crate::{
+    modifier::{Operation, Value},
+    production_rules::{UnitProductionModifier, UnitSelector},
+};
 use CityCondition::*;
 use CombatCondition::*;
 use PolicyEffect::*;
@@ -90,13 +94,15 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["feudal_contract"],
-            effects: vec![Production(
-                Classes(
-                    vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
-                    Era::Classical,
-                ),
-                50,
-            )],
+            effects: vec![UnitProduction(UnitProductionModifier {
+                selector: UnitSelector::Classes {
+                    classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
+                    through: Era::Classical,
+                },
+                operation: Operation::AddPercent(Value::Production(50)),
+                requires: None,
+                scale: None,
+            })],
         },
         PolicyRule {
             key: "automated_workforce",

@@ -3,10 +3,11 @@ use c6_sim::{
     engine::{Command, Simulator},
     ids::{CityId, PlotId},
     model::{City, Era, Player, Production},
-    modifier::Context,
+    modifier::{Context, Operation, Value},
     ordinary_content::{PolicyEffect, ProductionSelector},
     production_rules::{
-        self, ActivatedSource, ProductionContext, ProductionRuleSource as Source, ProductionScope,
+        self, ActivatedSource, ProductionContext, ProductionFact, ProductionFactKind as Fact,
+        ProductionRuleSource as Source, ProductionScope, UnitProductionModifier,
         UnitProductionRule, UnitSelector,
     },
     query,
@@ -76,7 +77,12 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
         policies: [(
             "arbitrary_policy".into(),
             PolicyDef {
-                effects: vec![PolicyEffect::Production(ProductionSelector::Military, 25)],
+                effects: vec![PolicyEffect::UnitProduction(UnitProductionModifier {
+                    selector: UnitSelector::CombatStrength,
+                    operation: Operation::AddPercent(Value::Production(5)),
+                    requires: Some(Fact::TrainingFormation),
+                    scale: Some(Fact::PersistentMilitaryProductionGrant),
+                })],
                 ..Default::default()
             },
         )]
@@ -99,7 +105,7 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
         melee: 10,
         ..Default::default()
     };
-    let context = ProductionContext {
+    let mut context = ProductionContext {
         rules: &rules,
         player: &player,
         eligible_policies: &player.policies,
@@ -111,10 +117,27 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
         modifiers: &[],
         modifier_context: Context::default(),
     };
+    let scale = ProductionFact {
+        kind: Fact::PersistentMilitaryProductionGrant,
+        value: 5,
+    };
+    context.facts = std::slice::from_ref(&scale);
+    assert_eq!(production_rules::evaluate(&context, 103).percent, 25);
+    let facts = [
+        scale,
+        ProductionFact {
+            kind: Fact::TrainingFormation,
+            value: 1,
+        },
+    ];
+    context.facts = &facts;
     let rate = production_rules::evaluate(&context, 103);
     assert_eq!((rate.percent, rate.amount), (50, 154));
     assert_eq!(rate.contributions.len(), 2);
-    assert_eq!(rate.contributions[0].percent, rate.contributions[1].percent);
+    assert_eq!(rate.contributions[0].rule, "policy:arbitrary_policy:0");
+    assert_eq!(rate.contributions[0].percent, 25);
+    assert_eq!(rate.contributions[1].rule, "civilization");
+    assert_eq!(rate.contributions[1].percent, 25);
 }
 
 #[test]
@@ -288,26 +311,121 @@ fn end_turn_accrues_using_installed_policy_effects() {
 }
 
 #[test]
-fn stock_policy_rules_are_serialized_and_do_not_double_count_bounded_modifiers() {
+fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_production() {
     let (rules, mut game, city) = fixture(Ruleset::stock());
     let actor = game.active_player;
-    game.players.get_mut(actor).unwrap().policies = ["agoge".into()].into();
+    let displayed = query::city_yields(&rules, &game, city).production;
+    assert!(displayed > 0);
+    let breakdown = |rules: &Ruleset, game: &c6_sim::model::Game, key| {
+        production_rules::adapter::unit_production_breakdown(rules, game, city, key, 103).unwrap()
+    };
+    let player = game.players.get_mut(actor).unwrap();
+    player.civics.insert("code_of_laws".into());
+    player.policies = ["agoge".into(), "god_king".into()].into();
+    assert_eq!(breakdown(&rules, &game, "warrior").amount, 103);
     game.players
         .get_mut(actor)
         .unwrap()
         .civics
         .insert("craftsmanship".into());
-    let rate =
-        production_rules::adapter::unit_production_breakdown(&rules, &game, city, "warrior", 100)
-            .unwrap();
-    assert_eq!(rate.amount, 150);
+    for key in ["warrior", "swordsman", "archer", "spearman"] {
+        let rate = breakdown(&rules, &game, key);
+        assert_eq!((rate.percent, rate.amount), (50, 154), "{key}");
+        assert_eq!(
+            rate.contributions,
+            [production_rules::ProductionContribution {
+                rule: "policy:agoge:0".into(),
+                source: Source::Policy("agoge".into()),
+                percent: 50,
+            }]
+        );
+    }
+    for key in ["builder", "heavy_chariot", "man_at_arms"] {
+        let rate = breakdown(&rules, &game, key);
+        assert_eq!(rate.amount, 103, "{key}");
+        assert!(rate.contributions.is_empty());
+    }
     assert_eq!(
-        rate.contributions
-            .iter()
-            .filter(|c| c.source == Source::Policy("agoge".into()))
-            .count(),
-        1
+        query::city_yields(&rules, &game, city).production,
+        displayed
     );
-    let restored: Ruleset = serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
-    assert_eq!(query::production_yield(&restored, &game, city, 100), 150);
+    assert_eq!(query::production_yield(&rules, &game, city, 103), 154);
+    game.cities.get_mut(city).unwrap().production = Some(Production::Building("monument".into()));
+    assert_eq!(query::production_yield(&rules, &game, city, 103), 103);
+    game.cities.get_mut(city).unwrap().production = Some(Production::Unit("warrior".into()));
+
+    let mut restored: Ruleset =
+        serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
+    assert_eq!(query::production_yield(&restored, &game, city, 103), 154);
+    let active_government = game
+        .players
+        .get(actor)
+        .unwrap()
+        .active_government()
+        .unwrap();
+    let mut blocked = restored.clone();
+    blocked
+        .governments
+        .get_mut(active_government)
+        .unwrap()
+        .military_slots = 0;
+    assert_eq!(query::production_yield(&blocked, &game, city, 103), 103);
+    let [PolicyEffect::UnitProduction(modifier)] = restored
+        .policies
+        .get_mut("agoge")
+        .unwrap()
+        .effects
+        .as_mut_slice()
+    else {
+        panic!("Agoge must declare exactly one unit production operation");
+    };
+    assert_eq!(
+        modifier.operation,
+        Operation::AddPercent(Value::Production(50))
+    );
+    modifier.operation = Operation::AddPercent(Value::Production(75));
+    assert_eq!(query::production_yield(&restored, &game, city, 103), 180);
+
+    let mut sim = Simulator::new(Arc::new(restored), game).unwrap();
+    let before = c6_sim::production::progress(&sim.game, city);
+    for command in [
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+        Command::ChooseCivic {
+            civic: "foreign_trade".into(),
+        },
+        Command::EndTurn,
+    ] {
+        sim.execute(actor, command).unwrap();
+    }
+    assert_eq!(
+        c6_sim::production::progress(&sim.game, city) - before,
+        displayed * 175 / 100
+    );
+}
+
+#[test]
+fn invalid_unit_production_modifiers_are_rejected() {
+    let (mut rules, game, _) = fixture(Ruleset::stock());
+    for (selector, operation) in [
+        (UnitSelector::All, Operation::Add(Value::Production(50))),
+        (UnitSelector::All, Operation::AddPercent(Value::Gold(50))),
+        (
+            UnitSelector::Key("unknown_unit".into()),
+            Operation::AddPercent(Value::Production(50)),
+        ),
+    ] {
+        rules.policies.get_mut("agoge").unwrap().effects =
+            vec![PolicyEffect::UnitProduction(UnitProductionModifier {
+                selector,
+                operation,
+                requires: None,
+                scale: None,
+            })];
+        let Err(error) = Simulator::new(Arc::new(rules.clone()), game.clone()) else {
+            panic!("invalid unit production modifier was accepted");
+        };
+        assert!(error.to_string().contains("invalid policy effect: agoge"));
+    }
 }
