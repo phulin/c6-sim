@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 36, matching installed definitions
-and mechanics revision 135. Older contracts reject explicitly. These JSON
+and mechanics revision 136. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -308,6 +308,9 @@ for public estimates and mission resolution. Hidden defenses affect resolution.
 Revision 135 applies [drought damage](environment.md) to Food yields and
 food-related improvements. Construction and repair permissions read the existing
 per-plot drought deadline.
+
+Revision 136 records [Natural Wonder discoveries](space-race.md) when
+Launch Earth Satellite completes. Discovery uses the saved geography history.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
