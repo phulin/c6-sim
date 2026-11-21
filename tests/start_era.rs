@@ -1,0 +1,436 @@
+use c6_sim::{
+    Command, Simulator,
+    civilization::CivilizationSelection,
+    ids::{CityId, PlayerId, UnitId},
+    model::{Game, Production, VictoryKind},
+    query,
+    research::{self, ResearchKind},
+    rules::Ruleset,
+    setup::{GameConfig, GameSpeed, StartEra, new_game_with_roster},
+};
+use std::{collections::BTreeSet, sync::Arc};
+
+const ACTOR: PlayerId = PlayerId(0);
+
+fn setup(rules: &Ruleset, start_era: StartEra, leader: (&str, &str)) -> Result<Game, String> {
+    fixture(
+        rules,
+        GameConfig {
+            start_era,
+            ..GameConfig::default()
+        },
+        leader,
+    )
+}
+
+fn fixture(rules: &Ruleset, mut config: GameConfig, leader: (&str, &str)) -> Result<Game, String> {
+    config.major_players = 1;
+    config.city_states = 0;
+    config.barbarians = false;
+    config.tribal_villages = false;
+    new_game_with_roster(
+        rules,
+        config,
+        &[CivilizationSelection {
+            civilization: leader.0.into(),
+            leader: leader.1.into(),
+        }],
+    )
+}
+
+fn found(sim: &mut Simulator, settler: UnitId, name: &str) -> CityId {
+    sim.execute(
+        ACTOR,
+        Command::FoundCity {
+            settler,
+            name: name.into(),
+        },
+    )
+    .unwrap();
+    *sim.game.players.get(ACTOR).unwrap().cities.last().unwrap()
+}
+
+fn configure_policies(sim: &mut Simulator) {
+    sim.execute(
+        ACTOR,
+        Command::SetPolicies {
+            policies: vec!["discipline".into(), "urban_planning".into()],
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_rewards() {
+    let rules = Arc::new(Ruleset::stock());
+    for (start, turn, gold, faith, envoys, points, units, settlers) in [
+        (StartEra::Ancient, 1, 10, 0, 0, 0, 2, 1),
+        (StartEra::Classical, 76, 110, 10, 1, 0, 4, 1),
+        (StartEra::Medieval, 136, 210, 20, 3, 0, 4, 2),
+        (StartEra::Renaissance, 196, 250, 20, 5, 0, 5, 2),
+        (StartEra::Industrial, 256, 360, 400, 5, 4, 6, 2),
+        (StartEra::Modern, 316, 485, 800, 13, 6, 8, 3),
+        (StartEra::Atomic, 366, 550, 1600, 16, 10, 9, 3),
+        (StartEra::Information, 416, 710, 2400, 19, 14, 10, 4),
+    ] {
+        let game = setup(&rules, start, ("rome", "trajan")).unwrap();
+        let player = game.players.get(ACTOR).unwrap();
+        assert_eq!(
+            (game.turn, game.world.era, player.era),
+            (turn, start.era(), start.era())
+        );
+        assert_eq!(game.world.turn_limit, 500);
+        assert_eq!(
+            game.systems.environment.world_era_started,
+            if turn == 1 { 0 } else { turn }
+        );
+        assert!(
+            game.systems
+                .environment
+                .historic_moments
+                .values()
+                .flatten()
+                .all(|moment| moment.starts_with("continent:"))
+        );
+        assert_eq!(player.era_score, 0);
+        assert_eq!(player.diplomatic_favor, 0);
+        assert_eq!(player.gold, gold * 100);
+        assert_eq!(player.faith, faith * 100);
+        assert_eq!(player.unassigned_envoys, envoys);
+        assert_eq!(player.diplomatic_victory_points, points);
+        assert_eq!(player.free_configuration, turn != 1);
+        assert_eq!(player.government, "chiefdom");
+        assert!(player.cities.is_empty());
+        for kind in ResearchKind::ALL {
+            for (key, def) in kind.definitions(&rules) {
+                assert_eq!(
+                    kind.completed(player, key),
+                    def.era < start.era(),
+                    "{start:?} {key}"
+                );
+            }
+            assert_eq!(kind.track(player).overflow, 0);
+            assert_eq!(kind.track(player).selected, None);
+        }
+        assert_eq!(game.units.len(), units);
+        assert_eq!(
+            game.units
+                .iter()
+                .filter(|(_, unit)| unit.kind == "settler")
+                .count(),
+            settlers
+        );
+        let occupancy: BTreeSet<_> = game
+            .units
+            .iter()
+            .map(|(_, u)| (u.plot, query::stacking_layer(rules.units[&u.kind].class)))
+            .collect();
+        assert_eq!(occupancy.len(), units);
+        let sim = Simulator::new(rules.clone(), game).unwrap();
+        let snapshot = sim.snapshot_json().unwrap();
+        assert_eq!(snapshot.contains("\"start_era\""), turn != 1);
+        let restored = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
+        assert!(snapshot == restored.snapshot_json().unwrap());
+        let replay = setup(&rules, start, ("rome", "trajan")).unwrap();
+        assert!(
+            snapshot
+                == Simulator::new(rules.clone(), replay)
+                    .unwrap()
+                    .snapshot_json()
+                    .unwrap()
+        );
+    }
+}
+
+#[test]
+fn opening_boosts_use_scaled_research_credit_without_gameplay_completion_rewards() {
+    let rules = Ruleset::stock();
+    let config = GameConfig {
+        start_era: StartEra::Classical,
+        game_speed: GameSpeed::Online,
+        ..GameConfig::default()
+    };
+    let game = fixture(&rules, config.clone(), ("rome", "trajan")).unwrap();
+    assert_eq!(game.turn, 38);
+    assert_eq!(game.world.turn_limit, 250);
+    let player = game.players.get(ACTOR).unwrap();
+    for (kind, key) in [
+        (ResearchKind::Technology, "iron_working"),
+        (ResearchKind::Civic, "political_philosophy"),
+    ] {
+        assert!(kind.boosted(player, key));
+        assert!(!kind.completed(player, key));
+        let price = research::full_cost(&rules, &game, kind, key).unwrap();
+        assert_eq!(kind.track(player).invested(key), price * 40 / 100);
+    }
+    let babylon = fixture(&rules, config, ("babylon", "hammurabi")).unwrap();
+    let player = babylon.players.get(ACTOR).unwrap();
+    assert!(player.technologies.contains("iron_working"));
+    assert!(player.boosted_techs.contains("iron_working"));
+    assert_eq!(player.research.invested("iron_working"), 0);
+    assert_eq!(player.era_score, 0);
+    assert!(babylon.systems.environment.world_firsts.is_empty());
+}
+
+#[test]
+fn score_limit_requires_game_time_and_the_world_era_gets_a_full_clock() {
+    let rules = Arc::new(Ruleset::stock());
+    let config = GameConfig {
+        start_era: StartEra::Renaissance,
+        turn_limit: 196,
+        ..GameConfig::default()
+    };
+    assert!(
+        fixture(&rules, config.clone(), ("rome", "trajan"))
+            .unwrap_err()
+            .contains("opening turn")
+    );
+    let game = fixture(
+        &rules,
+        GameConfig {
+            turn_limit: 0,
+            no_turn_limit: true,
+            ..config
+        },
+        ("rome", "trajan"),
+    )
+    .unwrap();
+    assert!(!game.world.victory_conditions.is_enabled(VictoryKind::Score));
+    let mut sim = Simulator::new(rules, game).unwrap();
+    configure_policies(&mut sim);
+    sim.execute(
+        ACTOR,
+        Command::ChooseResearch {
+            technology: "gunpowder".into(),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        ACTOR,
+        Command::ChooseCivic {
+            civic: "humanism".into(),
+        },
+    )
+    .unwrap();
+    sim.execute(ACTOR, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.turn, 197);
+    assert_eq!(sim.game.world.era, StartEra::Renaissance.era());
+    assert_eq!(sim.game.systems.environment.world_era_started, 196);
+}
+
+#[test]
+fn starting_settlers_deliver_saved_grants_and_later_cities_keep_the_founding_profile() {
+    let rules = Arc::new(Ruleset::stock());
+    let game = setup(&rules, StartEra::Renaissance, ("rome", "trajan")).unwrap();
+    let settlers: Vec<_> = game
+        .units
+        .iter()
+        .filter_map(|(id, u)| (u.opening_settler_for == Some(ACTOR)).then_some(id))
+        .collect();
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    configure_policies(&mut sim);
+    let capital = found(&mut sim, settlers[0], "Capital");
+    let city = sim.game.cities.get(capital).unwrap();
+    assert_eq!(
+        (city.population, city.housing_bonus, city.amenities_bonus),
+        (7, 5, 3)
+    );
+    assert_eq!(
+        city.territory.len(),
+        sim.game.board.neighbors(city.plot).len() + 4
+    );
+    let center = sim.game.districts.get(city.districts[0]).unwrap();
+    for building in ["monument", "granary", "ancient_walls"] {
+        assert!(center.building_operational(building), "{building}");
+    }
+    for key in ["builder", "pikeman", "trader"] {
+        assert_eq!(
+            sim.game
+                .units
+                .iter()
+                .filter(|(_, unit)| unit.kind == key)
+                .count(),
+            1
+        );
+    }
+
+    let saved = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(rules, &saved).unwrap();
+    let center = sim.game.cities.get(capital).unwrap().plot;
+    let next = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| {
+            sim.game.board.distance(plot, center).unwrap() >= 5
+                && query::is_passable_land(sim.game.board.get(plot).unwrap())
+                && c6_sim::geography::natural_wonder_at(&sim.game, plot).is_none()
+        })
+        .unwrap();
+    sim.game.units.get_mut(settlers[1]).unwrap().plot = next;
+    let second = found(&mut sim, settlers[1], "Second");
+    let city = sim.game.cities.get(second).unwrap();
+    assert_eq!(
+        (city.population, city.housing_bonus, city.amenities_bonus),
+        (2, 1, 0)
+    );
+    for (key, count) in [("builder", 2), ("pikeman", 2), ("trader", 1)] {
+        assert_eq!(
+            sim.game
+                .units
+                .iter()
+                .filter(|(_, unit)| unit.kind == key)
+                .count(),
+            count
+        );
+    }
+
+    let plot = sim
+        .game
+        .cities
+        .get(capital)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            let draft = Production::District {
+                kind: "campus".into(),
+                plot,
+                layout: Default::default(),
+            };
+            sim.validate(
+                ACTOR,
+                &Command::SetProduction {
+                    city: capital,
+                    production: draft,
+                },
+            )
+            .is_ok()
+        })
+        .unwrap();
+    let campus = Production::District {
+        kind: "campus".into(),
+        plot,
+        layout: Default::default(),
+    };
+    sim.execute(
+        ACTOR,
+        Command::SetProduction {
+            city: capital,
+            production: campus.clone(),
+        },
+    )
+    .unwrap();
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, capital, &campus).unwrap();
+    c6_sim::production::add(&sim.rules, &mut sim.game, capital, cost).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        capital,
+        &mut Vec::new()
+    ));
+    let district = sim.game.board.get(plot).unwrap().district.unwrap();
+    assert!(
+        sim.game
+            .districts
+            .get(district)
+            .unwrap()
+            .building_operational("library")
+    );
+
+    let train = Production::Unit("settler".into());
+    sim.execute(
+        ACTOR,
+        Command::SetProduction {
+            city: capital,
+            production: train.clone(),
+        },
+    )
+    .unwrap();
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, capital, &train).unwrap();
+    c6_sim::production::add(&sim.rules, &mut sim.game, capital, cost).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        capital,
+        &mut Vec::new()
+    ));
+    let trained = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, u)| u.kind == "settler")
+        .unwrap()
+        .0;
+    let third_plot = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| {
+            sim.game
+                .cities
+                .iter()
+                .all(|(_, city)| sim.game.board.distance(plot, city.plot).unwrap() >= 5)
+                && query::is_passable_land(sim.game.board.get(plot).unwrap())
+                && c6_sim::geography::natural_wonder_at(&sim.game, plot).is_none()
+        })
+        .unwrap();
+    sim.game.units.get_mut(trained).unwrap().plot = third_plot;
+    let units_before = sim.game.units.len();
+    let third = found(&mut sim, trained, "Third");
+    assert_eq!(sim.game.cities.get(third).unwrap().population, 2);
+    assert_eq!(sim.game.units.len(), units_before - 1);
+}
+
+#[test]
+fn future_is_not_a_start_era() {
+    assert!("future".parse::<StartEra>().is_err());
+    assert!(serde_json::from_str::<StartEra>(r#""future""#).is_err());
+}
+
+#[test]
+fn old_wonders_are_unavailable_and_initial_discoveries_do_not_inflate_plot_prices() {
+    use c6_sim::city_economy;
+    let rules = Arc::new(Ruleset::stock());
+    let game = setup(&rules, StartEra::Medieval, ("rome", "trajan")).unwrap();
+    let settler = game
+        .units
+        .iter()
+        .find(|(_, u)| u.kind == "settler")
+        .unwrap()
+        .0;
+    let mut sim = Simulator::new(rules, game).unwrap();
+    configure_policies(&mut sim);
+    let city = found(&mut sim, settler, "Capital");
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let plot = sim.game.board.neighbors(center)[0];
+    let wonder = Command::SetProduction {
+        city,
+        production: Production::Wonder {
+            kind: "pyramids".into(),
+            plot,
+            layout: Default::default(),
+        },
+    };
+    let error = sim.validate(ACTOR, &wonder).unwrap_err();
+    assert!(format!("{error:?}").contains("unavailable for the selected Start Era"));
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&wonder)
+    );
+
+    let plot = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| city_economy::eligible_border_tile(&sim.game, city, plot, 3))
+        .unwrap();
+    let distance = sim.game.board.distance(center, plot).unwrap();
+    assert_eq!(
+        city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
+        Some(city_economy::tile_cost_for_facts(0, distance, 0, 0))
+    );
+}

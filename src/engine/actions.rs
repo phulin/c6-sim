@@ -1653,6 +1653,22 @@ pub(super) fn complete_production(
                 }
             };
             crate::fortifications::completed_district(rules, game, id);
+            let player = game.players.get(actor).unwrap();
+            if player.kind == PlayerKind::Major && !game.world.start_era.is_ancient() {
+                let buildings = crate::setup::start_era::free_buildings(
+                    rules,
+                    game.world.start_era,
+                    player,
+                    &kind,
+                );
+                for building in buildings {
+                    game.districts
+                        .get_mut(id)
+                        .unwrap()
+                        .buildings
+                        .install(building);
+                }
+            }
             crate::religion::district_completed(rules, game, city, id);
             events.push(format!("Completed {kind}"));
         }
@@ -1758,7 +1774,15 @@ fn found_city(
     name: String,
     events: &mut Vec<String>,
 ) {
-    let first_city = game.players.get(actor).unwrap().capital_identity.is_none();
+    let player = game.players.get(actor).unwrap();
+    let first_city = player.capital_identity.is_none();
+    let start = if player.kind == PlayerKind::Major {
+        game.world.start_era
+    } else {
+        crate::setup::StartEra::Ancient
+    };
+    let profile = start.city(first_city);
+    let opening_settler = game.units.get(settler).unwrap().opening_settler_for == Some(actor);
     let mut territory: BTreeSet<_> = game
         .board
         .neighbors(plot)
@@ -1766,7 +1790,8 @@ fn found_city(
         .filter(|p| game.board.get(*p).unwrap().owner.is_none_or(|o| o == actor))
         .collect();
     territory.insert(plot);
-    let extra = civilization::founding_extra_tiles(rules, game.players.get(actor).unwrap());
+    let extra =
+        civilization::founding_extra_tiles(rules, player).saturating_add(profile.extra_tiles);
     let mut candidates: Vec<_> = game
         .board
         .ids()
@@ -1783,28 +1808,32 @@ fn found_city(
         founder: actor,
         name: name.clone(),
         plot,
-        population: crate::civilization::traits::founding_population(
-            rules,
-            game.players.get(actor).unwrap(),
-        ),
+        population: profile.population
+            + crate::civilization::traits::founding_population(rules, player)
+            - 1,
         hp: 200,
         loyalty: 100,
         territory,
+        housing_bonus: profile.housing,
+        amenities_bonus: profile.amenities,
         founded_turn: game.turn,
         ..City::default()
     };
+    let buildings = civilization::founding_buildings(rules, player, first_city)
+        .into_iter()
+        .chain(crate::setup::start_era::free_buildings(
+            rules,
+            start,
+            player,
+            "city_center",
+        ))
+        .collect();
     let city = crate::lifecycle::insert_city(game, founded);
     let district = game.districts.insert(District {
         city,
         kind: "city_center".into(),
         plot,
-        buildings: civilization::founding_buildings(
-            rules,
-            game.players.get(actor).unwrap(),
-            first_city,
-        )
-        .into_iter()
-        .collect(),
+        buildings,
         ..District::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(district);
@@ -1815,6 +1844,9 @@ fn found_city(
     crate::vegetation::remove(tile);
     crate::capital::city_founded(game, actor, city);
     remove_unit(rules, game, settler);
+    if opening_settler {
+        crate::setup::start_era::deploy_founding_units(rules, game, actor, city);
+    }
     assign_citizens(rules, game, city);
     if game
         .board

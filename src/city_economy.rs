@@ -68,7 +68,7 @@ pub fn tile_purchase_cost(rules: &Ruleset, game: &Game, city: CityId, plot: Plot
     }
     let p = game.players.get(c.owner)?;
     Some(tile_cost_for_facts(
-        research_progress_percent(rules, p),
+        tile_purchase_research_percent(rules, p, game.world.start_era),
         game.board.distance(c.plot, plot)?,
         city_state(game, city).map_or(0, |s| s.purchased_tiles),
         crate::ordinary_content::plot_purchase_discount(rules, game, c.owner),
@@ -647,6 +647,29 @@ pub fn research_progress_percent(rules: &Ruleset, player: &Player) -> i32 {
     let tech = player.technologies.len() as u64 * 100 / rules.technologies.len().max(1) as u64;
     let civic = player.civics.len() as u64 * 100 / rules.civics.len().max(1) as u64;
     tech.max(civic).min(100) as i32
+}
+
+fn tile_purchase_research_percent(
+    rules: &Ruleset,
+    p: &Player,
+    start: crate::setup::StartEra,
+) -> i32 {
+    if start.is_ancient() || p.kind != crate::model::PlayerKind::Major {
+        return research_progress_percent(rules, p);
+    }
+    use crate::research::ResearchKind;
+    ResearchKind::ALL
+        .into_iter()
+        .map(|kind| {
+            let defs = kind.definitions(rules);
+            let completed = defs
+                .iter()
+                .filter(|(key, def)| def.era >= start.era() && kind.completed(p, key))
+                .count();
+            (completed as u64 * 100 / defs.len().max(1) as u64) as i32
+        })
+        .max()
+        .unwrap_or(0)
 }
 /// Shared fresh production quote; physical district sites retain their placement cost.
 pub fn district_cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Option<i32> {

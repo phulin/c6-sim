@@ -140,6 +140,8 @@ pub struct CityConstructionFacts {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConstructionFacts {
+    #[serde(default, skip_serializing_if = "crate::setup::StartEra::is_ancient")]
+    pub start_era: crate::setup::StartEra,
     #[serde(default)]
     pub district_pricing: Option<crate::district_pricing::Context>,
     /// Owner-wide acquisition fact; absent imported context fails closed.
@@ -344,6 +346,7 @@ fn check_feature_clearing(
 
 fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
     ConstructionFacts {
+        start_era: game.world.start_era,
         wonder_sites: game
             .world
             .wonder_sites
@@ -1242,6 +1245,9 @@ fn wonder_placement(
         ..
     } = *context;
     let def = rules.wonders.get(kind).ok_or("unknown wonder")?;
+    if !facts.start_era.allows_wonder(rules, def) {
+        return Err("wonder unavailable for the selected Start Era".into());
+    }
     if facts.completed_wonders.contains(kind) {
         return Err("wonder already completed".into());
     }

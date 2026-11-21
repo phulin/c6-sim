@@ -12,6 +12,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 const HELP: &str = "c6-sim: approximate Civilization-inspired self-play\n\
 Usage: c6-sim [--seed N] [--turns speed|N|none] [--width N] [--height N]\n\
               [--game-speed online|quick|standard|epic|marathon]\n\
+              [--start-era ancient|classical|medieval|renaissance|industrial|modern|atomic|information]\n\
               [--disaster-intensity 0|1|2|3|4]\n\
               [--map-profile continents|pangaea|island-plates]\n\
               [--world-age new|standard|old|random] [--temperature cold|standard|hot|random]\n\
@@ -27,6 +28,7 @@ Major players use placeholder random policies; NPCs use simple deliberate strate
 --json emits a summary; --save writes the full versioned simulator snapshot.\n\
 --turns sets the turn limit for a new game. By Game Speed (speed) is the default.\n\
 Use a positive number for Custom or none for No Turn Limit, which disables Score Victory.\n\
+--start-era sets the opening era for a new game (default ancient).\n\
 --action-budget stops self-play after N actions per game and can save an unfinished match.\n\
 --victories selects enabled conditions for a new game (default all).\n\
 TYPES is a comma-separated list of domination, science, culture, religious, diplomatic, score.\n\
@@ -92,6 +94,7 @@ fn parse() -> Result<Option<Args>, String> {
     let mut sea_level = None;
     let mut victory_conditions = None;
     let mut game_speed = None;
+    let mut start_era = None;
     let mut turn_limit_mode = None;
     let mut disaster_intensity = None;
     let mut args = std::env::args().skip(1);
@@ -103,6 +106,9 @@ fn parse() -> Result<Option<Args>, String> {
         match arg.as_str() {
             "--game-speed" => {
                 game_speed = Some(args.next().ok_or("missing game speed")?.parse()?);
+            }
+            "--start-era" => {
+                start_era = Some(args.next().ok_or("missing start era")?.parse()?);
             }
             "--turns" => {
                 let value = args.next().ok_or("missing value for --turns")?;
@@ -248,6 +254,12 @@ fn parse() -> Result<Option<Args>, String> {
             return Err("--game-speed only applies to new games".into());
         }
         out.config.game_speed = speed;
+    }
+    if let Some(era) = start_era {
+        if out.load.is_some() {
+            return Err("--start-era only applies to new games".into());
+        }
+        out.config.start_era = era;
     }
     if let Some(mode) = turn_limit_mode {
         if out.load.is_some() {

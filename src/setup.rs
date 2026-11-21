@@ -7,10 +7,12 @@ use std::num::NonZeroU32;
 mod game_speed;
 mod map_options;
 mod map_profiles;
+pub(crate) mod start_era;
 pub use crate::environment::DisasterIntensity;
 pub use game_speed::GameSpeed;
 pub use map_options::{Rainfall, Temperature, WorldAge};
 pub use map_profiles::{MapProfile, SeaLevel};
+pub use start_era::StartEra;
 
 /// The Turn Limit option selected for a new game.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,6 +39,8 @@ pub struct GameConfig {
     pub sea_level: SeaLevel,
     #[serde(default, skip_serializing_if = "GameSpeed::is_standard")]
     pub game_speed: GameSpeed,
+    #[serde(default, skip_serializing_if = "StartEra::is_ancient")]
+    pub start_era: StartEra,
     #[serde(default, skip_serializing_if = "DisasterIntensity::is_moderate")]
     pub disaster_intensity: DisasterIntensity,
     #[serde(default)]
@@ -74,6 +78,7 @@ impl Default for GameConfig {
             rainfall: Rainfall::default(),
             sea_level: SeaLevel::default(),
             game_speed: GameSpeed::default(),
+            start_era: StartEra::default(),
             disaster_intensity: DisasterIntensity::default(),
             max_religions: None,
             seed: 1,
@@ -200,10 +205,45 @@ fn place_ocean_starts(rules: &Ruleset, game: &mut Game, land_starts: &[PlotId]) 
                 )
             });
         if let Some(start) = start {
+            let mut deployment = Vec::new();
+            if game.world.start_era.is_ancient() {
+                deployment.extend(units.iter().map(|&id| (id, start)));
+            } else {
+                let mut plots: Vec<_> = board
+                    .ids()
+                    .filter_map(|p| {
+                        let distance = board.distance(start, p)?;
+                        (distance <= 2
+                            && steps[p.0 as usize] != u32::MAX
+                            && board.get(p)?.terrain == Terrain::Ocean
+                            && ocean_starts
+                                .iter()
+                                .all(|&other| board.distance(p, other).unwrap() >= 4))
+                        .then_some((distance, p))
+                    })
+                    .collect();
+                plots.sort_unstable();
+                let mut occupied = BTreeSet::new();
+                for id in units {
+                    let class = rules.units[&game.units.get(id).unwrap().kind].class;
+                    let layer = crate::query::stacking_layer(class);
+                    if let Some(&(_, plot)) =
+                        plots.iter().find(|&&(_, p)| occupied.insert((p, layer)))
+                    {
+                        deployment.push((id, plot));
+                    } else {
+                        deployment.clear();
+                        break;
+                    }
+                }
+            }
+            if deployment.is_empty() {
+                continue;
+            }
             ocean_starts.push(start);
-            for id in units {
+            for (id, plot) in deployment {
                 let unit = game.units.get_mut(id).unwrap();
-                unit.plot = start;
+                unit.plot = plot;
                 unit.embarked = true;
             }
         }
@@ -256,8 +296,16 @@ pub fn new_game_with_roster(
                 .into(),
         );
     }
+    let opening_turn = config.start_era.opening_turn(config.game_speed);
     let turn_limit = match config.turn_limit_mode()? {
         TurnLimitMode::ByGameSpeed => config.game_speed.default_turn_limit(),
+        TurnLimitMode::Custom(limit)
+            if !config.start_era.is_ancient() && limit.get() <= opening_turn =>
+        {
+            return Err(format!(
+                "custom turn limit must be after the start era's opening turn ({opening_turn})"
+            ));
+        }
         TurnLimitMode::Custom(limit) => limit.get(),
         TurnLimitMode::NoTurnLimit => {
             config.victory_conditions.disable(VictoryKind::Score);
@@ -411,7 +459,7 @@ pub fn new_game_with_roster(
         schema_version: crate::engine::SNAPSHOT_VERSION,
         ruleset_id: rules.id.clone(),
         seed: config.seed,
-        turn: 1,
+        turn: opening_turn,
         active_player: PlayerId(0),
         phase: Phase::Decisions,
         players: Store::new(),
@@ -422,6 +470,8 @@ pub fn new_game_with_roster(
         diplomacy: Diplomacy::default(),
         trade_routes: Store::new(),
         world: World {
+            era: config.start_era.era(),
+            start_era: config.start_era,
             turn_limit,
             victory_conditions: config.victory_conditions,
             ..World::default()
@@ -434,6 +484,9 @@ pub fn new_game_with_roster(
         game.systems.environment.speed_percent = config.game_speed.percent();
     }
     game.systems.environment.disaster_intensity = config.disaster_intensity;
+    if !config.start_era.is_ancient() {
+        game.systems.environment.world_era_started = opening_turn;
+    }
     game.systems.culture.corporations.enabled = config.monopolies_and_corporations;
     for (i, start) in starts.iter().enumerate() {
         let major = (i as u32) < config.major_players;
@@ -480,6 +533,10 @@ pub fn new_game_with_roster(
                 let player = game.players.get_mut(owner).unwrap();
                 player.technologies.insert(key.into());
                 player.era = player.era.max(era);
+            }
+            if !config.start_era.is_ancient() {
+                start_era::initialize_major(rules, &mut game, owner, *start, &starts)?;
+                continue;
             }
             let boosts = crate::civilization::complete::starting_technology_boosts(
                 rules,
@@ -538,7 +595,7 @@ pub fn new_game_with_roster(
                     territory,
                     hp: 200,
                     loyalty: 100,
-                    founded_turn: 1,
+                    founded_turn: opening_turn,
                     ..City::default()
                 },
             );
@@ -582,10 +639,13 @@ pub fn new_game_with_roster(
     }
     // Natural lake wonders can replace land with Coast, so reserve the balanced
     // center and first ring until automatic geography placement has finished.
-    let balanced_starts = starts
+    let mut balanced_starts: BTreeSet<_> = starts
         .iter()
         .flat_map(|&start| std::iter::once(start).chain(game.board.neighbors(start)))
         .collect();
+    if !config.start_era.is_ancient() {
+        balanced_starts.extend(game.units.iter().map(|(_, u)| u.plot));
+    }
     crate::geography::initialize_preserving(rules, &mut game, &balanced_starts);
     crate::npc::seed_map(
         rules,

@@ -175,6 +175,12 @@ pub struct Player {
     pub resources: BTreeMap<Key, i32>,
     pub envoys: BTreeMap<PlayerId, u32>,
     pub unassigned_envoys: u32,
+    /// Traders still available from this player's opening Settler grants.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::setup::start_era::no_opening_traders"
+    )]
+    pub opening_traders: u32,
     /// Founded religion; current empire majority is derived from owned cities.
     pub religion: Option<ReligionId>,
     pub pantheon: Option<Key>,
@@ -507,6 +513,9 @@ pub enum StandingOrder {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Unit {
+    /// Original player eligible for founding grants from this starting Settler.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_settler_for: Option<PlayerId>,
     /// Earned charged maintenance retained through upgrades.
     #[serde(default)]
     pub inherited_worker: crate::rules::WorkerCapabilities,
@@ -609,6 +618,8 @@ pub struct Religion {
 pub struct World {
     pub camps: BTreeMap<PlotId, crate::npc::Camp>,
     pub era: Era,
+    #[serde(default, skip_serializing_if = "crate::setup::StartEra::is_ancient")]
+    pub start_era: crate::setup::StartEra,
     pub wonders: BTreeMap<Key, CityId>,
     #[serde(default)]
     pub wonder_sites: BTreeMap<PlotId, WonderSite>,

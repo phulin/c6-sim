@@ -218,6 +218,12 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
     let mut cities = BTreeSet::new();
     let mut units = BTreeSet::new();
     for (id, p) in game.players.iter() {
+        require(
+            p.opening_traders == 0
+                || p.kind == PlayerKind::Major
+                    && p.opening_traders <= game.world.start_era.opening_traders(),
+            "invalid starting Trader awards",
+        )?;
         if p.kind == PlayerKind::Major {
             crate::civilization::validate_selection(
                 rules,
@@ -470,6 +476,17 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 && rules.units.contains_key(&u.kind),
             "invalid unit owner, plot or kind",
         )?;
+        if let Some(player) = u.opening_settler_for {
+            require(
+                game.world.start_era.opening_traders() > 0
+                    && rules.units[&u.kind].can_found
+                    && game
+                        .players
+                        .get(player)
+                        .is_some_and(|p| p.kind == PlayerKind::Major),
+                "invalid starting Settler grant",
+            )?;
+        }
         require(
             (1..=100).contains(&u.hp) && u.religious_strength >= 0,
             "invalid unit health, movement or religious strength",
@@ -533,6 +550,10 @@ fn validate_pair(game: &Game, key: u64) -> Result<(), String> {
     )
 }
 fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    require(
+        game.world.era >= game.world.start_era.era(),
+        "World Era precedes the Start Era",
+    )?;
     if let Some(w) = &game.world.winner {
         require(
             game.players.get(w.player).is_some_and(|p| p.alive) && w.turn <= game.turn,
