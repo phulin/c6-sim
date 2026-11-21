@@ -691,6 +691,17 @@ pub fn validate_district(
 }
 
 pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base: Yields) -> Yields {
+    district_adjacency_with_contribution(r, g, plot, kind, base, 0)
+}
+
+pub(crate) fn district_adjacency_with_contribution(
+    r: &Ruleset,
+    g: &Game,
+    plot: PlotId,
+    kind: &str,
+    base: Yields,
+    contribution: i32,
+) -> Yields {
     let Some(t) = g.board.get(plot) else {
         return base;
     };
@@ -789,6 +800,9 @@ pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base:
                 },
             ..Yields::ZERO
         };
+        if let Some(def) = r.districts.get(kind) {
+            out += def.adjacency.scale_percent(contribution);
+        }
     }
     if kind == "suguba" {
         out.gold += 200

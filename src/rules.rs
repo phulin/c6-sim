@@ -299,6 +299,9 @@ pub struct DistrictDef {
     pub coastal: bool,
     pub base_yields: Yields,
     pub adjacency: Yields,
+    /// While operational, contributes this percentage of each neighboring district's adjacency unit.
+    #[serde(default)]
+    pub adjacency_contribution_percent: i32,
     pub housing: i32,
     pub amenities: i32,
     pub requirements: Requirements,

@@ -45,6 +45,9 @@ pub(super) fn install(rules: &mut Ruleset) {
             id,
             "aqueduct" | "dam" | "canal" | "neighborhood" | "spaceport"
         );
+        if id == "government_plaza" {
+            definition.adjacency_contribution_percent = 100;
+        }
         definition.discount = match id {
             "preserve" | "aqueduct" | "dam" | "canal" | "neighborhood" | "spaceport" => {
                 crate::district_pricing::Discount::None

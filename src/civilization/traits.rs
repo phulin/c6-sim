@@ -321,6 +321,18 @@ fn family<'a>(r: &'a Ruleset, kind: &'a str) -> &'a str {
 }
 /// Final adjacency, including replacement-specific exceptions. `base` is the engine's ordinary adjacency.
 pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base: Yields) -> Yields {
+    district_adjacency_with_contribution(r, g, plot, kind, base, 0)
+}
+
+/// `base` already includes the contribution. Replacement formulas use the amount separately.
+pub(crate) fn district_adjacency_with_contribution(
+    r: &Ruleset,
+    g: &Game,
+    plot: PlotId,
+    kind: &str,
+    base: Yields,
+    contribution: i32,
+) -> Yields {
     let Some(p) = g.board.get(plot) else {
         return base;
     };
@@ -399,7 +411,8 @@ pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base:
         );
     }
     if has(r, owner, Trait::Seowon) && kind == "seowon" {
-        out = y(0, 0, 0, (4 - districts).max(0), 0, 0);
+        out = y(0, 0, 0, 4 - districts, 0, 0) + def.adjacency.scale_percent(contribution);
+        out.science = out.science.max(0);
     }
     if has(r, owner, Trait::Observatory) && kind == "observatory" {
         let mut amount = districts * 50;
@@ -414,7 +427,9 @@ pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base:
                 };
             }
         }
-        out = def.adjacency.scale_percent(amount);
+        out = def
+            .adjacency
+            .scale_percent(amount.saturating_add(contribution));
     }
     if has(r, owner, Trait::Acropolis) && kind == "acropolis" {
         out += def.adjacency.scale_percent(
@@ -440,9 +455,11 @@ pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base:
                 amount += 200;
             }
         }
-        out = def.adjacency.scale_percent(amount);
+        out = def
+            .adjacency
+            .scale_percent(amount.saturating_add(contribution));
     }
-    super::complete::district_adjacency(r, g, plot, kind, out)
+    super::complete::district_adjacency_with_contribution(r, g, plot, kind, out, contribution)
 }
 
 /// Additional tile yields only; never recursively queries tile or city yields.

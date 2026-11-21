@@ -1035,6 +1035,7 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
         .and_then(|u| u.replaces.as_deref())
         .unwrap_or(kind);
     let mut amount = crate::geography::district_adjacency(game, plot, family);
+    let mut contribution = 0_i32;
     for n in game.board.neighbors(plot) {
         let p = game.board.get(n).unwrap();
         amount += match family {
@@ -1078,11 +1079,19 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
             "theater_square" if p.wonder.is_some() => 100,
             _ => 0,
         };
-        if p.district.is_some() {
+        if let Some(id) = p.district {
             amount += 50;
+            if let Some(d) = game.districts.get(id)
+                && crate::production::district_operational(d)
+                && let Some(source) = rules.districts.get(&d.kind)
+            {
+                contribution = contribution.saturating_add(source.adjacency_contribution_percent);
+            }
         }
     }
-    let base = def.adjacency.scale_percent(amount);
+    let base = def
+        .adjacency
+        .scale_percent(amount.saturating_add(contribution));
     let base = if let Some(d) = game
         .board
         .get(plot)
@@ -1128,8 +1137,14 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
                 .count() as i32
                 * 100;
         }
-        adjacency =
-            crate::civilization::traits::district_adjacency(rules, game, plot, kind, adjacency);
+        adjacency = crate::civilization::traits::district_adjacency_with_contribution(
+            rules,
+            game,
+            plot,
+            kind,
+            adjacency,
+            contribution,
+        );
         let owner = game.board.get(plot).and_then(|p| p.owner).unwrap();
         let city = game
             .board

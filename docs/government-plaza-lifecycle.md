@@ -78,3 +78,28 @@ Public references reviewed on 2026-11-11:
 - [Government Plaza wiki](https://civilization.fandom.com/wiki/Government_Plaza_%28Civ6%29): matching-tier/latest-adoption and destruction on ownership change.
 - [Queen's Bibliotheque mirror](https://www.civilopedia.net/en-US/gathering-storm/buildings/building_queens_bibliotheque/) and [wiki](https://civilization.fandom.com/wiki/Queen%27s_Bibliotheque_%28Civ6%29): slots, title and espionage immunity; no reliable work-loss resolution.
 - [2023 rebuild observation](https://www.reddit.com/r/civ/comments/12iky1u/) and [2021 rebuild bug report](https://forums.civfanatics.com/threads/1-0-11-16-cant-rebuild-govplaza-on-same-location-and-t1-building-it-had-before-it-got-auto-razed.668977/post-16066557): weak, conflicting rebuild observations, not official proof for the selected lifetime rules.
+
+## Adjacency
+
+Each adjacent operational Government Plaza adds one unit of the receiving
+district's defined adjacency yield. The bonus stacks with the ordinary district
+contribution and enters city income through the ordinary adjacency modifiers and
+conversions. The Seowon applies its district penalty and the Plaza bonus in the
+same calculation. The Observatory combines the Plaza bonus with its own district,
+Farm and Plantation calculations. The Hansa and Oppidum also apply the bonus to
+their own Production adjacency. [Government Plaza](https://www.civilopedia.net/en-US/gathering-storm/districts/district_government/),
+[Campus](https://www.civilopedia.net/en-US/gathering-storm/districts/district_campus/),
+[Seowon](https://www.civilopedia.net/en-US/gathering-storm/districts/district_seowon/),
+[Observatory](https://www.civilopedia.net/en-US/rise-and-fall/districts/district_observatory/),
+[Hansa](https://www.civilopedia.net/en-US/gathering-storm/districts/district_hansa/),
+[Oppidum](https://civ6pedia.x0.com/GS/?l=en_US&p=DISTRICT_OPPIDUM),
+[Government Plaza wiki](https://civilization.fandom.com/wiki/Government_Plaza_%28Civ6%29).
+
+For the extra +1, this profile uses neighboring district tiles across city and
+empire borders and requires a completed, unpillaged source. Completion and repair
+activate it, while pillage and removal suppress it. Those edge rules are inferred
+from the general descriptions. The simulator's separate generic +0.5 district
+calculation counts placed and pillaged districts. The Gathering Storm launch
+update describes suppressing minor placement adjacency from pillaged districts.
+[Adjacency bonus wiki](https://civilization.fandom.com/wiki/Adjacency_bonus_%28Civ6%29),
+[Gathering Storm launch update](https://steamcommunity.com/games/289070/announcements/detail/1742234241889076456).
