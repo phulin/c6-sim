@@ -1,6 +1,8 @@
 use c6_sim::{
+    action_space::from_observation,
     content::stock_ruleset,
     diplomacy::{self as d, CasusBelli, Command, GovernorKind, Promotion, Terms},
+    environment::{Event as EnvironmentEvent, HistoricMoment},
     ids::*,
     model::*,
     rules::Ruleset,
@@ -54,6 +56,22 @@ fn city(game: &mut Game, owner: PlayerId, plot: PlotId, population: u32) -> City
     p.owner = Some(owner);
     p.city = Some(id);
     id
+}
+
+fn moments(game: &Game, actor: PlayerId) -> Vec<(HistoricMoment, i32)> {
+    game.systems
+        .environment
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            EnvironmentEvent::HistoricMoment {
+                player,
+                moment,
+                points,
+            } if *player == actor => Some((moment.clone(), *points)),
+            _ => None,
+        })
+        .collect()
 }
 #[test]
 fn offers_require_acceptance_have_directional_access_and_ten_installments() {
@@ -692,6 +710,16 @@ fn direct_citystate_war_forfeits_envoys_even_after_the_citystate_accepts_peace()
     assert_eq!(d::suzerain(&game, cs), Some(b));
     assert_eq!(d::grievances(&game, b, a), 50);
     assert_eq!(d::city_yields(&rules, &game, home).science, 0);
+    assert!(d::validate(&rules, &game, a, &Command::SendEnvoy { city_state: cs }).is_err());
+    let observation = c6_sim::visibility::observe_with_rules(&rules, &game, a).unwrap();
+    let send_envoy = c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Diplomacy(
+        Command::SendEnvoy { city_state: cs },
+    ));
+    assert!(
+        !from_observation(&rules, &observation)
+            .representative_commands()
+            .contains(&send_envoy)
+    );
 
     game.turn = 15;
     let terms = Terms {
@@ -792,6 +820,240 @@ fn aligned_citystate_war_retains_envoys_and_peace_restores_their_yields() {
     assert!(!c6_sim::systems::is_at_war(&game, a, cs));
     assert_eq!(game.players.get(a).unwrap().envoys[&cs], 2);
     assert_eq!(d::city_yields(&rules, &game, home).science, 100);
+    assert!(
+        !moments(&game, a)
+            .iter()
+            .any(|(moment, _)| { matches!(moment, HistoricMoment::EnemyCityStatePacified { .. }) })
+    );
+}
+
+#[test]
+fn first_suzerain_is_worldwide_per_city_state_and_obsolete_after_classical() {
+    for era in [Era::Classical, Era::Medieval] {
+        let (rules, mut game) = fixture();
+        let (a, b, cs) = (PlayerId(0), PlayerId(1), PlayerId(2));
+        game.world.era = era;
+        d::grant_envoys(&rules, &mut game, a, cs, 1);
+        let host = game.players.get(cs).unwrap().cities[0];
+        let plot = game.cities.get(host).unwrap().plot;
+        let seen_plot = game.board.get(plot).unwrap().clone();
+        let actor = game.players.get_mut(a).unwrap();
+        actor.known_plots.insert(plot, seen_plot);
+        actor.governor_titles = 1;
+        act(
+            &rules,
+            &mut game,
+            a,
+            Command::AppointGovernor {
+                kind: GovernorKind::Amani,
+                city: host,
+            },
+        );
+        assert_eq!(d::suzerain(&game, cs), None);
+        let moment = HistoricMoment::CityStateFirstSuzerain { city_state: cs };
+        assert!(!moments(&game, a).contains(&(moment.clone(), 2)));
+        let score = game.players.get(a).unwrap().era_score;
+
+        game.turn = 5;
+        d::on_round(&rules, &mut game);
+        assert_eq!(d::suzerain(&game, cs), Some(a));
+        assert_eq!(game.players.get(a).unwrap().envoys[&cs], 1);
+        let expected = if era == Era::Classical { 2 } else { 0 };
+        assert_eq!(game.players.get(a).unwrap().era_score, score + expected);
+        assert_eq!(
+            moments(&game, a).contains(&(moment.clone(), 2)),
+            expected > 0
+        );
+        assert!(
+            game.systems
+                .environment
+                .world_firsts
+                .contains("city-state-first-suzerain:2")
+        );
+
+        let mut resumed: Game =
+            serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        d::grant_envoys(&rules, &mut resumed, b, cs, 4);
+        assert_eq!(d::suzerain(&resumed, cs), Some(b));
+        assert!(!moments(&resumed, b).contains(&(moment.clone(), 2)));
+        d::grant_envoys(&rules, &mut resumed, a, cs, 2);
+        assert_eq!(d::suzerain(&resumed, cs), Some(a));
+        assert_eq!(
+            moments(&resumed, a)
+                .iter()
+                .filter(|(entry, _)| *entry == moment)
+                .count(),
+            usize::from(expected > 0)
+        );
+    }
+}
+
+#[test]
+fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
+    use c6_sim::{
+        engine::{Command as EngineCommand, Simulator},
+        systems::SystemCommand,
+    };
+    use std::sync::Arc;
+
+    let (rules, mut game) = fixture();
+    game.turn = 1;
+    let (a, b, cs) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    d::grant_envoys(&rules, &mut game, b, cs, 5);
+    d::grant_envoys(&rules, &mut game, a, cs, 3);
+    game.players.get_mut(a).unwrap().unassigned_envoys = 4;
+    let warrior = game.players.get(cs).unwrap().units[0];
+    let levy = Command::LevyArmy { city_state: cs };
+    act(&rules, &mut game, b, levy.clone());
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::DeclareWar {
+            target: b,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    assert!(c6_sim::systems::is_at_war(&game, a, cs));
+    let envoy = Command::SendEnvoy { city_state: cs };
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let frame = sim.decision_frame().unwrap();
+    let engine_envoy = frame
+        .action_space()
+        .representative_commands()
+        .into_iter()
+        .find(|command| *command == EngineCommand::System(SystemCommand::Diplomacy(envoy.clone())))
+        .unwrap();
+    let mut legacy = frame.observation().clone();
+    let eligibility = &mut legacy.domains.diplomacy.as_mut().unwrap().eligibility;
+    let mut historical_eligibility = serde_json::to_value(&*eligibility).unwrap();
+    historical_eligibility
+        .as_object_mut()
+        .unwrap()
+        .remove("wartime_envoy_targets");
+    *eligibility = serde_json::from_value(historical_eligibility).unwrap();
+    assert!(
+        !from_observation(&sim.rules, &legacy)
+            .representative_commands()
+            .contains(&engine_envoy)
+    );
+    let first_score = sim.game.players.get(a).unwrap().era_score;
+    sim.execute(a, engine_envoy.clone()).unwrap();
+    assert!(c6_sim::systems::is_at_war(&sim.game, a, cs));
+    assert_eq!(sim.game.players.get(a).unwrap().era_score, first_score);
+    assert_eq!(sim.game.units.get(warrior).unwrap().owner, b);
+    sim.execute(a, engine_envoy.clone()).unwrap();
+    assert_eq!(d::suzerain(&sim.game, cs), None);
+    assert!(!c6_sim::systems::is_at_war(&sim.game, a, cs));
+    assert!(c6_sim::systems::is_at_war(&sim.game, a, b));
+    assert_eq!(sim.game.players.get(a).unwrap().envoys[&cs], 5);
+    assert_eq!(sim.game.players.get(b).unwrap().envoys[&cs], 5);
+    assert_eq!(sim.game.units.get(warrior).unwrap().owner, cs);
+    let pacified = HistoricMoment::EnemyCityStatePacified {
+        city_state: cs,
+        former_suzerain: b,
+    };
+    let stand_down = HistoricMoment::LeviedArmyStandsDown {
+        city_state: cs,
+        former_suzerain: b,
+    };
+    assert_eq!(
+        moments(&sim.game, a),
+        [(pacified.clone(), 2), (stand_down.clone(), 2)]
+    );
+
+    d::grant_envoys(&sim.rules, &mut sim.game, b, cs, 1);
+    assert!(c6_sim::systems::is_at_war(&sim.game, a, cs));
+    act(&sim.rules, &mut sim.game, b, levy);
+    let mut expired = sim.game.clone();
+    expired.turn = expired.systems.diplomacy.levies.last().unwrap().expires;
+    d::apply_checked(&sim.rules, &mut expired, a, envoy).unwrap();
+    assert_eq!(
+        moments(&expired, a),
+        [
+            (pacified.clone(), 2),
+            (stand_down.clone(), 2),
+            (pacified.clone(), 2)
+        ]
+    );
+    assert_eq!(expired.units.get(warrior).unwrap().owner, cs);
+
+    sim.execute(a, engine_envoy.clone()).unwrap();
+    sim.execute(a, engine_envoy).unwrap();
+    d::advance_levies(&sim.rules, &mut sim.game);
+    assert_eq!(
+        moments(&sim.game, a),
+        [
+            (pacified.clone(), 2),
+            (stand_down.clone(), 2),
+            (pacified, 2),
+            (stand_down, 2)
+        ]
+    );
+    assert_eq!(sim.game.players.get(a).unwrap().era_score, first_score + 8);
+}
+
+#[test]
+fn army_levy_scores_each_purchase_with_a_six_tile_wartime_threshold() {
+    let (rules, mut game) = fixture();
+    let (a, b, cs) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    let state_plot = game
+        .cities
+        .get(game.players.get(cs).unwrap().cities[0])
+        .unwrap()
+        .plot;
+    let free_plot_at = |distance| {
+        (0..game.board.plots.len() as u32)
+            .map(PlotId)
+            .find(|&id| {
+                game.board.get(id).is_some_and(|plot| plot.city.is_none())
+                    && game.board.distance(id, state_plot) == Some(distance)
+            })
+            .unwrap()
+    };
+    let near = free_plot_at(6);
+    let far = free_plot_at(7);
+    let home = free_plot_at(1);
+    city(&mut game, b, far, 1);
+    let taj = city(&mut game, a, home, 1);
+    game.world.wonders.insert("taj_mahal".to_string(), taj);
+    d::grant_envoys(&rules, &mut game, a, cs, 3);
+    game.players.get_mut(a).unwrap().gold = 50_000;
+    let score = game.players.get(a).unwrap().era_score;
+    act(
+        &rules,
+        &mut game,
+        a,
+        Command::DeclareWar {
+            target: b,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    let levy = Command::LevyArmy { city_state: cs };
+    act(&rules, &mut game, a, levy.clone());
+    assert!(d::apply_checked(&rules, &mut game, a, levy.clone()).is_err());
+    assert_eq!(game.players.get(a).unwrap().era_score, score + 1);
+    game.turn = 30;
+    d::advance_levies(&rules, &mut game);
+    city(&mut game, b, near, 1);
+    act(&rules, &mut game, a, levy.clone());
+    assert_eq!(game.players.get(a).unwrap().era_score, score + 4);
+    game.turn = 60;
+    d::advance_levies(&rules, &mut game);
+    d::peace_after_liberation(&mut game, a, b);
+    act(&rules, &mut game, a, levy);
+    assert_eq!(game.players.get(a).unwrap().era_score, score + 5);
+    let levy_scores: Vec<_> = moments(&game, a)
+        .into_iter()
+        .filter_map(|(moment, points)| match moment {
+            HistoricMoment::CityStateArmyLevied {
+                city_state,
+                near_enemy,
+            } if city_state == cs => Some((near_enemy, points)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(levy_scores, [(false, 1), (true, 2), (false, 1)]);
 }
 
 #[test]

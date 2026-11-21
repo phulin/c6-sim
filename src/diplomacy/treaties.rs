@@ -1001,6 +1001,11 @@ pub(super) fn align_city_state_wars(game: &mut Game) {
         .collect();
     for cs in states {
         if let Some(suz) = suzerain(game, cs) {
+            historic_moment(
+                game,
+                suz,
+                HistoricMoment::CityStateFirstSuzerain { city_state: cs },
+            );
             for &major in &majors {
                 if major == suz {
                     continue;

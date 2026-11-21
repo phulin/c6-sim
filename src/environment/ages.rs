@@ -148,6 +148,21 @@ pub enum HistoricMoment {
     MetCivilization {
         player: PlayerId,
     },
+    CityStateFirstSuzerain {
+        city_state: PlayerId,
+    },
+    EnemyCityStatePacified {
+        city_state: PlayerId,
+        former_suzerain: PlayerId,
+    },
+    LeviedArmyStandsDown {
+        city_state: PlayerId,
+        former_suzerain: PlayerId,
+    },
+    CityStateArmyLevied {
+        city_state: PlayerId,
+        near_enemy: bool,
+    },
     MetAllCivilizations,
     Circumnavigated,
     TechnologyEra {
@@ -291,6 +306,37 @@ impl HistoricMoment {
                 3,
             ),
             MetCivilization { player } => (format!("met:{}", player.0), 1, None, 0),
+            CityStateFirstSuzerain { city_state } => (
+                format!("city-state-first-suzerain:{}", city_state.0),
+                2,
+                None,
+                0,
+            ),
+            EnemyCityStatePacified { city_state, .. } => (
+                format!("enemy-city-state-pacified:{}", city_state.0),
+                2,
+                None,
+                0,
+            ),
+            LeviedArmyStandsDown { city_state, .. } => (
+                format!("levied-army-stands-down:{}", city_state.0),
+                2,
+                None,
+                0,
+            ),
+            CityStateArmyLevied {
+                city_state,
+                near_enemy,
+            } => (
+                if *near_enemy {
+                    format!("city-state-army-levied-near-enemy:{}", city_state.0)
+                } else {
+                    format!("city-state-army-levied:{}", city_state.0)
+                },
+                if *near_enemy { 2 } else { 1 },
+                None,
+                0,
+            ),
             MetAllCivilizations => ("met-all".into(), 3, None, 0),
             Circumnavigated => ("circumnavigation".into(), 3, None, 0),
             TechnologyEra { era } => (format!("technology-era:{era:?}"), 1, None, 0),
@@ -516,6 +562,12 @@ fn record_historic_moment(
         return;
     }
     let (key, mut points, dedication, dedication_points) = moment.definition();
+    if matches!(moment, HistoricMoment::CityStateFirstSuzerain { .. })
+        && (!game.systems.environment.world_firsts.insert(key.clone())
+            || game.world.era > Era::Classical)
+    {
+        return;
+    }
     if matches!(
         moment,
         HistoricMoment::TechnologyEra { era: Era::Ancient }
@@ -581,15 +633,17 @@ fn record_historic_moment(
         .entry(actor)
         .or_default()
         .insert(key.clone());
-    let recurring_war = matches!(
+    let recurring = matches!(
         moment,
         HistoricMoment::ReligionConversion {
             holy_city: false,
             during_war: true,
             ..
-        }
+        } | HistoricMoment::EnemyCityStatePacified { .. }
+            | HistoricMoment::LeviedArmyStandsDown { .. }
+            | HistoricMoment::CityStateArmyLevied { .. }
     );
-    if !first && !recurring_war {
+    if !first && !recurring {
         return;
     }
     let e = game.systems.environment.eras.get(&actor);

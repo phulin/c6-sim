@@ -9,6 +9,7 @@ pub use options::*;
 mod treaties;
 use crate::{
     civilization::{self, ContentKind},
+    environment::{HistoricMoment, historic_moment},
     ids::*,
     model::*,
     rules::Ruleset,
@@ -249,6 +250,16 @@ fn contact(game: &Game, actor: PlayerId, target: PlayerId) -> bool {
             .players
             .get(target)
             .is_some_and(|p| p.alive && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
+}
+
+fn aligned_war_suzerain(game: &Game, actor: PlayerId, city_state: PlayerId) -> Option<PlayerId> {
+    use crate::systems::is_at_war;
+    game.systems
+        .diplomacy
+        .aligned_wars
+        .get(&Diplomacy::key(actor, city_state))
+        .copied()
+        .filter(|&suzerain| is_at_war(game, actor, city_state) && is_at_war(game, actor, suzerain))
 }
 /// The issuer owns the resulting quest-offer grant; recipient private state is
 /// used here only to establish that grant, never exposed as a foreign inventory.
@@ -522,7 +533,8 @@ pub fn validate(
             if p.unassigned_envoys == 0
                 || !contact(game, actor, *city_state)
                 || game.players.get(*city_state).unwrap().kind != PlayerKind::CityState
-                || crate::systems::is_at_war(game, actor, *city_state)
+                || (crate::systems::is_at_war(game, actor, *city_state)
+                    && aligned_war_suzerain(game, actor, *city_state).is_none())
             {
                 Err("cannot send envoy".into())
             } else {
@@ -1348,6 +1360,7 @@ pub fn grant_envoys(
     let Some(p) = game.players.get(actor) else {
         return;
     };
+    let previous_suzerain = suzerain(game, city_state);
     let first = p.envoys.get(&city_state).copied().unwrap_or(0) == 0;
     use crate::ordinary_content::{PolicyEffect, active_policy_effects};
     let league = first
@@ -1355,7 +1368,7 @@ pub fn grant_envoys(
             .any(|effect| effect == &PolicyEffect::FirstEnvoyDouble);
     let containment = active_policy_effects(rules, game, actor)
         .any(|effect| effect == &PolicyEffect::DifferentGovernmentEnvoyDouble)
-        && suzerain(game, city_state)
+        && previous_suzerain
             .filter(|&s| s != actor)
             .and_then(|s| game.players.get(s))
             .is_some_and(|q| q.government != p.government);
@@ -1371,6 +1384,27 @@ pub fn grant_envoys(
         .entry(city_state)
         .or_default() += actual;
     crate::religion::on_envoys_added(game, actor, city_state, actual);
+    let displaced = previous_suzerain.filter(|&former| {
+        actual > 0 && former != actor && suzerain(game, city_state) != Some(former)
+    });
+    let aligned_war =
+        displaced.filter(|&former| aligned_war_suzerain(game, actor, city_state) == Some(former));
+    let enemy_controller = displaced.filter(|&former| {
+        crate::systems::is_at_war(game, actor, former)
+            && !crate::systems::is_at_war(game, former, city_state)
+    });
     align_city_state_wars(game);
-    advance_levies(rules, game);
+    if let Some(former_suzerain) = aligned_war
+        && !crate::systems::is_at_war(game, actor, city_state)
+    {
+        historic_moment(
+            game,
+            actor,
+            HistoricMoment::EnemyCityStatePacified {
+                city_state,
+                former_suzerain,
+            },
+        );
+    }
+    finish_envoy_levies(rules, game, actor, city_state, enemy_controller);
 }

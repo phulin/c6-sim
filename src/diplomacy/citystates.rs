@@ -333,6 +333,18 @@ pub(super) fn execute_levy(
     city_state: PlayerId,
 ) -> Result<(), &'static str> {
     let levy = prepare_levy(rules, game, actor, city_state)?;
+    let near_enemy = game.cities.iter().any(|(_, city)| {
+        city.owner == city_state
+            && game.cities.iter().any(|(_, enemy)| {
+                game.players.get(enemy.owner).is_some_and(|p| {
+                    p.alive && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState)
+                }) && crate::systems::is_at_war(game, actor, enemy.owner)
+                    && game
+                        .board
+                        .distance(city.plot, enemy.plot)
+                        .is_some_and(|distance| distance <= 6)
+            })
+    });
     for &id in &levy.units {
         crate::lifecycle::transfer_unit(
             rules,
@@ -355,6 +367,14 @@ pub(super) fn execute_levy(
         grant_envoys(rules, game, actor, city_state, 2);
     }
     game.systems.diplomacy.levies.push(levy);
+    historic_moment(
+        game,
+        actor,
+        HistoricMoment::CityStateArmyLevied {
+            city_state,
+            near_enemy,
+        },
+    );
     Ok(())
 }
 pub fn levy_army(
@@ -401,6 +421,45 @@ pub fn advance_levies(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         events.push(format!("City-state {} levy returned", cs.0));
     }
     events
+}
+
+pub(super) fn finish_envoy_levies(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+    enemy_controller: Option<PlayerId>,
+) {
+    let interrupted = enemy_controller.and_then(|former| {
+        game.systems
+            .diplomacy
+            .levies
+            .iter()
+            .position(|levy| {
+                levy.city_state == city_state
+                    && levy.controller == former
+                    && !levy.returned
+                    && game.turn < levy.expires
+                    && levy
+                        .units
+                        .iter()
+                        .any(|&id| game.units.get(id).is_some_and(|unit| unit.owner == former))
+            })
+            .map(|index| (index, former))
+    });
+    advance_levies(rules, game);
+    if let Some((index, former_suzerain)) = interrupted
+        && game.systems.diplomacy.levies[index].returned
+    {
+        historic_moment(
+            game,
+            actor,
+            HistoricMoment::LeviedArmyStandsDown {
+                city_state,
+                former_suzerain,
+            },
+        );
+    }
 }
 pub fn citystate_great_people_bonus(game: &Game, city: CityId, class: &str) -> i32 {
     let Some(c) = game.cities.get(city) else {

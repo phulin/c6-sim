@@ -37,6 +37,9 @@ pub struct DiplomacyEligibility {
     pub pending_dispositions: BTreeSet<CityId>,
     pub issued_quests: BTreeMap<PlayerId, Quest>,
     pub quest_completed: BTreeSet<PlayerId>,
+    /// City-states to which the observer may send Envoys during its own aligned wars.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub wartime_envoy_targets: BTreeSet<PlayerId>,
     /// Issuer-owned grant: available requests, without recipient private inventories.
     /// Missing historical observation context yields no confirmed issuance choices.
     #[serde(default)]
@@ -53,7 +56,7 @@ pub(super) fn observe_eligibility(
     actor: PlayerId,
 ) -> DiplomacyEligibility {
     let state = &game.systems.diplomacy;
-    let peers = game
+    let peers: BTreeMap<_, _> = game
         .players
         .get(actor)
         .into_iter()
@@ -120,6 +123,16 @@ pub(super) fn observe_eligibility(
                     })
                     .collect();
                 (!casus.is_empty()).then_some(JointWarOption { target, casus })
+            })
+            .collect(),
+        wartime_envoy_targets: peers
+            .keys()
+            .copied()
+            .filter(|&target| {
+                game.players
+                    .get(target)
+                    .is_some_and(|p| p.alive && p.kind == PlayerKind::CityState)
+                    && aligned_war_suzerain(game, actor, target).is_some()
             })
             .collect(),
         peers,
@@ -368,7 +381,9 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
             continue;
         };
         if known.kind == PlayerKind::CityState {
-            if !known.at_war && o.player.unassigned_envoys > 0 {
+            if (!known.at_war || view.eligibility.wartime_envoy_targets.contains(&target))
+                && o.player.unassigned_envoys > 0
+            {
                 finite(
                     &mut out,
                     Command::SendEnvoy { city_state: target },
