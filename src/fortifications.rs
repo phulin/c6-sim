@@ -1,8 +1,9 @@
 //! Shared, deterministic fortification profile. Public prose inspired; not native parity.
 use crate::{
     ids::*,
-    model::{Game, Production},
-    rules::Ruleset,
+    model::{Game, Production, Terrain, Unit},
+    query,
+    rules::{Domain, Ruleset},
 };
 use serde::{Deserialize, Serialize};
 
@@ -302,28 +303,84 @@ pub fn protects(game: &Game, owner: PlayerId, plot: PlotId) -> bool {
                 })
     })
 }
-pub fn recover_inner(game: &mut Game, owner: PlayerId) {
-    let ids: Vec<_> =
-        game.districts
-            .iter()
-            .filter(|(_, d)| {
-                d.fortification.is_some()
-                    && game.cities.get(d.city).is_some_and(|c| c.owner == owner)
-                    && !game.units.iter().any(|(_, u)| {
-                        u.plot == d.plot && crate::query::at_war(game, owner, u.owner)
-                    })
+/// Authoritative siege status for a City Center or defensible district.
+pub fn under_siege(rules: &Ruleset, game: &Game, id: FortifiedSiteId) -> bool {
+    site(rules, game, id).is_some_and(|site| site_under_siege(rules, game, &site))
+}
+
+fn site_under_siege(rules: &Ruleset, game: &Game, site: &FortifiedSite) -> bool {
+    if matches!(site.id, FortifiedSiteId::City(_))
+        && crate::diplomacy::prevents_siege(game, site.city)
+    {
+        return false;
+    }
+
+    let contributes = |id: UnitId, unit: &Unit| {
+        unit.hp > 0
+            && rules.units.get(&unit.kind).is_some_and(|def| {
+                matches!(def.domain, Domain::Land | Domain::Sea)
+                    && def.melee > 0
+                    && query::stacking_layer(def.class) == 0
             })
-            .map(|(id, _)| id)
-            .collect();
-    for id in ids {
-        let f = game
-            .districts
-            .get_mut(id)
-            .unwrap()
-            .fortification
-            .as_mut()
-            .unwrap();
-        f.inner_hp = (f.inner_hp + 20).min(100);
+            && (!crate::tactics::concealed(rules, game, id)
+                || crate::visibility::unit_visible(rules, game, site.owner, id))
+    };
+    let mut under_pressure = false;
+    let closed = game.board.neighbors(site.plot).into_iter().all(|plot| {
+        let tile = game.board.get(plot).expect("board neighbor");
+        if tile.terrain == Terrain::Mountain || !crate::geography::passable(game, plot) {
+            return true;
+        }
+        let occupied = game.units.iter().any(|(id, unit)| {
+            unit.plot == plot
+                && query::at_war(game, site.owner, unit.owner)
+                && contributes(id, unit)
+        });
+        let domain = if query::is_water(tile) {
+            Domain::Sea
+        } else {
+            Domain::Land
+        };
+        let blocked = occupied
+            || query::zone_of_control_with(rules, game, site.owner, plot, domain, |id| {
+                game.units.get(id).is_some_and(|unit| contributes(id, unit))
+            });
+        under_pressure |= blocked;
+        blocked
+    });
+    closed && under_pressure
+}
+
+pub fn recover_inner(rules: &Ruleset, game: &mut Game, id: FortifiedSiteId) {
+    let Some(site) = site(rules, game, id) else {
+        return;
+    };
+    if site.inner_hp < site.inner_max
+        && !(matches!(id, FortifiedSiteId::District(_))
+            && game.units.iter().any(|(_, unit)| {
+                unit.plot == site.plot && query::at_war(game, site.owner, unit.owner)
+            }))
+        && !site_under_siege(rules, game, &site)
+    {
+        set_inner(game, id, (site.inner_hp + 20).min(site.inner_max));
+    }
+}
+
+pub(crate) fn recover_districts(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+    let districts: Vec<_> = game
+        .districts
+        .iter()
+        .filter(|(_, district)| {
+            district.fortification.is_some()
+                && game
+                    .cities
+                    .get(district.city)
+                    .is_some_and(|c| c.owner == owner)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in districts {
+        recover_inner(rules, game, FortifiedSiteId::District(id));
     }
 }
 pub fn recovery(rules: &Ruleset, item: &Production) -> bool {

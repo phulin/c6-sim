@@ -131,7 +131,7 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
     crate::unit_economy::settle_resources(rules, game, actor);
     events.extend(crate::environment::on_player_turn(rules, game, actor));
     let expedition_speed = crate::space_race::expedition_speed(rules, game, actor);
-    crate::fortifications::recover_inner(game, actor);
+    crate::fortifications::recover_districts(rules, game, actor);
     let cities = game.players.get(actor).unwrap().cities.clone();
     for &id in &cities {
         crate::fortifications::reconcile_recovery(rules, game, id);
@@ -208,8 +208,12 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
         if game.cities.get(id).unwrap().population != old_population {
             crate::religion::on_population_changed(game, id, old_population);
         }
-        let c = game.cities.get_mut(id).unwrap();
-        c.hp = (c.hp + 10).min(200);
+        crate::fortifications::recover_inner(
+            rules,
+            game,
+            crate::fortifications::FortifiedSiteId::City(id),
+        );
+        let c = game.cities.get(id).unwrap();
         let recovering = c
             .production
             .as_ref()

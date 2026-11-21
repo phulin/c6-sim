@@ -13,6 +13,179 @@ use support::*;
 fn view(sim: &Simulator, id: S) -> f::FortifiedSite {
     f::site(&sim.rules, &sim.game, id).unwrap()
 }
+
+fn siege_city(sim: &Simulator) -> CityId {
+    sim.game.board.get(PlotId(150)).unwrap().city.unwrap()
+}
+
+#[test]
+fn enemy_ranged_units_close_only_the_hexes_they_occupy_and_recovery_resumes() {
+    let (mut s, _, _, _, _) = fixture();
+    let city = siege_city(&s);
+    let site = S::City(city);
+    let ring = s.game.board.neighbors(view(&s, site).plot);
+    assert_eq!(ring.len(), 6);
+    for &plot in &ring[..5] {
+        unit(&mut s, 0, "archer", plot);
+    }
+    let friendly = unit(&mut s, 1, "archer", ring[5]);
+    assert!(!f::under_siege(&s.rules, &s.game, site));
+    s.game.units.get_mut(friendly).unwrap().plot = PlotId(132);
+    let civilian = unit(&mut s, 0, "builder", ring[5]);
+    assert!(!f::under_siege(&s.rules, &s.game, site));
+    s.game.units.get_mut(civilian).unwrap().plot = PlotId(136);
+
+    let last = unit(&mut s, 0, "archer", ring[5]);
+    f::set_inner(&mut s.game, site, 179);
+    assert!(f::under_siege(&s.rules, &s.game, site));
+    activate(&mut s, PlayerId(1));
+    finish_activation(&mut s);
+    assert_eq!(view(&s, site).inner_hp, 179);
+
+    s.game.units.get_mut(last).unwrap().plot = PlotId(120);
+    assert!(!f::under_siege(&s.rules, &s.game, site));
+    activate(&mut s, PlayerId(1));
+    finish_activation(&mut s);
+    assert_eq!(view(&s, site).inner_hp, 199);
+    activate(&mut s, PlayerId(1));
+    finish_activation(&mut s);
+    assert_eq!(view(&s, site).inner_hp, 200);
+}
+
+#[test]
+fn land_zone_of_control_cannot_close_a_gap_across_a_river() {
+    let (mut s, _, _, _, _) = fixture();
+    let site = S::City(siege_city(&s));
+    let ring = s.game.board.neighbors(view(&s, site).plot);
+    unit(&mut s, 0, "warrior", ring[0]);
+    unit(&mut s, 0, "warrior", ring[3]);
+    assert!(f::under_siege(&s.rules, &s.game, site));
+
+    let edge = (ring[0].min(ring[1]), ring[0].max(ring[1]));
+    s.game.board.river_edges.insert(edge);
+    assert!(!f::under_siege(&s.rules, &s.game, site));
+    unit(&mut s, 0, "archer", ring[1]);
+    assert!(f::under_siege(&s.rules, &s.game, site));
+
+    s.game
+        .diplomacy
+        .relation_mut(PlayerId(0), PlayerId(1))
+        .at_war = false;
+    assert!(!f::under_siege(&s.rules, &s.game, site));
+}
+
+#[test]
+fn a_coastal_ring_uses_terrain_domain_and_blocks_impassable_wonders() {
+    use c6_sim::{geography, model::Terrain};
+    let (mut s, _, _, _, _) = fixture();
+    let site = S::City(siege_city(&s));
+    let ring = s.game.board.neighbors(view(&s, site).plot);
+    for &plot in &ring[3..5] {
+        s.game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
+    }
+    geography::place_wonder(
+        &mut s.game,
+        geography::NaturalWonder::Matterhorn,
+        [ring[5]].into(),
+    )
+    .unwrap();
+    for &plot in &ring[1..3] {
+        s.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    unit(&mut s, 0, "warrior", ring[0]);
+    let ship = unit(&mut s, 0, "warrior", ring[2]);
+    s.game.units.get_mut(ship).unwrap().embarked = true;
+    assert!(!f::under_siege(&s.rules, &s.game, site));
+    s.game.units.get_mut(ship).unwrap().kind = "privateer".into();
+    s.game.units.get_mut(ship).unwrap().embarked = false;
+    assert!(!f::under_siege(&s.rules, &s.game, site));
+    let center = view(&s, site).plot;
+    unit(&mut s, 1, "warrior", center);
+    assert!(f::under_siege(&s.rules, &s.game, site));
+    s.game.units.get_mut(ship).unwrap().kind = "galley".into();
+    assert!(f::under_siege(&s.rules, &s.game, site));
+
+    // A passable Natural Wonder still needs an occupier or Zone of Control.
+    s.game.systems.geography.wonders.clear();
+    geography::place_wonder(
+        &mut s.game,
+        geography::NaturalWonder::FountainOfYouth,
+        [ring[5]].into(),
+    )
+    .unwrap();
+    let river = (ring[0].min(ring[5]), ring[0].max(ring[5]));
+    s.game.board.river_edges.insert(river);
+    assert!(!f::under_siege(&s.rules, &s.game, site));
+
+    s.game.board.get_mut(ring[1]).unwrap().terrain = Terrain::Grassland;
+    s.game
+        .board
+        .river_edges
+        .insert((ring[0].min(ring[1]), ring[0].max(ring[1])));
+    s.game.board.river_edges.remove(&river);
+    assert!(!f::under_siege(&s.rules, &s.game, site));
+}
+
+#[test]
+fn district_siege_and_defense_logistics_apply_to_each_site_separately() {
+    use c6_sim::{diplomacy::GovernorKind, diplomacy::Promotion, model::Governor};
+    let (mut s, _, _, _, _) = fixture();
+    let city = siege_city(&s);
+    let center = S::City(city);
+    let district = S::District(district(
+        &s.rules,
+        &mut s.game,
+        city,
+        "encampment",
+        PlotId(103),
+        true,
+    ));
+    for plot in s.game.board.neighbors(view(&s, district).plot) {
+        unit(&mut s, 0, "archer", plot);
+    }
+    f::set_inner(&mut s.game, center, 150);
+    f::set_inner(&mut s.game, district, 40);
+    assert!(!f::under_siege(&s.rules, &s.game, center));
+    assert!(f::under_siege(&s.rules, &s.game, district));
+    activate(&mut s, PlayerId(1));
+    finish_activation(&mut s);
+    assert_eq!(view(&s, center).inner_hp, 170);
+    assert_eq!(view(&s, district).inner_hp, 40);
+
+    for plot in s.game.board.neighbors(view(&s, center).plot) {
+        unit(&mut s, 0, "archer", plot);
+    }
+    walls(&mut s.game, city, 1);
+    f::outer_mut(&mut s.game, center).unwrap().damage = 20;
+    assert!(f::under_siege(&s.rules, &s.game, center));
+    assert!(f::recovery_gate(&s.rules, &s.game, city).is_ok());
+
+    let governor = GovernorKind::Victor.key();
+    s.game.cities.get_mut(city).unwrap().governor = Some(governor.into());
+    let established_turn = s.game.turn + 1;
+    s.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: governor.into(),
+            city: Some(city),
+            established_turn,
+            promotions: [Promotion::DefenseLogistics.key().into()].into(),
+            ..Default::default()
+        });
+    assert!(f::under_siege(&s.rules, &s.game, center));
+    s.game.turn = established_turn;
+    assert!(!f::under_siege(&s.rules, &s.game, center));
+    assert!(f::under_siege(&s.rules, &s.game, district));
+    activate(&mut s, PlayerId(1));
+    finish_activation(&mut s);
+    assert_eq!(view(&s, center).inner_hp, 190);
+    assert_eq!(view(&s, district).inner_hp, 40);
+    assert_eq!(view(&s, center).damage, 20);
+}
+
 #[test]
 fn capacity_inventory_steel_injury_and_new_site_profile() {
     let (mut s, _, c, d, _) = fixture();
@@ -77,7 +250,7 @@ fn shell_blockade_real_target_floor_and_regeneration() {
         Some(s.game.turn)
     );
     let hp = view(&s, S::District(d)).inner_hp;
-    f::recover_inner(&mut s.game, PlayerId(1));
+    f::recover_inner(&s.rules, &mut s.game, S::District(d));
     assert_eq!(view(&s, S::District(d)).inner_hp, (hp + 20).min(100));
 }
 #[test]
@@ -127,10 +300,10 @@ fn district_melee_defeat_occupant_callbacks_entry_and_economic_damage() {
     );
     assert_eq!(s.game.cities.get(c).unwrap().owner, PlayerId(1));
     assert!(s.game.systems.pending_captures.is_empty());
-    f::recover_inner(&mut s.game, PlayerId(1));
+    f::recover_inner(&s.rules, &mut s.game, S::District(d));
     assert_eq!(view(&s, S::District(d)).inner_hp, 0);
     s.game.units.get_mut(a).unwrap().plot = from;
-    f::recover_inner(&mut s.game, PlayerId(1));
+    f::recover_inner(&s.rules, &mut s.game, S::District(d));
     assert_eq!(view(&s, S::District(d)).inner_hp, 20);
     assert!(s.game.districts.get(d).unwrap().pillaged);
     assert!(!c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
@@ -673,7 +846,7 @@ fn simultaneous_lethal_city_stays_melee_target_and_owner_settlement_recovers_inn
     s.game.units.get_mut(next).unwrap().plot = PlotId(10);
     s.game.active_player = PlayerId(1);
     finish_activation(&mut s);
-    assert_eq!(s.game.cities.get(c).unwrap().hp, 10);
+    assert_eq!(s.game.cities.get(c).unwrap().hp, 20);
     assert!(f::protects(&s.game, PlayerId(1), plot));
 }
 #[test]
@@ -905,7 +1078,7 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
     );
     assert!(query::city_yields(&s.rules, &s.game, c).production < before_production);
     s.game.units.get_mut(a).unwrap().plot = from;
-    f::recover_inner(&mut s.game, PlayerId(1));
+    f::recover_inner(&s.rules, &mut s.game, S::District(d));
     assert_eq!(view(&s, S::District(d)).inner_hp, 20);
     assert_eq!(
         environment::preview_power(&s.rules, &s.game, PlayerId(1)).0[&c].supplied,
