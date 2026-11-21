@@ -333,6 +333,7 @@ fn disabled_mode_blocks_ordinary_and_dedicated_actions() {
     reject(&mut sim, improve(vacant, "industry"));
     reject(&mut sim, improve(vacant, "corporation"));
     reject(&mut sim, industry(site));
+    execute_offered(&mut sim, Command::DisbandUnit { unit: site.0 });
     let person = merchant_at(&mut sim, site.1);
     let tile = sim.game.board.get_mut(site.1).unwrap();
     tile.improvement.as_mut().unwrap().kind = "industry".into();
@@ -380,6 +381,7 @@ fn public_industry_corporation_and_product_choices_survive_a_snapshot() {
     assert_eq!(sim.game.units.get(site.0).unwrap().charges, 1);
     reject(&mut sim, project(city));
 
+    execute_offered(&mut sim, Command::DisbandUnit { unit: site.0 });
     let merchant = merchant_at(&mut sim, site.1);
     execute_offered(
         &mut sim,
