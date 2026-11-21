@@ -78,6 +78,10 @@ pub enum Command {
         city: CityId,
         production: Production,
     },
+    EditProductionQueue {
+        city: CityId,
+        edit: crate::production::QueueEdit,
+    },
     Purchase {
         city: CityId,
         item: Production,
@@ -163,6 +167,13 @@ impl Obligation {
             | (Self::PolicyLoadout, Command::SetPolicies { .. })
             | (Self::PolicyLoadout, Command::SetGovernment { .. }) => true,
             (Self::Production(a), Command::SetProduction { city, .. }) => a == city,
+            (
+                Self::Production(a),
+                Command::EditProductionQueue {
+                    city,
+                    edit: crate::production::QueueEdit::Append { .. },
+                },
+            ) => a == city,
             (
                 Self::Defection(a),
                 Command::System(S::Diplomacy(crate::diplomacy::Command::RespondDefection {

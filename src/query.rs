@@ -1029,6 +1029,7 @@ pub fn can_place_district(
 enum AcquisitionMethod {
     Production,
     Selection,
+    Queue,
     Purchase { faith: bool },
 }
 

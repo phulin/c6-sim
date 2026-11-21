@@ -146,6 +146,8 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
         {
             events.push(format!("City {} updated its unit production", id.0));
         }
+        // Recheck an idle head after settling income, environment and availability.
+        crate::production::advance_queue(rules, game, id);
     }
     // Freeze the yield and production-rate inputs from the settled power network.
     // A city's completion cannot release capacity to another city this settlement.
@@ -210,6 +212,10 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
         }
         let c = game.cities.get_mut(id).unwrap();
         c.hp = (c.hp + 10).min(200);
+        let recovering = c
+            .production
+            .as_ref()
+            .is_some_and(|item| crate::fortifications::recovery(rules, item));
         if c.production
             .as_ref()
             .is_some_and(|item| !crate::production::continuous(rules, item))
@@ -233,8 +239,12 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
             ProductionResolution::Unavailable => {
                 game.cities.get_mut(id).unwrap().production = None;
                 events.push(format!("City {} production became unavailable", id.0));
+                crate::production::advance_queue(rules, game, id);
             }
             ProductionResolution::NotReady | ProductionResolution::Completed => {}
+        }
+        if recovering {
+            crate::production::advance_queue(rules, game, id);
         }
     }
     settle_fortification(rules, game, actor);

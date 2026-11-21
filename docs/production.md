@@ -1,17 +1,41 @@
 # City production
 
-Each city has one selected order. The city bank keeps separate investments for
-finite targets, including the plot and typed layout for a district or wonder and the target
-identity for a repair. Switching orders preserves work and any strategic
-resources already paid. Completing an item removes its investment, leaving
-excess production for the next finite order. Policies choose the next order,
-including another copy of a completed project. A continuous process uses the
-selected order directly and leaves existing overflow available.
+Each city has one active order and can schedule future orders in its Production
+Queue. The simulator counts the active order toward the eight-item limit.
+`EditProductionQueue` appends an order, moves or removes waiting orders by
+zero-based position, swaps one with the active order, removes the active order,
+or retries an idle queue head. `SetProduction` directly selects work and keeps
+the waiting orders, consuming a matching waiting entry for a unique commitment.
+The queue and its edit choices are private to the city owner. [Gathering Storm FAQ](https://support.civilization.com/hc/en-us/articles/37663317924883-Civilization-VI-Gathering-Storm-FAQ).
 
-Starting a strategic unit charges the quoted stock once. Resuming or completing
-that copy uses the same payment record. Buying a separate copy has its own
-quote and preserves the copy being trained. If deployment is blocked, the
-selected order retains its work and payment until a slot opens.
+The city bank keeps separate investments for finite targets, including the
+plot and typed layout for a district or wonder and the target identity for a
+repair. Switching or removing orders preserves work and any strategic resources
+already paid. A queued district or wonder reserves its confirmed site and locks
+its cost under the ordinary placement rules when appended. Other waiting orders
+begin or resume an investment at activation. Buildings and ordinary projects can
+follow their planned district, and later buildings can follow their planned
+building prerequisites. Timed, unique, and other special prerequisites still
+use their ordinary restrictions. Continuous processes require direct selection
+and leave existing overflow available.
+
+After a completion, the city attempts its first waiting order and carries excess
+Production into the next finite investment. Ordinary upkeep resolves one
+completion per city. Repair Outer Defenses can use overflow immediately when
+it becomes active under its existing recovery rules. If the next order fails
+its start checks, it stays at the head with no payment or overflow applied.
+An idle city with a waiting order can End Turn and retry after upkeep settles
+income and environment. It earns regular Production only after it starts work.
+The owner can also retry immediately, edit the queue, or choose a different
+active order. An idle city with an empty queue still needs a production choice.
+
+Starting a strategic unit or project charges the quoted stock once. Resuming or
+completing that copy uses the same payment record. Repeated queued units or
+projects acquire a new investment and pay again after the prior copy completes.
+Buying a separate unit has its own quote and preserves all copies scheduled for
+production. Purchasing or granting a queued unique structure removes its
+matching entry. If unit deployment is blocked, the active order retains its
+work and payment until a slot opens.
 
 Game Speed scales the Production required to train units (including formations)
 and construct ordinary buildings, districts, wonders, and fixed-cost city
@@ -41,12 +65,12 @@ placement](https://www.civilopedia.net/en-US/rise-and-fall/concepts/cities_10/).
 The simulator keeps placed sites through temporary hazards and excludes them
 from pillage and repair until completion. Permanent sea rise destroys the
 district and removes its construction and repair orders. Ownership transfer
-clears the selection and preserves city investments and their historical
-payments. Razing removes the city and its investments. [Civilopedia
+clears the active selection and queue and preserves city investments and their
+historical payments. Razing removes the city and its investments. [Civilopedia
 pillage and repair](https://www.civilopedia.net/en-US/gathering-storm/concepts/combat_13/).
 
-When another city completes a wonder, losing investments are canceled and half
-their work becomes overflow. During turn upkeep, the simulator may migrate a
+When another city completes a wonder, losing sites and queue entries are removed
+and half of their invested work becomes overflow. During turn upkeep, the simulator may migrate a
 selected unit to its eligible direct successor if it can pay the additional
 strategic cost, checking the successor's own shared availability. An independently
 invested successor or insufficient stock leaves an available existing order in
@@ -59,9 +83,10 @@ existing additional-payment accounting are simulator approximations; see
 rules](https://civilization.fandom.com/wiki/Wonder_%28Civ6%29). [Unit
 obsolescence](https://civilization.fandom.com/wiki/Unit_%28Civ6%29).
 
-These are public-rule approximations. District discount formulas, the effects
-of temporary hazards on unfinished construction, capture inheritance, and
-obsolete unit payment details remain simplified. Overflow preserves effective
+These are public-rule approximations. Queue editing, site reservation timing,
+blocked-order behavior, district discount formulas, temporary hazards on
+unfinished construction, capture inheritance, and obsolete unit payment details
+remain simplified. Overflow preserves effective
 production as a single integer, including production modifiers. [Gathering
 Storm overflow](https://civilization.fandom.com/wiki/Production_%28Civ6%29).
 
@@ -88,9 +113,9 @@ formation, with ordinary training and creation effects. [City purchase rules](ht
 [formation rules](https://civilization.fandom.com/wiki/Unit_%28Civ6%29).
 
 
-[Wonder sites](wonder-sites.md) now reserve physical plots at first selection.
+[Wonder sites](wonder-sites.md) reserve physical plots when first selected or queued.
 The site retains admitted placement facts and the complete layout, while the
-bank owns all invested work. Initial clearing yields no harvest; switch/resume
-preserves both authorities, and race/destruction cleanup removes only matching
+bank owns all invested work. Initial clearing yields no harvest. Switching and
+resuming preserve both authorities, and race/destruction cleanup removes matching
 records. [Canals and Panama](canals.md) use typed ports and side-district
 footprints instead of changing land terrain into water.

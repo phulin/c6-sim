@@ -8,8 +8,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 mod lifecycle;
+mod queue;
 mod sites;
 pub use lifecycle::*;
+pub use queue::*;
 pub use sites::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +25,9 @@ pub enum ConstructionStatus {
 pub struct ProductionBank {
     pub investments: Vec<ProductionInvestment>,
     pub overflow: i32,
+    /// Future directives in execution order; the city's active order is separate.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<Production>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

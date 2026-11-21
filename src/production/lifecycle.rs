@@ -93,23 +93,56 @@ pub(crate) fn apply_selection(
     game: &mut Game,
     plan: SelectionPlan,
 ) -> SelectionChange {
-    let SelectionPlan {
-        city,
-        owner,
-        item,
-        existing,
-        finite,
-        cost_basis,
-        payment,
-    } = plan;
-    if !finite {
+    let city = plan.city;
+    if !plan.finite {
         game.cities
             .get_mut(city)
             .expect("validated production city")
-            .production = Some(item);
+            .production = Some(plan.item);
         return SelectionChange::Started { placed: None };
     }
-    let change = if existing {
+    let change = apply_investment(rules, game, &plan);
+    let item = plan.item;
+    let c = game.cities.get_mut(city).unwrap();
+    c.production_bank
+        .apply_overflow(&item)
+        .expect("selected investment exists after start or resume");
+    let recovery = crate::fortifications::recovery(rules, &item);
+    let credit = if recovery {
+        let e = c
+            .production_bank
+            .investments
+            .iter_mut()
+            .find(|e| e.item == item)
+            .unwrap();
+        std::mem::take(&mut e.invested)
+    } else {
+        0
+    };
+    c.production = Some(item);
+    if recovery {
+        crate::fortifications::credit(rules, game, city, credit).expect("valid recovery credit");
+    }
+    change
+}
+
+/// Install a previously validated investment. Queued sites use this without
+/// changing selection or drawing overflow.
+pub(super) fn apply_investment(
+    rules: &Ruleset,
+    game: &mut Game,
+    plan: &SelectionPlan,
+) -> SelectionChange {
+    let SelectionPlan {
+        city,
+        owner,
+        ref item,
+        existing,
+        cost_basis,
+        ref payment,
+        ..
+    } = *plan;
+    if existing {
         SelectionChange::Resumed
     } else {
         let player = game
@@ -119,10 +152,10 @@ pub(crate) fn apply_selection(
         crate::unit_economy::pay_resource(&mut player.resources, payment.as_ref())
             .expect("validated production payment");
         let upfront_resources = payment
-            .into_iter()
-            .map(|p| (p.resource, p.amount))
+            .iter()
+            .map(|p| (p.resource.clone(), p.amount))
             .collect();
-        let placed = if let Production::District { kind, plot, layout } = &item {
+        let placed = if let Production::District { kind, plot, layout } = item {
             let id = game.districts.insert(District {
                 layout: layout.clone(),
                 construction: ConstructionStatus::Placed,
@@ -160,7 +193,7 @@ pub(crate) fn apply_selection(
         } else {
             None
         };
-        if let Production::Wonder { kind, plot, layout } = &item {
+        if let Production::Wonder { kind, plot, layout } = item {
             super::place_wonder(rules, game, city, kind, *plot, layout);
             if let crate::model::WonderLayout::Canal(plan) = layout {
                 crate::canals::place_sides(rules, game, city, plan);
@@ -178,28 +211,34 @@ pub(crate) fn apply_selection(
                 started_turn: game.turn,
             });
         SelectionChange::Started { placed }
-    };
-    let c = game.cities.get_mut(city).unwrap();
-    c.production_bank
-        .apply_overflow(&item)
-        .expect("selected investment exists after start or resume");
-    let recovery = crate::fortifications::recovery(rules, &item);
-    let credit = if recovery {
-        let e = c
-            .production_bank
-            .investments
-            .iter_mut()
-            .find(|e| e.item == item)
-            .unwrap();
-        std::mem::take(&mut e.invested)
-    } else {
-        0
-    };
-    c.production = Some(item);
-    if recovery {
-        crate::fortifications::credit(rules, game, city, credit).expect("valid recovery credit");
     }
-    change
+}
+
+pub(crate) fn plan_direct_selection(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: Production,
+) -> Result<SelectionPlan, String> {
+    let c = game.cities.get(city).ok_or("unknown production city")?;
+    super::check_direct_selection(rules, c, &item)?;
+    plan_start_or_resume(rules, game, city, item)
+}
+
+pub(crate) fn apply_direct_selection(
+    rules: &Ruleset,
+    game: &mut Game,
+    plan: SelectionPlan,
+) -> SelectionChange {
+    if !super::repeatable(rules, &plan.item) {
+        game.cities
+            .get_mut(plan.city)
+            .unwrap()
+            .production_bank
+            .queue
+            .retain(|queued| queued != &plan.item);
+    }
+    apply_selection(rules, game, plan)
 }
 
 /// Start or resume an order using the shared construction preflight.
@@ -209,8 +248,8 @@ pub fn select(
     city: CityId,
     item: Production,
 ) -> Result<SelectionChange, String> {
-    let plan = plan_start_or_resume(rules, game, city, item)?;
-    Ok(apply_selection(rules, game, plan))
+    let plan = plan_direct_selection(rules, game, city, item)?;
+    Ok(apply_direct_selection(rules, game, plan))
 }
 
 pub(crate) fn blocked_project_order(rules: &Ruleset, game: &Game, city: CityId) -> bool {
@@ -267,6 +306,7 @@ pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
         && let Some(c) = game.cities.get_mut(city)
     {
         c.production_bank.remove(item);
+        c.production_bank.queue.retain(|queued| queued != item);
         if c.production.as_ref() == Some(item) {
             c.production = None;
         }
@@ -294,6 +334,9 @@ pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
         }
         // Public Wiki: losing a wonder race returns half the invested production.
         for (_, c) in game.cities.iter_mut() {
+            c.production_bank.queue.retain(
+                |queued| !matches!(queued, Production::Wonder { kind: k, .. } if k == kind),
+            );
             let lost: Vec<_> = c
                 .production_bank
                 .investments
@@ -333,20 +376,27 @@ pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
 pub fn owner_changed(game: &mut Game, city: CityId) {
     if let Some(c) = game.cities.get_mut(city) {
         c.production = None;
+        c.production_bank.queue.clear();
     }
 }
 
 /// Shared direct-site removal semantics for mutation and ownership preflight.
 /// Linked canal reservation callbacks are handled separately by their owner.
 pub(crate) fn district_order_removed(
-    rules: &Ruleset, id: DistrictId, district: &District, item: &Production,
+    rules: &Ruleset,
+    id: DistrictId,
+    district: &District,
+    item: &Production,
 ) -> bool {
     match item {
         Production::District { kind, plot, .. } => *kind == district.kind && *plot == district.plot,
         Production::Repair(target) => target.district() == id,
         Production::Building(key) => rules.buildings.get(key).is_some_and(|d| {
-            crate::captured_infrastructure::same_family(rules, crate::civilization::ContentKind::District,
-                &district.kind, &d.district,
+            crate::captured_infrastructure::same_family(
+                rules,
+                crate::civilization::ContentKind::District,
+                &district.kind,
+                &d.district,
             )
         }),
         _ => false,
@@ -386,6 +436,7 @@ pub fn district_removed(rules: &Ruleset, game: &mut Game, id: DistrictId, distri
     c.production_bank
         .investments
         .retain(|entry| !matches_site(&entry.item));
+    c.production_bank.queue.retain(|item| !matches_site(item));
     if c.production.as_ref().is_some_and(matches_site) {
         c.production = None;
     }
@@ -546,6 +597,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     super::validate_wonder_sites(rules, game)?;
     for (city, c) in game.cities.iter() {
         c.production_bank.validate()?;
+        super::validate_queue(rules, game, city, c)?;
         if c.production.as_ref().is_some_and(|item| {
             !continuous(rules, item) && c.production_bank.investment(item).is_none()
         }) {

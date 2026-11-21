@@ -78,6 +78,7 @@ pub(super) enum PreparedAction<'r, C> {
     },
     ReligiousPurchase(crate::religion::PurchasePlan),
     SelectProduction(crate::production::SelectionPlan),
+    EditProductionQueue(crate::production::QueuePlan),
     Purchase {
         city: CityId,
         item: Production,
@@ -302,8 +303,18 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
         Command::SetProduction { city, production } => {
             own_city(game, actor, *city)?;
             query::construction::confirm_spatial_acquisition(rules, game, *city, production, None)?;
-            return crate::production::plan_start_or_resume(rules, game, *city, production.clone())
-                .map(PreparedAction::SelectProduction);
+            return crate::production::plan_direct_selection(
+                rules,
+                game,
+                *city,
+                production.clone(),
+            )
+            .map(PreparedAction::SelectProduction);
+        }
+        Command::EditProductionQueue { city, edit } => {
+            own_city(game, actor, *city)?;
+            return crate::production::plan_queue_edit(rules, game, *city, edit)
+                .map(PreparedAction::EditProductionQueue);
         }
         Command::Purchase {
             city,
@@ -575,7 +586,11 @@ pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
         }
     }
     for id in &p.cities {
-        if game.cities.get(*id).is_some_and(|c| c.production.is_none()) {
+        if game
+            .cities
+            .get(*id)
+            .is_some_and(|c| c.production.is_none() && c.production_bank.queue.is_empty())
+        {
             out.push(Obligation::Production(*id));
         }
     }
@@ -637,7 +652,10 @@ pub(super) fn apply(
             events.extend(crate::religion::apply_purchase(rules, game, actor, plan));
         }
         PreparedAction::SelectProduction(plan) => {
-            crate::production::apply_selection(rules, game, plan);
+            crate::production::apply_direct_selection(rules, game, plan);
+        }
+        PreparedAction::EditProductionQueue(plan) => {
+            crate::production::apply_queue_edit(rules, game, plan);
         }
         PreparedAction::Purchase {
             city,
@@ -663,6 +681,7 @@ pub(super) fn apply(
                 placement,
                 &mut events,
             );
+            crate::production::advance_queue(rules, game, city);
         }
         PreparedAction::Upgrade { unit, plan } => {
             let previous = crate::query::escort_allowances(rules, game, unit);
@@ -844,6 +863,7 @@ fn apply_legacy(
         Command::MoveUnit { .. }
         | Command::FoundCity { .. }
         | Command::SetProduction { .. }
+        | Command::EditProductionQueue { .. }
         | Command::Purchase { .. }
         | Command::UpgradeUnit { .. }
         | Command::HarvestResource { .. }

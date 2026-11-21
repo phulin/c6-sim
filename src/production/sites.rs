@@ -102,6 +102,7 @@ pub fn wonder_site_removed(game: &mut Game, plot: PlotId) {
     };
     if let Some(c) = game.cities.get_mut(site.city) {
         c.production_bank.remove(&item);
+        c.production_bank.queue.retain(|queued| queued != &item);
         if c.production.as_ref() == Some(&item) {
             c.production = None;
         }

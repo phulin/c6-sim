@@ -1485,6 +1485,20 @@ fn eligibility(
     } = *context;
     let mut assessment = AcquisitionAssessment::default();
     let unknown = &mut assessment.uncertain;
+    let scheduled = || {
+        c.production
+            .iter()
+            .chain(&c.production_bank.queue)
+            .filter(|_| matches!(method, AcquisitionMethod::Queue))
+    };
+    let working_or_scheduled = |district: &DistrictFacts<'_>| {
+        !district.pillaged
+            && (district.construction == ConstructionStatus::Complete
+                || scheduled().any(|order| {
+                    matches!(order, Production::District { plot, kind, .. }
+                        if *plot == district.plot && kind == district.kind)
+                }))
+    };
     if item_key(item).is_some_and(|key| facts.blocked_production.contains(&key)) {
         return Err("production blocked by world congress".into());
     }
@@ -1500,7 +1514,9 @@ fn eligibility(
                 }
                 (
                     UnitAcquisition::PurchaseOnly,
-                    AcquisitionMethod::Production | AcquisitionMethod::Selection,
+                    AcquisitionMethod::Production
+                    | AcquisitionMethod::Selection
+                    | AcquisitionMethod::Queue,
                 ) => {
                     return Err("unit is available only through purchase".into());
                 }
@@ -1573,8 +1589,7 @@ fn eligibility(
                 .values()
                 .find(|district| {
                     district.city == city
-                        && district.construction == ConstructionStatus::Complete
-                        && !district.pillaged
+                        && working_or_scheduled(district)
                         && civilization::is_kind(
                             rules,
                             ContentKind::District,
@@ -1587,6 +1602,12 @@ fn eligibility(
                 return Err("building district is contaminated by fallout".into());
             }
             let buildings = district.buildings.ok_or("own building state unavailable")?;
+            let scheduled_buildings = || {
+                scheduled().filter_map(|order| match order {
+                    Production::Building(key) => Some(key),
+                    _ => None,
+                })
+            };
             if buildings.installed().any(|actual| {
                 actual != k
                     && (civilization::is_kind(rules, ContentKind::Building, actual, k)
@@ -1611,15 +1632,19 @@ fn eligibility(
             if d.prerequisite_building.as_ref().is_some_and(|key| {
                 !buildings
                     .unpillaged()
+                    .chain(scheduled_buildings())
                     .any(|actual| civilization::is_kind(rules, ContentKind::Building, actual, key))
             }) {
                 return Err("prerequisite building missing".into());
             }
             if !d.prerequisite_building_any.is_empty()
                 && !d.prerequisite_building_any.iter().any(|base| {
-                    buildings.unpillaged().any(|actual| {
-                        civilization::is_kind(rules, ContentKind::Building, actual, base)
-                    })
+                    buildings
+                        .unpillaged()
+                        .chain(scheduled_buildings())
+                        .any(|actual| {
+                            civilization::is_kind(rules, ContentKind::Building, actual, base)
+                        })
                 })
             {
                 return Err("alternative prerequisite building missing".into());
@@ -1627,6 +1652,7 @@ fn eligibility(
             if d.mutually_exclusive_buildings.iter().any(|base| {
                 buildings
                     .installed()
+                    .chain(scheduled_buildings())
                     .any(|actual| civilization::is_kind(rules, ContentKind::Building, actual, base))
             }) {
                 return Err("mutually exclusive building already present".into());
@@ -1735,8 +1761,7 @@ fn eligibility(
             if d.district.as_ref().is_some_and(|base| {
                 !map.districts.values().any(|district| {
                     district.city == city
-                        && district.construction == ConstructionStatus::Complete
-                        && !district.pillaged
+                        && working_or_scheduled(district)
                         && civilization::is_kind(rules, ContentKind::District, district.kind, base)
                 })
             }) {
@@ -2083,6 +2108,15 @@ pub(super) fn truth_selection_payment(
         .map(|assessment| assessment.resource_payment)
 }
 
+pub(crate) fn truth_can_enqueue(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+) -> Result<(), String> {
+    truth_can_acquire(rules, game, city, item, AcquisitionMethod::Queue)
+}
+
 pub(super) fn truth_purchase_assessment(
     rules: &Ruleset,
     game: &Game,
@@ -2180,6 +2214,7 @@ pub(crate) fn observed_deployment(
 
 /// Finite production and purchase choices and unconfirmed placements from actor knowledge.
 pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
+    use crate::production::{QueueEdit, can_swap_active, check_append, check_direct_selection};
     let Some(facts) = o.construction.as_ref() else {
         return Vec::new();
     };
@@ -2269,6 +2304,35 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             facts,
             map: &map,
         };
+        let edit_queue = |edit| Command::EditProductionQueue { city: *city, edit };
+        let queue = &c.production_bank.queue;
+        let mut queue_edits = Vec::new();
+        if c.production.is_some() {
+            queue_edits.push(edit_queue(QueueEdit::RemoveActive));
+        }
+        for index in 0..queue.len() as u8 {
+            queue_edits.push(edit_queue(QueueEdit::Remove { index }));
+            let item = &queue[usize::from(index)];
+            if can_swap_active(rules, c, item)
+                && let Ok(assessment) = eligibility(&context, item, AcquisitionMethod::Selection)
+                && assessment.uncertain.is_none()
+            {
+                queue_edits.push(edit_queue(QueueEdit::SwapActive { index }));
+            }
+            for to in 0..queue.len() as u8 {
+                if to != index {
+                    queue_edits.push(edit_queue(QueueEdit::Move { from: index, to }));
+                }
+            }
+        }
+        if c.production.is_none()
+            && let Some(head) = queue.first()
+            && let Ok(assessment) = eligibility(&context, head, AcquisitionMethod::Selection)
+            && assessment.uncertain.is_none()
+        {
+            queue_edits.push(edit_queue(QueueEdit::Retry));
+        }
+        let starting = c.production.is_none() && queue.is_empty();
         let items: Vec<_> = items
             .into_iter()
             .flat_map(|item| match item {
@@ -2337,13 +2401,32 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             })
             .collect();
         for item in items {
+            let spatial = spatial_site(&item).is_some();
+            let can_append = check_append(rules, c, &item).is_ok();
+            let append_order = || edit_queue(QueueEdit::Append { item: item.clone() });
+            if can_append
+                && !starting
+                && !spatial
+                && let Ok(assessment) = eligibility(&context, &item, AcquisitionMethod::Queue)
+            {
+                if let Some(reason) = assessment.uncertain {
+                    out.push(Family {
+                        availability: Availability::Conditional { reason },
+                        resolves: Vec::new(),
+                        choices: ActionFamily::Base(vec![append_order()]),
+                    });
+                } else {
+                    queue_edits.push(append_order());
+                }
+            }
             for method in [
                 AcquisitionMethod::Selection,
                 AcquisitionMethod::Purchase { faith: false },
                 AcquisitionMethod::Purchase { faith: true },
             ] {
                 if matches!(method, AcquisitionMethod::Selection)
-                    && c.production.as_ref() == Some(&item)
+                    && (c.production.as_ref() == Some(&item)
+                        || check_direct_selection(rules, c, &item).is_err())
                 {
                     continue;
                 }
@@ -2356,8 +2439,8 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                         city: *city,
                         production: item.clone(),
                     },
-                    AcquisitionMethod::Production => {
-                        unreachable!("continuation is not a player choice")
+                    AcquisitionMethod::Production | AcquisitionMethod::Queue => {
+                        unreachable!("handled outside the selection and purchase choices")
                     }
                     AcquisitionMethod::Purchase { faith } => {
                         let price = if let Some(plan) = assessment.district_purchase {
@@ -2402,18 +2485,34 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                 } else {
                     Vec::new()
                 };
+                let mut choices = vec![command];
+                if matches!(method, AcquisitionMethod::Selection)
+                    && can_append
+                    && (starting || spatial)
+                {
+                    if !starting && uncertain.is_none() {
+                        queue_edits.push(append_order());
+                    } else {
+                        choices.push(append_order());
+                    }
+                }
                 out.push(Family {
                     availability: match uncertain {
-                        Some(reason) if spatial_site(&item).is_some() => {
-                            Availability::Unconfirmed { reason }
-                        }
+                        Some(reason) if spatial => Availability::Unconfirmed { reason },
                         Some(reason) => Availability::Conditional { reason },
                         None => Availability::Known,
                     },
                     resolves,
-                    choices: ActionFamily::Base(vec![command]),
+                    choices: ActionFamily::Base(choices),
                 });
             }
+        }
+        if !queue_edits.is_empty() {
+            out.push(Family {
+                availability: Availability::Known,
+                resolves: Vec::new(),
+                choices: ActionFamily::Base(queue_edits),
+            });
         }
     }
     out

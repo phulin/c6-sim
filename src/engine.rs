@@ -179,7 +179,12 @@ pub fn complete_city_production(
     city: CityId,
     trace: &mut Vec<String>,
 ) -> bool {
-    resolve_city_production(rules, game, city, trace) == ProductionResolution::Completed
+    let result = resolve_city_production(rules, game, city, trace);
+    if result == ProductionResolution::NotReady {
+        // Direct production credits can finish outer-defense recovery in place.
+        crate::production::advance_queue(rules, game, city);
+    }
+    result == ProductionResolution::Completed
 }
 
 #[derive(PartialEq, Eq)]
@@ -229,6 +234,7 @@ fn resolve_city_production(
         placement,
         trace,
     );
+    crate::production::advance_queue(rules, game, city);
     ProductionResolution::Completed
 }
 

@@ -101,6 +101,7 @@ impl RandomPolicy {
                             Command::ChooseResearch { .. }
                                 | Command::ChooseCivic { .. }
                                 | Command::SetProduction { .. }
+                                | Command::EditProductionQueue { .. }
                         )
                 })
             }
@@ -336,6 +337,7 @@ impl NpcPolicy {
                         Command::SetProduction { city, .. } => o.cities.iter().any(|(id, c)| {
                             id == city && c.owned.as_ref().is_some_and(|c| c.production.is_none())
                         }),
+                        Command::EditProductionQueue { .. } => false,
                         Command::ChooseResearch { .. } => o.player.research.selected.is_none(),
                         Command::ChooseCivic { .. } => o.player.civic_research.selected.is_none(),
                         // City states defend their territory without conquering a second city.
