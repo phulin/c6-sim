@@ -1,0 +1,297 @@
+use c6_sim::{
+    Command, Simulator, action_space,
+    civilization::{self, Ability, traits::Trait},
+    content::stock_ruleset,
+    culture,
+    engine::Currency,
+    ids::*,
+    model::*,
+    religion::{self, Command as ReligionCommand},
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    systems::SystemCommand,
+    visibility,
+};
+
+const INDIA: PlayerId = PlayerId(0);
+const OTHER: PlayerId = PlayerId(1);
+const TRAIT_OWNER: &str = "test_dharma";
+
+fn district(game: &mut Game, city: CityId, plot: PlotId, kind: &str, buildings: &[&str]) {
+    let id = game.districts.insert(District {
+        city,
+        plot,
+        kind: kind.into(),
+        buildings: buildings.iter().map(|&key| key.into()).collect(),
+        ..Default::default()
+    });
+    let city = game.cities.get_mut(city).unwrap();
+    city.districts.push(id);
+    city.territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.district = Some(id);
+    tile.owner = Some(city.owner);
+}
+
+fn fixture() -> (Ruleset, Game, CityId, CityId) {
+    let mut rules = stock_ruleset();
+    // A different civilization key exercises dispatch through installed traits.
+    rules
+        .civilizations
+        .insert(TRAIT_OWNER.into(), rules.civilizations["india"].clone());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.units = Default::default();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+        player.faith = 100_000;
+        player.civilization = "rome".into();
+        player.leader = "trajan".into();
+    }
+    let indian = game.players.get_mut(INDIA).unwrap();
+    indian.civilization = TRAIT_OWNER.into();
+    indian.leader = "gandhi".into();
+    indian.technologies.insert("writing".into());
+    for plot in &mut game.board.plots {
+        *plot = Plot {
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        };
+    }
+    game.board.cliff_edges.clear();
+    let [home, peer] = [(INDIA, PlotId(10)), (OTHER, PlotId(25))].map(|(owner, plot)| {
+        let city = game.cities.insert(City {
+            plot,
+            owner,
+            founder: owner,
+            population: 6,
+            hp: 200,
+            ..Default::default()
+        });
+        game.board.get_mut(plot).unwrap().city = Some(city);
+        let player = game.players.get_mut(owner).unwrap();
+        player.cities.push(city);
+        player.capital = Some(city);
+        district(&mut game, city, plot, "city_center", &["palace"]);
+        city
+    });
+    let neighbors = game.board.neighbors(PlotId(10));
+    district(
+        &mut game,
+        home,
+        neighbors[0],
+        "holy_site",
+        &["shrine", "temple"],
+    );
+    district(&mut game, home, neighbors[1], "campus", &[]);
+    visibility::refresh_visibility(&rules, &mut game);
+    (rules, game, home, peer)
+}
+
+fn faith(game: &mut Game, founder: PlayerId, name: &str, beliefs: &[&str]) -> ReligionId {
+    game.world.religions.insert(Religion {
+        founder,
+        name: name.into(),
+        beliefs: beliefs.iter().map(|&key| key.into()).collect(),
+        holy_city: None,
+    })
+}
+
+#[test]
+fn minority_follower_beliefs_apply_once_even_without_a_city_majority() {
+    let (mut rules, mut game, city, _) = fixture();
+    let relic = faith(
+        &mut game,
+        OTHER,
+        "Relic faith",
+        &["reliquaries", "mosque", "tithe"],
+    );
+    let food = faith(
+        &mut game,
+        OTHER,
+        "Food faith",
+        &["feed_the_world", "zen_meditation"],
+    );
+    let duplicate = faith(&mut game, OTHER, "Imported duplicate", &["feed_the_world"]);
+    let absent = faith(&mut game, OTHER, "No followers", &["work_ethic"]);
+    game.cities.get_mut(city).unwrap().religion_followers =
+        [(relic, 2), (food, 2), (duplicate, 1), (absent, 0)].into();
+    assert_eq!(religion::majority(game.cities.get(city).unwrap()), None);
+    assert!(culture::create_relic(&mut game, INDIA, Some(city)));
+    let city_faith = |r: &Ruleset, g: &Game| culture::city_yields(r, g, city).faith;
+    let city_tourism = |r: &Ruleset, g: &Game| culture::tourism_sources(r, g, INDIA).religious;
+    let mut ordinary = game.clone();
+    ordinary.players.get_mut(INDIA).unwrap().civilization = "rome".into();
+
+    assert!(city_faith(&rules, &ordinary) > 0);
+    assert!(city_tourism(&rules, &ordinary) > 0);
+    assert_eq!(city_faith(&rules, &game), 3 * city_faith(&rules, &ordinary));
+    assert_eq!(
+        city_tourism(&rules, &game),
+        3 * city_tourism(&rules, &ordinary)
+    );
+    assert_eq!(religion::city_yields(&rules, &game, city).food, 600);
+    assert_eq!(religion::housing(&rules, &game, city), 4);
+    assert_eq!(religion::amenities(&rules, &game, city), 1);
+    assert_eq!(
+        civilization::traits::amenities(&rules, &game, city)
+            - civilization::traits::amenities(&rules, &ordinary, city),
+        3
+    );
+    for inactive in ["tithe", "mosque", "work_ethic"] {
+        assert!(!religion::follower_belief_active(
+            &rules, &game, city, inactive
+        ));
+    }
+    assert!(!religion::worship_building_allowed(
+        &rules, &game, city, "mosque"
+    ));
+    rules.beliefs.remove("reliquaries");
+    assert_eq!(city_faith(&rules, &game), city_faith(&rules, &ordinary));
+    assert_eq!(city_tourism(&rules, &game), city_tourism(&rules, &ordinary));
+}
+
+#[test]
+fn minority_purchase_unlocks_agree_with_observation_and_checked_execution() {
+    let (rules, mut game, city, _) = fixture();
+    let majority = faith(&mut game, OTHER, "Local majority", &["choral_music"]);
+    let monks = faith(&mut game, OTHER, "Monk faith", &["warrior_monks"]);
+    let jesuit = faith(&mut game, INDIA, "Education faith", &["jesuit_education"]);
+    game.cities.get_mut(city).unwrap().religion_followers =
+        [(majority, 4), (monks, 1), (jesuit, 1)].into();
+    let monk = Command::System(SystemCommand::Religion(ReligionCommand::Purchase {
+        city,
+        kind: "warrior_monk".into(),
+    }));
+    let library = Command::Purchase {
+        city,
+        item: Production::Building("library".into()),
+        currency: Currency::Faith,
+    };
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let choices = |sim: &Simulator| {
+        let view = visibility::observe_with_rules(&sim.rules, &sim.game, INDIA).unwrap();
+        action_space::from_observation(&sim.rules, &view)
+    };
+    let rng = sim.game.rng.clone();
+    for cmd in [&monk, &library] {
+        assert!(choices(&sim).contains(cmd), "policy choice {cmd:?}");
+        sim.validate(INDIA, cmd).unwrap();
+    }
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .religion_followers
+        .remove(&majority);
+    assert!(!choices(&sim).contains(&monk));
+    assert!(sim.validate(INDIA, &monk).is_err());
+    assert!(choices(&sim).contains(&library));
+    sim.execute(INDIA, library).unwrap();
+
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .religion_followers
+        .insert(majority, 4);
+    sim.execute(INDIA, monk).unwrap();
+    let unit = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, u)| u.kind == "warrior_monk")
+        .unwrap()
+        .1;
+    assert_eq!(unit.religion, Some(majority));
+    let missionary = Command::System(SystemCommand::Religion(ReligionCommand::Purchase {
+        city,
+        kind: "missionary".into(),
+    }));
+    sim.execute(INDIA, missionary).unwrap();
+    let unit = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, u)| u.kind == "missionary")
+        .unwrap()
+        .1;
+    assert_eq!(unit.religion, Some(majority));
+    assert_eq!(unit.charges, 5);
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn route_owner_dharma_doubles_both_contributions_in_the_shared_pressure_pipeline() {
+    let (rules, mut game, origin, destination) = fixture();
+    let home = faith(&mut game, INDIA, "Origin faith", &[]);
+    let abroad = faith(&mut game, OTHER, "Destination faith", &[]);
+    for (city, religion) in [(origin, home), (destination, abroad)] {
+        let c = game.cities.get_mut(city).unwrap();
+        c.religious_pressure.insert(religion, 4000);
+        religion::recompute_followers(c);
+    }
+    let mut no_route = game.clone();
+    let trader = game.units.insert(Unit {
+        owner: INDIA,
+        kind: "trader".into(),
+        plot: game.cities.get(origin).unwrap().plot,
+        hp: 100,
+        ..Default::default()
+    });
+    game.players.get_mut(INDIA).unwrap().units.push(trader);
+    game.trade_routes.insert(TradeRoute {
+        owner: INDIA,
+        origin,
+        destination,
+        trader,
+        path: vec![
+            game.cities.get(origin).unwrap().plot,
+            game.cities.get(destination).unwrap().plot,
+        ],
+        path_domains: Vec::new(),
+        path_index: 0,
+        returning: false,
+        elapsed_turns: 0,
+    });
+    let mut ordinary = game.clone();
+    let mut ordinary_rules = rules.clone();
+    ordinary_rules
+        .civilizations
+        .get_mut(TRAIT_OWNER)
+        .unwrap()
+        .abilities
+        .retain(|ability| !matches!(ability, Ability::Rule(Trait::Dharma)));
+    let pressure = |g: &Game, city: CityId, r: ReligionId| {
+        g.cities
+            .get(city)
+            .unwrap()
+            .religious_pressure
+            .get(&r)
+            .copied()
+            .unwrap_or(0)
+    };
+    for round in 1..=2 {
+        religion::on_round(&rules, &mut no_route);
+        religion::on_round(&ordinary_rules, &mut ordinary);
+        religion::on_round(&rules, &mut game);
+        let outgoing = pressure(&no_route, destination, home);
+        let returning = pressure(&no_route, origin, abroad);
+        assert_eq!(pressure(&game, destination, home) - outgoing, 2 * round);
+        assert_eq!(pressure(&ordinary, destination, home) - outgoing, round);
+        assert_eq!(pressure(&game, origin, abroad) - returning, round);
+        assert_eq!(pressure(&ordinary, origin, abroad) - returning, round / 2);
+    }
+    assert_eq!(game.rng, no_route.rng);
+}

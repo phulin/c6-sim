@@ -1,4 +1,5 @@
 use super::*;
+use crate::civilization::traits::{Trait, has as has_trait};
 use crate::rules::{BeliefDef, BuildingDef, UnitClass, UnitDef};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Category {
@@ -14,8 +15,7 @@ pub struct Belief {
     pub name: &'static str,
     pub category: Category,
 }
-/// Only selectable beliefs with implemented effects are registered.
-pub fn beliefs() -> Vec<Belief> {
+fn definitions() -> impl Iterator<Item = Belief> {
     use Category::*;
     [
         ("city_patron_goddess", "City Patron Goddess", Pantheon),
@@ -92,8 +92,16 @@ pub fn beliefs() -> Vec<Belief> {
         name,
         category,
     })
-    .collect()
 }
+/// Only selectable beliefs with implemented effects are registered.
+pub fn beliefs() -> Vec<Belief> {
+    definitions().collect()
+}
+
+pub(super) fn definition(key: &str) -> Option<Belief> {
+    definitions().find(|belief| belief.key == key)
+}
+
 pub fn install_rules(rules: &mut Ruleset) {
     // Remove legacy placeholder effects for choices this implementation rejects.
     for belief in unsupported_beliefs() {
@@ -284,9 +292,9 @@ pub(super) fn plot_yields(rules: &Ruleset, game: &Game, owner: PlayerId, plot: P
 }
 pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let mut y = Yields::ZERO;
-    if !game.cities.contains(city) {
+    let Some(c) = game.cities.get(city) else {
         return y;
-    }
+    };
     let surviving = game.systems.religion.surviving_dar_e_mehr.contains(&city)
         && game.cities.get(city).is_some_and(|c| {
             c.districts.iter().any(|id| {
@@ -303,15 +311,8 @@ pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
     {
         y.faith += (game.world.era as i32 - *since as i32).max(0) * 100;
     }
-    for religion in follower_religions(game, city) {
-        y += follower_yields(rules, game, city, religion);
-    }
-    y
-}
-fn follower_yields(rules: &Ruleset, game: &Game, city: CityId, religion: ReligionId) -> Yields {
-    let mut y = Yields::ZERO;
-    let c = game.cities.get(city).unwrap();
-    if has(game, religion, "divine_inspiration") {
+    let benefits = FollowerBenefits::new(rules, game, c);
+    if benefits.includes("divine_inspiration") {
         y.faith += game
             .world
             .wonders
@@ -320,16 +321,16 @@ fn follower_yields(rules: &Ruleset, game: &Game, city: CityId, religion: Religio
             .count() as i32
             * 400;
     }
-    let temples = i32::from(building(rules, game, city, "temple"));
-    let shrines = i32::from(building(rules, game, city, "shrine"));
-    if has(game, religion, "feed_the_world") {
+    if benefits.includes("feed_the_world") {
+        let temples = i32::from(building(rules, game, city, "temple"));
+        let shrines = i32::from(building(rules, game, city, "shrine"));
         y.food += (shrines + temples) * 300;
     }
-    if has(game, religion, "choral_music") {
+    if benefits.includes("choral_music") {
         y.culture += building_faith(rules, game, city, "shrine")
             + building_faith(rules, game, city, "temple");
     }
-    if has(game, religion, "work_ethic") {
+    if benefits.includes("work_ethic") {
         for &id in &c.districts {
             if let Some(d) = game.districts.get(id).filter(|d| {
                 district_is(rules, &d.kind, "holy_site")
@@ -340,8 +341,8 @@ fn follower_yields(rules: &Ruleset, game: &Game, city: CityId, religion: Religio
             }
         }
     }
-    if has(game, religion, "religious_community") {
-        let holy: Vec<_> = c
+    if benefits.includes("religious_community") {
+        let per_route: i32 = c
             .districts
             .iter()
             .filter_map(|id| game.districts.get(*id))
@@ -349,9 +350,6 @@ fn follower_yields(rules: &Ruleset, game: &Game, city: CityId, religion: Religio
                 district_is(rules, &d.kind, "holy_site")
                     && crate::production::district_operational(d)
             })
-            .collect();
-        let per_route: i32 = holy
-            .iter()
             .map(|d| 200 + 200 * d.operating_buildings().count() as i32)
             .sum();
         let international = game
@@ -390,10 +388,7 @@ pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEva
             HousingEffect::Flat(2),
         );
     }
-    if follower_religions(game, city)
-        .iter()
-        .any(|&r| has(game, r, "feed_the_world"))
-    {
+    if FollowerBenefits::new(rules, game, c).includes("feed_the_world") {
         for key in ["shrine", "temple"] {
             if building(rules, game, city, key) {
                 evaluation.add(
@@ -423,9 +418,7 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
             })
         });
     i32::from(river) * 2
-        + if follower_religions(game, city)
-            .iter()
-            .any(|&r| has(game, r, "zen_meditation"))
+        + if FollowerBenefits::new(rules, game, c).includes("zen_meditation")
             && c.districts
                 .iter()
                 .filter(|id| {
@@ -491,9 +484,7 @@ pub fn allows_building_faith_purchase(
     if worship_base(rules, building_key).is_some() {
         return worship_building_allowed(rules, game, city, building_key);
     }
-    follower_religions(game, city)
-        .iter()
-        .any(|&r| has(game, r, "jesuit_education"))
+    follower_belief_active(rules, game, city, "jesuit_education")
         && [
             "library",
             "university",
@@ -538,26 +529,59 @@ pub fn unsupported_beliefs() -> Vec<Belief> {
     Vec::new()
 }
 
-fn follower_religions(game: &Game, city: CityId) -> Vec<ReligionId> {
-    let Some(c) = game.cities.get(city) else {
-        return vec![];
-    };
-    if game
-        .players
-        .get(c.owner)
-        .is_some_and(|p| p.civilization == "india")
-    {
-        c.religion_followers
-            .iter()
-            .filter_map(|(&r, &n)| (n > 0).then_some(r))
-            .collect()
-    } else {
-        majority(c).into_iter().collect()
+pub(crate) fn represented_religions<'a>(
+    game: &'a Game,
+    city: &'a City,
+) -> impl Iterator<Item = &'a Religion> {
+    city.religion_followers
+        .iter()
+        .filter_map(|(&id, &count)| (count > 0).then(|| game.world.religions.get(id)).flatten())
+}
+
+struct FollowerBenefits<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: &'a City,
+    majority: Option<&'a Religion>,
+    dharma: bool,
+}
+
+impl<'a> FollowerBenefits<'a> {
+    fn new(rules: &'a Ruleset, game: &'a Game, city: &'a City) -> Self {
+        let dharma = game
+            .players
+            .get(city.owner)
+            .is_some_and(|p| has_trait(rules, p, Trait::Dharma));
+        Self {
+            rules,
+            game,
+            city,
+            majority: if dharma {
+                None
+            } else {
+                majority(city).and_then(|id| game.world.religions.get(id))
+            },
+            dharma,
+        }
+    }
+
+    fn includes(&self, key: &str) -> bool {
+        let adopted = if self.dharma {
+            represented_religions(self.game, self.city)
+                .any(|religion| religion.beliefs.contains(key))
+        } else {
+            self.majority
+                .is_some_and(|religion| religion.beliefs.contains(key))
+        };
+        adopted
+            && self.rules.beliefs.contains_key(key)
+            && definition(key).is_some_and(|belief| belief.category == Category::Follower)
     }
 }
-/// Follower benefits apply to city majority, or every represented religion for India.
-pub fn follower_belief_active(game: &Game, city: CityId, key: &str) -> bool {
-    follower_religions(game, city)
-        .into_iter()
-        .any(|r| has(game, r, key))
+
+/// Each installed follower belief contributes once from eligible religions.
+pub fn follower_belief_active(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
+    game.cities
+        .get(city)
+        .is_some_and(|c| FollowerBenefits::new(rules, game, c).includes(key))
 }

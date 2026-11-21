@@ -205,7 +205,7 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<Observat
                         founding_sites,
                         active_buildings,
                         prices,
-                        warrior_monks: super::follower_belief_active(game, id, "warrior_monks"),
+                        warrior_monks: follower_belief_active(rules, game, id, "warrior_monks"),
                     },
                 )
             })

@@ -1022,7 +1022,7 @@ fn install_traits(r: &mut Ruleset) {
         ),
         (
             "india",
-            "Dharma: follower beliefs, international-route religion pressure and religious amenities unsupported",
+            "Dharma uses simulator follower allocation and trade pressure. Warrior Monk purchases require a city majority.",
         ),
         (
             "persia",

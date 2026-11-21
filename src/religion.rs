@@ -5,8 +5,9 @@ mod promotions;
 mod view;
 use crate::lifecycle::remove_unit;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
-pub(crate) use beliefs::housing_sources;
+use beliefs::definition;
 pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
+pub(crate) use beliefs::{housing_sources, represented_religions};
 pub use effects::*;
 pub use promotions::{apostle_promotions, promotion_choices};
 use serde::{Deserialize, Serialize};
@@ -113,9 +114,6 @@ pub enum Command {
         city: CityId,
         kind: String,
     },
-}
-fn definition(key: &str) -> Option<Belief> {
-    beliefs().into_iter().find(|b| b.key == key)
 }
 /// Canonical worship building selected by the religion's original founder.
 /// Ownership of a city or the founder's current empire majority does not alter it.
@@ -336,7 +334,7 @@ pub fn purchase_allowed(
     if kind == "inquisitor" && !game.systems.religion.inquisitions.contains(&religion) {
         return Err("religion has not launched an inquisition".into());
     }
-    if kind == "warrior_monk" && !beliefs::follower_belief_active(game, city, "warrior_monks") {
+    if kind == "warrior_monk" && !follower_belief_active(rules, game, city, "warrior_monks") {
         return Err("Warrior Monks belief required".into());
     }
     let cost = purchase_cost(rules, game, city, kind).ok_or("unsupported religious unit")?;
@@ -1113,18 +1111,19 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     vec!["religion command completed".into()]
 }
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    use crate::civilization::traits::{Trait, has as has_trait};
     reconcile(game);
     promotions::refresh_pilgrims(rules, game);
     grant_pending_units(rules, game);
-    let sources: Vec<_> = game
+    let sources: BTreeMap<_, _> = game
         .cities
         .iter()
-        .filter_map(|(id, c)| majority(c).map(|r| (id, c.plot, r)))
+        .filter_map(|(id, c)| majority(c).map(|r| (id, (c.plot, r))))
         .collect();
     let cities: Vec<_> = game.cities.ids().collect();
     // Freeze all sources before applying pressure, avoiding iteration-order propagation.
     let mut additions: BTreeMap<(CityId, ReligionId), i32> = BTreeMap::new();
-    for &(source, origin, religion) in &sources {
+    for (&source, &(origin, religion)) in &sources {
         let range = if has(game, religion, "itinerant_preachers") {
             13
         } else {
@@ -1174,23 +1173,24 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         }
     }
     for (_, route) in game.trade_routes.iter() {
+        let multiplier = if game
+            .players
+            .get(route.owner)
+            .is_some_and(|p| has_trait(rules, p, Trait::Dharma))
+        {
+            2
+        } else {
+            1
+        };
         for (source, dest, amount) in [
             (route.origin, route.destination, 100),
             (route.destination, route.origin, 50),
         ] {
-            if let Some(r) = sources
-                .iter()
-                .find_map(|&(id, _, r)| (id == source).then_some(r))
+            if let Some(&(_, r)) = sources.get(&source)
+                && !crate::diplomacy::alliance_blocks_religious_pressure(game, dest, r)
+                && !crate::diplomacy::ignores_foreign_religious_pressure(game, dest, r)
             {
-                let india = game
-                    .players
-                    .get(route.owner)
-                    .is_some_and(|p| p.civilization == "india");
-                if !crate::diplomacy::alliance_blocks_religious_pressure(game, dest, r)
-                    && !crate::diplomacy::ignores_foreign_religious_pressure(game, dest, r)
-                {
-                    *additions.entry((dest, r)).or_default() += amount * if india { 2 } else { 1 };
-                }
+                *additions.entry((dest, r)).or_default() += amount * multiplier;
             }
         }
     }

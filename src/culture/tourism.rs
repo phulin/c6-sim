@@ -100,14 +100,8 @@ fn effective_work_yields(game: &Game, w: &Work) -> (i32, i32, i32) {
         work_base_yields(w)
     }
 }
-fn reliquaries(game: &Game, city: CityId) -> i32 {
-    if game
-        .cities
-        .get(city)
-        .and_then(crate::religion::majority)
-        .and_then(|r| game.world.religions.get(r))
-        .is_some_and(|r| r.beliefs.contains("reliquaries"))
-    {
+fn reliquaries(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    if crate::religion::follower_belief_active(rules, game, city, "reliquaries") {
         3
     } else {
         1
@@ -153,7 +147,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                 out.faith += 100
                     * m
                     * if w.kind == WorkKind::Relic {
-                        reliquaries(game, city)
+                        reliquaries(rules, game, city)
                     } else {
                         1
                     };
@@ -171,7 +165,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
         out.faith += f
             * m
             * if w.kind == WorkKind::Relic {
-                reliquaries(game, city)
+                reliquaries(rules, game, city)
             } else {
                 1
             };
@@ -299,7 +293,7 @@ fn tourism_sources_in(
             percent += empire_bonus(game, actor, EmpireBonusKind::ArtifactTourism);
         }
         if w.kind == WorkKind::Relic {
-            n *= i64::from(reliquaries(game, slot.city));
+            n *= i64::from(reliquaries(rules, game, slot.city));
             if game.world.wonders.get("st_basils_cathedral") == Some(&slot.city) {
                 percent += 100;
             }

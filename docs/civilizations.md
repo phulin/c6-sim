@@ -47,7 +47,7 @@ All rows include their official unique content through the typed registry. “Pa
 | Greece | Partial | Wildcard policy slot and Acropolis adjacency within simulator district representation. |
 | Hungary | Partial | District/building production +50% when the target district crosses a river from its City Center. River-edge data and replacement-family matching use the simulator geography/construction model. |
 | Inca | Partial | Work mountains; mountain Production with Industrial-era scaling and Terrace Farm adjacency/scaling; charged Qhapaq Ñan creation is available through Pachacuti. Mountain/tunnel routing remains approximate. |
-| India | Partial | Missionaries gain two spread charges; city Amenities count represented religions with followers. Cross-religion follower-belief and international-route religion-pressure effects remain unsupported. |
+| India | Partial | [Dharma](religion.md#india-and-dharma) grants represented Follower Beliefs and Amenities, two Missionary Spread charges and double religious pressure on Indian trade routes. Follower allocation and route pressure use the simulator profile. |
 | Indonesia | Partial | Coastal district adjacency and coastal Entertainment Complex Amenity. Coastal tests and district families use the shared map/adjacency model. |
 | Japan | Partial | Major district adjacency within the simulator ordinary adjacency model. |
 | Khmer | Partial | Aqueduct Faith per population and Amenity; Farms gain Food beside Aqueducts and Faith beside Holy Sites. River Holy Site bonuses are handled by Jayavarman; district/adjacency effects remain approximate. |

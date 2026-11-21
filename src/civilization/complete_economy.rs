@@ -1008,7 +1008,7 @@ pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
         n += 1;
     }
     if has(r, p, Trait::Dharma) {
-        n += c.religion_followers.values().filter(|n| **n > 0).count() as i32;
+        n += crate::religion::represented_religions(g, c).count() as i32;
     }
     n
 }

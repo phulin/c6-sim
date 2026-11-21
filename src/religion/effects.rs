@@ -340,8 +340,9 @@ pub fn district_completed(rules: &Ruleset, game: &mut Game, city: CityId, distri
         return;
     };
     if !district_is(rules, &d.kind, "holy_site")
-        || !(super::beliefs::follower_belief_active(game, city, "warrior_monks")
-            || effective_religion(game, owner).is_some_and(|r| has(game, r, "warrior_monks")))
+        || !(follower_belief_active(rules, game, city, "warrior_monks")
+            || (rules.beliefs.contains_key("warrior_monks")
+                && effective_religion(game, owner).is_some_and(|r| has(game, r, "warrior_monks"))))
     {
         return;
     }
