@@ -11,7 +11,11 @@ use c6_sim::{
         new_game_with_roster,
     },
 };
-use std::{collections::VecDeque, process::Command, sync::Arc};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    process::Command,
+    sync::Arc,
+};
 
 fn connected_components(board: &Board, eligible: impl Fn(&Plot) -> bool) -> Vec<Vec<PlotId>> {
     let mut unvisited: Vec<_> = board.plots.iter().map(eligible).collect();
@@ -360,6 +364,61 @@ fn lakes_sea_level_expands_the_same_basins_and_keeps_balanced_starts() {
             );
         }
     }
+}
+
+#[test]
+fn generated_coastal_lowlands_fill_a_map_wide_quota() {
+    let rules = Ruleset::stock();
+    let mut elevations = BTreeSet::new();
+    for map_profile in [
+        MapProfile::Continents,
+        MapProfile::InlandSea,
+        MapProfile::Lakes,
+    ] {
+        let game = new_game(
+            &rules,
+            GameConfig {
+                map_seed: Some(42),
+                map_profile,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let board = &game.board;
+        let seas: BTreeSet<_> = connected_components(board, is_water)
+            .into_iter()
+            .filter(|basin| {
+                basin.len() > 9
+                    || basin
+                        .iter()
+                        .any(|&p| board.get(p).unwrap().terrain == Terrain::Ocean)
+            })
+            .flatten()
+            .collect();
+        let coast: BTreeSet<_> = board
+            .ids()
+            .filter(|&id| {
+                let tile = board.get(id).unwrap();
+                is_passable_land(tile)
+                    && !tile.hills
+                    && board.neighbors(id).iter().any(|n| seas.contains(n))
+            })
+            .collect();
+        let mut lowland_count = 0;
+        for (&id, hazard) in &game.systems.environment.hazards {
+            if let Some(elevation) = hazard.lowland {
+                assert!(coast.contains(&id), "{map_profile:?}/{id:?}");
+                elevations.insert(elevation);
+                lowland_count += 1;
+            }
+        }
+        assert_eq!(
+            lowland_count,
+            (coast.len() as f64 * 0.45).round() as usize,
+            "{map_profile:?}"
+        );
+    }
+    assert_eq!(elevations, [1, 2, 3].into());
 }
 
 #[test]

@@ -1,4 +1,11 @@
 use serde::{Deserialize, Serialize};
+
+pub(crate) fn mix_u64(mut value: u64) -> u64 {
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d049bb133111eb);
+    value ^ (value >> 31)
+}
+
 /// SplitMix64: explicit portable, reproducible state, unrelated to the original game.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rng {
@@ -10,10 +17,7 @@ impl Rng {
     }
     pub fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9e3779b97f4a7c15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
-        z ^ (z >> 31)
+        mix_u64(self.state)
     }
     /// Unbiased bounded draw; zero has no outcomes and consumes no state.
     pub fn below(&mut self, upper: u32) -> Option<u32> {

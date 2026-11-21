@@ -3,7 +3,8 @@ mod vegetation_fixture;
 use c6_sim::{
     Simulator,
     environment::*,
-    geography::{ContinentId, natural_wonder_at, volcano_profile},
+    geography::{ContinentId, has_freshwater, natural_wonder_at, volcano_profile},
+    hex::Board,
     ids::*,
     model::*,
     query::{is_passable_land, is_water},
@@ -14,6 +15,111 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+
+fn coastal_lowlands(game: &Game) -> BTreeMap<PlotId, u8> {
+    game.systems
+        .environment
+        .hazards
+        .iter()
+        .filter_map(|(&plot, hazard)| hazard.lowland.map(|level| (plot, level)))
+        .collect()
+}
+
+#[test]
+fn lake_only_shores_are_excluded_but_dual_shores_qualify() {
+    let rules = Ruleset::stock();
+    let mut game = new_game(&rules, GameConfig::default()).unwrap();
+    game.systems.geography = Default::default();
+    game.board = Board::new(
+        7,
+        3,
+        false,
+        Plot {
+            terrain: Terrain::Mountain,
+            ..Plot::default()
+        },
+    );
+    for x in 0..7 {
+        game.board.get_mut(PlotId(x)).unwrap().terrain = Terrain::Ocean;
+    }
+    let lake = PlotId(17);
+    game.board.get_mut(lake).unwrap().terrain = Terrain::Coast;
+    let dual_shores = [PlotId(9), PlotId(10)];
+    let lake_shore = PlotId(16);
+    let inland = PlotId(20);
+    let coastal_hill = PlotId(12);
+    for id in [
+        dual_shores[0],
+        dual_shores[1],
+        lake_shore,
+        inland,
+        coastal_hill,
+    ] {
+        game.board.get_mut(id).unwrap().terrain = Terrain::Grassland;
+    }
+    game.board.get_mut(coastal_hill).unwrap().hills = true;
+    assert!(has_freshwater(&game, lake));
+    for id in dual_shores {
+        let neighbors = game.board.neighbors(id);
+        assert!(neighbors.contains(&lake));
+        assert!(
+            neighbors
+                .iter()
+                .any(|&n| game.board.get(n).unwrap().terrain == Terrain::Ocean)
+        );
+    }
+    let original_rng = game.rng.clone();
+    let mut selected = BTreeSet::new();
+    for seed in 0..8 {
+        game.map_seed = Some(seed);
+        init_game(&mut game);
+        let lowlands = coastal_lowlands(&game);
+        assert_eq!(lowlands.len(), 1);
+        let id = *lowlands.first_key_value().unwrap().0;
+        assert!(dual_shores.contains(&id));
+        selected.insert(id);
+    }
+    assert_eq!(selected, dual_shores.into());
+    assert_eq!(game.rng.gameplay, original_rng.gameplay);
+    assert_eq!(game.rng.map, original_rng.map);
+    assert_eq!(game.rng.policy, original_rng.policy);
+
+    game.board.get_mut(dual_shores[0]).unwrap().hills = true;
+    init_game(&mut game);
+    assert!(coastal_lowlands(&game).is_empty());
+}
+
+#[test]
+fn snapshot_load_keeps_authored_coastal_lowland_metadata() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(&rules, GameConfig::default()).unwrap();
+    let lowlands = coastal_lowlands(&game);
+    let removed = *lowlands.first_key_value().unwrap().0;
+    let added = game
+        .board
+        .ids()
+        .find(|id| !lowlands.contains_key(id) && is_passable_land(game.board.get(*id).unwrap()))
+        .unwrap();
+    game.systems
+        .environment
+        .hazards
+        .get_mut(&removed)
+        .unwrap()
+        .lowland = None;
+    let hazard = game.systems.environment.hazards.get_mut(&added).unwrap();
+    hazard.lowland = Some(2);
+    hazard.flooded = true;
+    let saved = Simulator::new(Arc::clone(&rules), game)
+        .unwrap()
+        .snapshot_json()
+        .unwrap();
+    let restored = Simulator::from_snapshot_json(rules, &saved).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), saved);
+    let hazards = &restored.game.systems.environment.hazards;
+    assert_eq!(hazards[&removed].lowland, None);
+    assert_eq!(hazards[&added].lowland, Some(2));
+    assert!(hazards[&added].flooded);
+}
 
 fn volcano_plots(game: &Game) -> BTreeSet<PlotId> {
     game.systems

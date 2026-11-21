@@ -1,5 +1,8 @@
 //! Public-documentation-inspired, approximate Gathering Storm environment and ages.
-use crate::{geography, ids::*, model::*, query, rules::Ruleset, yields::Yields};
+use crate::{
+    geography, ids::*, model::*, ordinary_content::is_lake, query, rng::mix_u64, rules::Ruleset,
+    yields::Yields,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -231,11 +234,15 @@ pub(crate) fn prepare_volcano_mountains(game: &mut Game, reserved: &BTreeSet<Plo
 
 /// Initialize fresh-game hazards from the map seed without consuming any random stream.
 pub fn init_game(game: &mut Game) {
+    const COASTAL_LOWLAND_PERCENT: u64 = 45;
+    const LOWLAND_RANK_SALT: u64 = 0x0eca_5dbd_33f7_ae19;
+    const LOWLAND_ELEVATION_SALT: u64 = 0xbf12_e7b4_38cd_3b5f;
     let mut hazards = BTreeMap::new();
     let seed = game.map_seed.unwrap_or(game.seed);
     let protected = protected_volcano_plots(game);
     let mut volcanic_continents = BTreeSet::new();
     let mut mountain_candidates = BTreeMap::new();
+    let mut coastal_candidates = Vec::new();
     for id in game.board.ids() {
         let p = game.board.get(id).unwrap();
         let hash = hazard_hash(seed, id);
@@ -252,22 +259,30 @@ pub fn init_game(game: &mut Game) {
                 *best = (*best).min(candidate);
             }
         }
-        let coastal = query::is_passable_land(p)
+        if query::is_passable_land(p)
             && !p.hills
             && game
                 .board
                 .neighbors(id)
-                .iter()
-                .any(|n| query::is_water(game.board.get(*n).unwrap()));
+                .into_iter()
+                .any(|n| query::is_water(game.board.get(n).unwrap()) && !is_lake(game, n))
+        {
+            coastal_candidates.push((mix_u64(hash ^ LOWLAND_RANK_SALT), id));
+        }
         hazards.insert(
             id,
             HazardMetadata {
-                lowland: (coastal && hash.is_multiple_of(3))
-                    .then_some(((hash >> 17) % 3 + 1) as u8),
                 volcano,
                 ..Default::default()
             },
         );
+    }
+    // Round the map-wide quota to the nearest plot, with half rounded up.
+    let lowland_count = (coastal_candidates.len() as u64 * COASTAL_LOWLAND_PERCENT + 50) / 100;
+    coastal_candidates.sort_unstable();
+    for (_, id) in coastal_candidates.into_iter().take(lowland_count as usize) {
+        let elevation = mix_u64(hazard_hash(seed, id) ^ LOWLAND_ELEVATION_SALT) % 3 + 1;
+        hazards.get_mut(&id).unwrap().lowland = Some(elevation as u8);
     }
     for (continent, (_, id)) in mountain_candidates {
         if !volcanic_continents.contains(&continent) {
