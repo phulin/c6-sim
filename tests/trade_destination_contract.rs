@@ -26,7 +26,9 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         },
     )
     .unwrap();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     g.board = Board::new(width, 1, false, Plot::default());
     g.units = Default::default();
     g.cities = Default::default();
@@ -247,7 +249,7 @@ fn permissions_omit_unremembered_cities_and_missing_imported_context() {
 }
 #[test]
 fn all_advertised_trade_orders_submit_with_unchanged_rng_and_identity() {
-    let (r, g, _, destination, trader) = fixture(5);
+    let (r, g, origin, destination, trader) = fixture(5);
     let o = observe(&r, &g);
     let orders = o.domains.trade.unwrap().available_orders.unwrap();
     assert!(orders.contains(&Command::Establish {
@@ -255,6 +257,12 @@ fn all_advertised_trade_orders_submit_with_unchanged_rng_and_identity() {
         destination
     }));
     for order in orders {
+        let expected = match order {
+            Command::Establish { destination, .. } => {
+                Some(trade::find_itinerary(&r, &g, PlayerId(0), origin, destination).unwrap())
+            }
+            Command::ChangeOrigin { .. } => None,
+        };
         let mut sim = Simulator {
             rules: r.clone().into(),
             game: g.clone(),
@@ -262,11 +270,46 @@ fn all_advertised_trade_orders_submit_with_unchanged_rng_and_identity() {
         let rng = serde_json::to_value(&sim.game.rng).unwrap();
         sim.execute(
             PlayerId(0),
-            EngineCommand::System(SystemCommand::Trade(order)),
+            EngineCommand::System(SystemCommand::Trade(order.clone())),
         )
         .unwrap();
         assert_eq!(rng, serde_json::to_value(&sim.game.rng).unwrap());
         assert!(sim.game.units.contains(trader));
+        let unit = sim.game.units.get(trader).unwrap();
+        assert_eq!(unit.owner, PlayerId(0));
+        assert!(unit.movement.is_empty());
+        match order {
+            Command::Establish { destination, .. } => {
+                let routes: Vec<_> = sim.game.trade_routes.iter().collect();
+                assert_eq!(routes.len(), 1);
+                let (id, route) = routes[0];
+                assert_eq!(id, TradeRouteId(0));
+                assert_eq!(route.owner, PlayerId(0));
+                assert_eq!(route.origin, origin);
+                assert_eq!(route.destination, destination);
+                assert_eq!(route.trader, trader);
+                let expected = expected.unwrap();
+                assert_eq!(route.path, expected.path);
+                assert_eq!(route.path_domains, expected.domains);
+                assert_eq!(route.path, (0..5).map(PlotId).collect::<Vec<_>>());
+                assert!(
+                    route
+                        .path_domains
+                        .iter()
+                        .all(|d| *d == trade::RouteDomain::Land)
+                );
+                assert_eq!(route.path_index, 0);
+                assert!(!route.returning);
+                assert_eq!(route.elapsed_turns, 0);
+                assert_eq!(unit.plot, g.cities.get(origin).unwrap().plot);
+            }
+            Command::ChangeOrigin { city, .. } => {
+                assert_eq!(unit.plot, g.cities.get(city).unwrap().plot);
+                assert!(sim.game.trade_routes.is_empty());
+                assert_eq!(unit.standing_order, StandingOrder::None);
+                assert!(!unit.fortified);
+            }
+        }
     }
 }
 
@@ -390,4 +433,158 @@ fn roster_entries_do_not_grant_permission_over_foreign_or_missing_units() {
         Command::Establish { trader, .. } | Command::ChangeOrigin { trader, .. }
             if *trader == foreign || *trader == UnitId(u32::MAX)
     )));
+}
+
+#[test]
+fn stale_offered_establish_orders_reject_without_state_or_rng_changes() {
+    let (r, g, origin, destination, trader) = fixture(5);
+    let order = command(trader, destination);
+    assert!(action_space::from_observation(&r, &observe(&r, &g)).contains(&order));
+    let mut stale_states = Vec::new();
+    let mut missing_trader = g.clone();
+    missing_trader.units.remove(trader);
+    stale_states.push(missing_trader);
+    let mut exhausted = g.clone();
+    exhausted.units.get_mut(trader).unwrap().movement = c6_sim::MovementPoints::ZERO;
+    stale_states.push(exhausted);
+    let mut transferred_origin = g.clone();
+    transferred_origin.cities.get_mut(origin).unwrap().owner = PlayerId(1);
+    stale_states.push(transferred_origin);
+    let mut removed = g.clone();
+    removed.cities.remove(destination);
+    stale_states.push(removed);
+    let mut blocked = g.clone();
+    blocked.board.get_mut(PlotId(2)).unwrap().terrain = Terrain::Mountain;
+    stale_states.push(blocked);
+    let mut no_capacity = g.clone();
+    no_capacity
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .modifiers
+        .push(c6_sim::modifier::Modifier {
+            target: c6_sim::modifier::Target::Player,
+            condition: c6_sim::modifier::Condition::Always,
+            effect: c6_sim::modifier::Effect::TradeCapacity(-1),
+        });
+    stale_states.push(no_capacity);
+    let mut war = g.clone();
+    remember_foreign(&mut war, destination);
+    assert!(action_space::from_observation(&r, &observe(&r, &war)).contains(&order));
+    war.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    stale_states.push(war);
+    for (case, state) in stale_states.into_iter().enumerate() {
+        for stale_order in [
+            order.clone(),
+            EngineCommand::System(SystemCommand::EstablishTradeRoute {
+                from: origin,
+                to: destination,
+            }),
+        ] {
+            let mut sim = Simulator {
+                rules: r.clone().into(),
+                game: state.clone(),
+            };
+            let before = sim.snapshot_json().unwrap();
+            assert!(
+                sim.execute(PlayerId(0), stale_order).is_err(),
+                "stale case {case}"
+            );
+            assert_eq!(before, sim.snapshot_json().unwrap(), "stale case {case}");
+        }
+    }
+}
+
+#[test]
+fn compatibility_establish_matches_typed_command_and_idle_trader_selection() {
+    let (r, mut g, origin, destination, trader) = fixture(5);
+    // The first Trader is exhausted, so compatibility resolution must select
+    // the next eligible stable unit ID and retain it through application.
+    let eligible = g.units.insert(g.units.get(trader).unwrap().clone());
+    g.players.get_mut(PlayerId(0)).unwrap().units.push(eligible);
+    g.units.get_mut(trader).unwrap().movement = c6_sim::MovementPoints::ZERO;
+    let mut typed = Simulator {
+        rules: r.clone().into(),
+        game: g.clone(),
+    };
+    let mut legacy = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let typed_result = typed
+        .execute(PlayerId(0), command(eligible, destination))
+        .unwrap();
+    let legacy_result = legacy
+        .execute(
+            PlayerId(0),
+            EngineCommand::System(SystemCommand::EstablishTradeRoute {
+                from: origin,
+                to: destination,
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(typed_result).unwrap(),
+        serde_json::to_value(legacy_result).unwrap()
+    );
+    assert_eq!(
+        typed.snapshot_json().unwrap(),
+        legacy.snapshot_json().unwrap()
+    );
+    assert_eq!(
+        legacy.game.trade_routes.iter().next().unwrap().1.trader,
+        eligible
+    );
+}
+
+#[test]
+fn eliminated_actor_rejects_before_resolving_trade_payloads() {
+    let (r, mut g, _, _, _) = fixture(5);
+    g.players.get_mut(PlayerId(0)).unwrap().alive = false;
+    for order in [
+        EngineCommand::System(SystemCommand::Trade(Command::Establish {
+            trader: UnitId(u32::MAX),
+            destination: CityId(u32::MAX),
+        })),
+        EngineCommand::System(SystemCommand::EstablishTradeRoute {
+            from: CityId(u32::MAX),
+            to: CityId(u32::MAX),
+        }),
+    ] {
+        let mut sim = Simulator {
+            rules: r.clone().into(),
+            game: g.clone(),
+        };
+        let before = sim.snapshot_json().unwrap();
+        assert_eq!(
+            format!("{:?}", sim.execute(PlayerId(0), order).unwrap_err()),
+            "Invalid(\"player eliminated\")"
+        );
+        assert_eq!(before, sim.snapshot_json().unwrap());
+    }
+}
+
+#[test]
+fn stale_offered_origin_transfers_reject_without_state_or_rng_changes() {
+    let (r, g, _, destination, trader) = fixture(5);
+    let order = EngineCommand::System(SystemCommand::Trade(Command::ChangeOrigin {
+        trader,
+        city: destination,
+    }));
+    assert!(action_space::from_observation(&r, &observe(&r, &g)).contains(&order));
+    let mut transferred = g.clone();
+    transferred.cities.get_mut(destination).unwrap().owner = PlayerId(1);
+    let mut removed = g.clone();
+    removed.cities.remove(destination);
+    let mut exhausted = g;
+    exhausted.units.get_mut(trader).unwrap().movement = c6_sim::MovementPoints::ZERO;
+    for state in [transferred, removed, exhausted] {
+        let mut sim = Simulator {
+            rules: r.clone().into(),
+            game: state,
+        };
+        let before = sim.snapshot_json().unwrap();
+        assert!(sim.execute(PlayerId(0), order.clone()).is_err());
+        assert_eq!(before, sim.snapshot_json().unwrap());
+    }
 }

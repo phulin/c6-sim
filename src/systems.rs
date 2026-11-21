@@ -93,6 +93,26 @@ pub fn suzerain(game: &Game, city_state: PlayerId) -> Option<PlayerId> {
 pub fn trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
     crate::query::trade_capacity(rules, game, actor)
 }
+/// Prepare both trade entry points with the system actor checks preserved.
+pub(crate) fn prepare_trade(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &SystemCommand,
+) -> Result<crate::trade::Plan, String> {
+    let player = game.players.get(actor).ok_or("unknown actor")?;
+    if !player.alive {
+        return Err("player eliminated".into());
+    }
+    match cmd {
+        SystemCommand::Trade(command) => crate::trade::prepare(rules, game, actor, command),
+        SystemCommand::EstablishTradeRoute { from, to } => {
+            let command = crate::trade::legacy_command(game, actor, *from, *to)?;
+            crate::trade::prepare(rules, game, actor, &command)
+        }
+        _ => unreachable!("trade preparation requires a trade command"),
+    }
+}
 pub fn validate(
     rules: &Ruleset,
     game: &Game,

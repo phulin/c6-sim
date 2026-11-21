@@ -115,12 +115,33 @@ fn origin(game: &Game, actor: PlayerId, trader: UnitId) -> Result<CityId, String
         .find_map(|(id, c)| (c.owner == actor && c.plot == u.plot).then_some(id))
         .ok_or("Trader must be in an owned city".into())
 }
+/// A single-use trade transition resolved from the current game.
+pub(crate) enum Plan {
+    Establish {
+        trader: UnitId,
+        origin: CityId,
+        destination: CityId,
+        itinerary: Itinerary,
+    },
+    ChangeOrigin {
+        trader: UnitId,
+        plot: PlotId,
+    },
+}
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
+    prepare(rules, game, actor, cmd).map(|_| ())
+}
+pub(crate) fn prepare(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<Plan, String> {
     let trader = match *cmd {
         Command::Establish { trader, .. } | Command::ChangeOrigin { trader, .. } => trader,
     };
@@ -154,9 +175,12 @@ fn assess_order(
     from: CityId,
     destinations: &BTreeSet<CityId>,
     capacity_available: bool,
-) -> Result<(), String> {
+) -> Result<Plan, String> {
     match *cmd {
-        Command::Establish { destination, .. } => {
+        Command::Establish {
+            trader,
+            destination,
+        } => {
             let p = game.players.get(actor).ok_or("unknown owner")?;
             if !destinations.contains(&destination) {
                 return Err("trade destination unavailable".into());
@@ -192,16 +216,25 @@ fn assess_order(
                 return Err("trade capacity reached".into());
             }
             crate::civilization::complete::trade_allowed(rules, game, from, destination)?;
-            find_path(rules, game, actor, from, destination)
-                .ok_or_else(|| "no trade path within refuelling range".into())
-                .map(|_| ())
+            let itinerary = find_itinerary(rules, game, actor, from, destination)
+                .ok_or("no trade path within refuelling range")?;
+            Ok(Plan::Establish {
+                trader,
+                origin: from,
+                destination,
+                itinerary,
+            })
         }
-        Command::ChangeOrigin { city, .. } => {
-            if city != from && game.cities.get(city).is_some_and(|c| c.owner == actor) {
-                Ok(())
-            } else {
-                Err("choose another owned city".into())
-            }
+        Command::ChangeOrigin { trader, city } => {
+            let city = game
+                .cities
+                .get(city)
+                .filter(|c| city != from && c.owner == actor)
+                .ok_or("choose another owned city")?;
+            Ok(Plan::ChangeOrigin {
+                trader,
+                plot: city.plot,
+            })
         }
     }
 }
@@ -235,9 +268,37 @@ pub fn legacy_command(
     })
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
-    match cmd {
-        Command::ChangeOrigin { trader, city } => {
-            let plot = game.cities.get(city).unwrap().plot;
+    // Low-level callers may intentionally bypass admission. Retain that contract
+    // while sharing mutation with checked commands that already carry a plan.
+    let plan = match cmd {
+        Command::ChangeOrigin { trader, city } => Plan::ChangeOrigin {
+            trader,
+            plot: game.cities.get(city).unwrap().plot,
+        },
+        Command::Establish {
+            trader,
+            destination,
+        } => {
+            let origin = origin(game, actor, trader).unwrap();
+            let itinerary = find_itinerary(rules, game, actor, origin, destination).unwrap();
+            Plan::Establish {
+                trader,
+                origin,
+                destination,
+                itinerary,
+            }
+        }
+    };
+    apply_plan(rules, game, actor, plan)
+}
+pub(crate) fn apply_plan(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    plan: Plan,
+) -> Vec<String> {
+    match plan {
+        Plan::ChangeOrigin { trader, plot } => {
             crate::tactics::detach_unit(rules, game, trader);
             let u = game.units.get_mut(trader).unwrap();
             u.mark_activity();
@@ -246,12 +307,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             u.standing_order = crate::model::StandingOrder::None;
             u.fortified = false;
         }
-        Command::Establish {
+        Plan::Establish {
             trader,
+            origin: from,
             destination,
+            itinerary,
         } => {
-            let from = origin(game, actor, trader).unwrap();
-            let itinerary = find_itinerary(rules, game, actor, from, destination).unwrap();
             crate::tactics::detach_unit(rules, game, trader);
             game.units.get_mut(trader).unwrap().mark_activity();
             game.units.get_mut(trader).unwrap().movement = crate::MovementPoints::ZERO;

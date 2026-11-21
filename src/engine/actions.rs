@@ -92,6 +92,7 @@ pub(super) enum PreparedAction<'r, C> {
     Harvest(harvest::Plan<'r>),
     RemoveImprovement(harvest::RemovalPlan),
     Espionage(crate::espionage::Plan),
+    Trade(crate::trade::Plan),
     Configuration {
         target: ConfigurationTarget,
         gold_cost: i32,
@@ -430,6 +431,13 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             return crate::espionage::prepare(rules, game, actor, cmd)
                 .map(PreparedAction::Espionage);
         }
+        Command::System(
+            cmd @ (crate::systems::SystemCommand::Trade(_)
+            | crate::systems::SystemCommand::EstablishTradeRoute { .. }),
+        ) => {
+            return crate::systems::prepare_trade(rules, game, actor, cmd)
+                .map(PreparedAction::Trade);
+        }
         Command::System(cmd) => crate::systems::validate(rules, game, actor, cmd),
         Command::EndTurn => {
             let targets = crate::captured_infrastructure::upkeep_loyalty_targets(game, actor);
@@ -638,6 +646,9 @@ pub(super) fn apply(
         PreparedAction::RemoveImprovement(plan) => plan.apply(game, &mut events),
         PreparedAction::Espionage(plan) => {
             events.extend(crate::espionage::apply_plan(rules, game, actor, plan));
+        }
+        PreparedAction::Trade(plan) => {
+            events.extend(crate::trade::apply_plan(rules, game, actor, plan));
         }
         PreparedAction::Legacy(command) => apply_legacy(rules, game, actor, command, &mut events),
     }
