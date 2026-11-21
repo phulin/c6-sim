@@ -52,17 +52,20 @@ fn fixture() -> Simulator {
     }
 }
 fn add(s: &mut Simulator, kind: &str) -> UnitId {
+    add_at(s, A, kind, PlotId(0))
+}
+fn add_at(s: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
     let id = s.game.units.insert(Unit {
-        owner: A,
+        owner,
         kind: kind.into(),
-        plot: PlotId(0),
+        plot,
         hp: 100,
         movement: Mp::ZERO,
         movement_start: Some(Mp::ZERO),
         attacks_remaining: 1,
         ..Default::default()
     });
-    s.game.players.get_mut(A).unwrap().units.push(id);
+    s.game.players.get_mut(owner).unwrap().units.push(id);
     id
 }
 fn activate(s: &mut Simulator) {
@@ -89,6 +92,99 @@ fn no_step(s: &mut Simulator, id: UnitId, to: PlotId) {
     let before = s.snapshot_json().unwrap();
     assert!(s.execute(A, cmd).is_err());
     assert_eq!(before, s.snapshot_json().unwrap());
+}
+
+#[test]
+fn supply_convoy_covers_its_own_and_adjacent_hexes_without_stacking() {
+    let mut s = fixture();
+    let convoy = add(&mut s, "supply_convoy");
+    let warrior = add(&mut s, "warrior");
+    let builder = add_at(&mut s, A, "builder", PlotId(1));
+    let second_convoy = add_at(&mut s, A, "supply_convoy", PlotId(2));
+    let foreign = add_at(&mut s, B, "warrior", PlotId(3));
+    add_at(&mut s, A, "medic", PlotId(4));
+    let distant = add_at(&mut s, A, "warrior", PlotId(5));
+
+    s.execute(A, Command::EndTurn).unwrap();
+    assert_eq!(budget(&s, foreign), Mp::from_whole(2));
+    s.execute(B, Command::EndTurn).unwrap();
+
+    assert_eq!(budget(&s, convoy), Mp::from_whole(5));
+    assert_eq!(budget(&s, second_convoy), Mp::from_whole(5));
+    assert_eq!(budget(&s, warrior), Mp::from_whole(3));
+    assert_eq!(budget(&s, builder), Mp::from_whole(3));
+    assert_eq!(budget(&s, distant), Mp::from_whole(2));
+    assert_eq!(
+        query::unit_stats(&s.rules, &s.game, warrior)
+            .unwrap()
+            .movement,
+        Mp::from_whole(2)
+    );
+}
+
+#[test]
+fn supply_convoy_movement_is_sampled_at_activation_and_survives_source_loss() {
+    let mut s = fixture();
+    let convoy = add(&mut s, "supply_convoy");
+    let early = add_at(&mut s, A, "warrior", PlotId(1));
+    let late = add_at(&mut s, A, "warrior", PlotId(4));
+    activate(&mut s);
+    assert_eq!(budget(&s, early), Mp::from_whole(3));
+    assert_eq!(budget(&s, late), Mp::from_whole(2));
+
+    for to in [PlotId(1), PlotId(2), PlotId(3)] {
+        step(&mut s, convoy, to);
+    }
+    assert_eq!(budget(&s, early), Mp::from_whole(3));
+    assert_eq!(budget(&s, late), Mp::from_whole(2));
+
+    activate(&mut s);
+    assert_eq!(budget(&s, early), Mp::from_whole(2));
+    assert_eq!(budget(&s, late), Mp::from_whole(3));
+    s.execute(A, Command::DisbandUnit { unit: convoy }).unwrap();
+    let saved = s.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &saved).unwrap();
+    assert_eq!(budget(&restored, late), Mp::from_whole(3));
+    assert_eq!(
+        restored.game.units.get(late).unwrap().movement_start,
+        Some(Mp::from_whole(3))
+    );
+    for to in [PlotId(5), PlotId(6), PlotId(7)] {
+        step(&mut restored, late, to);
+    }
+    no_step(&mut restored, late, PlotId(8));
+    activate(&mut restored);
+    assert_eq!(budget(&restored, late), Mp::from_whole(2));
+}
+
+#[test]
+fn embarked_supply_convoy_grants_naval_escort_movement_through_detachment() {
+    let mut s = fixture();
+    s.game.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Coast;
+    let convoy = add(&mut s, "supply_convoy");
+    s.game.units.get_mut(convoy).unwrap().embarked = true;
+    let ship = add(&mut s, "ironclad");
+    let base_ship = readiness::movement_allowance(&s.rules, &s.game, ship);
+    let base_convoy = readiness::movement_allowance(&s.rules, &s.game, convoy);
+    let link = Tactical::LinkEscort {
+        military: ship,
+        civilian: convoy,
+    };
+    s.execute(A, Command::System(SystemCommand::Tactics(link)))
+        .unwrap();
+
+    activate(&mut s);
+    let linked = base_convoy.min(base_ship).with_whole_bonus(1);
+    assert_eq!(budget(&s, ship), linked);
+    assert_eq!(budget(&s, convoy), linked);
+    let unlink = Tactical::UnlinkEscort { unit: ship };
+    s.execute(A, Command::System(SystemCommand::Tactics(unlink)))
+        .unwrap();
+    for (id, base) in [(ship, base_ship), (convoy, base_convoy)] {
+        let boosted = base.with_whole_bonus(1);
+        assert_eq!(budget(&s, id), boosted);
+        assert_eq!(s.game.units.get(id).unwrap().movement_start, Some(boosted));
+    }
 }
 
 #[test]
@@ -320,6 +416,7 @@ fn fresh_production_and_purchase_assign_the_same_initial_readiness() {
         )
         .unwrap();
         let city = s.game.players.get(A).unwrap().cities[0];
+        add_at(&mut s, A, "supply_convoy", PlotId(1));
         let p = s.game.players.get_mut(A).unwrap();
         p.civilization = "egypt".into();
         p.leader = "cleopatra".into();
@@ -365,6 +462,16 @@ fn fresh_production_and_purchase_assign_the_same_initial_readiness() {
             s.game.units.get(id).unwrap().movement_start,
             Some(Mp::from_whole(5))
         );
+        s.execute(
+            A,
+            Command::SetProduction {
+                city,
+                production: Production::Building("monument".into()),
+            },
+        )
+        .unwrap();
+        activate(&mut s);
+        assert_eq!(budget(&s, id), Mp::from_whole(6));
     }
 }
 

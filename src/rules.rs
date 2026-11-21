@@ -173,6 +173,10 @@ pub struct UnitDef {
     /// Additional conditional readiness; independent of the unit's name and civilization.
     #[serde(default)]
     pub start_movement_bonus: Option<StartMovementBonus>,
+    /// Whole movement points granted to same-owner surface units on this hex
+    /// and neighboring hexes at activation. Overlapping sources use the largest bonus.
+    #[serde(default)]
+    pub adjacent_start_movement_bonus: u8,
     pub sight: u32,
     pub melee: i32,
     pub ranged: i32,

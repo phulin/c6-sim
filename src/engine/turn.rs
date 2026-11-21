@@ -96,12 +96,25 @@ fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &
     crate::tactics::on_player_turn(rules, game, actor);
     crate::culture::refresh_people_movement(rules, game, actor);
     let units = game.players.get(actor).unwrap().units.clone();
+    let movement_bonuses = crate::unit_auras::start_movement_bonuses(rules, game, actor, &units);
     for id in units {
-        if game.units.get(id).unwrap().kind == "trader" && crate::trade::is_active_trader(game, id)
-        {
+        let unit = game.units.get(id).unwrap();
+        if unit.kind == "trader" && crate::trade::is_active_trader(game, id) {
             continue;
         }
-        let movement = crate::readiness::movement_allowance(rules, game, id);
+        // Reciprocal escorts share a hex and both qualify for the same bonus.
+        let support = movement_bonuses
+            .get(&unit.plot)
+            .filter(|_| {
+                rules
+                    .units
+                    .get(&unit.kind)
+                    .is_some_and(|definition| definition.domain != crate::rules::Domain::Air)
+            })
+            .copied()
+            .unwrap_or(0);
+        let movement = crate::readiness::movement_allowance(rules, game, id)
+            .with_whole_bonus(i32::from(support));
         let attacks = crate::tactics::attacks_per_turn(game, id);
         if game.turn > 1 {
             recover_unit(rules, game, id);

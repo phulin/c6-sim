@@ -1,5 +1,11 @@
 //! Installed, contextual unit support. Queries do not mutate units or draw RNG.
-use crate::{ids::UnitId, model::Game, modifier::RecipientLocation, rules::Ruleset};
+use crate::{
+    ids::{PlayerId, PlotId, UnitId},
+    model::Game,
+    modifier::RecipientLocation,
+    rules::Ruleset,
+};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Strength {
@@ -44,4 +50,41 @@ pub fn strength_bonus(rules: &Ruleset, game: &Game, id: UnitId, effect: Strength
             })
         })
         .fold(0, i32::max)
+}
+
+/// Sample the strongest movement support at each covered hex once per activation.
+pub(crate) fn start_movement_bonuses(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    units: &[UnitId],
+) -> BTreeMap<PlotId, u8> {
+    let geometry = game.board.geometry();
+    let mut bonuses = BTreeMap::<_, u8>::new();
+    for &id in units {
+        let Some(unit) = game.units.get(id) else {
+            continue;
+        };
+        if unit.owner != owner || unit.hp <= 0 {
+            continue;
+        }
+        let bonus = rules
+            .units
+            .get(&unit.kind)
+            .map_or(0, |definition| definition.adjacent_start_movement_bonus);
+        if bonus == 0 || game.board.get(unit.plot).is_none() {
+            continue;
+        }
+        let mut neighbors = [PlotId(0); 6];
+        for plot in std::iter::once(unit.plot).chain(
+            geometry
+                .neighbors_into(unit.plot, &mut neighbors)
+                .iter()
+                .copied(),
+        ) {
+            let current = bonuses.entry(plot).or_default();
+            *current = (*current).max(bonus);
+        }
+    }
+    bonuses
 }

@@ -286,19 +286,6 @@ pub fn has(game: &Game, id: UnitId, key: &str) -> bool {
 }
 pub fn movement_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let gdr = i32::from(gdr_upgrade(rules, game, id, "cybernetics")) * 3;
-    let convoy = i32::from(
-        game.units
-            .get(id)
-            .and_then(|u| rules.units.get(&u.kind))
-            .is_some_and(|d| {
-                d.domain == Domain::Land
-                    && !matches!(
-                        d.class,
-                        UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
-                    )
-            })
-            && near_support(game, id, &["supply_convoy"], 1),
-    );
     [
         "commando",
         "redeploy",
@@ -313,7 +300,6 @@ pub fn movement_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     .filter(|k| has(game, id, k))
     .count() as i32
         + gdr
-        + convoy
 }
 pub fn range_bonus(_rules: &Ruleset, game: &Game, id: UnitId) -> u32 {
     u32::from(has(game, id, "forward_observers") || has(game, id, "coincidence_rangefinding"))

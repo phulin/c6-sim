@@ -174,6 +174,7 @@ pub(super) fn install(rules: &mut Ruleset) {
                         amount: 1,
                     },
                 ),
+                adjacent_start_movement_bonus: u8::from(id == "supply_convoy"),
                 name: name.into(),
                 era,
                 class,
