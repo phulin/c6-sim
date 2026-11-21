@@ -338,12 +338,14 @@ fn orszaghaz_scales_current_suzerainty_after_treaty_organization() {
     sim.game.systems.congress.active[0].expires = sim.game.turn;
     assert_eq!(upkeep_favor(&mut sim, OWNER), 5);
 
+    let rival_envoys = diplomacy::effective_envoys(&sim.game, OWNER, matched) + 1;
     sim.game
         .players
         .get_mut(RIVAL)
         .unwrap()
         .envoys
-        .insert(matched, 4);
+        .insert(matched, rival_envoys);
+    assert_eq!(diplomacy::suzerain(&sim.game, matched), Some(RIVAL));
     assert_eq!(upkeep_favor(&mut sim, OWNER), 3);
     engine::transfer_city(&sim.rules, &mut sim.game, city, RIVAL).unwrap();
     assert_eq!(upkeep_favor(&mut sim, OWNER), 2);
