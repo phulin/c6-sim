@@ -258,7 +258,7 @@ pub fn unit_visible(
     let Some(player) = game.players.get(actor) else {
         return false;
     };
-    unit_visible_in(rules, game, actor, id, &player.visible)
+    unit_visible_in(rules, game, actor, id, &player.visible, None)
 }
 fn unit_visible_in(
     rules: &crate::rules::Ruleset,
@@ -266,6 +266,7 @@ fn unit_visible_in(
     actor: PlayerId,
     id: UnitId,
     visible: &BTreeSet<PlotId>,
+    carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
 ) -> bool {
     let Some(unit) = game.units.get(id) else {
         return false;
@@ -289,24 +290,87 @@ fn unit_visible_in(
         return true;
     }
     game.units.iter().any(|(detector, own)| {
-        if (own.owner != actor
-            && !crate::congress::emergency_vision_partners(game, actor).contains(&own.owner))
-            || own.kind == "spy"
+        if own.owner != actor
+            && !crate::congress::emergency_vision_partners(game, actor).contains(&own.owner)
         {
             return false;
         }
-        let distance = game.board.distance(own.plot, unit.plot).unwrap_or(u32::MAX);
+        let Some(source) = SightSource::from_unit(rules, game, detector, own) else {
+            return false;
+        };
+        let distance = game
+            .board
+            .distance(source.plot, unit.plot)
+            .unwrap_or(u32::MAX);
         distance <= 1
             || (crate::tactics::reveals_concealed(rules, game, detector)
-                && crate::query::unit_sight_range(rules, game, detector)
-                    .is_some_and(|range| distance <= range)
-                && crate::geography::line_of_sight_with_woods(
+                && crate::query::unit_sight_range_with_carriers(
+                    rules,
                     game,
-                    own.plot,
-                    unit.plot,
-                    crate::tactics::has(game, detector, "sentry"),
-                ))
+                    detector,
+                    carrier_ranges,
+                )
+                .is_some_and(|range| distance <= range)
+                && source.line.unobstructed(game, source.plot, unit.plot))
     })
+}
+
+#[derive(Clone, Copy)]
+enum SightLine {
+    Ground,
+    ThroughWoods,
+    Flying,
+}
+
+impl SightLine {
+    fn unobstructed(self, game: &Game, from: PlotId, to: PlotId) -> bool {
+        matches!(self, Self::Flying)
+            || crate::geography::line_of_sight_with_woods(
+                game,
+                from,
+                to,
+                matches!(self, Self::ThroughWoods),
+            )
+    }
+}
+
+struct SightSource {
+    plot: PlotId,
+    line: SightLine,
+}
+
+impl SightSource {
+    fn from_unit(
+        rules: &crate::rules::Ruleset,
+        game: &Game,
+        id: UnitId,
+        unit: &Unit,
+    ) -> Option<Self> {
+        use crate::rules::{Domain, UnitClass};
+
+        if unit.kind == "spy" {
+            return None;
+        }
+        if let Some(definition) = rules.units.get(&unit.kind)
+            && definition.domain == Domain::Air
+        {
+            if definition.class != UnitClass::AirFighter || unit.hp <= 0 {
+                return None;
+            }
+            return Some(Self {
+                plot: game.systems.air.aircraft.get(&id)?.patrol?,
+                line: SightLine::Flying,
+            });
+        }
+        Some(Self {
+            plot: unit.plot,
+            line: if crate::tactics::has(game, id, "sentry") {
+                SightLine::ThroughWoods
+            } else {
+                SightLine::Ground
+            },
+        })
+    }
 }
 
 const CITY_SIGHT_RANGE: u32 = 3;
@@ -316,36 +380,39 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
     // Freeze every player's own sight before sharing: no stale or transitive sight.
     let mut base_sight: BTreeMap<_, _> =
         game.players.ids().map(|id| (id, BTreeSet::new())).collect();
+    let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
     for (unit_id, unit) in game.units.iter() {
-        if unit.kind == "spy"
-            || rules
-                .units
-                .get(&unit.kind)
-                .is_some_and(|d| d.domain == crate::rules::Domain::Air)
-        {
+        let Some(source) = SightSource::from_unit(rules, game, unit_id, unit) else {
             continue;
-        }
+        };
         let Some(visible) = base_sight.get_mut(&unit.owner) else {
             continue;
         };
-        reveal_radius(
+        let range = crate::query::unit_sight_range_with_carriers(
+            rules,
             game,
-            unit.plot,
-            crate::query::unit_sight_range(rules, game, unit_id).unwrap_or(2),
-            crate::tactics::has(game, unit_id, "sentry"),
-            visible,
-        );
+            unit_id,
+            Some(&carrier_ranges),
+        )
+        .unwrap_or(2);
+        reveal_radius(game, source.plot, range, source.line, visible);
     }
     for (&id, visible) in &mut base_sight {
         for plot in crate::culture::people_sight_sources(game, id) {
-            reveal_radius(game, plot, 2, false, visible);
+            reveal_radius(game, plot, 2, SightLine::Ground, visible);
         }
     }
     let mut suzerains = BTreeMap::new();
     let mut suzerain_sources = BTreeMap::<_, Vec<_>>::new();
     for (_, city) in game.cities.iter() {
         if let Some(visible) = base_sight.get_mut(&city.owner) {
-            reveal_radius(game, city.plot, CITY_SIGHT_RANGE, false, visible);
+            reveal_radius(
+                game,
+                city.plot,
+                CITY_SIGHT_RANGE,
+                SightLine::Ground,
+                visible,
+            );
             visible.extend(city.territory.iter().copied());
         }
         let suzerain = suzerains.entry(city.owner).or_insert_with(|| {
@@ -377,7 +444,13 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
         }
         // Suzerainty grants city-center sight directly, outside the shareable base sight.
         for &center in suzerain_sources.get(&id).into_iter().flatten() {
-            reveal_radius(game, center, CITY_SIGHT_RANGE, false, &mut visible);
+            reveal_radius(
+                game,
+                center,
+                CITY_SIGHT_RANGE,
+                SightLine::Ground,
+                &mut visible,
+            );
         }
         let technologies = &game.players.get(id).unwrap().technologies;
         let known: Vec<_> = visible
@@ -407,7 +480,8 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
             .units
             .iter()
             .filter(|(unit, u)| {
-                needs_contact(u.owner) && unit_visible_in(rules, game, id, *unit, &visible)
+                needs_contact(u.owner)
+                    && unit_visible_in(rules, game, id, *unit, &visible, Some(&carrier_ranges))
             })
             .map(|(_, u)| u.owner)
             .chain(
@@ -471,7 +545,7 @@ fn reveal_radius(
     game: &Game,
     center: PlotId,
     radius: u32,
-    ignore_woods: bool,
+    line: SightLine,
     visible: &mut BTreeSet<PlotId>,
 ) {
     let Some(hex) = game.board.hex(center) else {
@@ -484,7 +558,7 @@ fn reveal_radius(
                 q: hex.q + dq,
                 r: hex.r + dr,
             }) && !visible.contains(&p)
-                && crate::geography::line_of_sight_with_woods(game, center, p, ignore_woods)
+                && line.unobstructed(game, center, p)
             {
                 visible.insert(p);
             }
@@ -851,7 +925,6 @@ pub fn observe_with_rules(
 }
 
 /// Sight permitted to a single observer, including that observer's concealment detection.
-/// Based air uses its installed sight radius; transport does not count as flying.
 pub fn unit_spots(
     rules: &crate::rules::Ruleset,
     game: &Game,
@@ -865,9 +938,8 @@ pub fn unit_spots(
 pub(crate) struct UnitSight<'a> {
     rules: &'a crate::rules::Ruleset,
     game: &'a Game,
-    plot: PlotId,
+    source: SightSource,
     range: u32,
-    ignore_woods: bool,
     reveals_concealed: bool,
 }
 
@@ -877,29 +949,23 @@ pub(crate) fn unit_sight<'a>(
     observer: UnitId,
 ) -> Option<UnitSight<'a>> {
     let unit = game.units.get(observer)?;
-    if unit.kind == "spy" {
-        return None;
-    }
     Some(UnitSight {
         rules,
         game,
-        plot: unit.plot,
+        source: SightSource::from_unit(rules, game, observer, unit)?,
         range: crate::query::unit_sight_range(rules, game, observer)?,
-        ignore_woods: crate::tactics::has(game, observer, "sentry"),
         reveals_concealed: crate::tactics::reveals_concealed(rules, game, observer),
     })
 }
 
 impl UnitSight<'_> {
     fn visible_distance(&self, plot: PlotId) -> Option<u32> {
-        let distance = self.game.board.distance(self.plot, plot)?;
+        let distance = self.game.board.distance(self.source.plot, plot)?;
         (distance <= self.range
-            && crate::geography::line_of_sight_with_woods(
-                self.game,
-                self.plot,
-                plot,
-                self.ignore_woods,
-            ))
+            && self
+                .source
+                .line
+                .unobstructed(self.game, self.source.plot, plot))
         .then_some(distance)
     }
 

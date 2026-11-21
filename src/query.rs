@@ -6,7 +6,7 @@ pub mod improvement_adjacency;
 pub mod movement;
 mod recurring_research;
 
-use std::cell::OnceCell;
+use std::{cell::OnceCell, collections::BTreeMap};
 
 use crate::city_economy::{HappinessLevel, amenity_demand};
 use crate::civilization::{self, ContentKind};
@@ -600,13 +600,50 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
 
 /// Effective sight without computing movement, combat strength, or escort effects.
 pub(crate) fn unit_sight_range(rules: &Ruleset, game: &Game, id: UnitId) -> Option<u32> {
+    unit_sight_range_with_carriers(rules, game, id, None)
+}
+
+pub(crate) fn unit_sight_range_with_carriers(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
+) -> Option<u32> {
     let unit = game.units.get(id)?;
     let definition = rules.units.get(&unit.kind)?;
     game.players.get(unit.owner)?;
-    Some(effective_sight(rules, game, id, unit.owner, definition))
+    Some(effective_sight(
+        rules,
+        game,
+        id,
+        unit.owner,
+        definition,
+        carrier_ranges,
+    ))
 }
 
 fn effective_sight(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    owner: PlayerId,
+    definition: &UnitDef,
+    carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
+) -> u32 {
+    let own = intrinsic_sight(rules, game, id, owner, definition);
+    if definition.class != UnitClass::NavalCarrier {
+        return own;
+    }
+    let onboard = match carrier_ranges {
+        Some(ranges) => ranges.get(&id).copied(),
+        None => onboard_sight(rules, game, Some(id))
+            .map(|(_, range)| range)
+            .max(),
+    };
+    onboard.map_or(own, |range| own.max(range))
+}
+
+fn intrinsic_sight(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
@@ -622,6 +659,49 @@ fn effective_sight(
         } else {
             0
         }
+}
+
+/// Aggregate the highest currently onboard sight for each carrier in one pass.
+pub(crate) fn carrier_sight_ranges(rules: &Ruleset, game: &Game) -> BTreeMap<UnitId, u32> {
+    let mut ranges = BTreeMap::<UnitId, u32>::new();
+    for (carrier, range) in onboard_sight(rules, game, None) {
+        let highest = ranges.entry(carrier).or_default();
+        *highest = (*highest).max(range);
+    }
+    ranges
+}
+
+fn onboard_sight<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    only_carrier: Option<UnitId>,
+) -> impl Iterator<Item = (UnitId, u32)> + 'a {
+    game.systems
+        .air
+        .aircraft
+        .iter()
+        .filter_map(move |(&id, aircraft)| {
+            let crate::air::Base::Carrier(carrier) = aircraft.base else {
+                return None;
+            };
+            if only_carrier.is_some_and(|selected| selected != carrier) || aircraft.patrol.is_some()
+            {
+                return None;
+            }
+            let unit = game.units.get(id)?;
+            let ship = game.units.get(carrier)?;
+            let definition = rules.units.get(&unit.kind)?;
+            (unit.hp > 0
+                && ship.hp > 0
+                && unit.owner == ship.owner
+                && definition.domain == Domain::Air)
+                .then(|| {
+                    (
+                        carrier,
+                        intrinsic_sight(rules, game, id, unit.owner, definition),
+                    )
+                })
+        })
 }
 
 /// Capture only the participants affected by a formation-changing operation.
@@ -774,7 +854,7 @@ pub(crate) fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) ->
             } else {
                 0
             },
-        sight: effective_sight(rules, game, id, unit.owner, d),
+        sight: effective_sight(rules, game, id, unit.owner, d, None),
     })
 }
 /// Own-unit capabilities, independent of destination knowledge or occupancy.

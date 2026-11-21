@@ -183,7 +183,11 @@ pub(super) fn install(rules: &mut Ruleset) {
                 gold_cost: gold_cost * 100,
                 maintenance: maintenance * 100,
                 movement,
-                sight: 2,
+                sight: match id {
+                    "biplane" | "fighter" | "bomber" => 4,
+                    "jet_fighter" | "jet_bomber" => 5,
+                    _ => 2,
+                },
                 melee,
                 ranged,
                 bombard,
