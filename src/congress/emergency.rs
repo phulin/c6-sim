@@ -235,13 +235,25 @@ pub fn holy_city_converted(
         );
     }
 }
-pub fn nuclear_used(game: &mut Game, aggressor: PlayerId, affected: &[PlayerId]) {
+pub fn nuclear_used(
+    game: &mut Game,
+    aggressor: PlayerId,
+    cities_hit: &[CityId],
+    affected: &BTreeSet<PlayerId>,
+) {
+    let city_owners: BTreeSet<_> = cities_hit
+        .iter()
+        .filter_map(|&city| game.cities.get(city).map(|c| c.owner))
+        .filter(|&owner| owner != aggressor)
+        .collect();
+    if city_owners.is_empty() {
+        return;
+    }
     let Some(city) = game.players.get(aggressor).and_then(|p| p.capital) else {
         return;
     };
-    // Public summaries do not fully specify Gathering Storm sponsorship.
-    // Independent profile: any living major with contact may sponsor an actual
-    // detonation; affected majors take precedence as the representative victim.
+    // Living majors affected by the blast or with contact may sponsor. Prefer
+    // a major whose city center was hit as the representative victim.
     let eligible: Vec<_> = majors(game)
         .into_iter()
         .filter(|id| {
@@ -253,7 +265,7 @@ pub fn nuclear_used(game: &mut Game, aggressor: PlayerId, affected: &[PlayerId])
                         .is_some_and(|p| p.met.contains(&aggressor)))
         })
         .collect();
-    let victim = affected
+    let victim = city_owners
         .iter()
         .find(|id| eligible.contains(id))
         .copied()

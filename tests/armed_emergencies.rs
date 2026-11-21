@@ -140,6 +140,33 @@ fn restore(rules: &Ruleset, game: Game) -> Simulator {
     Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap()
 }
 
+fn silo_launch(game: &mut Game, device: Device, plot: u32) -> Command {
+    let owner = PlayerId(0);
+    let capital = game.players.get(owner).unwrap().capital.unwrap();
+    let silo = PlotId(1);
+    game.cities.get_mut(capital).unwrap().territory.insert(silo);
+    let tile = game.board.get_mut(silo).unwrap();
+    tile.owner = Some(owner);
+    tile.improvement = Some(Improvement {
+        kind: "missile_silo".into(),
+        pillaged: false,
+    });
+    let arsenal = game.systems.air.arsenals.entry(owner).or_default();
+    arsenal.manhattan = true;
+    match device {
+        Device::Nuclear => arsenal.nuclear = 1,
+        Device::Thermonuclear => {
+            arsenal.ivy = true;
+            arsenal.thermonuclear = 1;
+        }
+    }
+    Command::System(c6_sim::systems::SystemCommand::Air(air::Command::Launch {
+        launcher: Launcher::MissileSilo(silo),
+        device,
+        plot: PlotId(plot),
+    }))
+}
+
 #[test]
 fn normal_citystate_capture_enters_external_ballots_and_liberation_awards_once() {
     let (rules, mut game) = fixture();
@@ -256,34 +283,12 @@ fn normal_nuclear_detonation_opens_capital_goal_and_failed_goal_changes_pressure
     let capital = city(&mut game, 0, 0);
     city(&mut game, 1, 5);
     city(&mut game, 2, 10);
-    game.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
-        kind: "missile_silo".into(),
-        pillaged: false,
-    });
-    game.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .visible
-        .insert(PlotId(5));
-    game.systems
-        .air
-        .arsenals
-        .entry(PlayerId(0))
-        .or_default()
-        .nuclear = 1;
-    game.systems
-        .air
-        .arsenals
-        .get_mut(&PlayerId(0))
-        .unwrap()
-        .manhattan = true;
-    let cmd = air::Command::Launch {
-        launcher: Launcher::MissileSilo(PlotId(0)),
-        device: Device::Nuclear,
-        plot: PlotId(5),
-    };
-    air::validate(&rules, &game, PlayerId(0), &cmd).unwrap();
-    air::apply(&rules, &mut game, PlayerId(0), cmd);
+    unit(&mut game, 0, "scout", 3);
+    let cmd = silo_launch(&mut game, Device::Nuclear, 5);
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = restore(&rules, game);
+    sim.execute(PlayerId(0), cmd).unwrap();
+    let mut game = sim.game;
     assert!(
         matches!(game.systems.congress.opportunities[0].kind, EmergencyKind::Nuclear { city, .. } if city == capital)
     );
@@ -311,6 +316,89 @@ fn normal_nuclear_detonation_opens_capital_goal_and_failed_goal_changes_pressure
     c::on_round(&rules, &mut sim.game);
     assert_eq!(sim.game.rng, rng);
     assert_eq!(sim.game.systems.congress.emergency_results.len(), 1);
+}
+
+#[test]
+fn nuclear_blast_prioritizes_city_owners_and_offers_one_emergency() {
+    let (rules, mut game) = fixture();
+    let capital = city(&mut game, 0, 0);
+    let first_city = city(&mut game, 3, 4);
+    let second_city = city(&mut game, 2, 8);
+    let blast_unit = unit(&mut game, 1, "warrior", 6);
+    unit(&mut game, 0, "scout", 5);
+    let cmd = silo_launch(&mut game, Device::Thermonuclear, 6);
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = restore(&rules, game);
+    sim.execute(PlayerId(0), cmd).unwrap();
+
+    let game = &sim.game;
+    assert!(!game.units.contains(blast_unit));
+    for id in [first_city, second_city] {
+        assert_eq!(game.cities.get(id).unwrap().hp, 1);
+    }
+    let congress = &game.systems.congress;
+    assert!(congress.competitions.is_empty());
+    assert_eq!(congress.opportunities.len(), 1);
+    let opportunity = &congress.opportunities[0];
+    assert_eq!(
+        opportunity.kind,
+        EmergencyKind::Nuclear {
+            victim: PlayerId(2),
+            aggressor: PlayerId(0),
+            city: capital,
+        }
+    );
+    assert_eq!(
+        opportunity.eligible_proposers,
+        vec![PlayerId(1), PlayerId(2), PlayerId(3)]
+    );
+}
+
+#[test]
+fn nuclear_blast_without_a_foreign_city_opens_no_emergency() {
+    for (foreign_unit, own_city) in [(false, false), (true, false), (false, true)] {
+        let (rules, mut game) = fixture();
+        city(&mut game, 0, 0);
+        let victim = foreign_unit.then(|| unit(&mut game, 1, "warrior", 3));
+        let friendly_city = own_city.then(|| city(&mut game, 0, 4));
+        let cmd = silo_launch(&mut game, Device::Nuclear, 3);
+        visibility::refresh_visibility(&rules, &mut game);
+        let mut sim = restore(&rules, game);
+        sim.execute(PlayerId(0), cmd).unwrap();
+
+        let game = &sim.game;
+        assert_eq!(game.systems.air.detonations, 1);
+        assert!(air::fallout_at(game, PlotId(3)));
+        assert!(game.systems.congress.opportunities.is_empty());
+        if let Some(id) = victim {
+            assert!(!game.units.contains(id));
+            assert!(query::at_war(game, PlayerId(0), PlayerId(1)));
+        }
+        if let Some(id) = friendly_city {
+            assert_eq!(game.cities.get(id).unwrap().hp, 1);
+        }
+    }
+}
+
+#[test]
+fn nuclear_interception_over_a_foreign_city_opens_no_emergency() {
+    let (rules, mut game) = fixture();
+    city(&mut game, 0, 0);
+    let target = city(&mut game, 1, 3);
+    unit(&mut game, 1, "mobile_sam", 3);
+    let cmd = silo_launch(&mut game, Device::Nuclear, 3);
+    game.rng.gameplay = c6_sim::rng::Rng::new(0); // The first draw is 35 of 100.
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = restore(&rules, game);
+    sim.execute(PlayerId(0), cmd).unwrap();
+
+    let game = &sim.game;
+    assert_eq!(game.systems.air.arsenals[&PlayerId(0)].nuclear, 0);
+    assert_eq!(game.systems.air.detonations, 0);
+    assert_eq!(game.cities.get(target).unwrap().hp, 200);
+    assert!(!air::fallout_at(game, PlotId(3)));
+    assert!(query::at_war(game, PlayerId(0), PlayerId(1)));
+    assert!(game.systems.congress.opportunities.is_empty());
 }
 
 #[test]
@@ -418,9 +506,14 @@ fn former_high_level_ally_war_creates_betrayal_and_enrollment_severs_target_trea
     );
 }
 
+fn nuclear_opportunity(game: &mut Game) {
+    let hit = city(game, 1, 250);
+    c::nuclear_used(game, PlayerId(0), &[hit], &[PlayerId(1)].into());
+}
+
 fn armed(rules: &Ruleset, game: &mut Game, nuclear: bool, members: &[u32]) -> usize {
     if nuclear {
-        c::nuclear_used(game, PlayerId(0), &[PlayerId(1)]);
+        nuclear_opportunity(game);
     } else {
         c::war_declared(game, PlayerId(1), PlayerId(0), 2);
     }
@@ -647,7 +740,7 @@ fn nuclear_capital_capture_requires_external_disposition_and_rewards_contributor
 fn eliminated_invitee_does_not_block_or_supply_tie_break_and_dead_contributor_is_not_paid() {
     let (rules, mut game) = fixture();
     city(&mut game, 0, 200);
-    c::nuclear_used(&mut game, PlayerId(0), &[PlayerId(1)]);
+    nuclear_opportunity(&mut game);
     let index = propose(&rules, &mut game, 1, 0);
     decision(
         &rules,
@@ -705,7 +798,7 @@ fn eliminated_invitee_does_not_block_or_supply_tie_break_and_dead_contributor_is
 fn stale_proposal_and_duplicate_response_rejections_preserve_serialized_state() {
     let (rules, mut game) = fixture();
     let capital = city(&mut game, 0, 200);
-    c::nuclear_used(&mut game, PlayerId(0), &[PlayerId(1)]);
+    nuclear_opportunity(&mut game);
     c6_sim::engine::transfer_city(&rules, &mut game, capital, PlayerId(2)).unwrap();
     let before = serde_json::to_string(&game).unwrap();
     assert!(
@@ -1015,7 +1108,7 @@ fn emergency_movement_adjusts_before_cost_and_never_restores_a_zoc_stop() {
 fn emergency_public_view_hides_pending_members_and_hidden_failed_step_stays_exhausted() {
     let (rules, mut game) = fixture();
     city(&mut game, 0, 200);
-    c::nuclear_used(&mut game, PlayerId(0), &[PlayerId(1)]);
+    nuclear_opportunity(&mut game);
     let index = propose(&rules, &mut game, 1, 0);
     decision(
         &rules,

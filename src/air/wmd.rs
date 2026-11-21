@@ -141,7 +141,7 @@ pub(super) fn validate_launch(
         return Err("nuclear target must be visible and in range".into());
     }
     let radius = if d == Device::Nuclear { 1 } else { 2 };
-    let victims = victims(game, plot, radius);
+    let victims = victims(game, &affected(game, plot, radius));
     if victims.iter().any(|&p| {
         p != actor
             && (crate::congress::emergency_peace_locked(game, actor, p)
@@ -154,14 +154,13 @@ pub(super) fn validate_launch(
     }
     Ok(())
 }
-fn affected(game: &Game, plot: PlotId, radius: u32) -> Vec<PlotId> {
+fn affected(game: &Game, plot: PlotId, radius: u32) -> BTreeSet<PlotId> {
     game.board
         .ids()
         .filter(|&p| game.board.distance(plot, p).is_some_and(|d| d <= radius))
         .collect()
 }
-fn victims(game: &Game, plot: PlotId, radius: u32) -> BTreeSet<PlayerId> {
-    let tiles: BTreeSet<_> = affected(game, plot, radius).into_iter().collect();
+fn victims(game: &Game, tiles: &BTreeSet<PlotId>) -> BTreeSet<PlayerId> {
     game.units
         .iter()
         .filter(|(_, u)| tiles.contains(&u.plot))
@@ -187,7 +186,8 @@ pub(super) fn launch(
         Device::Thermonuclear => a.thermonuclear -= 1,
     }
     let radius = if d == Device::Nuclear { 1 } else { 2 };
-    for v in victims(game, plot, radius) {
+    let tiles = affected(game, plot, radius);
+    for v in victims(game, &tiles) {
         if v != actor {
             let r = game.diplomacy.relation_mut(actor, v);
             r.at_war = true;
@@ -235,12 +235,8 @@ pub(super) fn launch(
     if intercepted {
         return;
     }
-    let affected_players: Vec<_> = victims(game, plot, radius).into_iter().collect();
-    crate::congress::nuclear_used(game, actor, &affected_players);
-    let radius = if d == Device::Nuclear { 1 } else { 2 };
+    let affected_players = victims(game, &tiles);
     let duration = if d == Device::Nuclear { 10 } else { 20 };
-    let plots = affected(game, plot, radius);
-    let tiles: BTreeSet<_> = plots.iter().copied().collect();
     let dead: Vec<_> = game
         .units
         .iter()
@@ -250,13 +246,13 @@ pub(super) fn launch(
     for id in dead {
         remove_unit(rules, game, id)
     }
-    let city_ids: Vec<_> = game
+    let cities_hit: Vec<_> = game
         .cities
         .iter()
         .filter(|(_, c)| tiles.contains(&c.plot))
         .map(|(id, _)| id)
         .collect();
-    for id in city_ids {
+    for &id in &cities_hit {
         let c = game.cities.get_mut(id).unwrap();
         c.population = (c.population / 2).max(1);
         crate::religion::recompute_followers(c);
@@ -276,7 +272,7 @@ pub(super) fn launch(
         crate::fortifications::outer_mut(game, s.id).unwrap().damage = s.damage.max(s.capacity);
         crate::fortifications::record_attack(game, s.id);
     }
-    for p in plots {
+    for p in tiles {
         let tile = game.board.get_mut(p).unwrap();
         tile.pillaged = true;
         if let Some(i) = &mut tile.improvement {
@@ -308,6 +304,7 @@ pub(super) fn launch(
         .world
         .co2
         .saturating_add(if d == Device::Nuclear { 100 } else { 200 });
+    crate::congress::nuclear_used(game, actor, &cities_hit, &affected_players);
 }
 pub(super) fn legal_candidates(game: &Game, actor: PlayerId, out: &mut Vec<Command>) {
     let Some(p) = game.players.get(actor) else {
