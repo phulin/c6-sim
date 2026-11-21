@@ -1,4 +1,5 @@
 use super::*;
+use crate::rules::Domain;
 
 pub fn available_dedications(era: Era) -> Vec<Dedication> {
     use Dedication::*;
@@ -127,6 +128,42 @@ pub fn golden_war_available(game: &Game, actor: PlayerId) -> bool {
     golden_dedication(game, actor, Dedication::ToArms)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FormationKind {
+    Corps,
+    Fleet,
+    Army,
+    Armada,
+}
+impl FormationKind {
+    pub(crate) fn from_rank(domain: Domain, rank: UnitFormation) -> Option<Self> {
+        match (domain, rank) {
+            (Domain::Land, UnitFormation::CorpsOrFleet) => Some(Self::Corps),
+            (Domain::Sea, UnitFormation::CorpsOrFleet) => Some(Self::Fleet),
+            (Domain::Land, UnitFormation::ArmyOrArmada) => Some(Self::Army),
+            (Domain::Sea, UnitFormation::ArmyOrArmada) => Some(Self::Armada),
+            _ => None,
+        }
+    }
+
+    fn moment_key(self) -> &'static str {
+        match self {
+            Self::Corps => "first-corps",
+            Self::Fleet => "first-fleet",
+            Self::Army => "first-army",
+            Self::Armada => "first-armada",
+        }
+    }
+
+    fn available(self, start_era: Era) -> bool {
+        match self {
+            Self::Corps => start_era <= Era::Modern,
+            Self::Army => start_era <= Era::Atomic,
+            Self::Fleet | Self::Armada => true,
+        }
+    }
+}
+
 /// Event identities belong to the producer. Persistent moments are awarded once per
 /// player (or once per distinct object); repeatable dedication events use their
 /// unique action identity, never an inferred count of technologies per turn.
@@ -209,6 +246,9 @@ pub enum HistoricMoment {
     },
     FirstUnit {
         class: String,
+    },
+    FirstFormation {
+        formation: FormationKind,
     },
     CityFounded {
         city: CityId,
@@ -414,6 +454,7 @@ impl HistoricMoment {
                 None,
                 0,
             ),
+            FirstFormation { formation } => (formation.moment_key().into(), 1, None, 0),
             CityFounded {
                 city,
                 foreign_continent,
@@ -573,6 +614,11 @@ fn record_historic_moment(
     {
         return;
     }
+    if let HistoricMoment::FirstFormation { formation } = &moment
+        && !formation.available(game.world.start_era.era())
+    {
+        return;
+    }
     let (key, mut points, dedication, dedication_points) = moment.definition();
     if matches!(moment, HistoricMoment::CityStateFirstSuzerain { .. })
         && (!game.systems.environment.world_firsts.insert(key.clone())
@@ -611,6 +657,7 @@ fn record_historic_moment(
         HistoricMoment::FirstUnit { class } if class == "air" => Some(5),
         HistoricMoment::FirstUnit { class } if class == "sea" => Some(3),
         HistoricMoment::FirstUnit { .. } => Some(2),
+        HistoricMoment::FirstFormation { .. } => Some(2),
         HistoricMoment::Project { key, .. } if key.starts_with("launch_") => Some(4),
         _ => None,
     };
@@ -865,7 +912,10 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
             }
         }
         E::ProductionCompleted {
-            actor, city, item, ..
+            actor,
+            city,
+            item,
+            source,
         } => match item {
             Production::Repair(_) => (),
             Production::Unit(key) => {
@@ -901,6 +951,14 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                                 class: format!("strategic:{}", cost.resource),
                             },
                         ));
+                    }
+                    if matches!(
+                        source,
+                        crate::engine::ProductionSource::Production
+                            | crate::engine::ProductionSource::Purchase
+                    ) && let Some(formation) = FormationKind::from_rank(d.domain, key.formation)
+                    {
+                        moments.push((*actor, HistoricMoment::FirstFormation { formation }));
                     }
                 }
             }

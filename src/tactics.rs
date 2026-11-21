@@ -1,6 +1,7 @@
 //! Explicit approximate tactical choices; no native game dependency.
 use crate::lifecycle::remove_unit;
 use crate::{
+    environment::{FormationKind, HistoricMoment, historic_moment},
     ids::*,
     model::*,
     rules::{Domain, Ruleset, UnitClass},
@@ -552,6 +553,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 > inherited_experience_percent(rules, game, unit);
             let source = game.units.get(other).unwrap().clone();
             let dest = game.units.get_mut(unit).unwrap();
+            let domain = rules.units[&dest.kind].domain;
             dest.promotions.extend(source.promotions);
             dest.experience = dest.experience.max(source.experience);
             dest.training_movement_bonus = dest
@@ -575,17 +577,15 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             crate::culture::merge_unit_effects(game, unit, other, keep_source_experience);
             crate::geography::merge_unit_effects(game, unit, other);
             remove_unit(rules, game, other);
-            grant_formation(
-                rules,
-                game,
-                unit,
-                if n == 2 {
-                    Formation::CorpsOrFleet
-                } else {
-                    Formation::ArmyOrArmada
-                },
-            )
-            .expect("validated unit formation");
+            let rank = if n == 2 {
+                Formation::CorpsOrFleet
+            } else {
+                Formation::ArmyOrArmada
+            };
+            grant_formation(rules, game, unit, rank).expect("validated unit formation");
+            if let Some(formation) = FormationKind::from_rank(domain, rank.unit_formation()) {
+                historic_moment(game, actor, HistoricMoment::FirstFormation { formation });
+            }
         }
         Command::LinkEscort { military, civilian } => {
             game.units.get_mut(military).unwrap().standing_order = StandingOrder::None;
@@ -1527,9 +1527,13 @@ pub enum Formation {
 }
 impl Formation {
     pub fn size(self) -> u8 {
+        self.unit_formation().size()
+    }
+
+    fn unit_formation(self) -> UnitFormation {
         match self {
-            Self::CorpsOrFleet => 2,
-            Self::ArmyOrArmada => 3,
+            Self::CorpsOrFleet => UnitFormation::CorpsOrFleet,
+            Self::ArmyOrArmada => UnitFormation::ArmyOrArmada,
         }
     }
 }
