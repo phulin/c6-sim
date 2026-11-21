@@ -1,6 +1,6 @@
 # Espionage
 
-The simulator supports the ordinary Gathering Storm mission roster, with modeled probabilities and bounded mission effects. External policies choose travel, assignments, operations, promotions, escape routes, and prisoner releases or exchanges. The resolver advances active work on the owner's turn. The Gathering Storm Civilopedia gives the mission durations, base odds, costs, and promotion cap. [Spy](https://www.civilopedia.net/en-US/gathering-storm/units/unit_spy/)
+The simulator supports the ordinary Gathering Storm mission roster, with modeled probabilities and bounded mission effects. External policies choose travel, assignments, operations, promotions, escape routes, and prisoner releases or exchanges. The resolver advances active work on the owner's turn. The Gathering Storm Civilopedia describes missions, costs, and rank progression. [Spy](https://www.civilopedia.net/en-US/gathering-storm/units/unit_spy/)
 
 ## Agents and timing
 
