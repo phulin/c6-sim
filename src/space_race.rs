@@ -191,7 +191,10 @@ pub(crate) fn complete_project(
         research_boosts::record(game, actor, BoostEvent::Occurred(history));
     }
     match project {
-        SpaceProject::EarthSatellite => crate::visibility::reveal_explored_map(game, actor),
+        SpaceProject::EarthSatellite => {
+            crate::visibility::reveal_explored_map(game, actor);
+            crate::geography::discover_satellite_wonders(rules, game, actor);
+        }
         SpaceProject::MoonLanding => {
             let culture = crate::query::player_recurring_science(rules, game, actor)
                 .saturating_mul(MOON_CULTURE_MULTIPLIER);

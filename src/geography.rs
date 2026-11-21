@@ -1034,6 +1034,64 @@ pub fn refresh_discoveries(rules: &Ruleset, game: &mut Game) {
     refresh_discoveries_with_passage(rules, game, None, &BTreeSet::new(), &BTreeSet::new());
 }
 
+/// The satellite charts every Natural Wonder in stable ID order.
+pub(crate) fn discover_satellite_wonders(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let wonders: Vec<_> = game.systems.geography.wonders.keys().copied().collect();
+    for id in wonders {
+        register_natural_wonder_discovery(rules, game, actor, id);
+    }
+}
+
+fn register_natural_wonder_discovery(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    id: WonderId,
+) -> bool {
+    let geography = &mut game.systems.geography;
+    if !geography
+        .knowledge
+        .entry(actor)
+        .or_default()
+        .wonders
+        .insert(id)
+    {
+        return false;
+    }
+    let major = game
+        .players
+        .get(actor)
+        .is_some_and(|p| p.kind == PlayerKind::Major);
+    let first = major && !geography.first_discoverers.contains_key(&id);
+    if major {
+        geography.first_discoverers.entry(id).or_insert(actor);
+    }
+    geography.discoveries.push(Discovery::NaturalWonder {
+        player: actor,
+        wonder: id,
+        first,
+    });
+    if major {
+        let kind = geography.wonders[&id].kind;
+        crate::environment::historic_moment(
+            game,
+            actor,
+            crate::environment::HistoricMoment::NaturalWonder {
+                key: definition(kind).key.into(),
+            },
+        );
+    }
+    crate::diplomacy::on_natural_wonder_discovered(rules, game, actor);
+    crate::research_boosts::record(
+        game,
+        actor,
+        crate::research_boosts::Event::Occurred(
+            crate::research_boosts::Historical::NaturalWonderDiscovered,
+        ),
+    );
+    true
+}
+
 pub(crate) fn refresh_discoveries_with_passage(
     rules: &Ruleset,
     game: &mut Game,
@@ -1150,58 +1208,13 @@ pub(crate) fn refresh_discoveries_with_passage(
             .wonders
             .iter()
             .filter(|(_, w)| w.tiles.iter().any(|p| visible.contains(p)))
-            .map(|(id, w)| (*id, w.tiles.clone()))
+            .map(|(id, _)| *id)
             .collect();
-        for (id, tiles) in seen {
-            if !game
-                .systems
-                .geography
-                .knowledge
-                .entry(actor)
-                .or_default()
-                .wonders
-                .insert(id)
-            {
+        for id in seen {
+            if !register_natural_wonder_discovery(rules, game, actor, id) {
                 continue;
             }
-            let major = game
-                .players
-                .get(actor)
-                .is_some_and(|p| p.kind == PlayerKind::Major);
-            let first = major && !game.systems.geography.first_discoverers.contains_key(&id);
-            if major {
-                game.systems
-                    .geography
-                    .first_discoverers
-                    .entry(id)
-                    .or_insert(actor);
-            }
-            game.systems
-                .geography
-                .discoveries
-                .push(Discovery::NaturalWonder {
-                    player: actor,
-                    wonder: id,
-                    first,
-                });
-            if major {
-                let kind = game.systems.geography.wonders[&id].kind;
-                crate::environment::historic_moment(
-                    game,
-                    actor,
-                    crate::environment::HistoricMoment::NaturalWonder {
-                        key: definition(kind).key.into(),
-                    },
-                );
-            }
-            crate::diplomacy::on_natural_wonder_discovered(rules, game, actor);
-            crate::research_boosts::record(
-                game,
-                actor,
-                crate::research_boosts::Event::Occurred(
-                    crate::research_boosts::Historical::NaturalWonderDiscovered,
-                ),
-            );
+            let tiles = &game.systems.geography.wonders[&id].tiles;
             let explorer = game
                 .units
                 .iter()

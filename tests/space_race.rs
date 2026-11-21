@@ -4,9 +4,11 @@ use c6_sim::{
     Command, Simulator,
     engine::{Obligation, complete_city_production, transfer_city},
     environment,
+    geography::{self, Discovery, NaturalWonder},
     ids::{CityId, DistrictId, PlayerId},
     model::{District, Phase, Production, Terrain, Unit, VictoryKind},
     production, query,
+    research_boosts::Historical,
     rules::Ruleset,
     setup::{GameConfig, new_game},
     space_race::{EXPEDITION_DESTINATION, Expedition, SPACEPORT, SpaceProject, SpaceRacePhase},
@@ -14,7 +16,7 @@ use c6_sim::{
 };
 use std::sync::Arc;
 
-fn fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
+fn fixture(natural_wonder_pool: Option<Vec<String>>) -> (Simulator, PlayerId, CityId, DistrictId) {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
         &rules,
@@ -23,6 +25,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
             height: 14,
             major_players: 2,
             city_states: 0,
+            natural_wonder_pool,
             barbarians: false,
             tribal_villages: false,
             ..Default::default()
@@ -188,8 +191,106 @@ fn found_additional_city(sim: &mut Simulator, actor: PlayerId) -> CityId {
 }
 
 #[test]
+fn satellite_discovers_hidden_natural_wonders_once_without_sight() {
+    let (mut sim, actor, city, _) = fixture(Some(Vec::new()));
+    let before = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    let board = &sim.game.board;
+    let open_land = |plot| {
+        let tile = board.get(plot).unwrap();
+        tile.owner.is_none()
+            && query::is_passable_land(tile)
+            && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
+    };
+    let (plot, site) = board
+        .ids()
+        .filter(|&plot| {
+            open_land(plot)
+                && sim
+                    .game
+                    .players
+                    .iter()
+                    .all(|(_, player)| !player.discovered.contains(&plot))
+        })
+        .find_map(|plot| {
+            board
+                .neighbors(plot)
+                .into_iter()
+                .find(|&p| open_land(p))
+                .map(|site| (plot, site))
+        })
+        .expect("unexplored land next to a Scout site");
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Desert;
+    tile.resource = None;
+    let kind = NaturalWonder::DelicateArch;
+    let wonder = geography::place_wonder(&mut sim.game, kind, [plot].into()).unwrap();
+    let other = sim.game.players.ids().find(|&id| id != actor).unwrap();
+    let rng = sim.game.rng.clone();
+
+    sim.execute(actor, project_order(city, SpaceProject::EarthSatellite))
+        .unwrap();
+    complete(&mut sim, city);
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let after = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert_eq!(after.geography.wonders[&wonder].kind, kind);
+    assert_eq!(after.geography.wonders[&wonder].tiles, [plot].into());
+    assert_eq!(after.visible, before.visible);
+    assert_eq!(after.player.met, before.player.met);
+    assert_eq!(
+        after.geography.knowledge.continents,
+        before.geography.knowledge.continents
+    );
+    assert_eq!(sim.game.systems.geography.first_discoverers[&wonder], actor);
+    assert!(
+        sim.game.systems.geography.knowledge[&other]
+            .wonders
+            .is_empty()
+    );
+    assert!(
+        after
+            .geography
+            .discoveries
+            .contains(&Discovery::NaturalWonder {
+                player: actor,
+                wonder,
+                first: true,
+            })
+    );
+    let counters = &sim.game.systems.research_boosts.players[&actor].counters;
+    let discovery_count = counters[&Historical::NaturalWonderDiscovered];
+    assert_eq!(discovery_count, 1);
+    assert!(sim.game.systems.environment.events.iter().any(|event| {
+        matches!(event, environment::Event::HistoricMoment {
+            player,
+            moment: environment::HistoricMoment::NaturalWonder { key },
+            points,
+        } if *player == actor && key == geography::definition(kind).key && *points > 0)
+    }));
+    assert_eq!(sim.game.rng, rng);
+
+    let scout = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "scout".into(),
+        hp: 100,
+        plot: site,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().units.push(scout);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(sim.game.players.get(actor).unwrap().visible.contains(&plot));
+    assert_eq!(sim.game.units.get(scout).unwrap().experience, 0);
+    assert_eq!(
+        sim.game.systems.research_boosts.players[&actor].counters
+            [&Historical::NaturalWonderDiscovered],
+        discovery_count
+    );
+}
+
+#[test]
 fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
-    let (mut sim, actor, city, _) = fixture();
+    let (mut sim, actor, city, _) = fixture(None);
     let moon = project_order(city, SpaceProject::MoonLanding);
     assert!(!sim.decision().action_space.contains(&moon));
     assert!(sim.execute(actor, moon.clone()).is_err());
@@ -268,7 +369,7 @@ fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
 
 #[test]
 fn lagrange_payment_is_atomic_and_receipts_round_trip_and_resume() {
-    let (mut sim, actor, city, _) = fixture();
+    let (mut sim, actor, city, _) = fixture(None);
     launch_to_mars(&mut sim, actor, city);
     sim.execute(
         actor,
@@ -371,7 +472,7 @@ fn lagrange_payment_is_atomic_and_receipts_round_trip_and_resume() {
 
 #[test]
 fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
-    let (mut sim, actor, city, spaceport) = fixture();
+    let (mut sim, actor, city, spaceport) = fixture(None);
     launch_to_mars(&mut sim, actor, city);
     sim.execute(
         actor,
