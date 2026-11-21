@@ -2,6 +2,7 @@ use c6_sim::{
     MovementPoints,
     air::{self, Base, BombingTarget, Command},
     content::stock_ruleset,
+    culture,
     engine::{self, Simulator},
     ids::*,
     model::*,
@@ -605,54 +606,125 @@ fn fighter_and_ground_aa_each_resolve_then_threshold_is_checked() {
 }
 
 #[test]
+fn gathering_storm_aerodrome_capacity_controls_rebase_permissions() {
+    let (r, mut g, _) = fixture();
+    let actor = PlayerId(1);
+    let plot = PlotId(4);
+    let aerodrome = district(&mut g, plot.0, "aerodrome", &[]);
+    let base = Base::Aerodrome(aerodrome);
+    assert_eq!(air::base_info(&r, &g, base), Some((Some(actor), plot, 2)));
+
+    let buildings = &mut g.districts.get_mut(aerodrome).unwrap().buildings;
+    buildings.install("hangar".into());
+    buildings.install("airport".into());
+    for (hangar_pillaged, airport_pillaged, slots) in [
+        (true, true, 2),
+        (false, true, 3),
+        (true, false, 3),
+        (false, false, 4),
+    ] {
+        let buildings = &mut g.districts.get_mut(aerodrome).unwrap().buildings;
+        buildings.set_pillaged("hangar", hangar_pillaged);
+        buildings.set_pillaged("airport", airport_pillaged);
+        assert_eq!(
+            air::base_info(&r, &g, base),
+            Some((Some(actor), plot, slots))
+        );
+    }
+
+    for _ in 0..4 {
+        unit(&mut g, 1, "fighter", plot.0);
+    }
+    let inbound = unit(&mut g, 1, "fighter", 8);
+    air::reconcile(&r, &mut g);
+    air::validate_state(&r, &g).unwrap();
+    sync(&mut g);
+    let rebase = Command::Rebase {
+        unit: inbound,
+        base,
+    };
+    let assert_rebase_permission = |g: &Game, allowed| {
+        let observation = c6_sim::visibility::observe_with_rules(&r, g, actor).unwrap();
+        let actions = c6_sim::action_space::from_observation(&r, &observation);
+        assert_eq!(actions.contains(&engine_command(rebase.clone())), allowed);
+        assert_eq!(air::legal_commands(&r, g, actor).contains(&rebase), allowed);
+        assert_eq!(air::validate(&r, g, actor, &rebase).is_ok(), allowed);
+    };
+    assert_rebase_permission(&g, false);
+
+    let person = g.systems.culture.people.len() as u32;
+    g.systems.culture.people.push(culture::Person {
+        definition: "marina_raskova".into(),
+        owner: actor,
+        charges: 1,
+        location: culture::PersonLocation::OnMap {
+            plot,
+            embarked: false,
+            movement: MovementPoints::from_whole(4),
+        },
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    let retire = culture::Command::Activate {
+        person,
+        target: culture::Target::District(aerodrome),
+    };
+    culture::validate(&r, &g, actor, &retire).unwrap();
+    culture::apply(&r, &mut g, actor, retire);
+    assert_eq!(air::base_info(&r, &g, base), Some((Some(actor), plot, 5)));
+    assert_rebase_permission(&g, true);
+    air::apply(&r, &mut g, actor, rebase);
+    assert_eq!(g.systems.air.aircraft[&inbound].base, base);
+    air::validate_state(&r, &g).unwrap();
+}
+
+#[test]
 fn aerodrome_building_capacity_loss_evacuates_only_excess_aircraft() {
     let (r, mut g, bomber) = fixture();
     let aerodrome = district(&mut g, 4, "aerodrome", &["hangar", "airport"]);
-    let mut aircraft = Vec::new();
-    for _ in 0..8 {
-        aircraft.push(unit(&mut g, 1, "bomber", 4));
-    }
+    let base = Base::Aerodrome(aerodrome);
+    let refuge = g.players.get(PlayerId(1)).unwrap().cities[0];
+    let aircraft: [_; 4] = std::array::from_fn(|_| unit(&mut g, 1, "fighter", 4));
     air::reconcile(&r, &mut g);
     sync(&mut g);
     assert!(
         aircraft
             .iter()
-            .all(|id| g.systems.air.aircraft[id].base == Base::Aerodrome(aerodrome))
+            .all(|id| g.systems.air.aircraft[id].base == base)
     );
-    air::apply(
-        &r,
-        &mut g,
-        PlayerId(0),
-        command(
+
+    for (building, remaining) in [("airport", 3), ("hangar", 2)] {
+        let pillage = command(
             bomber,
             BombingTarget::Building {
                 district: aerodrome,
-                building: "airport".into(),
+                building: building.into(),
             },
-        ),
-    );
-    assert!(
-        g.districts
-            .get(aerodrome)
-            .unwrap()
-            .buildings
-            .is_pillaged("airport")
-    );
-    assert_eq!(
-        aircraft
-            .iter()
-            .filter(|id| g
-                .systems
-                .air
-                .aircraft
-                .get(id)
-                .is_some_and(|a| a.base == Base::Aerodrome(aerodrome)))
-            .count(),
-        6
-    );
-    assert!(g.units.contains(aircraft[6]));
-    assert!(!g.units.contains(aircraft[7]));
-    air::validate_state(&r, &g).unwrap();
+        );
+        air::validate(&r, &g, PlayerId(0), &pillage).unwrap();
+        air::apply(&r, &mut g, PlayerId(0), pillage);
+        assert!(
+            g.districts
+                .get(aerodrome)
+                .unwrap()
+                .buildings
+                .is_pillaged(building)
+        );
+        assert!(
+            aircraft[..remaining]
+                .iter()
+                .all(|id| g.systems.air.aircraft[id].base == base)
+        );
+        assert_eq!(
+            g.systems.air.aircraft[&aircraft[3]].base,
+            Base::City(refuge)
+        );
+        assert!(g.units.get(aircraft[3]).unwrap().movement.is_empty());
+        air::validate_state(&r, &g).unwrap();
+        refresh_bomber(&mut g, bomber);
+    }
+    assert!(!g.units.contains(aircraft[2]));
+    assert!(!g.systems.air.aircraft.contains_key(&aircraft[2]));
 }
 
 #[test]

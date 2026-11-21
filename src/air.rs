@@ -105,8 +105,8 @@ pub fn base_info(
                     (
                         Some(c.owner),
                         d.plot,
-                        4 + 2 * usize::from(d.building_operational("hangar"))
-                            + 2 * usize::from(d.building_operational("airport"))
+                        2 + usize::from(d.building_operational("hangar"))
+                            + usize::from(d.building_operational("airport"))
                             + crate::culture::district_bonus(
                                 game,
                                 id,
