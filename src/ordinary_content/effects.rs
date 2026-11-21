@@ -301,7 +301,16 @@ pub fn regional_wonder(
         .and_then(|plot| game.board.distance(plot, c.plot))
         .is_some_and(|distance| distance <= radius)
 }
+/// City yield percentages from ordinary policies and wonders.
 pub fn city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
+    city_yield_percent_without_wonder_modifiers(rules, game, city)
+        + city_modifiers(rules, game, city).percent.yields
+}
+pub(crate) fn city_yield_percent_without_wonder_modifiers(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };

@@ -262,7 +262,8 @@ fn fixed_cost_project_uses_the_saved_speed_on_resume_and_completion() {
 
 #[test]
 fn district_basis_survives_research_and_restore_and_keeps_purchase_and_repair_prices() {
-    let (mut sim, actor, city) = fixture(Ruleset::stock(), 67);
+    let speed_percent = 67;
+    let (mut sim, actor, city) = fixture(Ruleset::stock(), speed_percent);
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.insert("writing".into());
     player.governors.push(Governor {
@@ -296,13 +297,14 @@ fn district_basis_survives_research_and_restore_and_keeps_purchase_and_repair_pr
         layout: Default::default(),
     };
     let cost_basis = city_economy::district_cost(&sim.rules, &sim.game, city, "campus").unwrap();
-    let cost = cost_basis * 67 / 100;
+    let cost = cost_basis * speed_percent as i32 / 100;
+    let expected_purchase_price = cost_basis * 4 * speed_percent as i32 / 100;
     let price =
         |sim: &Simulator, item| query::production_cost_in_city(&sim.rules, &sim.game, city, item);
     let purchase_price =
         |sim: &Simulator| query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, false);
     assert_eq!(price(&sim, &item), Some(cost));
-    assert_eq!(purchase_price(&sim), Some(cost_basis * 4));
+    assert_eq!(purchase_price(&sim), Some(expected_purchase_price));
     production::select(&sim.rules, &mut sim.game, city, item.clone()).unwrap();
     let district_id = sim.game.board.get(plot).unwrap().district.unwrap();
     assert_eq!(
@@ -333,7 +335,7 @@ fn district_basis_survives_research_and_restore_and_keeps_purchase_and_repair_pr
     let snapshot = sim.snapshot_json().unwrap();
     let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
     assert_eq!(price(&sim, &item), Some(cost));
-    assert_eq!(purchase_price(&sim), Some(cost_basis * 4));
+    assert_eq!(purchase_price(&sim), Some(expected_purchase_price));
     production::select(&sim.rules, &mut sim.game, city, item.clone()).unwrap();
     assert_eq!(production::progress(&sim.game, city), cost - 1);
     assert!(!complete_city_production(

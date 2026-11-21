@@ -367,7 +367,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     y += crate::environment::city_yield_adjustment(rules, game, id);
     let context = city_context(game, c);
     let mut percent = crate::civilization::traits::city_yield_percent_by_type(rules, game, id)
-        + crate::ordinary_content::city_yield_percent(rules, game, id)
+        + crate::ordinary_content::city_yield_percent_without_wonder_modifiers(rules, game, id)
         + wonder_modifiers.percent.yields;
     percent.production += crate::government::city_production_percent(rules, game, id);
     percent.gold += crate::government::abilities(rules, game, c.owner).map_or(0, |a| {
