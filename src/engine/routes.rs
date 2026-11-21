@@ -140,9 +140,7 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game, id: UnitId, events: &mut
             planned_entry && land_explorer && game.systems.npc.villages.contains(&to);
         if hidden_village || planned_entry && exploring && has_hostile_occupant(game, actor, to) {
             // Stop before a hidden village reward or hostile entry effect.
-            plan = StepPlan::Stop {
-                escort: crate::tactics::escort(game, id),
-            };
+            plan = movement::stopped_step(game, id);
         }
         let moved = matches!(plan, StepPlan::Move { .. });
         let attempt = MovementAttempt::new(id, from, to);

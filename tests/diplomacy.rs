@@ -1838,3 +1838,61 @@ fn open_borders_expiry_reconciles_aircraft_on_an_expelled_carrier() {
     assert_eq!(game.systems.air.aircraft[&fighter].base, base);
     air::validate_state(&rules, &game).unwrap();
 }
+
+#[test]
+fn border_expulsion_checks_the_support_slot_for_a_three_unit_escort() {
+    use c6_sim::tactics;
+
+    let (rules, mut game) = border_expiry_fixture();
+    let (owner, visitor) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 8, Some(owner), Terrain::Grassland);
+    border_plot(&mut game, 9, None, Terrain::Grassland);
+    border_plot(&mut game, 15, None, Terrain::Grassland);
+    let military = border_unit(&mut game, visitor, 8, "warrior");
+    let civilian = border_unit(&mut game, visitor, 8, "builder");
+    let support = border_unit(&mut game, visitor, 8, "battering_ram");
+    border_unit(&mut game, visitor, 9, "battering_ram");
+    for companion in [civilian, support] {
+        tactics::apply(
+            &rules,
+            &mut game,
+            visitor,
+            tactics::Command::LinkEscort {
+                military,
+                civilian: companion,
+            },
+        );
+    }
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        owner,
+        visitor,
+        open_borders_terms(),
+        Terms::default(),
+        10,
+    );
+    game.turn = 10;
+    let members = vec![military, civilian, support];
+
+    let mut split = game.clone();
+    border_unit(&mut split, visitor, 15, "battering_ram");
+    d::on_round(&rules, &mut split);
+    for member in [military, civilian] {
+        assert_eq!(split.units.get(member).unwrap().plot, PlotId(9));
+    }
+    assert_eq!(split.units.get(support).unwrap().plot, PlotId(8));
+    assert!(
+        members
+            .iter()
+            .all(|&member| tactics::escort_members(&split, member).is_empty())
+    );
+    tactics::validate_state(&rules, &split).unwrap();
+
+    d::on_round(&rules, &mut game);
+    for &member in &members {
+        assert_eq!(game.units.get(member).unwrap().plot, PlotId(15));
+        assert_eq!(tactics::escort_members(&game, member), members);
+    }
+    tactics::validate_state(&rules, &game).unwrap();
+}

@@ -101,13 +101,11 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         if let Some(geometry) = geometry
             && let Some(observed_unit) = own_unit(*id)
         {
-            let escort = o
-                .domains
-                .tactics
-                .as_ref()
-                .and_then(|t| t.units.get(id))
-                .and_then(|facts| facts.escort)
-                .and_then(|peer| own_unit(peer).map(|unit| (peer, unit)));
+            let group = o.domains.tactics.as_ref().and_then(|t| {
+                crate::tactics::escort_group_from(&t.units, *id)
+                    .ok()
+                    .flatten()
+            });
             let destinations =
                 movement::observed_destinations_for(o, *id, observed_unit.plot, geometry)
                     .into_iter()
@@ -125,7 +123,11 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
                             )
                         };
                         can_enter(*id, u)
-                            && escort.is_none_or(|(peer, unit)| can_enter(peer, unit))
+                            && group.is_none_or(|group| {
+                                group.members().all(|peer| {
+                                    own_unit(peer).is_none_or(|unit| can_enter(peer, unit))
+                                })
+                            })
                             && movement::observed_affordability_for(
                                 rules,
                                 o,

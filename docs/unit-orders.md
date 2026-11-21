@@ -80,8 +80,8 @@ the order for its next activation. The unit starts moving immediately if it
 has movement and continues after the normal allowance reset in later
 activations. The owning policy can see the order and replace or cancel it
 through the existing activity and Wake commands. Arrival clears the order.
-An escort pair follows the most recently issued Move To or Automate
-Exploration order.
+An Escort Formation follows the most recently issued Move To or Automate
+Exploration order. The route accounts for every member’s terrain and embarkation.
 No route path, allowance estimate, or RNG state is stored with the destination.
 
 The action space suggests visible endpoints within two hexes without searching

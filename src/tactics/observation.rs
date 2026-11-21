@@ -151,26 +151,27 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
         let Some(d) = rules.units.get(&u.kind) else {
             continue;
         };
-        let linked = s.units.get(id).and_then(|s| s.escort);
-        if linked.is_some() {
+        let linked = s.units.get(id).is_some_and(|state| state.escort.is_some());
+        if linked {
             known.push(Command::UnlinkEscort { unit: *id });
         }
-        if military(rules, u) && linked.is_none() {
+        if military(rules, u)
+            && escort_group_from(&s.units, *id).is_ok_and(|group| {
+                group.is_none_or(|group| group.anchor == *id && group.companions.len() < 2)
+            })
+        {
             for (civilian_id, civilian_view) in &o.units {
-                if civilian_id != id
-                    && civilian_view.owned.as_ref().is_some_and(|c| {
-                        c.owner == o.player_id
-                            && c.plot == u.plot
-                            && escort_compatible(rules, u, c)
-                            && c.hp > 0
-                    })
-                    && !o.domains.trade.as_ref().is_some_and(|t| {
-                        t.routes
-                            .iter()
-                            .any(|r| r.owner == o.player_id && r.trader == *civilian_id)
-                    })
-                    && s.units.get(civilian_id).is_none_or(|s| s.escort.is_none())
-                {
+                if civilian_view.owned.as_ref().is_some_and(|c| {
+                    c.owner == o.player_id
+                        && c.hp > 0
+                        && escorts::can_link(rules, &s.units, *id, u, *civilian_id, c, |peer| {
+                            owned(o, peer)
+                        })
+                }) && !o.domains.trade.as_ref().is_some_and(|t| {
+                    t.routes
+                        .iter()
+                        .any(|r| r.owner == o.player_id && r.trader == *civilian_id)
+                }) {
                     known.push(Command::LinkEscort {
                         military: *id,
                         civilian: *civilian_id,
@@ -311,7 +312,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 }
             }
         }
-        if military(rules, u) && linked.is_none() {
+        if military(rules, u) && !linked {
             for (target, enemy) in &o.units {
                 if at_war(o, enemy.owner)
                     && (!crate::bridges::observed_deck(rules, o, enemy.plot)

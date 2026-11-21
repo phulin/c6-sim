@@ -1,4 +1,4 @@
-use super::{Command, escort, has_pending_decision, military, move_escort, on_unit_enter};
+use super::{Command, has_pending_decision, is_escorted, military, move_escort, on_unit_enter};
 use crate::{
     MovementPoints, air,
     geography::{self, definition},
@@ -123,7 +123,7 @@ impl<'a> Assessment<'a> {
         let origin = self.tile(u.plot).filter(|p| query::is_passable_land(p))?;
         let friendly = match self.view {
             View::KnownGame { game, .. } => {
-                if escort(game, id).is_some()
+                if is_escorted(game, id)
                     || query::zone_of_control_with(
                         self.rules,
                         game,

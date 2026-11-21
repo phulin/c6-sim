@@ -338,3 +338,156 @@ fn jong_bonus_changes_public_ranged_combat_damage() {
     assert!(linked_sim.game.units.get(e).unwrap().hp < unlinked_sim.game.units.get(e).unwrap().hp);
     assert_eq!(linked_sim.game.rng, unlinked_sim.game.rng);
 }
+
+#[test]
+fn third_escort_slot_moves_only_when_all_members_can_enter() {
+    let mut s = fixture(false);
+    let actor = PlayerId(0);
+    let origin = PlotId(0);
+    let next = s.game.board.neighbors(origin)[0];
+    let military = add(&mut s, "warrior", Mp::from_whole(2));
+    let builder = add(&mut s, "builder", Mp::from_whole(2));
+    let ram = add(&mut s, "battering_ram", Mp::from_whole(2));
+    linked(&mut s, military, builder);
+
+    let add_ram = Command::System(SystemCommand::Tactics(Tactical::LinkEscort {
+        military,
+        civilian: ram,
+    }));
+    let observation = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, actor).unwrap();
+    assert!(matches!(
+        c6_sim::action_space::from_observation(&s.rules, &observation).availability(&add_ram),
+        Some(c6_sim::action_space::Availability::Known)
+    ));
+    s.execute(actor, add_ram).unwrap();
+    let formation = vec![military, builder, ram];
+    for &member in &formation {
+        assert_eq!(tactics::escort_members(&s.game, member), formation);
+        assert_eq!(tactics::escort(&s.game, member), None);
+    }
+
+    let blocker = add(&mut s, "battering_ram", Mp::from_whole(2));
+    s.game.units.get_mut(blocker).unwrap().plot = next;
+    let step = Command::MoveUnit {
+        unit: builder,
+        to: next,
+    };
+    let before = s.snapshot_json().unwrap();
+    assert!(s.validate(actor, &step).is_err());
+    assert!(s.execute(actor, step.clone()).is_err());
+    assert_eq!(s.snapshot_json().unwrap(), before);
+    let observation = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, actor).unwrap();
+    assert!(
+        c6_sim::action_space::from_observation(&s.rules, &observation)
+            .availability(&step)
+            .is_none()
+    );
+
+    s.execute(actor, Command::DisbandUnit { unit: blocker })
+        .unwrap();
+    let before = s.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(s.rules.clone(), &before).unwrap();
+    s.execute(actor, step.clone()).unwrap();
+    replay.execute(actor, step).unwrap();
+    assert_eq!(s.snapshot_json().unwrap(), replay.snapshot_json().unwrap());
+    for &member in &formation {
+        let moved = s.game.units.get(member).unwrap();
+        assert_eq!(moved.plot, next);
+        assert_eq!(moved.movement, Mp::ONE);
+    }
+
+    s.execute(actor, Command::DisbandUnit { unit: ram })
+        .unwrap();
+    assert_eq!(
+        tactics::escort_members(&s.game, builder),
+        vec![military, builder]
+    );
+    s.execute(actor, Command::DisbandUnit { unit: military })
+        .unwrap();
+    assert!(tactics::escort_members(&s.game, builder).is_empty());
+}
+
+#[test]
+fn queued_escort_moves_all_three_across_an_embarkation_edge() {
+    let mut s = fixture(false);
+    let actor = PlayerId(0);
+    let coast = s.game.board.neighbors(PlotId(0))[0];
+    s.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    let military = add(&mut s, "warrior", Mp::from_whole(2));
+    let builder = add(&mut s, "builder", Mp::from_whole(2));
+    let ram = add(&mut s, "battering_ram", Mp::from_whole(2));
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("sailing".into());
+    linked(&mut s, military, builder);
+    linked(&mut s, military, ram);
+
+    s.execute(
+        actor,
+        Command::MoveTo {
+            unit: ram,
+            destination: coast,
+        },
+    )
+    .unwrap();
+    for member in [military, builder, ram] {
+        let unit = s.game.units.get(member).unwrap();
+        assert_eq!(unit.plot, coast);
+        assert!(unit.embarked);
+        assert!(unit.needs_orders());
+        assert_eq!(unit.movement, Mp::ZERO);
+    }
+    tactics::validate_state(&s.rules, &s.game).unwrap();
+}
+
+#[test]
+fn naval_escort_can_carry_embarked_combat_and_support_together() {
+    let mut s = fixture(true);
+    let actor = PlayerId(0);
+    let ship = add(&mut s, "jong", Mp::from_whole(4));
+    let warrior = add(&mut s, "warrior", Mp::from_whole(2));
+    let ram = add(&mut s, "battering_ram", Mp::from_whole(2));
+    linked(&mut s, ship, warrior);
+    linked(&mut s, ship, ram);
+    let next = s.game.board.neighbors(PlotId(0))[0];
+    let move_group = Command::MoveUnit {
+        unit: warrior,
+        to: next,
+    };
+    let outsider = add(&mut s, "galley", Mp::ONE);
+    s.game.units.get_mut(outsider).unwrap().plot = next;
+    assert!(s.validate(actor, &move_group).is_err());
+    s.execute(actor, Command::DisbandUnit { unit: outsider })
+        .unwrap();
+    s.execute(actor, move_group).unwrap();
+    for member in [ship, warrior, ram] {
+        let moved = s.game.units.get(member).unwrap();
+        assert_eq!(moved.plot, next);
+        assert_eq!(moved.movement, Mp::from_whole(3));
+    }
+}
+
+#[test]
+fn snapshot_rejects_an_escort_roster_with_a_duplicate_companion() {
+    let mut s = fixture(false);
+    let military = add(&mut s, "warrior", Mp::from_whole(2));
+    let builder = add(&mut s, "builder", Mp::from_whole(2));
+    let ram = add(&mut s, "battering_ram", Mp::from_whole(2));
+    linked(&mut s, military, builder);
+    linked(&mut s, military, ram);
+
+    let state = s.game.systems.tactics.units.get_mut(&military).unwrap();
+    let Some(tactics::EscortMembership::Anchor { companions }) = state.escort.as_mut() else {
+        panic!("military unit should be the formation anchor");
+    };
+    companions[1] = builder;
+    let invalid = s.snapshot_json().unwrap();
+    let error = Simulator::from_snapshot_json(s.rules, &invalid)
+        .err()
+        .unwrap();
+    assert!(matches!(error, c6_sim::engine::Error::Snapshot(message)
+        if message.contains("invalid reciprocal escort roster")));
+}

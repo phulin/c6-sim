@@ -19,8 +19,7 @@ const MAX_TUNNEL_TILE_READS: usize = 16_384;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Position {
     plot: PlotId,
-    embarked: bool,
-    escort_embarked: bool,
+    embarked: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -73,7 +72,7 @@ fn plan_route(
             .owned
             .as_ref()
     };
-    let mut unit = owned(id)?.clone();
+    let unit = owned(id)?;
     let routes = &o.domains.trade.as_ref()?.routes;
     let tactics = o.domains.tactics.as_ref()?;
     if unit.hp <= 0
@@ -87,29 +86,39 @@ fn plan_route(
     if active_traders.contains(&id) {
         return None;
     }
-    let mut escort = if let Some(peer) = tactics.units.get(&id).and_then(|facts| facts.escort) {
-        let member = owned(peer)?;
-        if member.plot != unit.plot || !super::has_route_domain(rules, member) {
-            return None;
-        }
-        Some((peer, member.clone()))
+    let group = crate::tactics::escort_group_from(&tactics.units, id).ok()?;
+    // Index zero is the anchor when the route moves a formation.
+    let mut members = if let Some(group) = group {
+        group
+            .members()
+            .map(|member| {
+                let unit = owned(member)?;
+                super::has_route_domain(rules, unit).then(|| (member, unit.clone()))
+            })
+            .collect::<Option<Vec<_>>>()?
     } else {
-        None
+        vec![(id, unit.clone())]
     };
+    if members.iter().any(|(_, member)| member.plot != unit.plot) {
+        return None;
+    }
     let mut occupants = BTreeMap::<PlotId, Vec<(UnitId, &UnitView)>>::new();
     for (other, view) in &o.units {
-        if *other != id && escort.as_ref().is_none_or(|(peer, _)| *other != *peer) {
+        if !members.iter().any(|&(member, _)| member == *other) {
             occupants.entry(view.plot).or_default().push((*other, view));
         }
     }
-    let can_use_tunnels = rules.units[&unit.kind].domain == Domain::Land
-        && escort
-            .as_ref()
-            .is_none_or(|(_, peer)| rules.units[&peer.kind].domain == Domain::Land);
+    let can_use_tunnels = members
+        .iter()
+        .all(|(_, member)| rules.units[&member.kind].domain == Domain::Land);
     let origin = Position {
         plot: unit.plot,
-        embarked: unit.embarked,
-        escort_embarked: escort.as_ref().is_some_and(|(_, peer)| peer.embarked),
+        embarked: members
+            .iter()
+            .enumerate()
+            .fold(0, |bits, (index, (_, unit))| {
+                bits | (u8::from(unit.embarked) << index)
+            }),
     };
     let origin_cost = (0u64, 0u32);
     let mut paths = BTreeMap::from([(origin, (origin_cost, origin))]);
@@ -120,11 +129,9 @@ fn plan_route(
         if paths[&position].0 != distance {
             continue;
         }
-        unit.plot = position.plot;
-        unit.embarked = position.embarked;
-        if let Some((_, peer)) = &mut escort {
-            peer.plot = position.plot;
-            peer.embarked = position.escort_embarked;
+        for (index, (_, member)) in members.iter_mut().enumerate() {
+            member.plot = position.plot;
+            member.embarked = position.embarked & (1 << index) != 0;
         }
         let adjacent = geometry.neighbors(position.plot);
         let reached_goal = match goal {
@@ -135,8 +142,7 @@ fn plan_route(
                     .copied()
                     .filter(|plot| {
                         !o.known_tiles.contains_key(plot)
-                            && !crate::cliffs::observed_blocked(rules, o, id, &unit, *plot)
-                            && escort.as_ref().is_none_or(|(peer, member)| {
+                            && members.iter().all(|(peer, member)| {
                                 !crate::cliffs::observed_blocked(rules, o, *peer, member, *plot)
                             })
                     })
@@ -216,22 +222,31 @@ fn plan_route(
                 }
                 movement::observed_route_step(rules, o, id, member, to, edge)
             };
-            let Some((price, embarked)) = step(id, &unit) else {
+            let landing = members.iter().enumerate().try_fold(
+                (crate::MovementPoints::ZERO, 0u8),
+                |(price, embarked), (index, (id, member))| {
+                    let (cost, state) = step(*id, member)?;
+                    Some((price.max(cost), embarked | (u8::from(state) << index)))
+                },
+            );
+            let Some((price, embarked)) = landing else {
                 continue;
             };
-            let (price, escort_embarked) = if let Some((peer, member)) = &escort {
-                let Some((other_price, embarked)) = step(*peer, member) else {
-                    continue;
-                };
-                (price.max(other_price), embarked)
-            } else {
-                (price, false)
-            };
-            let next = Position {
-                plot: to,
-                embarked,
-                escort_embarked,
-            };
+            if group.is_some()
+                && !crate::tactics::compatible_escort_members(
+                    rules,
+                    &members[0].1,
+                    embarked & 1 != 0,
+                    members
+                        .iter()
+                        .enumerate()
+                        .skip(1)
+                        .map(|(index, (_, member))| (member, embarked & (1 << index) != 0)),
+                )
+            {
+                continue;
+            }
+            let next = Position { plot: to, embarked };
             // Break ties on step count so zero-price edges cannot form cycles.
             let new_distance = (distance.0 + price.quarters(), distance.1 + 1);
             if paths.get(&next).is_none_or(|&(old, _)| new_distance < old) {

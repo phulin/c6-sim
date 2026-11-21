@@ -6,6 +6,7 @@ use crate::{
     ids::{PlotId, UnitId},
     model::{Feature, Game, Plot, Unit},
     rules::{Domain, Ruleset, UnitClass, UnitDef},
+    tactics,
     visibility::Observation,
 };
 use serde::{Deserialize, Serialize};
@@ -121,7 +122,7 @@ struct StepCost {
 }
 
 impl StepCost {
-    fn with_peer(self, peer: Self) -> Self {
+    fn combine(self, peer: Self) -> Self {
         Self {
             price: self.price.max(peer.price),
             spend_up_to_price: self.spend_up_to_price && peer.spend_up_to_price,
@@ -215,24 +216,27 @@ pub(super) fn truth_cost(
     id: UnitId,
     to: PlotId,
 ) -> Result<MovementPoints, String> {
-    let own = member_cost(rules, game, id, to, false)?.0;
-    Ok(if let Some(peer) = crate::tactics::escort(game, id) {
-        own.with_peer(member_cost(rules, game, peer, to, false)?.0)
-            .price
-    } else {
-        own.price
-    })
+    let mut cost = member_cost(rules, game, id, to, false)?.0;
+    for peer in tactics::movement_participants(game, id).skip(1) {
+        cost = cost.combine(member_cost(rules, game, peer, to, false)?.0);
+    }
+    Ok(cost.price)
+}
+
+pub(crate) struct MemberStep {
+    pub id: UnitId,
+    pub remaining: MovementPoints,
+    pub allowance: Option<MovementPoints>,
+    pub embarked: bool,
 }
 
 pub(crate) enum StepPlan {
     Move {
-        remaining: MovementPoints,
-        allowance: Option<MovementPoints>,
-        escort: Option<(UnitId, MovementPoints, Option<MovementPoints>)>,
-        embarked: bool,
+        member: MemberStep,
+        companions: Vec<MemberStep>,
     },
     Stop {
-        escort: Option<UnitId>,
+        companions: Vec<UnitId>,
     },
 }
 
@@ -245,13 +249,16 @@ pub(crate) fn prepare_step(
     let unit = game.units.get(id).ok_or("unknown unit")?;
     let player = game.players.get(unit.owner).ok_or("unknown unit owner")?;
     let visible = player.visible.contains(&to);
-    let escort = crate::tactics::escort(game, id);
+    let group = tactics::escort_group_from(&game.systems.tactics.units, id)?;
+    if group.is_some() && tactics::active_escort(rules, game, id).is_none() {
+        return Err("invalid movement formation".into());
+    }
     let observed_tunnel = known_tunnel(game, unit.owner, unit.plot, to);
     if game.board.distance(unit.plot, to) != Some(1) && !observed_tunnel {
         return Err("destination is neither adjacent nor a known tunnel exit".into());
     }
     if game.board.distance(unit.plot, to) != Some(1) {
-        for member in std::iter::once(id).chain(escort) {
+        for member in tactics::movement_participants(game, id) {
             let participant = game.units.get(member).ok_or("missing escort")?;
             if !rules
                 .units
@@ -264,7 +271,7 @@ pub(crate) fn prepare_step(
         }
     }
     if !visible {
-        for member in std::iter::once(id).chain(escort) {
+        for member in tactics::movement_participants(game, id) {
             let member_unit = game.units.get(member).ok_or("missing escort")?;
             if member_unit.movement.is_empty()
                 || game.board.distance(member_unit.plot, to) != Some(1)
@@ -302,12 +309,18 @@ pub(crate) fn prepare_step(
             }
         }
     }
-    match resolve_step(rules, game, id, to, visible, escort) {
+    match resolve_step(rules, game, id, to, visible, group) {
         Ok(plan) => Ok(plan),
         Err(_) if !visible || observed_tunnel && !truth_tunnel(game, unit.plot, to) => {
-            Ok(StepPlan::Stop { escort })
+            Ok(stopped_step(game, id))
         }
         Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn stopped_step(game: &Game, id: UnitId) -> StepPlan {
+    StepPlan::Stop {
+        companions: tactics::movement_participants(game, id).skip(1).collect(),
     }
 }
 
@@ -317,17 +330,30 @@ fn resolve_step(
     id: UnitId,
     to: PlotId,
     visible: bool,
-    escort: Option<UnitId>,
+    group: Option<tactics::EscortGroup<'_>>,
 ) -> Result<StepPlan, String> {
-    let (own, hidden_block) = member_cost(rules, game, id, to, visible)?;
-    let (cost, hidden_block) = match escort {
-        Some(peer) => {
-            let (peer_cost, peer_block) = member_cost(rules, game, peer, to, visible)?;
-            (own.with_peer(peer_cost), hidden_block || peer_block)
+    let (mut cost, mut hidden_block) = member_cost(rules, game, id, to, visible)?;
+    for peer in tactics::movement_participants(game, id).skip(1) {
+        let (peer_cost, peer_block) = member_cost(rules, game, peer, to, visible)?;
+        cost = cost.combine(peer_cost);
+        hidden_block |= peer_block;
+    }
+    if let Some(group) = group {
+        let landing = |member| {
+            let unit = game.units.get(member).unwrap();
+            (unit, crate::bridges::embarked_after(rules, game, unit, to))
+        };
+        let (anchor, embarked) = landing(group.anchor);
+        if !tactics::compatible_escort_members(
+            rules,
+            anchor,
+            embarked,
+            group.companions.iter().copied().map(landing),
+        ) {
+            return Err("destination would break the escort formation".into());
         }
-        None => (own, hidden_block),
-    };
-    let remaining = |id| {
+    }
+    let step = |id| {
         let unit = game.units.get(id).ok_or("missing movement participant")?;
         if unit.movement.is_empty() {
             return Err("movement participant has no movement");
@@ -335,28 +361,29 @@ fn resolve_step(
         let delta = crate::congress::emergency_movement_bonus(game, unit.owner, to)
             - crate::congress::emergency_movement_bonus(game, unit.owner, unit.plot);
         let budget = unit.movement.with_whole_bonus(delta);
-        let full = unit
+        let allowance = unit
             .movement_start
             .or_else(|| super::unit_stats(rules, game, id).map(|s| s.movement))
             .map(|allowance| allowance.with_whole_bonus(delta));
-        if member_affordability(Some(cost), budget, full) != Affordability::Affordable {
+        if member_affordability(Some(cost), budget, allowance) != Affordability::Affordable {
             return Err("insufficient movement for terrain");
         }
-        Ok((cost.remaining(budget), full))
+        Ok(MemberStep {
+            id,
+            remaining: cost.remaining(budget),
+            allowance,
+            embarked: crate::bridges::embarked_after(rules, game, unit, to),
+        })
     };
-    let (own_remaining, allowance) = remaining(id)?;
-    let escort_remaining = escort
-        .map(|peer| remaining(peer).map(|(budget, allowance)| (peer, budget, allowance)))
-        .transpose()?;
+    let member = step(id)?;
+    let companions = tactics::movement_participants(game, id)
+        .skip(1)
+        .map(step)
+        .collect::<Result<_, _>>()?;
     if hidden_block {
-        return Ok(StepPlan::Stop { escort });
+        return Ok(stopped_step(game, id));
     }
-    Ok(StepPlan::Move {
-        remaining: own_remaining,
-        allowance,
-        escort: escort_remaining,
-        embarked: crate::bridges::embarked_after(rules, game, game.units.get(id).unwrap(), to),
-    })
+    Ok(StepPlan::Move { member, companions })
 }
 
 /// Pure directional border rule shared by actual and observed entry/dig checks.
@@ -573,7 +600,7 @@ pub(crate) fn observed_zone_of_control(
 }
 
 /// Missing destination facts keep the order conditional. Each member of an
-/// escort pair must pass the same observed terrain and stacking checks.
+/// escort formation must pass the same observed terrain and stacking checks.
 pub(crate) fn observed_member_can_enter<'a>(
     rules: &Ruleset,
     o: &Observation,
@@ -730,14 +757,23 @@ pub(crate) fn observed_route_step(
     if cost.strict && future_full < cost.price {
         return None;
     }
-    let embarked = observation.movement_cost_profiles.get(&id)?.land_transition
-        && observation
-            .known_tiles
-            .get(&to)
-            .is_some_and(super::is_water)
-        && (unit.embarked
-            || !crate::bridges::observed_land_edge(rules, observation, unit.plot, to));
+    let embarked = observed_embarked_after(rules, observation, id, unit, to)?;
     Some((cost.price, embarked))
+}
+
+fn observed_embarked_after(
+    rules: &Ruleset,
+    observation: &Observation,
+    id: UnitId,
+    unit: &Unit,
+    to: PlotId,
+) -> Option<bool> {
+    Some(
+        observation.movement_cost_profiles.get(&id)?.land_transition
+            && super::is_water(observation.known_tiles.get(&to)?)
+            && (unit.embarked
+                || !crate::bridges::observed_land_edge(rules, observation, unit.plot, to)),
+    )
 }
 
 /// Cost admission uses the current observed terrain and remaining movement.
@@ -773,7 +809,7 @@ pub(crate) fn observed_affordability_for<'a>(
     (id, unit): (UnitId, &Unit),
     to: PlotId,
     geometry: HexGeometry,
-    own_unit: impl FnOnce(UnitId) -> Option<&'a Unit>,
+    own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
 ) -> Affordability {
     let current_tile = |plot| {
         observation
@@ -854,24 +890,56 @@ pub(crate) fn observed_affordability_for<'a>(
     let Some(tactics) = &observation.domains.tactics else {
         return own_affordability.and(Affordability::Unresolved);
     };
-    let Some(escort) = tactics.units.get(&id).and_then(|facts| facts.escort) else {
-        return own_affordability;
+    let group = match crate::tactics::escort_group_from(&tactics.units, id) {
+        Ok(Some(group)) => group,
+        Ok(None) => return own_affordability,
+        Err(_) => return own_affordability.and(Affordability::Unresolved),
     };
-    let Some(peer) = own_unit(escort) else {
-        return own_affordability.and(Affordability::Unresolved);
-    };
-    if crate::cliffs::observed_blocked(rules, observation, escort, peer, to)
-        || peer.movement.is_empty()
-        || geometry.distance(peer.plot, to) != Some(1)
-            && !observed_tunnel(observation, peer.plot, to)
-    {
-        return Affordability::Unaffordable;
+    let mut combined = own;
+    let mut members = Vec::with_capacity(group.companions.len() + 1);
+    for member in group.members() {
+        let Some(peer) = own_unit(member) else {
+            return own_affordability.and(Affordability::Unresolved);
+        };
+        if peer.plot != unit.plot
+            || crate::cliffs::observed_blocked(rules, observation, member, peer, to)
+            || peer.movement.is_empty()
+            || geometry.distance(peer.plot, to) != Some(1)
+                && !observed_tunnel(observation, peer.plot, to)
+        {
+            return Affordability::Unaffordable;
+        }
+        if member != id {
+            combined = combined
+                .zip(cost(member, peer))
+                .map(|(old, next)| old.combine(next));
+        }
+        members.push((member, peer));
     }
-    let combined = own
-        .zip(cost(escort, peer))
-        .map(|(own, peer)| own.with_peer(peer));
-    own_affordability
-        .and(affordability(combined, id, unit).and(affordability(combined, escort, peer)))
+    let future = |(member, peer)| {
+        observed_embarked_after(rules, observation, member, peer, to)
+            .map(|embarked| (peer, embarked))
+    };
+    let future_members: Option<Vec<_>> = members.iter().copied().map(future).collect();
+    let landing = match future_members {
+        Some(future)
+            if !crate::tactics::compatible_escort_members(
+                rules,
+                future[0].0,
+                future[0].1,
+                future[1..].iter().copied(),
+            ) =>
+        {
+            Affordability::Unaffordable
+        }
+        Some(_) => Affordability::Affordable,
+        None => Affordability::Unresolved,
+    };
+    members
+        .into_iter()
+        .fold(own_affordability.and(landing), |result, (member, peer)| {
+            result.and(affordability(combined, member, peer))
+        })
 }
 
 fn truth_tunnel(game: &Game, from: PlotId, to: PlotId) -> bool {

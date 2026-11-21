@@ -76,32 +76,46 @@ pub(super) fn relocate(
         .collect();
 
     let mut moved_carrier = false;
+    let mut individual = BTreeSet::new();
     while let Some(id) = displaced.pop_first() {
         let origin = game.units.get(id).unwrap().plot;
-        if let Some(peer) = tactics::reciprocal_escort(rules, game, id)
-            && displaced.contains(&peer)
-            && let Some((plot, (embarked, peer_embarked))) = nearest(game, origin, |plot| {
-                let embarked = legal_landing(rules, game, &loss, id, plot)?;
-                let peer_embarked = legal_landing(rules, game, &loss, peer, plot)?;
-                let mut unit = game.units.get(id)?.clone();
-                let mut companion = game.units.get(peer)?.clone();
-                unit.embarked = embarked;
-                companion.embarked = peer_embarked;
-                (tactics::escort_compatible(rules, &unit, &companion)
-                    || tactics::escort_compatible(rules, &companion, &unit))
-                .then_some((embarked, peer_embarked))
-            })
+        if !individual.contains(&id)
+            && let Some(group) = tactics::active_escort(rules, game, id)
         {
-            moved_carrier |= relocate_unit(rules, game, id, plot, embarked);
-            moved_carrier |= relocate_unit(rules, game, peer, plot, peer_embarked);
-            events.extend([expelled.to_owned(), expelled.to_owned()]);
-            displaced.remove(&peer);
-        } else if let Some((plot, embarked)) = nearest(game, origin, |plot| {
+            let members: Vec<_> = group.members().collect();
+            if members
+                .iter()
+                .all(|member| *member == id || displaced.contains(member))
+            {
+                let landing = nearest(game, origin, |plot| {
+                    let landed: Vec<_> = members
+                        .iter()
+                        .map(|&member| legal_landing(rules, game, &loss, member, plot))
+                        .collect::<Option<_>>()?;
+                    let anchor = game.units.get(group.anchor)?;
+                    let companions = group
+                        .companions
+                        .iter()
+                        .zip(&landed[1..])
+                        .map(|(&peer, &embarked)| (game.units.get(peer).unwrap(), embarked));
+                    tactics::compatible_escort_members(rules, anchor, landed[0], companions)
+                        .then_some(landed)
+                });
+                if let Some((plot, landed)) = landing {
+                    for (member, embarked) in members.into_iter().zip(landed) {
+                        moved_carrier |= relocate_unit(rules, game, member, plot, embarked);
+                        displaced.remove(&member);
+                        events.push(expelled.into());
+                    }
+                    continue;
+                }
+            }
+            individual.extend(members);
+        }
+        if let Some((plot, embarked)) = nearest(game, origin, |plot| {
             legal_landing(rules, game, &loss, id, plot)
         }) {
-            if tactics::escort(game, id).is_some() {
-                tactics::detach_unit(rules, game, id);
-            }
+            tactics::detach_unit(rules, game, id);
             moved_carrier |= relocate_unit(rules, game, id, plot, embarked);
             events.push(expelled.into());
         } else {

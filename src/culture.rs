@@ -702,6 +702,11 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::PlaceProduct { city, to } => place_product(game, actor, city, to),
         Command::TransferPerson { person, city } => {
             let plot = transfer_person_destination(rules, game, person, city).unwrap();
+            if let PersonLocation::Unit(unit) =
+                game.systems.culture.people[person as usize].location
+            {
+                crate::tactics::detach_unit(rules, game, unit);
+            }
             move_person_to(game, person, plot, crate::MovementPoints::ZERO);
         }
         Command::MovePerson { person, to } => {

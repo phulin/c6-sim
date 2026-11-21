@@ -200,7 +200,7 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             }
             "embolon" | "line_of_battle" if sea => 7,
             "reinforced_hull" if !ctx.attacking && ctx.method.is_ranged() => 10,
-            "convoy" if escort(game, id).is_some() || formation(game, id) > 1 => 10,
+            "convoy" if is_escorted(game, id) || formation(game, id) > 1 => 10,
             "creeping_attack" if class == Some(UnitClass::NavalRaider) => 14,
             "bombardment" if ctx.attacking && ctx.site().is_some() => 7,
             "preparatory_fire" if ctx.attacking && land => 7,
@@ -619,18 +619,13 @@ pub fn on_naval_kill(game: &mut Game, id: UnitId, victim_strength: i32) {
 }
 
 pub fn escort_movement(rules: &Ruleset, game: &Game, id: UnitId, base: i32) -> i32 {
-    let Some(other) = escort(game, id) else {
-        return base;
-    };
-    if !has(game, other, "escort_mobility") {
-        return base;
-    }
-    game.units
-        .get(other)
-        .and_then(|u| rules.units.get(&u.kind))
-        .map_or(base, |d| {
-            base.max(d.movement + movement_bonus(rules, game, other))
+    movement_participants(game, id)
+        .filter(|&other| other != id && has(game, other, "escort_mobility"))
+        .filter_map(|other| {
+            let definition = rules.units.get(&game.units.get(other)?.kind)?;
+            Some(definition.movement + movement_bonus(rules, game, other))
         })
+        .fold(base, i32::max)
 }
 pub fn on_kill(rules: &Ruleset, game: &mut Game, id: UnitId, victim: &Unit) {
     if let Some(killer) = game.units.get(id).cloned() {

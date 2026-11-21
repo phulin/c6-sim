@@ -744,6 +744,11 @@ pub(super) fn apply(
             u.mark_activity();
             u.movement = crate::MovementPoints::ZERO;
             u.attacks_remaining = 0;
+            if crate::tactics::is_escorted(game, unit)
+                && crate::tactics::active_escort(rules, game, unit).is_none()
+            {
+                crate::tactics::detach_unit(rules, game, unit);
+            }
             crate::tactics::on_unit_created(rules, game, unit);
             crate::query::reconcile_escort_allowances(rules, game, previous);
             crate::diplomacy::on_unit_acquired(rules, game, actor, plan.target);
@@ -776,50 +781,34 @@ pub(super) fn apply_move(
 ) {
     let MovementAttempt { unit, from, to } = *attempt;
     match plan {
-        query::movement::StepPlan::Move {
-            remaining,
-            allowance,
-            escort,
-            embarked,
-        } => {
-            let u = game.units.get_mut(unit).unwrap();
-            u.mark_activity();
-            u.plot = to;
-            u.movement = remaining;
-            u.movement_start = allowance;
-            u.fortified = false;
-            u.fortified_turns = 0;
-            u.standing_order = crate::model::StandingOrder::None;
-            u.embarked = embarked;
-            if let Some((other, remaining, allowance)) = escort {
-                crate::tactics::move_escort(rules, game, other, to, remaining);
-                if let Some(peer) = game.units.get_mut(other) {
-                    peer.movement_start = allowance;
-                }
+        query::movement::StepPlan::Move { member, companions } => {
+            let steps = || std::iter::once(&member).chain(&companions);
+            for step in steps() {
+                crate::tactics::place_moving_unit(game, step.id, to, step.remaining, step.embarked);
+                game.units.get_mut(step.id).unwrap().movement_start = step.allowance;
             }
-            events.extend(crate::tactics::on_unit_enter(rules, game, unit));
-            crate::geography::unit_moved(rules, game, unit);
+            for step in steps() {
+                events.extend(crate::tactics::on_unit_enter(rules, game, step.id));
+                crate::geography::unit_moved(rules, game, step.id);
+                let actual_to = game.units.get(step.id).map_or(to, |u| u.plot);
+                emit_game_event(
+                    game,
+                    GameEvent::UnitMoved {
+                        actor,
+                        unit: step.id,
+                        from,
+                        to: actual_to,
+                    },
+                );
+            }
             crate::religion::on_unit_moved(rules, game);
-            let actual_to = game.units.get(unit).map_or(to, |u| u.plot);
-            emit_game_event(
-                game,
-                GameEvent::UnitMoved {
-                    actor,
-                    unit,
-                    from,
-                    to: actual_to,
-                },
-            );
             events.push(format!("Unit {} moved to {}", unit.0, to.0));
         }
-        query::movement::StepPlan::Stop { escort } => {
-            game.units.get_mut(unit).unwrap().mark_activity();
-            game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
-            if let Some(other) = escort
-                && let Some(peer) = game.units.get_mut(other)
-            {
-                peer.mark_activity();
-                peer.movement = crate::MovementPoints::ZERO;
+        query::movement::StepPlan::Stop { companions } => {
+            for id in std::iter::once(unit).chain(companions) {
+                let member = game.units.get_mut(id).unwrap();
+                member.mark_activity();
+                member.movement = crate::MovementPoints::ZERO;
             }
             crate::visibility::reveal_attempted_plot(rules, game, actor, to);
             events.push(format!("Unit {} movement stopped at {}", unit.0, to.0));
@@ -1118,8 +1107,10 @@ fn combat(
 ) {
     let attacker = game.units.get(id).unwrap().clone();
     // Retain the original relationship and budget before any encounter effects.
-    let advancing_escort = crate::tactics::reciprocal_escort(rules, game, id)
-        .map(|peer| (peer, game.units.get(peer).unwrap().movement));
+    let advancing_escort: Vec<_> = crate::tactics::movement_participants(game, id)
+        .skip(1)
+        .map(|peer| (peer, game.units.get(peer).unwrap().movement))
+        .collect();
     let attacking_killer = super::defeat::Killer::attack(game, id);
     let defending_killer = match target {
         AttackTarget::Unit(t) => super::defeat::Killer::unit(game, t),
@@ -1326,7 +1317,7 @@ fn combat(
                 super::defeat::resolve(rules, game, t, &attacking_killer, events);
                 advance = true;
             } else if let crate::tactics::Knockback::Retreat(to) = knockback {
-                combat_displace(rules, game, t, to, None, events);
+                combat_displace(rules, game, t, to, &[], events);
                 advance = true;
                 events.push(format!("Unit {} retreated to {}", t.0, to.0));
             }
@@ -1490,7 +1481,7 @@ fn combat(
         })
     {
         // A successful military capture can fill the defeated unit's slot.
-        combat_displace(rules, game, id, plot, advancing_escort, events);
+        combat_displace(rules, game, id, plot, &advancing_escort, events);
     }
     // Capturing the final city eliminates the defender and removes its remaining armies.
     if game
@@ -1507,52 +1498,32 @@ fn combat(
     }
     events.push(format!("Attack dealt {damage}; retaliation {retaliation}"));
 }
-/// Retreat detaches its defender; an advancing attacker retains its original
-/// companion only when that companion can legally enter the vacated destination.
+/// A retreat detaches the defender. Automatic advance carries its original
+/// formation when every member can enter the vacated destination.
 fn combat_displace(
     rules: &Ruleset,
     game: &mut Game,
     id: UnitId,
     to: PlotId,
-    advancing_escort: Option<(UnitId, crate::MovementPoints)>,
+    advancing_escort: &[(UnitId, crate::MovementPoints)],
     events: &mut Vec<String>,
 ) {
     let from = game.units.get(id).unwrap().plot;
     let actor = game.units.get(id).unwrap().owner;
-    let following = advancing_escort.and_then(|(peer, original_budget)| {
-        if crate::tactics::reciprocal_escort(rules, game, id) != Some(peer)
-            || !query::can_enter(rules, game, peer, to)
-        {
-            return None;
-        }
-        // Embark/disembark transitions must leave a valid formation, including
-        // naval escorts at land city tiles and robots that never embark.
-        let at_destination = |member| {
-            let mut unit = game.units.get(member).unwrap().clone();
-            unit.plot = to;
-            unit.embarked =
-                crate::bridges::embarked_after(rules, game, game.units.get(member).unwrap(), to);
-            unit
-        };
-        if !crate::tactics::escort_compatible(rules, &at_destination(id), &at_destination(peer)) {
-            return None;
-        }
-        // Use shared terrain/transition pricing after the defender vacates its
-        // slot. Automatic advance may exhaust a companion, never refill it.
-        let cost = query::movement_cost(rules, game, peer, to).ok()?;
-        let budget = game.units.get(peer)?.movement.min(original_budget);
-        Some((peer, budget.spend(cost)))
-    });
+    let following = (!advancing_escort.is_empty())
+        .then(|| combat_followers(rules, game, id, to, advancing_escort))
+        .flatten();
     if following.is_none() {
         crate::tactics::detach_unit(rules, game, id);
     }
     let movement = game.units.get(id).unwrap().movement;
     crate::tactics::move_escort(rules, game, id, to, movement);
-    if let Some((peer, remaining)) = following {
+    let following = following.unwrap_or_default();
+    for &(peer, remaining) in &following {
         crate::tactics::move_escort(rules, game, peer, to, remaining);
     }
-    // Move both linked members before callbacks inspect authoritative positions.
-    for member in std::iter::once(id).chain(following.map(|(peer, _)| peer)) {
+    // Commit every position before pending entry effects inspect the group.
+    for member in std::iter::once(id).chain(following.into_iter().map(|(peer, _)| peer)) {
         events.extend(crate::tactics::on_unit_enter(rules, game, member));
         crate::geography::unit_moved(rules, game, member);
         let actual_to = game.units.get(member).map_or(to, |unit| unit.plot);
@@ -1567,6 +1538,48 @@ fn combat_displace(
         );
     }
     crate::religion::on_unit_moved(rules, game);
+}
+
+fn combat_followers(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+    original: &[(UnitId, crate::MovementPoints)],
+) -> Option<Vec<(UnitId, crate::MovementPoints)>> {
+    let group = crate::tactics::active_escort(rules, game, id)?;
+    if !group
+        .members()
+        .filter(|&member| member != id)
+        .eq(original.iter().map(|&(peer, _)| peer))
+        || original
+            .iter()
+            .any(|&(peer, _)| !query::can_enter(rules, game, peer, to))
+    {
+        return None;
+    }
+    let landing = |member| {
+        let unit = game.units.get(member).unwrap();
+        (unit, crate::bridges::embarked_after(rules, game, unit, to))
+    };
+    let (anchor, embarked) = landing(group.anchor);
+    if !crate::tactics::compatible_escort_members(
+        rules,
+        anchor,
+        embarked,
+        group.companions.iter().copied().map(landing),
+    ) {
+        return None;
+    }
+    // Automatic advance can exhaust a companion; it never restores movement.
+    let cost = query::movement_cost(rules, game, id, to).ok()?;
+    original
+        .iter()
+        .map(|&(peer, original_budget)| {
+            let budget = game.units.get(peer)?.movement.min(original_budget);
+            Some((peer, budget.spend(cost)))
+        })
+        .collect()
 }
 pub(super) fn assign_citizens(rules: &Ruleset, game: &mut Game, city: CityId) {
     crate::city_economy::assign_citizens(rules, game, city);

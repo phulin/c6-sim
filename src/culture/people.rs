@@ -2548,6 +2548,9 @@ pub fn on_hostile_person_entry_on_surface(
     let mut events = vec![];
     for (index, owner) in affected {
         if let Some(to) = retreat_destination(game, owner, plot) {
+            if let PersonLocation::Unit(unit) = game.systems.culture.people[index].location {
+                crate::tactics::detach_unit(rules, game, unit);
+            }
             move_person_to(game, index as u32, to, crate::MovementPoints::ZERO);
             events.push(format!(
                 "great person {} retreated",
@@ -2581,6 +2584,7 @@ pub fn on_hostile_person_entry_on_surface(
         .collect();
     for (id, owner) in prophets {
         if let Some(to) = retreat_destination(game, owner, plot) {
+            crate::tactics::detach_unit(rules, game, id);
             let unit = game.units.get_mut(id).unwrap();
             unit.mark_activity();
             unit.plot = to;

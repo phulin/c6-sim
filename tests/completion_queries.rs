@@ -767,13 +767,16 @@ fn escorts_use_both_derived_speeds_and_both_terrain_costs() {
         movement: c6_sim::MovementPoints::from_whole(2),
         ..Default::default()
     });
-    game.systems.tactics.units.entry(scout).or_default().escort = Some(builder);
+    game.systems.tactics.units.entry(scout).or_default().escort =
+        Some(c6_sim::tactics::EscortMembership::Anchor {
+            companions: vec![builder],
+        });
     game.systems
         .tactics
         .units
         .entry(builder)
         .or_default()
-        .escort = Some(scout);
+        .escort = Some(c6_sim::tactics::EscortMembership::Companion { anchor: scout });
     assert_eq!(
         query::unit_stats(&rules, &game, scout).unwrap().movement,
         c6_sim::MovementPoints::from_whole(2)

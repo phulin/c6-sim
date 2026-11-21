@@ -305,8 +305,12 @@ fn captured_carrier_loses_original_aircraft_and_detaches_escort() {
     );
     let companion = unit(&mut g, 1, "builder", plot, 100);
     g.units.get_mut(companion).unwrap().embarked = true;
-    g.systems.tactics.units.entry(b).or_default().escort = Some(companion);
-    g.systems.tactics.units.entry(companion).or_default().escort = Some(b);
+    g.systems.tactics.units.entry(b).or_default().escort =
+        Some(c6_sim::tactics::EscortMembership::Anchor {
+            companions: vec![companion],
+        });
+    g.systems.tactics.units.entry(companion).or_default().escort =
+        Some(c6_sim::tactics::EscortMembership::Companion { anchor: b });
     let mut s = Simulator {
         rules: Arc::new(r),
         game: g,
@@ -367,8 +371,12 @@ fn military_escort(g: &mut Game, ship: UnitId) -> UnitId {
     let plot = g.units.get(ship).unwrap().plot;
     let companion = unit(g, 1, "warrior", plot, 100);
     g.units.get_mut(companion).unwrap().embarked = true;
-    g.systems.tactics.units.entry(ship).or_default().escort = Some(companion);
-    g.systems.tactics.units.entry(companion).or_default().escort = Some(ship);
+    g.systems.tactics.units.entry(ship).or_default().escort =
+        Some(c6_sim::tactics::EscortMembership::Anchor {
+            companions: vec![companion],
+        });
+    g.systems.tactics.units.entry(companion).or_default().escort =
+        Some(c6_sim::tactics::EscortMembership::Companion { anchor: ship });
     companion
 }
 

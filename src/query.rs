@@ -590,24 +590,11 @@ pub struct UnitStats {
 }
 pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats> {
     let mut own = unescorted_unit_stats(rules, game, id)?;
-    if let Some(peer) = crate::tactics::reciprocal_escort(rules, game, id)
-        && let Some(other) = unescorted_unit_stats(rules, game, peer)
-    {
-        let mobility = |id| {
-            crate::tactics::has(game, id, "escort_mobility")
-                || game
-                    .units
-                    .get(id)
-                    .and_then(|u| rules.units.get(&u.kind))
-                    .is_some_and(|d| d.escort_mobility)
-        };
-        own.movement = match (mobility(id), mobility(peer)) {
-            (true, true) => own.movement.max(other.movement),
-            (true, false) => own.movement,
-            (false, true) => other.movement,
-            (false, false) => own.movement.min(other.movement),
-        };
-    }
+    own.movement =
+        crate::tactics::escort_movement_allowance(rules, game, id, own.movement, |member| {
+            unescorted_unit_stats(rules, game, member)
+                .map_or(crate::MovementPoints::ZERO, |other| other.movement)
+        });
     Some(own)
 }
 
@@ -643,8 +630,7 @@ pub(crate) fn escort_allowances(
     game: &Game,
     id: UnitId,
 ) -> Vec<(UnitId, crate::MovementPoints)> {
-    std::iter::once(id)
-        .chain(crate::tactics::escort(game, id))
+    crate::tactics::movement_participants(game, id)
         .filter_map(|member| unit_stats(rules, game, member).map(|s| (member, s.movement)))
         .collect()
 }

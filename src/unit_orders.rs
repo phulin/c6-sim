@@ -43,11 +43,15 @@ pub(crate) fn validate_move_to(
 }
 
 pub(crate) fn set_route(game: &mut Game, id: UnitId, order: StandingOrder) {
-    if let Some(peer) = crate::tactics::escort(game, id)
-        && let Some(unit) = game.units.get_mut(peer)
-        && unit.standing_order.automates_movement()
-    {
-        unit.resume_attention();
+    let companions: Vec<_> = crate::tactics::movement_participants(game, id)
+        .skip(1)
+        .collect();
+    for peer in companions {
+        if let Some(unit) = game.units.get_mut(peer)
+            && unit.standing_order.automates_movement()
+        {
+            unit.resume_attention();
+        }
     }
     game.units.get_mut(id).unwrap().standing_order = order;
 }

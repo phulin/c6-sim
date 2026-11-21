@@ -15,12 +15,12 @@ Removal uses `None`, rather than a zero-valued installed bonus.
 A pure `readiness::movement_allowance` calculation assigns the budget on player
 activation and fresh unit deployment. It combines continuous movement, installed
 conditional readiness and the existing start-dependent policies, then applies
-reciprocal escort limits/mobility sharing. Ordinary escorts use the smaller budget;
-a mobility provider lends its budget. Assignment records `movement_start`, so
+Escort Formation limits and mobility sharing. A formation uses its lowest
+individual allowance or the highest allowance from an Escort Mobility provider. Assignment records `movement_start`, so
 leaving the qualifying tile does not retract movement, and entering one does not
 grant movement. Observation/legal-action generation sees the recorded budget;
 continuous `unit_stats` does not acquire a terrain-dependent bonus. The helper
-reads local tile and diplomatic state and at most one escort; it draws no RNG.
+reads local tile and diplomatic state for the formation members and draws no RNG.
 
 Public rule descriptions establish Maryannu movement four when beginning on open
 terrain and Berserker movement four when beginning in enemy territory:

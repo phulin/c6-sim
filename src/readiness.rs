@@ -62,27 +62,15 @@ fn individual_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> MovementPoi
         ))
 }
 
-/// Assign a fresh activation/deployment allowance, respecting reciprocal escort
-/// limits and installed mobility sharing. Does not read spent/historical budgets.
+/// Assign a fresh activation/deployment allowance, respecting formation pace
+/// and installed mobility sharing. Does not read spent/historical budgets.
 /// Call only at readiness boundaries; movement keeps `movement_start` unchanged.
 pub fn movement_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> MovementPoints {
-    let own = individual_allowance(rules, game, id);
-    let Some(peer) = crate::tactics::reciprocal_escort(rules, game, id) else {
-        return own;
-    };
-    let other = individual_allowance(rules, game, peer);
-    let mobility = |member| {
-        crate::tactics::has(game, member, "escort_mobility")
-            || game
-                .units
-                .get(member)
-                .and_then(|u| rules.units.get(&u.kind))
-                .is_some_and(|d| d.escort_mobility)
-    };
-    match (mobility(id), mobility(peer)) {
-        (true, true) => own.max(other),
-        (true, false) => own,
-        (false, true) => other,
-        (false, false) => own.min(other),
-    }
+    crate::tactics::escort_movement_allowance(
+        rules,
+        game,
+        id,
+        individual_allowance(rules, game, id),
+        |member| individual_allowance(rules, game, member),
+    )
 }

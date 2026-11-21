@@ -86,13 +86,13 @@ impl<'a> Network<'a> {
         })
     }
 
-    fn ready(&self, rules: &Ruleset, id: UnitId) -> Option<(&Unit, UnitClass, Option<UnitId>)> {
-        let (unit, escort) = match self.view {
+    fn ready(&self, rules: &Ruleset, id: UnitId) -> Option<(&Unit, UnitClass)> {
+        let unit = match self.view {
             View::Game(game) => {
                 if tactics::unit_pending(game, id) || trade::is_active_trader(game, id) {
                     return None;
                 }
-                (game.units.get(id)?, tactics::escort(game, id))
+                game.units.get(id)?
             }
             View::Observation(o) => {
                 let tactics = o.domains.tactics.as_ref()?;
@@ -106,14 +106,12 @@ impl<'a> Network<'a> {
                 {
                     return None;
                 }
-                let unit = o
-                    .units
+                o.units
                     .iter()
                     .find(|(other, _)| *other == id)?
                     .1
                     .owned
-                    .as_ref()?;
-                (unit, tactics.units.get(&id).and_then(|s| s.escort))
+                    .as_ref()?
             }
         };
         let def = rules.units.get(&unit.kind)?;
@@ -128,7 +126,7 @@ impl<'a> Network<'a> {
             && !unit.embarked
             && unit.kind != "spy"
             && def.domain == Domain::Land)
-            .then_some((unit, def.class, escort))
+            .then_some((unit, def.class))
     }
 
     fn landing_known(&self, plot: PlotId) -> bool {
@@ -198,7 +196,7 @@ impl<'a> Network<'a> {
         airport: DistrictId,
         plot: PlotId,
     ) -> Result<Assessment, &'static str> {
-        let (mover, class, escort) = self
+        let (mover, class) = self
             .ready(rules, unit)
             .ok_or("airlift requires a ready land unit")?;
         let destination = self
@@ -217,18 +215,30 @@ impl<'a> Network<'a> {
                 "airlift requires a visible, passable landing tile at or next to the destination Aerodrome or City Center",
             );
         }
+        let units = match self.view {
+            View::Game(game) => &game.systems.tactics.units,
+            View::Observation(o) => {
+                &o.domains
+                    .tactics
+                    .as_ref()
+                    .ok_or("airlift requires escort facts")?
+                    .units
+            }
+        };
         let mut plan = Assessment {
             from: mover.plot,
             unit,
             class,
-            escort: None,
+            companions: Vec::new(),
         };
-        if let Some(peer) = escort {
-            let (_, peer_class, _) = self
-                .ready(rules, peer)
-                .filter(|(other, _, linked)| other.plot == mover.plot && *linked == Some(unit))
-                .ok_or("airlift requires both escorted units to be ready land units")?;
-            plan.escort = Some((peer, peer_class));
+        if let Some(group) = tactics::escort_group_from(units, unit)? {
+            for peer in group.members().filter(|&peer| peer != unit) {
+                let (_, peer_class) = self
+                    .ready(rules, peer)
+                    .filter(|(other, _)| other.plot == mover.plot)
+                    .ok_or("airlift requires all escort members to be ready land units")?;
+                plan.companions.push((peer, peer_class));
+            }
         }
         if plan
             .members()
@@ -245,7 +255,7 @@ impl<'a> Network<'a> {
         }
         let mut commands = Vec::new();
         for unit in units {
-            let Some((mover, _, _)) = self.ready(rules, unit) else {
+            let Some((mover, _)) = self.ready(rules, unit) else {
                 continue;
             };
             let departure: BTreeSet<_> = self
@@ -279,12 +289,12 @@ struct Assessment {
     from: PlotId,
     unit: UnitId,
     class: UnitClass,
-    escort: Option<(UnitId, UnitClass)>,
+    companions: Vec<(UnitId, UnitClass)>,
 }
 
 impl Assessment {
     fn members(&self) -> impl Iterator<Item = (UnitId, UnitClass)> {
-        std::iter::once((self.unit, self.class)).chain(self.escort)
+        std::iter::once((self.unit, self.class)).chain(self.companions.iter().copied())
     }
 }
 
@@ -317,13 +327,13 @@ pub(crate) struct Plan {
     from: PlotId,
     plot: PlotId,
     unit: UnitId,
-    escort: Option<UnitId>,
+    companions: Vec<UnitId>,
     blocked: bool,
 }
 
 impl Plan {
     fn members(&self) -> impl Iterator<Item = UnitId> {
-        std::iter::once(self.unit).chain(self.escort)
+        std::iter::once(self.unit).chain(self.companions.iter().copied())
     }
 }
 
@@ -364,7 +374,11 @@ pub(crate) fn prepare(
         from: assessment.from,
         plot,
         unit,
-        escort: assessment.escort.map(|(id, _)| id),
+        companions: assessment
+            .companions
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect(),
         blocked,
     })
 }

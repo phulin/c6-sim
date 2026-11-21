@@ -962,6 +962,7 @@ fn grant_unit_abilities(rules: &Ruleset, game: &mut Game, unit: UnitId, entered:
                 let far = candidates.len().div_ceil(4);
                 if far > 0 {
                     let n = game.rng.gameplay.below(far as u32).unwrap();
+                    crate::tactics::detach_unit(rules, game, unit);
                     game.units.get_mut(unit).unwrap().mark_activity();
                     game.units.get_mut(unit).unwrap().plot = candidates[n as usize];
                 }

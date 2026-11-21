@@ -1510,7 +1510,7 @@ fn airlift_covers_both_city_center_neighborhoods_without_duplicate_orders() {
 }
 
 #[test]
-fn airlift_is_discovered_and_transports_a_linked_land_pair_with_fractional_movement() {
+fn airlift_is_discovered_and_transports_a_linked_land_formation_with_fractional_movement() {
     use c6_sim::{
         MovementPoints,
         engine::{GameEvent, Simulator},
@@ -1521,6 +1521,7 @@ fn airlift_is_discovered_and_transports_a_linked_land_pair_with_fractional_movem
     let destination = airport(&mut g, 0, 8, 9);
     let soldier = unit(&mut g, 0, "warrior", 0);
     let civilian = unit(&mut g, 0, "builder", 0);
+    let support = unit(&mut g, 0, "battering_ram", 0);
     let fighter = unit(&mut g, 0, "fighter", 9);
     air::reconcile(&r, &mut g);
     tactics::apply(
@@ -1530,6 +1531,15 @@ fn airlift_is_discovered_and_transports_a_linked_land_pair_with_fractional_movem
         tactics::Command::LinkEscort {
             military: soldier,
             civilian,
+        },
+    );
+    tactics::apply(
+        &r,
+        &mut g,
+        PlayerId(0),
+        tactics::Command::LinkEscort {
+            military: soldier,
+            civilian: support,
         },
     );
     let actor = PlayerId(0);
@@ -1552,10 +1562,10 @@ fn airlift_is_discovered_and_transports_a_linked_land_pair_with_fractional_movem
     assert!(airlift_advertised(&r, &g, &order));
     assert!(air::legal_commands(&r, &g, actor).contains(&order));
 
-    // Both moves emit the ordinary semantic event and leave aircraft in place.
+    // All moves emit the ordinary semantic event and leave aircraft in place.
     let mut direct = g.clone();
     air::apply(&r, &mut direct, actor, order.clone());
-    for mover in [soldier, civilian] {
+    for mover in [soldier, civilian, support] {
         assert!(direct.flow.pending_events.iter().any(|event| {
             matches!(event, GameEvent::UnitMoved { unit, from: PlotId(0), to: PlotId(9), .. } if *unit == mover)
         }));
@@ -1568,13 +1578,16 @@ fn airlift_is_discovered_and_transports_a_linked_land_pair_with_fractional_movem
         game: g,
     };
     sim.execute(actor, order).unwrap();
-    for (id, other) in [(soldier, civilian), (civilian, soldier)] {
+    for id in [soldier, civilian, support] {
         let unit = sim.game.units.get(id).unwrap();
         assert_eq!(unit.plot, PlotId(9));
         assert_eq!(unit.movement, MovementPoints::ZERO);
         assert!(unit.needs_orders() && !unit.fortified && !unit.embarked);
         assert_eq!(unit.fortified_turns, 0);
-        assert_eq!(tactics::escort(&sim.game, id), Some(other));
+        assert_eq!(
+            tactics::escort_members(&sim.game, id),
+            vec![soldier, civilian, support]
+        );
     }
     assert_eq!(sim.game.units.get(fighter).unwrap().plot, PlotId(9));
     assert_eq!(sim.game.rng, rng);
