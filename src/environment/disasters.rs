@@ -1,4 +1,83 @@
 use super::*;
+
+/// Setup level for naturally scheduled disasters. The saved representation
+/// matches the 0–4 setup scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+#[repr(u8)]
+pub enum DisasterIntensity {
+    Minimal = 0,
+    Light = 1,
+    #[default]
+    Moderate = 2,
+    Heavy = 3,
+    Hyperreal = 4,
+}
+
+impl TryFrom<u8> for DisasterIntensity {
+    type Error = &'static str;
+
+    fn try_from(level: u8) -> Result<Self, Self::Error> {
+        match level {
+            0 => Ok(Self::Minimal),
+            1 => Ok(Self::Light),
+            2 => Ok(Self::Moderate),
+            3 => Ok(Self::Heavy),
+            4 => Ok(Self::Hyperreal),
+            _ => Err("Disaster Intensity must be an integer from 0 to 4"),
+        }
+    }
+}
+
+impl From<DisasterIntensity> for u8 {
+    fn from(intensity: DisasterIntensity) -> Self {
+        intensity as Self
+    }
+}
+
+impl std::str::FromStr for DisasterIntensity {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        value
+            .parse::<u8>()
+            .map_err(|_| "Disaster Intensity must be an integer from 0 to 4")?
+            .try_into()
+    }
+}
+
+impl DisasterIntensity {
+    pub(crate) fn is_moderate(&self) -> bool {
+        *self == Self::Moderate
+    }
+
+    pub(super) fn base_chance(self) -> u32 {
+        match self {
+            Self::Minimal => 2,
+            Self::Light => 5,
+            Self::Moderate => 8,
+            Self::Heavy => 12,
+            Self::Hyperreal => 16,
+        }
+    }
+
+    pub(super) fn roll_severity(self, rng: &mut crate::rng::Rng) -> u32 {
+        let (mild, up_to_medium) = match self {
+            Self::Minimal => (9, 11),
+            Self::Light => (6, 10),
+            // Preserve the original bounded draw for existing games.
+            Self::Moderate => return rng.below(3).unwrap() + 1,
+            Self::Heavy => (2, 6),
+            Self::Hyperreal => (1, 4),
+        };
+        match rng.below(12).unwrap() {
+            roll if roll < mild => 1,
+            roll if roll < up_to_medium => 2,
+            _ => 3,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ActiveWeather {
     pub kind: DisasterKind,

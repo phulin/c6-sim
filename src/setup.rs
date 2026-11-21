@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 mod game_speed;
 mod map_profiles;
+pub use crate::environment::DisasterIntensity;
 pub use game_speed::GameSpeed;
 pub use map_profiles::MapProfile;
 
@@ -16,6 +17,8 @@ pub struct GameConfig {
     pub map_profile: MapProfile,
     #[serde(default, skip_serializing_if = "GameSpeed::is_standard")]
     pub game_speed: GameSpeed,
+    #[serde(default, skip_serializing_if = "DisasterIntensity::is_moderate")]
+    pub disaster_intensity: DisasterIntensity,
     #[serde(default)]
     pub max_religions: Option<u32>,
     pub seed: u64,
@@ -42,6 +45,7 @@ impl Default for GameConfig {
             map_size: crate::model::MapSize::Standard,
             map_profile: MapProfile::default(),
             game_speed: GameSpeed::default(),
+            disaster_intensity: DisasterIntensity::default(),
             max_religions: None,
             seed: 1,
             width: 36,
@@ -434,6 +438,7 @@ pub fn new_game_with_roster(
     if config.game_speed != GameSpeed::Standard {
         game.systems.environment.speed_percent = config.game_speed.percent();
     }
+    game.systems.environment.disaster_intensity = config.disaster_intensity;
     game.systems.culture.corporations.enabled = config.monopolies_and_corporations;
     for (i, start) in starts.iter().enumerate() {
         let major = (i as u32) < config.major_players;

@@ -12,6 +12,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 const HELP: &str = "c6-sim: approximate Civilization-inspired self-play\n\
 Usage: c6-sim [--seed N] [--turns N] [--width N] [--height N]\n\
               [--game-speed online|quick|standard|epic|marathon]\n\
+              [--disaster-intensity 0|1|2|3|4]\n\
               [--map-profile continents|pangaea|island-plates]\n\
               [--map-size duel|tiny|small|standard|large|huge] [--max-religions N]\n\
               [--players N] [--city-states N] [--barbarians true|false] [--tribal-villages true|false]\n\
@@ -24,6 +25,8 @@ Major players use placeholder random policies; NPCs use simple deliberate strate
 --json emits a summary; --save writes the full versioned simulator snapshot.\n\
 --victories selects enabled conditions for a new game (default all).\n\
 TYPES is a comma-separated list of domination, science, culture, religious, diplomatic, score.\n\
+--disaster-intensity sets natural disaster frequency and severity for a new game.\n\
+Levels are 0 Minimal, 1 Light, 2 Moderate (default), 3 Heavy, and 4 Hyperreal.\n\
 --monopolies-and-corporations enables the optional mode for a new game.\n\
 --benchmark includes policy selection, observations, legal queries, and simulation.\n\
 This is an approximate standalone model; it does not load Civilization VI saves.";
@@ -78,6 +81,7 @@ fn parse() -> Result<Option<Args>, String> {
     let mut map_profile = None;
     let mut victory_conditions = None;
     let mut game_speed = None;
+    let mut disaster_intensity = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
@@ -87,6 +91,13 @@ fn parse() -> Result<Option<Args>, String> {
         match arg.as_str() {
             "--game-speed" => {
                 game_speed = Some(args.next().ok_or("missing game speed")?.parse()?);
+            }
+            "--disaster-intensity" => {
+                disaster_intensity = Some(
+                    args.next()
+                        .ok_or("missing value for --disaster-intensity")?
+                        .parse()?,
+                );
             }
             "--map-profile" => {
                 map_profile = Some(args.next().ok_or("missing map profile")?.parse()?);
@@ -194,6 +205,12 @@ fn parse() -> Result<Option<Args>, String> {
             return Err("--game-speed only applies to new games".into());
         }
         out.config.game_speed = speed;
+    }
+    if let Some(intensity) = disaster_intensity {
+        if out.load.is_some() {
+            return Err("--disaster-intensity only applies to new games".into());
+        }
+        out.config.disaster_intensity = intensity;
     }
     if let Some(profile) = map_profile {
         if out.load.is_some() {

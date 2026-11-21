@@ -16,7 +16,19 @@ Lowland level 1 floods at phase II and submerges at IV; level 2 floods at III an
 
 Floods, droughts, hurricanes, blizzards, sandstorms, tornadoes, forest fires, volcanoes and nuclear accidents have typed events, eligibility and deterministic affected plots. Floods follow connected river/floodplain tiles and fires follow connected Woods/Rainforest (bounded to twelve plots per event). Moving storms travel for three affected positions and dissipate when crossing their land/water boundary. Fire burns for three turns, destroys improvements, damages units and population, then adds food/production to regrown woodland. Drought disables affected yields for ten Standard-speed turns; Dams and Stepwells protect against the food-loss effect. Dam-protected floods retain half fertility, Egypt avoids flood damage, Liang protects infrastructure, Russian units avoid blizzards and Hojo's Japanese units avoid hurricanes. Enemies at war receive double applicable damage in Russian/Japanese territory. Rock-Hewn Churches can be pillaged but survive destruction. Volcanoes retain volcanic-soil metadata and use distinct public qualitative profiles for Vesuvius, Eyjafjallajökull and Kilimanjaro.
 
-Event occurrence (8% plus 2% per climate phase each round), candidate weighting, footprints, three-step paths, severity 1–3, damage amounts and fertility caps remain independent simulator rules. One gameplay chance draw occurs each round; success draws the candidate and severity. Reactor checks use their own documented gameplay draws; resolving an already selected disaster consumes no RNG. Map/policy streams remain untouched. At phase IV storms/floods cease fertilizing; phase V storms/droughts remove accumulated fertility. Persisted timers, active weather and RNG reproduce after snapshots.
+Set Disaster Intensity in new games with `--disaster-intensity 0|1|2|3|4` or `GameConfig.disaster_intensity`. Moderate is the default. Levels are stored as numbers in the snapshot's `game.systems.environment.disaster_intensity` field. An omitted field in a configuration or snapshot means Moderate and preserves the original simulator behavior. Loading a saved game uses its saved level. [Civilization Wiki setup options](https://civilization.fandom.com/wiki/Starting_a_new_game_(Civ6)#Basic_Settings) · [Disaster Intensity overview](https://civilization.fandom.com/wiki/Disaster_(Civ6)#Disaster_intensity)
+
+The simulator approximates intensity with these per-round chances to start a natural disaster and relative weights for its three severity levels.
+
+| Level | Base chance | Severity 1 / 2 / 3 weights |
+| --- | ---: | ---: |
+| 0 Minimal | 2% | 9 / 2 / 1 |
+| 1 Light | 5% | 6 / 4 / 2 |
+| 2 Moderate | 8% | 4 / 4 / 4 |
+| 3 Heavy | 12% | 2 / 4 / 6 |
+| 4 Hyperreal | 16% | 1 / 3 / 8 |
+
+Climate adds two percentage points per phase at every level. Carbon emissions still determine climate progression and sea rise. A round uses one gameplay chance draw, then one candidate and one severity draw if a disaster can start. Candidate weighting, footprints, paths, damage and fertility caps use the simulator's existing rules. Active weather keeps its original severity as it moves. Reactor accidents use their reactor-age checks, and direct disaster resolution uses the supplied severity without consuming RNG. The map and policy streams are independent of weather draws. At phase IV storms and floods cease fertilizing. At phase V storms and droughts remove accumulated fertility. Snapshots preserve timers, active weather and RNG. [2K Gathering Storm manual](https://cdn.2kgames.com/manuals/civilization-vi/gathering_storm/2KGMKT_CIV6_Gathering_Storm_PC_Online_Manual_V7_US.pdf) · [Civilization Support climate patch notes](https://support.civilization.com/hc/en-us/articles/37662702532499-Patch-Notes-April-2-2019)
 
 The twelve dedications have four legal choices in every eligible era:
 

@@ -126,6 +126,8 @@ pub enum Event {
 #[serde(default)]
 pub struct State {
     pub weather: Vec<ActiveWeather>,
+    #[serde(skip_serializing_if = "DisasterIntensity::is_moderate")]
+    pub disaster_intensity: DisasterIntensity,
     pub next_moment_event: u64,
     pub pending_unit_rewards: BTreeMap<PlayerId, Vec<String>>,
     pub co2_per_point: i32,
@@ -1039,14 +1041,16 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             era,
         });
     }
-    // Exactly one chance draw, then one candidate draw and one severity draw on success.
+    // One chance draw per round, then one candidate and one severity draw
+    // when a new natural disaster can start.
+    let intensity = game.systems.environment.disaster_intensity;
     let phase = game.systems.environment.climate_phase;
-    let chance = 8 + u32::from(phase) * 2;
+    let chance = intensity.base_chance() + u32::from(phase) * 2;
     if game.rng.gameplay.below(100).unwrap() < chance {
         let candidates = disaster_candidates(game);
         if let Some(index) = game.rng.gameplay.below(candidates.len() as u32) {
             let (kind, id) = candidates[index as usize];
-            let severity = game.rng.gameplay.below(3).unwrap() + 1;
+            let severity = intensity.roll_severity(&mut game.rng.gameplay);
             resolve_disaster(rules, game, kind, id, severity);
             if matches!(
                 kind,
