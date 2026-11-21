@@ -227,17 +227,6 @@ fn unit_gate(
     Ok(())
 }
 
-fn unit_recruitment(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    order: &UnitOrder,
-    continuing: bool,
-) -> Result<(), String> {
-    unit_gate(rules, game, city, order.as_str(), continuing)
-        .and_then(|()| crate::formation_production::gate(rules, game, city, order))
-}
-
 fn building_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(), String> {
     if crate::fortifications::wall_family(rules, kind) {
         if crate::fortifications::steel(game, game.cities.get(city).ok_or("unknown city")?.owner) {
@@ -297,10 +286,23 @@ fn city_facts<'a>(
         extra_specialty_districts: extra_specialty_districts(game, city),
         ..Default::default()
     };
+    // The observation catalog groups all formations of each unit kind.
+    let mut last_unit_gate = None::<(&str, Result<(), String>)>;
     for item in items {
         let key = match item {
             Production::Unit(k) => {
-                let recruitment = unit_recruitment(rules, game, city, k, continuing);
+                let kind = k.as_str();
+                let gate = match last_unit_gate {
+                    Some((previous, ref gate)) if previous == kind => gate,
+                    _ => {
+                        &last_unit_gate
+                            .insert((kind, unit_gate(rules, game, city, kind, continuing)))
+                            .1
+                    }
+                };
+                let recruitment = gate
+                    .clone()
+                    .and_then(|()| crate::formation_production::gate(rules, game, city, k));
                 let quote = recruitment.is_ok();
                 facts.unit_recruitment.insert(k.clone(), recruitment);
                 quote.then(|| PurchaseItem::Unit(k.clone()))
@@ -483,16 +485,19 @@ pub(crate) fn observe_facts_with_air_access(
         *occupied.entry(aircraft.base).or_insert(0) += 1;
     }
     let quotes = super::PurchaseQuotes::new(rules, game, actor);
+    let items = OnceCell::new();
     for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
-        let items: Vec<_> = rules
-            .units
-            .keys()
-            .flat_map(|k| crate::formation_production::orders(k))
-            .map(Production::Unit)
-            .chain(rules.buildings.keys().cloned().map(Production::Building))
-            .chain(rules.projects.keys().cloned().map(Production::Project))
-            .collect();
-        if let Some(mut city) = city_facts(&quotes, id, &items, false) {
+        let items = items.get_or_init(|| {
+            rules
+                .units
+                .keys()
+                .flat_map(|k| crate::formation_production::orders(k))
+                .map(Production::Unit)
+                .chain(rules.buildings.keys().cloned().map(Production::Building))
+                .chain(rules.projects.keys().cloned().map(Production::Project))
+                .collect::<Vec<_>>()
+        });
+        if let Some(mut city) = city_facts(&quotes, id, items, false) {
             city.district_purchase = district_purchase_terms(rules, game, id);
             city.air_deployment_plots = crate::air::recruitment_slots(
                 rules,
