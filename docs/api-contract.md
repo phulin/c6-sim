@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 35, matching installed definitions
-and mechanics revision 77. Older contracts reject explicitly. These JSON
+and mechanics revision 78. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -116,6 +116,9 @@ Loyalty in [cities protected by the Statue of Liberty](governors-citystates.md).
 
 Revision 77 adds the [Government Plaza adjacency contribution](government-plaza-lifecycle.md)
 to neighbouring districts through their current adjacency rules.
+
+Revision 78 sets [opening Loyalty after military capture](military-capture.md)
+when the city has a foreign founder.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
