@@ -643,7 +643,7 @@ fn jadwiga_holy_site_adjacency_is_already_executable() {
     sim.game.players.get_mut(POLAND).unwrap().leader = "trajan".into();
     assert_eq!(
         c6_sim::query::district_adjacency(&sim.rules, &sim.game, holy, "holy_site").faith,
-        50
+        0
     );
 }
 

@@ -7,7 +7,7 @@ use c6_sim::{
     modifier::{Condition, Effect, Modifier, Target},
     production::ConstructionStatus,
     query,
-    rules::Ruleset,
+    rules::{DistrictAdjacencyRule, DistrictAdjacencySource, Ruleset},
     setup::{GameConfig, new_game},
     yields::Yields,
 };
@@ -125,6 +125,11 @@ fn capability_defaults_serializes_and_custom_definitions_control_conversion() {
     let mut custom = legacy;
     custom.flight_culture_adjacency_tourism = true;
     custom.adjacency.culture = 200;
+    custom.adjacency_rules.push(DistrictAdjacencyRule {
+        source: DistrictAdjacencySource::District,
+        per: std::num::NonZeroU8::MIN,
+        percent: 100,
+    });
     r.districts.insert("custom".into(), custom);
     g.districts.get_mut(d).unwrap().kind = "custom".into();
     fly(&mut g, PlayerId(0));

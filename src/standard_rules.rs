@@ -10,6 +10,7 @@ mod units;
 
 use crate::rules::Ruleset;
 
+pub(crate) use districts::adjacency_rules as district_adjacency_rules;
 pub use improvements::yield_bonus as improvement_yield_bonus;
 
 /// Install after the compact baseline and before civilization/domain supplements.

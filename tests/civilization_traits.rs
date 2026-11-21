@@ -96,33 +96,33 @@ fn japanese_major_adjacency_and_unique_family_use_real_query_without_leaking() {
     g.players.get_mut(p).unwrap().civilization = "rome".into();
     assert_eq!(
         query::district_adjacency(&rules, &g, plot, "campus").science,
-        50
+        0
     );
     g.players.get_mut(p).unwrap().civilization = "netherlands".into();
     g.board.get_mut(plot).unwrap().river = true;
     assert_eq!(
         query::district_adjacency(&rules, &g, plot, "campus").science,
-        250
+        200
     );
     // Generic district-family rules also apply when a unique replacement inherits the family.
     g.players.get_mut(p).unwrap().civilization = "australia".into();
     g.board.get_mut(plot).unwrap().appeal = 4;
     assert_eq!(
         query::district_adjacency(&rules, &g, plot, "campus").science,
-        350
+        300
     );
     g.board.get_mut(plot).unwrap().appeal = 1;
     assert_eq!(c6_sim::geography::appeal(&rules, &g, plot), 2);
     assert_eq!(
         query::district_adjacency(&rules, &g, plot, "campus").science,
-        150
+        100
     );
     // Plot.appeal is a local modifier; the river supplies the remaining +1.
     g.board.get_mut(plot).unwrap().appeal = 0;
     assert_eq!(c6_sim::geography::appeal(&rules, &g, plot), 1);
     assert_eq!(
         query::district_adjacency(&rules, &g, plot, "campus").science,
-        50
+        0
     );
 }
 #[test]

@@ -691,16 +691,16 @@ pub fn validate_district(
 }
 
 pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base: Yields) -> Yields {
-    district_adjacency_with_contribution(r, g, plot, kind, base, 0)
+    district_adjacency_with_sources(r, g, plot, kind, base, None)
 }
 
-pub(crate) fn district_adjacency_with_contribution(
+pub(crate) fn district_adjacency_with_sources(
     r: &Ruleset,
     g: &Game,
     plot: PlotId,
     kind: &str,
     base: Yields,
-    contribution: i32,
+    sources: Option<crate::query::district_adjacency::OrdinaryAdjacency>,
 ) -> Yields {
     let Some(t) = g.board.get(plot) else {
         return base;
@@ -752,12 +752,17 @@ pub(crate) fn district_adjacency_with_contribution(
         }
     }
     if has(r, p, Trait::LithuanianUnion) && fam == "holy_site" {
-        out.faith += 50
-            * g.board
-                .neighbors(plot)
-                .iter()
-                .filter(|id| g.board.get(**id).is_some_and(|t| t.district.is_some()))
-                .count() as i32;
+        out.faith = out.faith.saturating_add(sources.map_or_else(
+            || {
+                50 * g
+                    .board
+                    .neighbors(plot)
+                    .iter()
+                    .filter(|id| g.board.get(**id).is_some_and(|t| t.district.is_some()))
+                    .count() as i32
+            },
+            |s| (s.districts * 100).saturating_sub(s.district_amount),
+        ));
     }
     if kind == "oppidum" {
         let ns: Vec<_> = g
@@ -801,7 +806,9 @@ pub(crate) fn district_adjacency_with_contribution(
             ..Yields::ZERO
         };
         if let Some(def) = r.districts.get(kind) {
-            out += def.adjacency.scale_percent(contribution);
+            out += def
+                .adjacency
+                .scale_percent(sources.map_or(0, |s| s.contribution));
         }
     }
     if kind == "suguba" {
@@ -833,10 +840,15 @@ pub(crate) fn district_adjacency_with_contribution(
         // Mines grant minor adjacency to every specialty district; ordinary district adjacency is removed.
         if let Some(def) = r.districts.get(kind) {
             let adjacent = g.board.neighbors(plot);
-            let districts = adjacent
-                .iter()
-                .filter(|id| g.board.get(**id).is_some_and(|t| t.district.is_some()))
-                .count() as i32;
+            let ordinary = sources.map_or_else(
+                || {
+                    50 * adjacent
+                        .iter()
+                        .filter(|id| g.board.get(**id).is_some_and(|t| t.district.is_some()))
+                        .count() as i32
+                },
+                |s| s.district_amount,
+            );
             let mines = adjacent
                 .iter()
                 .filter(|id| {
@@ -847,7 +859,9 @@ pub(crate) fn district_adjacency_with_contribution(
                     })
                 })
                 .count() as i32;
-            out += def.adjacency.scale_percent(50 * (mines - districts));
+            out += def
+                .adjacency
+                .scale_percent((50 * mines).saturating_sub(ordinary));
         }
     }
     out

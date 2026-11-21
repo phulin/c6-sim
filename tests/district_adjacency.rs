@@ -1,0 +1,372 @@
+use std::sync::Arc;
+
+use c6_sim::{
+    Command, Simulator,
+    geography::{self, NaturalWonder},
+    hex::{Board, Hex},
+    ids::{CityId, DistrictId, PlayerId, PlotId},
+    model::{City, District, Feature, Game, Improvement, Plot, Production, Terrain},
+    production::{self, ConstructionStatus},
+    query,
+    rules::{DistrictAdjacencySource, DistrictDef, Ruleset},
+    setup::{GameConfig, new_game},
+    yields::Yields,
+};
+
+const OWNER: PlayerId = PlayerId(0);
+
+fn fixture() -> (Ruleset, Game, CityId, PlotId, Vec<PlotId>) {
+    let rules = Ruleset::stock();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            width: 10,
+            height: 10,
+            major_players: 1,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.board = Board::new(10, 10, false, Plot::default());
+    game.systems.geography = Default::default();
+    game.units = Default::default();
+    let player = game.players.get_mut(OWNER).unwrap();
+    player.units.clear();
+    player.known_cliff_edges.clear();
+    player.civilization = "rome".into();
+    player.leader = "trajan".into();
+
+    let center = game.board.id_at(Hex { q: 1, r: 3 }).unwrap();
+    let plot = game.board.id_at(Hex { q: 3, r: 3 }).unwrap();
+    let city = add_city(&mut game, center);
+    game.players.get_mut(OWNER).unwrap().capital = Some(city);
+    claim(&mut game, city, plot);
+    let neighbors = game.board.neighbors(plot);
+    (rules, game, city, plot, neighbors)
+}
+
+fn claim(game: &mut Game, city: CityId, plot: PlotId) {
+    game.cities.get_mut(city).unwrap().territory.insert(plot);
+    game.board.get_mut(plot).unwrap().owner = Some(OWNER);
+}
+
+fn add_city(game: &mut Game, plot: PlotId) -> CityId {
+    let city = game.cities.insert(City {
+        owner: OWNER,
+        founder: OWNER,
+        plot,
+        population: 1,
+        amenities_bonus: 1,
+        hp: 200,
+        loyalty: 100,
+        ..City::default()
+    });
+    game.players.get_mut(OWNER).unwrap().cities.push(city);
+    game.board.get_mut(plot).unwrap().city = Some(city);
+    add_district(game, city, plot, "city_center");
+    city
+}
+
+fn add_district(game: &mut Game, city: CityId, plot: PlotId, kind: &str) -> DistrictId {
+    claim(game, city, plot);
+    let id = game.districts.insert(District {
+        city,
+        plot,
+        kind: kind.into(),
+        ..District::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(id);
+    game.board.get_mut(plot).unwrap().district = Some(id);
+    id
+}
+
+fn improve(game: &mut Game, plot: PlotId, kind: &str) {
+    game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: kind.into(),
+        pillaged: false,
+    });
+}
+
+#[test]
+fn campus_and_holy_site_count_their_own_features_and_separate_pairs() {
+    let (rules, mut game, city, plot, adjacent) = fixture();
+    let campus = |game: &Game| query::district_adjacency(&rules, game, plot, "campus").science;
+    let holy = |game: &Game| query::district_adjacency(&rules, game, plot, "holy_site").faith;
+    game.board.get_mut(adjacent[0]).unwrap().feature = Some(Feature::Rainforest);
+    game.board.get_mut(adjacent[1]).unwrap().feature = Some(Feature::Woods);
+    add_district(&mut game, city, adjacent[2], "commercial_hub");
+    assert_eq!((campus(&game), holy(&game)), (0, 0));
+
+    game.board.get_mut(adjacent[3]).unwrap().feature = Some(Feature::Woods);
+    improve(&mut game, adjacent[3], "lumber_mill");
+    assert_eq!((campus(&game), holy(&game)), (0, 100));
+
+    game.board.get_mut(adjacent[4]).unwrap().feature = Some(Feature::Rainforest);
+    let unfinished = add_district(&mut game, city, adjacent[5], "entertainment_complex");
+    game.districts.get_mut(unfinished).unwrap().construction = ConstructionStatus::Placed;
+    assert_eq!((campus(&game), holy(&game)), (100, 100));
+    game.districts.get_mut(unfinished).unwrap().construction = ConstructionStatus::Complete;
+    assert_eq!((campus(&game), holy(&game)), (200, 200));
+    game.districts.get_mut(unfinished).unwrap().pillaged = true;
+    assert_eq!((campus(&game), holy(&game)), (100, 100));
+
+    game.board.get_mut(adjacent[0]).unwrap().feature = None;
+    game.board.get_mut(adjacent[0]).unwrap().terrain = Terrain::Mountain;
+    game.board.get_mut(adjacent[4]).unwrap().feature = Some(Feature::Geothermal);
+    assert_eq!((campus(&game), holy(&game)), (300, 200));
+
+    let brazil = game.players.get_mut(OWNER).unwrap();
+    brazil.civilization = "brazil".into();
+    brazil.leader = "pedro_ii".into();
+    game.board.get_mut(adjacent[4]).unwrap().feature = Some(Feature::Rainforest);
+    assert_eq!((campus(&game), holy(&game)), (200, 300));
+}
+
+#[test]
+fn natural_wonder_tiles_supply_explicit_bonuses_and_replace_ordinary_features() {
+    let (rules, mut game, _, plot, adjacent) = fixture();
+    for &id in &adjacent[..3] {
+        let tile = game.board.get_mut(id).unwrap();
+        tile.terrain = Terrain::Coast;
+        tile.feature = Some(Feature::Reef);
+    }
+    geography::place_wonder(
+        &mut game,
+        NaturalWonder::GreatBarrierReef,
+        [adjacent[0], adjacent[1]].into(),
+    )
+    .unwrap();
+    geography::place_wonder(
+        &mut game,
+        NaturalWonder::Pamukkale,
+        [adjacent[3], adjacent[4]].into(),
+    )
+    .unwrap();
+    geography::place_wonder(
+        &mut game,
+        NaturalWonder::MountKilimanjaro,
+        [adjacent[5]].into(),
+    )
+    .unwrap();
+    let cases: [(&str, fn(Yields) -> i32, i32); 4] = [
+        ("campus", |y: Yields| y.science, 1100),
+        ("holy_site", |y: Yields| y.faith, 1300),
+        ("commercial_hub", |y: Yields| y.gold, 400),
+        ("theater_square", |y: Yields| y.culture, 400),
+    ];
+    for (kind, channel, expected) in cases {
+        assert_eq!(
+            channel(query::district_adjacency(&rules, &game, plot, kind)),
+            expected
+        );
+    }
+}
+
+#[test]
+fn commercial_hub_uses_its_own_river_edges_and_operating_harbor_replacements() {
+    let (rules, mut game, city, plot, adjacent) = fixture();
+    let gold = |game: &Game| query::district_adjacency(&rules, game, plot, "commercial_hub").gold;
+    assert!(game.board.set_river(adjacent[0], adjacent[1], true));
+    assert_eq!(gold(&game), 0);
+    assert!(game.board.set_river(plot, adjacent[0], true));
+    assert!(game.board.set_river(plot, adjacent[1], true));
+    assert_eq!(gold(&game), 200);
+    game.board.get_mut(adjacent[2]).unwrap().terrain = Terrain::Coast;
+    let cothon = add_district(&mut game, city, adjacent[2], "cothon");
+    assert_eq!(gold(&game), 400);
+    add_district(&mut game, city, adjacent[3], "campus");
+    assert_eq!(gold(&game), 500);
+    game.districts.get_mut(cothon).unwrap().pillaged = true;
+    assert_eq!(gold(&game), 200);
+}
+
+#[test]
+fn harbor_uses_city_centers_and_revealed_coastal_resources_only() {
+    let (rules, mut game, _, plot, adjacent) = fixture();
+    game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    let gold = |game: &Game| query::district_adjacency(&rules, game, plot, "harbor").gold;
+    add_city(&mut game, adjacent[0]);
+    for (index, terrain, key) in [
+        (1, Terrain::Coast, "fish"),
+        (2, Terrain::Ocean, "fish"),
+        (3, Terrain::Grassland, "wheat"),
+        (4, Terrain::Coast, "oil"),
+        (5, Terrain::Coast, "wheat"),
+    ] {
+        let tile = game.board.get_mut(adjacent[index]).unwrap();
+        tile.terrain = terrain;
+        tile.resource = Some(key.into());
+    }
+    assert_eq!(gold(&game), 300);
+    let reveal = rules.resources["oil"].reveal_technology.clone().unwrap();
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .technologies
+        .insert(reveal);
+    assert_eq!(gold(&game), 400);
+}
+
+#[test]
+fn industrial_zone_stacks_operating_infrastructure_deposits_and_independent_improvement_pairs() {
+    let (rules, mut game, city, plot, adjacent) = fixture();
+    let production =
+        |game: &Game| query::district_adjacency(&rules, game, plot, "industrial_zone").production;
+    improve(&mut game, adjacent[0], "mine");
+    improve(&mut game, adjacent[1], "lumber_mill");
+    let bath = add_district(&mut game, city, adjacent[2], "bath");
+    assert_eq!(production(&game), 200);
+    improve(&mut game, adjacent[3], "mine");
+    improve(&mut game, adjacent[4], "lumber_mill");
+    improve(&mut game, adjacent[5], "quarry");
+    assert_eq!(production(&game), 500);
+
+    let mine = game.board.get_mut(adjacent[0]).unwrap();
+    mine.resource = Some("iron".into());
+    mine.pillaged = true;
+    assert_eq!(production(&game), 500);
+    let reveal = rules.resources["iron"].reveal_technology.clone().unwrap();
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .technologies
+        .insert(reveal);
+    assert_eq!(production(&game), 600);
+    game.board
+        .get_mut(adjacent[0])
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert_eq!(production(&game), 500);
+
+    game.board.get_mut(adjacent[4]).unwrap().improvement = None;
+    game.board.get_mut(adjacent[5]).unwrap().improvement = None;
+    add_district(&mut game, city, adjacent[4], "dam");
+    add_district(&mut game, city, adjacent[5], "canal");
+    assert_eq!(production(&game), 800);
+    game.districts.get_mut(bath).unwrap().pillaged = true;
+    assert_eq!(production(&game), 600);
+}
+
+#[test]
+fn theater_square_counts_completed_world_wonders_and_operational_entertainment_families() {
+    let (rules, mut game, city, plot, adjacent) = fixture();
+    let culture =
+        |game: &Game| query::district_adjacency(&rules, game, plot, "theater_square").culture;
+    let carnival = add_district(&mut game, city, adjacent[0], "street_carnival");
+    let copacabana = add_district(&mut game, city, adjacent[1], "copacabana");
+    game.districts.get_mut(carnival).unwrap().construction = ConstructionStatus::Placed;
+    game.districts.get_mut(copacabana).unwrap().pillaged = true;
+
+    let wonder = adjacent[2];
+    claim(&mut game, city, wonder);
+    game.board.get_mut(wonder).unwrap().terrain = Terrain::Desert;
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .technologies
+        .insert("masonry".into());
+    let order = Production::Wonder {
+        kind: "pyramids".into(),
+        plot: wonder,
+        layout: Default::default(),
+    };
+    production::select(&rules, &mut game, city, order.clone()).unwrap();
+    assert_eq!(culture(&game), 0);
+    let cost = query::production_cost_in_city(&rules, &game, city, &order).unwrap();
+    production::add(&rules, &mut game, city, cost).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &rules,
+        &mut game,
+        city,
+        &mut Vec::new()
+    ));
+    assert_eq!(culture(&game), 200);
+    game.districts.get_mut(carnival).unwrap().construction = ConstructionStatus::Complete;
+    game.districts.get_mut(copacabana).unwrap().pillaged = false;
+    assert_eq!(culture(&game), 700);
+}
+
+#[test]
+fn installed_rules_round_trip_and_produce_the_same_science_in_queries_and_settlement() {
+    let (mut rules, mut game, city, plot, adjacent) = fixture();
+    let encoded = serde_json::to_value(&rules.districts["campus"]).unwrap();
+    let decoded: DistrictDef = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(
+        decoded.adjacency_rules,
+        rules.districts["campus"].adjacency_rules
+    );
+    let mut invalid = encoded;
+    invalid["adjacency_rules"][0]["per"] = 0.into();
+    assert!(serde_json::from_value::<DistrictDef>(invalid).is_err());
+
+    let campus = add_district(&mut game, city, plot, "campus");
+    game.districts.get_mut(campus).unwrap().construction = ConstructionStatus::Placed;
+    game.board.get_mut(adjacent[0]).unwrap().terrain = Terrain::Mountain;
+    for &id in &adjacent[1..3] {
+        game.board.get_mut(id).unwrap().feature = Some(Feature::Rainforest);
+    }
+    let player = game.players.get_mut(OWNER).unwrap();
+    player.civics.insert("recorded_history".into());
+    player.policies.insert("natural_philosophy".into());
+    let baseline = query::city_yields(&rules, &game, city).science;
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, "campus"),
+        Yields::ZERO
+    );
+    game.districts.get_mut(campus).unwrap().construction = ConstructionStatus::Complete;
+    let campus_def = rules.districts.get_mut("campus").unwrap();
+    campus_def
+        .adjacency_rules
+        .retain(|rule| rule.source != DistrictAdjacencySource::Mountain);
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, "campus").science,
+        200
+    );
+    assert_eq!(
+        query::city_yields(&rules, &game, city).science,
+        baseline + 200
+    );
+
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    sim.execute(
+        OWNER,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        OWNER,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        OWNER,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    let expected = query::player_recurring_science(&sim.rules, &sim.game, OWNER);
+    sim.execute(OWNER, Command::EndTurn).unwrap();
+    assert_eq!(
+        sim.game
+            .players
+            .get(OWNER)
+            .unwrap()
+            .research
+            .invested("pottery"),
+        expected
+    );
+}

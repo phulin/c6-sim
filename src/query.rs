@@ -1,5 +1,6 @@
 //! Derived gameplay values. All queries are pure and consume no RNG.
 pub mod construction;
+pub(crate) mod district_adjacency;
 pub mod housing;
 pub mod improvement_adjacency;
 pub mod movement;
@@ -1034,64 +1035,19 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
         .get(kind)
         .and_then(|u| u.replaces.as_deref())
         .unwrap_or(kind);
-    let mut amount = crate::geography::district_adjacency(game, plot, family);
-    let mut contribution = 0_i32;
-    for n in game.board.neighbors(plot) {
-        let p = game.board.get(n).unwrap();
-        amount += match family {
-            "campus" | "holy_site" => {
-                if p.terrain == Terrain::Mountain
-                    && crate::geography::natural_wonder_at(game, n).is_none()
-                {
-                    100
-                } else if crate::geography::natural_wonder_at(game, n).is_none()
-                    && matches!(p.feature, Some(Feature::Rainforest | Feature::Woods))
-                {
-                    50
-                } else {
-                    0
-                }
-            }
-            "commercial_hub" => {
-                if p.river {
-                    100
-                } else {
-                    0
-                }
-            }
-            "harbor" => {
-                if p.resource.is_some() {
-                    100
-                } else {
-                    0
-                }
-            }
-            "industrial_zone" => {
-                if p.improvement
-                    .as_ref()
-                    .is_some_and(|i| matches!(i.kind.as_str(), "mine" | "quarry"))
-                {
-                    100
-                } else {
-                    0
-                }
-            }
-            "theater_square" if p.wonder.is_some() => 100,
-            _ => 0,
-        };
-        if let Some(id) = p.district {
-            amount += 50;
-            if let Some(d) = game.districts.get(id)
-                && crate::production::district_operational(d)
-                && let Some(source) = rules.districts.get(&d.kind)
-            {
-                contribution = contribution.saturating_add(source.adjacency_contribution_percent);
-            }
-        }
+    if game
+        .board
+        .get(plot)
+        .and_then(|p| p.district)
+        .and_then(|id| game.districts.get(id))
+        .is_some_and(|d| d.kind == kind && !crate::production::district_operational(d))
+    {
+        return Yields::ZERO;
     }
+    let sources = district_adjacency::ordinary_adjacency(rules, game, plot, def);
     let base = def
         .adjacency
-        .scale_percent(amount.saturating_add(contribution));
+        .scale_percent(sources.amount.saturating_add(sources.contribution));
     let base = if let Some(d) = game
         .board
         .get(plot)
@@ -1137,13 +1093,13 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
                 .count() as i32
                 * 100;
         }
-        adjacency = crate::civilization::traits::district_adjacency_with_contribution(
+        adjacency = crate::civilization::traits::district_adjacency_with_sources(
             rules,
             game,
             plot,
             kind,
             adjacency,
-            contribution,
+            Some(sources),
         );
         let owner = game.board.get(plot).and_then(|p| p.owner).unwrap();
         let city = game

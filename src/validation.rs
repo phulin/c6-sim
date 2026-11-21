@@ -838,9 +838,25 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         )?;
         validate_requirements(rules, &d.requirements)?;
     }
-    for d in rules.districts.values() {
+    for (key, d) in &rules.districts {
         require(d.cost >= 0, "negative district cost")?;
         validate_requirements(rules, &d.requirements)?;
+        for rule in &d.adjacency_rules {
+            use crate::rules::DistrictAdjacencySource;
+            let installed = match &rule.source {
+                DistrictAdjacencySource::DistrictFamily(family) => {
+                    rules.districts.contains_key(family)
+                }
+                DistrictAdjacencySource::Improvement(improvement) => {
+                    rules.improvements.contains_key(improvement)
+                }
+                _ => true,
+            };
+            require(
+                installed,
+                format!("unknown adjacency source for district: {key}"),
+            )?;
+        }
     }
     for (key, d) in &rules.buildings {
         require(

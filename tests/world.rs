@@ -350,7 +350,7 @@ fn theater_adjacency_counts_actual_wonder_tiles_and_respects_placement() {
     game.board.get_mut(wonder).unwrap().wonder = Some("pyramids".into());
     assert_eq!(
         query::district_adjacency(&rules, &game, center, "theater_square"),
-        rules.districts["theater_square"].adjacency
+        rules.districts["theater_square"].adjacency.scale_percent(200)
     );
     assert_eq!(
         query::tile_yields(&rules, &game, wonder),

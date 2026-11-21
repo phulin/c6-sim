@@ -1,5 +1,12 @@
-//! Standard speed GS district base costs/unlocks; placement/adjacency remain simulator rules.
-use crate::rules::{DistrictDef, Requirements, Ruleset};
+//! Standard Gathering Storm district costs, unlocks and ordinary adjacency.
+use crate::{
+    geography::NaturalWonder::{GreatBarrierReef, Pamukkale},
+    model::Feature::{Geothermal, Rainforest, Reef, Woods},
+    rules::{
+        DistrictAdjacencyRule, DistrictAdjacencySource::*, DistrictDef, Requirements, Ruleset,
+    },
+};
+use std::num::NonZeroU8;
 #[rustfmt::skip]
 const DISTRICTS: &[(&str, &str, i32, &str, &str)] = &[
     ("campus", "Campus", 54, "writing", ""),
@@ -24,6 +31,63 @@ const DISTRICTS: &[(&str, &str, i32, &str, &str)] = &[
 fn key(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.into())
 }
+
+pub(crate) fn adjacency_rules(district: &str) -> Vec<DistrictAdjacencyRule> {
+    let each = |source, percent| DistrictAdjacencyRule {
+        source,
+        per: NonZeroU8::MIN,
+        percent,
+    };
+    let pair = |source| DistrictAdjacencyRule {
+        source,
+        per: NonZeroU8::new(2).unwrap(),
+        percent: 100,
+    };
+    let family = |key: &str| DistrictFamily(key.into());
+    let improvement = |key: &str| Improvement(key.into());
+    let pamukkale = NaturalWonderKind(Pamukkale);
+    let mut rules = match district {
+        "campus" => vec![
+            each(Mountain, 100),
+            pair(Feature(Rainforest)),
+            each(Feature(Reef), 200),
+            each(Feature(Geothermal), 200),
+            each(NaturalWonderKind(GreatBarrierReef), 200),
+            each(pamukkale, 200),
+        ],
+        "holy_site" => vec![
+            each(Mountain, 100),
+            pair(Feature(Woods)),
+            each(NaturalWonder, 200),
+            each(pamukkale, 100),
+        ],
+        "commercial_hub" => vec![
+            each(River, 200),
+            each(family("harbor"), 200),
+            each(pamukkale, 200),
+        ],
+        "harbor" => vec![each(family("city_center"), 200), each(CoastalResource, 100)],
+        "industrial_zone" => vec![
+            each(family("aqueduct"), 200),
+            each(family("dam"), 200),
+            each(family("canal"), 200),
+            each(StrategicResource, 100),
+            each(improvement("quarry"), 100),
+            pair(improvement("mine")),
+            pair(improvement("lumber_mill")),
+        ],
+        "theater_square" => vec![
+            each(WorldWonder, 200),
+            each(family("entertainment_complex"), 200),
+            each(family("water_park"), 200),
+            each(pamukkale, 200),
+        ],
+        _ => return Vec::new(),
+    };
+    rules.push(pair(District));
+    rules
+}
+
 pub(super) fn install(rules: &mut Ruleset) {
     for &(id, name, cost, technology, civic) in DISTRICTS {
         let definition = rules
@@ -59,6 +123,7 @@ pub(super) fn install(rules: &mut Ruleset) {
         };
         definition.name = name.into();
         definition.cost = cost * 100;
+        definition.adjacency_rules = adjacency_rules(id);
         definition.requirements = Requirements {
             technology: key(technology),
             civic: key(civic),

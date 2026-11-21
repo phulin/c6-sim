@@ -98,8 +98,9 @@ their own Production adjacency. [Government Plaza](https://www.civilopedia.net/e
 For the extra +1, this profile uses neighboring district tiles across city and
 empire borders and requires a completed, unpillaged source. Completion and repair
 activate it, while pillage and removal suppress it. Those edge rules are inferred
-from the general descriptions. The simulator's separate generic +0.5 district
-calculation counts placed and pillaged districts. The Gathering Storm launch
-update describes suppressing minor placement adjacency from pillaged districts.
+from the general descriptions. In the [ordinary adjacency profile](district-adjacency.md),
+the Government Plaza also counts as one source toward a full district pair while
+operational. The Gathering Storm launch update describes suppressing minor
+placement adjacency from pillaged districts.
 [Adjacency bonus wiki](https://civilization.fandom.com/wiki/Adjacency_bonus_%28Civ6%29),
 [Gathering Storm launch update](https://steamcommunity.com/games/289070/announcements/detail/1742234241889076456).

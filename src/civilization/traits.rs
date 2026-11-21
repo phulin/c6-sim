@@ -321,17 +321,17 @@ fn family<'a>(r: &'a Ruleset, kind: &'a str) -> &'a str {
 }
 /// Final adjacency, including replacement-specific exceptions. `base` is the engine's ordinary adjacency.
 pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base: Yields) -> Yields {
-    district_adjacency_with_contribution(r, g, plot, kind, base, 0)
+    district_adjacency_with_sources(r, g, plot, kind, base, None)
 }
 
-/// `base` already includes the contribution. Replacement formulas use the amount separately.
-pub(crate) fn district_adjacency_with_contribution(
+/// `base` already includes the ordinary sources. Overrides reuse their relevant amounts.
+pub(crate) fn district_adjacency_with_sources(
     r: &Ruleset,
     g: &Game,
     plot: PlotId,
     kind: &str,
     base: Yields,
-    contribution: i32,
+    sources: Option<crate::query::district_adjacency::OrdinaryAdjacency>,
 ) -> Yields {
     let Some(p) = g.board.get(plot) else {
         return base;
@@ -350,9 +350,14 @@ pub(crate) fn district_adjacency_with_contribution(
         .filter_map(|id| g.board.get(id))
         .collect();
     let districts = neighbors.iter().filter(|p| p.district.is_some()).count() as i32;
+    let contribution = sources.map_or(0, |s| s.contribution);
     let mut out = base;
     if has(r, owner, Trait::MeijiRestoration) {
-        out += def.adjacency.scale_percent(districts * 50);
+        out += def
+            .adjacency
+            .scale_percent(sources.map_or(districts * 50, |s| {
+                (s.districts * 100).saturating_sub(s.district_amount)
+            }));
     }
     if has(r, owner, Trait::GroteRivieren)
         && p.river
@@ -382,19 +387,22 @@ pub(crate) fn district_adjacency_with_contribution(
             "campus" | "commercial_hub" | "holy_site" | "theater_square"
         )
     {
-        let rainforest = neighbors
-            .iter()
-            .filter(|p| p.feature == Some(Feature::Rainforest))
-            .count() as i32;
-        // Ordinary simulator Campus/Holy Site currently award +0.5 per rainforest already.
-        out += def.adjacency.scale_percent(
-            rainforest
-                * if matches!(fam, "campus" | "holy_site") {
-                    50
-                } else {
-                    100
-                },
+        let amount = sources.map_or_else(
+            || {
+                let rainforests = neighbors
+                    .iter()
+                    .filter(|p| p.feature == Some(Feature::Rainforest))
+                    .count() as i32;
+                rainforests
+                    * if matches!(fam, "campus" | "holy_site") {
+                        50
+                    } else {
+                        100
+                    }
+            },
+            |s| (s.rainforests * 100).saturating_sub(s.rainforest_amount),
         );
+        out += def.adjacency.scale_percent(amount);
     }
     if has(r, owner, Trait::GreatNusantara)
         && matches!(
@@ -433,12 +441,13 @@ pub(crate) fn district_adjacency_with_contribution(
     }
     if has(r, owner, Trait::Acropolis) && kind == "acropolis" {
         out += def.adjacency.scale_percent(
-            districts * 50
-                + neighbors
-                    .iter()
-                    .filter(|p| p.city.is_some())
-                    .map(|p| if p.district.is_some() { 100 } else { 200 })
-                    .sum::<i32>(),
+            sources.map_or(districts * 50, |s| {
+                (districts * 100).saturating_sub(s.district_amount)
+            }) + neighbors
+                .iter()
+                .filter(|p| p.city.is_some())
+                .map(|p| if p.district.is_some() { 100 } else { 200 })
+                .sum::<i32>(),
         );
     }
     if has(r, owner, Trait::Hansa) && kind == "hansa" {
@@ -459,7 +468,7 @@ pub(crate) fn district_adjacency_with_contribution(
             .adjacency
             .scale_percent(amount.saturating_add(contribution));
     }
-    super::complete::district_adjacency_with_contribution(r, g, plot, kind, out, contribution)
+    super::complete::district_adjacency_with_sources(r, g, plot, kind, out, sources)
 }
 
 /// Additional tile yields only; never recursively queries tile or city yields.

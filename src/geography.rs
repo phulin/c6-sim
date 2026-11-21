@@ -407,27 +407,34 @@ pub fn tile_yields(_rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
     }
     y
 }
+/// Public natural-wonder-only adjacency contribution in the standard profile.
 pub fn district_adjacency(game: &Game, plot: PlotId, kind: &str) -> i32 {
-    let mut total = 0;
-    for (_, w, n) in adjacent_instances(game, plot) {
-        total += match kind {
-            "holy_site" => {
-                if w.kind == NaturalWonder::Pamukkale {
-                    n as i32 * 300
-                } else {
-                    n as i32 * 200
-                }
-            }
-            "campus" if w.kind == NaturalWonder::GreatBarrierReef => n as i32 * 200,
-            "campus" | "theater_square" | "commercial_hub"
-                if w.kind == NaturalWonder::Pamukkale =>
-            {
-                n as i32 * 200
-            }
-            _ => 0,
-        };
-    }
-    total
+    use crate::rules::DistrictAdjacencySource;
+    let wonders = adjacent_instances(game, plot);
+    crate::standard_rules::district_adjacency_rules(kind)
+        .into_iter()
+        .filter_map(|rule| {
+            let required = match rule.source {
+                DistrictAdjacencySource::NaturalWonder => None,
+                DistrictAdjacencySource::NaturalWonderKind(kind) => Some(kind),
+                _ => return None,
+            };
+            let matches: i32 = wonders
+                .iter()
+                .filter(|(_, wonder, _)| required.is_none_or(|kind| wonder.kind == kind))
+                .map(|(_, _, n)| *n as i32)
+                .sum();
+            Some(matches / i32::from(rule.per.get()) * rule.percent)
+        })
+        .sum()
+}
+
+/// A natural wonder can qualify for Mountain adjacency separately from its wonder identity.
+pub(crate) fn natural_wonder_mountain_adjacency(kind: NaturalWonder) -> bool {
+    matches!(
+        kind,
+        NaturalWonder::MountEverest | NaturalWonder::MountKilimanjaro
+    )
 }
 pub fn production_bonus(game: &Game, plot: PlotId) -> i32 {
     if adjacent_instances(game, plot)

@@ -747,6 +747,7 @@ fn add_districts(r: &mut Ruleset) {
                 coastal,
                 base_yields: base,
                 adjacency,
+                adjacency_rules: Vec::new(),
                 adjacency_contribution_percent: 0,
                 housing,
                 amenities,

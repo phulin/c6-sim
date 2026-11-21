@@ -298,13 +298,37 @@ pub struct DistrictDef {
     pub population_required: u32,
     pub coastal: bool,
     pub base_yields: Yields,
+    /// Yield unit used by the district's adjacency rules and incoming contributions.
     pub adjacency: Yields,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adjacency_rules: Vec<DistrictAdjacencyRule>,
     /// While operational, contributes this percentage of each neighboring district's adjacency unit.
     #[serde(default)]
     pub adjacency_contribution_percent: i32,
     pub housing: i32,
     pub amenities: i32,
     pub requirements: Requirements,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DistrictAdjacencySource {
+    River,
+    Mountain,
+    Feature(Feature),
+    NaturalWonder,
+    NaturalWonderKind(crate::geography::NaturalWonder),
+    WorldWonder,
+    District,
+    DistrictFamily(Key),
+    Improvement(Key),
+    StrategicResource,
+    CoastalResource,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DistrictAdjacencyRule {
+    pub source: DistrictAdjacencySource,
+    /// Number of matches per full award. Each rule rounds down independently.
+    pub per: std::num::NonZeroU8,
+    pub percent: i32,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BuildingDef {
