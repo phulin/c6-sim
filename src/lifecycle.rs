@@ -65,6 +65,15 @@ pub(crate) fn remove_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     crate::espionage::unit_removed(game, unit);
 }
 
+/// Complete military defeat after the caller establishes that the player has lost.
+pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+    let units = game.players.get(owner).unwrap().units.clone();
+    for unit in units {
+        remove_unit(rules, game, unit);
+    }
+    game.players.get_mut(owner).unwrap().alive = false;
+}
+
 pub(crate) enum UnitTransfer {
     /// Captures and conversions that consume the unit's current orders.
     Exhaust,

@@ -1519,11 +1519,7 @@ fn combat(
         .is_some_and(|p| p.kind == PlayerKind::Major && p.cities.is_empty())
         && matches!(target, AttackTarget::City(_))
     {
-        let units = game.players.get(owner).unwrap().units.clone();
-        for u in units {
-            remove_unit(rules, game, u);
-        }
-        game.players.get_mut(owner).unwrap().alive = false;
+        crate::lifecycle::eliminate_player(rules, game, owner);
     }
     events.push(format!("Attack dealt {damage}; retaliation {retaliation}"));
 }

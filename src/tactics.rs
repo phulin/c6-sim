@@ -388,7 +388,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::ResolveCivilian { unit, liberate } => {
             let original = game.systems.tactics.liberation.remove(&unit).unwrap();
             if liberate {
-                capture(rules, game, original, unit);
+                transfer_civilian(rules, game, original, unit);
                 game.systems.tactics.liberation.remove(&unit);
                 events.push("civilian liberated".into());
             }
@@ -399,7 +399,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
         Command::CaptureCivilian { unit, target } => {
             let plot = game.units.get(target).unwrap().plot;
-            capture(rules, game, actor, target);
+            resolve_hostile_civilian_loss(rules, game, target, Some(actor), &mut events);
             let embarked =
                 crate::bridges::embarked_after(rules, game, game.units.get(unit).unwrap(), plot);
             let u = game.units.get_mut(unit).unwrap();
@@ -694,7 +694,7 @@ fn apply_pillage(
         u.hp = (u.hp + healing).min(100);
     }
 }
-fn capture(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
+fn transfer_civilian(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
     let old = game.units.get(id).unwrap().owner;
     let original = *game
         .systems
@@ -705,6 +705,44 @@ fn capture(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
     crate::engine::transfer_unit(rules, game, id, actor).expect("validated civilian recipient");
     if original != old && original != actor && !crate::systems::is_at_war(game, actor, original) {
         game.systems.tactics.liberation.insert(id, original);
+    }
+}
+
+/// No recipient means the captor's civilian slot is occupied.
+fn resolve_hostile_civilian_loss(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    recipient: Option<PlayerId>,
+    events: &mut Vec<String>,
+) {
+    let unit = game.units.get(id).unwrap();
+    let owner = unit.owner;
+    let founding_unit = unit.hp > 0 && rules.units[&unit.kind].can_found;
+    if let Some(recipient) = recipient {
+        transfer_civilian(rules, game, recipient, id);
+    } else {
+        remove_unit(rules, game, id);
+    }
+
+    if founding_unit
+        && game.players.get(owner).is_some_and(|player| {
+            player.alive
+                && player.kind == PlayerKind::Major
+                && player.cities.is_empty()
+                && player.capital_identity.is_none()
+                && !player.units.iter().any(|&id| {
+                    game.units.get(id).is_some_and(|unit| {
+                        unit.owner == owner && unit.hp > 0 && rules.units[&unit.kind].can_found
+                    })
+                })
+        })
+    {
+        crate::lifecycle::eliminate_player(rules, game, owner);
+        events.push(format!(
+            "Player {} defeated after losing their last Settler",
+            owner.0
+        ));
     }
 }
 
@@ -794,6 +832,10 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
         .map(|(id, _)| id)
         .collect();
     for target in targets {
+        // Defeating an unfounded player can remove later targets in this stack.
+        if !game.units.contains(target) {
+            continue;
+        }
         if game.units.iter().any(|(_, u)| {
             u.owner == actor
                 && u.plot == plot
@@ -801,10 +843,10 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
                 && (!crate::bridges::deck(rules, game, plot)
                     || (land && !embarked) == crate::bridges::deck_unit(rules, &u.kind, u.embarked))
         }) {
-            remove_unit(rules, game, target);
+            resolve_hostile_civilian_loss(rules, game, target, None, &mut events);
             events.push("hostile civilian removed: civilian slot occupied".into());
         } else {
-            capture(rules, game, actor, target);
+            resolve_hostile_civilian_loss(rules, game, target, Some(actor), &mut events);
             events.push("civilian captured".into());
         }
     }

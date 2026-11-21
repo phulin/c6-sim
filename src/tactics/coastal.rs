@@ -72,6 +72,7 @@ pub(super) fn apply(
     plot: PlotId,
     target: PillageTarget,
 ) -> Vec<String> {
+    let mut events = Vec::new();
     let infrastructure = matches!(
         target,
         PillageTarget::Improvement | PillageTarget::District | PillageTarget::Building(_)
@@ -96,7 +97,7 @@ pub(super) fn apply(
             clear_outpost(rules, game, id, plot);
         }
         PillageTarget::Civilian(target) => {
-            capture(rules, game, actor, target);
+            resolve_hostile_civilian_loss(rules, game, target, Some(actor), &mut events);
             game.units.get_mut(id).unwrap().mark_activity();
             game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
         }
@@ -118,5 +119,5 @@ pub(super) fn apply(
             0,
         );
     }
-    vec![]
+    events
 }
