@@ -899,6 +899,32 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
     let (rules, mut game) = fixture();
     game.turn = 1;
     let (a, b, cs) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    let pacification_moments = |game: &Game| {
+        moments(game, a)
+            .into_iter()
+            .filter(|(moment, _)| {
+                matches!(
+                    moment,
+                    HistoricMoment::EnemyCityStatePacified { .. }
+                        | HistoricMoment::LeviedArmyStandsDown { .. }
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let era_score_without_discoveries = |game: &Game| {
+        // Becoming Suzerain can reveal natural wonders and continents in the same action.
+        let discovery_score: i32 = moments(game, a)
+            .into_iter()
+            .filter_map(|(moment, points)| {
+                matches!(
+                    moment,
+                    HistoricMoment::NaturalWonder { .. } | HistoricMoment::Continent { .. }
+                )
+                .then_some(points)
+            })
+            .sum();
+        game.players.get(a).unwrap().era_score - discovery_score
+    };
     d::grant_envoys(&rules, &mut game, b, cs, 5);
     d::grant_envoys(&rules, &mut game, a, cs, 3);
     game.players.get_mut(a).unwrap().unassigned_envoys = 4;
@@ -937,10 +963,10 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
             .representative_commands()
             .contains(&engine_envoy)
     );
-    let first_score = sim.game.players.get(a).unwrap().era_score;
+    let first_score = era_score_without_discoveries(&sim.game);
     sim.execute(a, engine_envoy.clone()).unwrap();
     assert!(c6_sim::systems::is_at_war(&sim.game, a, cs));
-    assert_eq!(sim.game.players.get(a).unwrap().era_score, first_score);
+    assert_eq!(era_score_without_discoveries(&sim.game), first_score);
     assert_eq!(sim.game.units.get(warrior).unwrap().owner, b);
     sim.execute(a, engine_envoy.clone()).unwrap();
     assert_eq!(d::suzerain(&sim.game, cs), None);
@@ -958,7 +984,7 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
         former_suzerain: b,
     };
     assert_eq!(
-        moments(&sim.game, a),
+        pacification_moments(&sim.game),
         [(pacified.clone(), 2), (stand_down.clone(), 2)]
     );
 
@@ -969,7 +995,7 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
     expired.turn = expired.systems.diplomacy.levies.last().unwrap().expires;
     d::apply_checked(&sim.rules, &mut expired, a, envoy).unwrap();
     assert_eq!(
-        moments(&expired, a),
+        pacification_moments(&expired),
         [
             (pacified.clone(), 2),
             (stand_down.clone(), 2),
@@ -981,8 +1007,9 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
     sim.execute(a, engine_envoy.clone()).unwrap();
     sim.execute(a, engine_envoy).unwrap();
     d::advance_levies(&sim.rules, &mut sim.game);
+    assert_eq!(d::suzerain(&sim.game, cs), Some(a));
     assert_eq!(
-        moments(&sim.game, a),
+        pacification_moments(&sim.game),
         [
             (pacified.clone(), 2),
             (stand_down.clone(), 2),
@@ -990,7 +1017,7 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
             (stand_down, 2)
         ]
     );
-    assert_eq!(sim.game.players.get(a).unwrap().era_score, first_score + 8);
+    assert_eq!(era_score_without_discoveries(&sim.game), first_score + 8);
 }
 
 #[test]
