@@ -26,6 +26,27 @@ direct `Research` request succeeds independently. Round reconciliation uses the 
 resolution helpers, checking success before impossibility. The ordinary semantic
 event queue settles before another external decision.
 
+Construct a District resolves when a matching district finishes for the
+recipient. Production, outright purchase and completion grants such as Panama
+Canal's side districts all qualify. A replacement fulfills a pending request for
+its base district. Placing a site, repairing a district and transferring a city
+leave the request pending. New offers use the recipient's district definitions,
+including unique replacements, and exclude the City Center, which founding
+supplies automatically. Leader-specific restrictions apply at construction. An
+already finished district of the same family in a currently owned city prevents
+an offer, including pillaged and captured districts. A placed site remains
+eligible. These acquisition and offer rules are the simulator's interpretation of
+the publicly described construction objective. [City-state quests](https://civilization.fandom.com/wiki/City-state_%28Civ6%29#City-state_quests) ·
+[District construction and replacements](https://civilization.fandom.com/wiki/District_%28Civ6%29)
+
+Send a Trade Route resolves at establishment by the quest recipient to a city
+owned by the issuer. An active route to the issuer continues to prevent a new
+offer. Subsequent cancellation, plunder or destination capture leaves the reward
+intact. Missing research, the search for a legal construction site and full trade
+route capacity still allow issuance for these objectives.
+[City-state quests](https://civilization.fandom.com/wiki/City-state_%28Civ6%29#City-state_quests) ·
+[Gathering Storm Civilopedia — Trade Routes](https://www.civilopedia.net/en-US/gathering-storm/concepts/trade_1/)
+
 An actual new war cancels the involved city-state/major request before subsequent
 war effects, in either declaration direction and for suzerain-aligned wars.
 Unrelated requests and peaceful suzerain changes survive. War also inserts the

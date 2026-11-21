@@ -7,8 +7,8 @@ use c6_sim::{
     culture::{self, Class, Payment},
     diplomacy::{self as d, Quest},
     engine::{self, GameEvent},
-    ids::{PlayerId, PlotId},
-    model::{Era, PlayerKind, Religion},
+    ids::{CityId, PlayerId, PlotId},
+    model::{Era, PlayerKind, Production, Religion, Terrain, Unit},
     research::{self, ResearchKind},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -104,6 +104,301 @@ fn offers(s: &Simulator, actor: PlayerId) -> bool {
         .quest_offers
         .contains_key(&actor)
 }
+
+fn offers_quest(s: &Simulator, actor: PlayerId, quest: &Quest) -> bool {
+    d::observe(&s.rules, &s.game, CS)
+        .eligibility
+        .quest_offers
+        .get(&actor)
+        .is_some_and(|offers| offers.contains(quest))
+}
+
+fn district_order(s: &mut Simulator, actor: PlayerId, kind: &str) -> (CityId, Production, PlotId) {
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("writing".into());
+    let city = s.game.players.get(actor).unwrap().cities[0];
+    let plot = s
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            c6_sim::query::can_place_district(&s.rules, &s.game, city, plot, kind).is_ok()
+        })
+        .unwrap();
+    let order = Production::District {
+        kind: kind.into(),
+        plot,
+        layout: Default::default(),
+    };
+    (city, order, plot)
+}
+
+#[test]
+fn reserved_replacement_is_eligible_and_rewards_only_when_finished() {
+    let mut s = fixture();
+    let player = s.game.players.get_mut(A).unwrap();
+    player.civilization = "korea".into();
+    player.leader = "seondeok".into();
+    let seowon = Quest::ConstructDistrict("seowon".into());
+    let campus = Quest::ConstructDistrict("campus".into());
+    assert!(offers_quest(&s, A, &seowon));
+    assert!(!offers_quest(&s, A, &campus));
+    assert!(!offers_quest(&s, B, &seowon));
+    assert!(!offers_quest(
+        &s,
+        A,
+        &Quest::ConstructDistrict("city_center".into())
+    ));
+    let before = s.snapshot_json().unwrap();
+    assert!(
+        s.execute(
+            CS,
+            Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest {
+                target: A,
+                quest: campus,
+            })),
+        )
+        .is_err()
+    );
+    assert_eq!(s.snapshot_json().unwrap(), before);
+
+    found_capital(&mut s, A);
+    let city = s
+        .game
+        .cities
+        .get(s.game.players.get(A).unwrap().cities[0])
+        .unwrap();
+    let hill = city
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            plot != city.plot && c6_sim::geography::natural_wonder_at(&s.game, plot).is_none()
+        })
+        .unwrap();
+    let tile = s.game.board.get_mut(hill).unwrap();
+    tile.terrain = Terrain::Grassland;
+    tile.hills = true;
+    tile.feature = None;
+    tile.resource = None;
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    let (city, production, plot) = district_order(&mut s, A, "seowon");
+    s.execute(
+        A,
+        Command::SetProduction {
+            city,
+            production: production.clone(),
+        },
+    )
+    .unwrap();
+    let district = s.game.board.get(plot).unwrap().district.unwrap();
+    assert!(!c6_sim::production::district_completed(
+        s.game.districts.get(district).unwrap()
+    ));
+    issue(&mut s, A, seowon.clone());
+
+    s.execute(CS, Command::EndTurn).unwrap();
+    assert_eq!(pending(&s, A), Some(&seowon));
+    assert_eq!(envoys(&s, A), 0);
+    assert!(!resolution(&s, A, true));
+
+    s.execute(
+        A,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        A,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    let cost =
+        c6_sim::query::production_cost_in_city(&s.rules, &s.game, city, &production).unwrap();
+    c6_sim::production::add(&s.rules, &mut s.game, city, cost).unwrap();
+    s.execute(A, Command::EndTurn).unwrap();
+    assert!(c6_sim::production::district_completed(
+        s.game.districts.get(district).unwrap()
+    ));
+    assert_eq!(s.game.active_player, B);
+    assert!(pending(&s, A).is_none());
+    assert!(resolution(&s, A, true));
+    assert_eq!(envoys(&s, A), 1);
+
+    s.game.districts.get_mut(district).unwrap().pillaged = true;
+    next_world_era(&mut s);
+    assert!(offers(&s, A));
+    assert!(!offers_quest(&s, A, &seowon));
+    assert_eq!(envoys(&s, A), 1);
+}
+
+#[test]
+fn district_purchase_rewards_its_recipient_and_city_transfer_does_not() {
+    let mut s = fixture();
+    for actor in [A, B] {
+        let player = s.game.players.get_mut(actor).unwrap();
+        player.civilization = "america".into();
+        player.leader = "teddy_roosevelt".into();
+        found_capital(&mut s, actor);
+        issue(&mut s, actor, Quest::ConstructDistrict("campus".into()));
+    }
+    let (city, item, plot) = district_order(&mut s, B, "campus");
+    let player = s.game.players.get_mut(B).unwrap();
+    player.governors.push(c6_sim::model::Governor {
+        kind: "reyna".into(),
+        city: Some(city),
+        promotions: [
+            "harbormaster".into(),
+            "tax_collector".into(),
+            "contractor".into(),
+        ]
+        .into(),
+        established_turn: s.game.turn,
+        ..Default::default()
+    });
+    s.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
+    s.game.players.get_mut(B).unwrap().gold =
+        c6_sim::query::purchase_cost(&s.rules, &s.game, B, city, &item, false).unwrap();
+    s.game.active_player = B;
+    s.execute(
+        B,
+        Command::Purchase {
+            city,
+            item,
+            currency: engine::Currency::Gold,
+        },
+    )
+    .unwrap();
+    assert!(pending(&s, B).is_none());
+    assert!(resolution(&s, B, true));
+    assert_eq!(envoys(&s, B), 1);
+    assert_eq!(
+        pending(&s, A),
+        Some(&Quest::ConstructDistrict("campus".into()))
+    );
+    assert_eq!(envoys(&s, A), 0);
+
+    engine::transfer_city(&s.rules, &mut s.game, city, A).unwrap();
+    assert!(s.game.board.get(plot).unwrap().district.is_some());
+    s.game.active_player = CS;
+    s.execute(CS, Command::EndTurn).unwrap();
+    assert_eq!(
+        pending(&s, A),
+        Some(&Quest::ConstructDistrict("campus".into()))
+    );
+    assert_eq!(envoys(&s, A), 0);
+    assert!(!resolution(&s, A, true));
+    assert_eq!(envoys(&s, B), 1);
+}
+
+#[test]
+fn trade_route_rewards_its_recipient_and_issuer_at_establishment() {
+    let mut s = fixture();
+    let destination = s.game.players.get(CS).unwrap().cities[0];
+    let destination_plot = s.game.cities.get(destination).unwrap().plot;
+    let plots: Vec<_> = s.game.board.ids().collect();
+    for &plot in &plots {
+        let tile = s.game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.feature = None;
+    }
+    for actor in [A, B] {
+        let plot = plots
+            .iter()
+            .copied()
+            .find(|&plot| {
+                s.game
+                    .board
+                    .distance(plot, destination_plot)
+                    .is_some_and(|d| (4..=6).contains(&d))
+                    && s.game.board.get(plot).unwrap().owner.is_none()
+                    && s.game.cities.iter().all(|(_, city)| {
+                        s.game
+                            .board
+                            .distance(plot, city.plot)
+                            .is_some_and(|d| d >= 4)
+                    })
+            })
+            .unwrap();
+        let (settler, _) = s
+            .game
+            .units
+            .iter()
+            .find(|(_, u)| u.owner == actor && u.kind == "settler")
+            .unwrap();
+        s.game.units.get_mut(settler).unwrap().plot = plot;
+        found_capital(&mut s, actor);
+        issue(&mut s, actor, Quest::TradeRoute);
+    }
+    let origin = s.game.players.get(A).unwrap().cities[0];
+    let other_destination = s.game.players.get(B).unwrap().cities[0];
+    let origin_plot = s.game.cities.get(origin).unwrap().plot;
+    s.game.active_player = A;
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .civics
+        .insert("foreign_trade".into());
+    configuration_fixture::repair(&mut s, A);
+    let trader = s.game.units.insert(Unit {
+        owner: A,
+        kind: "trader".into(),
+        plot: origin_plot,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    let player = s.game.players.get_mut(A).unwrap();
+    player.units.push(trader);
+    player.discovered.extend(plots);
+    for city in [destination, other_destination] {
+        let plot = s.game.cities.get(city).unwrap().plot;
+        player
+            .known_plots
+            .insert(plot, s.game.board.get(plot).unwrap().clone());
+    }
+    let order = |destination| {
+        Command::System(SystemCommand::Trade(c6_sim::trade::Command::Establish {
+            trader,
+            destination,
+        }))
+    };
+
+    s.execute(A, order(other_destination)).unwrap();
+    assert_eq!(pending(&s, A), Some(&Quest::TradeRoute));
+    assert_eq!(envoys(&s, A), 0);
+    let route = s.game.trade_routes.ids().next().unwrap();
+    c6_sim::trade::cancel(&mut s.game, route);
+    s.game.units.get_mut(trader).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
+
+    let round = s.game.turn;
+    s.execute(A, order(destination)).unwrap();
+    assert!(pending(&s, A).is_none());
+    assert!(resolution(&s, A, true));
+    assert_eq!(envoys(&s, A), 1);
+    assert_eq!(pending(&s, B), Some(&Quest::TradeRoute));
+    assert_eq!(envoys(&s, B), 0);
+    let route = s.game.trade_routes.ids().next().unwrap();
+    c6_sim::trade::cancel(&mut s.game, route);
+    assert_eq!(s.game.turn, round);
+    assert!(s.game.trade_routes.ids().next().is_none());
+    s.game.active_player = CS;
+    s.execute(CS, Command::EndTurn).unwrap();
+    assert_eq!(envoys(&s, A), 1);
+}
+
 fn next_world_era(s: &mut Simulator) {
     // The final roster activation executes the real round/world-era boundary.
     s.game.active_player = CS;

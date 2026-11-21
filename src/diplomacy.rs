@@ -7,7 +7,13 @@ mod negotiation;
 mod options;
 pub use options::*;
 mod treaties;
-use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
+use crate::{
+    civilization::{self, ContentKind},
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    yields::Yields,
+};
 pub use alliances::*;
 pub use citystates::*;
 pub use governors::*;
@@ -334,10 +340,12 @@ fn eligible_quest_kind(
                     .get(*target)
                     .is_some_and(|p| !p.technologies.contains(k))
         }
-        Quest::ConstructDistrict(k) => {
-            rules.districts.contains_key(k) && !has_district(game, *target, k)
-        }
-        Quest::TradeRoute => !has_route(game, *target, actor),
+        Quest::ConstructDistrict(k) => game.players.get(*target).is_some_and(|player| {
+            k != "city_center"
+                && civilization::content_available(rules, player, ContentKind::District, k)
+                && !owns_completed_district(rules, game, *target, k)
+        }),
+        Quest::TradeRoute => !has_active_route_to(game, *target, actor),
         Quest::DestroyBarbarianOutpost(plot) => nearby_quest_outpost(game, actor, *plot),
     }
 }
@@ -736,12 +744,19 @@ fn finish_action(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     advance_levies(rules, game);
     vec!["Diplomatic action completed".into()]
 }
-fn has_district(game: &Game, actor: PlayerId, kind: &str) -> bool {
-    game.districts
-        .iter()
-        .any(|(_, d)| d.kind == kind && game.cities.get(d.city).is_some_and(|c| c.owner == actor))
+fn owns_completed_district(rules: &Ruleset, game: &Game, actor: PlayerId, kind: &str) -> bool {
+    game.districts.iter().any(|(_, d)| {
+        crate::production::district_completed(d)
+            && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
+            && civilization::infrastructure::same_family(
+                rules,
+                ContentKind::District,
+                &d.kind,
+                kind,
+            )
+    })
 }
-fn has_route(game: &Game, actor: PlayerId, target: PlayerId) -> bool {
+fn has_active_route_to(game: &Game, actor: PlayerId, target: PlayerId) -> bool {
     game.trade_routes.iter().any(|(_, r)| {
         r.owner == actor
             && game
@@ -969,13 +984,13 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             Quest::RecruitGreatPerson(_)
             | Quest::TrainUnit(_)
             | Quest::ConvertReligion
+            | Quest::ConstructDistrict(_)
+            | Quest::TradeRoute
             | Quest::DestroyBarbarianOutpost(_) => false,
             Quest::Research(k) => game
                 .players
                 .get(p)
                 .is_some_and(|p| p.technologies.contains(k)),
-            Quest::ConstructDistrict(k) => has_district(game, p, k),
-            Quest::TradeRoute => has_route(game, p, cs),
         };
         if done {
             if complete_quest(rules, game, cs, p, &q) {

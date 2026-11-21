@@ -1637,7 +1637,8 @@ pub fn on_citystate_event(
     event: &crate::engine::GameEvent,
 ) -> Vec<String> {
     use crate::engine::GameEvent;
-    complete_event_quests(rules, game, event);
+    let mut trace = Vec::new();
+    complete_event_quests(rules, game, event, &mut trace);
     match event {
         GameEvent::CityCaptured { previous_owner, .. }
             if game
@@ -1765,7 +1766,7 @@ pub fn on_citystate_event(
         }
         _ => {}
     }
-    vec![]
+    trace
 }
 /// Additional trade yield from actual destination luxuries and origin trading domes.
 pub fn citystate_route_resource_yields(
@@ -2102,7 +2103,12 @@ pub(super) fn reconcile_train_unit_quests(
     }
 }
 
-fn complete_event_quests(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
+fn complete_event_quests(
+    rules: &Ruleset,
+    game: &mut Game,
+    event: &crate::engine::GameEvent,
+    trace: &mut Vec<String>,
+) {
     use crate::engine::GameEvent;
     if let GameEvent::ResearchCompleted { actor, key, civic } = event {
         reconcile_train_unit_quests(rules, game, Some(*actor));
@@ -2171,21 +2177,54 @@ fn complete_event_quests(rules: &Ruleset, game: &mut Game, event: &crate::engine
             actor,
             item: Production::Unit(kind),
             ..
-        } => Some((*actor, Quest::TrainUnit(kind.kind.clone()))),
-        GameEvent::ReligionConverted { religion, city, .. } if game.cities.get(*city).is_some() => {
-            game.world
-                .religions
-                .get(*religion)
-                .map(|r| (r.founder, Quest::ConvertReligion))
+        } => Some((*actor, Quest::TrainUnit(kind.kind.clone()), None)),
+        GameEvent::ProductionCompleted {
+            actor,
+            item: Production::District { kind, .. },
+            ..
+        } => Some((*actor, Quest::ConstructDistrict(kind.clone()), None)),
+        GameEvent::TradeEstablished {
+            actor, destination, ..
+        } => game
+            .cities
+            .get(*destination)
+            .map(|city| (*actor, Quest::TradeRoute, Some(city.owner))),
+        GameEvent::ReligionConverted { religion, city, .. } => {
+            game.cities.get(*city).and_then(|city| {
+                game.world
+                    .religions
+                    .get(*religion)
+                    .map(|r| (r.founder, Quest::ConvertReligion, Some(city.owner)))
+            })
         }
         _ => None,
     };
-    let Some((actor, quest)) = condition else {
+    let Some((actor, achieved, issuer)) = condition else {
         return;
     };
-    let quests:Vec<_>=game.systems.diplomacy.city_states.iter().filter(|(cs,s)|s.quests.get(&actor)==Some(&quest) && (!matches!(quest,Quest::ConvertReligion)||matches!(event,GameEvent::ReligionConverted{city,..} if game.cities.get(*city).is_some_and(|c|c.owner==**cs)))).map(|(&cs,_)|cs).collect();
-    for cs in quests {
-        complete_quest(rules, game, cs, actor, &quest);
+    let quests: Vec<_> = game
+        .systems
+        .diplomacy
+        .city_states
+        .iter()
+        .filter(|&(&cs, _)| issuer.is_none_or(|issuer| issuer == cs))
+        .filter_map(|(&cs, state)| {
+            let pending = state.quests.get(&actor)?;
+            let matches = match (&achieved, pending) {
+                (Quest::ConstructDistrict(actual), Quest::ConstructDistrict(requested)) => {
+                    crate::civilization::is_kind(rules, ContentKind::District, actual, requested)
+                }
+                _ => &achieved == pending,
+            };
+            matches.then(|| (cs, pending.clone()))
+        })
+        .collect();
+    for (cs, quest) in quests {
+        if complete_quest(rules, game, cs, actor, &quest)
+            && matches!(quest, Quest::ConstructDistrict(_) | Quest::TradeRoute)
+        {
+            trace.push(format!("Quest completed for city-state {}", cs.0));
+        }
     }
 }
 /// Called at the actual contact transition; first encounter is resolved in stable
