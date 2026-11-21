@@ -1609,8 +1609,14 @@ pub fn purchase_cost(
         }
         _ => return None,
     };
+    // Ordinary unit/building definitions are Standard-speed currency prices.
+    // Preserve their existing modifier/formation rounding before scaling; the
+    // specialized purchase formulas above retain their own speed rules.
+    let cost = (i64::from(base) * i64::from(purchase_percent(rules, game, city, item, faith))
+        / 100)
+        .clamp(0, i64::from(i32::MAX));
     Some(
-        (i64::from(base) * i64::from(purchase_percent(rules, game, city, item, faith)) / 100)
+        (cost * i64::from(crate::environment::speed_percent(game)) / 100)
             .clamp(0, i64::from(i32::MAX)) as i32,
     )
 }

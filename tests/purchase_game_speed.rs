@@ -1,0 +1,329 @@
+//! Focused approximate currency-price regressions; no native-parity claim.
+use c6_sim::{
+    action_space::ActionFamily,
+    civilization::CivilizationSelection,
+    engine::{Command, Currency, Simulator},
+    ids::{CityId, PlayerId},
+    model::{District, Production, UnitFormation, UnitOrder},
+    production::ConstructionStatus,
+    query,
+    rules::Ruleset,
+    setup::{GameConfig, new_game_with_roster},
+};
+use std::sync::Arc;
+
+fn fixture() -> (Simulator, PlayerId, CityId) {
+    let mut rules = Ruleset::stock();
+    rules.units.get_mut("scout").unwrap().gold_cost = 6_001;
+    rules.units.get_mut("scout").unwrap().faith_cost = 3_001;
+    rules.buildings.get_mut("market").unwrap().gold_cost = 12_001;
+    rules.buildings.get_mut("market").unwrap().cost = 5_001;
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+        &["mali", "america"].map(|key| CivilizationSelection {
+            civilization: key.into(),
+            leader: rules.civilizations[key].default_leader.clone(),
+        }),
+    )
+    .unwrap();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|command| matches!(command, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let plot = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|plot| sim.game.board.get(*plot).unwrap().district.is_none())
+        .unwrap();
+    let district = sim.game.districts.insert(District {
+        city,
+        plot,
+        kind: "suguba".into(),
+        construction: ConstructionStatus::Complete,
+        ..Default::default()
+    });
+    sim.game.board.get_mut(plot).unwrap().district = Some(district);
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("currency".into());
+    (sim, actor, city)
+}
+
+fn quoted(
+    sim: &Simulator,
+    actor: PlayerId,
+    city: CityId,
+    item: &Production,
+    faith: bool,
+) -> Option<i32> {
+    query::purchase_cost(&sim.rules, &sim.game, actor, city, item, faith)
+}
+
+#[test]
+fn ordinary_currencies_scale_after_existing_discounts_and_formation_rounding() {
+    use c6_sim::congress::{Enactment, Resolution, Side, Target};
+    let (mut sim, actor, city) = fixture();
+    let scout = Production::Unit("scout".into());
+    let corps = Production::Unit(UnitOrder::new("warrior", UnitFormation::CorpsOrFleet));
+    let market = Production::Building("market".into());
+    for currency in ["gold", "faith"] {
+        sim.game.systems.congress.active.push(Enactment {
+            resolution: Resolution::MercenaryCompanies,
+            side: Side::B,
+            target: Target::Currency(currency.into()),
+            expires: 100,
+        });
+    }
+    // Suguba is applied to every item; Congress also halves the military price
+    // before formation multiplication and the city purchase modifier.
+    let standard = [
+        (scout.clone(), false, 2_400),
+        (scout.clone(), true, 1_200),
+        (market.clone(), false, 9_600),
+        (market.clone(), true, 8_001),
+        (
+            corps.clone(),
+            false,
+            sim.rules.units["warrior"].gold_cost * 80 / 100,
+        ),
+    ];
+    for speed in [0, 50, 67, 100, 150, 300] {
+        sim.game.systems.environment.speed_percent = speed;
+        let percent = if speed == 0 { 100 } else { speed as i32 };
+        for (item, faith, price) in &standard {
+            assert_eq!(
+                quoted(&sim, actor, city, item, *faith),
+                Some(price * percent / 100),
+                "{speed}: {item:?}/{faith}"
+            );
+        }
+    }
+    // Unsupported currency paths remain unavailable at every speed.
+    assert_eq!(
+        quoted(
+            &sim,
+            actor,
+            city,
+            &Production::Building("monument".into()),
+            true
+        ),
+        None
+    );
+    assert_eq!(
+        quoted(
+            &sim,
+            actor,
+            city,
+            &Production::Project("campus_research_grants".into()),
+            false
+        ),
+        None
+    );
+}
+
+#[test]
+fn discovery_and_checked_execution_use_the_scaled_quote_for_both_currencies() {
+    for speed in [50, 67, 150, 300] {
+        for faith in [false, true] {
+            for item in [
+                Production::Unit("scout".into()),
+                Production::Building("market".into()),
+            ] {
+                let (mut sim, actor, city) = fixture();
+                sim.game.systems.environment.speed_percent = speed;
+                let cost = quoted(&sim, actor, city, &item, faith).unwrap();
+                let command = Command::Purchase {
+                    city,
+                    item: item.clone(),
+                    currency: if faith {
+                        Currency::Faith
+                    } else {
+                        Currency::Gold
+                    },
+                };
+                let set_balance = |sim: &mut Simulator, amount| {
+                    let player = sim.game.players.get_mut(actor).unwrap();
+                    player.gold = if faith { 0 } else { amount };
+                    player.faith = if faith { amount } else { 0 };
+                };
+                let advertised = |sim: &Simulator| {
+                    let observation =
+                        c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor)
+                            .unwrap();
+                    query::construction::observed_production_options(&sim.rules, &observation)
+                        .into_iter()
+                        .any(|family| match family.choices {
+                            ActionFamily::Base(commands) => commands.contains(&command),
+                            _ => false,
+                        })
+                };
+                set_balance(&mut sim, cost - 1);
+                assert!(!advertised(&sim), "{speed}/{faith}/{item:?}");
+                let before = sim.snapshot_json().unwrap();
+                assert!(sim.execute(actor, command.clone()).is_err());
+                assert_eq!(sim.snapshot_json().unwrap(), before);
+                set_balance(&mut sim, cost);
+                assert!(
+                    advertised(&sim),
+                    "{speed}/{faith}/{item:?}: {:?}",
+                    sim.validate(actor, &command)
+                );
+                sim.execute(actor, command).unwrap();
+                let player = sim.game.players.get(actor).unwrap();
+                assert_eq!(if faith { player.faith } else { player.gold }, 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn special_faith_units_retain_their_dedicated_quotes() {
+    let (mut sim, actor, city) = fixture();
+    let religion = sim.game.world.religions.insert(c6_sim::model::Religion {
+        founder: actor,
+        name: "Purchase faith".into(),
+        holy_city: Some(city),
+        ..Default::default()
+    });
+    c6_sim::religion::force_majority(&mut sim.game, city, religion);
+    assert!(c6_sim::religion::purchase_cost(&sim.rules, &sim.game, city, "missionary").is_some());
+    for speed in [50, 67, 150, 300] {
+        sim.game.systems.environment.speed_percent = speed;
+        assert_eq!(
+            quoted(
+                &sim,
+                actor,
+                city,
+                &Production::Unit("naturalist".into()),
+                true
+            ),
+            Some(c6_sim::culture::naturalist_cost(
+                &sim.rules, &sim.game, actor
+            ))
+        );
+        assert_eq!(
+            quoted(
+                &sim,
+                actor,
+                city,
+                &Production::Unit("rock_band".into()),
+                true
+            ),
+            Some(c6_sim::rock_bands::purchase_cost(
+                &sim.rules, &sim.game, actor
+            ))
+        );
+        assert_eq!(
+            quoted(
+                &sim,
+                actor,
+                city,
+                &Production::Unit("missionary".into()),
+                true
+            ),
+            c6_sim::religion::purchase_cost(&sim.rules, &sim.game, city, "missionary")
+        );
+    }
+}
+
+#[test]
+fn policy_modifiers_keep_their_order_with_congress_formations_and_speed() {
+    use c6_sim::{
+        congress::{Enactment, Resolution, Side, Target},
+        ordinary_content::PolicyEffect,
+    };
+    let (mut sim, actor, city) = fixture();
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules.units.get_mut("warrior").unwrap().gold_cost = 6_001;
+    rules.units.get_mut("warrior").unwrap().faith_cost = 3_001;
+    rules
+        .policies
+        .get_mut("god_king")
+        .unwrap()
+        .effects
+        .push(PolicyEffect::UnitProductionCostPercent(50));
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civics.insert("code_of_laws".into());
+    player.policies = ["god_king".into()].into();
+    sim.game.systems.environment.speed_percent = 67;
+    for currency in ["gold", "faith"] {
+        sim.game.systems.congress.active.push(Enactment {
+            resolution: Resolution::MercenaryCompanies,
+            side: Side::B,
+            target: Target::Currency(currency.into()),
+            expires: 100,
+        });
+    }
+    let corps = Production::Unit(UnitOrder::new("warrior", UnitFormation::CorpsOrFleet));
+    assert_eq!(
+        query::purchase_percent(&sim.rules, &sim.game, city, &corps, false),
+        120
+    );
+    assert_eq!(quoted(&sim, actor, city, &corps, false), Some(4_824));
+    assert_eq!(quoted(&sim, actor, city, &corps, true), Some(2_412));
+}
+
+#[test]
+fn scaled_quotes_clamp_safely_and_preserve_zero_discounts() {
+    let (mut sim, actor, city) = fixture();
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules.units.get_mut("scout").unwrap().gold_cost = i32::MAX;
+    rules.buildings.get_mut("market").unwrap().gold_cost = i32::MAX;
+    sim.game.systems.environment.speed_percent = 300;
+    for item in [
+        Production::Unit("scout".into()),
+        Production::Building("market".into()),
+    ] {
+        assert_eq!(quoted(&sim, actor, city, &item, false), Some(i32::MAX));
+    }
+    // A full configured city purchase discount remains free at every speed.
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules
+        .policies
+        .get_mut("god_king")
+        .unwrap()
+        .effects
+        .push(c6_sim::ordinary_content::PolicyEffect::BuilderPurchaseDiscount(100));
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civics.insert("code_of_laws".into());
+    player.policies = ["god_king".into()].into();
+    assert_eq!(
+        quoted(
+            &sim,
+            actor,
+            city,
+            &Production::Unit("builder".into()),
+            false
+        ),
+        Some(0)
+    );
+}

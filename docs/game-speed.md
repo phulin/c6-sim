@@ -20,4 +20,6 @@ Game Speed scales the Production cost of units, ordinary buildings, districts, w
 
 Food required for the next city population scales by the saved speed percentage. The Standard formula is evaluated in hundredths, then scaled and rounded down to hundredths. Food consumption, surplus modifiers, banked Food and starvation retain their existing amounts and rules; overflow carries into the next population threshold. See [city economy](city-economy.md).
 
-Ordinary Gold purchases, border growth, per-turn yields, unit movement, and calendar progression are outside this speed model. An explicit `--turns` limit is measured in turns at every speed, and the default limit stays 500.
+Ordinary city Gold and Faith purchases of units and buildings scale the existing currency quote by the saved speed percentage, rounding down to hundredths after the existing discounts, World Congress effects, policy modifiers and formation pricing. Standard prices remain unchanged. Religious units, Rock Bands and Naturalists keep their dedicated purchase formulas; tile purchases and Governor district purchases keep their own pricing.
+
+Border growth, per-turn yields, unit movement, and calendar progression are outside this speed model. An explicit `--turns` limit is measured in turns at every speed, and the default limit stays 500.
