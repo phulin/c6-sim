@@ -243,7 +243,7 @@ fn resolve_city_production(
     }
     let placement = if let Production::Unit(key) = &item {
         let Some(deployment) =
-            crate::query::construction::truth_unit_deployment(rules, game, city, key.as_str())
+            crate::query::construction::truth_unit_recruitment(rules, game, city, key.as_str())
         else {
             return ProductionResolution::DeploymentBlocked;
         };

@@ -1695,10 +1695,14 @@ fn eligibility(
             }
             if d.domain == Domain::Sea {
                 require(
-                    Check::from(!harbor_plots(rules, c, map).is_empty())
-                        .or(map.any(map.geometry.neighbors(c.plot), |id| {
-                            map.check(id, super::is_water)
-                        })),
+                    Check::from(
+                        deployment_district_plots(rules, c, map, "harbor")
+                            .next()
+                            .is_some(),
+                    )
+                    .or(map.any(map.geometry.neighbors(c.plot), |id| {
+                        map.check(id, super::is_water)
+                    })),
                     "naval unit requires coastal city or operating harbor",
                     unknown,
                 )?;
@@ -2021,33 +2025,48 @@ fn land_deployment_terrain(p: &Plot) -> bool {
         TileTerrain::Coast | TileTerrain::Ocean | TileTerrain::Mountain
     )
 }
-fn harbor_plots(rules: &Ruleset, c: &City, map: &PlacementMap<'_>) -> Vec<PlotId> {
+fn deployment_district_plots<'a>(
+    rules: &'a Ruleset,
+    c: &'a City,
+    map: &'a PlacementMap<'_>,
+    family: &'a str,
+) -> impl Iterator<Item = PlotId> + 'a {
     c.districts
         .iter()
-        .filter_map(|id| map.districts.get(id))
-        .filter(|d| {
+        .filter_map(move |id| map.districts.get(id))
+        .filter(move |d| {
             d.construction == ConstructionStatus::Complete
                 && !d.pillaged
-                && civilization::is_kind(rules, ContentKind::District, d.kind, "harbor")
+                && civilization::is_kind(rules, ContentKind::District, d.kind, family)
         })
         .map(|d| d.plot)
-        .collect()
 }
 fn deployment_candidates(
     rules: &Ruleset,
     c: &City,
     key: &str,
     map: &PlacementMap<'_>,
+    recruitment: bool,
 ) -> Vec<PlotId> {
     let mut plots = Vec::new();
-    if rules
-        .units
-        .get(key)
-        .is_some_and(|d| d.domain == Domain::Sea)
-    {
-        for harbor in harbor_plots(rules, c, map) {
-            plots.push(harbor);
-            plots.extend(map.geometry.neighbors(harbor));
+    if let Some(d) = rules.units.get(key) {
+        match d.domain {
+            Domain::Sea => {
+                for harbor in deployment_district_plots(rules, c, map, "harbor") {
+                    plots.push(harbor);
+                    plots.extend(map.geometry.neighbors(harbor));
+                }
+            }
+            Domain::Land
+                if recruitment
+                    && !matches!(
+                        d.class,
+                        UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+                    ) =>
+            {
+                plots.extend(deployment_district_plots(rules, c, map, "encampment"));
+            }
+            _ => {}
         }
     }
     plots.push(c.plot);
@@ -2110,7 +2129,7 @@ fn air_deployment_slot<'a>(
     })
 }
 
-fn deployment(
+fn recruitment_deployment(
     rules: &Ruleset,
     c: &City,
     key: &str,
@@ -2127,7 +2146,7 @@ fn deployment(
             air_deployment_slot(c.owner, plot, map.tile(plot), occupants.iter().copied())
         });
     }
-    map.any(deployment_candidates(rules, c, key, map), |plot| {
+    map.any(deployment_candidates(rules, c, key, map, true), |plot| {
         deployment_slot(rules, c, key, map, occupants, plot)
     })
 }
@@ -2365,11 +2384,31 @@ pub(crate) struct UnitDeployment {
     pub(crate) air_base: Option<crate::air::Base>,
 }
 
+/// Deployment for grants and specialized acquisitions outside city recruitment.
 pub(crate) fn truth_unit_deployment(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     key: &str,
+) -> Option<UnitDeployment> {
+    truth_deployment(rules, game, city, key, false)
+}
+
+pub(crate) fn truth_unit_recruitment(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    key: &str,
+) -> Option<UnitDeployment> {
+    truth_deployment(rules, game, city, key, true)
+}
+
+fn truth_deployment(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    key: &str,
+    recruitment: bool,
 ) -> Option<UnitDeployment> {
     let c = game.cities.get(city)?;
     if rules
@@ -2398,7 +2437,7 @@ pub(crate) fn truth_unit_deployment(
         .iter()
         .map(|(_, u)| (u.owner, u.kind.as_str(), u.plot))
         .collect();
-    deployment_candidates(rules, c, key, &map)
+    deployment_candidates(rules, c, key, &map, recruitment)
         .into_iter()
         .find(|plot| deployment_slot(rules, c, key, &map, &occupants, *plot) == Check::Yes)
         .map(|plot| UnitDeployment {
@@ -2430,9 +2469,9 @@ pub(crate) fn observed_deployment(
         else {
             return Some(true);
         };
-        deployment(rules, c, key, &facts.air_deployment_plots, &map, &occupants)
+        recruitment_deployment(rules, c, key, &facts.air_deployment_plots, &map, &occupants)
     } else {
-        map.any(deployment_candidates(rules, c, key, &map), |plot| {
+        map.any(deployment_candidates(rules, c, key, &map, false), |plot| {
             // Remembered impassable land terrain still rules out Warrior Monk deployment.
             if definition.domain == Domain::Land
                 && o.known_tiles
@@ -2725,7 +2764,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                             continue;
                         }
                         if let Production::Unit(key) = item {
-                            match deployment(
+                            match recruitment_deployment(
                                 rules,
                                 c,
                                 key.as_str(),

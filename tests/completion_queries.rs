@@ -1456,6 +1456,187 @@ fn observed_purchases_prune_known_cost_and_deployment_blockers() {
     ));
 }
 
+fn add_deployment_district(game: &mut Game, city: CityId, plot: PlotId, kind: &str) -> DistrictId {
+    let id = game.districts.insert(District {
+        city,
+        plot,
+        kind: kind.into(),
+        ..Default::default()
+    });
+    let c = game.cities.get_mut(city).unwrap();
+    c.districts.push(id);
+    c.territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.district = Some(id);
+    tile.owner = Some(c.owner);
+    id
+}
+
+#[test]
+fn trained_land_combat_units_prefer_the_operating_encampment_family() {
+    use c6_sim::{Command, Simulator, engine, production};
+    use std::sync::Arc;
+
+    for kind in ["encampment", "thanh", "ikanda", "oppidum"] {
+        let (rules, mut game, actor, city) = construction_fixture();
+        game.active_player = actor;
+        let center = game.cities.get(city).unwrap().plot;
+        let plot = game
+            .board
+            .ids()
+            .find(|&plot| game.board.distance(center, plot) == Some(2))
+            .unwrap();
+        add_deployment_district(&mut game, city, plot, kind);
+        reveal_construction_fixture(&mut game, actor);
+
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        let item = Production::Unit("spec_ops".into());
+        let selection = Command::SetProduction {
+            city,
+            production: item.clone(),
+        };
+        sim.execute(actor, selection).unwrap();
+        let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+        production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+        assert!(engine::complete_city_production(
+            &sim.rules,
+            &mut sim.game,
+            city,
+            &mut Vec::new()
+        ));
+        let unit = sim
+            .game
+            .units
+            .iter()
+            .find(|(_, unit)| unit.kind == "spec_ops")
+            .unwrap()
+            .1;
+        assert_eq!(
+            unit.plot,
+            if kind == "oppidum" { center } else { plot },
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn land_combat_purchases_follow_the_live_encampment_and_city_center_slots() {
+    use c6_sim::production::ConstructionStatus;
+    use c6_sim::{Command, Simulator, action_space::Availability, engine::Currency};
+    use std::sync::Arc;
+
+    let (rules, mut game, actor, city) = construction_fixture();
+    game.active_player = actor;
+    let center = game.cities.get(city).unwrap().plot;
+    let neighbors = game.board.neighbors(center);
+    let outer: Vec<_> = game
+        .board
+        .ids()
+        .filter(|&plot| game.board.distance(center, plot) == Some(2))
+        .take(3)
+        .collect();
+    let [encampment, reserve, other_reserve] = outer[..] else {
+        panic!("expected three plots two tiles from the City Center");
+    };
+    let district = add_deployment_district(&mut game, city, encampment, "encampment");
+    game.districts.get_mut(district).unwrap().buildings =
+        ["barracks".into(), "armory".into()].into();
+    let plaza = add_deployment_district(&mut game, city, neighbors[0], "government_plaza");
+    game.districts
+        .get_mut(plaza)
+        .unwrap()
+        .buildings
+        .install("grand_masters_chapel".into());
+    reveal_construction_fixture(&mut game, actor);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+
+    let purchase = |kind: &str, currency| Command::Purchase {
+        city,
+        item: Production::Unit(kind.into()),
+        currency,
+    };
+    let availability = |sim: &Simulator, command: &Command| {
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .availability(command)
+            .cloned()
+    };
+    let unit_id = |sim: &Simulator, kind: &str, plot| {
+        sim.game
+            .units
+            .iter()
+            .find_map(|(id, unit)| (unit.kind == kind && unit.plot == plot).then_some(id))
+            .unwrap()
+    };
+
+    for (kind, reserve_plot) in [("military_engineer", reserve), ("builder", other_reserve)] {
+        sim.execute(actor, purchase(kind, Currency::Gold)).unwrap();
+        let id = unit_id(&sim, kind, center);
+        sim.game.units.get_mut(id).unwrap().plot = reserve_plot;
+    }
+    assert_eq!(
+        query::deployment_plot(&sim.rules, &sim.game, city, "warrior_monk"),
+        Some(center)
+    );
+    assert_eq!(
+        query::deployment_plot(&sim.rules, &sim.game, city, "spec_ops"),
+        Some(center)
+    );
+
+    let mut block_slot = |plot| {
+        let unit = sim.game.units.insert(Unit {
+            owner: actor,
+            kind: "warrior".into(),
+            plot,
+            hp: 100,
+            ..Default::default()
+        });
+        sim.game.players.get_mut(actor).unwrap().units.push(unit);
+        unit
+    };
+    let center_blocker = block_slot(center);
+    for plot in neighbors {
+        block_slot(plot);
+    }
+    let gold = purchase("spec_ops", Currency::Gold);
+    let faith = purchase("spec_ops", Currency::Faith);
+    for command in [&gold, &faith] {
+        assert_eq!(availability(&sim, command), Some(Availability::Known));
+        sim.validate(actor, command).unwrap();
+    }
+    sim.execute(actor, gold).unwrap();
+    let recruited = unit_id(&sim, "spec_ops", encampment);
+    assert_eq!(availability(&sim, &faith), None);
+    assert!(sim.validate(actor, &faith).is_err());
+
+    sim.game.units.get_mut(recruited).unwrap().plot = reserve;
+    sim.game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Placed;
+    assert_eq!(availability(&sim, &faith), None);
+    assert!(sim.validate(actor, &faith).is_err());
+    let d = sim.game.districts.get_mut(district).unwrap();
+    d.construction = ConstructionStatus::Complete;
+    d.pillaged = true;
+    assert_eq!(availability(&sim, &faith), None);
+    assert!(sim.validate(actor, &faith).is_err());
+
+    sim.game.units.get_mut(center_blocker).unwrap().plot = other_reserve;
+    assert_eq!(availability(&sim, &faith), Some(Availability::Known));
+    sim.execute(actor, faith.clone()).unwrap();
+    unit_id(&sim, "spec_ops", center);
+
+    sim.game.districts.get_mut(district).unwrap().pillaged = false;
+    assert_eq!(availability(&sim, &faith), Some(Availability::Known));
+    sim.execute(actor, faith).unwrap();
+    unit_id(&sim, "spec_ops", encampment);
+}
+
 #[test]
 fn navigation_prunes_known_rough_terrain_at_low_movement() {
     use c6_sim::{Command, action_space, query::movement::Affordability, visibility};

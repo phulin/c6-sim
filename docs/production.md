@@ -46,6 +46,13 @@ be restored. The owner can switch to repair and then reselect the order with
 its original investment.
 [Military Engineer](https://www.civilopedia.net/en-US/gathering-storm/units/unit_military_engineer/).
 
+Land combat units trained or bought with Gold or Faith deploy on the city's
+operating Encampment, including the Ikanda and Thành. If the district cannot
+accept the unit, the simulator tries the City Center and then its neighboring
+tiles in the usual order. Civilian and support units use City Center
+deployment. [Encampment](https://civilization.fandom.com/wiki/Encampment_%28Civ6%29),
+[City Production](https://civilization.fandom.com/wiki/City_%28Civ6%29#City_Production).
+
 Game Speed scales the Production required to train units (including formations)
 and construct ordinary buildings, districts, wonders, and finite city projects.
 The simulator applies the speed percentage after the ordinary cost modifiers,

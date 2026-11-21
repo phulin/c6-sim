@@ -1329,7 +1329,8 @@ pub(crate) fn class_key(class: UnitClass) -> &'static str {
     }
 }
 
-/// Project the first eligible deployment slot to its plot.
+/// Return the first eligible plot for a grant or a specialized acquisition.
+/// Ordinary city training and purchases use the recruitment deployment order.
 pub fn deployment_plot(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> Option<PlotId> {
     construction::truth_unit_deployment(rules, game, city, key).map(|deployment| deployment.plot)
 }

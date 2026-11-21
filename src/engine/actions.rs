@@ -366,7 +366,7 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                         return Err("use Religion::Purchase for religious units".into());
                     }
                     CompletionPlacement::Unit(
-                        query::construction::truth_unit_deployment(
+                        query::construction::truth_unit_recruitment(
                             rules,
                             game,
                             *city,
