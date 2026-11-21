@@ -87,7 +87,11 @@ pub fn grievances(game: &Game, victim: PlayerId, offender: PlayerId) -> i32 {
             .map(|g| i64::from(g.remaining))
             .sum::<i64>()
     };
-    (sum(victim, offender) - sum(offender, victim)).clamp(0, i64::from(i32::MAX)) as i32
+    grievance_balance(sum(victim, offender), sum(offender, victim))
+}
+
+pub(super) fn grievance_balance(victim_total: i64, offender_total: i64) -> i32 {
+    (victim_total - offender_total).clamp(0, i64::from(i32::MAX)) as i32
 }
 fn append_grievances(
     game: &mut Game,
@@ -681,8 +685,12 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
     }
     let mut decay = BTreeMap::new();
     for g in &game.systems.diplomacy.grievances {
-        if !crate::systems::is_at_war(game, g.victim, g.offender)
-            && !crate::ordinary_content::grievances_do_not_decay(rules, game, g.offender)
+        // A defeated player's historical war relation can outlast its participation.
+        let active_war = [g.victim, g.offender]
+            .iter()
+            .all(|&id| game.players.get(id).is_some_and(|p| p.alive))
+            && crate::systems::is_at_war(game, g.victim, g.offender);
+        if !active_war && !crate::ordinary_content::grievances_do_not_decay(rules, game, g.offender)
         {
             let occupation = |owner, founder| {
                 if crate::capital::domination_city(game, founder)
