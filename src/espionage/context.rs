@@ -60,25 +60,6 @@ pub(super) fn mission_duration(
     )
 }
 
-pub(super) fn travel_duration(
-    game: &Game,
-    actor: PlayerId,
-    spy: Option<&Spy>,
-    foreign: bool,
-) -> u32 {
-    let establishment =
-        if !foreign || spy.is_some_and(|s| s.promotions.contains(&Promotion::Disguise)) {
-            0
-        } else {
-            crate::environment::spy_establishment_turns(game, actor, 2)
-        };
-    duration(
-        1 + establishment,
-        crate::environment::speed_percent(game),
-        100,
-    )
-}
-
 pub(super) fn target_plot(game: &Game, city: CityId, target: Option<DistrictId>) -> Option<PlotId> {
     match target {
         Some(id) => game

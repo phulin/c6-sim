@@ -10,11 +10,13 @@ use context::*;
 pub(crate) use experience::initialize;
 use experience::*;
 use mechanics::*;
+mod travel;
 mod turns;
 use crate::{ids::*, model::*, rules::*};
 pub use options::action_options;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+pub use travel::{Journey, TravelMode, TravelQuote};
 pub(crate) use turns::unit_removed;
 pub use turns::{on_player_turn, on_round, reconcile, success_probability, validate_state};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -58,6 +60,15 @@ pub enum MissionState {
     Traveling {
         city: CityId,
         owner: PlayerId,
+        due: u32,
+        /// The journey is absent for escape returns and older saved relocations.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        journey: Option<Journey>,
+    },
+    Establishing {
+        city: CityId,
+        owner: PlayerId,
+        journey: Journey,
         due: u32,
     },
     Ready {
@@ -315,18 +326,6 @@ pub fn is_covert_unit(game: &Game, unit: UnitId) -> bool {
 pub fn is_deployed(game: &Game, unit: UnitId) -> bool {
     is_covert_unit(game, unit)
 }
-fn known_city(game: &Game, actor: PlayerId, city: CityId) -> bool {
-    let Some(c) = game.cities.get(city) else {
-        return false;
-    };
-    c.owner == actor
-        || game.players.get(actor).is_some_and(|p| {
-            p.met.contains(&c.owner)
-                && p.known_plots
-                    .get(&c.plot)
-                    .is_some_and(|v| v.city == Some(city))
-        })
-}
 fn own_spy(game: &Game, actor: PlayerId, id: UnitId) -> bool {
     game.units
         .get(id)
@@ -364,6 +363,7 @@ fn location(s: &MissionState) -> Option<(CityId, PlayerId)> {
     match *s {
         MissionState::Ready { city, owner }
         | MissionState::Traveling { city, owner, .. }
+        | MissionState::Establishing { city, owner, .. }
         | MissionState::Active { city, owner, .. } => Some((city, owner)),
         _ => None,
     }
@@ -417,20 +417,7 @@ pub(crate) fn prepare(
     let s = game.systems.espionage.spies.get(&id);
     match cmd {
         Command::Travel { city, .. } => {
-            assessment::Assessment::truth(game, actor, id).travel(
-                known_city(game, actor, *city),
-                game.cities.get(*city).map(|c| c.owner),
-            )?;
-            let owner = game.cities.get(*city).unwrap().owner;
-            let due = game
-                .turn
-                .saturating_add(travel_duration(game, actor, s, owner != actor));
-            return Ok(Plan::Travel {
-                spy: id,
-                city: *city,
-                owner,
-                due,
-            });
+            return travel::prepare(game, actor, id, s, *city);
         }
         Command::Start {
             mission, district, ..
@@ -511,6 +498,7 @@ pub(crate) enum Plan {
         spy: UnitId,
         city: CityId,
         owner: PlayerId,
+        journey: Journey,
         due: u32,
     },
     Start {
@@ -541,13 +529,18 @@ pub(crate) fn apply_plan(
             spy,
             city,
             owner,
+            journey,
             due,
         } => {
             game.units.get_mut(spy).unwrap().resume_attention();
             initialize(game, spy, actor);
             return_home(game, spy);
-            game.systems.espionage.spies.get_mut(&spy).unwrap().status =
-                MissionState::Traveling { city, owner, due };
+            game.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::Traveling {
+                city,
+                owner,
+                due,
+                journey: Some(journey),
+            };
         }
         Plan::Start {
             spy,
@@ -612,6 +605,7 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
                             city,
                             owner: actor,
                             due,
+                            journey: None,
                         };
                 }
             } else {
@@ -633,9 +627,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
         .filter(|(_, u)| u.owner == actor && u.kind == "spy")
     {
         let _ = u;
-        for (city, _) in game.cities.iter() {
-            out.push(Command::Travel { spy: id, city });
-        }
+        out.extend(travel::legal_destinations(game, actor, id));
         out.push(Command::Recall { spy: id });
         for route in [
             EscapeRoute::Foot,
@@ -668,7 +660,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
     for &spy in game.systems.espionage.spies.keys() {
         out.push(Command::Release { spy });
     }
-    out.retain(|c| validate(rules, game, actor, c).is_ok());
+    out.retain(|c| matches!(c, Command::Travel { .. }) || validate(rules, game, actor, c).is_ok());
     out
 }
 pub fn diplomatic_visibility(game: &Game, observer: PlayerId, target: PlayerId) -> i32 {
@@ -689,13 +681,24 @@ pub struct Observation {
     pub prohibited_missions: BTreeSet<Mission>,
     #[serde(default)]
     pub barred_hosts: BTreeSet<PlayerId>,
+    /// Current destination quotes for owned spies that can relocate now.
+    #[serde(default)]
+    pub travel_quotes: BTreeMap<UnitId, BTreeMap<CityId, TravelQuote>>,
     /// Current start-time estimates for established owned agents, by mission.
     /// Active due dates remain authoritative and are never recomputed.
     #[serde(default)]
     pub mission_turns: BTreeMap<UnitId, BTreeMap<Mission, u32>>,
 }
 pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
+    let barred_hosts = game
+        .players
+        .get(actor)
+        .into_iter()
+        .flat_map(|p| p.met.iter().copied())
+        .filter(|&host| !allowed_host(game, actor, host))
+        .collect();
     Observation {
+        travel_quotes: travel::observe(game, actor, &barred_hosts),
         mission_turns: game
             .systems
             .espionage
@@ -766,13 +769,7 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
             .map(|d| d.mission)
             .filter(|&mission| !crate::congress::mission_allowed(game, mission))
             .collect(),
-        barred_hosts: game
-            .players
-            .get(actor)
-            .into_iter()
-            .flat_map(|p| p.met.iter().copied())
-            .filter(|&host| !allowed_host(game, actor, host))
-            .collect(),
+        barred_hosts,
     }
 }
 /// Rechecking production must not count the selected city's own queued agent twice.

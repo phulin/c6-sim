@@ -65,22 +65,6 @@ impl<'a> Assessment<'a> {
         }
     }
 
-    pub(super) fn travel(&self, known: bool, owner: Option<PlayerId>) -> Result<(), String> {
-        if !known {
-            return Err("known city required".into());
-        }
-        if owner.is_some_and(|owner| !self.host_allowed(owner)) {
-            return Err("spy cannot deploy to this host".into());
-        }
-        if self
-            .spy
-            .is_some_and(|s| !matches!(s.status, MissionState::Home | MissionState::Ready { .. }))
-        {
-            return Err("spy is busy".into());
-        }
-        Ok(())
-    }
-
     pub(super) fn start(
         &self,
         mission: Mission,

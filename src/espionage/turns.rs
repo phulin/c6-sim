@@ -233,11 +233,30 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         initialize(game, id, actor);
         let status = game.systems.espionage.spies[&id].status.clone();
         match status {
-            MissionState::Traveling { city, owner, due } if due <= game.turn => {
+            MissionState::Traveling {
+                city, owner, due, ..
+            }
+            | MissionState::Establishing {
+                city, owner, due, ..
+            } if due <= game.turn => {
                 game.systems.espionage.spies.get_mut(&id).unwrap().status =
                     MissionState::Ready { city, owner };
                 refresh(rules, game, id, city);
                 events.push(format!("spy {} established", id.0));
+            }
+            MissionState::Traveling {
+                city,
+                owner,
+                due,
+                journey: Some(journey),
+            } if journey.arrival_turn <= game.turn => {
+                game.systems.espionage.spies.get_mut(&id).unwrap().status =
+                    MissionState::Establishing {
+                        city,
+                        owner,
+                        due,
+                        journey,
+                    };
             }
             MissionState::Ready { city, .. } => refresh(rules, game, id, city),
             MissionState::Active {
@@ -323,6 +342,33 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
             && game.cities.get(city).is_none_or(|c| c.owner != owner)
         {
             return Err("invalid espionage city reference".into());
+        }
+        let invalid_journey = match s.status {
+            MissionState::Traveling {
+                owner,
+                due,
+                journey: Some(journey),
+                ..
+            } => {
+                journey.arrival_turn == 0
+                    || journey.arrival_turn > due
+                    || (owner == s.owner && journey.arrival_turn != due)
+            }
+            MissionState::Establishing {
+                owner,
+                due,
+                journey,
+                ..
+            } => {
+                owner == s.owner
+                    || journey.arrival_turn == 0
+                    || journey.arrival_turn >= due
+                    || journey.arrival_turn > game.turn
+            }
+            _ => false,
+        };
+        if invalid_journey {
+            return Err("invalid spy journey timing".into());
         }
         if let MissionState::Active {
             city,

@@ -78,10 +78,11 @@ pub fn action_options(_rules: &Ruleset, o: &crate::visibility::Observation) -> V
                 );
             }
             add(
-                hosts
-                    .iter()
-                    .filter(|(_, owner)| assessment.travel(true, **owner).is_ok())
-                    .map(|(city, _)| *city)
+                o.espionage
+                    .travel_quotes
+                    .get(&spy)
+                    .into_iter()
+                    .flat_map(|quotes| quotes.keys().copied())
                     .map(|city| Command::Travel { spy, city })
                     .collect(),
                 true,
