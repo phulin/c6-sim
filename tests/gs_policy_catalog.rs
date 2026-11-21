@@ -1,9 +1,10 @@
 //! Independent approximate GS stock catalog; no base-game or native-parity claim.
 use c6_sim::{
-    Command, Simulator, action_space,
+    Command, MovementPoints, Simulator, action_space,
     culture::{self, Class, Payment},
     engine::{Error, Obligation},
-    ids::PlayerId,
+    ids::{PlayerId, PlotId},
+    model::{Feature, Terrain},
     ordinary_content::{self, CityCondition, PolicyEffect},
     query,
     rules::Ruleset,
@@ -89,6 +90,121 @@ fn recruit(s: &mut Simulator, class: Class) {
     .unwrap();
 }
 
+fn end_turn(s: &mut Simulator) {
+    let actor = s.game.active_player;
+    loop {
+        let d = s.decision();
+        if d.mandatory.is_empty() {
+            break;
+        }
+        let command = d
+            .legal_commands
+            .iter()
+            .find(|command| d.is_required_command(command))
+            .unwrap_or_else(|| panic!("unfilled obligations: {:?}", d.mandatory));
+        s.execute(actor, command.clone()).unwrap();
+    }
+    s.execute(actor, Command::EndTurn).unwrap();
+}
+
+#[test]
+fn military_organization_grants_actual_great_general_movement() {
+    let mut rules = Ruleset::stock();
+    rules
+        .governments
+        .get_mut("chiefdom")
+        .unwrap()
+        .wildcard_slots = 1;
+    let mut s = fixture(rules);
+    let loadout = |wildcard: &str| Command::SetPolicies {
+        policies: ["discipline", "god_king", wildcard]
+            .map(str::to_owned)
+            .to_vec(),
+    };
+    let policy = "military_organization";
+    unlock_policy(&mut s, A, policy);
+    s.execute(A, loadout("urban_planning")).unwrap();
+    let capital = found_city(&mut s);
+    let origin = s.game.cities.get(capital).unwrap().plot;
+    let adjacent: Vec<_> = s
+        .game
+        .board
+        .neighbors(origin)
+        .into_iter()
+        .filter(|plot| {
+            s.game
+                .board
+                .get(*plot)
+                .is_some_and(|tile| !query::is_water(tile))
+        })
+        .collect();
+    let (flat, rough) = (adjacent[0], adjacent[1]);
+    for (id, hills) in [(flat, false), (rough, true)] {
+        let tile = s.game.board.get_mut(id).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.feature = hills.then_some(Feature::Woods);
+        tile.hills = hills;
+        assert!(s.game.board.set_river(origin, id, hills));
+    }
+    visibility::refresh_visibility(&s.rules, &mut s.game);
+
+    let movement = |s: &Simulator, person| culture::person_position(&s.game, person).unwrap().1;
+    let points = MovementPoints::from_whole;
+    let move_person = |person, to: PlotId| {
+        Command::System(SystemCommand::Culture(culture::Command::MovePerson {
+            person,
+            to,
+        }))
+    };
+    recruit(&mut s, Class::General);
+    assert_eq!(movement(&s, 0), points(4));
+    s.execute(A, move_person(0, flat)).unwrap();
+    s.game.players.get_mut(A).unwrap().free_configuration = true;
+    s.execute(A, loadout(policy)).unwrap();
+    assert_eq!(movement(&s, 0), points(3));
+
+    recruit(&mut s, Class::General);
+    recruit(&mut s, Class::Admiral);
+    assert_eq!(movement(&s, 1), points(6));
+    assert_eq!(movement(&s, 2), points(4));
+    assert!(ordinary_content::active_policy_keys(&s.rules, &s.game, A).any(|key| key == policy));
+    let long_step = move_person(1, rough);
+    assert_eq!(
+        culture::person_move_cost(&s.rules, &s.game, 1, rough),
+        points(5)
+    );
+    assert!(s.decision().action_space.contains(&long_step));
+    assert!(s.validate(A, &long_step).is_ok());
+    s.execute(A, move_person(1, flat)).unwrap();
+    s.execute(A, move_person(1, origin)).unwrap();
+    assert_eq!(movement(&s, 1), points(4));
+
+    let snapshot = s.snapshot_json().unwrap();
+    let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    assert_eq!(movement(&s, 1), points(4));
+    assert!(!s.decision().action_space.contains(&long_step));
+    assert!(s.validate(A, &long_step).is_err());
+
+    end_turn(&mut s);
+    assert_eq!(movement(&s, 0), points(3));
+    assert_eq!(movement(&s, 1), points(4));
+    end_turn(&mut s);
+    assert_eq!(s.game.active_player, A);
+    assert_eq!(movement(&s, 0), points(6));
+    assert_eq!(movement(&s, 1), points(6));
+    assert_eq!(movement(&s, 2), points(4));
+    s.execute(A, long_step).unwrap();
+    assert_eq!(movement(&s, 1), points(1));
+
+    s.game.players.get_mut(A).unwrap().free_configuration = true;
+    s.execute(A, loadout("urban_planning")).unwrap();
+    assert_eq!(movement(&s, 1), points(1));
+    end_turn(&mut s);
+    end_turn(&mut s);
+    assert_eq!(movement(&s, 0), points(4));
+    assert_eq!(movement(&s, 1), points(4));
+}
+
 #[test]
 fn stock_great_person_policies_use_their_documented_race() {
     let rules = Ruleset::stock();
@@ -153,7 +269,7 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
     found_city(&mut s);
     let last = culture::candidate(&s.game, Class::General).unwrap();
     skip_people(&mut s, Class::General, Some(&last.id));
-    let movement_effect = PolicyEffect::MovementUnit("great_general".into(), 2);
+    let movement_effect = PolicyEffect::MovementGreatPerson(Class::General, 2);
     assert!(
         ordinary_content::active_policy_effects(&s.rules, &s.game, A)
             .any(|effect| effect == &movement_effect)
@@ -161,6 +277,10 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
 
     recruit(&mut s, Class::General);
     assert!(culture::candidate(&s.game, Class::General).is_none());
+    assert_eq!(
+        culture::person_position(&s.game, 0).unwrap().1,
+        MovementPoints::from_whole(4)
+    );
     let snapshot = s.snapshot_json().unwrap();
     let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
     assert!(

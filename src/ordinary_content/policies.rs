@@ -1922,7 +1922,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     flat: 400,
                     building: Some("military_academy".into()),
                 },
-                MovementUnit("great_general".into(), 2),
+                MovementGreatPerson(crate::culture::Class::General, 2),
             ],
         },
         PolicyRule {

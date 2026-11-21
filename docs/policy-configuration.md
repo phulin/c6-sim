@@ -89,7 +89,7 @@ Nine stock policies require an open Great Person race.
 | Invention | Great Engineer | [Card](https://civilization.fandom.com/wiki/Invention_%28Civ6%29) |
 | Laissez-Faire | Great Merchant | [Card](https://civilization.fandom.com/wiki/Laissez-Faire_%28Civ6%29) |
 | Literary Tradition | Great Writer | [Card](https://civilization.fandom.com/wiki/Literary_Tradition_%28Civ6%29) |
-| Military Organization | Great General | [Card](https://civilization.fandom.com/wiki/Military_Organization_%28Civ6%29), [player report](https://www.reddit.com/r/civ/comments/14xfgf2/nonobsolete_policy_card_disappeared/) |
+| Military Organization | Great General | [Card](https://www.civilopedia.net/en-US/gathering-storm/governments/policy_military_organization/), [player report](https://www.reddit.com/r/civ/comments/14xfgf2/nonobsolete_policy_card_disappeared/) |
 | Navigation | Great Admiral | [Card](https://civilization.fandom.com/wiki/Navigation_%28Civ6%29) |
 | Revelation | Great Prophet | [Card](https://civilization.fandom.com/wiki/Revelation_%28Civ6%29) |
 | Symphonies | Great Musician | [Card](https://civilization.fandom.com/wiki/Symphonies_%28Civ6%29) |
@@ -102,6 +102,12 @@ the simulator's Great Person roster, era cutoff, and Prophet recruitment rules.
 An expired card loses its effects immediately and follows the free policy repair
 described above. Race-exhaustion behavior for Frescoes and Strategos remains
 unverified.
+
+Military Organization adds two movement points to a Great General's budget on
+recruitment and at the start of each owner activation while the card is active.
+Recruitment checks the race after the claim, so the final recruit starts with
+the base allowance. Configuration and race changes during an activation leave
+already granted movement budgets intact. [December 2020 Game Update](https://store.steampowered.com/oldnews/?appids=289070&enddate=1609488000&feed=steam_community_announcements)
 
 Science Foundations stays eligible through Scientist and Engineer exhaustion.
 The April 2021 update fixed its premature obsolescence when Great Scientists

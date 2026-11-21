@@ -153,6 +153,8 @@ pub enum PolicyEffect {
     MovementEnemy(i32),
     MovementClass(UnitClass, i32),
     MovementUnit(Key, i32),
+    /// Movement allowance for standalone Great People of this class.
+    MovementGreatPerson(crate::culture::Class, i32),
     Healing(i32),
     WarWeariness(i32),
     HomeWarWearinessImmune,

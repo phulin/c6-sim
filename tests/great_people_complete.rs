@@ -410,7 +410,7 @@ fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
         )
         .is_err()
     );
-    culture::turn_upkeep(&r, &mut g, PlayerId(0));
+    culture::refresh_people_movement(&r, &mut g, PlayerId(0));
     activate(&r, &mut g, id, Target::City(c));
     assert_eq!(c6_sim::production::progress(&g, c), 70000);
     let id = person(&mut g, "hypatia", PlotId(65));

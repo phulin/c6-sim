@@ -1,6 +1,10 @@
 //! Public-reference Great People effects. Numerical values use hundredths of yields.
 use super::*;
+use crate::MovementPoints;
 use crate::civilization::{self, ContentKind};
+use crate::ordinary_content::{PolicyEffect, active_policy_effects};
+
+pub(super) const PERSON_BASE_MOVEMENT: MovementPoints = MovementPoints::from_quarters(16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum EmpireBonusKind {
     WarWearinessReduction,
@@ -143,6 +147,9 @@ pub struct PeopleState {
     pub districts: BTreeMap<DistrictId, BTreeMap<DistrictBonusKind, i32>>,
     pub unit_experience_percent: BTreeMap<UnitId, i32>,
     pub unit_movement: BTreeMap<UnitId, i32>,
+    /// Grants that differ from the base allowance, keyed by stable Person index.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub person_movement_start: BTreeMap<u32, MovementPoints>,
     pub building_yields: BTreeMap<PlayerId, BTreeMap<String, Yields>>,
 }
 pub fn empire_bonus(game: &Game, actor: PlayerId, key: EmpireBonusKind) -> i32 {
@@ -542,7 +549,13 @@ pub fn can_move(rules: &Ruleset, game: &Game, actor: PlayerId, person: u32, to: 
         && (transition && !movement.is_empty()
             || movement.can_step(
                 person_move_cost(rules, game, person, to),
-                crate::MovementPoints::from_whole(4),
+                game.systems
+                    .culture
+                    .people_effects
+                    .person_movement_start
+                    .get(&person)
+                    .copied()
+                    .unwrap_or(PERSON_BASE_MOVEMENT),
             ))
         && (!admiral || crate::canals::naval_edge(rules, game, current, to))
         && (person_is_admiral(p)
@@ -1518,20 +1531,64 @@ pub fn turn_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         .get_mut(actor)
         .unwrap()
         .add_generated_gold(gold);
-    for p in &mut game.systems.culture.people {
-        if p.owner == actor
-            && p.charges > 0
-            && let PersonLocation::OnMap { movement, .. } = &mut p.location
-        {
-            *movement = crate::MovementPoints::from_whole(4);
-        }
-    }
     let cities = game.players.get(actor).unwrap().cities.clone();
     for c in cities {
         let n = city_bonus(game, c, CityBonusKind::Loyalty);
         crate::diplomacy::write_loyalty(rules, game, c, |loyalty| (loyalty + n).min(100));
     }
 }
+
+pub(super) fn person_movement_allowances(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> [MovementPoints; Class::ALL.len()] {
+    let mut bonuses = [0i64; Class::ALL.len()];
+    for effect in active_policy_effects(rules, game, actor) {
+        if let PolicyEffect::MovementGreatPerson(class, bonus) = *effect {
+            bonuses[class as usize] += i64::from(bonus);
+        }
+    }
+    bonuses.map(|bonus| {
+        PERSON_BASE_MOVEMENT.with_whole_bonus(bonus.clamp(i32::MIN.into(), i32::MAX.into()) as i32)
+    })
+}
+
+pub(super) fn reset_person_movement(state: &mut State, index: u32, allowance: MovementPoints) {
+    let PersonLocation::OnMap { movement, .. } = &mut state.people[index as usize].location else {
+        return;
+    };
+    *movement = allowance;
+    if allowance == PERSON_BASE_MOVEMENT {
+        state.people_effects.person_movement_start.remove(&index);
+    } else {
+        state
+            .people_effects
+            .person_movement_start
+            .insert(index, allowance);
+    }
+}
+
+/// Refresh standalone Great People when their owner begins an activation.
+pub fn refresh_people_movement(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let refreshes = |p: &Person| p.owner == actor && p.charges > 0 && p.on_map().is_some();
+    if !game.systems.culture.people.iter().any(refreshes) {
+        return;
+    }
+    let allowances = person_movement_allowances(rules, game, actor);
+    let state = &mut game.systems.culture;
+    for index in 0..state.people.len() {
+        let person = &state.people[index];
+        if refreshes(person) {
+            let allowance = roster()
+                .iter()
+                .find(|d| d.id == person.definition)
+                .map_or(PERSON_BASE_MOVEMENT, |d| allowances[d.class as usize]);
+            reset_person_movement(state, index as u32, allowance);
+        }
+    }
+}
+
 pub fn unit_retirement_bonuses(rules: &Ruleset, game: &Game, id: UnitId) -> (i32, i32, i32) {
     let Some(u) = game.units.get(id) else {
         return (0, 0, 0);
@@ -1589,6 +1646,8 @@ pub fn merge_unit_effects(
 pub struct PeopleObservation {
     pub progress: BTreeMap<Class, Vec<RaceProgress>>,
     pub people: Vec<(u32, Person)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub person_movement_start: BTreeMap<u32, MovementPoints>,
     pub works: Vec<(u32, Work)>,
     pub races: Vec<(Class, String, i32)>,
     pub claimed: BTreeSet<String>,
@@ -1632,6 +1691,21 @@ pub fn observe_people(game: &Game, actor: PlayerId) -> PeopleObservation {
             .enumerate()
             .filter(|(_, p)| p.owner == actor)
             .map(|(i, p)| (i as u32, p.clone()))
+            .collect(),
+        person_movement_start: game
+            .systems
+            .culture
+            .people_effects
+            .person_movement_start
+            .iter()
+            .filter(|(index, _)| {
+                game.systems
+                    .culture
+                    .people
+                    .get(**index as usize)
+                    .is_some_and(|p| p.owner == actor)
+            })
+            .map(|(&index, &allowance)| (index, allowance))
             .collect(),
         works: game
             .systems
@@ -2412,7 +2486,7 @@ pub(super) fn spend_person_charge(
     finish_person_expenditure(rules, game, actor, claim);
 }
 
-fn retire_person(rules: &Ruleset, game: &mut Game, index: usize) {
+pub(super) fn retire_person(rules: &Ruleset, game: &mut Game, index: usize) {
     let linked = match game.systems.culture.people[index].location {
         PersonLocation::Unit(id) => Some(id),
         _ => None,
@@ -2420,6 +2494,11 @@ fn retire_person(rules: &Ruleset, game: &mut Game, index: usize) {
     let p = &mut game.systems.culture.people[index];
     p.location = PersonLocation::Retired;
     p.charges = 0;
+    game.systems
+        .culture
+        .people_effects
+        .person_movement_start
+        .remove(&(index as u32));
     if let Some(id) = linked {
         crate::engine::remove_unit(rules, game, id);
     }
@@ -2570,7 +2649,8 @@ pub fn refresh_people_charge_grants(rules: &Ruleset, game: &mut Game, actor: Pla
         crate::ordinary_content::wonder_effects(rules, game, actor).any(|(_, _, effect)| {
             *effect == crate::ordinary_content::WonderEffect::EngineerChargeGrant
         });
-    for p in &mut game.systems.culture.people {
+    let state = &mut game.systems.culture;
+    for (index, p) in state.people.iter_mut().enumerate() {
         if p.owner != actor
             || !roster()
                 .iter()
@@ -2591,6 +2671,10 @@ pub fn refresh_people_charge_grants(rules: &Ruleset, game: &mut Game, actor: Pla
             p.charges = p.charges.saturating_sub(1);
             if p.charges == 0 {
                 p.location = PersonLocation::Retired;
+                state
+                    .people_effects
+                    .person_movement_start
+                    .remove(&(index as u32));
             }
         }
     }
@@ -2764,6 +2848,13 @@ pub fn reconcile_people(rules: &Ruleset, game: &mut Game) {
         }
     }
     let effects = &mut game.systems.culture.people_effects;
+    effects.person_movement_start.retain(|index, _| {
+        game.systems
+            .culture
+            .people
+            .get(*index as usize)
+            .is_some_and(|person| person.on_map().is_some())
+    });
     effects
         .unit_movement
         .retain(|id, _| game.units.contains(*id));

@@ -94,6 +94,7 @@ fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &
     settle_semantic_effects(rules, game, events);
     crate::setup::game_difficulty::deploy_pending_builder(rules, game, actor, events);
     crate::tactics::on_player_turn(rules, game, actor);
+    crate::culture::refresh_people_movement(rules, game, actor);
     let units = game.players.get(actor).unwrap().units.clone();
     for id in units {
         if game.units.get(id).unwrap().kind == "trader" && crate::trade::is_active_trader(game, id)

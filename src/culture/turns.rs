@@ -349,6 +349,18 @@ pub fn validate_state(game: &Game) -> Vec<String> {
             }
         }
     }
+    for (&index, &allowance) in &game.systems.culture.people_effects.person_movement_start {
+        if !game
+            .systems
+            .culture
+            .people
+            .get(index as usize)
+            .and_then(Person::on_map)
+            .is_some_and(|(_, remaining)| remaining <= allowance)
+        {
+            errors.push("invalid Great Person movement grant".into());
+        }
+    }
     for person in &game.systems.culture.people {
         let valid = game.players.contains(person.owner)
             && roster()

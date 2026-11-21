@@ -622,7 +622,11 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
                                 crate::civilization::traits::Trait::Knarr,
                             ),
                         ),
-                        crate::MovementPoints::from_whole(4),
+                        people
+                            .person_movement_start
+                            .get(id)
+                            .copied()
+                            .unwrap_or(super::people::PERSON_BASE_MOVEMENT),
                     ))
             {
                 continue;

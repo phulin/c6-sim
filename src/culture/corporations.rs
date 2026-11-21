@@ -168,9 +168,7 @@ pub fn create_corporation(rules: &Ruleset, game: &mut Game, person: u32, plot: P
         kind: "corporation".into(),
         pillaged: false,
     });
-    let p = &mut game.systems.culture.people[person as usize];
-    p.charges = 0;
-    p.location = PersonLocation::Retired;
+    people::retire_person(rules, game, person as usize);
     people::on_person_expenditure(rules, game, actor, plot);
 }
 pub fn corporation_resource(game: &Game, city: CityId) -> Option<&str> {

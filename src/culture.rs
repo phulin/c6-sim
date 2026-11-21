@@ -780,6 +780,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 linked_unit = Some(unit);
             }
             game.systems.culture.claimed.insert(d.id.clone());
+            let index = game.systems.culture.people.len() as u32;
             game.systems.culture.people.push(Person {
                 definition: d.id.clone(),
                 owner: actor,
@@ -794,7 +795,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                             .and_then(|c| game.cities.get(c))
                             .unwrap()
                             .plot,
-                        movement: crate::MovementPoints::from_whole(4),
+                        movement: crate::MovementPoints::ZERO,
                     }
                 }),
                 activations: 0,
@@ -802,6 +803,14 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             });
             refresh_people_charge_grants(rules, game, actor);
             people::on_recruit(game, actor, d, recruitment_points);
+            if linked_unit.is_none() {
+                let allowances = people::person_movement_allowances(rules, game, actor);
+                people::reset_person_movement(
+                    &mut game.systems.culture,
+                    index,
+                    allowances[class as usize],
+                );
+            }
             if class == Class::Prophet && remaining_prophets(game) == 1 {
                 let arabia = game
                     .players
