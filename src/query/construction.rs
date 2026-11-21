@@ -960,8 +960,7 @@ fn district_placement_inner(
     if !bonus
         && !def.naval_passage
         && existing().any(|(_, d)| {
-            civilization::is_kind(rules, ContentKind::District, d.kind, kind)
-                || civilization::is_kind(rules, ContentKind::District, kind, d.kind)
+            civilization::infrastructure::same_family(rules, ContentKind::District, d.kind, kind)
         })
     {
         return Err("district already present".into());
@@ -1633,15 +1632,12 @@ fn eligibility(
             };
             if buildings.installed().any(|actual| {
                 actual != k
-                    && (civilization::is_kind(rules, ContentKind::Building, actual, k)
-                        || civilization::is_kind(rules, ContentKind::Building, k, actual)
-                        || rules
-                            .unique_content
-                            .get(actual)
-                            .and_then(|u| u.replaces.as_deref())
-                            .is_some_and(|base| {
-                                civilization::is_kind(rules, ContentKind::Building, k, base)
-                            }))
+                    && civilization::infrastructure::same_family(
+                        rules,
+                        ContentKind::Building,
+                        actual,
+                        k,
+                    )
             }) {
                 return Err("building replacement family already present".into());
             }

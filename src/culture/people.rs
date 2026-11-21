@@ -1,5 +1,6 @@
 //! Public-reference Great People effects. Numerical values use hundredths of yields.
 use super::*;
+use crate::civilization::{self, ContentKind};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum EmpireBonusKind {
     WarWearinessReduction,
@@ -603,26 +604,22 @@ fn target_city(game: &Game, t: &Target) -> Option<CityId> {
         _ => None,
     }
 }
-fn target_district(game: &Game, t: &Target, kind: &str) -> Option<DistrictId> {
+fn target_district(rules: &Ruleset, game: &Game, t: &Target, kind: &str) -> Option<DistrictId> {
+    let matches = |d: &District| {
+        crate::production::district_operational(d)
+            && (kind.is_empty()
+                || civilization::is_kind(rules, ContentKind::District, &d.kind, kind))
+    };
     if let Target::District(d) = t {
-        return game
-            .districts
-            .get(*d)
-            .filter(|x| {
-                crate::production::district_operational(x)
-                    && (kind.is_empty() || district_family(&x.kind) == kind)
-            })
-            .map(|_| *d);
+        return game.districts.get(*d).filter(|d| matches(d)).map(|_| *d);
     }
     target_city(game, t)
         .and_then(|c| game.cities.get(c))
         .and_then(|c| {
-            c.districts.iter().copied().find(|id| {
-                game.districts.get(*id).is_some_and(|d| {
-                    crate::production::district_operational(d)
-                        && (kind.is_empty() || district_family(&d.kind) == kind)
-                })
-            })
+            c.districts
+                .iter()
+                .copied()
+                .find(|id| game.districts.get(*id).is_some_and(matches))
         })
 }
 fn citystate(game: &Game, t: &Target) -> Option<PlayerId> {
@@ -665,6 +662,7 @@ pub(super) fn activation_site_context(
     let district = game.board.get(plot)?.district?;
     let d = game.districts.get(district).filter(|d| d.plot == plot)?;
     let owner = game.cities.get(d.city)?.owner;
+    let family = civilization::infrastructure::root(rules, ContentKind::District, &d.kind).ok()?;
     let relation = crate::territory::from_game(game, actor, Some(owner));
     let explicit_borders =
         game.systems.diplomacy.treaties.iter().any(|t| {
@@ -675,18 +673,7 @@ pub(super) fn activation_site_context(
         city: d.city,
         owner,
         plot,
-        family: ["campus", "theater_square"]
-            .into_iter()
-            .find(|family| {
-                crate::civilization::is_kind(
-                    rules,
-                    crate::civilization::ContentKind::District,
-                    &d.kind,
-                    family,
-                )
-            })
-            .unwrap_or(&d.kind)
-            .into(),
+        family: family.into(),
         operational: crate::production::district_operational(d),
         friendly_foreign: owner != actor
             && relation != crate::territory::Territory::Hostile
@@ -815,7 +802,7 @@ pub(super) fn can_activate(
             activation_site_context(rules, game, actor, current).as_ref(),
         );
     }
-    let Some(plot) = activation_plot(game, d, target) else {
+    let Some(plot) = activation_plot(rules, game, d, target) else {
         return false;
     };
     let allowed_distance = if matches!(target, Target::Unit(_)) {
@@ -838,7 +825,7 @@ pub(super) fn can_activate(
         return false;
     }
     if let Some(kind) = required_district(d)
-        && !target_district(game, target, kind)
+        && !target_district(rules, game, target, kind)
             .and_then(|i| game.districts.get(i))
             .is_some_and(|x| {
                 crate::production::district_operational(x) && owned(game, actor, x.city)
@@ -853,6 +840,7 @@ pub(super) fn can_activate(
     {
         return false;
     }
+    let mut pending_grants = Vec::new();
     effects.iter().all(|e|match e{
         PersonEffect::Promotion{..}=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&rules.units.get(&u.kind).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral {Domain::Sea}else{Domain::Land}))),
         PersonEffect::Formation(n)=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&crate::tactics::formation(game,*id)<n.size()&&rules.units.get(&u.kind).is_some_and(|u|u.melee>0&&u.class!=UnitClass::GiantDeathRobot&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}))),
@@ -864,12 +852,33 @@ pub(super) fn can_activate(
                 crate::captured_infrastructure::prepare(rules, game, *city, actor).is_ok()))),
         PersonEffect::AnnexTile=>matches!(target,Target::Plot(id) if game.board.get(*id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&game.players.get(actor).is_some_and(|p|p.cities.iter().any(|c|game.cities.get(*c).is_some_and(|c|game.board.distance(c.plot,*id).is_some_and(|n|n<=3))))),
         PersonEffect::TileLuxury=>game.board.get(plot).and_then(|t|t.resource.as_ref()).and_then(|r|rules.resources.get(r)).is_some_and(|r|r.class==ResourceClass::Luxury),
-        PersonEffect::Building(k)=>rules.buildings.get(k).is_some_and(|b|target_district(game,target,&b.district).is_some()),
+        PersonEffect::Building(base) => {
+            let key = civilization::replacement_for(
+                rules,
+                game.players.get(actor).unwrap(),
+                ContentKind::Building,
+                base,
+            );
+            let Some(city) = target_city(game, target).filter(|city| owned(game, actor, *city)) else {
+                return false;
+            };
+            if !rules.buildings.get(key).is_some_and(|definition| {
+                target_district(rules, game, target, &definition.district).is_some()
+            }) {
+                return false;
+            }
+            match crate::engine::prepare_building_grant(rules, game, city, key, &pending_grants) {
+                Ok(Some(plot)) => pending_grants.push((plot, key)),
+                Ok(None) => (),
+                Err(_) => return false,
+            }
+            true
+        }
         PersonEffect::Spawn{unit,..}=>rules.units.contains_key(unit)&&game.board.get(plot).is_some_and(|t|rules.units[unit].domain==if crate::query::is_water(t){Domain::Sea}else{Domain::Land}),
         PersonEffect::NavalMelee=>game.board.get(plot).is_some_and(crate::query::is_water)&&naval_melee_gift(rules, game.players.get(actor).unwrap()).is_some(),
         PersonEffect::Relic=>game.systems.culture.works.iter().filter(|w|w.kind==WorkKind::Relic).count()<24&&matches!(target,Target::Slot(s) if slot_valid(game,actor,s,WorkKind::Relic)&&free(game,s)),
         PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>target_city(game,target).is_some_and(|c|owned(game,actor,c)),
-        PersonEffect::DistrictBonus{..}=>target_district(game,target,"").is_some_and(|i|game.districts.get(i).is_some_and(|d|owned(game,actor,d.city))),
+        PersonEffect::DistrictBonus{..}=>target_district(rules,game,target,"").is_some_and(|i|game.districts.get(i).is_some_and(|d|owned(game,actor,d.city))),
         _=>true,
     })
 }
@@ -985,7 +994,7 @@ pub(super) fn activate(
             activation_site_context(rules, game, actor, p.on_map().unwrap().0)
         };
         let plot = if d.activation_site == ActivationSite::Ordinary {
-            activation_plot(game, d, &target).unwrap()
+            activation_plot(rules, game, d, &target).unwrap()
         } else {
             p.on_map().unwrap().0
         };
@@ -1336,7 +1345,7 @@ pub(super) fn activate(
                     }
                 }
                 PersonEffect::DistrictBonus { key, value } => {
-                    let id = target_district(game, &target, "").unwrap();
+                    let id = target_district(rules, game, &target, "").unwrap();
                     *game
                         .systems
                         .culture
@@ -2139,7 +2148,7 @@ pub fn regional_bonuses(game: &Game, city: CityId) -> (i32, i32) {
     }
     (production, amenities)
 }
-fn activation_plot(game: &Game, d: &PersonDef, target: &Target) -> Option<PlotId> {
+fn activation_plot(rules: &Ruleset, game: &Game, d: &PersonDef, target: &Target) -> Option<PlotId> {
     match target {
         Target::Slot(s) => {
             let city = game.cities.get(s.city)?;
@@ -2165,7 +2174,7 @@ fn activation_plot(game: &Game, d: &PersonDef, target: &Target) -> Option<PlotId
             ActivationSite::OwnedTheaterWithArtifacts => Some("theater_square"),
             ActivationSite::Ordinary => required_district(d),
         })
-        .and_then(|kind| target_district(game, target, kind))
+        .and_then(|kind| target_district(rules, game, target, kind))
         .and_then(|id| game.districts.get(id))
         .map(|d| d.plot)
         .or_else(|| target_plot(game, target)),
@@ -2276,19 +2285,12 @@ pub(super) fn space_project(key: &str) -> bool {
                 | "exoplanet_expedition"
         )
 }
-pub(super) fn district_family(key: &str) -> &str {
-    match key {
-        "seowon" | "observatory" => "campus",
-        "lavra" => "holy_site",
-        "suguba" => "commercial_hub",
-        "hansa" | "oppidum" => "industrial_zone",
-        "cothon" | "royal_navy_dockyard" => "harbor",
-        "acropolis" => "theater_square",
-        "street_carnival" | "hippodrome" => "entertainment_complex",
-        _ => key,
-    }
-}
-pub fn transfer_person_destination(game: &Game, person: u32, city: CityId) -> Option<PlotId> {
+pub fn transfer_person_destination(
+    rules: &Ruleset,
+    game: &Game,
+    person: u32,
+    city: CityId,
+) -> Option<PlotId> {
     let p = game.systems.culture.people.get(person as usize)?;
     let c = game.cities.get(city)?;
     let (current, movement) = p.position(game)?;
@@ -2299,7 +2301,7 @@ pub fn transfer_person_destination(game: &Game, person: u32, city: CityId) -> Op
     if origin.city.is_none()
         && !game.districts.iter().any(|(_, d)| {
             d.plot == current
-                && district_family(&d.kind) == "harbor"
+                && civilization::is_kind(rules, ContentKind::District, &d.kind, "harbor")
                 && owned(game, p.owner, d.city)
         })
     {
@@ -2313,7 +2315,8 @@ pub fn transfer_person_destination(game: &Game, person: u32, city: CityId) -> Op
             .iter()
             .filter_map(|d| game.districts.get(*d))
             .find(|d| {
-                crate::production::district_operational(d) && district_family(&d.kind) == "harbor"
+                crate::production::district_operational(d)
+                    && civilization::is_kind(rules, ContentKind::District, &d.kind, "harbor")
             })
             .map(|d| d.plot)
             .or_else(|| {
@@ -2630,7 +2633,7 @@ pub fn on_great_people_event(rules: &Ruleset, game: &mut Game, event: &crate::en
             actor,
             item: Production::District { kind, plot, .. },
             ..
-        } if district_family(kind) == "industrial_zone"
+        } if civilization::is_kind(rules, ContentKind::District, kind, "industrial_zone")
             && empire_bonus(game, *actor, EmpireBonusKind::IndustrialCultureBomb) > 0 =>
         {
             crate::civilization::complete::culture_bomb(rules, game, *actor, *plot, true);

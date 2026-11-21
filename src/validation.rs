@@ -27,7 +27,6 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
         "ruleset identity mismatch",
     )?;
     validate_rules(rules)?;
-    crate::captured_infrastructure::validate_rules(rules)?;
     crate::research::layout::validate(rules, game)?;
     validate_board(rules, game)?;
     require(
@@ -1085,22 +1084,18 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     for l in rules.leaders.values() {
         validate_modifiers(rules, &l.modifiers)?;
     }
+    crate::civilization::infrastructure::validate_rules(rules)?;
     for (key, u) in &rules.unique_content {
         use crate::civilization::ContentKind;
-        let exists = |k: &str| match u.kind {
-            ContentKind::Unit => rules.units.contains_key(k),
-            ContentKind::Building => rules.buildings.contains_key(k),
-            ContentKind::District => rules.districts.contains_key(k),
-            ContentKind::Improvement => rules.improvements.contains_key(k),
-        };
-        require(
-            exists(key) && u.replaces.as_ref().is_none_or(|k| exists(k)),
-            "unique content definition missing",
-        )?;
-        if u.kind == ContentKind::District {
+        if !matches!(u.kind, ContentKind::District | ContentKind::Building) {
+            let exists = |k: &str| match u.kind {
+                ContentKind::Unit => rules.units.contains_key(k),
+                ContentKind::Improvement => rules.improvements.contains_key(k),
+                _ => unreachable!(),
+            };
             require(
-                crate::district_pricing::family(rules, key).is_some(),
-                "cyclic district replacement",
+                exists(key) && u.replaces.as_ref().is_none_or(|k| exists(k)),
+                "unique content definition missing",
             )?;
         }
         require(

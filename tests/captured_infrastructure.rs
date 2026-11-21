@@ -845,6 +845,242 @@ fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
         })
     );
 }
+fn nelson_activation(
+    game: &mut Game,
+    owner: PlayerId,
+    city: CityId,
+    plot: PlotId,
+) -> culture::Command {
+    let person = game.systems.culture.people.len() as u32;
+    game.systems.culture.people.push(culture::Person {
+        definition: "horatio_nelson".into(),
+        owner,
+        charges: 1,
+        location: culture::PersonLocation::OnMap {
+            plot,
+            movement: c6_sim::MovementPoints::from_whole(4),
+            embarked: false,
+        },
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    culture::Command::Activate {
+        person,
+        target: culture::Target::City(city),
+    }
+}
+#[test]
+fn nested_captured_dockyard_supports_harbor_buildings_and_great_admiral_activation() {
+    use c6_sim::{
+        action_space::{ActionFamily, Availability},
+        district_pricing, query, visibility,
+    };
+
+    let (mut rules, mut game, city, district) = fixture("rome", "england", "harbor");
+    let plot = game.districts.get(district).unwrap().plot;
+    game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    rules.districts.insert(
+        "dockyard_extension".into(),
+        rules.districts["royal_navy_dockyard"].clone(),
+    );
+    rules.unique_content.insert(
+        "dockyard_extension".into(),
+        UniqueContent {
+            replaces: Some("royal_navy_dockyard".into()),
+            ..rules.unique_content["royal_navy_dockyard"].clone()
+        },
+    );
+    let player = game.players.get_mut(NEW).unwrap();
+    player.technologies.insert("celestial_navigation".into());
+    player.gold = 1_000_000;
+
+    engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
+    let site = game.districts.get(district).unwrap();
+    assert_eq!(site.kind, "dockyard_extension");
+    assert_eq!(district_pricing::family(&rules, &site.kind), Some("harbor"));
+    let lighthouse = Production::Building("lighthouse".into());
+    query::can_produce(&rules, &game, city, &lighthouse).unwrap();
+    query::can_purchase(&rules, &game, city, &lighthouse, false).unwrap();
+    assert!(engine::grant_building(&rules, &mut game, city, "lighthouse").unwrap());
+
+    let activate = nelson_activation(&mut game, NEW, city, plot);
+    let observation = visibility::observe_with_rules(&rules, &game, NEW).unwrap();
+    assert!(culture::action_options(&rules, &observation).iter().any(|family| {
+        family.availability == Availability::Known
+            && matches!(&family.choices, ActionFamily::Culture(commands) if commands.contains(&activate))
+    }));
+    game.active_player = NEW;
+    let mut simulator = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    simulator
+        .execute(NEW, Command::System(SystemCommand::Culture(activate)))
+        .unwrap();
+    let buildings = &simulator.game.districts.get(district).unwrap().buildings;
+    assert!(buildings.is_installed("lighthouse"));
+    assert!(buildings.is_installed("shipyard"));
+}
+#[test]
+fn replacement_families_prevent_duplicates_and_keep_named_requirements_directional() {
+    use c6_sim::query;
+
+    let (mut rules, mut game, city, district) = fixture("england", "rome", "royal_navy_dockyard");
+    for (key, parent) in [
+        ("port_lighthouse", "lighthouse"),
+        ("port_lighthouse_extension", "port_lighthouse"),
+        ("sibling_lighthouse", "lighthouse"),
+    ] {
+        rules
+            .buildings
+            .insert(key.into(), rules.buildings["lighthouse"].clone());
+        rules.unique_content.insert(
+            key.into(),
+            UniqueContent {
+                constructible: true,
+                kind: ContentKind::Building,
+                civilization: Some("england".into()),
+                leader: None,
+                replaces: Some(parent.into()),
+            },
+        );
+    }
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("port_lighthouse_extension".into());
+    let player = game.players.get_mut(OLD).unwrap();
+    player.gold = 1_000_000;
+    player.technologies.insert("celestial_navigation".into());
+    rules.unique_content.get_mut("cothon").unwrap().civilization = Some("england".into());
+    let other_coast = PlotId(64);
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .insert(other_coast);
+    let tile = game.board.get_mut(other_coast).unwrap();
+    tile.owner = Some(OLD);
+    tile.terrain = Terrain::Coast;
+    assert_eq!(
+        query::can_place_district(&rules, &game, city, other_coast, "cothon").unwrap_err(),
+        "district already present"
+    );
+
+    let sibling = Production::Building("sibling_lighthouse".into());
+    assert_eq!(
+        query::can_produce(&rules, &game, city, &sibling).unwrap_err(),
+        "building replacement family already present"
+    );
+    assert_eq!(
+        query::can_purchase(&rules, &game, city, &sibling, false).unwrap_err(),
+        "building replacement family already present"
+    );
+    assert!(!engine::grant_building(&rules, &mut game, city, "sibling_lighthouse").unwrap());
+
+    let shipyard = Production::Building("shipyard".into());
+    let definition = rules.buildings.get_mut("shipyard").unwrap();
+    definition.requirements = Default::default();
+    definition.district = "cothon".into();
+    assert_eq!(
+        query::can_produce(&rules, &game, city, &shipyard).unwrap_err(),
+        "building district missing"
+    );
+    assert_eq!(
+        engine::grant_building(&rules, &mut game, city, "shipyard").unwrap_err(),
+        "grant requires matching district"
+    );
+
+    let definition = rules.buildings.get_mut("shipyard").unwrap();
+    definition.district = "harbor".into();
+    definition.prerequisite_building = Some("sibling_lighthouse".into());
+    assert_eq!(
+        query::can_produce(&rules, &game, city, &shipyard).unwrap_err(),
+        "prerequisite building missing"
+    );
+    let definition = rules.buildings.get_mut("shipyard").unwrap();
+    definition.prerequisite_building = Some("port_lighthouse".into());
+    definition.mutually_exclusive_buildings = vec!["port_lighthouse".into()];
+    assert_eq!(
+        query::can_produce(&rules, &game, city, &shipyard).unwrap_err(),
+        "mutually exclusive building already present"
+    );
+    assert_eq!(
+        engine::grant_building(&rules, &mut game, city, "shipyard").unwrap_err(),
+        "grant conflicts with existing building"
+    );
+    let mut sim = Simulator {
+        rules: Arc::new(rules.clone()),
+        game: game.clone(),
+    };
+    let plot = sim.game.districts.get(district).unwrap().plot;
+    let activate = nelson_activation(&mut sim.game, OLD, city, plot);
+    let before = sim.snapshot_json().unwrap();
+    assert!(
+        sim.execute(
+            OLD,
+            Command::System(SystemCommand::Culture(activate.clone()))
+        )
+        .is_err()
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    rules
+        .buildings
+        .get_mut("shipyard")
+        .unwrap()
+        .mutually_exclusive_buildings = vec!["sibling_lighthouse".into()];
+    culture::validate(&rules, &sim.game, OLD, &activate).unwrap();
+    query::can_produce(&rules, &game, city, &shipyard).unwrap();
+    query::can_purchase(&rules, &game, city, &shipyard, false).unwrap();
+    assert!(engine::grant_building(&rules, &mut game, city, "shipyard").unwrap());
+}
+#[test]
+fn invalid_replacement_ancestry_rejects_queries_and_city_transfer() {
+    use c6_sim::{civilization::is_kind, district_pricing};
+
+    let district_key = "royal_navy_dockyard";
+    let (rules, game, city, _) = fixture("england", "rome", district_key);
+    for (parent, error) in [
+        ("missing_harbor", "missing district replacement definition"),
+        (
+            "wrong_kind",
+            "incompatible district replacement declaration",
+        ),
+        (district_key, "cyclic district replacement"),
+    ] {
+        let (mut rules, mut game) = (rules.clone(), game.clone());
+        rules
+            .districts
+            .insert("wrong_kind".into(), rules.districts["harbor"].clone());
+        rules
+            .buildings
+            .insert("wrong_kind".into(), rules.buildings["lighthouse"].clone());
+        rules.unique_content.insert(
+            "wrong_kind".into(),
+            UniqueContent {
+                constructible: true,
+                kind: ContentKind::Building,
+                civilization: None,
+                leader: None,
+                replaces: None,
+            },
+        );
+        rules.unique_content.get_mut(district_key).unwrap().replaces = Some(parent.into());
+        assert_eq!(district_pricing::family(&rules, district_key), None);
+        assert!(!is_kind(
+            &rules,
+            ContentKind::District,
+            district_key,
+            district_key
+        ));
+        let before = serde_json::to_value(&game).unwrap();
+        let rejected = engine::transfer_city(&rules, &mut game, city, NEW).unwrap_err();
+        assert!(rejected.contains(error), "{rejected}");
+        assert_eq!(serde_json::to_value(&game).unwrap(), before);
+    }
+}
 #[test]
 fn medici_city_slots_follow_bank_grand_bazaar_family_and_preserve_mixed_works() {
     let (rules, mut game, city, district) = fixture("rome", "ottoman", "commercial_hub");

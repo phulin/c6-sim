@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     action_space::{ActionFamily, Availability, Family},
+    civilization::{self, ContentKind},
     visibility::Observation,
 };
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -322,7 +323,12 @@ fn target_city(o: &Observation, t: &Target) -> Option<CityId> {
         _ => None,
     }
 }
-fn district<'a>(o: &'a Observation, t: &Target, kind: &str) -> Option<&'a District> {
+fn district<'a>(
+    rules: &Ruleset,
+    o: &'a Observation,
+    t: &Target,
+    kind: &str,
+) -> Option<&'a District> {
     o.owned_districts
         .iter()
         .find(|(id, d)| {
@@ -331,11 +337,13 @@ fn district<'a>(o: &'a Observation, t: &Target, kind: &str) -> Option<&'a Distri
                     Target::District(wanted) => id == wanted,
                     _ => target_city(o, t) == Some(d.city),
                 }
-                && (kind.is_empty() || crate::culture::people::district_family(&d.kind) == kind)
+                && (kind.is_empty()
+                    || civilization::is_kind(rules, ContentKind::District, &d.kind, kind))
         })
         .map(|(_, d)| d)
 }
 fn target_plot(
+    rules: &Ruleset,
     o: &Observation,
     facts: &CultureActionFacts,
     d: &PersonDef,
@@ -348,7 +356,7 @@ fn target_plot(
             .find(|(slot, _)| slot == s)
             .map(|(_, p)| *p),
         Target::City(c) => required_district(d)
-            .and_then(|kind| district(o, t, kind))
+            .and_then(|kind| district(rules, o, t, kind))
             .map(|d| d.plot)
             .or_else(|| o.cities.iter().find(|(id, _)| id == c).map(|(_, c)| c.plot)),
         Target::District(id) => o
@@ -392,7 +400,7 @@ fn activation(
                 facts.activation_sites.get(&current),
             );
     }
-    let Some(plot) = target_plot(o, facts, d, t) else {
+    let Some(plot) = target_plot(rules, o, facts, d, t) else {
         return false;
     };
     if movement.is_empty()
@@ -408,11 +416,12 @@ fn activation(
         return false;
     };
     if let Some(kind) = required_district(d)
-        && !district(o, t, kind).is_some_and(|d| city(o, d.city).is_some())
+        && !district(rules, o, t, kind).is_some_and(|d| city(o, d.city).is_some())
     {
         return false;
     }
     let target_city = target_city(o, t);
+    let mut pending_grants = Vec::new();
     effects.iter().all(|e|match e{
         PersonEffect::Promotion{..}|PersonEffect::Formation(_)=>matches!(t,Target::Unit(id) if unit(o,*id).and_then(|u|rules.units.get(&u.kind)).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}&&u.class!=UnitClass::GiantDeathRobot)&&match e{
             PersonEffect::Formation(n)=>o.domains.tactics.as_ref().and_then(|s|s.units.get(id)).map_or(1,|u|u.formation)<n.size(),
@@ -423,12 +432,30 @@ fn activation(
         PersonEffect::CityStateEnvoys(_)|PersonEffect::CityStateSuzerain|PersonEffect::AbsorbCityState=>target_city.and_then(|id|o.cities.iter().find(|(c,_)|*c==id)).is_some_and(|(_,c)|o.known_players.get(&c.owner).is_some_and(|p|p.kind==PlayerKind::CityState)),
         PersonEffect::AnnexTile=>matches!(t,Target::Plot(id) if o.known_tiles.get(id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&o.cities.iter().any(|(_,c)|c.owned.is_some()&&distance(o,c.plot,*id)<=3)),
         PersonEffect::TileLuxury=>o.known_tiles.get(&plot).and_then(|t|t.resource.as_ref()).and_then(|k|rules.resources.get(k)).is_some_and(|r|r.class==ResourceClass::Luxury),
-        PersonEffect::Building(k)=>rules.buildings.get(k).is_some_and(|b|district(o,t,&b.district).is_some()),
+        PersonEffect::Building(base) => {
+            let key = civilization::replacement_for(rules, &o.player, ContentKind::Building, base);
+            let Some(definition) = rules.buildings.get(key) else {
+                return false;
+            };
+            let Some(district) = district(rules, o, t, &definition.district) else {
+                return false;
+            };
+            let pending = pending_grants
+                .iter()
+                .filter_map(|(plot, key)| (*plot == district.plot).then_some(*key));
+            let installed = district.buildings.installed().map(String::as_str).chain(pending);
+            match civilization::infrastructure::check_building_grant(rules, key, definition, installed) {
+                Ok(true) => pending_grants.push((district.plot, key)),
+                Ok(false) => (),
+                Err(_) => return false,
+            }
+            true
+        }
         PersonEffect::Spawn{unit,..}=>rules.units.get(unit).zip(o.known_tiles.get(&plot)).is_some_and(|(u,t)|u.domain==if crate::query::is_water(t){Domain::Sea}else{Domain::Land}),
         PersonEffect::NavalMelee=>o.known_tiles.get(&plot).is_some_and(crate::query::is_water)&&rules.units.values().any(|u|u.class==UnitClass::NavalMelee),
         PersonEffect::Relic=>matches!(t,Target::Slot(s) if view.slots.contains(s)&&accepts(s,WorkKind::Relic)&&free_slot(view,s)),
         PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>target_city.and_then(|c|city(o,c)).is_some(),
-        PersonEffect::DistrictBonus{..}=>district(o,t,"").is_some(),
+        PersonEffect::DistrictBonus{..}=>district(rules,o,t,"").is_some(),
         _=>true,
     })
 }
@@ -632,14 +659,21 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             .get(&current)
             .is_some_and(|t| t.city.is_some())
             || o.owned_districts.iter().any(|(_, d)| {
-                d.plot == current && super::people::district_family(&d.kind) == "harbor"
+                d.plot == current
+                    && civilization::is_kind(rules, ContentKind::District, &d.kind, "harbor")
             })
         {
             for (city, c) in &o.cities {
                 if c.owned.is_some()
                     && (d.class != Class::Admiral
                         || o.owned_districts.iter().any(|(_, d)| {
-                            d.city == *city && super::people::district_family(&d.kind) == "harbor"
+                            d.city == *city
+                                && civilization::is_kind(
+                                    rules,
+                                    ContentKind::District,
+                                    &d.kind,
+                                    "harbor",
+                                )
                         })
                         || crate::action_space::neighbors(o, c.plot)
                             .iter()

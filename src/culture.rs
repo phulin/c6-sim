@@ -561,7 +561,7 @@ pub fn validate(
                 .people
                 .get(*person as usize)
                 .is_some_and(|p| p.owner == actor)
-                && transfer_person_destination(game, *person, *city).is_some()
+                && transfer_person_destination(rules, game, *person, *city).is_some()
         }
         Command::MovePerson { person, to } => people::can_move(rules, game, actor, *person, *to),
         Command::PurchaseNaturalist { city } => {
@@ -687,7 +687,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
         Command::PlaceProduct { city, to } => place_product(game, actor, city, to),
         Command::TransferPerson { person, city } => {
-            let plot = transfer_person_destination(game, person, city).unwrap();
+            let plot = transfer_person_destination(rules, game, person, city).unwrap();
             move_person_to(game, person, plot, crate::MovementPoints::ZERO);
         }
         Command::MovePerson { person, to } => {

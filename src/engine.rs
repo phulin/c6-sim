@@ -341,7 +341,37 @@ pub fn transfer_unit(
     )
 }
 
-/// Apply a free building effect through the same authoritative construction callback.
+/// Prepare a free building, accounting for earlier grants in the same ability.
+pub(crate) fn prepare_building_grant(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    key: &str,
+    pending: &[(PlotId, &str)],
+) -> Result<Option<PlotId>, String> {
+    use crate::civilization::{ContentKind, infrastructure, is_kind};
+
+    let c = game.cities.get(city).ok_or("unknown city")?;
+    let definition = rules.buildings.get(key).ok_or("unknown building")?;
+    let district = c
+        .districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .find(|d| {
+            crate::production::district_completed(d)
+                && is_kind(rules, ContentKind::District, &d.kind, &definition.district)
+        })
+        .ok_or("grant requires matching district")?;
+    let installed = district.buildings.installed().map(String::as_str).chain(
+        pending
+            .iter()
+            .filter_map(|(plot, key)| (*plot == district.plot).then_some(*key)),
+    );
+    infrastructure::check_building_grant(rules, key, definition, installed)
+        .map(|install| install.then_some(district.plot))
+}
+
+/// Apply a free building through the authoritative construction callback.
 /// The granting ability validates its own prerequisites; existing buildings are explicit no-ops.
 pub fn grant_building(
     rules: &Ruleset,
@@ -349,41 +379,8 @@ pub fn grant_building(
     city: CityId,
     key: &str,
 ) -> Result<bool, String> {
-    let c = game.cities.get(city).ok_or("unknown city")?;
-    let definition = rules.buildings.get(key).ok_or("unknown building")?;
-    let district = c
-        .districts
-        .iter()
-        .copied()
-        .find(|id| {
-            game.districts.get(*id).is_some_and(|d| {
-                crate::production::district_completed(d)
-                    && crate::civilization::is_kind(
-                        rules,
-                        crate::civilization::ContentKind::District,
-                        &d.kind,
-                        &definition.district,
-                    )
-            })
-        })
-        .ok_or("grant requires matching district")?;
-    if game
-        .districts
-        .get(district)
-        .unwrap()
-        .buildings
-        .is_installed(key)
-    {
+    if prepare_building_grant(rules, game, city, key, &[])?.is_none() {
         return Ok(false);
-    }
-    if definition.mutually_exclusive_buildings.iter().any(|key| {
-        game.districts
-            .get(district)
-            .unwrap()
-            .buildings
-            .is_installed(key)
-    }) {
-        return Err("grant conflicts with existing building".into());
     }
     let mut trace = Vec::new();
     actions::complete_production(

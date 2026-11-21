@@ -44,22 +44,7 @@ pub struct Context {
 }
 /// Canonical family, rejecting missing references and cyclic replacement metadata.
 pub fn family<'a>(rules: &'a Ruleset, kind: &'a str) -> Option<&'a str> {
-    let mut current = kind;
-    for _ in 0..=rules.unique_content.len() {
-        if !rules.districts.contains_key(current) {
-            return None;
-        }
-        let Some(next) = rules
-            .unique_content
-            .get(current)
-            .filter(|u| u.kind == ContentKind::District)
-            .and_then(|u| u.replaces.as_deref())
-        else {
-            return Some(current);
-        };
-        current = next;
-    }
-    None
+    civilization::infrastructure::root(rules, ContentKind::District, kind).ok()
 }
 impl Context {
     /// Validate imported owner facts once before expanding spatial choices.

@@ -14,6 +14,7 @@ pub mod complete;
 pub(crate) mod conquest;
 pub mod court_love;
 pub mod enkidu;
+pub(crate) mod infrastructure;
 pub mod traits;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -139,6 +140,11 @@ fn owns(player: &Player, unique: &UniqueContent) -> bool {
 }
 /// Replacement bases are unavailable to their owner; other players retain them.
 pub fn content_available(rules: &Ruleset, player: &Player, kind: ContentKind, key: &str) -> bool {
+    if matches!(kind, ContentKind::District | ContentKind::Building)
+        && infrastructure::root(rules, kind, key).is_err()
+    {
+        return false;
+    }
     if rules
         .unique_content
         .get(key)
@@ -160,8 +166,11 @@ pub fn replacement_for<'a>(
         .find(|(_, u)| u.kind == kind && u.replaces.as_deref() == Some(base) && owns(player, u))
         .map_or(base, |(k, _)| k.as_str())
 }
-/// Building prerequisites name the base district/building even for replacements.
+/// Check whether the actual content satisfies a requirement naming this definition.
 pub fn is_kind(rules: &Ruleset, kind: ContentKind, actual: &str, base: &str) -> bool {
+    if matches!(kind, ContentKind::District | ContentKind::Building) {
+        return infrastructure::matches_ancestor(rules, kind, actual, base);
+    }
     actual == base
         || rules
             .unique_content
