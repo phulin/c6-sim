@@ -398,6 +398,55 @@ pub fn infrastructure_effects<'a>(
                 .flat_map(move |d| d.effects.iter().copied().map(move |e| (id, e)))
         })
 }
+
+pub(crate) fn infrastructure_favor(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
+    let building_favor = infrastructure_effects(rules, game, actor)
+        .filter_map(|(_, effect)| match effect {
+            Favor(amount) => Some(i64::from(amount)),
+            _ => None,
+        })
+        .sum::<i64>();
+    let has_quarter = game.cities.iter().any(|(id, city)| {
+        city.owner == actor
+            && super::city_condition(
+                rules,
+                game,
+                id,
+                &CityCondition::District("diplomatic_quarter"),
+            )
+    });
+    building_favor
+        + if has_quarter {
+            incoming_mission_favor(game, actor)
+        } else {
+            0
+        }
+}
+
+fn incoming_mission_favor(game: &Game, actor: PlayerId) -> i64 {
+    use crate::diplomacy::directed_key;
+
+    let state = &game.systems.diplomacy;
+    game.players
+        .iter()
+        .filter(|(partner, player)| {
+            let incoming = directed_key(*partner, actor);
+            let outgoing = directed_key(actor, *partner);
+            *partner != actor
+                && player.alive
+                && player.kind == PlayerKind::Major
+                && state.missions.contains_key(&incoming)
+                && !crate::systems::is_at_war(game, actor, *partner)
+                && ![incoming, outgoing].iter().any(|key| {
+                    state
+                        .denouncements
+                        .get(key)
+                        .is_some_and(|d| d.until > game.turn)
+                })
+        })
+        .count() as i64
+}
+
 pub(crate) fn infrastructure_housing_sources(
     evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>,
 ) {

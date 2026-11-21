@@ -40,12 +40,19 @@ fn settle_diplomatic_favor(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             i64::from(base) + i64::from(modifier)
         })
         .sum::<i64>();
+    // The wonder scales suzerainty after Treaty Organization sets the payout.
+    let suzerain_percent = 100
+        + i64::from(crate::ordinary_content::suzerain_favor_percent(
+            rules, game, actor,
+        ));
+    let suzerain_favor = suzerain_favor * suzerain_percent / 100;
     let occupied_capitals = crate::capital::occupied_foreign_major_claims(game, actor);
     let favor = crate::ordinary_content::government_and_policy_favor(rules, game, actor)
         + crate::civilization::complete::recurring_favor(rules, game, actor)
         + suzerain_favor
         + crate::diplomacy::alliance_favor(game, actor)
         + crate::religion::pagoda_favor(rules, game, actor)
+        + crate::ordinary_content::infrastructure_favor(rules, game, actor)
         + i64::from(crate::congress::policy_favor(rules, game, actor))
         - i64::from(crate::congress::pollution_favor_penalty(game, actor))
         - 5 * i64::from(occupied_capitals);
