@@ -105,18 +105,36 @@ fn seeded_profiles_have_distinct_topology_and_preserve_balanced_starts() {
 fn profiles_use_only_the_map_stream_and_generated_games_round_trip() {
     let rules = Arc::new(Ruleset::stock());
     let base = new_game(&rules, GameConfig::default()).unwrap();
-    for map_profile in [MapProfile::Pangaea, MapProfile::IslandPlates] {
+    for map_profile in [
+        MapProfile::ContinentsAndIslands,
+        MapProfile::Pangaea,
+        MapProfile::IslandPlates,
+    ] {
         let config = GameConfig {
             map_profile,
             ..GameConfig::default()
         };
         let first = new_game(&rules, config.clone()).unwrap();
         let again = new_game(&rules, config.clone()).unwrap();
+        let shared_map = new_game(
+            &rules,
+            GameConfig {
+                seed: 7,
+                map_seed: Some(config.seed),
+                ..config.clone()
+            },
+        )
+        .unwrap();
         let different_seed = new_game(&rules, GameConfig { seed: 7, ..config }).unwrap();
         assert_eq!(first.rng.gameplay, base.rng.gameplay);
         assert_eq!(first.rng.policy, base.rng.policy);
         assert_ne!(first.rng.map, base.rng.map);
         assert_eq!(first.research_layout, base.research_layout);
+        assert_eq!(first.rng.map, shared_map.rng.map);
+        assert_eq!(
+            serde_json::to_vec(&first.board).unwrap(),
+            serde_json::to_vec(&shared_map.board).unwrap()
+        );
         assert!(
             first
                 .board
@@ -197,6 +215,38 @@ fn profiles_validate_dimensions_and_fit_tiny_and_rectangular_custom_maps() {
 }
 
 #[test]
+fn continents_and_islands_supports_small_and_wide_boards() {
+    let rules = Ruleset::stock();
+    for (width, height, major_players, city_states, mainland_count) in [
+        (8, 8, 1, 0, 2),
+        (9, 17, 1, 1, 2),
+        (17, 8, 2, 0, 2),
+        (80, 32, 8, 6, 4),
+    ] {
+        let game = new_game(
+            &rules,
+            GameConfig {
+                map_profile: MapProfile::ContinentsAndIslands,
+                width,
+                height,
+                major_players,
+                city_states,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{width}x{height}: {error}"));
+        assert_eq!((game.board.width, game.board.height), (width, height));
+        assert_balanced_starts(&rules, &game, (major_players + city_states) as usize);
+        let components = land_components(&game.board);
+        assert!(
+            components.len() >= mainland_count + 2
+                && components[mainland_count] * 2 < components[mainland_count - 1],
+            "{width}x{height}: {components:?}"
+        );
+    }
+}
+
+#[test]
 fn older_config_uses_continents_and_unknown_profiles_are_rejected() {
     let rules = Ruleset::stock();
     let config = GameConfig::default();
@@ -211,6 +261,17 @@ fn older_config_uses_continents_and_unknown_profiles_are_rejected() {
     );
     serialized["map_profile"] = "unavailable".into();
     assert!(serde_json::from_value::<GameConfig>(serialized).is_err());
+
+    let islands = GameConfig {
+        map_profile: MapProfile::ContinentsAndIslands,
+        ..GameConfig::default()
+    };
+    let serialized = serde_json::to_value(&islands).unwrap();
+    assert_eq!(serialized["map_profile"], "continents-and-islands");
+    assert_eq!(
+        serde_json::from_value::<GameConfig>(serialized).unwrap(),
+        islands
+    );
 }
 
 #[test]
@@ -219,7 +280,7 @@ fn map_random_seed_reproduces_geography_independently_of_game_random_seed() {
     let options = GameConfig {
         seed: 0,
         map_seed: Some(0),
-        map_profile: MapProfile::Pangaea,
+        map_profile: MapProfile::ContinentsAndIslands,
         world_age: WorldAge::Random,
         temperature: Temperature::Random,
         rainfall: Rainfall::Random,
@@ -356,6 +417,7 @@ fn terrain_options_compose_across_profiles_and_round_trip() {
     let rules = Arc::new(Ruleset::stock());
     for map_profile in [
         MapProfile::Continents,
+        MapProfile::ContinentsAndIslands,
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
     ] {
@@ -415,11 +477,13 @@ fn sea_level_changes_land_area_and_preserves_profile_topology_and_starts() {
     let rules = Ruleset::stock();
     for map_profile in [
         MapProfile::Continents,
+        MapProfile::ContinentsAndIslands,
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
     ] {
         for seed in [1, 9, 42] {
             let mut land_counts = Vec::new();
+            let mut stable_water_columns = vec![true; GameConfig::default().width as usize];
             for sea_level in [SeaLevel::Low, SeaLevel::Standard, SeaLevel::High] {
                 let game = new_game(
                     &rules,
@@ -438,6 +502,21 @@ fn sea_level_changes_land_area_and_preserves_profile_topology_and_starts() {
                 let land: usize = components.iter().sum();
                 match map_profile {
                     MapProfile::Continents => {}
+                    MapProfile::ContinentsAndIslands => {
+                        assert!(game.board.wrap_x);
+                        assert!(
+                            components.len() >= 6
+                                && components[1] * 4 >= land
+                                && components[2] * 4 <= components[1],
+                            "{sea_level:?}, seed {seed}: {components:?}"
+                        );
+                        for (x, water) in stable_water_columns.iter_mut().enumerate() {
+                            *water &= game.board.plots[x..]
+                                .iter()
+                                .step_by(game.board.width as usize)
+                                .all(is_water);
+                        }
+                    }
                     MapProfile::Pangaea => {
                         assert!(components[0] * 100 >= land * 95);
                         let width = game.board.width as usize;
@@ -457,6 +536,15 @@ fn sea_level_changes_land_area_and_preserves_profile_topology_and_starts() {
                 assert_eq!(game.systems.environment.climate_phase, 0);
                 assert!(game.systems.environment.emissions.is_empty());
             }
+            if map_profile == MapProfile::ContinentsAndIslands {
+                assert!(
+                    stable_water_columns
+                        .into_iter()
+                        .filter(|water| *water)
+                        .count()
+                        >= 6
+                );
+            }
             assert!(
                 land_counts[0] > land_counts[1] && land_counts[1] > land_counts[2],
                 "{map_profile:?}, seed {seed}: {land_counts:?}"
@@ -470,6 +558,7 @@ fn random_sea_level_reproduces_one_of_the_explicit_profiles() {
     let rules = Arc::new(Ruleset::stock());
     for map_profile in [
         MapProfile::Continents,
+        MapProfile::ContinentsAndIslands,
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
     ] {
@@ -515,6 +604,7 @@ fn resource_density_scales_all_three_classes_across_map_profiles() {
     let rules = Ruleset::stock();
     for map_profile in [
         MapProfile::Continents,
+        MapProfile::ContinentsAndIslands,
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
     ] {
@@ -748,7 +838,12 @@ fn cli_selects_profiles_for_new_games() {
             .output()
             .unwrap()
     };
-    for profile in ["continents", "pangaea", "island-plates"] {
+    for profile in [
+        "continents",
+        "continents-and-islands",
+        "pangaea",
+        "island-plates",
+    ] {
         let result = run(&["--map-profile", profile, "--turns", "1", "--json"]);
         assert!(
             result.status.success(),
@@ -760,7 +855,15 @@ fn cli_selects_profiles_for_new_games() {
     let unknown = run(&["--map-profile", "unavailable"]);
     assert!(!unknown.status.success());
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("map profile must be"));
-    let load = run(&["--load", "unused.json", "--map-profile", "continents"]);
+    let help = run(&["--help"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("continents-and-islands"));
+    let load = run(&[
+        "--load",
+        "unused.json",
+        "--map-profile",
+        "continents-and-islands",
+    ]);
     assert!(!load.status.success());
     assert!(
         String::from_utf8_lossy(&load.stderr).contains("--map-profile only applies to new games")

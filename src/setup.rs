@@ -470,7 +470,7 @@ pub fn new_game_with_roster(
                 continue;
             }
             let neighbors = board.neighbors(p);
-            // First-ring balancing must not fill a water channel on the new profiles.
+            // First-ring balancing must preserve water channels on profiles with a fixed coastline.
             if preserve_coastline && neighbors.iter().any(|n| !mask[n.0 as usize]) {
                 continue;
             }

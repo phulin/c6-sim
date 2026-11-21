@@ -8,6 +8,7 @@ use std::{ops::Range, str::FromStr};
 pub enum MapProfile {
     #[default]
     Continents,
+    ContinentsAndIslands,
     Pangaea,
     IslandPlates,
 }
@@ -18,9 +19,12 @@ impl FromStr for MapProfile {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "continents" => Ok(Self::Continents),
+            "continents-and-islands" => Ok(Self::ContinentsAndIslands),
             "pangaea" => Ok(Self::Pangaea),
             "island-plates" => Ok(Self::IslandPlates),
-            _ => Err("map profile must be continents, pangaea, or island-plates"),
+            _ => Err(
+                "map profile must be continents, continents-and-islands, pangaea, or island-plates",
+            ),
         }
     }
 }
@@ -74,6 +78,7 @@ pub(super) fn generate_land_mask(
     let adjustment = sea_level.land_adjustment(rng);
     match profile {
         MapProfile::Continents => continents(board.width, board.height, rng, adjustment),
+        MapProfile::ContinentsAndIslands => continents_and_islands(board, rng, adjustment),
         MapProfile::Pangaea => pangaea(board, rng, adjustment),
         MapProfile::IslandPlates => island_plates(board, rng, adjustment),
     }
@@ -133,7 +138,7 @@ fn grow_land(
     board: &Board,
     tiles: &mut [Tile],
     rng: &mut Rng,
-    center: PlotId,
+    core: &[PlotId],
     targets: LandTargets,
     contains: impl Fn(PlotId) -> bool,
 ) {
@@ -148,19 +153,16 @@ fn grow_land(
         }
     };
 
-    // Reserve an interior core before adding connected hexes at random.
-    let neighbors = board.neighbors(center);
-    let core = || std::iter::once(center).chain(neighbors.iter().copied());
-    for plot in core() {
+    for &plot in core {
         tiles[plot.0 as usize] = Tile::Land;
     }
-    for plot in core() {
+    for &plot in core {
         queue_neighbors(plot, tiles, &mut frontier);
     }
     // Keep the Standard roll sequence to preserve the centers and sizes rolled for later islands.
     // High keeps a prefix of that growth. Low extends it with a copy of the map stream.
     let mut extra = None;
-    for size in (1 + neighbors.len() as u32)..targets.standard.max(targets.selected) {
+    for size in core.len() as u32..targets.standard.max(targets.selected) {
         let growth_rng = if size < targets.standard {
             &mut *rng
         } else {
@@ -177,6 +179,13 @@ fn grow_land(
     }
 }
 
+// Reserve an interior with room for a start before growing a large landmass.
+fn interior_core(board: &Board, center: PlotId) -> Vec<PlotId> {
+    let mut core = board.neighbors(center);
+    core.insert(0, center);
+    core
+}
+
 fn pangaea(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
     let (width, height) = (board.width, board.height);
     let mut tiles = vec![Tile::Water; board.plots.len()];
@@ -188,7 +197,7 @@ fn pangaea(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
         board,
         &mut tiles,
         rng,
-        PlotId(y * width + x),
+        &interior_core(board, PlotId(y * width + x)),
         targets,
         |p| rows.contains(&(p.0 / width)),
     );
@@ -201,6 +210,69 @@ fn partition(length: u32, parts: u32) -> impl Iterator<Item = Range<u32>> {
         let start = i * base + i.min(extra);
         start..start + base + u32::from(i < extra)
     })
+}
+
+fn continents_and_islands(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
+    let (width, height) = (board.width, board.height);
+    let mut tiles = vec![Tile::Water; board.plots.len()];
+    let shift = rng.below(width).unwrap();
+    let north_first = rng.below(2).unwrap() as usize;
+    let mainland_count = (width / 18).clamp(2, 4);
+    let mainland_height = height - (height / 3).max(3);
+    let plot_at = |x, y| PlotId(y * width + (x + shift) % width);
+    let contains = |p: PlotId, cols: &Range<u32>, rows: &Range<u32>| {
+        cols.contains(&((p.0 % width + width - shift) % width)) && rows.contains(&(p.0 / width))
+    };
+    for (index, mut cols) in partition(width, mainland_count).enumerate() {
+        // Reserve a channel after each sector, including across the wrap seam.
+        cols.end -= ((cols.end - cols.start) / 6).clamp(1, 4);
+        let mainland_width = cols.end - cols.start;
+        let inset = rng.below((height / 10).max(1)).unwrap();
+        // Stagger the mainlands north and south. Each faces a shelf across a water row.
+        let (mainland, shelf) = if index % 2 == north_first {
+            (
+                inset..inset + mainland_height,
+                inset + mainland_height + 1..height,
+            )
+        } else {
+            (
+                height - inset - mainland_height..height - inset,
+                0..height - inset - mainland_height - 1,
+            )
+        };
+        let x = cols.start + 1 + rng.below(mainland_width - 2).unwrap();
+        let y = mainland.start + 1 + rng.below(mainland_height - 2).unwrap();
+        let targets = LandTargets::new(
+            mainland_width * mainland_height,
+            72 + rng.below(12).unwrap(),
+            adjustment,
+        );
+        grow_land(
+            board,
+            &mut tiles,
+            rng,
+            &interior_core(board, plot_at(x, y)),
+            targets,
+            |p| contains(p, &cols, &mainland),
+        );
+
+        let shelf_height = shelf.end - shelf.start;
+        for rows in partition(shelf_height, (shelf_height / 9).max(1)) {
+            let rows = shelf.start + rows.start..shelf.start + rows.end - 1;
+            for island_cols in partition(mainland_width, (mainland_width / 5).max(1)) {
+                let island_cols = cols.start + island_cols.start..cols.start + island_cols.end - 1;
+                let w = island_cols.end - island_cols.start;
+                let h = rows.end - rows.start;
+                let x = island_cols.start + rng.below(w).unwrap();
+                let y = rows.start + rng.below(h).unwrap();
+                let targets = LandTargets::new(w * h, 27 + rng.below(30).unwrap(), adjustment);
+                grow_land(board, &mut tiles, rng, &[plot_at(x, y)], targets, |p| {
+                    contains(p, &island_cols, &rows)
+                });
+            }
+        }
+    }
+    tiles.into_iter().map(|tile| tile == Tile::Land).collect()
 }
 
 fn island_plates(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
@@ -221,10 +293,17 @@ fn island_plates(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
             let y = rows.start + 1 + rng.below(h - 2).unwrap();
             let center = PlotId(y * width + (x + shift) % width);
             let targets = LandTargets::new(w * h, 45 + rng.below(44).unwrap(), adjustment);
-            grow_land(board, &mut tiles, rng, center, targets, |p| {
-                rows.contains(&(p.0 / width))
-                    && cols.contains(&((p.0 % width + width - shift) % width))
-            });
+            grow_land(
+                board,
+                &mut tiles,
+                rng,
+                &interior_core(board, center),
+                targets,
+                |p| {
+                    rows.contains(&(p.0 / width))
+                        && cols.contains(&((p.0 % width + width - shift) % width))
+                },
+            );
         }
     }
     tiles.into_iter().map(|tile| tile == Tile::Land).collect()
