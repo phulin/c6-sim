@@ -34,6 +34,8 @@ Stock city yield grants, including the Colossus's Gold, use a local city rule. T
 
 The evaluator resolves completed wonder sources and recipient facts from the current Game and the installed Ruleset. Contributions follow wonder key and rule order and identify their source and rule index. This assessment is derived on demand. Legacy custom definitions can still declare flat city yields with `WonderDef.yields` or use their supported typed wonder effects. The flat yield field enters the same assessment as a local additive city contribution.
 
+Urban Planning and God King declare city yield rules on their policy definitions. Evaluation uses the current owner's active policies and checks capital status for God King. Contribution records identify the policy and effect index. Both cards enter the flat city yield stage alongside legacy city yield effects.
+
 Tagma support uses the same ownership and wrap-aware radius checks as wonder rules. The aura selects eligible units and takes the strongest source independently for combat and religious strength. Agoge declares an additive Production percentage on its policy definition. The unit production evaluator applies it to orders whose unit class and era qualify, before rounding the resulting rate.
 
 ## Decisions and lifecycle
