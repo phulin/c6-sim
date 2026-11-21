@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 35, matching installed definitions
-and mechanics revision 79. Older contracts reject explicitly. These JSON
+and mechanics revision 80. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -123,6 +123,9 @@ when the city has a foreign founder.
 Revision 79 settles [recurring Diplomatic Favor](congress.md) once in the
 outgoing activation and records [City-State Historic Moments](governors-citystates.md),
 including envoy dispatch during a suzerain-aligned war.
+
+Revision 80 applies [founder Grievances to conquered-city Loyalty](military-capture.md)
+and lets Grievances decay after a player is defeated.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
