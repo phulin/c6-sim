@@ -1310,6 +1310,7 @@ fn combat(
     let mut advance = false;
     match target {
         AttackTarget::Unit(t) => {
+            crate::air::mark_patrol_combat(game, t);
             let u = game.units.get_mut(t).unwrap();
             u.hp -= damage;
             u.experience = u.experience.saturating_add(defender_xp);

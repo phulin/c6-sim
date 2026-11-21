@@ -1178,6 +1178,284 @@ fn airport(g: &mut Game, owner: u32, center: u32, plot: u32) -> DistrictId {
     id
 }
 
+fn recovery_fixture() -> (Simulator, CityId, CityId) {
+    let (mut rules, mut game) = fixture();
+    let home = city(&mut game, 0, 0);
+    let enemy = city(&mut game, 1, 4);
+    rules.technologies.get_mut("pottery").unwrap().cost = 100_000;
+    rules.civics.get_mut("code_of_laws").unwrap().cost = 100_000;
+    for (_, p) in game.players.iter_mut() {
+        p.research.selected = Some("pottery".into());
+        p.civic_research.selected = Some("code_of_laws".into());
+        p.resources.insert("oil".into(), 50);
+        p.resources.insert("aluminum".into(), 50);
+        p.gold = 100_000;
+    }
+    for city in [home, enemy] {
+        game.cities.get_mut(city).unwrap().loyalty = 100;
+        c6_sim::production::select(&rules, &mut game, city, Production::Unit("settler".into()))
+            .unwrap();
+    }
+    (
+        Simulator {
+            rules: rules.into(),
+            game,
+        },
+        home,
+        enemy,
+    )
+}
+
+fn recover_next_activation(sim: &mut Simulator) {
+    sim.execute(PlayerId(0), Core::EndTurn).unwrap();
+    sim.execute(PlayerId(1), Core::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, PlayerId(0));
+}
+
+#[test]
+fn aircraft_recovery_uses_typed_base_rates_and_preserves_carried_rest() {
+    let (mut sim, home, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    aerodrome(&mut sim.game, home, PlotId(1));
+    for (plot, owner) in [(PlotId(2), Some(actor)), (PlotId(3), None)] {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.owner = owner;
+        tile.improvement = Some(Improvement {
+            kind: "airstrip".into(),
+            pillaged: false,
+        });
+        if owner.is_some() {
+            sim.game
+                .cities
+                .get_mut(home)
+                .unwrap()
+                .territory
+                .insert(plot);
+        }
+    }
+    let carrier = unit(&mut sim.game, 0, "aircraft_carrier", 0);
+    let neutral_water = sim
+        .game
+        .board
+        .neighbors(PlotId(0))
+        .into_iter()
+        .find(|plot| plot.0 > 4)
+        .unwrap();
+    sim.game.board.get_mut(neutral_water).unwrap().terrain = Terrain::Coast;
+    let center = unit(&mut sim.game, 0, "biplane", 0);
+    let field = unit(&mut sim.game, 0, "biplane", 1);
+    let owned_strip = unit(&mut sim.game, 0, "biplane", 2);
+    let neutral_strip = unit(&mut sim.game, 0, "biplane", 3);
+    let cargo = unit(&mut sim.game, 0, "biplane", 0);
+    for aircraft in [center, field, owned_strip, neutral_strip, cargo] {
+        sim.game.units.get_mut(aircraft).unwrap().hp = 40;
+    }
+    sim.game.systems.air.aircraft.insert(
+        cargo,
+        air::Aircraft {
+            base: Base::Carrier(carrier),
+            patrol: None,
+        },
+    );
+    air::reconcile(&sim.rules, &mut sim.game);
+
+    recover_next_activation(&mut sim);
+    for (aircraft, hp) in [
+        (center, 60),
+        (field, 65),
+        (owned_strip, 55),
+        (neutral_strip, 55),
+        (cargo, 50),
+    ] {
+        assert_eq!(sim.game.units.get(aircraft).unwrap().hp, hp);
+    }
+    sim.execute(
+        actor,
+        Core::MoveUnit {
+            unit: carrier,
+            to: neutral_water,
+        },
+    )
+    .unwrap();
+    let aircraft = sim.game.units.get(cargo).unwrap();
+    assert_eq!(
+        (aircraft.plot, aircraft.activity),
+        (neutral_water, UnitActivity::Idle)
+    );
+    recover_next_activation(&mut sim);
+    assert_eq!(sim.game.units.get(cargo).unwrap().hp, 60);
+
+    let aircraft = sim.game.units.get_mut(field).unwrap();
+    aircraft.hp = 90;
+    recover_next_activation(&mut sim);
+    assert_eq!(sim.game.units.get(field).unwrap().hp, 100);
+}
+
+#[test]
+fn air_orders_break_rest_and_ground_crews_can_recover_on_an_idle_patrol() {
+    let (mut sim, home, _) = recovery_fixture();
+    aerodrome(&mut sim.game, home, PlotId(1));
+    let regular = unit(&mut sim.game, 0, "biplane", 1);
+    let promoted = unit(&mut sim.game, 0, "biplane", 1);
+    sim.game
+        .units
+        .get_mut(promoted)
+        .unwrap()
+        .promotions
+        .insert("ground_crews".into());
+    for aircraft in [regular, promoted] {
+        sim.game.units.get_mut(aircraft).unwrap().hp = 40;
+    }
+    air::reconcile(&sim.rules, &mut sim.game);
+    for (unit, plot) in [(regular, PlotId(2)), (promoted, PlotId(3))] {
+        act(&sim.rules, &mut sim.game, Command::Patrol { unit, plot });
+    }
+    recover_next_activation(&mut sim);
+    assert_eq!(sim.game.units.get(promoted).unwrap().hp, 40);
+    recover_next_activation(&mut sim);
+    assert_eq!(sim.game.units.get(promoted).unwrap().hp, 65);
+    assert_eq!(sim.game.units.get(regular).unwrap().hp, 40);
+
+    let actor = PlayerId(0);
+    sim.execute(
+        actor,
+        Core::System(SystemCommand::Air(Command::ReturnToBase { unit: regular })),
+    )
+    .unwrap();
+    sim.execute(
+        actor,
+        Core::System(SystemCommand::Air(Command::Rebase {
+            unit: promoted,
+            base: Base::City(home),
+        })),
+    )
+    .unwrap();
+    recover_next_activation(&mut sim);
+    assert_eq!(sim.game.units.get(regular).unwrap().hp, 40);
+    assert_eq!(sim.game.units.get(promoted).unwrap().hp, 65);
+    recover_next_activation(&mut sim);
+    assert_eq!(sim.game.units.get(regular).unwrap().hp, 65);
+    assert_eq!(sim.game.units.get(promoted).unwrap().hp, 85);
+}
+
+#[test]
+fn patrol_combat_blocks_ground_crews_recovery() {
+    for attack_kind in ["interception", "dogfight", "ranged", "city ranged"] {
+        let (mut sim, home, enemy) = recovery_fixture();
+        let actor = PlayerId(0);
+        let hostile = PlayerId(1);
+        aerodrome(&mut sim.game, home, PlotId(1));
+        let patrol = unit(&mut sim.game, 0, "biplane", 1);
+        let target = unit(&mut sim.game, 0, "warrior", 1);
+        let fighter = unit(&mut sim.game, 1, "biplane", 4);
+        let ranged = unit(&mut sim.game, 1, "archer", 3);
+        let center = sim.game.board.get(PlotId(4)).unwrap().district.unwrap();
+        sim.game
+            .districts
+            .get_mut(center)
+            .unwrap()
+            .buildings
+            .set_pillaged("ancient_walls", false);
+        sim.game
+            .units
+            .get_mut(patrol)
+            .unwrap()
+            .promotions
+            .insert("ground_crews".into());
+        air::reconcile(&sim.rules, &mut sim.game);
+        act(
+            &sim.rules,
+            &mut sim.game,
+            Command::Patrol {
+                unit: patrol,
+                plot: PlotId(2),
+            },
+        );
+        recover_next_activation(&mut sim);
+        assert_eq!(
+            sim.game.units.get(patrol).unwrap().activity,
+            UnitActivity::Idle
+        );
+        sim.execute(actor, Core::EndTurn).unwrap();
+        let strike = |target| {
+            Core::System(SystemCommand::Air(Command::Strike {
+                unit: fighter,
+                target,
+            }))
+        };
+        let order = match attack_kind {
+            "interception" => strike(Target::Unit(target)),
+            "dogfight" => strike(Target::Unit(patrol)),
+            "ranged" => Core::Attack {
+                mode: c6_sim::rules::AttackMode::Ranged,
+                attacker: ranged,
+                target: c6_sim::engine::AttackTarget::Unit(patrol),
+            },
+            "city ranged" => Core::System(SystemCommand::Tactics(
+                c6_sim::tactics::Command::CityRangedAttack {
+                    city: enemy,
+                    target: patrol,
+                },
+            )),
+            _ => unreachable!(),
+        };
+        sim.execute(hostile, order).unwrap();
+        let aircraft = sim.game.units.get(patrol).unwrap();
+        assert_eq!(aircraft.activity, UnitActivity::Attacked, "{attack_kind}");
+        let hp = aircraft.hp;
+        assert!(hp < 100, "{attack_kind}");
+        sim.execute(hostile, Core::EndTurn).unwrap();
+        assert_eq!(sim.game.units.get(patrol).unwrap().hp, hp, "{attack_kind}");
+        recover_next_activation(&mut sim);
+        assert_eq!(
+            sim.game.units.get(patrol).unwrap().hp,
+            (hp + 25).min(100),
+            "{attack_kind}"
+        );
+    }
+}
+
+#[test]
+fn aircraft_recovery_preserves_funding_support_and_tactical_maintenance() {
+    for (stock, expected) in [(1, [40, 40]), (5, [85, 40])] {
+        let (mut sim, home, _) = recovery_fixture();
+        aerodrome(&mut sim.game, home, PlotId(1));
+        let promoted = unit(&mut sim.game, 0, "bomber", 1);
+        let regular = unit(&mut sim.game, 0, "bomber", 1);
+        unit(&mut sim.game, 0, "medic", 1);
+        sim.game
+            .units
+            .get_mut(promoted)
+            .unwrap()
+            .promotions
+            .insert("tactical_maintenance".into());
+        sim.game
+            .players
+            .get_mut(PlayerId(0))
+            .unwrap()
+            .resources
+            .insert("aluminum".into(), stock);
+        air::reconcile(&sim.rules, &mut sim.game);
+        for (bomber, target_plot) in [(promoted, 2), (regular, 3)] {
+            let target = unit(&mut sim.game, 1, "warrior", target_plot);
+            act(
+                &sim.rules,
+                &mut sim.game,
+                Command::Strike {
+                    unit: bomber,
+                    target: Target::Unit(target),
+                },
+            );
+            sim.game.units.get_mut(bomber).unwrap().hp = 40;
+        }
+        recover_next_activation(&mut sim);
+        assert_eq!(
+            [promoted, regular].map(|id| sim.game.units.get(id).unwrap().hp),
+            expected
+        );
+    }
+}
+
 fn airfield_occupation_fixture() -> (Simulator, CityId, UnitId) {
     let (rules, mut game) = fixture();
     city(&mut game, 0, 4);

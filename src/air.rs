@@ -151,6 +151,54 @@ pub fn base_access(rules: &Ruleset, game: &Game, actor: PlayerId, base: Base) ->
         .is_some_and(|(owner, plot, _)| has_base_access(rules, game, actor, base, owner, plot))
 }
 
+pub(crate) fn recovery_base(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {
+    let unit = game.units.get(id)?;
+    if unit.hp >= 100 {
+        return None;
+    }
+    let &Aircraft { base, patrol } = game.systems.air.aircraft.get(&id)?;
+    let (owner, home, capacity) = base_info(rules, game, base)?;
+    if unit.plot != patrol.unwrap_or(home)
+        || !has_base_access(rules, game, unit.owner, base, owner, home)
+        || occupancy(game, base) > capacity
+    {
+        return None;
+    }
+    if let Some(plot) = patrol {
+        let definition = rules.units.get(&unit.kind)?;
+        if definition.class != UnitClass::AirFighter
+            || !unit.promotions.contains("ground_crews")
+            || !patrol_territory_allowed(game, unit.owner, plot)
+            || !game
+                .board
+                .distance(home, plot)
+                .is_some_and(|distance| distance <= definition.movement.max(0) as u32)
+        {
+            return None;
+        }
+    }
+    // Public descriptions establish the relative rates. The HP amounts are simulator choices.
+    Some(match base {
+        Base::Aerodrome(_) => 25,
+        Base::City(_) => 20,
+        Base::Airstrip(_) => 15,
+        Base::Carrier(_) => 10,
+    })
+}
+
+/// Defensive combat prevents patrol recovery without changing readiness or policy attention.
+pub(crate) fn mark_patrol_combat(game: &mut Game, id: UnitId) {
+    if game
+        .systems
+        .air
+        .aircraft
+        .get(&id)
+        .is_some_and(|aircraft| aircraft.patrol.is_some())
+    {
+        game.units.get_mut(id).unwrap().activity = UnitActivity::Attacked;
+    }
+}
+
 fn fixed_airfield(base: Base) -> bool {
     matches!(base, Base::Aerodrome(_) | Base::Airstrip(_))
 }

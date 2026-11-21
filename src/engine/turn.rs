@@ -285,26 +285,21 @@ fn settle_fortification(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
 
 fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
     crate::religion::on_unit_turn(rules, game, id);
-    let actor = game.units.get(id).unwrap().owner;
-    let can_heal = game
-        .systems
-        .air
-        .aircraft
-        .get(&id)
-        .is_none_or(|a| a.patrol.is_none());
     let unit = game.units.get(id).unwrap();
+    let actor = unit.owner;
+    let definition = rules.units.get(&unit.kind);
+    let heal_base = if definition.is_some_and(|d| d.domain == crate::rules::Domain::Air) {
+        let Some(amount) = crate::air::recovery_base(rules, game, id) else {
+            return;
+        };
+        amount
+    } else {
+        crate::territory::healing_base(game, actor, unit.plot)
+    };
     let territory = game.board.get(unit.plot).and_then(|p| p.owner);
     let territory_class = crate::territory::from_game(game, actor, territory);
-    let heal_base = crate::territory::healing_base(game, actor, unit.plot);
-    let sea = rules
-        .units
-        .get(&unit.kind)
-        .is_some_and(|d| d.domain == crate::rules::Domain::Sea);
-    let can_heal = rules
-        .units
-        .get(&unit.kind)
-        .is_none_or(|d| d.class != crate::rules::UnitClass::Religious)
-        && can_heal
+    let sea = definition.is_some_and(|d| d.domain == crate::rules::Domain::Sea);
+    let can_heal = definition.is_none_or(|d| d.class != crate::rules::UnitClass::Religious)
         && crate::unit_economy::can_heal(rules, game, id)
         && (territory == Some(actor)
             || !crate::ordinary_content::active_policy_effects(rules, game, actor).any(|effect| {

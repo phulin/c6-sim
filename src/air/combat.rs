@@ -266,6 +266,10 @@ fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut
     };
     let shared_a = crate::civilization::enkidu::recipient(rules, game, attacker, d.owner);
     let shared_d = crate::civilization::enkidu::recipient(rules, game, defender, a.owner);
+    mark_patrol_combat(game, defender);
+    if fighter {
+        mark_patrol_combat(game, attacker);
+    }
     game.units.get_mut(defender).unwrap().hp -= damage;
     game.units.get_mut(attacker).unwrap().hp -= retaliation;
     let killed_d = d.hp <= damage;

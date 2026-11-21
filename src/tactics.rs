@@ -442,6 +442,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             let (owner, plot, lost) = (defender.owner, defender.plot, defender.hp <= damage);
             crate::diplomacy::record_battle(rules, game, actor, owner, plot, false, lost);
             let shared = crate::civilization::enkidu::recipient(rules, game, target, actor);
+            crate::air::mark_patrol_combat(game, target);
             game.units.get_mut(target).unwrap().hp -= damage;
             if game.units.get(target).unwrap().hp <= 0 {
                 crate::engine::defeat::resolve(
