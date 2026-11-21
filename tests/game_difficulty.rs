@@ -1,0 +1,409 @@
+use c6_sim::{
+    Command, DifficultySettings, GameConfig, GameDifficulty, Simulator,
+    civilization::CivilizationSelection,
+    engine::{complete_city_production, grant_research},
+    fortifications,
+    ids::{CityId, PlayerId},
+    model::{DistrictLayout, Game, Production},
+    production, query,
+    rules::{AttackMode, Ruleset},
+    setup::{BuilderGrant, GameSpeed, StartEra, new_game_with_roster},
+    tactics::{self, AttackMethod, Experience},
+    visibility,
+};
+use std::{collections::BTreeSet, sync::Arc};
+
+const FIRST: PlayerId = PlayerId(0);
+const SECOND: PlayerId = PlayerId(1);
+const CITY_STATE: PlayerId = PlayerId(2);
+
+fn game(rules: &Ruleset, config: GameConfig) -> Game {
+    let rome = CivilizationSelection {
+        civilization: "rome".into(),
+        leader: "trajan".into(),
+    };
+    new_game_with_roster(rules, config, &[rome.clone(), rome]).unwrap()
+}
+
+fn config(difficulty: Option<GameDifficulty>) -> GameConfig {
+    GameConfig {
+        seed: 37,
+        major_players: 2,
+        city_states: 1,
+        barbarians: false,
+        tribal_villages: false,
+        difficulty,
+        ..GameConfig::default()
+    }
+}
+
+fn unit_count(game: &Game, actor: PlayerId, kind: &str) -> usize {
+    game.units
+        .iter()
+        .filter(|(_, u)| u.owner == actor && u.kind == kind)
+        .count()
+}
+
+#[test]
+fn omitted_difficulty_keeps_symmetric_legacy_saves_and_prince_enables_opponent_boosts() {
+    let rules = Arc::new(Ruleset::stock());
+    let symmetric = Simulator::new(rules.clone(), game(&rules, config(None))).unwrap();
+    let snapshot = symmetric.snapshot_json().unwrap();
+    assert!(!snapshot.contains("\"difficulty\""));
+    assert_eq!(
+        Simulator::from_snapshot_json(rules.clone(), &snapshot)
+            .unwrap()
+            .game
+            .world
+            .difficulty,
+        None
+    );
+    for actor in [FIRST, SECOND] {
+        assert!(
+            symmetric
+                .game
+                .players
+                .get(actor)
+                .unwrap()
+                .boosted_techs
+                .is_empty()
+        );
+        assert_eq!(unit_count(&symmetric.game, actor, "warrior"), 1);
+    }
+
+    let prince = Simulator::new(
+        rules.clone(),
+        game(&rules, config(Some(GameDifficulty::Prince))),
+    )
+    .unwrap();
+    let settings = Some(DifficultySettings {
+        level: GameDifficulty::Prince,
+        human_player: FIRST,
+    });
+    assert_eq!(prince.game.world.difficulty, settings);
+    assert_eq!(
+        visibility::observe(&rules, &prince.game, SECOND)
+            .unwrap()
+            .difficulty,
+        settings
+    );
+    assert!(
+        prince
+            .game
+            .players
+            .get(FIRST)
+            .unwrap()
+            .boosted_techs
+            .is_empty()
+    );
+    let opponent = prince.game.players.get(SECOND).unwrap();
+    assert_eq!(opponent.boosted_techs.len(), 1);
+    let tech = opponent.boosted_techs.first().unwrap();
+    assert!(opponent.research.invested(tech) > 0);
+    assert_eq!(
+        query::recurring_science_percent(&rules, &prince.game, SECOND),
+        8
+    );
+    assert_eq!(
+        query::recurring_culture_percent(&rules, &prince.game, SECOND),
+        8
+    );
+    let saved = prince.snapshot_json().unwrap();
+    assert_eq!(
+        Simulator::from_snapshot_json(rules.clone(), &saved)
+            .unwrap()
+            .snapshot_json()
+            .unwrap(),
+        saved
+    );
+
+    for invalid in [
+        GameConfig {
+            difficulty_human: Some(FIRST),
+            ..config(None)
+        },
+        GameConfig {
+            difficulty_human: Some(CITY_STATE),
+            ..config(Some(GameDifficulty::Prince))
+        },
+    ] {
+        assert!(c6_sim::setup::new_game(&rules, invalid).is_err());
+    }
+    let mut invalid: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    invalid["game"]["world"]["difficulty"]["human_player"] = 2.into();
+    assert!(Simulator::from_snapshot_json(rules, &invalid.to_string()).is_err());
+}
+
+#[test]
+fn deity_roles_drive_starting_rosters_walls_combat_and_xp() {
+    let rules = Ruleset::stock();
+    let selected = GameConfig {
+        difficulty_human: Some(SECOND),
+        ..config(Some(GameDifficulty::Deity))
+    };
+    let hard = game(&rules, selected.clone());
+    assert_eq!(
+        serde_json::to_vec(&hard).unwrap(),
+        serde_json::to_vec(&game(&rules, selected)).unwrap()
+    );
+    let city = hard.players.get(CITY_STATE).unwrap().cities[0];
+    assert_eq!(fortifications::city_remaining(&rules, &hard, city), 100);
+    assert_eq!(unit_count(&hard, FIRST, "settler"), 3);
+    assert_eq!(unit_count(&hard, FIRST, "warrior"), 5);
+    assert_eq!(unit_count(&hard, FIRST, "builder"), 2);
+    assert_eq!(unit_count(&hard, SECOND, "settler"), 1);
+    assert_eq!(unit_count(&hard, SECOND, "warrior"), 1);
+    assert_eq!(unit_count(&hard, SECOND, "builder"), 0);
+    let player = hard.players.get(FIRST).unwrap();
+    assert_eq!(player.boosted_techs.len() + player.boosted_civics.len(), 5);
+    let occupied: BTreeSet<_> = player
+        .units
+        .iter()
+        .map(|&id| {
+            let unit = hard.units.get(id).unwrap();
+            (
+                unit.plot,
+                query::stacking_layer(rules.units[&unit.kind].class),
+            )
+        })
+        .collect();
+    assert_eq!(occupied.len(), player.units.len());
+
+    let mut neutral = hard.clone();
+    neutral.world.difficulty = None;
+    let mut easy = hard.clone();
+    easy.world.difficulty.as_mut().unwrap().level = GameDifficulty::Settler;
+    let context = Experience::CityAttack {
+        reduced_to_zero: true,
+        already_zero: false,
+    };
+    for (actor, hard_combat, easy_combat, hard_xp, easy_xp) in [
+        (FIRST, 4, -1, 15, 10),
+        (SECOND, 0, 3, 10, 15),
+        (CITY_STATE, 0, 0, 10, 10),
+    ] {
+        let unit = hard
+            .units
+            .iter()
+            .find(|(_, u)| u.owner == actor && u.kind == "warrior")
+            .unwrap()
+            .0;
+        let strength =
+            |game| tactics::combat_bonus(&rules, game, unit, None, true, AttackMethod::Melee);
+        assert_eq!(strength(&hard) - strength(&neutral), hard_combat);
+        assert_eq!(strength(&easy) - strength(&neutral), easy_combat);
+        assert_eq!(
+            tactics::experience_gain(&rules, &hard, unit, context),
+            hard_xp
+        );
+        assert_eq!(
+            tactics::experience_gain(&rules, &easy, unit, context),
+            easy_xp
+        );
+    }
+}
+
+fn found_capital(sim: &mut Simulator, actor: PlayerId) -> CityId {
+    let settler = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, u)| u.owner == actor && u.kind == "settler")
+        .unwrap()
+        .0;
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: "Rome".into(),
+        },
+    )
+    .unwrap();
+    sim.game.players.get(actor).unwrap().cities[0]
+}
+
+#[test]
+fn prince_recurring_yields_apply_to_production_and_settlement() {
+    let mut rules = Ruleset::stock();
+    rules
+        .districts
+        .get_mut("city_center")
+        .unwrap()
+        .base_yields
+        .faith = 101;
+    let rules = Arc::new(rules);
+    let chosen = GameConfig {
+        difficulty_human: Some(SECOND),
+        ..config(Some(GameDifficulty::Prince))
+    };
+    let mut sim = Simulator::new(rules.clone(), game(&rules, chosen)).unwrap();
+    let city = found_capital(&mut sim, FIRST);
+    let item = Production::Unit("builder".into());
+    sim.execute(
+        FIRST,
+        Command::SetProduction {
+            city,
+            production: item.clone(),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        FIRST,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        FIRST,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    let mut symmetric = sim.game.clone();
+    symmetric.world.difficulty = None;
+    let baseline = query::city_yields(&rules, &symmetric, city);
+    let yields = query::city_yields(&rules, &sim.game, city);
+    assert_eq!(yields.food, baseline.food);
+    assert_eq!(yields.production, baseline.production * 120 / 100);
+    assert_eq!(
+        query::player_recurring_science(&rules, &sim.game, FIRST),
+        baseline.science * 108 / 100
+    );
+    assert_eq!(
+        query::player_recurring_culture(&rules, &sim.game, FIRST),
+        baseline.culture * 108 / 100
+    );
+    let diplomacy = c6_sim::diplomacy::observe_with_rules(&rules, &sim.game, FIRST);
+    let c6_sim::action_space::Knowledge::Known(budget) = diplomacy.eligibility.budget else {
+        panic!("expected the player's known recurring budget");
+    };
+    assert_eq!(budget.net_income, i64::from(baseline.gold * 120 / 100));
+    let player = sim.game.players.get(FIRST).unwrap();
+    let (gold, faith) = (player.gold, player.faith);
+    sim.execute(FIRST, Command::EndTurn).unwrap();
+    let player = sim.game.players.get(FIRST).unwrap();
+    assert_eq!(player.gold - gold, baseline.gold * 120 / 100);
+    assert_eq!(player.faith - faith, baseline.faith * 108 / 100);
+    assert_eq!(
+        player.research.invested("pottery"),
+        baseline.science * 108 / 100
+    );
+    assert_eq!(
+        player.civic_research.invested("code_of_laws"),
+        baseline.culture * 108 / 100
+    );
+    assert_eq!(production::progress(&sim.game, city), yields.production);
+}
+
+#[test]
+fn king_builder_is_granted_once_on_the_first_completed_district() {
+    let rules = Arc::new(Ruleset::stock());
+    let chosen = GameConfig {
+        difficulty_human: Some(SECOND),
+        ..config(Some(GameDifficulty::King))
+    };
+    let mut sim = Simulator::new(rules.clone(), game(&rules, chosen)).unwrap();
+    let city = found_capital(&mut sim, FIRST);
+    assert_eq!(unit_count(&sim.game, FIRST, "builder"), 0);
+    for (tech, kind) in [("writing", "campus"), ("astrology", "holy_site")] {
+        grant_research(&rules, &mut sim.game, FIRST, tech, false).unwrap();
+        sim.game.cities.get_mut(city).unwrap().population = 4;
+        let order = sim
+            .game
+            .cities
+            .get(city)
+            .unwrap()
+            .territory
+            .iter()
+            .find_map(|&plot| {
+                let order = Command::SetProduction {
+                    city,
+                    production: Production::District {
+                        kind: kind.into(),
+                        plot,
+                        layout: DistrictLayout::SinglePlot,
+                    },
+                };
+                sim.validate(FIRST, &order).is_ok().then_some(order)
+            })
+            .unwrap();
+        sim.execute(FIRST, order).unwrap();
+        let item = sim
+            .game
+            .cities
+            .get(city)
+            .unwrap()
+            .production
+            .clone()
+            .unwrap();
+        let cost = query::production_cost_in_city(&rules, &sim.game, city, &item).unwrap();
+        production::add(&rules, &mut sim.game, city, cost).unwrap();
+        assert!(complete_city_production(
+            &rules,
+            &mut sim.game,
+            city,
+            &mut Vec::new()
+        ));
+        assert_eq!(unit_count(&sim.game, FIRST, "builder"), 1);
+        assert_eq!(
+            sim.game.world.king_builder_grants.get(&FIRST),
+            Some(&BuilderGrant::Granted)
+        );
+    }
+}
+
+#[test]
+fn later_era_opening_roster_uses_its_era_package() {
+    let rules = Ruleset::stock();
+    let hard = game(
+        &rules,
+        GameConfig {
+            start_era: StartEra::Classical,
+            ..config(Some(GameDifficulty::Deity))
+        },
+    );
+    let ordinary = game(
+        &rules,
+        GameConfig {
+            start_era: StartEra::Classical,
+            ..config(None)
+        },
+    );
+    for actor in [FIRST, SECOND] {
+        assert_eq!(
+            hard.players.get(actor).unwrap().units.len(),
+            ordinary.players.get(actor).unwrap().units.len()
+        );
+    }
+    assert_eq!(query::recurring_science_percent(&rules, &hard, SECOND), 40);
+}
+
+#[test]
+fn camp_reward_follows_the_human_seat_and_game_speed() {
+    let rules = Ruleset::stock();
+    let chosen = GameConfig {
+        barbarians: true,
+        game_speed: GameSpeed::Quick,
+        ..config(Some(GameDifficulty::Settler))
+    };
+    let mut game = game(&rules, chosen);
+    for (actor, base) in [(FIRST, 65), (SECOND, 50)] {
+        let unit = game
+            .units
+            .iter()
+            .find(|(_, u)| {
+                u.owner == actor
+                    && rules.units[&u.kind]
+                        .attack_modes
+                        .contains(&AttackMode::Melee)
+            })
+            .unwrap()
+            .0;
+        let plot = *game.world.camps.keys().next().unwrap();
+        let before = game.players.get(actor).unwrap().gold;
+        assert!(tactics::clear_outpost(&rules, &mut game, unit, plot));
+        assert_eq!(game.players.get(actor).unwrap().gold - before, base * 67);
+    }
+}

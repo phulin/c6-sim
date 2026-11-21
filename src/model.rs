@@ -623,6 +623,10 @@ pub struct World {
     pub era: Era,
     #[serde(default, skip_serializing_if = "crate::setup::StartEra::is_ancient")]
     pub start_era: crate::setup::StartEra,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<crate::setup::DifficultySettings>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub king_builder_grants: BTreeMap<PlayerId, crate::setup::BuilderGrant>,
     pub wonders: BTreeMap<Key, CityId>,
     #[serde(default)]
     pub wonder_sites: BTreeMap<PlotId, WonderSite>,

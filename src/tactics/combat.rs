@@ -248,7 +248,10 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
         .map_or(0, |owner| {
             crate::congress::emergency_combat_bonus(game, u.owner, owner)
         });
-    bonus + policy_combat_modifier(rules, game, id, ctx) + emergency
+    bonus
+        + policy_combat_modifier(rules, game, id, ctx)
+        + emergency
+        + crate::setup::game_difficulty::modifiers(game, u.owner).combat
 }
 pub fn combat_bonus(
     rules: &Ruleset,

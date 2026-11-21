@@ -562,6 +562,21 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
         game.world.era >= game.world.start_era.era(),
         "World Era precedes the Start Era",
     )?;
+    if let Some(settings) = game.world.difficulty {
+        require(
+            game.players
+                .get(settings.human_player)
+                .is_some_and(|p| p.kind == PlayerKind::Major),
+            "Game Difficulty human seat must be a major player",
+        )?;
+    }
+    for &actor in game.world.king_builder_grants.keys() {
+        require(
+            crate::setup::game_difficulty::opponent_level(game, actor)
+                == Some(crate::setup::GameDifficulty::King),
+            "invalid King Game Difficulty Builder grant",
+        )?;
+    }
     if let Some(w) = &game.world.winner {
         require(
             game.players.get(w.player).is_some_and(|p| p.alive) && w.turn <= game.turn,

@@ -436,6 +436,10 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     y.culture = apply_percent(y.culture, happiness);
     y.faith = apply_percent(y.faith, happiness);
     let mut y = y.scale_percent(100 + crate::diplomacy::loyalty_yield_percent(game, id));
+    y.production = apply_percent(
+        y.production,
+        crate::setup::game_difficulty::modifiers(game, c.owner).production_gold,
+    );
     if let Some(Production::Project(key)) = &c.production
         && let Some(process) = rules.projects.get(key).and_then(|d| d.process)
     {
@@ -1746,7 +1750,8 @@ pub fn recurring_science_percent(rules: &Ruleset, game: &Game, actor: PlayerId) 
         + i64::from(crate::diplomacy::alliance_science_percent(game, actor))
         + i64::from(crate::ordinary_content::policy_empire_science_percent(
             rules, game, actor,
-        )))
+        ))
+        + i64::from(crate::setup::game_difficulty::modifiers(game, actor).science_culture_faith))
     .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
@@ -1787,6 +1792,7 @@ pub fn player_recurring_science(rules: &Ruleset, game: &Game, actor: PlayerId) -
 /// Additive national recurring Culture policy factor; local border growth is unaffected.
 pub fn recurring_culture_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     crate::ordinary_content::policy_empire_culture_percent(rules, game, actor)
+        .saturating_add(crate::setup::game_difficulty::modifiers(game, actor).science_culture_faith)
 }
 
 /// Clamp aggregate hundredths, apply the national factor once, truncate, then saturate.

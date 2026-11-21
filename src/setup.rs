@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
 use std::num::NonZeroU32;
 
+pub(crate) mod game_difficulty;
 mod game_speed;
 mod map_options;
 mod map_profiles;
@@ -11,6 +12,7 @@ mod resource_options;
 pub(crate) mod start_era;
 mod start_positions;
 pub use crate::environment::DisasterIntensity;
+pub use game_difficulty::{BuilderGrant, DifficultySettings, GameDifficulty};
 pub use game_speed::GameSpeed;
 pub use map_options::{Rainfall, Temperature, WorldAge};
 pub use map_profiles::{MapProfile, SeaLevel};
@@ -49,6 +51,11 @@ pub struct GameConfig {
     pub game_speed: GameSpeed,
     #[serde(default, skip_serializing_if = "StartEra::is_ancient")]
     pub start_era: StartEra,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<GameDifficulty>,
+    /// Major player ID in roster order. Defaults to the first major.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty_human: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "DisasterIntensity::is_moderate")]
     pub disaster_intensity: DisasterIntensity,
     #[serde(default)]
@@ -93,6 +100,8 @@ impl Default for GameConfig {
             start_position: StartPosition::default(),
             game_speed: GameSpeed::default(),
             start_era: StartEra::default(),
+            difficulty: None,
+            difficulty_human: None,
             disaster_intensity: DisasterIntensity::default(),
             max_religions: None,
             seed: 1,
@@ -221,7 +230,7 @@ fn place_ocean_starts(rules: &Ruleset, game: &mut Game, land_starts: &[PlotId]) 
             });
         if let Some(start) = start {
             let mut deployment = Vec::new();
-            if game.world.start_era.is_ancient() {
+            if game.world.start_era.is_ancient() && units.len() == 2 {
                 deployment.extend(units.iter().map(|&id| (id, start)));
             } else {
                 let mut plots: Vec<_> = board
@@ -311,6 +320,8 @@ pub fn new_game_with_roster(
                 .into(),
         );
     }
+    let difficulty = game_difficulty::resolve(&config)?;
+    game_difficulty::validate_catalog(rules, &config, difficulty)?;
     let opening_turn = config.start_era.opening_turn(config.game_speed);
     let turn_limit = match config.turn_limit_mode()? {
         TurnLimitMode::ByGameSpeed => config.game_speed.default_turn_limit(),
@@ -484,6 +495,7 @@ pub fn new_game_with_roster(
         world: World {
             era: config.start_era.era(),
             start_era: config.start_era,
+            difficulty,
             turn_limit,
             victory_conditions: config.victory_conditions,
             ..World::default()
@@ -531,6 +543,18 @@ pub fn new_game_with_roster(
             ..Player::default()
         });
         if major {
+            if game_difficulty::opponent_level(&game, owner) == Some(GameDifficulty::King) {
+                let (builder, def) = start_era::resolve_roster_unit(
+                    rules,
+                    game.players.get(owner).unwrap(),
+                    "builder",
+                )?;
+                if !def.can_improve {
+                    return Err(format!(
+                        "Game Difficulty requires a Builder, but {builder} cannot improve tiles"
+                    ));
+                }
+            }
             // These are initial conditions, not completed-research events.
             let initial = crate::civilization::complete::starting_technologies(
                 rules,
@@ -562,6 +586,15 @@ pub fn new_game_with_roster(
                     key,
                     crate::research::ResearchKind::Technology,
                 )?;
+            }
+            if let Some(level) = game_difficulty::opponent_level(&game, owner) {
+                game_difficulty::grant_opening_boosts(rules, &mut game, owner, level)?;
+                if let Some(units) = level.additional_ancient_roster() {
+                    start_era::place_roster(
+                        rules, &mut game, owner, *start, &starts, units, false,
+                    )?;
+                    continue;
+                }
             }
             for base in ["settler", "warrior"] {
                 let player = game.players.get(owner).unwrap();
@@ -611,12 +644,16 @@ pub fn new_game_with_roster(
                     ..City::default()
                 },
             );
-            let district = game.districts.insert(District {
+            let mut center = District {
                 city,
                 kind: "city_center".into(),
                 plot: *start,
                 ..District::default()
-            });
+            };
+            if difficulty.is_some_and(|settings| settings.level.city_state_walls()) {
+                center.buildings.install("ancient_walls".into());
+            }
+            let district = game.districts.insert(center);
             game.cities.get_mut(city).unwrap().districts.push(district);
             let t = game.board.get_mut(*start).unwrap();
             t.city = Some(city);
@@ -655,7 +692,7 @@ pub fn new_game_with_roster(
         .iter()
         .flat_map(|&start| std::iter::once(start).chain(game.board.neighbors(start)))
         .collect();
-    if !config.start_era.is_ancient() {
+    if !config.start_era.is_ancient() || difficulty.is_some() {
         balanced_starts.extend(game.units.iter().map(|(_, u)| u.plot));
     }
     crate::geography::initialize_preserving(rules, &mut game, &balanced_starts);

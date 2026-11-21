@@ -292,7 +292,7 @@ pub(crate) fn clear_camp(game: &mut Game, plot: PlotId, actor: PlayerId, unit: U
     if !remove_camp_with_clearer(game, plot, Some(actor)) {
         return false;
     }
-    let gold = 50 * crate::environment::speed_percent(game) as i32;
+    let gold = crate::setup::game_difficulty::camp_gold(game, actor);
     game.players
         .get_mut(actor)
         .unwrap()

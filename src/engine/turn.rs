@@ -91,6 +91,7 @@ fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &
     emit_game_event(game, GameEvent::TurnStarted { actor });
     // Deferred grants that can deploy now join the same readiness reset.
     settle_semantic_effects(rules, game, events);
+    crate::setup::game_difficulty::deploy_pending_builder(rules, game, actor, events);
     crate::tactics::on_player_turn(rules, game, actor);
     let units = game.players.get(actor).unwrap().units.clone();
     for id in units {
@@ -256,16 +257,17 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
             }
         }
     }
+    let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
     let p = game.players.get_mut(actor).unwrap();
-    p.gold = p
-        .gold
-        .saturating_add(total.gold)
-        .saturating_add(policy.gold)
+    use crate::setup::game_difficulty::add_recurring_income;
+    p.gold = add_recurring_income(p.gold, total.gold, policy.gold, difficulty.production_gold)
         .saturating_sub(maintenance);
-    p.faith = p
-        .faith
-        .saturating_add(total.faith)
-        .saturating_add(policy.faith);
+    p.faith = add_recurring_income(
+        p.faith,
+        total.faith,
+        policy.faith,
+        difficulty.science_culture_faith,
+    );
     crate::research::credit_yields(rules, game, actor, science, culture);
     crate::space_race::settle_expedition(game, actor, expedition_speed);
 }

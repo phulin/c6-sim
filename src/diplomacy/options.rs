@@ -186,6 +186,9 @@ pub fn observe_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> Obse
         .map(|&c| i64::from(crate::query::city_yields(rules, game, c).gold))
         .sum::<i64>()
         + i64::from(crate::ordinary_content::policy_recurring_yields(rules, game, actor).gold);
+    let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
+    let income =
+        crate::setup::game_difficulty::recurring_income(income, difficulty.production_gold);
     let units: i64 = p
         .units
         .iter()

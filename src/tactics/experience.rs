@@ -95,6 +95,7 @@ fn experience_gain_inner(
         Experience::CityDefense => (2.0, false),
     };
     let mut percent = 100
+        + crate::setup::game_difficulty::modifiers(game, u.owner).experience
         + inherited_experience_percent(rules, game, id)
         + crate::government::abilities(rules, game, u.owner).map_or(0, |a| a.experience_percent)
         + crate::ordinary_content::active_policy_effects(rules, game, u.owner)

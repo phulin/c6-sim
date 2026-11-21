@@ -29,7 +29,7 @@ pub mod visibility;
 pub mod yields;
 
 pub use engine::{Command, Decision, Simulator};
-pub use setup::GameConfig;
+pub use setup::{DifficultySettings, GameConfig, GameDifficulty};
 
 pub mod culture;
 pub mod diplomacy;

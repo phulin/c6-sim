@@ -371,10 +371,27 @@ pub(super) fn initialize_major(
     for &key in profile.civic_boosts {
         prepare_boost(rules, game, actor, key, ResearchKind::Civic)?;
     }
-    place_roster(rules, game, actor, anchor, starts, &profile)
+    if profile.traders > 0 {
+        for key in [
+            "builder",
+            "trader",
+            profile.founded_unit.unwrap_or("spearman"),
+        ] {
+            resolve_roster_unit(rules, game.players.get(actor).unwrap(), key)?;
+        }
+    }
+    place_roster(
+        rules,
+        game,
+        actor,
+        anchor,
+        starts,
+        profile.units,
+        profile.traders > 0,
+    )
 }
 
-fn prepare_boost(
+pub(super) fn prepare_boost(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
@@ -408,13 +425,28 @@ fn prepare_boost(
     Ok(())
 }
 
-fn place_roster(
+pub(super) fn resolve_roster_unit<'a>(
+    rules: &'a Ruleset,
+    player: &Player,
+    base: &'a str,
+) -> Result<(&'a str, &'a crate::rules::UnitDef), String> {
+    let key = civilization::replacement_for(rules, player, ContentKind::Unit, base);
+    let def = rules
+        .units
+        .get(key)
+        .filter(|d| d.domain == Domain::Land)
+        .ok_or_else(|| format!("starting roster requires land unit {key} in the ruleset"))?;
+    Ok((key, def))
+}
+
+pub(super) fn place_roster(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     anchor: PlotId,
     starts: &[PlotId],
-    profile: &Profile,
+    units: &[(&str, u32)],
+    founding_grants: bool,
 ) -> Result<(), String> {
     let other_units: BTreeSet<_> = game.units.iter().map(|(_, unit)| unit.plot).collect();
     let mut plots: Vec<_> = game
@@ -434,35 +466,17 @@ fn place_roster(
     plots.sort_unstable();
     let mut occupied = BTreeSet::new();
     let player = game.players.get(actor).unwrap();
-    let resolve_unit = |base| {
-        let key = civilization::replacement_for(rules, player, ContentKind::Unit, base);
-        let def = rules
-            .units
-            .get(key)
-            .filter(|d| d.domain == Domain::Land)
-            .ok_or_else(|| format!("start era requires land unit {key} in the ruleset"))?;
-        Ok::<_, String>((key, def))
-    };
     let mut roster = Vec::new();
-    for &(base, count) in profile.units {
-        let (key, def) = resolve_unit(base)?;
+    for &(base, count) in units {
+        let (key, def) = resolve_roster_unit(rules, player, base)?;
         if base == "settler" && !def.can_found {
             return Err(format!("starting Settler {key} cannot found cities"));
         }
         let layer = crate::query::stacking_layer(def.class);
         for _ in 0..count {
             let plot = plots.iter().find_map(|&(_, plot)| occupied.insert((plot, layer)).then_some(plot))
-                .ok_or("unable to deploy the start era roster near its start; try a larger map or a different seed")?;
-            roster.push((plot, key, base == "settler" && profile.traders > 0));
-        }
-    }
-    if profile.traders > 0 {
-        for key in [
-            "builder",
-            "trader",
-            profile.founded_unit.unwrap_or("spearman"),
-        ] {
-            resolve_unit(key)?;
+                .ok_or("unable to deploy the opening roster near its start; try a larger map or a different seed")?;
+            roster.push((plot, key, base == "settler" && founding_grants));
         }
     }
     for (plot, key, opening_settler) in roster {

@@ -1267,9 +1267,16 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     }
     promotions::refresh_pilgrims(rules, game);
     let yields = founder_recurring_yields(rules, game, actor);
+    let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
     let p = game.players.get_mut(actor).unwrap();
-    p.add_generated_gold(yields.gold);
-    p.add_generated_faith(yields.faith);
+    p.add_generated_gold(crate::query::apply_percent(
+        yields.gold,
+        difficulty.production_gold,
+    ));
+    p.add_generated_faith(crate::query::apply_percent(
+        yields.faith,
+        difficulty.science_culture_faith,
+    ));
     // Recurring Science/Culture are frozen and credited with city income by settlement.
     vec![]
 }
