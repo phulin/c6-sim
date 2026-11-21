@@ -196,6 +196,14 @@ pub enum HistoricMoment {
         kind: String,
         adjacency: i32,
     },
+    FirstNeighborhood {
+        city: CityId,
+        plot: PlotId,
+    },
+    DistrictFullyDeveloped {
+        city: CityId,
+        kind: String,
+    },
     GreatPerson {
         person: String,
     },
@@ -384,6 +392,10 @@ impl HistoricMoment {
                 None,
                 0,
             ),
+            FirstNeighborhood { .. } => ("first-neighborhood".into(), 2, None, 0),
+            DistrictFullyDeveloped { kind, .. } => {
+                (format!("fully-developed-district:{kind}"), 3, None, 0)
+            }
             GreatPerson { person } => (
                 format!("great-person:{person}"),
                 1,
@@ -589,6 +601,9 @@ fn record_historic_moment(
         {
             Some(2)
         }
+        HistoricMoment::FirstNeighborhood { .. } if game.world.start_era.era() <= Era::Modern => {
+            Some(3)
+        }
         HistoricMoment::SeasideResort { .. } => Some(3),
         HistoricMoment::GreenImprovement { .. }
         | HistoricMoment::PowerConnected { .. }
@@ -767,6 +782,65 @@ pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> Environment
     }
 }
 
+fn splendid_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str) -> Option<i32> {
+    let yield_kind = match kind {
+        "campus" => |adj: Yields| adj.science,
+        "holy_site" => |adj: Yields| adj.faith,
+        "theater_square" => |adj: Yields| adj.culture,
+        "harbor" | "commercial_hub" => |adj: Yields| adj.gold,
+        "industrial_zone" => |adj: Yields| adj.production,
+        _ => return None,
+    };
+    let adjacency = crate::query::starting_district_adjacency(rules, game, plot, kind);
+    Some(yield_kind(adjacency) / 100)
+}
+
+fn fully_developed_district<'a>(
+    rules: &'a Ruleset,
+    game: &Game,
+    city: CityId,
+    building: &str,
+) -> Option<&'a str> {
+    use crate::civilization::{ContentKind, infrastructure, is_kind};
+
+    let building_district = &rules.buildings.get(building)?.district;
+    let family = infrastructure::root(rules, ContentKind::District, building_district).ok()?;
+    let tiers: &[&[&str]] = match family {
+        "aerodrome" => &[&["hangar"], &["airport"]],
+        "encampment" => &[&["barracks", "stable"], &["armory"], &["military_academy"]],
+        "entertainment_complex" => &[&["arena"], &["zoo"], &["stadium"]],
+        "water_park" => &[&["ferris_wheel"], &["aquarium"], &["aquatic_center"]],
+        _ => return None,
+    };
+    let district = game
+        .cities
+        .get(city)?
+        .districts
+        .iter()
+        .filter_map(|&id| game.districts.get(id))
+        .find(|district| {
+            district.city == city
+                && crate::production::district_completed(district)
+                && is_kind(
+                    rules,
+                    ContentKind::District,
+                    &district.kind,
+                    building_district,
+                )
+                && district.buildings.is_installed(building)
+        })?;
+    // Completion is about installed structures, even if a lower tier is pillaged.
+    tiers
+        .iter()
+        .all(|tier| {
+            district.buildings.installed().any(|actual| {
+                tier.iter()
+                    .any(|base| is_kind(rules, ContentKind::Building, actual, base))
+            })
+        })
+        .then_some(family)
+}
+
 /// Consumer for core semantic transitions. The core dispatches this before
 /// publishing the next decision, so points and one-time rewards are immediate.
 pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
@@ -852,6 +926,15 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                         HistoricMoment::UniqueInfrastructure { key: key.clone() },
                     ));
                 }
+                if let Some(kind) = fully_developed_district(rules, game, *city, key) {
+                    moments.push((
+                        *actor,
+                        HistoricMoment::DistrictFullyDeveloped {
+                            city: *city,
+                            kind: kind.into(),
+                        },
+                    ));
+                }
             }
             Production::District { kind, plot, .. } => {
                 if kind == "canal" {
@@ -862,23 +945,21 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                         *actor,
                         HistoricMoment::UniqueInfrastructure { key: kind.clone() },
                     ));
-                }
-                let adj = crate::query::district_adjacency(rules, game, *plot, kind);
-                let value = match kind.as_str() {
-                    "campus" => adj.science,
-                    "holy_site" => adj.faith,
-                    "theater_square" => adj.culture,
-                    "harbor" | "commercial_hub" => adj.gold,
-                    "industrial_zone" => adj.production,
-                    _ => 0,
-                };
-                if value > 0 {
+                } else if kind == "neighborhood" {
+                    moments.push((
+                        *actor,
+                        HistoricMoment::FirstNeighborhood {
+                            city: *city,
+                            plot: *plot,
+                        },
+                    ));
+                } else if let Some(adjacency) = splendid_adjacency(rules, game, *plot, kind) {
                     moments.push((
                         *actor,
                         HistoricMoment::DistrictAdjacency {
                             city: *city,
                             kind: kind.clone(),
-                            adjacency: value / 100,
+                            adjacency,
                         },
                     ));
                 }

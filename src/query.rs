@@ -1026,8 +1026,30 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
         Production::Repair(_) => None,
     }
 }
+/// Current adjacency yields, including governor, city-state, and policy effects.
 pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str) -> Yields {
-    let Some(def) = rules.districts.get(kind) else {
+    district_adjacency_with_modifiers(rules, game, plot, kind, true)
+}
+
+/// Adjacency sources at this plot, including flat bonuses such as pantheon adjacency.
+/// Historic Moments read this at completion, before yield multipliers and conversions.
+pub fn starting_district_adjacency(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    kind: &str,
+) -> Yields {
+    district_adjacency_with_modifiers(rules, game, plot, kind, false)
+}
+
+fn district_adjacency_with_modifiers(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    kind: &str,
+    with_yield_modifiers: bool,
+) -> Yields {
+    let (Some(def), Some(tile)) = (rules.districts.get(kind), game.board.get(plot)) else {
         return Yields::ZERO;
     };
     let family = rules
@@ -1035,79 +1057,55 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
         .get(kind)
         .and_then(|u| u.replaces.as_deref())
         .unwrap_or(kind);
-    if game
-        .board
-        .get(plot)
-        .and_then(|p| p.district)
-        .and_then(|id| game.districts.get(id))
-        .is_some_and(|d| d.kind == kind && !crate::production::district_operational(d))
-    {
+    let district = tile.district.and_then(|id| game.districts.get(id));
+    if district.is_some_and(|d| d.kind == kind && !crate::production::district_operational(d)) {
         return Yields::ZERO;
     }
     let sources = district_adjacency::ordinary_adjacency(rules, game, plot, def);
-    let base = def
+    let mut base = def
         .adjacency
         .scale_percent(sources.amount.saturating_add(sources.contribution));
-    let base = if let Some(d) = game
-        .board
-        .get(plot)
-        .and_then(|p| p.district)
-        .and_then(|id| game.districts.get(id))
-    {
-        base.scale_percent(
+    if with_yield_modifiers && let Some(d) = district {
+        base = base.scale_percent(
             100 + crate::diplomacy::citystate_adjacency_percent(game, d.city, family),
-        )
-    } else {
-        base
-    };
-    let bonus = game
-        .board
-        .get(plot)
-        .and_then(|p| p.district)
-        .and_then(|id| game.districts.get(id))
-        .map_or(Yields::ZERO, |d| {
-            crate::diplomacy::adjacency_bonus(game, d.city, family, base)
-        });
-    let mut adjacency =
-        base + bonus + crate::ordinary_content::extra_district_adjacency(rules, game, plot, family);
-    if let Some(player) = game
-        .board
-        .get(plot)
-        .and_then(|p| p.owner)
-        .and_then(|id| game.players.get(id))
-    {
-        if family == "holy_site" {
-            let pantheon = player.pantheon.as_deref();
-            adjacency.faith += game
-                .board
-                .neighbors(plot)
-                .iter()
-                .filter(|id| {
-                    game.board.get(**id).is_some_and(|p| match pantheon {
-                        Some("sacred_path") => p.feature == Some(Feature::Rainforest),
-                        Some("dance_of_the_aurora") => p.terrain == Terrain::Tundra,
-                        Some("desert_folklore") => p.terrain == Terrain::Desert,
-                        _ => false,
-                    })
-                })
-                .count() as i32
-                * 100;
-        }
-        adjacency = crate::civilization::traits::district_adjacency_with_sources(
-            rules,
-            game,
-            plot,
-            kind,
-            adjacency,
-            Some(sources),
         );
-        let owner = game.board.get(plot).and_then(|p| p.owner).unwrap();
-        let city = game
+        base += crate::diplomacy::adjacency_bonus(game, d.city, family, base);
+    }
+    let mut adjacency =
+        base + crate::ordinary_content::extra_district_adjacency(rules, game, plot, family);
+    let Some((owner, player)) = tile
+        .owner
+        .and_then(|id| game.players.get(id).map(|player| (id, player)))
+    else {
+        return adjacency;
+    };
+    if family == "holy_site" {
+        let pantheon = player.pantheon.as_deref();
+        adjacency.faith += game
             .board
-            .get(plot)
-            .and_then(|p| p.district)
-            .and_then(|id| game.districts.get(id))
-            .and_then(|d| game.cities.get(d.city));
+            .neighbors(plot)
+            .iter()
+            .filter(|id| {
+                game.board.get(**id).is_some_and(|p| match pantheon {
+                    Some("sacred_path") => p.feature == Some(Feature::Rainforest),
+                    Some("dance_of_the_aurora") => p.terrain == Terrain::Tundra,
+                    Some("desert_folklore") => p.terrain == Terrain::Desert,
+                    _ => false,
+                })
+            })
+            .count() as i32
+            * 100;
+    }
+    adjacency = crate::civilization::traits::district_adjacency_with_sources(
+        rules,
+        game,
+        plot,
+        kind,
+        adjacency,
+        Some(sources),
+    );
+    if with_yield_modifiers {
+        let city = district.and_then(|d| game.cities.get(d.city));
         let mut context = city.map_or_else(
             || Context {
                 technologies: Some(&player.technologies),
@@ -1118,7 +1116,7 @@ pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str
             |city| city_context(game, city),
         );
         context.district = Some(family);
-        context.terrain = game.board.get(plot).map(|p| p.terrain);
+        context.terrain = Some(tile.terrain);
         let mut percent =
             crate::ordinary_content::district_adjacency_percent(rules, game, owner, family);
         for modifier in modifiers(rules, game, owner, city) {
