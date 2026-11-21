@@ -5,15 +5,27 @@ This repository is an independently authored, approximate strategy simulator. It
 Run the complete local suite with:
 
 ```sh
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo nextest run --locked --all-targets
+cargo test --locked --doc
+cargo clippy --locked --all-targets -- -D warnings
 ```
 
-`tests/invariants.rs` exercises command branches from real generated states. Each enumerated command is executed against an independent copy of its originating state across multiple major players, NPC activations and rounds. The tests check stable entity relationships, city and district map occupancy, player membership indices, live unit bounds, territory ownership, and visibility consistency. Invalid commands must preserve the complete serialized state, including every random stream. This includes obsolete commands that omit required player decisions, such as founding a religion without a prophet and selected beliefs. Queries and observations must also leave that state untouched. Differential fog checks change undiscovered tiles and hidden enemy units and require identical player observations.
+Install [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/) first. CI installs a prebuilt nextest binary from the 0.9 series. Nextest runs unit, integration and example test targets in parallel; it does not run doctests, so keep the separate Cargo doctest command. Clippy continues to check all targets. The test profile uses `opt-level = 1`, retaining debug assertions and overflow checks while accelerating simulation-heavy tests. The first build after a profile change recompiles test artifacts; report compilation separately from test execution.
+
+For focused iteration and comparable execution timings:
+
+```sh
+cargo nextest run --locked --test invariants --test expansion_invariants --test scenarios --no-run
+cargo nextest run --locked --test invariants --test expansion_invariants --test scenarios --test-threads 1 --status-level all
+```
+
+Keep the same profile, fixtures and thread count when comparing changes. The serial command exposes individual slow tests without CPU contention; use the complete parallel command above for normal validation. Preserve the default `target` directory between runs so incremental builds remain useful.
+
+`tests/invariants.rs` exercises command branches from real generated states. Each enumerated command is executed against an independent copy of its originating state across multiple major players, NPC activations and rounds. Each origin is admitted through snapshot loading once, then its complete `Game` is cloned for each branch to avoid repeating identical JSON parsing and ruleset hashing. The tests check stable entity relationships, city and district map occupancy, player membership indices, live unit bounds, territory ownership, and visibility consistency. Invalid commands must preserve the complete serialized state, including every random stream. This includes obsolete commands that omit required player decisions, such as founding a religion without a prophet and selected beliefs. Queries and observations must also leave that state untouched; trajectory purity checks compare serialized `Game`, including all random streams, without rehashing immutable rules. Differential fog checks change undiscovered tiles and hidden enemy units and require identical player observations.
 
 `tests/systems.rs` checks typed peace proposals and acceptance, the ten-turn minimum war duration and subsequent peace lock, explicit pantheon/prophet/belief founding, simultaneous religious pressure, and Congress voting with explicit sides, targets, favor costs and abstentions. Upkeep must preserve unanswered Congress ballots. `tests/world.rs` accepts civilization-specific starting replacements and checks that operational Market capacity is separate from empty districts and additive global/wonder sources. `tests/ordinary_trade_capacity.rs` checks Foreign Trade gating, installed building capabilities, replacement contexts, completion/purchase/repair, mixed pillage, foreign capture, capacity-aware acquisition, retained production investments and the documented no-reservation continuation profile, plus overcapacity route snapshots. Scenario traversals answer mandatory decisions through `Decision::is_required_command`, including Congress and dedications.
 
-`tests/scenarios.rs` checks founding, research and production through upkeep, final builder-charge removal, melee city capture and defender elimination, deterministic explicit command replay after snapshots, and finite seeded self-play with major civilizations, city states and barbarians. Short match limits keep these smoke scenarios bounded; reaching a score outcome is a test of progression and termination, not a claim that every victory condition or late-game combination has been explored.
+`tests/scenarios.rs` checks founding, research and production through upkeep, final builder-charge removal, melee city capture and defender elimination, deterministic explicit command replay after snapshots, and finite seeded self-play with major civilizations, city states and barbarians. Independent seeds have separate test cases so nextest can schedule each match or trajectory in parallel. Short match limits keep these smoke scenarios bounded; reaching a score outcome is a test of progression and termination, not a claim that every victory condition or late-game combination has been explored.
 
 Current snapshot schema 21 stores simulator state, including generated research facts and typed construction layouts, physical wonder sites, trade itinerary domains, pending defections, district-owned building status, per-wonder builder charge grants, and random streams. The importer rejects older schemas. Explicitly replaying the same commands after any snapshot must reproduce the same state. The bundled runner resumes its random policies reproducibly at player-activation boundaries, before it draws that activation's seed. A snapshot taken midway through a policy's activation requires the caller to preserve that policy's private state to reproduce the rest of its choices.
 

@@ -164,6 +164,10 @@ fn every_enumerated_command_executes_from_its_origin_state() {
     for step in 0..35 {
         check(&sim.game);
         let snapshot = sim.snapshot_json().unwrap();
+        // Admit each origin through the real snapshot boundary once. Every command
+        // then gets its own complete Game clone, avoiding repeated JSON parsing
+        // and ruleset hashing for identical origins.
+        let origin = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
         let decision = sim.decision();
         actors.insert(decision.player);
         assert!(
@@ -171,7 +175,10 @@ fn every_enumerated_command_executes_from_its_origin_state() {
             "no commands at step {step}"
         );
         for command in &decision.legal_commands {
-            let mut branch = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+            let mut branch = Simulator {
+                rules: origin.rules.clone(),
+                game: origin.game.clone(),
+            };
             branch
                 .execute(decision.player, command.clone())
                 .unwrap_or_else(|e| panic!("enumerated {command:?}: {e}"));

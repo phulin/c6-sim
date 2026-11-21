@@ -69,11 +69,14 @@ For your own decision loop, call `sim.decision_frame()`, use the frame's observa
 
 ```sh
 cargo build --release
-cargo test --all-targets
-cargo clippy --all-targets -- -D warnings
+cargo nextest run --locked --all-targets
+cargo test --locked --doc
+cargo clippy --locked --all-targets -- -D warnings
 ```
 
-No proprietary binaries, private repositories, game installation or native oracle are required. CI runs tests and Clippy on Ubuntu. Format only files you own with `rustfmt --edition 2024 --config skip_children=true path/to/file.rs`; do not run workspace-wide formatting in a shared checkout.
+Install [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/) before running the checks. The test profile uses optimization level 1. Nextest runs unit, integration and example test targets; Cargo runs doctests separately.
+
+No proprietary binaries, private repositories, game installation or native oracle are required. CI runs these checks on Ubuntu. Format only files you own with `rustfmt --edition 2024 --config skip_children=true path/to/file.rs`; do not run workspace-wide formatting in a shared checkout.
 
 The [architecture](docs/design.md) explains authoritative state, stable IDs, pure queries, modifiers and deterministic turn flow. The [development guide](docs/development.md) maps those responsibilities to source files, describes content changes and gives a reproducible benchmark command. See [testing](docs/testing.md) for validation scope and [the API contract](docs/api-contract.md) for foundational types and units.
 

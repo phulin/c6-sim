@@ -39,8 +39,9 @@ The JSON envelope records simulator format/version and ruleset identity, plus th
 ## Checks and shared checkout discipline
 
 ```sh
-cargo test --all-targets
-cargo clippy --all-targets -- -D warnings
+cargo nextest run --locked --all-targets
+cargo test --locked --doc
+cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --example self_play
 ```
 

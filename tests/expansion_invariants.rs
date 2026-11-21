@@ -38,76 +38,83 @@ fn game(seed: u64, civilizations: &[&str], turns: u32) -> Simulator {
     Simulator::new(rules, game).unwrap()
 }
 
-#[test]
-fn enumerated_commands_validate_and_queries_preserve_all_streams_on_trajectories() {
-    for (seed, civs) in [(7, ["rome", "china"]), (29, ["egypt", "greece"])] {
-        let mut sim = game(seed, &civs, 7);
-        let mut policies: BTreeMap<PlayerId, Box<dyn Policy>> = BTreeMap::new();
-        let mut actions = 0;
-        while sim.game.phase != Phase::Finished {
-            let before = sim.snapshot_json().unwrap();
-            let frame = sim.decision_frame().unwrap();
-            let actor = frame.player();
-            let observation = frame.observation();
-            assert_eq!(
-                before,
-                sim.snapshot_json().unwrap(),
-                "queries mutated state/RNG"
-            );
-            assert_eq!(
-                frame.obligations(),
-                observation.pending_obligations.as_slice()
-            );
-            assert!(
-                observation
-                    .units
-                    .iter()
-                    .all(|(_, u)| u.owner == actor || observation.visible.contains(&u.plot))
-            );
-            assert!(
-                observation
-                    .cities
-                    .iter()
-                    .all(|(_, c)| c.owner == actor || observation.visible.contains(&c.plot))
-            );
-            for command in frame.action_space().representative_commands() {
-                if frame.action_space().availability(&command) == Some(&Availability::Known) {
-                    sim.validate(actor, &command).unwrap_or_else(|error| {
-                        panic!("Known action {command:?} rejects: {error}")
-                    });
-                }
+fn check_command_trajectory(seed: u64, civs: [&str; 2]) {
+    let mut sim = game(seed, &civs, 7);
+    let mut policies: BTreeMap<PlayerId, Box<dyn Policy>> = BTreeMap::new();
+    let mut actions = 0;
+    while sim.game.phase != Phase::Finished {
+        // Compare all authoritative state, including every RNG stream. Rules are immutable.
+        let before = serde_json::to_vec(&sim.game).unwrap();
+        let frame = sim.decision_frame().unwrap();
+        let actor = frame.player();
+        let observation = frame.observation();
+        assert_eq!(
+            before,
+            serde_json::to_vec(&sim.game).unwrap(),
+            "queries mutated state/RNG"
+        );
+        assert_eq!(
+            frame.obligations(),
+            observation.pending_obligations.as_slice()
+        );
+        assert!(
+            observation
+                .units
+                .iter()
+                .all(|(_, u)| u.owner == actor || observation.visible.contains(&u.plot))
+        );
+        assert!(
+            observation
+                .cities
+                .iter()
+                .all(|(_, c)| c.owner == actor || observation.visible.contains(&c.plot))
+        );
+        for command in frame.action_space().representative_commands() {
+            if frame.action_space().availability(&command) == Some(&Availability::Known) {
+                sim.validate(actor, &command)
+                    .unwrap_or_else(|error| panic!("Known action {command:?} rejects: {error}"));
             }
-            let kind = observation.player.kind;
-            let policy = policies.entry(actor).or_insert_with(|| {
-                if kind == PlayerKind::Major {
-                    Box::new(RandomPolicy::with_budget(seed, 8))
-                } else {
-                    Box::new(NpcPolicy::new(seed))
-                }
-            });
-            let command = policy.choose_frame(&frame).expect("policy stalled");
-            assert!(frame.action_space().contains(&command));
-            sim.execute(actor, command).unwrap();
-            actions += 1;
-            if actions % 17 == 0 {
-                let snapshot = sim.snapshot_json().unwrap();
-                let resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-                assert_eq!(snapshot, resumed.snapshot_json().unwrap());
-                assert_eq!(
-                    sim.decision_frame()
-                        .map(|f| f.action_space().representative_commands()),
-                    resumed
-                        .decision_frame()
-                        .map(|f| f.action_space().representative_commands())
-                );
-            }
-            assert!(actions < 10000, "trajectory stalled");
         }
-        assert!(sim.game.cities.len() >= 2);
-        assert!(sim.game.turn >= 7 || sim.game.world.winner.is_some());
-        assert!(matches!(sim.decision_frame(), Err(Error::GameOver)));
-        assert!(sim.decision().legal_commands.is_empty());
+        let kind = observation.player.kind;
+        let policy = policies.entry(actor).or_insert_with(|| {
+            if kind == PlayerKind::Major {
+                Box::new(RandomPolicy::with_budget(seed, 8))
+            } else {
+                Box::new(NpcPolicy::new(seed))
+            }
+        });
+        let command = policy.choose_frame(&frame).expect("policy stalled");
+        assert!(frame.action_space().contains(&command));
+        sim.execute(actor, command).unwrap();
+        actions += 1;
+        if actions % 17 == 0 {
+            let snapshot = sim.snapshot_json().unwrap();
+            let resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+            assert_eq!(snapshot, resumed.snapshot_json().unwrap());
+            assert_eq!(
+                sim.decision_frame()
+                    .map(|f| f.action_space().representative_commands()),
+                resumed
+                    .decision_frame()
+                    .map(|f| f.action_space().representative_commands())
+            );
+        }
+        assert!(actions < 10000, "trajectory stalled");
     }
+    assert!(sim.game.cities.len() >= 2);
+    assert!(sim.game.turn >= 7 || sim.game.world.winner.is_some());
+    assert!(matches!(sim.decision_frame(), Err(Error::GameOver)));
+    assert!(sim.decision().legal_commands.is_empty());
+}
+
+#[test]
+fn command_trajectory_rome_china_seed_7() {
+    check_command_trajectory(7, ["rome", "china"]);
+}
+
+#[test]
+fn command_trajectory_egypt_greece_seed_29() {
+    check_command_trajectory(29, ["egypt", "greece"]);
 }
 
 #[test]
@@ -137,24 +144,31 @@ fn rejected_expanded_commands_leave_complete_state_unchanged() {
     }
 }
 
+fn check_selected_civilization_match(seed: u64, civs: [&str; 2]) {
+    let mut first = game(seed, &civs, 12);
+    let mut second = game(seed, &civs, 12);
+    let a = run_self_play(&mut first).unwrap();
+    let b = run_self_play(&mut second).unwrap();
+    assert!(a.finished && b.finished);
+    assert!(a.actions > 12);
+    assert_eq!(
+        first.snapshot_json().unwrap(),
+        second.snapshot_json().unwrap()
+    );
+    assert_eq!(
+        first.game.players.get(PlayerId(0)).unwrap().civilization,
+        civs[0]
+    );
+}
+
 #[test]
-fn selected_civilization_matches_finish_and_reproduce() {
-    for (seed, civs) in [(11, ["rome", "china"]), (31, ["egypt", "greece"])] {
-        let mut first = game(seed, &civs, 12);
-        let mut second = game(seed, &civs, 12);
-        let a = run_self_play(&mut first).unwrap();
-        let b = run_self_play(&mut second).unwrap();
-        assert!(a.finished && b.finished);
-        assert!(a.actions > 12);
-        assert_eq!(
-            first.snapshot_json().unwrap(),
-            second.snapshot_json().unwrap()
-        );
-        assert_eq!(
-            first.game.players.get(PlayerId(0)).unwrap().civilization,
-            civs[0]
-        );
-    }
+fn selected_civilization_match_rome_china_seed_11() {
+    check_selected_civilization_match(11, ["rome", "china"]);
+}
+
+#[test]
+fn selected_civilization_match_egypt_greece_seed_31() {
+    check_selected_civilization_match(31, ["egypt", "greece"]);
 }
 
 #[test]

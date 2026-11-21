@@ -202,26 +202,38 @@ fn explicit_command_replay_matches_across_every_snapshot_boundary() {
     }
 }
 
+fn check_seeded_match_activation_resume(seed: u64) {
+    let mut uninterrupted = simulator(seed, 8);
+    let mut resumed = Simulator::from_snapshot_json(
+        uninterrupted.rules.clone(),
+        &uninterrupted.snapshot_json().unwrap(),
+    )
+    .unwrap();
+    let first = c6_sim::policy::run_self_play(&mut uninterrupted).unwrap();
+    let second = c6_sim::policy::run_self_play(&mut resumed).unwrap();
+    assert!(first.finished && second.finished);
+    assert!(first.actions > 0);
+    assert!(first.turn <= 9);
+    assert!(uninterrupted.game.world.winner.is_some());
+    assert_eq!(
+        uninterrupted.snapshot_json().unwrap(),
+        resumed.snapshot_json().unwrap()
+    );
+}
+
 #[test]
-fn seeded_whole_matches_finish_and_resume_at_activation_boundary() {
-    for seed in [1, 2, 3] {
-        let mut uninterrupted = simulator(seed, 8);
-        let mut resumed = Simulator::from_snapshot_json(
-            uninterrupted.rules.clone(),
-            &uninterrupted.snapshot_json().unwrap(),
-        )
-        .unwrap();
-        let first = c6_sim::policy::run_self_play(&mut uninterrupted).unwrap();
-        let second = c6_sim::policy::run_self_play(&mut resumed).unwrap();
-        assert!(first.finished && second.finished);
-        assert!(first.actions > 0);
-        assert!(first.turn <= 9);
-        assert!(uninterrupted.game.world.winner.is_some());
-        assert_eq!(
-            uninterrupted.snapshot_json().unwrap(),
-            resumed.snapshot_json().unwrap()
-        );
-    }
+fn seeded_match_activation_resume_seed_1() {
+    check_seeded_match_activation_resume(1);
+}
+
+#[test]
+fn seeded_match_activation_resume_seed_2() {
+    check_seeded_match_activation_resume(2);
+}
+
+#[test]
+fn seeded_match_activation_resume_seed_3() {
+    check_seeded_match_activation_resume(3);
 }
 
 #[test]
