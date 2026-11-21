@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 35, matching installed definitions
-and mechanics revision 88. Older contracts reject explicitly. These JSON
+and mechanics revision 89. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -151,6 +151,9 @@ fighters whose patrol tile becomes ineligible during reconciliation.
 
 Revision 88 deploys up to two [Free City defenders](governors-citystates.md) on
 ordinary revolt using the departing owner's completed research.
+
+Revision 89 requires diplomatic wars for [Military Alliance bonuses](diplomacy-treaties.md)
+and restricts their Production bonus to military units.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
