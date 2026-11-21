@@ -379,6 +379,189 @@ fn bombing_pillaged_airstrip_evacuates_to_nearest_slot_and_destroys_only_overflo
 }
 
 #[test]
+fn negotiated_city_transfer_evacuates_only_aircraft_based_in_transferred_infrastructure() {
+    use c6_sim::diplomacy::{self, Command as Deal, Terms};
+
+    let (mut r, mut g, recipient_bomber) = fixture();
+    let (recipient, former_owner) = (PlayerId(0), PlayerId(1));
+    g.diplomacy.relation_mut(recipient, former_owner).at_war = false;
+    r.units.get_mut("fighter").unwrap().movement = 3;
+    r.units.get_mut("bomber").unwrap().movement = 5;
+    let transferred = g.players.get(former_owner).unwrap().cities[0];
+    let aerodrome = district(&mut g, 6, "aerodrome", &[]);
+    let airstrip = Base::Airstrip(PlotId(10));
+    let fallback = Base::Airstrip(PlotId(12));
+    improvement(&mut g, 10, "airstrip");
+    improvement(&mut g, 12, "airstrip");
+    g.cities
+        .get_mut(transferred)
+        .unwrap()
+        .territory
+        .extend([PlotId(6), PlotId(8), PlotId(10)]);
+
+    city(&mut g, 1, 13);
+    let refuge = city(&mut g, 1, 17);
+    city(&mut g, 1, 29);
+    unit(&mut g, 1, "fighter", 13);
+    let residents = [
+        unit(&mut g, 1, "fighter", 12),
+        unit(&mut g, 1, "fighter", 12),
+    ];
+    let evacuated_bomber = unit(&mut g, 1, "bomber", 10);
+    let lost_bomber = unit(&mut g, 1, "bomber", 10);
+    let patrolling_fighter = unit(&mut g, 1, "fighter", 6);
+    // Share the plot in the fixture so that only the recorded base distinguishes them.
+    let carrier = unit(&mut g, 0, "aircraft_carrier", 10);
+    let carrier_plane = unit(&mut g, 0, "fighter", 10);
+    air::reconcile(&r, &mut g);
+    g.units.get_mut(patrolling_fighter).unwrap().plot = PlotId(4);
+    g.systems
+        .air
+        .aircraft
+        .get_mut(&patrolling_fighter)
+        .unwrap()
+        .patrol = Some(PlotId(4));
+    air::validate_state(&r, &g).unwrap();
+    assert_eq!(
+        g.systems.air.aircraft[&carrier_plane].base,
+        Base::Carrier(carrier)
+    );
+    assert_eq!(g.systems.air.aircraft[&evacuated_bomber].base, airstrip);
+
+    // The last slot at the fallback Airstrip is out of reach from the patrol plot.
+    assert_eq!(g.board.distance(PlotId(6), PlotId(12)), Some(6));
+    assert_eq!(g.board.distance(PlotId(4), PlotId(12)), Some(8));
+    assert!(air::can_deploy(&r, &g, former_owner, PlotId(29)));
+    assert!(g.board.distance(PlotId(10), PlotId(29)).unwrap() > 10);
+
+    diplomacy::apply_checked(
+        &r,
+        &mut g,
+        former_owner,
+        Deal::Propose {
+            target: recipient,
+            give: Terms {
+                cities: vec![transferred],
+                ..Default::default()
+            },
+            receive: Terms::default(),
+            duration: 30,
+        },
+    )
+    .unwrap();
+    let rng = g.rng.clone();
+    diplomacy::apply_checked(
+        &r,
+        &mut g,
+        recipient,
+        Deal::Respond {
+            offer: 0,
+            accept: true,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(g.cities.get(transferred).unwrap().owner, recipient);
+    assert_eq!(g.rng, rng);
+    assert_eq!(
+        g.systems.air.aircraft[&patrolling_fighter],
+        air::Aircraft {
+            base: fallback,
+            patrol: None,
+        }
+    );
+    let fighter = g.units.get(patrolling_fighter).unwrap();
+    assert_eq!((fighter.owner, fighter.plot), (former_owner, PlotId(12)));
+    assert_eq!(fighter.movement, MovementPoints::ZERO);
+    assert_eq!(
+        g.systems.air.aircraft[&evacuated_bomber].base,
+        Base::City(refuge)
+    );
+    assert!(!g.units.contains(lost_bomber));
+    assert!(
+        !g.players
+            .get(former_owner)
+            .unwrap()
+            .units
+            .contains(&lost_bomber)
+    );
+    assert!(!g.systems.air.aircraft.contains_key(&lost_bomber));
+    for plane in residents {
+        assert_eq!(g.systems.air.aircraft[&plane].base, fallback);
+        assert!(!g.units.get(plane).unwrap().movement.is_empty());
+    }
+    assert_eq!(
+        g.systems.air.aircraft[&carrier_plane].base,
+        Base::Carrier(carrier)
+    );
+    assert!(!g.units.get(carrier_plane).unwrap().movement.is_empty());
+    for base in [Base::Aerodrome(aerodrome), airstrip] {
+        assert!(!air::base_access(&r, &g, former_owner, base));
+        air::validate(
+            &r,
+            &g,
+            recipient,
+            &Command::Rebase {
+                unit: recipient_bomber,
+                base,
+            },
+        )
+        .unwrap();
+    }
+    air::validate_state(&r, &g).unwrap();
+}
+
+#[test]
+fn military_city_capture_evacuates_aerodrome_patrol_before_defeating_city_occupants() {
+    let (r, mut g, _) = fixture();
+    let captured = g.players.get(PlayerId(1)).unwrap().cities[0];
+    let refuge = city(&mut g, 1, 12);
+    let aerodrome = district(&mut g, 6, "aerodrome", &[]);
+    g.cities
+        .get_mut(captured)
+        .unwrap()
+        .territory
+        .extend([PlotId(6), PlotId(8)]);
+    g.cities.get_mut(captured).unwrap().hp = 1;
+    let bomber = unit(&mut g, 1, "bomber", 8);
+    let fighter = unit(&mut g, 1, "fighter", 6);
+    let attacker = unit(&mut g, 0, "tank", 7);
+    air::reconcile(&r, &mut g);
+    assert_eq!(g.systems.air.aircraft[&bomber].base, Base::City(captured));
+    assert_eq!(
+        g.systems.air.aircraft[&fighter].base,
+        Base::Aerodrome(aerodrome)
+    );
+    g.units.get_mut(fighter).unwrap().plot = PlotId(8);
+    g.systems.air.aircraft.get_mut(&fighter).unwrap().patrol = Some(PlotId(8));
+    sync(&mut g);
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    sim.execute(
+        PlayerId(0),
+        engine::Command::Attack {
+            mode: engine::AttackMode::Melee,
+            attacker,
+            target: engine::AttackTarget::City(captured),
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.cities.get(captured).unwrap().owner, PlayerId(0));
+    assert!(!sim.game.units.contains(bomber));
+    assert_eq!(
+        sim.game.systems.air.aircraft[&fighter],
+        air::Aircraft {
+            base: Base::City(refuge),
+            patrol: None,
+        }
+    );
+    assert_eq!(sim.game.units.get(fighter).unwrap().plot, PlotId(12));
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+}
+
+#[test]
 fn fighter_and_ground_aa_each_resolve_then_threshold_is_checked() {
     let (mut r, mut g, bomber) = fixture();
     let fighter = unit(&mut g, 1, "fighter", 8);

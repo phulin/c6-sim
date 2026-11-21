@@ -694,7 +694,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .filter_map(|a| matches!(a.base, Base::Airstrip(_)).then_some(a.base))
         .collect();
     for base in strips {
-        evacuate_airstrip_access(rules, game, base);
+        evacuate_base_overflow(rules, game, base);
     }
     let ids: Vec<_> = game.systems.air.aircraft.keys().copied().collect();
     let mut e = vec![];
@@ -1263,17 +1263,68 @@ pub fn action_options(
     out
 }
 
+/// Record the base plots before captured infrastructure can change or disappear.
+pub(crate) fn city_transfer_bases(game: &Game, city: CityId) -> BTreeMap<Base, PlotId> {
+    if game.systems.air.aircraft.is_empty() {
+        return BTreeMap::new();
+    }
+    let city = game.cities.get(city).unwrap();
+    city.districts
+        .iter()
+        .filter_map(|&id| {
+            game.districts
+                .get(id)
+                .filter(|district| district.kind == "aerodrome")
+                .map(|district| (Base::Aerodrome(id), district.plot))
+        })
+        .chain(
+            city.territory
+                .iter()
+                .copied()
+                .filter(|&plot| game.board.get(plot).is_some_and(intact_airstrip))
+                .map(|plot| (Base::Airstrip(plot), plot)),
+        )
+        .collect()
+}
+
+pub(crate) fn evacuate_transferred_bases(
+    rules: &Ruleset,
+    game: &mut Game,
+    bases: BTreeMap<Base, PlotId>,
+) {
+    for (base, origin) in bases {
+        // Check access after ownership changes. Capacity enforcement belongs to
+        // ordinary reconciliation and pillage, not to the transfer itself.
+        evacuate_base(rules, game, base, Some(origin), None);
+    }
+}
+
 /// Pillaged bases evacuate aircraft to the nearest accessible slot within rebase
 /// range. Stable aircraft/base order resolves ties; carrier loss is separate.
 pub(crate) fn scatter_pillaged_base(rules: &Ruleset, game: &mut Game, base: Base) {
     if !matches!(base, Base::Aerodrome(_) | Base::Airstrip(_)) {
         return;
     }
-    evacuate_airstrip_access(rules, game, base);
+    evacuate_base_overflow(rules, game, base);
 }
 
-fn evacuate_airstrip_access(rules: &Ruleset, game: &mut Game, base: Base) {
+fn evacuate_base_overflow(rules: &Ruleset, game: &mut Game, base: Base) {
     let capacity = base_info(rules, game, base).map_or(0, |(_, _, capacity)| capacity);
+    let origin = match base {
+        Base::Aerodrome(id) => game.districts.get(id).map(|d| d.plot),
+        Base::Airstrip(plot) => Some(plot),
+        _ => None,
+    };
+    evacuate_base(rules, game, base, origin, Some(capacity));
+}
+
+fn evacuate_base(
+    rules: &Ruleset,
+    game: &mut Game,
+    base: Base,
+    origin: Option<PlotId>,
+    retained_capacity: Option<usize>,
+) {
     let aircraft: Vec<_> = game
         .systems
         .air
@@ -1288,22 +1339,16 @@ fn evacuate_airstrip_access(rules: &Ruleset, game: &mut Game, base: Base) {
             .units
             .get(id)
             .is_some_and(|u| base_access(rules, game, u.owner, base));
-        if accessible && retained < capacity {
+        if accessible && retained_capacity.is_none_or(|capacity| retained < capacity) {
             retained += 1;
             continue;
         }
         let Some(u) = game.units.get(id) else {
             continue;
         };
-        let origin = match base {
-            Base::Aerodrome(id) => game.districts.get(id).map(|d| d.plot),
-            Base::Airstrip(plot) => Some(plot),
-            _ => None,
-        }
-        .unwrap_or(u.plot);
         let (owner, from, range) = (
             u.owner,
-            origin,
+            origin.unwrap_or(u.plot),
             rules.units[&u.kind].movement.max(0) as u32 * 2,
         );
         let destination = bases(rules, game, owner)

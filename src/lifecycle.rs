@@ -184,6 +184,7 @@ pub(crate) fn transfer_city(
 
     // Preflight every fallible conversion before any gameplay mutation.
     let normalization = crate::captured_infrastructure::prepare(rules, game, city, recipient)?;
+    let air_bases = crate::air::city_transfer_bases(game, city);
     let previous_slots = [old_owner, recipient].map(|actor| {
         (
             actor,
@@ -228,6 +229,7 @@ pub(crate) fn transfer_city(
     for plot in remove {
         game.board.get_mut(plot).unwrap().improvement = None;
     }
+    crate::air::evacuate_transferred_bases(rules, game, air_bases);
     clear_ownership_decisions(game, city);
     crate::diplomacy::write_loyalty(rules, game, city, std::convert::identity);
     crate::diplomacy::settle_wonder_loyalty(rules, game, city);
