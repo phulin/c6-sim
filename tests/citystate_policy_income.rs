@@ -539,42 +539,99 @@ fn budget(s: &Simulator) -> i64 {
     b.net_income
 }
 #[test]
-fn installment_budget_and_authoritative_offer_threshold_include_fixed_gold_once() {
+fn installment_budget_matches_checked_offers_and_rechecks_income_on_consent() {
+    let partner = PlayerId(1);
+    let duration = 10;
     let mut s = fixture(true, false);
     cs(&mut s, 3);
     select(&mut s, &["raj", "merchant_confederation"]);
-    s.game.players.get_mut(A).unwrap().gold = 0;
-    s.game.players.get_mut(A).unwrap().met.insert(PlayerId(1));
-    s.game.players.get_mut(PlayerId(1)).unwrap().met.insert(A);
+    let payer = s.game.players.get_mut(A).unwrap();
+    payer.gold = 3000;
+    payer.met.insert(partner);
+    s.game.players.get_mut(partner).unwrap().met.insert(A);
+    for (agreement, from, to, gold_per_turn, remaining) in [
+        (100, A, partner, 300, 1),
+        (101, partner, A, 100, 30),
+        (102, A, partner, 10000, 0),
+    ] {
+        s.game.systems.diplomacy.treaties.push(diplomacy::Treaty {
+            agreement,
+            from,
+            to,
+            terms: Terms {
+                gold_per_turn,
+                ..Default::default()
+            },
+            until: s.game.turn + remaining,
+        });
+    }
+
     let mut without = fork(&s);
     select(&mut without, &[]);
     assert_eq!(budget(&s) - budget(&without), 500);
-    let offer = diplomacy::Command::Propose {
-        target: PlayerId(1),
-        give: Terms {
-            gold_per_turn: budget(&s) as i32,
-            ..Default::default()
-        },
-        receive: Terms::default(),
-        duration: 10,
+    // Immediate Gold and the delegation use all reserves. Only one outgoing
+    // installment and ten incoming ones fall inside the proposed duration.
+    let limit = budget(&s) as i32 + 70;
+    let basket = |gold_per_turn| Terms {
+        gold: 500,
+        gold_per_turn,
+        delegation: true,
+        ..Default::default()
     };
-    assert!(diplomacy::validate(&s.rules, &s.game, A, &offer).is_ok());
-    assert!(diplomacy::validate(&without.rules, &without.game, A, &offer).is_err());
+    let offer = |gold_per_turn| diplomacy::Command::Propose {
+        target: partner,
+        give: basket(gold_per_turn),
+        receive: Terms::default(),
+        duration,
+    };
+    let system_offer = |offer| Command::System(c6_sim::systems::SystemCommand::Diplomacy(offer));
+    for (state, amount, allowed) in [
+        (&s, limit, true),
+        (&s, limit + 1, false),
+        (&without, limit, false),
+    ] {
+        let view = c6_sim::visibility::observe_with_rules(&state.rules, &state.game, A).unwrap();
+        let actions = c6_sim::action_space::from_observation(&state.rules, &view);
+        assert_eq!(actions.contains(&system_offer(offer(amount))), allowed);
+        assert_eq!(
+            diplomacy::validate(&state.rules, &state.game, A, &offer(amount)).is_ok(),
+            allowed,
+        );
+    }
+    let request = diplomacy::Command::Propose {
+        target: A,
+        give: Terms::default(),
+        receive: basket(limit),
+        duration,
+    };
+    // The prospective payer's private budget is deferred when asking for Gold.
+    assert!(diplomacy::validate(&without.rules, &without.game, partner, &request).is_ok());
+
     let before = without.snapshot_json().unwrap();
-    assert!(
-        without
-            .execute(
-                A,
-                Command::System(c6_sim::systems::SystemCommand::Diplomacy(offer.clone()))
-            )
-            .is_err()
-    );
+    assert!(without.execute(A, system_offer(offer(limit))).is_err());
     assert_eq!(without.snapshot_json().unwrap(), before);
-    s.execute(
-        A,
-        Command::System(c6_sim::systems::SystemCommand::Diplomacy(offer)),
-    )
-    .unwrap();
+    s.execute(A, system_offer(offer(limit))).unwrap();
+    let mut changed = fork(&s);
+    select(&mut changed, &[]);
+    for (state, outcome, gold, treaty_count) in [
+        (&mut s, diplomacy::OfferOutcome::Accepted, 0, 5),
+        (&mut changed, diplomacy::OfferOutcome::Unavailable, 3000, 3),
+    ] {
+        diplomacy::apply_checked(
+            &state.rules,
+            &mut state.game,
+            partner,
+            diplomacy::Command::Respond {
+                offer: 0,
+                accept: true,
+            },
+        )
+        .unwrap();
+        let state = &state.game;
+        assert_eq!(state.systems.diplomacy.offers[0].outcome, Some(outcome));
+        assert_eq!(state.players.get(A).unwrap().gold, gold);
+        assert_eq!(state.systems.diplomacy.treaties.len(), treaty_count);
+    }
 }
 #[test]
 fn policy_income_changes_actual_bankruptcy_threshold_without_special_casing() {

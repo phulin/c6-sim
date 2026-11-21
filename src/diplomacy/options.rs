@@ -2,8 +2,8 @@
 use super::*;
 use crate::{
     action_space::{
-        ActionFamily, Amount, Availability, DealOptions, Family, InstallmentCommitment,
-        JointWarOption, Knowledge, Quantity, TermsBudget, TermsOptions,
+        ActionFamily, Amount, Availability, DealOptions, Family, JointWarOption, Knowledge,
+        Quantity, TermsBudget, TermsOptions,
     },
     visibility::Observation as PlayerObservation,
 };
@@ -177,51 +177,10 @@ pub(super) fn observe_eligibility(
 /// Rules-aware projection publishes the observer's economy and payable levy quotes.
 pub fn observe_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
     let mut view = super::negotiation::observe(rules, game, actor);
-    let Some(p) = game.players.get(actor) else {
+    let Some(budget) = super::treaties::project_terms_budget(rules, game, actor) else {
         return view;
     };
-    let income: i64 = p
-        .cities
-        .iter()
-        .map(|&c| i64::from(crate::query::city_yields(rules, game, c).gold))
-        .sum::<i64>()
-        + i64::from(crate::ordinary_content::policy_recurring_yields(rules, game, actor).gold);
-    let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
-    let income =
-        crate::setup::game_difficulty::recurring_income(income, difficulty.production_gold);
-    let units: i64 = p
-        .units
-        .iter()
-        .filter_map(|&u| game.units.get(u))
-        .filter_map(|u| rules.units.get(&u.kind))
-        .map(|u| i64::from(u.maintenance))
-        .sum();
-    let buildings: i64 = game
-        .districts
-        .iter()
-        .filter(|(_, d)| game.cities.get(d.city).is_some_and(|c| c.owner == actor))
-        .flat_map(|(_, d)| d.buildings.unpillaged())
-        .filter_map(|k| rules.buildings.get(k))
-        .map(|b| i64::from(b.maintenance))
-        .sum();
-    view.eligibility.budget = Knowledge::Known(TermsBudget {
-        treasury: p.gold,
-        net_income: income - units - buildings,
-        turn: game.turn,
-        installments: view
-            .treaties
-            .iter()
-            .filter(|t| t.until > game.turn)
-            .map(|t| InstallmentCommitment {
-                gold_per_turn: if t.from == actor {
-                    t.terms.gold_per_turn
-                } else {
-                    -t.terms.gold_per_turn
-                },
-                until: t.until,
-            })
-            .collect(),
-    });
+    view.eligibility.budget = Knowledge::Known(budget);
     if !view.eligibility.finished {
         for state in &mut view.governors_citystates.city_states {
             state.levy_gold = levy_offer_gold(rules, game, actor, state.player);

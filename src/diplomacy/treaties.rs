@@ -1,4 +1,5 @@
 use super::*;
+use crate::action_space::{InstallmentCommitment, TermsBudget};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CasusBelli {
     Surprise,
@@ -47,15 +48,18 @@ pub struct Terms {
     pub peace: bool,
 }
 impl Terms {
-    fn immediate_gold_cost(&self) -> i64 {
-        i64::from(self.gold)
-            + if self.embassy {
-                5000
-            } else if self.delegation {
-                2500
-            } else {
-                0
-            }
+    pub(crate) fn immediate_gold_cost(&self) -> i64 {
+        i64::from(self.gold) + self.mission_fee()
+    }
+
+    pub(crate) fn mission_fee(&self) -> i64 {
+        if self.embassy {
+            5000
+        } else if self.delegation {
+            2500
+        } else {
+            0
+        }
     }
 
     fn is_empty(&self) -> bool {
@@ -1469,28 +1473,23 @@ pub fn record_city_liberation(game: &mut Game, liberator: PlayerId, city: CityId
         }
     }
 }
-fn validate_installments(
+pub(super) fn project_terms_budget(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    gold_per_turn: i32,
-    duration: u32,
-    gold_cost: i64,
-) -> Result<(), String> {
-    if gold_per_turn == 0 {
-        return Ok(());
-    }
-    let p = game.players.get(actor).unwrap();
-    let income: i64 = p
-        .cities
-        .iter()
-        .map(|&c| i64::from(crate::query::city_yields(rules, game, c).gold))
-        .sum::<i64>()
-        + i64::from(crate::ordinary_content::policy_recurring_yields(rules, game, actor).gold);
+) -> Option<TermsBudget> {
+    let p = game.players.get(actor)?;
+    let city_gold = crate::query::owner_city_yields(rules, game, actor, &p.cities)
+        .map(|(_, yields)| i64::from(yields.gold))
+        .sum::<i64>();
+    let policy_gold = crate::ordinary_content::policy_recurring_yields(rules, game, actor).gold;
     let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
-    let income =
-        crate::setup::game_difficulty::recurring_income(income, difficulty.production_gold);
-    let upkeep: i64 = p
+    let income = crate::setup::game_difficulty::recurring_income(
+        city_gold.saturating_add(i64::from(policy_gold)),
+        difficulty.production_gold,
+    );
+    // The treaty projection uses base unit and unpillaged building maintenance.
+    let unit_upkeep: i64 = p
         .units
         .iter()
         .filter_map(|&u| game.units.get(u))
@@ -1505,25 +1504,46 @@ fn validate_installments(
         .filter_map(|k| rules.buildings.get(k))
         .map(|b| i64::from(b.maintenance))
         .sum();
-    let contracted: i64 = game
-        .systems
-        .diplomacy
-        .treaties
-        .iter()
-        .filter(|t| (t.from == actor || t.to == actor) && t.until > game.turn)
-        .map(|t| {
-            i64::from(t.terms.gold_per_turn)
-                * i64::from(t.until.saturating_sub(game.turn).min(duration))
-                * if t.from == actor { 1 } else { -1 }
-        })
-        .sum();
-    let available = i64::from(p.gold) - gold_cost
-        + (income - upkeep - building_upkeep) * i64::from(duration)
-        - contracted;
-    if i64::from(gold_per_turn) * i64::from(duration) > available {
-        Err("gold installments exceed projected treasury and income".into())
-    } else {
+    Some(TermsBudget {
+        treasury: p.gold,
+        net_income: income
+            .saturating_sub(unit_upkeep)
+            .saturating_sub(building_upkeep),
+        turn: game.turn,
+        installments: game
+            .systems
+            .diplomacy
+            .treaties
+            .iter()
+            .filter(|t| (t.from == actor || t.to == actor) && t.until > game.turn)
+            .map(|t| InstallmentCommitment {
+                gold_per_turn: if t.from == actor {
+                    t.terms.gold_per_turn
+                } else {
+                    t.terms.gold_per_turn.saturating_neg()
+                },
+                until: t.until,
+            })
+            .collect(),
+    })
+}
+
+fn validate_installments(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    gold_per_turn: i32,
+    duration: u32,
+    gold_cost: i64,
+) -> Result<(), String> {
+    if gold_per_turn == 0
+        || project_terms_budget(rules, game, actor)
+            .unwrap()
+            .covers_installments(gold_per_turn, duration, gold_cost)
+    {
         Ok(())
+    } else {
+        Err("gold installments exceed projected treasury and income".into())
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -217,16 +217,7 @@ pub struct TermsBudget {
     pub installments: Vec<InstallmentCommitment>,
 }
 impl TermsBudget {
-    fn mission_fee(t: &Terms) -> i64 {
-        if t.embassy {
-            5000
-        } else if t.delegation {
-            2500
-        } else {
-            0
-        }
-    }
-    fn available(&self, t: &Terms, duration: u32) -> i64 {
+    fn available_for_installments(&self, gold_cost: i64, duration: u32) -> i64 {
         let contracted = self.installments.iter().fold(0i64, |sum, c| {
             sum.saturating_add(
                 i64::from(c.gold_per_turn)
@@ -234,17 +225,25 @@ impl TermsBudget {
             )
         });
         i64::from(self.treasury)
-            .saturating_sub(i64::from(t.gold))
-            .saturating_sub(Self::mission_fee(t))
+            .saturating_sub(gold_cost)
             .saturating_add(self.net_income.saturating_mul(i64::from(duration)))
             .saturating_sub(contracted)
     }
+    pub(crate) fn covers_installments(
+        &self,
+        gold_per_turn: i32,
+        duration: u32,
+        gold_cost: i64,
+    ) -> bool {
+        gold_per_turn == 0
+            || (duration > 0
+                && i64::from(gold_per_turn) * i64::from(duration)
+                    <= self.available_for_installments(gold_cost, duration))
+    }
     pub fn contains(&self, t: &Terms, duration: u32) -> bool {
-        i64::from(t.gold).saturating_add(Self::mission_fee(t)) <= i64::from(self.treasury)
-            && (t.gold_per_turn == 0
-                || (duration > 0
-                    && i64::from(t.gold_per_turn).saturating_mul(i64::from(duration))
-                        <= self.available(t, duration)))
+        let gold_cost = t.immediate_gold_cost();
+        gold_cost <= i64::from(self.treasury)
+            && self.covers_installments(t.gold_per_turn, duration, gold_cost)
     }
 }
 /// Factored work identities and receiving slots, each independently disclosed.
@@ -400,8 +399,8 @@ impl TermsOptions {
         t.open_borders = self.open_borders && rng.below(2) == Some(1);
         let mut gold = self.gold.clone();
         if let Knowledge::Known(b) = &self.budget {
-            let max = (i64::from(b.treasury) - TermsBudget::mission_fee(&t))
-                .clamp(0, i64::from(i32::MAX)) as i32;
+            let max =
+                (i64::from(b.treasury) - t.mission_fee()).clamp(0, i64::from(i32::MAX)) as i32;
             gold.maximum = Knowledge::Known(match gold.maximum {
                 Knowledge::Known(n) => n.min(max),
                 Knowledge::Unknown => max,
@@ -413,8 +412,9 @@ impl TermsOptions {
             let max = if duration == 0 {
                 0
             } else {
-                (b.available(&t, duration) / i64::from(duration)).clamp(0, i64::from(i32::MAX))
-                    as i32
+                (b.available_for_installments(t.immediate_gold_cost(), duration)
+                    / i64::from(duration))
+                .clamp(0, i64::from(i32::MAX)) as i32
             };
             gpt.maximum = Knowledge::Known(match gpt.maximum {
                 Knowledge::Known(n) => n.min(max),
