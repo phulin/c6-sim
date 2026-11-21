@@ -88,13 +88,30 @@ pub fn alliance_no_pressure(game: &Game, a: PlayerId, b: PlayerId) -> bool {
 pub fn alliance_no_religious_pressure(game: &Game, a: PlayerId, b: PlayerId) -> bool {
     alliance(game, a, b).is_some_and(|a| a.kind == AllianceKind::Religious)
 }
+fn ongoing_diplomatic_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {
+    a != b
+        && game.diplomacy.relation(a, b).is_some_and(|r| r.at_war)
+        && [a, b].into_iter().all(|id| {
+            game.players.get(id).is_some_and(|p| {
+                p.alive && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState)
+            })
+        })
+}
+
 pub fn alliance_combat_bonus(game: &Game, actor: PlayerId, target: PlayerId) -> i32 {
+    if !game
+        .players
+        .get(target)
+        .is_some_and(|p| p.kind == PlayerKind::Major)
+        || !ongoing_diplomatic_war(game, actor, target)
+    {
+        return 0;
+    }
     if game.systems.diplomacy.alliances.values().any(|a| {
         a.active(game)
             && a.kind == AllianceKind::Military
             && a.partner(actor)
-                .is_some_and(|p| crate::systems::is_at_war(game, p, target))
-            && crate::systems::is_at_war(game, actor, target)
+                .is_some_and(|p| ongoing_diplomatic_war(game, p, target))
     }) {
         5
     } else {
@@ -146,7 +163,7 @@ pub fn alliance_science_percent(game: &Game, actor: PlayerId) -> i32 {
         0
     }
 }
-/// An active level-two military alliance with either partner at war.
+/// An active level-two or higher Military Alliance with either partner in an ongoing diplomatic war.
 pub fn allied_common_war(game: &Game, actor: PlayerId) -> bool {
     game.systems.diplomacy.alliances.values().any(|a| {
         a.active(game)
@@ -154,8 +171,8 @@ pub fn allied_common_war(game: &Game, actor: PlayerId) -> bool {
             && a.level() >= 2
             && a.partner(actor).is_some_and(|p| {
                 game.players.iter().any(|(other, _)| {
-                    crate::systems::is_at_war(game, actor, other)
-                        || crate::systems::is_at_war(game, p, other)
+                    ongoing_diplomatic_war(game, actor, other)
+                        || ongoing_diplomatic_war(game, p, other)
                 })
             })
     })

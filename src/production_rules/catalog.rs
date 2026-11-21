@@ -163,7 +163,7 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
         100,
         true,
     );
-    mechanic(Fact::AlliedCommonWar, UnitSelector::All, 15, false);
+    mechanic(Fact::AlliedCommonWar, military(), 15, false);
     mechanic(
         Fact::PersistentMilitaryProductionGrant,
         UnitSelector::MeleeStrength,
