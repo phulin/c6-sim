@@ -337,6 +337,10 @@ pub fn new_game_with_roster(
     mut config: GameConfig,
     roster: &[crate::civilization::CivilizationSelection],
 ) -> Result<Game, String> {
+    let inland_sea = config.map_profile == MapProfile::InlandSea;
+    if inland_sea && config.sea_level != SeaLevel::Standard {
+        return Err("Inland Sea requires Standard Sea Level".into());
+    }
     if roster.len() != config.major_players as usize {
         return Err("roster must have one selection per major player".into());
     }
@@ -411,7 +415,7 @@ pub fn new_game_with_roster(
             }
         }
     }
-    let mut board = Board::new(config.width, config.height, true, Plot::default());
+    let mut board = Board::new(config.width, config.height, !inland_sea, Plot::default());
     let mask = map_profiles::generate_land_mask(
         &board,
         &mut rng.map,
@@ -749,14 +753,22 @@ pub fn new_game_with_roster(
     }
     // Natural lake wonders can replace land with Coast, so reserve the balanced
     // center and first ring until automatic geography placement has finished.
-    let mut balanced_starts: BTreeSet<_> = starts
+    let mut wonder_reservations: BTreeSet<_> = starts
         .iter()
         .flat_map(|&start| std::iter::once(start).chain(game.board.neighbors(start)))
         .collect();
     if !config.start_era.is_ancient() || difficulty.is_some() {
-        balanced_starts.extend(game.units.iter().map(|(_, u)| u.plot));
+        wonder_reservations.extend(game.units.iter().map(|(_, u)| u.plot));
     }
-    crate::geography::initialize_preserving(rules, &mut game, &balanced_starts);
+    if inland_sea {
+        // Keep the land perimeter intact when placing natural lake wonders.
+        let (width, height) = (game.board.width, game.board.height);
+        wonder_reservations.extend(game.board.ids().filter(|p| {
+            let (col, row) = (p.0 % width, p.0 / width);
+            col == 0 || col == width - 1 || row == 0 || row == height - 1
+        }));
+    }
+    crate::geography::initialize_preserving(rules, &mut game, &wonder_reservations);
     crate::npc::seed_map(
         rules,
         &mut game,

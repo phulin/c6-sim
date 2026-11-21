@@ -17,7 +17,7 @@ Usage: c6-sim [--seed N] [--map-seed N] [--turns speed|N|none] [--width N] [--he
               [--difficulty-human ID]\n\
               [--start-era ancient|classical|medieval|renaissance|industrial|modern|atomic|information]\n\
               [--disaster-intensity 0|1|2|3|4]\n\
-              [--map-profile continents|continents-and-islands|pangaea|island-plates|terra]\n\
+              [--map-profile continents|continents-and-islands|pangaea|island-plates|terra|inland-sea]\n\
               [--world-age new|standard|old|random] [--temperature cold|standard|hot|random]\n\
               [--rainfall arid|standard|wet|random] [--sea-level low|standard|high|random]\n\
               [--resources sparse|standard|abundant|random]\n\
@@ -39,6 +39,7 @@ Use a positive number for Custom or none for No Turn Limit, which disables Score
 --start-era sets the opening era for a new game (default ancient).\n\
 --difficulty enables human-side and opponent bonuses for a new game (default symmetric).\n\
 --difficulty-human selects the zero-based major roster ID (default 0).\n\
+Inland Sea requires Standard Sea Level.\n\
 --city-state-picker sets the pool for a new game using comma-separated keys or none.\n\
 --city-states sets the requested count (default 3), capped by the selected pool size.\n\
 --action-budget stops self-play after N actions per game and can save an unfinished match.\n\

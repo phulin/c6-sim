@@ -12,6 +12,7 @@ pub enum MapProfile {
     Pangaea,
     IslandPlates,
     Terra,
+    InlandSea,
 }
 
 impl FromStr for MapProfile {
@@ -24,8 +25,9 @@ impl FromStr for MapProfile {
             "pangaea" => Ok(Self::Pangaea),
             "island-plates" => Ok(Self::IslandPlates),
             "terra" => Ok(Self::Terra),
+            "inland-sea" => Ok(Self::InlandSea),
             _ => Err(
-                "map profile must be continents, continents-and-islands, pangaea, island-plates, or terra",
+                "map profile must be continents, continents-and-islands, pangaea, island-plates, terra, or inland-sea",
             ),
         }
     }
@@ -84,7 +86,38 @@ pub(super) fn generate_land_mask(
         MapProfile::Pangaea => pangaea(board, rng, adjustment),
         MapProfile::IslandPlates => island_plates(board, rng, adjustment),
         MapProfile::Terra => terra(board, rng, adjustment),
+        MapProfile::InlandSea => inland_sea(board, rng),
     }
+}
+
+fn inland_sea(board: &Board, rng: &mut Rng) -> Vec<bool> {
+    let (width, height) = (board.width, board.height);
+    let center_x = width / 2 - width / 24 + rng.below((width / 12).max(1)).unwrap();
+    let center_y = height / 2 - height / 24 + rng.below((height / 12).max(1)).unwrap();
+    let radius_x = width * (30 + rng.below(6).unwrap()) / 100;
+    let radius_y = height * (28 + rng.below(8).unwrap()) / 100;
+    let x_inset = (width / 7).max(2);
+    let y_inset = (height / 7).max(2);
+    let shore_variation = (width / 20).max(2);
+    let mut land = vec![true; board.plots.len()];
+
+    let squared_x = u64::from(radius_x).pow(2);
+    let squared_y = u64::from(radius_y).pow(2);
+    for y in (center_y - radius_y).max(y_inset)..=(center_y + radius_y).min(height - y_inset - 1) {
+        // An elliptic row span with independent shoreline variation on each
+        // side. Every span includes the center column to keep the basin connected.
+        let dy = u64::from(y.abs_diff(center_y));
+        let half_width = ((squared_x * (squared_y - dy * dy)).isqrt() / u64::from(radius_y)) as u32;
+        let half_width = half_width.max(1);
+        let west = center_x
+            .saturating_sub(half_width + rng.below(shore_variation).unwrap())
+            .max(x_inset);
+        let east =
+            (center_x + half_width + rng.below(shore_variation).unwrap()).min(width - x_inset - 1);
+        let row = y * width;
+        land[(row + west) as usize..=(row + east) as usize].fill(false);
+    }
+    land
 }
 
 pub(super) fn largest_landmass(board: &Board, land: &[bool]) -> Vec<bool> {

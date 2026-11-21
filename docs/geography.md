@@ -17,10 +17,13 @@ Select a new-game profile with `--map-profile` or the `map_profile` field on `Ga
 | `pangaea` | One main landmass grows outward along hex edges from a seeded core. The top and bottom rows remain water. |
 | `island-plates` | Seeded chains grow separate islands of varying sizes. Each chain can shift horizontally around the wrapping map, and at least one water tile separates adjoining islands. |
 | `terra` | Two seeded landmasses grow in unequal sectors, with water channels on both sides. Major civilizations share the largest connected landmass, leaving the smaller one open for overseas settlement. [September 2019 update notes](https://support.civilization.com/hc/en-us/articles/39409989034643-Patch-Notes-September-2019-Update) |
+| `inland-sea` | One large central sea is enclosed by land, with hard edges on all four sides. The simulator uses a seeded, roughly elliptical basin with variable shorelines. [Civilization Wiki, Map](https://civilization.fandom.com/wiki/Map_(Civ6)) |
 
-All profiles share latitude-based terrain, resources, starting-area generation, cliffs, wonders and NPC placement. Continents and Islands, Pangaea, Island Plates and Terra require all-land first rings so the starting-area terrain patch preserves their water channels. If a map and seed cannot fit the requested starts four hexes apart, setup returns an error. The map profile selects the generator, width and height set the board dimensions, and `--map-size` selects the rules category. Snapshots store the generated board and RNG states for resuming play.
+All profiles share latitude-based terrain, resources, starting-area generation, cliffs, wonders and NPC placement. Continents and Islands, Pangaea, Island Plates, Terra and Inland Sea require all-land first rings so the starting-area terrain patch preserves their coastlines. If a map and seed cannot fit the requested starts four hexes apart, setup returns an error. The map profile selects the generator, width and height set the board dimensions, and `--map-size` selects the rules category. Snapshots store the generated board, its wrapping setting and RNG states for resuming play.
 
 On Terra, City-States use the simulator's ordinary worldwide placement and can start overseas. Kupe starts at sea when his roster can deploy on eligible Ocean tiles with a sailing route to the largest landmass. His fallback land start is on that landmass. Setup returns an error if it cannot find enough separated major starts there. [Kupe's Voyage](https://www.civilopedia.net/en-US/gathering-storm/civilizations/leader_kupe/)
+
+On Inland Sea, water along the basin shore is Coast and the deeper interior is Ocean. Setup reserves the outermost tiles during natural wonder placement to preserve the dry perimeter. Natural lake wonders can form separate bodies of water farther inland.
 
 ## Random seeds
 
@@ -33,6 +36,8 @@ With `--games`, the Game Random Seed advances by one per game. An explicitly sup
 Use `--sea-level low|standard|high|random` or the `sea_level` field on `GameConfig` to set how much land the map starts with. Low adds land and High adds water. Standard is the default and preserves the existing seed-to-map and RNG sequence. Random makes a uniform choice among Low, Standard and High from the map seed. [Civilization VI manual, Advanced Settings](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf#page=16) · [Civilization Wiki, Advanced Setup](https://civilization.fandom.com/wiki/Starting_a_new_game_(Civ6)#Advanced_Setup)
 
 On Continents, Low, Standard and High start with land sampling chances of 61%, 57% and 53% before smoothing. Continents and Islands, Pangaea, Island Plates and Terra add or subtract 10 percentage points from their Standard land-growth targets, within their existing cores and water boundaries. These are generator settings, so final land coverage can also reflect smoothing, start balancing and wonders. Runtime climate and sea-level rise continue to use their emissions-driven rules.
+
+Inland Sea uses Standard Sea Level. Low, High and Random return a setup error for this profile. [Civilization Wiki, Advanced Setup](https://civilization.fandom.com/wiki/Starting_a_new_game_(Civ6)#Advanced_Setup)
 
 ## World Age, Temperature and Rainfall
 
@@ -117,7 +122,7 @@ Visibility refresh records each continent and whole wonder instance once per pla
 
 Mountains have fixed base appeal 4 and natural-wonder tiles 5; empire/city/engineer modifiers still apply. Appeal elsewhere is derived from adjacent woods/oasis/mountains, rainforest/marsh/floodplains, mines/quarries/oil/airstrips, parks and unique improvements, districts, constructed/natural wonders, rivers/coasts, Conservation, Reyna, Brazil rainforest reversal, Ptolemaic Cleopatra floodplains and Teddy's park city bonus. Eiffel Tower and Golden Gate Bridge use their empire/city scopes. `Plot.appeal` remains an explicit local modifier for fixtures; callers should not write the derived total into it. Removing/pillaging improvements changes the next query immediately.
 
-LOS evaluates two tie-breaking straight hex rays across horizontal wrapping, with hills raising the observer and woods/rainforest/mountains obstructing intervening rays. Adjacent obstacles themselves remain visible. Sentry can ignore vegetation. This deterministic elevation interpolation is a declared geometric approximation, not a claim about hidden native thresholds. Unit/city ranges and hidden-unit policies belong to visibility integration. Queries consume no RNG and return no hidden resources.
+LOS evaluates two tie-breaking straight hex rays using the board's wrapping setting, with hills raising the observer and woods/rainforest/mountains obstructing intervening rays. Adjacent obstacles themselves remain visible. Sentry can ignore vegetation. This deterministic elevation interpolation is a declared geometric approximation, not a claim about hidden native thresholds. Unit/city ranges and hidden-unit policies belong to visibility integration. Queries consume no RNG and return no hidden resources.
 
 ## Public references
 

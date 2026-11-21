@@ -1,9 +1,9 @@
 use c6_sim::{
     civilization::{Ability, CivilizationSelection, traits::Trait},
-    engine::Simulator,
-    hex::Board,
-    ids::PlotId,
-    model::{Feature, Game, OriginalVegetation, PlayerKind, Terrain, VegetationKind},
+    engine::{Command as GameCommand, Error, Simulator},
+    hex::{Board, HexGeometry},
+    ids::{PlayerId, PlotId},
+    model::{Feature, Game, OriginalVegetation, PlayerKind, Plot, Terrain, VegetationKind},
     query::{can_enter, is_passable_land, is_water, tile_yields},
     rules::{ResourceClass, Ruleset},
     setup::{
@@ -13,8 +13,8 @@ use c6_sim::{
 };
 use std::{collections::VecDeque, process::Command, sync::Arc};
 
-fn connected_landmasses(board: &Board) -> Vec<Vec<PlotId>> {
-    let mut unvisited: Vec<_> = board.plots.iter().map(|plot| !is_water(plot)).collect();
+fn connected_components(board: &Board, eligible: impl Fn(&Plot) -> bool) -> Vec<Vec<PlotId>> {
+    let mut unvisited: Vec<_> = board.plots.iter().map(eligible).collect();
     let mut components = Vec::new();
     for id in board.ids() {
         if !std::mem::take(&mut unvisited[id.0 as usize]) {
@@ -34,6 +34,10 @@ fn connected_landmasses(board: &Board) -> Vec<Vec<PlotId>> {
     }
     components.sort_by_key(|c| std::cmp::Reverse(c.len()));
     components
+}
+
+fn connected_landmasses(board: &Board) -> Vec<Vec<PlotId>> {
+    connected_components(board, |plot| !is_water(plot))
 }
 
 fn land_components(board: &Board) -> Vec<usize> {
@@ -117,6 +121,7 @@ fn profiles_use_only_the_map_stream_and_generated_games_round_trip() {
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
         MapProfile::Terra,
+        MapProfile::InlandSea,
     ] {
         let config = GameConfig {
             map_profile,
@@ -163,6 +168,183 @@ fn profiles_use_only_the_map_stream_and_generated_games_round_trip() {
         let restored = Simulator::from_snapshot_json(rules.clone(), &initial).unwrap();
         assert_eq!(restored.snapshot_json().unwrap(), initial);
     }
+}
+
+#[test]
+fn inland_sea_forms_a_closed_basin_with_playable_surrounding_land() {
+    let rules = Ruleset::stock();
+    for (width, height, major_players, city_states) in [
+        (8, 8, 1, 0),
+        (9, 17, 1, 1),
+        (17, 8, 2, 0),
+        (36, 24, 4, 3),
+        (56, 34, 10, 8),
+    ] {
+        for seed in [1, 9, 42] {
+            let game = new_game(
+                &rules,
+                GameConfig {
+                    map_profile: MapProfile::InlandSea,
+                    width,
+                    height,
+                    major_players,
+                    city_states,
+                    seed,
+                    ..GameConfig::default()
+                },
+            )
+            .unwrap_or_else(|e| panic!("{width}x{height}, seed {seed}: {e}"));
+            let board = &game.board;
+            assert!(!board.wrap_x);
+            assert_eq!((board.width, board.height), (width, height));
+            assert!(board.ids().all(|p| {
+                let (col, row) = (p.0 % width, p.0 / width);
+                (col > 0 && col + 1 < width && row > 0 && row + 1 < height)
+                    || !is_water(board.get(p).unwrap())
+            }));
+            let components = connected_components(board, is_water);
+            let basin = &components[0];
+            let center = PlotId((height / 2) * width + width / 2);
+            assert!(basin.contains(&center));
+            assert!(basin.len() * 8 >= board.plots.len());
+            assert!(basin.len() * 2 < board.plots.len());
+            assert!(
+                basin
+                    .iter()
+                    .any(|&p| board.get(p).unwrap().terrain == Terrain::Ocean)
+            );
+            assert!(
+                basin
+                    .iter()
+                    .any(|&p| board.get(p).unwrap().terrain == Terrain::Coast)
+            );
+            for &p in basin {
+                let on_shore = board
+                    .neighbors(p)
+                    .iter()
+                    .any(|&n| !is_water(board.get(n).unwrap()));
+                assert_eq!(board.get(p).unwrap().terrain == Terrain::Coast, on_shore);
+            }
+            assert!(
+                components
+                    .iter()
+                    .skip(1)
+                    .flatten()
+                    .all(|&p| { c6_sim::geography::natural_wonder_at(&game, p).is_some() })
+            );
+            assert_eq!(connected_landmasses(board).len(), 1);
+            assert!(connected_components(board, is_passable_land)[0].len() * 3 > board.plots.len());
+            assert_balanced_starts(&rules, &game, (major_players + city_states) as usize);
+        }
+    }
+}
+
+#[test]
+fn inland_sea_rejects_alternate_sea_levels() {
+    let rules = Ruleset::stock();
+    let config = GameConfig {
+        map_profile: MapProfile::InlandSea,
+        ..GameConfig::default()
+    };
+    let encoded = serde_json::to_value(&config).unwrap();
+    assert_eq!(encoded["map_profile"], "inland-sea");
+    assert_eq!(
+        serde_json::from_value::<GameConfig>(encoded).unwrap(),
+        config
+    );
+    for sea_level in [SeaLevel::Low, SeaLevel::High, SeaLevel::Random] {
+        let error = new_game(
+            &rules,
+            GameConfig {
+                sea_level,
+                ..config.clone()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error, "Inland Sea requires Standard Sea Level");
+    }
+}
+
+#[test]
+fn inland_sea_keeps_normal_sight_and_navigation_at_hard_edges_after_loading() {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            map_profile: MapProfile::InlandSea,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let actor = PlayerId(1);
+    let (unit, warrior) = game
+        .units
+        .iter()
+        .find(|(_, u)| u.owner == actor && u.kind == "warrior")
+        .unwrap();
+    let (width, height) = (game.board.width, game.board.height);
+    let start = warrior.plot;
+    let (across, inland) = if start.0 % width == 0 {
+        (PlotId(start.0 + width - 1), PlotId(start.0 + 1))
+    } else {
+        assert_eq!(start.0 % width, width - 1, "expected an edge start");
+        (PlotId(start.0 - width + 1), PlotId(start.0 - 1))
+    };
+    let wrapped = HexGeometry::new(width, height, true).unwrap();
+    assert_eq!(wrapped.distance(start, across), Some(1));
+    assert_eq!(game.board.distance(start, across), Some(width - 1));
+    assert_eq!(game.board.distance(start, inland), Some(1));
+
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    for cmd in [
+        GameCommand::ChooseResearch {
+            technology: "pottery".into(),
+        },
+        GameCommand::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+        GameCommand::EndTurn,
+    ] {
+        sim.execute(PlayerId(0), cmd).unwrap();
+    }
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+    let across_step = GameCommand::MoveUnit { unit, to: across };
+    let inland_step = GameCommand::MoveUnit { unit, to: inland };
+    let mut arrived = Vec::new();
+    for mut game in [sim, restored] {
+        let frame = game.decision_frame().unwrap();
+        assert_eq!(frame.player(), actor);
+        let view = frame.observation();
+        assert!(!view.wrap_x);
+        assert!(!view.known_tiles.contains_key(&across));
+        assert!(view.visible.contains(&inland));
+        assert!(!frame.action_space().contains(&across_step));
+        assert!(frame.action_space().contains(&inland_step));
+        assert_eq!(
+            c6_sim::unit_orders::plan_move_to(&rules, view, unit, inland),
+            Some(vec![inland])
+        );
+        let error = game.execute(actor, across_step.clone()).unwrap_err();
+        assert!(matches!(error, Error::Invalid(reason) if reason.contains("neither adjacent")));
+        assert_eq!(game.snapshot_json().unwrap(), snapshot);
+        game.execute(
+            actor,
+            GameCommand::MoveTo {
+                unit,
+                destination: inland,
+            },
+        )
+        .unwrap();
+        assert_eq!(game.game.units.get(unit).unwrap().plot, inland);
+        arrived.push(game.snapshot_json().unwrap());
+    }
+    assert_eq!(arrived[0], arrived[1]);
 }
 
 #[test]
@@ -561,6 +743,7 @@ fn terrain_options_compose_across_profiles_and_round_trip() {
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
         MapProfile::Terra,
+        MapProfile::InlandSea,
     ] {
         let defaults = GameConfig {
             map_profile,
@@ -675,6 +858,7 @@ fn sea_level_changes_land_area_and_preserves_profile_topology_and_starts() {
                     MapProfile::Terra => {
                         assert!(components.len() == 2 && components[0] > components[1]);
                     }
+                    MapProfile::InlandSea => unreachable!("Inland Sea has fixed Sea Level"),
                 }
                 land_counts.push(land);
                 assert_balanced_starts(&rules, &game, 7);
@@ -991,6 +1175,7 @@ fn cli_selects_profiles_for_new_games() {
         "pangaea",
         "island-plates",
         "terra",
+        "inland-sea",
     ] {
         let result = run(&["--map-profile", profile, "--turns", "1", "--json"]);
         assert!(
@@ -1007,6 +1192,13 @@ fn cli_selects_profiles_for_new_games() {
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("continents-and-islands"));
     assert!(String::from_utf8_lossy(&help.stdout).contains("|terra"));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("|inland-sea"));
+    let incompatible = run(&["--map-profile", "inland-sea", "--sea-level", "high"]);
+    assert!(!incompatible.status.success());
+    assert!(
+        String::from_utf8_lossy(&incompatible.stderr)
+            .contains("Inland Sea requires Standard Sea Level")
+    );
     let load = run(&[
         "--load",
         "unused.json",
