@@ -149,7 +149,7 @@ pub(super) struct AppliedAction {
 
 pub(super) enum CompletionPlacement {
     Default,
-    Unit(PlotId),
+    Unit(query::construction::UnitDeployment),
     PurchasedDistrict(query::construction::DistrictPurchaseSite),
 }
 
@@ -366,8 +366,13 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                         return Err("use Religion::Purchase for religious units".into());
                     }
                     CompletionPlacement::Unit(
-                        query::deployment_plot(rules, game, *city, key.as_str())
-                            .ok_or("no room for purchased unit")?,
+                        query::construction::truth_unit_deployment(
+                            rules,
+                            game,
+                            *city,
+                            key.as_str(),
+                        )
+                        .ok_or("no room for purchased unit")?,
                     )
                 } else {
                     CompletionPlacement::Default
@@ -1597,11 +1602,24 @@ pub(super) fn complete_production(
                 assign_citizens(rules, game, city);
                 normalize_followers(game, city);
             }
-            let CompletionPlacement::Unit(spawn) = placement else {
-                unreachable!("unit completion requires a prepared deployment plot");
+            let CompletionPlacement::Unit(deployment) = placement else {
+                unreachable!("unit completion requires a prepared deployment");
             };
-            let unit =
-                spawn_unit_with_origin(rules, game, actor, k.as_str(), spawn, Some(city), source);
+            let unit = spawn_unit_with_origin(
+                rules,
+                game,
+                actor,
+                k.as_str(),
+                deployment.plot,
+                Some(city),
+                source,
+            );
+            if let Some(base) = deployment.air_base {
+                game.systems
+                    .air
+                    .aircraft
+                    .insert(unit, crate::air::Aircraft { base, patrol: None });
+            }
             crate::formation_production::grant(rules, game, unit, &k);
             events.push(format!("City {} completed {k}", city.0));
         }

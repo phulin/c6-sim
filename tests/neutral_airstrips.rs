@@ -193,14 +193,11 @@ fn peaceful_shared_capacity_and_hostile_access() {
 }
 
 #[test]
-fn construction_deployment_tracks_city_capacity_and_hostile_airstrip_access() {
-    use std::collections::BTreeSet;
-
+fn construction_deployment_does_not_treat_neutral_airstrip_as_recruitment_infrastructure() {
     let (r, mut g) = fixture();
     let actor = PlayerId(0);
     let center = PlotId(0);
-    let neighbors = g.board.neighbors(center);
-    let strip = neighbors[0];
+    let strip = g.board.neighbors(center)[0];
     let home = city(&mut g, actor.0, center.0);
     engineer(&r, &mut g, actor.0, strip.0, EngineerWork::Airstrip);
     let fighter = unit(&mut g, actor.0, "fighter", center.0);
@@ -208,24 +205,21 @@ fn construction_deployment_tracks_city_capacity_and_hostile_airstrip_access() {
     assert_eq!(g.systems.air.aircraft[&fighter].base, Base::City(home));
     let blocker = unit(&mut g, 1, "warrior", strip.0);
 
-    let assert_available = |game: &Game, plots: &[PlotId]| {
+    let assert_no_recruitment = |game: &Game| {
         let observation = c6_sim::visibility::observe_with_rules(&r, game, actor).unwrap();
         let facts = observation.construction.unwrap();
-        let scalar: BTreeSet<_> = std::iter::once(center)
-            .chain(neighbors.iter().copied())
-            .filter(|&plot| air::can_deploy(&r, game, actor, plot))
-            .collect();
-        assert_eq!(facts.cities[&home].air_deployment_plots, scalar);
-        assert_eq!(scalar, BTreeSet::from_iter(plots.iter().copied()));
+        assert!(facts.cities[&home].air_deployment_plots.is_empty());
         assert_eq!(
             c6_sim::query::deployment_plot(&r, game, home, "fighter"),
-            plots.first().copied()
+            None
         );
     };
-    assert_available(&g, &[]);
+    assert!(!air::can_deploy(&r, &g, actor, strip));
+    assert_no_recruitment(&g);
 
     g.units.get_mut(blocker).unwrap().plot = g.board.ids().last().unwrap();
-    assert_available(&g, &[strip]);
+    assert!(air::can_deploy(&r, &g, actor, strip));
+    assert_no_recruitment(&g);
 
     act(
         &r,
@@ -235,7 +229,8 @@ fn construction_deployment_tracks_city_capacity_and_hostile_airstrip_access() {
             base: Base::Airstrip(strip),
         },
     );
-    assert_available(&g, &[center, strip]);
+    assert!(air::can_deploy(&r, &g, actor, center));
+    assert_no_recruitment(&g);
 }
 
 #[test]

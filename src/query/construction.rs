@@ -144,6 +144,7 @@ pub struct CityConstructionFacts {
     pub prices: BTreeMap<PurchaseItem, PurchasePrices>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub district_purchase: Option<DistrictPurchaseTerms>,
+    /// Own operational Aerodrome and City Center plots with free recruitment slots.
     pub air_deployment_plots: BTreeSet<PlotId>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -174,7 +175,13 @@ pub struct ConstructionFacts {
     pub original_capital_continent: Option<ContinentId>,
 }
 
-fn unit_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(), String> {
+fn unit_gate(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: &str,
+    continuing: bool,
+) -> Result<(), String> {
     let owner = game.cities.get(city).ok_or("unknown city")?.owner;
     if kind == "spy" && !crate::espionage::can_produce_spy_in_city(game, owner, city) {
         return Err("spy capacity reached".into());
@@ -185,7 +192,16 @@ fn unit_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(
     if !crate::culture::unit_available(game, city, kind) {
         return Err("unit requires its domain recruitment or building".into());
     }
-    let _ = rules;
+    // An existing investment waits for physical deployment if its Aerodrome is pillaged.
+    if !continuing
+        && rules
+            .units
+            .get(kind)
+            .is_some_and(|d| d.domain == Domain::Air)
+        && crate::air::recruitment_aerodrome(game, city).is_none()
+    {
+        return Err("aircraft recruitment requires an operational Aerodrome in this city".into());
+    }
     Ok(())
 }
 
@@ -194,8 +210,9 @@ fn unit_recruitment(
     game: &Game,
     city: CityId,
     order: &UnitOrder,
+    continuing: bool,
 ) -> Result<(), String> {
-    unit_gate(rules, game, city, order.as_str())
+    unit_gate(rules, game, city, order.as_str(), continuing)
         .and_then(|()| crate::formation_production::gate(rules, game, city, order))
 }
 
@@ -247,6 +264,7 @@ fn city_facts<'a>(
     quotes: &super::PurchaseQuotes<'_>,
     city: CityId,
     items: impl IntoIterator<Item = &'a Production>,
+    continuing: bool,
 ) -> Option<CityConstructionFacts> {
     let (rules, game) = (quotes.rules, quotes.game);
     game.cities.get(city)?;
@@ -260,7 +278,7 @@ fn city_facts<'a>(
     for item in items {
         let key = match item {
             Production::Unit(k) => {
-                let recruitment = unit_recruitment(rules, game, city, k);
+                let recruitment = unit_recruitment(rules, game, city, k, continuing);
                 let quote = recruitment.is_ok();
                 facts.unit_recruitment.insert(k.clone(), recruitment);
                 quote.then(|| PurchaseItem::Unit(k.clone()))
@@ -290,10 +308,6 @@ fn city_facts<'a>(
         }
     }
     Some(facts)
-}
-
-fn city_and_neighbors(board: &Board, center: PlotId) -> impl Iterator<Item = PlotId> {
-    std::iter::once(center).chain(board.neighbors(center))
 }
 
 fn extra_specialty_districts(game: &Game, city: CityId) -> u32 {
@@ -432,14 +446,10 @@ pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Construct
                 < super::trade_capacity(rules, game, actor),
         );
     }
-    let air_candidates = game
-        .cities
-        .iter()
-        .filter(|(_, city)| city.owner == actor)
-        .flat_map(|(_, city)| city_and_neighbors(&game.board, city.plot))
-        .collect();
-    let air_deployment_plots =
-        crate::air::available_deployment_plots(rules, game, actor, &air_candidates);
+    let mut occupied = BTreeMap::new();
+    for aircraft in game.systems.air.aircraft.values() {
+        *occupied.entry(aircraft.base).or_insert(0) += 1;
+    }
     let quotes = super::PurchaseQuotes::new(rules, game, actor);
     for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
         let items: Vec<_> = rules
@@ -450,12 +460,13 @@ pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Construct
             .chain(rules.buildings.keys().cloned().map(Production::Building))
             .chain(rules.projects.keys().cloned().map(Production::Project))
             .collect();
-        if let Some(mut city) = city_facts(&quotes, id, &items) {
+        if let Some(mut city) = city_facts(&quotes, id, &items, false) {
             city.district_purchase = district_purchase_terms(rules, game, id);
-            city.air_deployment_plots.extend(
-                city_and_neighbors(&game.board, c.plot)
-                    .filter(|plot| air_deployment_plots.contains(plot)),
-            );
+            city.air_deployment_plots = crate::air::recruitment_slots(rules, game, id, |base| {
+                occupied.get(&base).copied().unwrap_or(0)
+            })
+            .map(|(_, plot)| plot)
+            .collect();
             facts.cities.insert(id, city);
         }
         facts.protected_plots.extend(
@@ -2020,7 +2031,6 @@ fn deployment_slot(
     rules: &Ruleset,
     c: &City,
     key: &str,
-    air_deployment_plots: &BTreeSet<PlotId>,
     map: &PlacementMap<'_>,
     occupants: &[(PlayerId, &str, PlotId)],
     plot: PlotId,
@@ -2053,10 +2063,25 @@ fn deployment_slot(
                                 map.check(id, super::is_water)
                             }) == Check::Yes
                 }
-                Domain::Air => air_deployment_plots.contains(&plot),
+                Domain::Air => unreachable!("aircraft use base slots"),
             }
     })
 }
+
+fn air_deployment_slot<'a>(
+    owner: PlayerId,
+    plot: PlotId,
+    tile: Option<&Plot>,
+    mut occupants: impl Iterator<Item = (PlayerId, &'a str, PlotId)>,
+) -> Check {
+    if occupants.any(|(actor, kind, at)| actor != owner && kind != "spy" && at == plot) {
+        return Check::No;
+    }
+    tile.map_or(Check::Unknown, |p| {
+        Check::from(p.owner.is_none_or(|actor| actor == owner))
+    })
+}
+
 fn deployment(
     rules: &Ruleset,
     c: &City,
@@ -2065,8 +2090,17 @@ fn deployment(
     map: &PlacementMap<'_>,
     occupants: &[(PlayerId, &str, PlotId)],
 ) -> Check {
+    if rules
+        .units
+        .get(key)
+        .is_some_and(|d| d.domain == Domain::Air)
+    {
+        return map.any(air_deployment_plots.iter().copied(), |plot| {
+            air_deployment_slot(c.owner, plot, map.tile(plot), occupants.iter().copied())
+        });
+    }
     map.any(deployment_candidates(rules, c, key, map), |plot| {
-        deployment_slot(rules, c, key, air_deployment_plots, map, occupants, plot)
+        deployment_slot(rules, c, key, map, occupants, plot)
     })
 }
 
@@ -2090,7 +2124,13 @@ fn truth_acquisition_assessment(
     let successor_items: Vec<_> = successors.iter().cloned().map(Production::Unit).collect();
     let orders = std::iter::once(item).chain(&successor_items);
     let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
-    let mut cf = city_facts(&quotes, city, orders.clone()).ok_or("unknown city")?;
+    let mut cf = city_facts(
+        &quotes,
+        city,
+        orders.clone(),
+        matches!(method, AcquisitionMethod::Production),
+    )
+    .ok_or("unknown city")?;
     if matches!(item, Production::District { .. })
         && matches!(method, AcquisitionMethod::Purchase { .. })
     {
@@ -2176,7 +2216,7 @@ pub fn canal_wonder_plans(
         return vec![];
     };
     let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
-    let Some(cf) = city_facts(&quotes, city, &[]) else {
+    let Some(cf) = city_facts(&quotes, city, &[], false) else {
         return vec![];
     };
     let facts = placement_facts(game, c.owner);
@@ -2204,7 +2244,7 @@ pub(crate) fn truth_wonder_placement(
     let c = game.cities.get(city).ok_or("unknown city")?;
     let player = game.players.get(c.owner).ok_or("unknown owner")?;
     let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
-    let cf = city_facts(&quotes, city, &[]).ok_or("unknown city")?;
+    let cf = city_facts(&quotes, city, &[], false).ok_or("unknown city")?;
     let mut facts = placement_facts(game, c.owner);
     if crate::culture::protected_plot(game, plot) {
         facts.protected_plots.insert(plot);
@@ -2292,45 +2332,51 @@ pub(super) fn truth_can_place_district(
         AcquisitionMethod::Production,
     )
 }
-pub(super) fn truth_deployment(
+pub(crate) struct UnitDeployment {
+    pub(crate) plot: PlotId,
+    pub(crate) air_base: Option<crate::air::Base>,
+}
+
+pub(crate) fn truth_unit_deployment(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     key: &str,
-) -> Option<PlotId> {
+) -> Option<UnitDeployment> {
     let c = game.cities.get(city)?;
-    let map = truth_map(game);
-    let candidates = deployment_candidates(rules, c, key, &map);
-    let air_deployment_plots = if rules
+    if rules
         .units
         .get(key)
         .is_some_and(|definition| definition.domain == Domain::Air)
     {
-        crate::air::available_deployment_plots(
-            rules,
-            game,
-            c.owner,
-            &candidates.iter().copied().collect(),
-        )
-    } else {
-        BTreeSet::new()
-    };
+        return crate::air::recruitment_slots(rules, game, city, |base| {
+            crate::air::occupancy(game, base)
+        })
+        .find_map(|(base, plot)| {
+            let occupants = game
+                .units
+                .iter()
+                .map(|(_, u)| (u.owner, u.kind.as_str(), u.plot));
+            (air_deployment_slot(c.owner, plot, game.board.get(plot), occupants) == Check::Yes)
+                .then_some(UnitDeployment {
+                    plot,
+                    air_base: Some(base),
+                })
+        });
+    }
+    let map = truth_map(game);
     let occupants: Vec<_> = game
         .units
         .iter()
         .map(|(_, u)| (u.owner, u.kind.as_str(), u.plot))
         .collect();
-    candidates.into_iter().find(|plot| {
-        deployment_slot(
-            rules,
-            c,
-            key,
-            &air_deployment_plots,
-            &map,
-            &occupants,
-            *plot,
-        ) == Check::Yes
-    })
+    deployment_candidates(rules, c, key, &map)
+        .into_iter()
+        .find(|plot| deployment_slot(rules, c, key, &map, &occupants, *plot) == Check::Yes)
+        .map(|plot| UnitDeployment {
+            plot,
+            air_base: None,
+        })
 }
 
 /// Some(false) if a slot is known, Some(true) if one may exist under fog, None if blocked.
@@ -2348,26 +2394,29 @@ pub(crate) fn observed_deployment(
         .iter()
         .map(|(_, u)| (u.owner, u.kind.as_str(), u.plot))
         .collect();
-    let fallback = CityConstructionFacts::default();
-    let city_facts = o
-        .construction
-        .as_ref()
-        .and_then(|facts| facts.cities.get(&city));
-    if city_facts.is_none() && definition.domain == Domain::Air {
-        return Some(true);
-    }
-    let air_deployment_plots = &city_facts.unwrap_or(&fallback).air_deployment_plots;
-    match map.any(deployment_candidates(rules, c, key, &map), |plot| {
-        // Remembered impassable land terrain still rules out Warrior Monk deployment.
-        if definition.domain == Domain::Land
-            && o.known_tiles
-                .get(&plot)
-                .is_some_and(|p| !land_deployment_terrain(p))
-        {
-            return Check::No;
-        }
-        deployment_slot(rules, c, key, air_deployment_plots, &map, &occupants, plot)
-    }) {
+    let slot = if definition.domain == Domain::Air {
+        let Some(facts) = o
+            .construction
+            .as_ref()
+            .and_then(|facts| facts.cities.get(&city))
+        else {
+            return Some(true);
+        };
+        deployment(rules, c, key, &facts.air_deployment_plots, &map, &occupants)
+    } else {
+        map.any(deployment_candidates(rules, c, key, &map), |plot| {
+            // Remembered impassable land terrain still rules out Warrior Monk deployment.
+            if definition.domain == Domain::Land
+                && o.known_tiles
+                    .get(&plot)
+                    .is_some_and(|p| !land_deployment_terrain(p))
+            {
+                return Check::No;
+            }
+            deployment_slot(rules, c, key, &map, &occupants, plot)
+        })
+    };
+    match slot {
         Check::Yes => Some(false),
         Check::Unknown => Some(true),
         Check::No => None,

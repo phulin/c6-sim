@@ -1328,9 +1328,9 @@ pub(crate) fn class_key(class: UnitClass) -> &'static str {
     }
 }
 
-/// Find the first unoccupied deployment slot in deterministic city/neighbor order.
+/// Project the first eligible deployment slot to its plot.
 pub fn deployment_plot(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> Option<PlotId> {
-    construction::truth_deployment(rules, game, city, key)
+    construction::truth_unit_deployment(rules, game, city, key).map(|deployment| deployment.plot)
 }
 
 /// Every owned installed trade-capable unit occupies acquisition capacity, idle or active.

@@ -194,7 +194,7 @@ pub fn bases(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Base> {
     out.retain(|b| base_access(rules, game, actor, *b));
     out
 }
-fn occupancy(game: &Game, base: Base) -> usize {
+pub(crate) fn occupancy(game: &Game, base: Base) -> usize {
     game.systems
         .air
         .aircraft
@@ -208,47 +208,28 @@ pub fn can_deploy(rules: &Ruleset, game: &Game, actor: PlayerId, plot: PlotId) -
     })
 }
 
-/// Project remaining slots only at the requested plots. Capacity is per base,
-/// including when several bases share a plot.
-pub(crate) fn available_deployment_plots(
+pub(crate) fn recruitment_aerodrome(game: &Game, city: CityId) -> Option<DistrictId> {
+    game.cities.get(city)?.districts.iter().copied().find(|id| {
+        game.districts.get(*id).is_some_and(|d| {
+            d.city == city && d.kind == "aerodrome" && crate::production::district_operational(d)
+        })
+    })
+}
+
+/// Recruitment uses the city's Aerodrome first, then its own City Center.
+pub(crate) fn recruitment_slots(
     rules: &Ruleset,
     game: &Game,
-    actor: PlayerId,
-    plots: &BTreeSet<PlotId>,
-) -> BTreeSet<PlotId> {
-    if plots.is_empty() {
-        return BTreeSet::new();
-    }
-    let mut occupied = BTreeMap::<Base, usize>::new();
-    for aircraft in game.systems.air.aircraft.values() {
-        *occupied.entry(aircraft.base).or_default() += 1;
-    }
-    let bases = game
-        .cities
-        .iter()
-        .filter(|(_, city)| city.owner == actor && plots.contains(&city.plot))
-        .map(|(id, _)| Base::City(id))
-        .chain(
-            game.districts
-                .iter()
-                .filter(|(_, district)| plots.contains(&district.plot))
-                .map(|(id, _)| Base::Aerodrome(id)),
-        )
-        .chain(plots.iter().copied().map(Base::Airstrip))
-        .chain(
-            game.units
-                .iter()
-                .filter(|(_, unit)| unit.owner == actor && plots.contains(&unit.plot))
-                .map(|(id, _)| Base::Carrier(id)),
-        );
-    bases
-        .filter_map(|base| {
-            let (owner, plot, capacity) = base_info(rules, game, base)?;
-            (occupied.get(&base).copied().unwrap_or(0) < capacity
-                && has_base_access(rules, game, actor, base, owner, plot))
-            .then_some(plot)
+    city: CityId,
+    occupied: impl Fn(Base) -> usize,
+) -> impl Iterator<Item = (Base, PlotId)> {
+    recruitment_aerodrome(game, city)
+        .into_iter()
+        .flat_map(move |id| [Base::Aerodrome(id), Base::City(city)])
+        .filter_map(move |base| {
+            let (_, plot, capacity) = base_info(rules, game, base)?;
+            (occupied(base) < capacity).then_some((base, plot))
         })
-        .collect()
 }
 
 fn ready<'a>(
