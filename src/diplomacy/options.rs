@@ -5,6 +5,7 @@ use crate::{
         ActionFamily, Amount, Availability, DealOptions, Family, JointWarOption, Knowledge,
         Quantity, TermsBudget, TermsOptions,
     },
+    engine::Obligation,
     visibility::Observation as PlayerObservation,
 };
 use std::collections::BTreeSet;
@@ -361,13 +362,17 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
         }
     }
     for &city in &view.eligibility.defections {
-        for accept in [false, true] {
-            finite(
-                &mut out,
-                Command::RespondDefection { city, accept },
-                Availability::Known,
-            );
-        }
+        out.push(Family {
+            availability: Availability::Known,
+            resolves: vec![Obligation::Defection(city)],
+            choices: ActionFamily::Diplomacy(vec![
+                Command::RespondDefection {
+                    city,
+                    accept: false,
+                },
+                Command::RespondDefection { city, accept: true },
+            ]),
+        });
     }
     governor_options(o, &mut out);
     for (&target, known) in &o.known_players {

@@ -650,6 +650,45 @@ fn pending_accession_simulator() -> (c6_sim::Simulator, CityId) {
 }
 
 #[test]
+fn self_play_resolves_a_pending_defection_as_the_only_mandatory_decision() {
+    use c6_sim::{
+        Command as EngineCommand, engine::Obligation, policy::run_self_play_with_action_budget,
+    };
+
+    let (mut sim, target) = pending_accession_simulator();
+    let city = sim.game.players.get(E).unwrap().cities[0];
+    for command in [
+        EngineCommand::ChooseResearch {
+            technology: "pottery".into(),
+        },
+        EngineCommand::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+        EngineCommand::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    ] {
+        sim.execute(E, command).unwrap();
+    }
+    assert_eq!(
+        sim.decision_frame().unwrap().obligations(),
+        &[Obligation::Defection(target)]
+    );
+    assert!(sim.validate(E, &EngineCommand::EndTurn).is_err());
+
+    let summary = run_self_play_with_action_budget(&mut sim, 1).unwrap();
+    assert_eq!(summary.actions, 1);
+    assert!(!sim.game.systems.diplomacy.defections.contains_key(&target));
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::Defection(target))
+    );
+}
+
+#[test]
 fn pending_court_snapshot_envelope_restores_obligation_and_command_continuation() {
     use c6_sim::{Command as EngineCommand, Simulator, engine::Obligation, systems::SystemCommand};
     for accept in [true, false] {
