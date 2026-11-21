@@ -1,36 +1,43 @@
 use c6_sim::{
+    civilization::{Ability, CivilizationSelection, traits::Trait},
     engine::Simulator,
     hex::Board,
+    ids::PlotId,
     model::{Feature, Game, OriginalVegetation, PlayerKind, Terrain, VegetationKind},
-    query::{is_water, tile_yields},
+    query::{can_enter, is_passable_land, is_water, tile_yields},
     rules::{ResourceClass, Ruleset},
     setup::{
         GameConfig, MapProfile, Rainfall, Resources, SeaLevel, Temperature, WorldAge, new_game,
+        new_game_with_roster,
     },
 };
 use std::{collections::VecDeque, process::Command, sync::Arc};
 
-fn land_components(board: &Board) -> Vec<usize> {
+fn connected_landmasses(board: &Board) -> Vec<Vec<PlotId>> {
     let mut unvisited: Vec<_> = board.plots.iter().map(|plot| !is_water(plot)).collect();
-    let mut sizes = Vec::new();
+    let mut components = Vec::new();
     for id in board.ids() {
         if !std::mem::take(&mut unvisited[id.0 as usize]) {
             continue;
         }
         let mut frontier = VecDeque::from([id]);
-        let mut size = 0;
+        let mut component = Vec::new();
         while let Some(plot) = frontier.pop_front() {
-            size += 1;
+            component.push(plot);
             for next in board.neighbors(plot) {
                 if std::mem::take(&mut unvisited[next.0 as usize]) {
                     frontier.push_back(next);
                 }
             }
         }
-        sizes.push(size);
+        components.push(component);
     }
-    sizes.sort_unstable_by(|a, b| b.cmp(a));
-    sizes
+    components.sort_by_key(|c| std::cmp::Reverse(c.len()));
+    components
+}
+
+fn land_components(board: &Board) -> Vec<usize> {
+    connected_landmasses(board).iter().map(Vec::len).collect()
 }
 
 fn assert_balanced_starts(rules: &Ruleset, game: &Game, count: usize) {
@@ -109,6 +116,7 @@ fn profiles_use_only_the_map_stream_and_generated_games_round_trip() {
         MapProfile::ContinentsAndIslands,
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
+        MapProfile::Terra,
     ] {
         let config = GameConfig {
             map_profile,
@@ -155,6 +163,138 @@ fn profiles_use_only_the_map_stream_and_generated_games_round_trip() {
         let restored = Simulator::from_snapshot_json(rules.clone(), &initial).unwrap();
         assert_eq!(restored.snapshot_json().unwrap(), initial);
     }
+}
+
+#[test]
+fn terra_places_major_land_starts_on_the_largest_landmass() {
+    let rules = Ruleset::stock();
+    for (width, height, major_players, city_states) in [(36, 24, 8, 3), (56, 34, 12, 8)] {
+        for seed in [1, 9, 42] {
+            let game = new_game(
+                &rules,
+                GameConfig {
+                    map_profile: MapProfile::Terra,
+                    seed,
+                    width,
+                    height,
+                    major_players,
+                    city_states,
+                    ..GameConfig::default()
+                },
+            )
+            .unwrap();
+            let components = connected_landmasses(&game.board);
+            assert!(game.board.wrap_x);
+            assert_eq!(components.len(), 2);
+            let (mainland, overseas) = (&components[0], &components[1]);
+            assert!(mainland.len() > overseas.len() && overseas.len() * 3 >= mainland.len());
+            for (_, unit) in game.units.iter() {
+                if game.players.get(unit.owner).unwrap().kind == PlayerKind::Major {
+                    assert!(mainland.contains(&unit.plot), "seed {seed}, {unit:?}");
+                }
+            }
+            assert!(game.cities.iter().any(|(_, c)| overseas.contains(&c.plot)));
+            assert_balanced_starts(&rules, &game, (major_players + city_states) as usize);
+        }
+    }
+}
+
+#[test]
+fn terra_returns_an_error_when_major_starts_do_not_fit_the_mainland() {
+    let rules = Ruleset::stock();
+    let config = GameConfig {
+        map_profile: MapProfile::Terra,
+        width: 12,
+        height: 8,
+        major_players: 3,
+        city_states: 0,
+        seed: 0,
+        ..GameConfig::default()
+    };
+    let error = new_game(&rules, config.clone()).unwrap_err();
+    assert!(error.contains("unable to place separated Terra major starts on the largest landmass"));
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 1,
+            ..config
+        },
+    )
+    .unwrap();
+    let overseas = &connected_landmasses(&game.board)[1];
+    assert!(game.cities.iter().any(|(_, c)| overseas.contains(&c.plot)));
+}
+
+#[test]
+fn terra_preserves_kupes_ocean_start_with_a_reachable_mainland() {
+    let rules = Ruleset::stock();
+    let roster = [("maori", "kupe"), ("rome", "trajan")].map(|(civilization, leader)| {
+        CivilizationSelection {
+            civilization: civilization.into(),
+            leader: leader.into(),
+        }
+    });
+    let mut land_rules = rules.clone();
+    land_rules
+        .leaders
+        .get_mut("kupe")
+        .unwrap()
+        .abilities
+        .retain(|a| !matches!(a, Ability::Rule(Trait::Kupe)));
+    let config = GameConfig {
+        map_profile: MapProfile::Terra,
+        major_players: 2,
+        ..GameConfig::default()
+    };
+    let game = new_game_with_roster(&rules, config.clone(), &roster).unwrap();
+    let land_game = new_game_with_roster(&land_rules, config, &roster).unwrap();
+    assert_eq!(game.rng, land_game.rng);
+    let components = connected_landmasses(&game.board);
+    let mainland = &components[0];
+    let mut kupe_settler = None;
+    for (id, unit) in game.units.iter() {
+        let player = game.players.get(unit.owner).unwrap();
+        if player.leader == "kupe" {
+            assert!(unit.embarked);
+            assert_eq!(game.board.get(unit.plot).unwrap().terrain, Terrain::Ocean);
+            assert!(mainland.contains(&land_game.units.get(id).unwrap().plot));
+            if unit.kind == "settler" {
+                kupe_settler = Some((id, unit.plot));
+            }
+        } else if player.kind == PlayerKind::Major {
+            assert!(mainland.contains(&unit.plot));
+        }
+    }
+    let (settler, ocean) = kupe_settler.unwrap();
+    let mut frontier = VecDeque::from([ocean]);
+    let mut visited = vec![false; game.board.plots.len()];
+    visited[ocean.0 as usize] = true;
+    let mut reachable = false;
+    while let Some(p) = frontier.pop_front() {
+        for n in game.board.neighbors(p) {
+            if game.board.has_cliff(p, n) || !can_enter(&rules, &game, settler, n) {
+                continue;
+            }
+            let plot = game.board.get(n).unwrap();
+            if mainland.contains(&n)
+                && is_passable_land(plot)
+                && game
+                    .cities
+                    .iter()
+                    .all(|(_, c)| game.board.distance(c.plot, n).unwrap() >= 4)
+            {
+                reachable = true;
+            }
+            if is_water(plot) && !std::mem::replace(&mut visited[n.0 as usize], true) {
+                frontier.push_back(n);
+            }
+        }
+    }
+    assert!(
+        reachable,
+        "Kupe can sail to an eligible mainland landing plot"
+    );
 }
 
 #[test]
@@ -420,6 +560,7 @@ fn terrain_options_compose_across_profiles_and_round_trip() {
         MapProfile::ContinentsAndIslands,
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
+        MapProfile::Terra,
     ] {
         let defaults = GameConfig {
             map_profile,
@@ -480,6 +621,7 @@ fn sea_level_changes_land_area_and_preserves_profile_topology_and_starts() {
         MapProfile::ContinentsAndIslands,
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
+        MapProfile::Terra,
     ] {
         for seed in [1, 9, 42] {
             let mut land_counts = Vec::new();
@@ -530,6 +672,9 @@ fn sea_level_changes_land_area_and_preserves_profile_topology_and_starts() {
                     MapProfile::IslandPlates => {
                         assert!(components.len() >= 8 && components[0] * 4 <= land);
                     }
+                    MapProfile::Terra => {
+                        assert!(components.len() == 2 && components[0] > components[1]);
+                    }
                 }
                 land_counts.push(land);
                 assert_balanced_starts(&rules, &game, 7);
@@ -561,6 +706,7 @@ fn random_sea_level_reproduces_one_of_the_explicit_profiles() {
         MapProfile::ContinentsAndIslands,
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
+        MapProfile::Terra,
     ] {
         let defaults = GameConfig {
             map_profile,
@@ -607,6 +753,7 @@ fn resource_density_scales_all_three_classes_across_map_profiles() {
         MapProfile::ContinentsAndIslands,
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
+        MapProfile::Terra,
     ] {
         let mut counts = [[0; 3]; 3];
         for seed in [1, 42] {
@@ -843,6 +990,7 @@ fn cli_selects_profiles_for_new_games() {
         "continents-and-islands",
         "pangaea",
         "island-plates",
+        "terra",
     ] {
         let result = run(&["--map-profile", profile, "--turns", "1", "--json"]);
         assert!(
@@ -858,6 +1006,7 @@ fn cli_selects_profiles_for_new_games() {
     let help = run(&["--help"]);
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("continents-and-islands"));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("|terra"));
     let load = run(&[
         "--load",
         "unused.json",

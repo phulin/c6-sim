@@ -11,6 +11,7 @@ pub enum MapProfile {
     ContinentsAndIslands,
     Pangaea,
     IslandPlates,
+    Terra,
 }
 
 impl FromStr for MapProfile {
@@ -22,8 +23,9 @@ impl FromStr for MapProfile {
             "continents-and-islands" => Ok(Self::ContinentsAndIslands),
             "pangaea" => Ok(Self::Pangaea),
             "island-plates" => Ok(Self::IslandPlates),
+            "terra" => Ok(Self::Terra),
             _ => Err(
-                "map profile must be continents, continents-and-islands, pangaea, or island-plates",
+                "map profile must be continents, continents-and-islands, pangaea, island-plates, or terra",
             ),
         }
     }
@@ -81,7 +83,37 @@ pub(super) fn generate_land_mask(
         MapProfile::ContinentsAndIslands => continents_and_islands(board, rng, adjustment),
         MapProfile::Pangaea => pangaea(board, rng, adjustment),
         MapProfile::IslandPlates => island_plates(board, rng, adjustment),
+        MapProfile::Terra => terra(board, rng, adjustment),
     }
+}
+
+pub(super) fn largest_landmass(board: &Board, land: &[bool]) -> Vec<bool> {
+    let mut unseen = land.to_vec();
+    let mut largest = Vec::new();
+    for start in board.ids() {
+        if !std::mem::take(&mut unseen[start.0 as usize]) {
+            continue;
+        }
+        let mut frontier = vec![start];
+        let mut component = Vec::new();
+        while let Some(plot) = frontier.pop() {
+            component.push(plot);
+            for neighbor in board.neighbors(plot) {
+                if std::mem::take(&mut unseen[neighbor.0 as usize]) {
+                    frontier.push(neighbor);
+                }
+            }
+        }
+        // The first component in plot order wins a size tie.
+        if component.len() > largest.len() {
+            largest = component;
+        }
+    }
+    let mut mainland = vec![false; land.len()];
+    for plot in largest {
+        mainland[plot.0 as usize] = true;
+    }
+    mainland
 }
 
 fn continents(width: u32, height: u32, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
@@ -271,6 +303,44 @@ fn continents_and_islands(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<
                 });
             }
         }
+    }
+    tiles.into_iter().map(|tile| tile == Tile::Land).collect()
+}
+
+fn terra(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
+    let (width, height) = (board.width, board.height);
+    let mut tiles = vec![Tile::Water; board.plots.len()];
+    let shift = rng.below(width).unwrap();
+    // Two seaways keep the landmasses separate even with horizontal wrap.
+    let channel_width = (width / 12).clamp(1, 4);
+    let land_width = width - 2 * channel_width;
+    let mainland_width = (2 * land_width).div_ceil(3);
+    let rows = 1..height - 1;
+    for (cols, is_mainland) in [
+        (0..mainland_width, true),
+        (mainland_width + channel_width..width - channel_width, false),
+    ] {
+        let span = cols.end - cols.start;
+        let y = height / 4 + rng.below(height / 2).unwrap();
+        let (x, density) = if is_mainland {
+            (cols.start + 1 + rng.below(span - 2).unwrap(), 80)
+        } else {
+            (cols.start + rng.below(span).unwrap(), 74)
+        };
+        let center = PlotId(y * width + (x + shift) % width);
+        let core = if is_mainland {
+            interior_core(board, center)
+        } else {
+            vec![center]
+        };
+        let targets = LandTargets::new(
+            span * (rows.end - rows.start),
+            density + rng.below(9).unwrap(),
+            adjustment,
+        );
+        grow_land(board, &mut tiles, rng, &core, targets, |p| {
+            cols.contains(&((p.0 % width + width - shift) % width)) && rows.contains(&(p.0 / width))
+        });
     }
     tiles.into_iter().map(|tile| tile == Tile::Land).collect()
 }

@@ -178,7 +178,12 @@ fn pick_city_states(
     Ok(pool)
 }
 
-fn place_ocean_starts(rules: &Ruleset, game: &mut Game, land_starts: &[PlotId]) {
+fn place_ocean_starts(
+    rules: &Ruleset,
+    game: &mut Game,
+    land_starts: &[PlotId],
+    mainland: Option<&[bool]>,
+) {
     use crate::civilization::traits::{Trait, has};
     let ocean_players: Vec<_> = game
         .players
@@ -211,7 +216,8 @@ fn place_ocean_starts(rules: &Ruleset, game: &mut Game, land_starts: &[PlotId]) 
     let mut steps = vec![u32::MAX; board.plots.len()];
     let mut frontier = VecDeque::new();
     for p in board.ids().filter(|&p| open(p)) {
-        if crate::query::is_passable_land(board.get(p).unwrap())
+        if mainland.is_none_or(|land| land[p.0 as usize])
+            && crate::query::is_passable_land(board.get(p).unwrap())
             && game
                 .cities
                 .iter()
@@ -450,11 +456,18 @@ pub fn new_game_with_roster(
     let mut starts: Vec<PlotId> = Vec::new();
     let offset = rng.map.below(area).unwrap();
     let preserve_coastline = config.map_profile != MapProfile::Continents;
-    for _ in 0..count {
+    let mainland = (config.map_profile == MapProfile::Terra)
+        .then(|| map_profiles::largest_landmass(&board, &mask));
+    for player_index in 0..count {
+        let eligible_land = if player_index < config.major_players {
+            mainland.as_deref()
+        } else {
+            None
+        };
         let mut best = None;
         for i in 0..area {
             let p = PlotId((i + offset) % area);
-            if starts.contains(&p) {
+            if eligible_land.is_some_and(|land| !land[p.0 as usize]) || starts.contains(&p) {
                 continue;
             }
             let t = board.get(p).unwrap();
@@ -484,7 +497,9 @@ pub fn new_game_with_roster(
             }
         }
         let p = best
-            .ok_or(if preserve_coastline {
+            .ok_or(if eligible_land.is_some() {
+                "unable to place separated Terra major starts on the largest landmass. Try a larger map, fewer major players, or a different seed."
+            } else if preserve_coastline {
                 "unable to place separated starts with all-land first rings for this map profile. Try a larger map, fewer players, or a different seed."
             } else {
                 "unable to place separated starts; use a larger map or different seed"
@@ -749,7 +764,7 @@ pub fn new_game_with_roster(
         config.major_players as usize,
         config.tribal_villages,
     );
-    place_ocean_starts(rules, &mut game, &starts);
+    place_ocean_starts(rules, &mut game, &starts, mainland.as_deref());
     let movement: Vec<_> = game
         .units
         .iter()
@@ -822,7 +837,7 @@ mod ocean_tests {
             // On an all-water map the only land is the occupied anchor, so it
             // cannot provide an unoccupied legal destination for the voyage.
             let before = serde_json::to_string(&custom).unwrap();
-            place_ocean_starts(&rules, &mut custom, &[anchor]);
+            place_ocean_starts(&rules, &mut custom, &[anchor], None);
             assert_eq!(serde_json::to_string(&custom).unwrap(), before);
         }
     }
@@ -873,7 +888,7 @@ mod ocean_tests {
             u.embarked = false;
         }
         let rng = game.rng.clone();
-        place_ocean_starts(&rules, &mut game, &[anchor]);
+        place_ocean_starts(&rules, &mut game, &[anchor], None);
         assert!(
             game.units
                 .iter()
@@ -881,7 +896,7 @@ mod ocean_tests {
         );
         let exit = game.board.neighbors(island)[0];
         game.board.set_cliff(island, exit, false);
-        place_ocean_starts(&rules, &mut game, &[anchor]);
+        place_ocean_starts(&rules, &mut game, &[anchor], None);
         assert!(
             game.units
                 .iter()
