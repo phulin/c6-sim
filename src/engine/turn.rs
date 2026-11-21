@@ -36,7 +36,9 @@ pub(super) fn advance_after_activation(
     } else {
         next
     };
-    let victory = crate::systems::victories(rules, game).into_iter().next();
+    let victory = crate::systems::victories_at_activation(rules, game, next)
+        .into_iter()
+        .next();
     if victory.is_some() || game.world.turn_limit_reached_without_score(game.turn) {
         game.active_player = next;
         game.world.winner = victory;

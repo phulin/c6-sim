@@ -1,6 +1,19 @@
 use super::*;
-/// All satisfied conditions in deterministic player/condition order.
+/// All satisfied conditions in deterministic player/condition order, independent of activation.
 pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
+    evaluate_victories(rules, game, None)
+}
+
+/// Diplomatic Victory is adjudicated only for the player whose activation is starting.
+pub(crate) fn victories_at_activation(
+    rules: &Ruleset,
+    game: &Game,
+    next: PlayerId,
+) -> Vec<Victory> {
+    evaluate_victories(rules, game, Some(next))
+}
+
+fn evaluate_victories(rules: &Ruleset, game: &Game, activating: Option<PlayerId>) -> Vec<Victory> {
     let enabled = |kind| game.world.victory_conditions.is_enabled(kind);
     let majors: Vec<_> = game
         .players
@@ -64,7 +77,10 @@ pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
         {
             won.push(VictoryKind::Religion);
         }
-        if enabled(VictoryKind::Diplomacy) && p.diplomatic_victory_points >= 20 {
+        if enabled(VictoryKind::Diplomacy)
+            && p.diplomatic_victory_points >= 20
+            && activating.is_none_or(|next| next == id)
+        {
             won.push(VictoryKind::Diplomacy);
         }
         for kind in won {

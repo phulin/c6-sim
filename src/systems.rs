@@ -9,6 +9,7 @@ pub use score::{ScoreBreakdown, score_breakdown};
 pub use state::*;
 pub use upkeep::{on_player_turn, on_round};
 pub use victory::victories;
+pub(crate) use victory::victories_at_activation;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaptureDisposition {
     Keep,

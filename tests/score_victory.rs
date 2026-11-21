@@ -544,7 +544,7 @@ fn no_turn_limit_disables_score_and_keeps_other_victories_after_turn_500() {
     let winner = summary.winner.unwrap();
     assert_eq!(
         (winner.player, winner.kind, winner.turn),
-        (A, VictoryKind::Diplomacy, 501)
+        (A, VictoryKind::Diplomacy, 502)
     );
 }
 
