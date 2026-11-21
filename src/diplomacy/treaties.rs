@@ -965,7 +965,12 @@ pub(super) fn expire_and_pay(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         // Directional grievance history is authoritative; legacy aggregate is empty.
         r.grievances = 0;
     }
-    super::border_expulsion::relocate(rules, game, &expired_access, &mut events);
+    super::border_expulsion::relocate(
+        rules,
+        game,
+        super::border_expulsion::AccessLoss::ExpiredAgreements(&expired_access),
+        &mut events,
+    );
     events
 }
 pub(super) fn align_city_state_wars(game: &mut Game) {

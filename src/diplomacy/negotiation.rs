@@ -1090,6 +1090,7 @@ pub fn on_game_event(
     event: &crate::engine::GameEvent,
 ) -> Vec<String> {
     use crate::engine::GameEvent;
+    let mut events = Vec::new();
     match event {
         GameEvent::CityFounded { actor, city } => {
             record_gossip(game, *actor, GossipKind::CityFounded { city: *city }, 1);
@@ -1163,15 +1164,31 @@ pub fn on_game_event(
             record_city_capture(game, *actor, *city, *previous_owner, false);
         }
         GameEvent::CityLiberated { actor, city } => record_city_liberation(game, *actor, *city),
-        GameEvent::ResearchCompleted { actor, key, civic } => record_gossip(
-            game,
-            *actor,
-            GossipKind::Research {
-                key: key.clone(),
-                civic: *civic,
-            },
-            3,
-        ),
+        GameEvent::ResearchCompleted { actor, key, civic } => {
+            record_gossip(
+                game,
+                *actor,
+                GossipKind::Research {
+                    key: key.clone(),
+                    civic: *civic,
+                },
+                3,
+            );
+            if *civic
+                && key == "early_empire"
+                && game
+                    .players
+                    .get(*actor)
+                    .is_some_and(|player| player.kind == PlayerKind::Major)
+            {
+                super::border_expulsion::relocate(
+                    rules,
+                    game,
+                    super::border_expulsion::AccessLoss::EarlyEmpire(*actor),
+                    &mut events,
+                );
+            }
+        }
         GameEvent::ProductionCompleted {
             actor,
             city,
@@ -1188,5 +1205,5 @@ pub fn on_game_event(
         ),
         _ => {}
     }
-    vec![]
+    events
 }

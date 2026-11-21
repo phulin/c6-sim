@@ -1463,6 +1463,146 @@ fn open_borders_terms() -> Terms {
 }
 
 #[test]
+fn early_empire_completion_enforces_the_researchers_borders_before_the_next_decision() {
+    use c6_sim::{
+        engine::{Command as EngineCommand, Error as EngineError, ResolutionPhase, Simulator},
+        query,
+        research::{self, ResearchKind},
+    };
+    use std::sync::Arc;
+
+    let rules = Arc::new(stock_ruleset());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 3,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let (owner, visitor, enemy) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|command| matches!(command, EngineCommand::FoundCity { .. }))
+        .unwrap();
+    sim.execute(owner, found).unwrap();
+    let city = sim.game.players.get(owner).unwrap().capital.unwrap();
+    let capital = sim.game.cities.get(city).unwrap();
+    let mut outskirts = capital
+        .territory
+        .iter()
+        .copied()
+        .filter(|&plot| plot != capital.plot);
+    let inside = outskirts.next().unwrap();
+    let religious_plot = outskirts.next().unwrap();
+    let enemy_plot = outskirts.next().unwrap();
+    let outside = sim
+        .game
+        .board
+        .neighbors(inside)
+        .into_iter()
+        .find(|&plot| sim.game.board.get(plot).unwrap().owner.is_none())
+        .unwrap();
+    for plot in [inside, religious_plot, enemy_plot, outside] {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.feature = None;
+        tile.hills = false;
+    }
+    let warrior = border_unit(&mut sim.game, visitor, inside.0, "warrior");
+    let missionary = border_unit(&mut sim.game, visitor, religious_plot.0, "missionary");
+    let invader = border_unit(&mut sim.game, enemy, enemy_plot.0, "warrior");
+    sim.game.diplomacy.relation_mut(owner, enemy).at_war = true;
+    let player = sim.game.players.get_mut(owner).unwrap();
+    player
+        .civics
+        .extend(["code_of_laws".into(), "foreign_trade".into()]);
+    let cost = research::remaining_cost(
+        &sim.rules,
+        &sim.game,
+        owner,
+        ResearchKind::Civic,
+        "early_empire",
+    )
+    .unwrap();
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .civic_research
+        .investments
+        .insert("early_empire".into(), cost - 1);
+    for command in [
+        EngineCommand::SetPolicies {
+            policies: vec!["discipline".into(), "urban_planning".into()],
+        },
+        EngineCommand::ChooseResearch {
+            technology: "pottery".into(),
+        },
+        EngineCommand::ChooseCivic {
+            civic: "early_empire".into(),
+        },
+        EngineCommand::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    ] {
+        sim.execute(owner, command).unwrap();
+    }
+    assert!(query::can_enter(&sim.rules, &sim.game, warrior, inside));
+    assert_eq!(sim.game.units.get(warrior).unwrap().plot, inside);
+    let rng = sim.game.rng.clone();
+
+    let report = sim.execute(owner, EngineCommand::EndTurn).unwrap();
+
+    assert_eq!(report.next_player, Some(visitor));
+    let completed = report
+        .events
+        .iter()
+        .position(|event| event == "Completed civic early_empire")
+        .unwrap();
+    assert!(
+        report.events[completed + 1..]
+            .iter()
+            .any(|event| event == "A unit was expelled after Early Empire closed the borders")
+    );
+    assert_eq!(sim.game.rng, rng);
+    assert_eq!(sim.game.units.get(missionary).unwrap().plot, religious_plot);
+    assert_eq!(sim.game.units.get(invader).unwrap().plot, enemy_plot);
+    let frame = sim.decision_frame().unwrap();
+    assert_eq!(frame.player(), visitor);
+    assert!(!frame.observation().known_players[&owner].open_borders);
+    assert!(d::has_open_borders(&sim.rules, &sim.game, visitor, owner));
+    assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
+    assert!(sim.game.flow.pending_events.is_empty());
+    let position = frame
+        .observation()
+        .units
+        .iter()
+        .find_map(|(id, unit)| (*id == warrior).then_some(unit.plot))
+        .unwrap();
+    assert_eq!(sim.game.board.distance(position, inside), Some(1));
+    assert_ne!(sim.game.board.get(position).unwrap().owner, Some(owner));
+    let reentry = EngineCommand::MoveUnit {
+        unit: warrior,
+        to: inside,
+    };
+    assert!(!frame.action_space().contains(&reentry));
+    assert!(matches!(
+        sim.validate(visitor, &reentry),
+        Err(EngineError::Invalid(reason)) if reason == "destination is impassable, closed, or occupied"
+    ));
+}
+
+#[test]
 fn open_borders_expiry_is_directional_with_wrapped_stable_landing_slots() {
     let (rules, mut game) = border_expiry_fixture();
     let (owner, visitor) = (PlayerId(0), PlayerId(1));

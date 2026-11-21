@@ -8,22 +8,44 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
-/// Resolve ordinary expiration after all grants for this round have been removed.
+pub(super) enum AccessLoss<'a> {
+    ExpiredAgreements(&'a BTreeSet<(PlayerId, PlayerId)>),
+    EarlyEmpire(PlayerId),
+}
+
+impl AccessLoss<'_> {
+    fn affects(&self, owner: PlayerId, visitor: PlayerId) -> bool {
+        match self {
+            Self::ExpiredAgreements(grants) => grants.contains(&(owner, visitor)),
+            Self::EarlyEmpire(border_owner) => owner == *border_owner && visitor != owner,
+        }
+    }
+}
+
+/// Resolve displacement after the change to border access takes effect.
 pub(super) fn relocate(
     rules: &Ruleset,
     game: &mut Game,
-    expired_access: &BTreeSet<(PlayerId, PlayerId)>,
+    loss: AccessLoss<'_>,
     events: &mut Vec<String>,
 ) {
-    if expired_access.is_empty() {
-        return;
-    }
+    let (expelled, blocked) = match loss {
+        AccessLoss::ExpiredAgreements(grants) if grants.is_empty() => return,
+        AccessLoss::ExpiredAgreements(_) => (
+            "A unit was expelled after Open Borders expired",
+            "Open Borders expired with no legal tile for a displaced unit",
+        ),
+        AccessLoss::EarlyEmpire(_) => (
+            "A unit was expelled after Early Empire closed the borders",
+            "Early Empire closed the borders with no legal tile for a displaced unit",
+        ),
+    };
     let mut displaced: BTreeSet<_> = game
         .units
         .iter()
         .filter_map(|(id, unit)| {
             let owner = game.board.get(unit.plot)?.owner?;
-            (expired_access.contains(&(owner, unit.owner))
+            (loss.affects(owner, unit.owner)
                 && unit.hp > 0
                 && crate::unit_orders::has_route_domain(rules, unit)
                 && !crate::trade::is_active_trader(game, id)
@@ -49,8 +71,9 @@ pub(super) fn relocate(
                 .then_some((embarked, peer_embarked))
             })
         {
-            moved_carrier |= relocate_unit(rules, game, id, plot, embarked, events);
-            moved_carrier |= relocate_unit(rules, game, peer, plot, peer_embarked, events);
+            moved_carrier |= relocate_unit(rules, game, id, plot, embarked);
+            moved_carrier |= relocate_unit(rules, game, peer, plot, peer_embarked);
+            events.extend([expelled.to_owned(), expelled.to_owned()]);
             displaced.remove(&peer);
         } else if let Some((plot, embarked)) =
             nearest(game, origin, |plot| legal_landing(rules, game, id, plot))
@@ -58,9 +81,10 @@ pub(super) fn relocate(
             if tactics::escort(game, id).is_some() {
                 tactics::detach_unit(rules, game, id);
             }
-            moved_carrier |= relocate_unit(rules, game, id, plot, embarked, events);
+            moved_carrier |= relocate_unit(rules, game, id, plot, embarked);
+            events.push(expelled.into());
         } else {
-            events.push("Open Borders expired with no legal tile for a displaced unit".into());
+            events.push(blocked.into());
         }
     }
     if moved_carrier {
@@ -167,12 +191,10 @@ fn relocate_unit(
     id: UnitId,
     plot: PlotId,
     embarked: bool,
-    events: &mut Vec<String>,
 ) -> bool {
     let unit = game.units.get_mut(id).unwrap();
     unit.plot = plot;
     unit.embarked = embarked;
     unit.mark_activity();
-    events.push("A unit was expelled after Open Borders expired".into());
     rules.units[&unit.kind].class == UnitClass::NavalCarrier
 }
