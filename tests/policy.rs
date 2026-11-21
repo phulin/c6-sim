@@ -38,6 +38,7 @@ fn observation(kind: PlayerKind) -> Observation {
         expedition_speed: None,
         turn: 1,
         victory_conditions: Default::default(),
+        difficulty: None,
         turn_limit: None,
         width: 12,
         height: 8,
