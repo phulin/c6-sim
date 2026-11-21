@@ -28,11 +28,10 @@ Skipped kinds receive no acquisition hook, payment, event or quest completion.
 Only an exact final-kind TrainUnit request completes; failed funding preserves all
 state, RNG and pending requests. Snapshots need no additional serialized field.
 
-Training hard stops remain separate. They do not remove existing field units or
-block their traversal. This does not change predecessor training/purchase
-availability, one-edge production migration, historical production receipts, quest
-offer generation or any unique ability. Resource-sensitive successor suppression
-for new acquisition remains unsupported.
+Training and purchasing use separate [unit availability rules](unit-availability.md),
+including explicit hard stops and strategic affordability of successors. Existing
+field units survive and can follow the upgrade rules above. Production migration,
+historical payments and quest offers use their own lifecycle rules.
 
 ## Evidence and limits
 

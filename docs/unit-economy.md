@@ -40,7 +40,7 @@ resource and maintenance rules](https://civilization.fandom.com/wiki/Unit_%28Civ
 
 [Unit availability](unit-availability.md) applies editable technology/civic hard
 stops to new training and purchases independently of funds and strategic stock.
-Existing field units and their separate upgrade rules survive. Research-sensitive
-soft suppression remains unsupported; queued successor migration retains the
-existing approximate payment profile and clears only unavailable selections when
-migration cannot proceed, preserving historical investment and payments.
+New military orders give way to recruitable successors when strategic stock can
+pay the successor's acquisition cost for that formation rank. Existing field
+units use separate upgrade rules. Banked production retains its investment and
+historical payment, and active production uses the one-edge migration profile.
