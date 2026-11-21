@@ -10,7 +10,7 @@ cargo test --locked --doc
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-Install [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/) first. CI installs a prebuilt nextest binary from the 0.9 series. Nextest runs unit, integration and example test targets in parallel; it does not run doctests, so keep the separate Cargo doctest command. Clippy continues to check all targets. The test profile uses `opt-level = 1`, retaining debug assertions and overflow checks while accelerating simulation-heavy tests. The first build after a profile change recompiles test artifacts; report compilation separately from test execution.
+Install [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/) first. CI installs a prebuilt nextest binary from the 0.9 series. Nextest runs unit, integration and example test targets in parallel; it does not run doctests, so keep the separate Cargo doctest command. Clippy continues to check all targets. The test profile uses `opt-level = 1`, retaining debug assertions and overflow checks while accelerating simulation-heavy tests. It uses `debug = "line-tables-only"` to reduce test binary size while preserving source locations in panic backtraces. The first build after a profile change recompiles test artifacts; report compilation separately from test execution.
 
 For focused iteration and comparable execution timings:
 

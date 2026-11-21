@@ -74,7 +74,7 @@ cargo test --locked --doc
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-Install [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/) before running the checks. The test profile uses optimization level 1. Nextest runs unit, integration and example test targets; Cargo runs doctests separately.
+Install [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/) before running the checks. The test profile uses optimization level 1 and line-table debug information to keep test binaries smaller and preserve source locations in panic backtraces. Nextest runs unit, integration and example test targets; Cargo runs doctests separately.
 
 No proprietary binaries, private repositories, game installation or native oracle are required. CI runs these checks on Ubuntu. Format only files you own with `rustfmt --edition 2024 --config skip_children=true path/to/file.rs`; do not run workspace-wide formatting in a shared checkout.
 
