@@ -217,6 +217,43 @@ Median elapsed time fell by 60–90% across these fixtures. Other development
 builds were running on the host, which widened timing ranges. Observation
 construction and the rest of decision enumeration were outside the timed region.
 
+## Trade order discovery
+
+```sh
+cargo build --release --example query_bench
+taskset -c 7 target/release/examples/query_bench 8 --trade
+```
+
+The probe times the trade observation on a fully known 64×40 synthetic board
+with seed 42.
+The 24-city cases include domestic and foreign destinations both within and
+beyond range. The coastal board adds a sea channel, Shipbuilding and trading
+posts on the opposite bank. The two-city case has one foreign destination six
+tiles from the origin. Each row includes a checksum of the complete serialized
+order list.
+
+Trade discovery reuses the observation's capacity and computes order choices once
+per eligible origin. The shared reachability search retains the greatest
+remaining range per plot and domain. It checks remaining candidates individually
+when a destination-only port could open another path. Checked commands and
+previews use the deterministic weighted itinerary search.
+
+On 2026-11-21, baseline `20b9d24` and the updated release build each ran three
+times on the same pinned AMD EPYC 7642 vCPU with rustc 1.98.1.
+The complete list counts and ordered checksums matched across all runs.
+
+| Board | Cities | Traders | Origins | Orders | Ordered checksum | Baseline µs, median (range) | Updated µs, median (range) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Land | 24 | 0 | 0 | 0 | `09612b07b5ecb5a5` | 9.33 (9.23–9.39) | 1.23 (1.21–2.70) |
+| Land | 2 | 1 | 1 | 1 | `f06b663eeed69fdc` | 2,004 (1,748–2,246) | 71 (54–105) |
+| Land | 24 | 1 | 1 | 19 | `28515701c844390a` | 171,908 (154,201–187,039) | 329 (329–577) |
+| Land | 24 | 3 | 1 | 57 | `ed76c172c0fa1937` | 416,173 (398,054–473,150) | 331 (323–579) |
+| Land | 24 | 3 | 3 | 60 | `4adf9660f9e424c9` | 358,432 (341,698–441,479) | 1,123 (1,039–1,778) |
+| Coastal | 24 | 1 | 1 | 28 | `3b08f1cd607b3d84` | 683,321 (518,884–879,214) | 1,061 (1,031–1,730) |
+
+Concurrent development builds widened the timing ranges. These timings cover
+only the trade observation.
+
 ## Review and next measurements
 
 - Legal-command enumeration constructs and validates production, placement,

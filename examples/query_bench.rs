@@ -4,11 +4,13 @@ use c6_sim::{
     action_space::ActionFamily,
     content::stock_ruleset,
     engine::{Command, Simulator},
-    model::{PlayerKind, Unit},
+    hex::Board,
+    ids::{PlayerId, PlotId},
+    model::{City, PlayerKind, Plot, Terrain, Unit},
     query::construction::observed_production_options,
     rules::Ruleset,
     setup::{GameConfig, new_game},
-    tactics,
+    tactics, trade,
     visibility::{observe, observe_with_rules, refresh_visibility},
 };
 use std::{hint::black_box, sync::Arc, time::Instant};
@@ -22,6 +24,123 @@ fn micros(iterations: u32, mut operation: impl FnMut()) -> f64 {
         operation();
     }
     started.elapsed().as_secs_f64() * 1e6 / f64::from(iterations)
+}
+
+fn trade_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    println!("board,cities,traders,origins,orders,ordered_checksum,trade_us");
+    for (coastal, nearby_only, origins) in [
+        (false, false, &[][..]),
+        (false, true, &[1][..]),
+        (false, false, &[1][..]),
+        (false, false, &[1, 1, 1][..]),
+        (false, false, &[1, 2, 9][..]),
+        (true, false, &[2][..]),
+    ] {
+        let mut game = new_game(
+            rules,
+            GameConfig {
+                seed: 42,
+                width: 64,
+                height: 40,
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )?;
+        game.board = Board::new(64, 40, false, Plot::default());
+        game.units = Default::default();
+        for (_, player) in game.players.iter_mut() {
+            player.civilization = "rome".into();
+            player.leader = "trajan".into();
+            player.units.clear();
+            player.known_cliff_edges.clear();
+        }
+        let mut cities = Vec::new();
+        for (row, y) in [8, 17, 26].into_iter().enumerate() {
+            for (col, x) in [16, 22, 28, 40, 46, 52, 58, 63].into_iter().enumerate() {
+                if nearby_only && (row != 0 || col > 1) {
+                    continue;
+                }
+                let owner = if col % 3 == 0 { rival } else { actor };
+                let plot = PlotId(y * 64 + x);
+                let city = game.cities.insert(City {
+                    owner,
+                    plot,
+                    population: 5,
+                    ..City::default()
+                });
+                cities.push(city);
+                let tile = game.board.get_mut(plot).unwrap();
+                tile.city = Some(city);
+                tile.owner = Some(owner);
+                game.players.get_mut(owner).unwrap().cities.push(city);
+                if coastal && col == 3 {
+                    game.systems
+                        .trade
+                        .trading_posts
+                        .entry(city)
+                        .or_default()
+                        .insert(actor);
+                }
+            }
+        }
+        for (i, tile) in game.board.plots.iter_mut().enumerate() {
+            if coastal && (29..40).contains(&(i % 64)) {
+                tile.terrain = Terrain::Coast;
+            } else {
+                tile.hills = i % 7 == 0;
+            }
+        }
+        let player = game.players.get_mut(actor).unwrap();
+        player.met.insert(rival);
+        player.civics.insert("foreign_trade".into());
+        player.technologies.insert("shipbuilding".into());
+        player.visible = game.board.ids().collect();
+        player.discovered = player.visible.clone();
+        player.known_plots = game
+            .board
+            .ids()
+            .map(|plot| (plot, game.board.get(plot).unwrap().clone()))
+            .collect();
+        for &origin in origins {
+            let city = game.cities.get(cities[origin]).unwrap();
+            assert_eq!(city.owner, actor);
+            let id = game.units.insert(Unit {
+                owner: actor,
+                kind: "trader".into(),
+                plot: city.plot,
+                movement: c6_sim::MovementPoints::from_whole(2),
+                ..Unit::default()
+            });
+            player.units.push(id);
+        }
+        let orders = trade::observe(rules, &game, actor)
+            .available_orders
+            .unwrap();
+        let checksum = serde_json::to_vec(&orders)?
+            .into_iter()
+            .fold(0xcbf29ce484222325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            });
+        let time = micros(iterations, || {
+            black_box(trade::observe(rules, &game, actor));
+        });
+        let origin_count = origins
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        println!(
+            "{},{},{},{origin_count},{},{checksum:016x},{time:.3}",
+            if coastal { "coastal" } else { "land" },
+            cities.len(),
+            origins.len(),
+            orders.len()
+        );
+    }
+    Ok(())
 }
 
 fn construction_probe(
@@ -149,6 +268,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rules = Arc::new(stock_ruleset());
     if std::env::args().any(|arg| arg == "--construction") {
         return construction_probe(rules, iterations);
+    }
+    if std::env::args().any(|arg| arg == "--trade") {
+        return trade_probe(&rules, iterations);
     }
     println!(
         "width,height,added_units,total_units,known_tiles,legal_commands,decision_us,observe_us,refresh_us,snapshot_us{}",

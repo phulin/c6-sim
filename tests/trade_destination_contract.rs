@@ -436,6 +436,98 @@ fn roster_entries_do_not_grant_permission_over_foreign_or_missing_units() {
 }
 
 #[test]
+fn shared_origin_menus_preserve_roster_order_and_endpoint_knowledge() {
+    let (r, mut g, origin, far, trader) = fixture(35);
+    let actor = PlayerId(0);
+    let relay = city(&mut g, actor, PlotId(14));
+    let hidden = city(&mut g, actor, PlotId(28));
+    trade::establish_post(&r, &mut g, relay, actor);
+    trade::establish_post(&r, &mut g, hidden, actor);
+    let same_origin = g.units.insert(g.units.get(trader).unwrap().clone());
+    let other_origin = g.units.insert(Unit {
+        plot: PlotId(14),
+        ..g.units.get(trader).unwrap().clone()
+    });
+    let player = g.players.get_mut(actor).unwrap();
+    player.units = vec![same_origin, other_origin, trader];
+    player.cities = vec![origin, relay, far, hidden];
+    player.visible.remove(&PlotId(28));
+    player.discovered.remove(&PlotId(28));
+
+    let mut expected = Vec::new();
+    for trader in player.units.clone() {
+        for destination in [origin, far, relay, hidden] {
+            let order = Command::Establish {
+                trader,
+                destination,
+            };
+            if trade::validate(&r, &g, actor, &order).is_ok() {
+                expected.push(order);
+            }
+        }
+        for city in [origin, relay, far, hidden] {
+            let order = Command::ChangeOrigin { trader, city };
+            if trade::validate(&r, &g, actor, &order).is_ok() {
+                expected.push(order);
+            }
+        }
+    }
+    assert!(expected.contains(&Command::Establish {
+        trader,
+        destination: hidden,
+    }));
+    assert!(!expected.contains(&Command::Establish {
+        trader,
+        destination: far,
+    }));
+    assert_eq!(
+        trade::observe(&r, &g, actor).available_orders.unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn destination_port_permission_does_not_extend_to_other_cities() {
+    let (r, mut g, _, harbor_city, trader) = fixture(14);
+    let actor = PlayerId(0);
+    let other_city = city(&mut g, PlayerId(1), PlotId(12));
+    let remembered = g.board.get(PlotId(12)).unwrap().clone();
+    for x in 1..10 {
+        g.board.get_mut(PlotId(x)).unwrap().terrain = Terrain::Coast;
+    }
+    let player = g.players.get_mut(actor).unwrap();
+    player.known_plots.insert(PlotId(12), remembered);
+    player.technologies.insert("shipbuilding".into());
+    let harbor = g.districts.insert(District {
+        city: harbor_city,
+        kind: "harbor".into(),
+        plot: PlotId(9),
+        ..Default::default()
+    });
+    g.board.get_mut(PlotId(9)).unwrap().district = Some(harbor);
+    let establish = |destination| Command::Establish {
+        trader,
+        destination,
+    };
+    let harbor_order = establish(harbor_city);
+    let other_order = establish(other_city);
+    let menu = |g: &Game| trade::observe(&r, g, actor).available_orders.unwrap();
+    assert!(trade::validate(&r, &g, actor, &harbor_order).is_ok());
+    assert!(trade::validate(&r, &g, actor, &other_order).is_err());
+    assert!(menu(&g).contains(&harbor_order));
+    assert!(!menu(&g).contains(&other_order));
+
+    // The remote Harbor can switch modes for both routes if its city has
+    // an owned trading post, but it supplies no passage while pillaged.
+    trade::establish_post(&r, &mut g, harbor_city, actor);
+    assert!(menu(&g).contains(&harbor_order));
+    assert!(menu(&g).contains(&other_order));
+    g.districts.get_mut(harbor).unwrap().pillaged = true;
+    assert!(!menu(&g).contains(&harbor_order));
+    assert!(!menu(&g).contains(&other_order));
+}
+
+#[test]
 fn stale_offered_establish_orders_reject_without_state_or_rng_changes() {
     let (r, g, origin, destination, trader) = fixture(5);
     let order = command(trader, destination);

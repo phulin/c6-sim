@@ -1,6 +1,6 @@
 use super::*;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 fn water(game: &Game, plot: PlotId) -> bool {
     game.board
         .get(plot)
@@ -32,15 +32,27 @@ fn port_city(rules: &Ruleset, game: &Game, plot: PlotId) -> Option<CityId> {
                 .flatten()
         })
 }
-fn modes(rules: &Ruleset, game: &Game, plot: PlotId) -> Vec<bool> {
+fn modes(rules: &Ruleset, game: &Game, plot: PlotId) -> &'static [bool] {
     if crate::bridges::deck(rules, game, plot) {
-        vec![false, true]
+        &[false, true]
     } else if water(game, plot) {
-        vec![true]
+        &[true]
     } else if crate::canals::naval_passage(rules, game, plot) {
-        vec![false, true]
+        &[false, true]
     } else {
-        vec![false]
+        &[false]
+    }
+}
+enum StepAccess {
+    Open,
+    Destination(CityId),
+}
+impl StepAccess {
+    fn allows(&self, to: CityId) -> bool {
+        match *self {
+            Self::Open => true,
+            Self::Destination(city) => city == to,
+        }
     }
 }
 pub(super) fn step_allowed(
@@ -49,20 +61,30 @@ pub(super) fn step_allowed(
     actor: PlayerId,
     from: CityId,
     to: CityId,
+    current: (PlotId, bool),
+    next: (PlotId, bool),
+) -> bool {
+    step_access(rules, game, actor, from, current, next).is_some_and(|access| access.allows(to))
+}
+fn step_access(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    from: CityId,
     (current, current_sea): (PlotId, bool),
     (next, sea): (PlotId, bool),
-) -> bool {
+) -> Option<StepAccess> {
     if !modes(rules, game, current).contains(&current_sea)
         || !modes(rules, game, next).contains(&sea)
     {
-        return false;
+        return None;
     }
     if !current_sea
         && !sea
         && (water(game, current) || water(game, next))
         && !crate::bridges::land_edge(rules, game, current, next)
     {
-        return false;
+        return None;
     }
     // The deck is not an embarkation port for a route.
     if current_sea != sea
@@ -70,29 +92,25 @@ pub(super) fn step_allowed(
         && game.board.get(current).is_none_or(|p| p.city.is_none())
         && game.board.get(next).is_none_or(|p| p.city.is_none())
     {
-        return false;
+        return None;
     }
-    let Some(tile) = game.board.get(next) else {
-        return false;
-    };
-    let Some(player) = game.players.get(actor) else {
-        return false;
-    };
+    let tile = game.board.get(next)?;
+    let player = game.players.get(actor)?;
     if tile.terrain == Terrain::Mountain && !crate::movement::tunnel_portal(tile) {
-        return false;
+        return None;
     }
     if sea
         && player.civilization != "portugal"
         && !player.technologies.contains("celestial_navigation")
         && !player.technologies.contains("shipbuilding")
     {
-        return false;
+        return None;
     }
     if tile.terrain == Terrain::Ocean && !player.technologies.contains("cartography") {
-        return false;
+        return None;
     }
     if current_sea && sea && !crate::canals::naval_edge(rules, game, current, next) {
-        return false;
+        return None;
     }
     if current_sea != sea {
         if (crate::canals::naval_passage(rules, game, current)
@@ -100,7 +118,7 @@ pub(super) fn step_allowed(
             && game.board.get(current).is_none_or(|p| p.city.is_none())
             && tile.city.is_none()
         {
-            return false;
+            return None;
         }
         // Crossing an interior Canal/Panama tile is not a new embarkation port
         // or a fresh range leg. Land traders may still cross its surface.
@@ -110,21 +128,48 @@ pub(super) fn step_allowed(
             && current_tile.city.is_none()
             && tile.city.is_none()
         {
-            return false;
+            return None;
         }
         if (current_sea && crate::canals::naval_passage(rules, game, current)
             || sea && crate::canals::naval_passage(rules, game, next))
             && !crate::canals::naval_edge(rules, game, current, next)
         {
-            return false;
+            return None;
         }
 
-        let port = port_city(rules, game, current).or_else(|| port_city(rules, game, next));
-        if !port.is_some_and(|city| city == from || city == to || has_post(game, city, actor)) {
-            return false;
+        let port = port_city(rules, game, current).or_else(|| port_city(rules, game, next))?;
+        if port != from && !has_post(game, port, actor) {
+            return Some(StepAccess::Destination(port));
         }
     }
-    true
+    Some(StepAccess::Open)
+}
+fn range_capacity(rules: &Ruleset, game: &Game, actor: PlayerId, player: &Player) -> [u8; 2] {
+    let portuguese = player.civilization == "portugal";
+    let extra: u8 = crate::ordinary_content::wonder_effects(rules, game, actor)
+        .filter_map(|(_, _, e)| {
+            if let crate::ordinary_content::WonderEffect::TradeRange(n) = e {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .sum::<i32>()
+        .clamp(0, 100) as u8;
+    [15 + extra, if portuguese { 45 + extra } else { 30 + extra }]
+}
+fn remaining_range(
+    game: &Game,
+    actor: PlayerId,
+    tile: &Plot,
+    remaining: u8,
+    switching: bool,
+    capacity: u8,
+) -> Option<u8> {
+    let available = if switching { capacity } else { remaining };
+    let spent = available.checked_sub(1)?;
+    let post = tile.city.is_some_and(|city| has_post(game, city, actor));
+    Some(if post { capacity } else { spent })
 }
 /// Shortest deterministic path, with domain-specific range reset at owned trading posts.
 /// Range state is part of pathfinding; reaching a tile by a shorter exhausted leg
@@ -138,20 +183,12 @@ pub fn find_itinerary(
 ) -> Option<Itinerary> {
     let player = game.players.get(actor)?;
     let start = game.cities.get(from)?.plot;
-    let goal = game.cities.get(to)?.plot;
-    let portuguese = player.civilization == "portugal";
+    let destination = game.cities.get(to)?;
+    let goal = destination.plot;
+    let foreign = destination.owner != actor;
+    let capacities = range_capacity(rules, game, actor, player);
     type Node = (PlotId, bool, u8);
-    let extra: u8 = crate::ordinary_content::wonder_effects(rules, game, actor)
-        .filter_map(|(_, _, e)| {
-            if let crate::ordinary_content::WonderEffect::TradeRange(n) = e {
-                Some(n)
-            } else {
-                None
-            }
-        })
-        .sum::<i32>()
-        .clamp(0, 100) as u8;
-    let first = (start, false, 15 + extra);
+    let first = (start, false, capacities[0]);
     let mut queue = BinaryHeap::from([Reverse((0_u32, first))]);
     let mut costs = BTreeMap::from([(first, 0_u32)]);
     let mut previous: BTreeMap<Node, Option<Node>> = BTreeMap::from([(first, None)]);
@@ -181,33 +218,24 @@ pub fn find_itinerary(
                 continue;
             }
             let tunnel = crate::movement::tunnel_portal(tile);
-            for next_sea in modes(rules, game, next) {
+            for &next_sea in modes(rules, game, next) {
                 if crate::cliffs::known_surface_blocked(game, actor, plot, next, sea, next_sea) {
                     continue;
                 }
                 if !step_allowed(rules, game, actor, from, to, (plot, sea), (next, next_sea)) {
                     continue;
                 }
-                let switch = sea != next_sea;
-                let post = tile.city.is_some_and(|city| {
-                    game.systems
-                        .trade
-                        .trading_posts
-                        .get(&city)
-                        .is_some_and(|owners| owners.contains(&actor))
-                });
-                let capacity = if next_sea {
-                    if portuguese { 45 + extra } else { 30 + extra }
-                } else {
-                    15 + extra
-                };
-                let available = if switch { capacity } else { remaining };
-                if available == 0 {
+                let Some(budget) = remaining_range(
+                    game,
+                    actor,
+                    tile,
+                    remaining,
+                    sea != next_sea,
+                    capacities[usize::from(next_sea)],
+                ) else {
                     continue;
-                }
-                let budget = if post { capacity } else { available - 1 };
+                };
                 let state = (next, next_sea, budget);
-                let foreign = game.cities.get(to).is_some_and(|c| c.owner != actor);
                 let step = if tile.road.exists()
                     || !next_sea && crate::bridges::land_edge(rules, game, plot, next)
                     || foreign && (next_sea || tunnel)
@@ -235,6 +263,113 @@ pub fn find_itinerary(
         }
     }
     None
+}
+
+/// Route menus only need existence. Explore common edges from the origin
+/// once, retaining the largest remaining range per plot and domain. Every
+/// legal continuation from a smaller range is also legal from a larger one.
+pub(super) fn reachable_destinations(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    from: CityId,
+    destinations: &[CityId],
+) -> BTreeSet<CityId> {
+    if destinations.is_empty() {
+        return BTreeSet::new();
+    }
+    let (Some(player), Some(origin)) = (game.players.get(actor), game.cities.get(from)) else {
+        return BTreeSet::new();
+    };
+    let start = origin.plot;
+    if game.board.get(start).is_none()
+        || u64::from(game.board.width) * u64::from(game.board.height)
+            != game.board.plots.len() as u64
+    {
+        return destinations
+            .iter()
+            .copied()
+            .filter(|&to| find_itinerary(rules, game, actor, from, to).is_some())
+            .collect();
+    }
+    let capacities = range_capacity(rules, game, actor, player);
+    let mut goals: BTreeMap<PlotId, Vec<CityId>> = BTreeMap::new();
+    for &to in destinations {
+        if let Some(city) = game.cities.get(to) {
+            goals.entry(city.plot).or_default().push(to);
+        }
+    }
+    let mut reached = BTreeSet::new();
+    let mut ports = BTreeSet::new();
+    let mut best = vec![[None; 2]; game.board.plots.len()];
+    best[start.0 as usize][0] = Some(capacities[0]);
+    let mut queue = VecDeque::from([(start, false, capacities[0])]);
+    while let Some((plot, sea, remaining)) = queue.pop_front() {
+        if best[plot.0 as usize][usize::from(sea)] != Some(remaining) {
+            continue;
+        }
+        if let Some(cities) = goals.get(&plot) {
+            reached.extend(cities);
+        }
+        if reached.len() == destinations.len() {
+            return reached;
+        }
+        for next in game.board.neighbors(plot) {
+            let discovered = player.discovered.contains(&next);
+            let next_goals = goals.get(&next);
+            if !discovered && next_goals.is_none() {
+                continue;
+            }
+            let tile = &game.board.plots[next.0 as usize];
+            for &next_sea in modes(rules, game, next) {
+                let domain = usize::from(next_sea);
+                let Some(budget) = remaining_range(
+                    game,
+                    actor,
+                    tile,
+                    remaining,
+                    sea != next_sea,
+                    capacities[domain],
+                ) else {
+                    continue;
+                };
+                let prior = &mut best[next.0 as usize][domain];
+                if *prior >= Some(budget)
+                    || crate::cliffs::known_surface_blocked(game, actor, plot, next, sea, next_sea)
+                {
+                    continue;
+                }
+                let Some(access) =
+                    step_access(rules, game, actor, from, (plot, sea), (next, next_sea))
+                else {
+                    continue;
+                };
+                if discovered && matches!(access, StepAccess::Open) {
+                    *prior = Some(budget);
+                    queue.push_back((next, next_sea, budget));
+                    continue;
+                }
+                // An undiscovered goal can only be entered for its own route.
+                if let Some(cities) = next_goals {
+                    reached.extend(cities.iter().copied().filter(|&to| access.allows(to)));
+                }
+                if discovered && let StepAccess::Destination(port) = access {
+                    ports.insert(port);
+                }
+            }
+        }
+    }
+    // A destination-only port can be away from its city center. Any path
+    // using one must first leave the common search via a recorded edge.
+    for &to in destinations {
+        if !reached.contains(&to)
+            && ports.contains(&to)
+            && find_itinerary(rules, game, actor, from, to).is_some()
+        {
+            reached.insert(to);
+        }
+    }
+    reached
 }
 
 /// Compatibility projection of the same domain-aware itinerary search.
