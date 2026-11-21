@@ -522,9 +522,20 @@ fn babylon_discovers_unselected_technology_without_moving_other_work() {
 fn civic_overflow_remains_a_decision_and_counts_only_when_spent() {
     let mut sim = simulator();
     let actor = sim.game.active_player;
-    let code_cost = sim.rules.civics["code_of_laws"].cost;
-    let foreign_cost = sim.rules.civics["foreign_trade"].cost;
-    let total = code_cost + foreign_cost + 137;
+    let civics = ["code_of_laws", "foreign_trade"];
+    let remaining: i32 = civics
+        .iter()
+        .map(|key| research::remaining_cost(&sim.rules, &sim.game, actor, Civic, key).unwrap())
+        .sum();
+    let opening_culture = sim
+        .game
+        .systems
+        .culture
+        .lifetime_culture
+        .get(&actor)
+        .copied()
+        .unwrap_or(0);
+    let total = remaining + 137;
     research::credit_income(&sim.rules, &mut sim.game, actor, Civic, total).unwrap();
     assert_eq!(
         sim.game
@@ -534,21 +545,21 @@ fn civic_overflow_remains_a_decision_and_counts_only_when_spent() {
             .get(&actor)
             .copied()
             .unwrap_or(0),
-        0
+        opening_culture
     );
 
-    for key in ["code_of_laws", "foreign_trade"] {
+    for key in civics {
         research::select(&sim.rules, &mut sim.game, actor, Civic, key.into()).unwrap();
         let player = sim.game.players.get(actor).unwrap();
         assert!(player.civics.contains(key));
         assert!(player.civic_research.selected.is_none());
-        assert!(player.civic_research.investments.is_empty());
+        assert_eq!(player.civic_research.invested(key), 0);
     }
     let player = sim.game.players.get(actor).unwrap();
     assert_eq!(player.civic_research.overflow, 137);
     assert_eq!(
         sim.game.systems.culture.lifetime_culture[&actor],
-        i64::from(total - 137),
+        opening_culture + i64::from(remaining),
     );
 }
 

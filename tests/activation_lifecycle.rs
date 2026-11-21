@@ -1,5 +1,7 @@
 use c6_sim::{
-    engine::{AttackTarget, Command, ResolutionPhase, Simulator},
+    civilization::CivilizationSelection,
+    engine::{AttackTarget, Command, Obligation, ResolutionPhase, Simulator},
+    geography::Discovery,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{PlayerKind, Production, Terrain, Unit},
     ordinary_content::{PendingUnitGrant, pending_unit_grants},
@@ -53,6 +55,79 @@ fn add_ship(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> U
     });
     sim.game.players.get_mut(owner).unwrap().units.push(id);
     id
+}
+
+#[test]
+fn opening_discovery_credits_foreign_trade_before_any_command() {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            seed: 5,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = PlayerId(0);
+    let frame = sim.decision_frame().unwrap();
+    assert_eq!((frame.turn(), frame.player()), (1, actor));
+    let opening = frame.observation();
+    assert!(opening.geography.discoveries.iter().any(|discovery| {
+        matches!(discovery, Discovery::Continent { player, foreign: true, .. } if *player == actor)
+    }));
+    assert!(opening.player.boosted_civics.contains("foreign_trade"));
+    let credit = opening.player.civic_research.investments["foreign_trade"];
+    assert_eq!(credit, 1_600);
+    assert!(opening.pending_obligations.contains(&Obligation::Civic));
+    assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
+    assert!(sim.game.flow.pending_events.is_empty());
+
+    let unit = opening.player.units[0];
+    let discoveries = sim.game.systems.geography.discoveries.clone();
+    let rng = sim.game.rng.clone();
+    let report = sim.execute(actor, Command::SkipUnit { unit }).unwrap();
+    assert!(
+        !report
+            .events
+            .iter()
+            .any(|event| event == "Research boost: foreign_trade")
+    );
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(player.civic_research.investments["foreign_trade"], credit);
+    assert_eq!(sim.game.systems.geography.discoveries, discoveries);
+    assert_eq!(sim.game.rng, rng);
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(resumed.snapshot_json().unwrap(), snapshot);
+    assert!(resumed.game.units.get(unit).unwrap().movement.is_empty());
+    assert!(resumed.decision().mandatory.contains(&Obligation::Civic));
+}
+
+#[test]
+fn babylon_opening_eureka_finishes_research_before_publication() {
+    let rules = Ruleset::stock();
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            seed: 20,
+            major_players: 1,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+        &[CivilizationSelection {
+            civilization: "babylon".into(),
+            leader: "hammurabi".into(),
+        }],
+    )
+    .unwrap();
+    let player = game.players.get(game.active_player).unwrap();
+    assert!(player.boosted_techs.contains("astrology"));
+    assert!(player.technologies.contains("astrology"));
+    assert_eq!(game.flow.phase, ResolutionPhase::Decisions);
+    assert!(game.flow.pending_events.is_empty());
 }
 
 #[test]

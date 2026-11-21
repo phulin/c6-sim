@@ -1,4 +1,7 @@
-use super::{events::settle_semantic_effects, *};
+use super::{
+    events::{publish_decisions, settle_semantic_effects},
+    *,
+};
 use crate::query;
 pub(super) fn end_turn(
     rules: &Ruleset,
@@ -76,13 +79,11 @@ fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
     settle_semantic_effects(rules, game, events);
 }
 
-/// Setup has populated a fresh roster. Restoring a snapshot already inside an
-/// activation must preserve its spent movement and attacks.
+/// Start a fresh game's first activation and publish its settled decision.
 pub(crate) fn initialize_first_activation(rules: &Ruleset, game: &mut Game) {
     let mut trace = Vec::new();
     begin_activation(rules, game, game.active_player, &mut trace);
-    game.flow.phase = ResolutionPhase::Decisions;
-    crate::visibility::refresh_visibility(rules, game);
+    publish_decisions(rules, game, &mut trace);
 }
 
 fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {

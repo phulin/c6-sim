@@ -12,6 +12,11 @@ preconditions and do not promise atomic rejection or settled decisions. Calling
 them directly bypasses the runtime contract. This distinction does not add
 whole-state validation to every command.
 
+`new_game` and `new_game_with_roster` publish the first decision after setup,
+including research boosts earned from initial visibility. `Simulator::new`
+and snapshot loading preserve the supplied activation's spent readiness and
+unanswered obligations.
+
 * IDs: tuple structs `PlayerId`, `CityId`, `UnitId`, `DistrictId`, `TradeRouteId`, `ReligionId`, `PlotId` each wrapping `u32`; `Id::index/from_index`.
 * `Store<I,T>`: `new`, `insert(T)->I`, checked `get/get_mut/remove`, `contains`, `iter/iter_mut` yielding `(I,&T)`, `ids`, `len/is_empty`. Removed IDs are never recycled. ID zero is valid.
 * `Yields { food,production,gold,science,culture,faith: i32 }`: **hundredths**, ZERO, saturating `+`, `+=`, `-`, `scale_percent(i32)`.
