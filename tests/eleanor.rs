@@ -101,6 +101,175 @@ fn accession_fixture() -> (Ruleset, Game, CityId, CityId) {
     game.cities.get_mut(target).unwrap().loyalty = 1;
     (rules, game, source, target)
 }
+
+fn placement_fixture(extra_territory: &[u32]) -> (Ruleset, Game, CityId) {
+    let (rules, mut game) = fixture("france");
+    game.board = c6_sim::hex::Board::new(16, 5, false, Plot::default());
+    game.world = Default::default();
+    game.units = Default::default();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+    }
+    game.players
+        .get_mut(E)
+        .unwrap()
+        .civics
+        .insert("early_empire".into());
+    city(&mut game, E, 1, 30);
+    let target = city(&mut game, FOREIGN, 5, 1);
+    let state = game.cities.get_mut(target).unwrap();
+    state.loyalty = 1;
+    for &index in extra_territory {
+        let plot = PlotId(index);
+        state.territory.insert(plot);
+        game.board.get_mut(plot).unwrap().owner = Some(FOREIGN);
+    }
+    (rules, game, target)
+}
+
+fn placement_unit(game: &mut Game, owner: PlayerId, plot: u32, kind: &str) -> UnitId {
+    let id = game.units.insert(Unit {
+        owner,
+        kind: kind.into(),
+        plot: PlotId(plot),
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_quarters(5),
+        attacks_remaining: 1,
+        ..Unit::default()
+    });
+    game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+#[test]
+fn free_city_flip_uses_the_new_owners_borders_and_preserves_ordinary_exemptions() {
+    let (rules, mut game, target) = placement_fixture(&[6, 7, 8, 9, 10]);
+    game.players.get_mut(E).unwrap().leader = "trajan".into();
+    let other_city = city(&mut game, E, 13, 1);
+    game.cities
+        .get_mut(other_city)
+        .unwrap()
+        .territory
+        .insert(PlotId(14));
+    game.board.get_mut(PlotId(14)).unwrap().owner = Some(E);
+    d::on_round(&rules, &mut game);
+    let free = game.cities.get(target).unwrap().owner;
+    assert_eq!(game.players.get(free).unwrap().kind, PlayerKind::FreeCities);
+    let defenders = game.players.get(free).unwrap().units.clone();
+    assert_eq!(defenders.len(), 2);
+    assert_eq!(game.units.get(defenders[0]).unwrap().plot, PlotId(5));
+    assert_eq!(game.units.get(defenders[1]).unwrap().plot, PlotId(6));
+    let missionary = placement_unit(&mut game, RIVAL, 7, "missionary");
+    let visitor = placement_unit(&mut game, RIVAL, 8, "warrior");
+    let recipient = placement_unit(&mut game, E, 9, "warrior");
+    let trader = placement_unit(&mut game, RIVAL, 10, "trader");
+    let outside = placement_unit(&mut game, RIVAL, 14, "warrior");
+    game.cities.get_mut(target).unwrap().loyalty = 0;
+    d::on_round(&rules, &mut game);
+    assert_eq!(
+        game.systems.diplomacy.defections[&target].kind,
+        DefectionKind::FreeCity
+    );
+    let rng = game.rng.clone();
+    let visitor_before = game.units.get(visitor).unwrap().clone();
+    let events = d::apply_checked(
+        &rules,
+        &mut game,
+        E,
+        Command::RespondDefection {
+            city: target,
+            accept: true,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(game.cities.get(target).unwrap().owner, E);
+    assert_eq!(game.units.get(defenders[0]).unwrap().plot, PlotId(4));
+    assert_eq!(game.units.get(defenders[1]).unwrap().plot, PlotId(6));
+    assert_eq!(game.units.get(missionary).unwrap().plot, PlotId(7));
+    assert_eq!(game.units.get(recipient).unwrap().plot, PlotId(9));
+    assert_eq!(game.units.get(outside).unwrap().plot, PlotId(14));
+    for unit in [visitor, trader] {
+        let unit = game.units.get(unit).unwrap();
+        assert!(game.board.get(unit.plot).unwrap().owner.is_none());
+    }
+    let relocated = game.units.get(visitor).unwrap();
+    assert_eq!(game.board.distance(relocated.plot, PlotId(8)), Some(1));
+    assert_eq!(relocated.movement, visitor_before.movement);
+    assert_eq!(
+        relocated.attacks_remaining,
+        visitor_before.attacks_remaining
+    );
+    assert_eq!(relocated.hp, visitor_before.hp);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|&event| event == "A unit was expelled after a Loyalty flip")
+            .count(),
+        3
+    );
+    assert_eq!(game.rng, rng);
+}
+
+#[test]
+fn court_of_love_flip_clears_foreign_fortifications_and_keeps_legal_visitors() {
+    let (rules, mut game, target) = placement_fixture(&[6, 7, 8]);
+    let encampment = game.districts.insert(District {
+        city: target,
+        kind: "encampment".into(),
+        plot: PlotId(6),
+        fortification: Some(Default::default()),
+        ..Default::default()
+    });
+    game.cities
+        .get_mut(target)
+        .unwrap()
+        .districts
+        .push(encampment);
+    game.board.get_mut(PlotId(6)).unwrap().district = Some(encampment);
+    game.diplomacy.relation_mut(E, FOREIGN).at_war = true;
+    game.systems.diplomacy.treaties.push(d::Treaty {
+        agreement: 0,
+        from: E,
+        to: RIVAL,
+        terms: d::Terms {
+            open_borders: true,
+            ..Default::default()
+        },
+        until: game.turn + 10,
+    });
+    let center = placement_unit(&mut game, FOREIGN, 5, "warrior");
+    let garrison = placement_unit(&mut game, FOREIGN, 6, "warrior");
+    let open_borders_visitor = placement_unit(&mut game, RIVAL, 7, "warrior");
+    let wartime_visitor = placement_unit(&mut game, FOREIGN, 8, "warrior");
+    d::on_round(&rules, &mut game);
+    assert_eq!(
+        game.systems.diplomacy.defections[&target].kind,
+        DefectionKind::CourtOfLove
+    );
+
+    let mut declined = game.clone();
+    respond(&rules, &mut declined, false, target);
+    assert_eq!(declined.units.get(center).unwrap().plot, PlotId(5));
+    assert_eq!(declined.units.get(garrison).unwrap().plot, PlotId(6));
+    let free = declined.cities.get(target).unwrap().owner;
+    assert_eq!(
+        declined.players.get(free).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+
+    respond(&rules, &mut game, true, target);
+    assert_eq!(game.cities.get(target).unwrap().owner, E);
+    assert_eq!(game.units.get(center).unwrap().plot, PlotId(4));
+    assert_ne!(game.units.get(garrison).unwrap().plot, PlotId(6));
+    assert_eq!(
+        game.units.get(open_borders_visitor).unwrap().plot,
+        PlotId(7)
+    );
+    assert_eq!(game.units.get(wartime_visitor).unwrap().plot, PlotId(8));
+    assert!(c6_sim::systems::is_at_war(&game, E, FOREIGN));
+}
+
 #[test]
 fn actual_work_creation_move_distance_and_settlement_for_both_civilizations() {
     for civilization in ["england", "france"] {

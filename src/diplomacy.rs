@@ -631,12 +631,21 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
                 let c = game.cities.get_mut(city).unwrap();
                 c.loyalty = 100;
                 c.occupied = false;
+                let transferred_plots = c.territory.clone();
                 if let Some(p) = game.players.get_mut(intent.previous_owner)
                     && p.cities.is_empty()
                     && p.units.is_empty()
                 {
                     p.alive = false;
                 }
+                let mut events = finish_action(_rules, game);
+                border_expulsion::relocate(
+                    _rules,
+                    game,
+                    border_expulsion::AccessLoss::LoyaltyFlip(&transferred_plots),
+                    &mut events,
+                );
+                return events;
             } else {
                 game.systems
                     .diplomacy

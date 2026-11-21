@@ -16,6 +16,7 @@ pub(super) enum AccessLoss<'a> {
     EarlyEmpire(PlayerId),
     CityTransfer(&'a BTreeSet<PlotId>),
     DeclaredWars(&'a BTreeSet<(PlayerId, PlayerId)>),
+    LoyaltyFlip(&'a BTreeSet<PlotId>),
 }
 
 impl AccessLoss<'_> {
@@ -25,7 +26,9 @@ impl AccessLoss<'_> {
                 pairs.contains(&(owner, visitor))
             }
             Self::EarlyEmpire(border_owner) => owner == *border_owner && visitor != owner,
-            Self::CityTransfer(plots) => plots.contains(&plot) && visitor != owner,
+            Self::CityTransfer(plots) | Self::LoyaltyFlip(plots) => {
+                plots.contains(&plot) && visitor != owner
+            }
         }
     }
 
@@ -43,6 +46,9 @@ impl AccessLoss<'_> {
         }
         self.forbids_landing(game, unit.plot, owner, unit.owner)
             || !territorial_entry_allowed(rules, game, id, Some(owner))
+            || matches!(self, Self::LoyaltyFlip(_))
+                && (foreign_site_blocks_placement(game, unit.owner, unit.plot)
+                    || crate::rock_bands::may_enter(rules, game, id, unit.plot) == Some(false))
     }
 
     // These restrictions apply only to the forced landing. Ordinary entry
@@ -90,6 +96,11 @@ pub(super) fn relocate(
         AccessLoss::DeclaredWars(_) => (
             "A unit was expelled after a war declaration",
             "War declaration left no legal tile for a displaced unit",
+        ),
+        AccessLoss::LoyaltyFlip(plots) if plots.is_empty() => return,
+        AccessLoss::LoyaltyFlip(_) => (
+            "A unit was expelled after a Loyalty flip",
+            "Loyalty flip left no legal tile for a displaced unit",
         ),
     };
     let mut displaced: BTreeSet<_> = game
@@ -207,11 +218,9 @@ fn legal_landing(
         || tile
             .owner
             .is_some_and(|owner| loss.forbids_landing(game, to, owner, unit.owner))
-        || crate::fortifications::blocks_entry(game, unit.owner, to)
-        || tile
-            .city
-            .and_then(|city| game.cities.get(city))
-            .is_some_and(|city| city.owner != unit.owner)
+        || foreign_site_blocks_placement(game, unit.owner, to)
+        || matches!(loss, AccessLoss::LoyaltyFlip(_))
+            && crate::rock_bands::may_enter(rules, game, id, to) == Some(false)
         || capabilities.domain == Domain::Sea
             && !water
             && !passage
@@ -259,6 +268,16 @@ fn legal_landing(
             )
     }))
     .then_some(embarked)
+}
+
+fn foreign_site_blocks_placement(game: &Game, visitor: PlayerId, plot: PlotId) -> bool {
+    crate::fortifications::blocks_entry(game, visitor, plot)
+        || game
+            .board
+            .get(plot)
+            .and_then(|tile| tile.city)
+            .and_then(|city| game.cities.get(city))
+            .is_some_and(|city| city.owner != visitor)
 }
 
 fn relocate_unit(
