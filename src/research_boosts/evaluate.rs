@@ -112,24 +112,26 @@ impl<'a> Evaluation<'a> {
 
     fn improvements(&self) -> &[ImprovedPlot<'a>] {
         self.improvements.get_or_init(|| {
-            self.game
-                .board
-                .ids()
-                .filter_map(|plot| {
-                    let t = self.game.board.get(plot)?;
-                    let improvement = t.improvement.as_ref().filter(|i| !i.pillaged)?;
-                    if t.owner != Some(self.actor)
-                        || crate::air::fallout_at(self.game, plot)
-                        || crate::environment::flood_at(self.game, plot)
-                    {
-                        return None;
-                    }
-                    Some(ImprovedPlot {
-                        kind: base(self.rules, &improvement.kind),
-                        resource: t.resource.as_deref(),
-                    })
-                })
-                .collect()
+            let mut improvements = Vec::new();
+            for (index, tile) in self.game.board.plots.iter().enumerate() {
+                let Some(improvement) = tile.improvement.as_ref() else {
+                    continue;
+                };
+                if improvement.pillaged || tile.owner != Some(self.actor) {
+                    continue;
+                }
+                let plot = PlotId(index as u32);
+                if crate::air::fallout_at(self.game, plot)
+                    || crate::environment::flood_at(self.game, plot)
+                {
+                    continue;
+                }
+                improvements.push(ImprovedPlot {
+                    kind: base(self.rules, &improvement.kind),
+                    resource: tile.resource.as_deref(),
+                });
+            }
+            improvements
         })
     }
 }

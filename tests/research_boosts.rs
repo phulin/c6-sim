@@ -143,6 +143,58 @@ fn improvements_require_threshold_and_historical_farm_requires_resource() {
     );
 }
 #[test]
+fn improvement_boosts_require_owned_operating_improvements() {
+    let (rules, mut game, actor, _) = fixture();
+    let plots = [PlotId(1), PlotId(17), PlotId(125)];
+    for plot in plots {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.improvement = Some(Improvement {
+            kind: "mine".into(),
+            pillaged: false,
+        });
+    }
+    let plot = plots[2];
+    let eligible = |game: &Game| has(&rules, game, actor, "apprenticeship", false);
+    assert!(eligible(&game));
+
+    game.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
+    assert!(!eligible(&game));
+
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(actor);
+    tile.improvement.as_mut().unwrap().pillaged = true;
+    assert!(!eligible(&game));
+
+    game.board
+        .get_mut(plot)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = false;
+    game.systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .flooded = true;
+    assert!(!eligible(&game));
+
+    game.systems
+        .environment
+        .hazards
+        .get_mut(&plot)
+        .unwrap()
+        .flooded = false;
+    game.systems.air.fallout.insert(plot, game.turn + 1);
+    assert!(!eligible(&game));
+
+    game.systems.air.fallout.remove(&plot);
+    assert!(eligible(&game));
+}
+
+#[test]
 fn captured_unique_replacements_count_and_pillage_does_not() {
     let (r, mut g, a, city) = fixture();
     let unique = r
