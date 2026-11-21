@@ -4,7 +4,7 @@ use c6_sim::{
     Simulator,
     environment::{self, DisasterKind, Event},
     ids::PlotId,
-    model::Game,
+    model::{Game, Improvement, Terrain},
     rng::Rng,
     rules::Ruleset,
     setup::{DisasterIntensity, GameConfig, new_game},
@@ -254,4 +254,61 @@ fn climate_progress_and_direct_resolution_use_their_own_inputs() {
         serde_json::to_value(&cold).unwrap(),
         serde_json::to_value(&scripted).unwrap()
     );
+}
+
+#[test]
+fn scheduled_drought_uses_the_selected_severity_and_keeps_weather_draws_stable() {
+    let rules = Ruleset::stock();
+    let mut original = new_game(&rules, config()).unwrap();
+    for tile in &mut original.board.plots {
+        tile.terrain = Terrain::Grassland;
+        tile.hills = false;
+        tile.river = false;
+        tile.feature = None;
+    }
+    let center = PlotId(original.board.width + 3);
+    original.board.get_mut(center).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    let candidates = environment::disaster_candidates(&original);
+    let selected = candidates
+        .iter()
+        .position(|&c| c == (DisasterKind::Drought, center))
+        .unwrap() as u32;
+    for (severity, turns) in [(1, 5), (3, 10)] {
+        let (seed, expected_rng) = (0..20_000)
+            .find_map(|seed| {
+                let mut rng = Rng::new(seed);
+                (rng.below(100).unwrap() < 8
+                    && rng.below(candidates.len() as u32) == Some(selected)
+                    && rng.below(3).unwrap() + 1 == severity)
+                    .then_some((seed, rng))
+            })
+            .unwrap();
+        let mut game = original.clone();
+        game.rng.gameplay = Rng::new(seed);
+        environment::on_round(&rules, &mut game);
+        assert_eq!(
+            disaster(&game),
+            Some((DisasterKind::Drought, center, severity))
+        );
+        assert_eq!(
+            game.systems.environment.hazards[&center].drought_until,
+            game.turn + turns
+        );
+        assert!(
+            game.board
+                .get(center)
+                .unwrap()
+                .improvement
+                .as_ref()
+                .unwrap()
+                .pillaged
+        );
+        assert!(game.systems.environment.weather.is_empty());
+        assert_eq!(game.rng.gameplay, expected_rng);
+        assert_eq!(game.rng.map, original.rng.map);
+        assert_eq!(game.rng.policy, original.rng.policy);
+    }
 }

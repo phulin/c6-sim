@@ -27,6 +27,12 @@ pub(crate) fn unrestricted(game: &Game, plot: PlotId) -> bool {
         && !crate::culture::protected_plot(game, plot)
         && !crate::air::fallout_at(game, plot)
 }
+pub(crate) fn improvement_repair_available(tile: &Plot, drought: bool) -> bool {
+    tile.improvement.as_ref().is_some_and(|i| {
+        i.pillaged && !(drought && crate::environment::drought_affects_improvement(&i.kind))
+    })
+}
+
 pub(crate) fn revealed_resource<'a>(
     rules: &Ruleset,
     game: &'a Game,
@@ -159,6 +165,7 @@ pub(super) enum Plan {
     Repair {
         unit: UnitId,
         plot: PlotId,
+        repair_improvement: bool,
     },
     Clear {
         unit: UnitId,
@@ -179,6 +186,7 @@ struct Input<'a> {
     ready: bool,
     unrestricted: bool,
     placement_allowed: bool,
+    drought: bool,
     clear_allowed: bool,
 }
 
@@ -308,6 +316,7 @@ fn assess_core(rules: &Ruleset, input: Input<'_>, command: &Command) -> Result<P
         ready,
         unrestricted,
         placement_allowed,
+        drought,
         clear_allowed,
     } = input;
     if !ready || u.owner != actor || u.movement.is_empty() || u.charges == 0 {
@@ -403,12 +412,14 @@ fn assess_core(rules: &Ruleset, input: Input<'_>, command: &Command) -> Result<P
             if !capabilities(rules, u).repair {
                 return Err("unit cannot repair improvements".into());
             }
-            if !tile.route_is_pillaged() && !tile.improvement.as_ref().is_some_and(|i| i.pillaged) {
+            let repair_improvement = improvement_repair_available(tile, drought);
+            if !tile.route_is_pillaged() && !repair_improvement {
                 return Err("nothing to repair".into());
             }
             Ok(Plan::Repair {
                 unit: *builder,
                 plot: u.plot,
+                repair_improvement,
             })
         }
         Command::RemoveFeature { builder } => {
@@ -442,6 +453,11 @@ pub(crate) fn placement_truth(
     }
     if !rules.improvements.contains_key(kind) {
         return Err("unknown improvement");
+    }
+    if crate::environment::drought_affects_improvement(kind)
+        && crate::environment::drought_at(game, plot)
+    {
+        return Err("cannot build this improvement during a drought");
     }
     let tile = game.board.get(plot).ok_or("unknown work target")?;
     let neighbors: Vec<_> = game
@@ -522,6 +538,7 @@ pub(super) fn prepare(
                 && !crate::trade::is_active_trader(game, id),
             unrestricted: unrestricted(game, target),
             placement_allowed,
+            drought: crate::environment::drought_at(game, target),
             clear_allowed: tile
                 .feature
                 .is_some_and(|f| crate::congress::feature_clear_allowed(game, f)),
@@ -566,6 +583,7 @@ fn assess(rules: &Ruleset, view: &Observation, command: &Command) -> Result<Plan
             ready: facts.ready_units.contains(&id),
             unrestricted: facts.unrestricted_sites.contains(&target),
             placement_allowed,
+            drought: crate::environment::known_drought_at(view, target),
             clear_allowed: tile
                 .feature
                 .is_some_and(|f| facts.clear_allowed.contains(&f)),
@@ -655,11 +673,15 @@ impl Plan {
                     events,
                 );
             }
-            Self::Repair { unit, plot } => {
+            Self::Repair {
+                unit,
+                plot,
+                repair_improvement,
+            } => {
                 let tile = game.board.get_mut(plot).unwrap();
                 tile.route_pillaged = false;
-                if let Some(i) = &mut tile.improvement {
-                    i.pillaged = false;
+                if repair_improvement {
+                    tile.improvement.as_mut().unwrap().pillaged = false;
                 }
                 let unit = game.units.get_mut(unit).unwrap();
                 unit.resume_attention();

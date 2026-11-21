@@ -86,8 +86,12 @@ pub struct ActiveWeather {
     pub remaining: u32,
     pub direction: usize,
 }
-pub(super) fn speed_percent_raw(speed: u32) -> u32 {
-    if speed == 0 { 100 } else { speed }
+fn drought_terrain(plot: &Plot) -> bool {
+    matches!(plot.terrain, Terrain::Grassland | Terrain::Plains)
+}
+
+fn drought_bare_flat(plot: &Plot) -> bool {
+    drought_terrain(plot) && !plot.hills && plot.feature.is_none()
 }
 pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
     let Some(p) = game.board.get(id) else {
@@ -96,15 +100,22 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
     match kind {
         DisasterKind::Flood => p.river || p.feature == Some(Feature::Floodplains),
         DisasterKind::Drought => {
-            matches!(
-                p.terrain,
-                Terrain::Grassland | Terrain::Plains | Terrain::Desert
-            ) && !p.river
-                && !game.board.neighbors(id).iter().any(|n| {
-                    game.board
-                        .get(*n)
-                        .is_some_and(|p| p.river || crate::query::is_water(p))
-                })
+            if !drought_bare_flat(p) || p.river {
+                return false;
+            }
+            let mut dry_neighbors = 0;
+            for neighbor in game
+                .board
+                .neighbors(id)
+                .into_iter()
+                .filter_map(|id| game.board.get(id))
+            {
+                if neighbor.river || query::is_water(neighbor) {
+                    return false;
+                }
+                dry_neighbors += usize::from(drought_bare_flat(neighbor));
+            }
+            dry_neighbors >= 4
         }
         DisasterKind::Storm | DisasterKind::Hurricane => crate::query::is_water(p),
         DisasterKind::Volcano => game
@@ -161,8 +172,11 @@ pub fn disaster_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {
     result
 }
 /// Flood footprints follow a connected river/floodplain corridor; forest fires
-/// follow connected woodland. Moving weather uses a bounded adjacent footprint.
+/// follow connected woodland. Drought and moving weather use bounded adjacent footprints.
 pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) -> Vec<PlotId> {
+    if kind == DisasterKind::Drought && !game.board.get(epicenter).is_some_and(drought_terrain) {
+        return Vec::new();
+    }
     let mut ids = BTreeSet::from([epicenter]);
     if matches!(kind, DisasterKind::Flood | DisasterKind::ForestFire) {
         let mut frontier = vec![epicenter];
@@ -192,7 +206,7 @@ pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) ->
         .filter(|id| {
             game.board.get(*id).is_some_and(|p| match kind {
                 DisasterKind::Flood => p.river || p.feature == Some(Feature::Floodplains),
-                DisasterKind::Drought => disaster_eligible(game, kind, *id),
+                DisasterKind::Drought => drought_terrain(p),
                 DisasterKind::ForestFire => {
                     matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
                 }
@@ -352,19 +366,58 @@ pub fn clear_fallout(game: &mut Game, plot: PlotId) {
     }
 }
 
+pub(crate) fn drought_at(game: &Game, plot: PlotId) -> bool {
+    game.systems
+        .environment
+        .hazards
+        .get(&plot)
+        .is_some_and(|h| h.drought_active(game.turn))
+}
+
+pub(crate) fn known_drought_at(view: &crate::visibility::Observation, plot: PlotId) -> bool {
+    view.domains
+        .environment
+        .as_ref()
+        .and_then(|environment| environment.known_hazards.get(&plot))
+        .is_some_and(|h| h.drought_active(view.turn))
+}
+
+pub(crate) fn drought_affects_improvement(kind: &str) -> bool {
+    matches!(
+        kind,
+        "farm"
+            | "camp"
+            | "plantation"
+            | "pasture"
+            | "mekewap"
+            | "outback_station"
+            | "cahokia_mounds"
+            | "terrace_farm"
+            | "hacienda"
+    )
+}
+
 pub fn drought_food_protected(game: &Game, plot: PlotId) -> bool {
-    if game
-        .board
-        .get(plot)
-        .and_then(|p| p.improvement.as_ref())
+    let Some(tile) = game.board.get(plot) else {
+        return false;
+    };
+    if matches!(
+        tile.feature,
+        Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
+    ) || tile
+        .improvement
+        .as_ref()
         .is_some_and(|i| i.kind == "stepwell" && !i.pillaged)
     {
         return true;
     }
     game.cities.iter().any(|(city, c)| {
-        c.territory.contains(&plot)
+        tile.owner == Some(c.owner)
+            && c.territory.contains(&plot)
             && game.districts.iter().any(|(_, d)| {
-                d.city == city && d.kind == "dam" && crate::production::district_operational(d)
+                d.city == city
+                    && matches!(d.kind.as_str(), "aqueduct" | "bath" | "dam")
+                    && crate::production::district_operational(d)
             })
     })
 }

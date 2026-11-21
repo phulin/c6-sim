@@ -2,10 +2,13 @@
 use c6_sim::{
     MovementPoints, Simulator,
     engine::Command,
+    environment::{DisasterKind, resolve_disaster},
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Feature, Improvement, Terrain, Unit},
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
+    tactics::{Command as Tactical, PillageTarget},
     visibility,
 };
 use std::sync::Arc;
@@ -341,5 +344,117 @@ fn charged_military_removal_is_free_and_zero_charge_rejects_without_rng() {
         Command::System(c6_sim::systems::SystemCommand::Air(
             c6_sim::air::Command::CleanFallout { unit },
         )),
+    );
+}
+
+#[test]
+fn drought_construction_reopens_at_expiry_and_allows_mines() {
+    let (mut sim, actor, _, unit, plot) = fixture("builder");
+    let farm = Command::ImproveTile {
+        builder: unit,
+        plot,
+        improvement: "farm".into(),
+    };
+    assert!(sim.decision().legal_commands.contains(&farm));
+    resolve_disaster(&sim.rules, &mut sim.game, DisasterKind::Drought, plot, 1);
+    assert!(!sim.decision().legal_commands.contains(&farm));
+    reject(&mut sim, actor, farm.clone());
+
+    sim.game.board.get_mut(plot).unwrap().hills = true;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("mining".into());
+    reset(&mut sim, unit);
+    let mine = Command::ImproveTile {
+        builder: unit,
+        plot,
+        improvement: "mine".into(),
+    };
+    assert!(sim.decision().legal_commands.contains(&mine));
+    assert!(sim.validate(actor, &mine).is_ok());
+    sim.game.board.get_mut(plot).unwrap().hills = false;
+    sim.game.turn = sim.game.systems.environment.hazards[&plot].drought_until;
+    reset(&mut sim, unit);
+    assert!(sim.decision().legal_commands.contains(&farm));
+    sim.execute(actor, farm).unwrap();
+}
+
+#[test]
+fn drought_repair_keeps_routes_and_nonfood_improvements_available() {
+    let (mut sim, actor, _, unit, plot) = fixture("builder");
+    let farm = Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    };
+    sim.game.board.get_mut(plot).unwrap().improvement = Some(farm);
+    resolve_disaster(&sim.rules, &mut sim.game, DisasterKind::Drought, plot, 2);
+    let initial = sim.game.units.get(unit).unwrap().charges;
+    let compound = Command::RepairTile { builder: unit };
+    let targeted =
+        |target| Command::System(SystemCommand::Tactics(Tactical::Repair { unit, target }));
+    let improvement = targeted(PillageTarget::Improvement);
+    let route = targeted(PillageTarget::Route);
+    let commands = sim.decision().legal_commands;
+    for command in [&compound, &improvement] {
+        assert!(!commands.contains(command));
+        reject(&mut sim, actor, command.clone());
+    }
+
+    for command in [compound.clone(), route.clone()] {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.road = c6_sim::RouteTier::Ancient;
+        tile.route_pillaged = true;
+        reset(&mut sim, unit);
+        assert!(sim.decision().legal_commands.contains(&command));
+        sim.execute(actor, command).unwrap();
+        let tile = sim.game.board.get(plot).unwrap();
+        assert!(!tile.route_is_pillaged());
+        assert!(tile.improvement.as_ref().unwrap().pillaged);
+        assert_eq!(sim.game.units.get(unit).unwrap().charges, initial);
+    }
+
+    sim.game
+        .board
+        .get_mut(plot)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .kind = "mine".into();
+    reset(&mut sim, unit);
+    let commands = sim.decision().legal_commands;
+    assert!(commands.contains(&compound));
+    assert!(commands.contains(&improvement));
+    sim.execute(actor, improvement.clone()).unwrap();
+    let repaired = sim
+        .game
+        .board
+        .get_mut(plot)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap();
+    assert!(!repaired.pillaged);
+    repaired.kind = "farm".into();
+    repaired.pillaged = true;
+
+    sim.game.turn = sim.game.systems.environment.hazards[&plot].drought_until;
+    reset(&mut sim, unit);
+    let commands = sim.decision().legal_commands;
+    assert!(commands.contains(&compound));
+    assert!(commands.contains(&improvement));
+    sim.execute(actor, compound).unwrap();
+    assert!(
+        !sim.game
+            .board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
     );
 }

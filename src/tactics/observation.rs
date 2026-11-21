@@ -251,7 +251,10 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 && (tile.owner == Some(o.player_id)
                     || pillage::neutral_engineer_infrastructure(tile))
             {
-                if tile.improvement.as_ref().is_some_and(|i| i.pillaged) {
+                if crate::engine::workers::improvement_repair_available(
+                    tile,
+                    crate::environment::known_drought_at(o, u.plot),
+                ) {
                     known.push(Command::Repair {
                         unit: *id,
                         target: PillageTarget::Improvement,

@@ -729,7 +729,9 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
             .unwrap()
             .buildings
             .install("nuclear_power_plant".into());
-        assert!(disaster_eligible(&g, kind, plot), "{kind:?}");
+        if kind != DisasterKind::Drought {
+            assert!(disaster_eligible(&g, kind, plot), "{kind:?}");
+        }
         let before = g.rng.clone();
         resolve_disaster(&r, &mut g, kind, plot, 3);
         assert_eq!(before, g.rng);
@@ -738,6 +740,15 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
         );
         if kind == DisasterKind::Drought {
             assert!(g.systems.environment.hazards[&plot].drought_until > g.turn);
+            assert!(
+                g.board
+                    .get(plot)
+                    .unwrap()
+                    .improvement
+                    .as_ref()
+                    .unwrap()
+                    .pillaged
+            );
             assert!(!g.districts.get(d).unwrap().pillaged);
         } else {
             assert!(g.cities.get(c).unwrap().hp < 200);
@@ -1053,8 +1064,8 @@ fn era_thresholds_remember_golden_dark_history_at_scaled_world_era_deadlines() {
 }
 
 #[test]
-fn bath_protects_connected_river_adds_city_faith_and_dam_only_stops_drought_food_loss() {
-    let (r, mut g, p, c, d) = fixture();
+fn great_bath_protects_connected_river_and_adds_city_faith() {
+    let (r, mut g, _, c, d) = fixture();
     let plot = g.cities.get(c).unwrap().plot;
     g.board.get_mut(plot).unwrap().wonder = Some("great_bath".into());
     g.world.wonders.insert("great_bath".into(), c);
@@ -1063,19 +1074,144 @@ fn bath_protects_connected_river_adds_city_faith_and_dam_only_stops_drought_food
     assert_eq!(g.cities.get(c).unwrap().population, 6);
     assert_eq!(g.systems.environment.hazards[&plot].fertility.faith, 100);
     assert_eq!(g.systems.environment.hazards[&plot].fertility.food, 50);
-    g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
-    for tile in &mut g.board.plots {
-        tile.terrain = Terrain::Grassland;
-        tile.river = false;
+}
+
+#[test]
+fn drought_centers_need_flat_bare_grassland_or_plains_and_four_dry_neighbors() {
+    let (_, mut game, _, _, _) = fixture();
+    let center = PlotId(game.board.width + 3);
+    let neighbors = game.board.neighbors(center);
+    assert_eq!(neighbors.len(), 6);
+    let kind = DisasterKind::Drought;
+    for id in std::iter::once(center).chain(neighbors.iter().copied()) {
+        *game.board.get_mut(id).unwrap() = Plot {
+            terrain: Terrain::Plains,
+            ..Plot::default()
+        };
     }
-    g.board.get_mut(plot).unwrap().wonder = None;
-    g.districts.get_mut(d).unwrap().kind = "dam".into();
-    g.board.get_mut(plot).unwrap().river = false;
-    let before = plot_yield_adjustment(&g, plot);
-    resolve_disaster(&r, &mut g, DisasterKind::Drought, plot, 2);
-    let after = plot_yield_adjustment(&g, plot);
-    assert_eq!(before.food, after.food);
-    assert_eq!(after.production, before.production - 100);
-    assert!(g.players.get(p).unwrap().alive);
+    assert!(disaster_eligible(&game, kind, center));
+    for terrain in [Terrain::Desert, Terrain::Tundra, Terrain::Mountain] {
+        game.board.get_mut(center).unwrap().terrain = terrain;
+        assert!(!disaster_eligible(&game, kind, center));
+        assert!(disaster_footprint(&game, kind, center).is_empty());
+    }
+    game.board.get_mut(center).unwrap().terrain = Terrain::Grassland;
+    game.board.get_mut(center).unwrap().hills = true;
+    assert!(!disaster_eligible(&game, kind, center));
+    game.board.get_mut(center).unwrap().hills = false;
+    game.board.get_mut(center).unwrap().feature = Some(Feature::Marsh);
+    assert!(!disaster_eligible(&game, kind, center));
+    game.board.get_mut(center).unwrap().feature = None;
+    game.board.get_mut(neighbors[0]).unwrap().feature = Some(Feature::Woods);
+    game.board.get_mut(neighbors[1]).unwrap().hills = true;
+    assert!(disaster_eligible(&game, kind, center));
+    game.board.get_mut(neighbors[2]).unwrap().terrain = Terrain::Desert;
+    assert!(!disaster_eligible(&game, kind, center));
+    game.board.get_mut(neighbors[2]).unwrap().terrain = Terrain::Plains;
+    game.board.get_mut(neighbors[0]).unwrap().river = true;
+    assert!(!disaster_eligible(&game, kind, center));
+    game.board.get_mut(neighbors[0]).unwrap().river = false;
+    game.board.get_mut(neighbors[0]).unwrap().terrain = Terrain::Coast;
+    assert!(!disaster_eligible(&game, kind, center));
+
+    let mut affected: Vec<_> = disaster_footprint(&game, kind, center);
+    let mut expected = neighbors[1..].to_vec();
+    expected.push(center);
+    expected.sort_unstable();
+    assert_eq!(affected, expected);
+    game.board.get_mut(neighbors[0]).unwrap().terrain = Terrain::Plains;
+    affected = disaster_footprint(&game, kind, center);
+    assert!(affected.contains(&neighbors[0]));
+}
+
+#[test]
+fn drought_food_protection_preserves_terrain_yields_but_does_not_prevent_damage() {
+    use c6_sim::{production::ConstructionStatus, query::tile_yields};
+    let (rules, mut game, actor, city, district) = fixture();
+    let center = PlotId(game.board.width + 3);
+    let neighbors = game.board.neighbors(center);
+    let [farm, mine, stepwell, woods, rainforest, marsh] = neighbors[..] else {
+        panic!("a full dry ring is required");
+    };
+    for id in std::iter::once(center).chain(neighbors) {
+        *game.board.get_mut(id).unwrap() = Plot {
+            terrain: Terrain::Plains,
+            owner: Some(actor),
+            ..Plot::default()
+        };
+    }
+    for (id, kind) in [
+        (farm, "farm"),
+        (mine, "mine"),
+        (stepwell, "stepwell"),
+        (woods, "camp"),
+    ] {
+        game.board.get_mut(id).unwrap().improvement = Some(Improvement {
+            kind: kind.into(),
+            pillaged: false,
+        });
+    }
+    for (id, feature) in [
+        (woods, Feature::Woods),
+        (rainforest, Feature::Rainforest),
+        (marsh, Feature::Marsh),
+    ] {
+        game.board.get_mut(id).unwrap().feature = Some(feature);
+    }
+    let farm_tile = game.board.get_mut(farm).unwrap();
+    farm_tile.road = c6_sim::RouteTier::Ancient;
+    game.cities.get_mut(city).unwrap().territory.insert(farm);
+    let unit = game.units.iter().next().unwrap().0;
+    game.units.get_mut(unit).unwrap().plot = center;
+    let unit_hp = game.units.get(unit).unwrap().hp;
+    game.districts.get_mut(district).unwrap().kind = "aqueduct".into();
+    let base_farm = tile_yields(&rules, &game, farm);
+    let base_center = tile_yields(&rules, &game, center);
+    assert_eq!(base_center.food, 100);
+    assert_eq!(base_center.production, 100);
+
+    resolve_disaster(&rules, &mut game, DisasterKind::Drought, center, 1);
+    let after_center = tile_yields(&rules, &game, center);
+    assert_eq!(after_center.food, 0);
+    assert_eq!(after_center.production, base_center.production);
+    let pillaged = |plot| {
+        game.board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    };
+    assert!(pillaged(farm));
+    assert!(pillaged(woods));
+    assert!(!pillaged(mine));
+    assert!(!pillaged(stepwell));
+    assert!(!game.board.get(farm).unwrap().route_is_pillaged());
+    assert_eq!(game.units.get(unit).unwrap().hp, unit_hp);
+    assert_eq!(game.cities.get(city).unwrap().population, 6);
+    for plot in [woods, rainforest, marsh, stepwell] {
+        assert_eq!(
+            plot_yield_adjustment(&game, plot),
+            c6_sim::yields::Yields::ZERO
+        );
+    }
+    for protecting_kind in ["aqueduct", "bath", "dam"] {
+        game.districts.get_mut(district).unwrap().kind = protecting_kind.into();
+        assert_eq!(
+            plot_yield_adjustment(&game, farm),
+            c6_sim::yields::Yields::ZERO
+        );
+        assert_eq!(tile_yields(&rules, &game, farm).food, base_farm.food - 100);
+    }
+    game.districts.get_mut(district).unwrap().pillaged = true;
+    assert_eq!(plot_yield_adjustment(&game, farm).food, -100);
+    let district = game.districts.get_mut(district).unwrap();
+    district.pillaged = false;
+    district.construction = ConstructionStatus::Placed;
+    assert_eq!(plot_yield_adjustment(&game, farm).food, -100);
+    assert!(game.systems.congress.opportunities.iter().any(|o| matches!(
+        o.kind,
+        c6_sim::congress::EmergencyKind::Aid { victim } if victim == actor
+    )));
 }

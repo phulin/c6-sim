@@ -228,7 +228,10 @@ pub fn validate(
                 return false;
             }
             match target {
-                PillageTarget::Improvement => tile.improvement.as_ref().is_some_and(|i| i.pillaged),
+                PillageTarget::Improvement => crate::engine::workers::improvement_repair_available(
+                    tile,
+                    crate::environment::drought_at(game, u.plot),
+                ),
                 PillageTarget::Route => tile.route_is_pillaged(),
                 _ => false,
             }

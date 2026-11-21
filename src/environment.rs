@@ -74,6 +74,11 @@ pub struct HazardMetadata {
     pub flooded: bool,
     pub submerged: bool,
 }
+impl HazardMetadata {
+    fn drought_active(&self, turn: u32) -> bool {
+        self.drought_until > turn
+    }
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Power {
     pub demand: u32,
@@ -487,11 +492,8 @@ pub fn plot_yield_adjustment(game: &Game, plot: PlotId) -> Yields {
         return Yields::ZERO;
     };
     let mut y = h.fertility;
-    if h.drought_until > game.turn {
-        if !drought_food_protected(game, plot) {
-            y.food -= 200;
-        }
-        y.production -= 100;
+    if h.drought_active(game.turn) && !drought_food_protected(game, plot) {
+        y.food -= 100;
     }
     if h.fire_until > game.turn || h.fallout_until > game.turn || flood_at(game, plot) {
         y.food -= 200;
@@ -754,6 +756,7 @@ pub fn resolve_disaster(
         return;
     }
     let severity = severity.clamp(1, 3);
+    let speed = speed_percent(game);
     let volcano_profile = (kind == DisasterKind::Volcano)
         .then(|| crate::geography::volcano_profile(game, epicenter))
         .flatten();
@@ -786,8 +789,8 @@ pub fn resolve_disaster(
                 .get("great_bath")
                 .and_then(|city| game.cities.get(*city))
                 .is_some_and(|c| c.territory.contains(&id));
+        let drought = kind == DisasterKind::Drought;
         let infrastructure_immune = protected
-            || kind == DisasterKind::Drought
             || owning_city
                 .is_some_and(|cid| crate::diplomacy::environmental_damage_immune(game, cid));
         let plot_owner = game.board.get(id).and_then(|p| p.owner);
@@ -825,6 +828,7 @@ pub fn resolve_disaster(
             })
             .collect();
         if !infrastructure_immune
+            && !drought
             && volcano_profile.is_none_or(|v| v.district_damage)
             && let Some(did) = game.board.get(id).and_then(|p| p.district)
             && game
@@ -835,7 +839,10 @@ pub fn resolve_disaster(
             crate::religion::on_natural_disaster_district_pillaged(game, did);
         }
         let p = game.board.get_mut(id).unwrap();
-        if !infrastructure_immune && let Some(i) = p.improvement.as_mut() {
+        if !infrastructure_immune
+            && let Some(i) = p.improvement.as_mut()
+            && (!drought || drought_affects_improvement(&i.kind))
+        {
             if (!i.pillaged || (kind == DisasterKind::Volcano && severity == 3))
                 && let Some(owner) = p.owner
             {
@@ -843,10 +850,11 @@ pub fn resolve_disaster(
             }
             i.pillaged = true;
         }
-        if !infrastructure_immune && p.road.exists() {
+        if !infrastructure_immune && !drought && p.road.exists() {
             p.route_pillaged = true;
         }
         if !infrastructure_immune
+            && !drought
             && volcano_profile.is_none_or(|v| v.district_damage)
             && let Some(d) = p.district.and_then(|d| game.districts.get_mut(d))
             && crate::production::district_completed(d)
@@ -881,15 +889,14 @@ pub fn resolve_disaster(
         }
         match kind {
             DisasterKind::Drought => {
-                if !protected {
-                    if game.systems.environment.climate_phase >= 5 {
-                        h.fertility = h.fertility - h.weather_fertility;
-                        h.weather_fertility = Yields::ZERO;
-                    }
-                    h.drought_until = game.turn.saturating_add(
-                        10 * speed_percent_raw(game.systems.environment.speed_percent) / 100,
-                    );
+                if game.systems.environment.climate_phase >= 5 {
+                    h.fertility = h.fertility - h.weather_fertility;
+                    h.weather_fertility = Yields::ZERO;
                 }
+                let standard_turns: u32 = if severity == 3 { 10 } else { 5 };
+                let duration = standard_turns.saturating_mul(speed) / 100;
+                let end = game.turn.saturating_add(duration.max(1));
+                h.drought_until = h.drought_until.max(end);
             }
             DisasterKind::ForestFire => {
                 if !protected {

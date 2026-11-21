@@ -911,3 +911,46 @@ fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
     resolve_disaster(&rules, &mut empty, DisasterKind::Drought, PlotId(0), 1);
     assert!(empty.systems.congress.opportunities.is_empty());
 }
+
+#[test]
+fn drought_deadlines_follow_severity_and_game_speed_without_consuming_rng() {
+    for (speed, severity, turns) in [
+        (GameSpeed::Standard, 1, 5),
+        (GameSpeed::Standard, 2, 5),
+        (GameSpeed::Standard, 3, 10),
+        (GameSpeed::Online, 1, 2),
+        (GameSpeed::Marathon, 3, 30),
+    ] {
+        let (rules, mut game, _, _) = fixture();
+        let plot = PlotId(game.board.width + 3);
+        *game.board.get_mut(plot).unwrap() = Plot::default();
+        game.turn = 30;
+        game.systems.environment.speed_percent = speed.percent();
+        game.systems.environment.climate_phase = 5;
+        let hazard = game.systems.environment.hazards.entry(plot).or_default();
+        hazard.fertility.food = 300;
+        hazard.fertility.production = 100;
+        hazard.weather_fertility.food = 100;
+        let rng = game.rng.clone();
+
+        resolve_disaster(&rules, &mut game, DisasterKind::Drought, plot, severity);
+        let expected_end = 30 + turns;
+        assert_eq!(game.rng, rng);
+        assert_eq!(
+            game.systems.environment.hazards[&plot].drought_until,
+            expected_end
+        );
+        resolve_disaster(&rules, &mut game, DisasterKind::Drought, plot, 1);
+        assert_eq!(
+            game.systems.environment.hazards[&plot].drought_until,
+            expected_end
+        );
+        assert_eq!(plot_yield_adjustment(&game, plot).food, 100);
+        assert_eq!(plot_yield_adjustment(&game, plot).production, 100);
+        game.turn = expected_end - 1;
+        assert_eq!(plot_yield_adjustment(&game, plot).food, 100);
+        game.turn = expected_end;
+        assert_eq!(plot_yield_adjustment(&game, plot).food, 200);
+        assert_eq!(plot_yield_adjustment(&game, plot).production, 100);
+    }
+}
