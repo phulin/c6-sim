@@ -1715,6 +1715,7 @@ pub(super) fn complete_production(
                 crate::bridges::complete(game, plot, *axis);
             }
             game.world.wonders.insert(kind.clone(), city);
+            crate::diplomacy::settle_wonder_loyalty(rules, game, city);
             crate::government::slots_changed(rules, game, actor, previous_slots);
             crate::religion::wonder_completed(rules, game, city, &kind);
             let req = &rules.wonders[&kind].requirements;
@@ -1765,10 +1766,10 @@ pub(super) fn complete_production(
             let c = game.cities.get_mut(city).unwrap();
             c.food += d.completion_yields.food;
             if let Some(loyalty) = d.loyalty {
-                c.loyalty = c
-                    .loyalty
-                    .saturating_add(i32::from(loyalty.completion))
-                    .clamp(0, 100);
+                crate::diplomacy::write_loyalty(rules, game, city, |n| {
+                    n.saturating_add(i32::from(loyalty.completion))
+                        .clamp(0, 100)
+                });
             }
             crate::production::add(rules, game, city, d.completion_yields.production)
                 .expect("valid production bank");

@@ -4,17 +4,22 @@ use c6_sim::{
     diplomacy,
     engine::{self, GameEvent},
     environment,
+    espionage::{self, Mission, MissionState, Spy},
     hex::{Board, Hex},
     ids::{CityId, PlayerId, PlotId},
-    model::{City, District, Feature, Game, Plot, Production, Terrain, WonderLayout},
+    model::{
+        City, District, Feature, Game, Improvement, Plot, Production, Terrain, Unit, WonderLayout,
+    },
     modifier::{
         Condition, Effect, Modifier, Operation, Recipient, RecipientCondition, RecipientKind,
         Target, Value, wonder_modifiers,
     },
     ordinary_content::{self, CityCondition, WonderEffect},
     production, query,
+    rock_bands::{self, Band},
     rules::Ruleset,
     setup::{GameConfig, new_game_with_roster},
+    systems::{self, CaptureDisposition, PendingCapture, SystemCommand},
     yields::Yields,
 };
 
@@ -102,6 +107,250 @@ fn select_wonder(rules: &Ruleset, game: &mut Game, city: CityId, kind: &str, plo
     };
     production::select(rules, game, city, wonder).unwrap();
     production::add(rules, game, city, rules.wonders[kind].cost).unwrap();
+}
+
+fn select_statue_of_liberty(rules: &Ruleset, game: &mut Game, host: CityId) -> PlotId {
+    let harbor = plot(game, 10, 4);
+    district(game, host, harbor, "harbor", &[]);
+    game.board.get_mut(harbor).unwrap().terrain = Terrain::Coast;
+    let site = plot(game, 11, 4);
+    claim(game, host, site).terrain = Terrain::Coast;
+    let sea = plot(game, 12, 4);
+    game.board.get_mut(sea).unwrap().terrain = Terrain::Ocean;
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .civics
+        .insert("civil_engineering".into());
+    select_wonder(rules, game, host, "statue_of_liberty", site);
+    site
+}
+
+#[test]
+fn statue_of_liberty_locks_current_owners_cities_from_the_completed_plot() {
+    let (rules, mut game) = fixture();
+    let seven = city(&mut game, OWNER, 4, 4);
+    let host = city(&mut game, OWNER, 9, 4);
+    let six = city(&mut game, OWNER, 17, 4);
+    let rival = city(&mut game, RIVAL, 14, 2);
+    let acquired = city(&mut game, RIVAL, 16, 2);
+    game.cities.get_mut(rival).unwrap().population = 40;
+    for id in [host, six, seven, acquired, rival] {
+        game.cities.get_mut(id).unwrap().loyalty = 31;
+    }
+    // Include a separate, negative civilization Loyalty contribution in upkeep.
+    game.players.get_mut(OWNER).unwrap().leader = "abraham_lincoln".into();
+    let plantation = plot(&game, 18, 4);
+    claim(&mut game, six, plantation).improvement = Some(Improvement {
+        kind: "plantation".into(),
+        pillaged: false,
+    });
+    assert_eq!(
+        c6_sim::civilization::traits::city_loyalty(&rules, &game, six),
+        -2
+    );
+    assert!(diplomacy::loyalty_change(&rules, &game, six) < 0);
+
+    game.players.get_mut(RIVAL).unwrap().leader = "eleanor".into();
+    game.cities.get_mut(six).unwrap().loyalty = 0;
+    game.systems.diplomacy.defections.insert(
+        six,
+        diplomacy::DefectionIntent {
+            recipient: RIVAL,
+            previous_owner: OWNER,
+            kind: diplomacy::DefectionKind::CourtOfLove,
+        },
+    );
+    select_statue_of_liberty(&rules, &mut game, host);
+    assert!(!ordinary_content::loyalty_immune(&rules, &game, six));
+    assert_eq!(game.cities.get(six).unwrap().loyalty, 0);
+    assert!(game.systems.diplomacy.defections.contains_key(&six));
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut Vec::new()
+    ));
+    assert!(!game.systems.diplomacy.defections.contains_key(&six));
+    let completion = game.flow.pending_events.pop_back().unwrap();
+    for _ in 0..2 {
+        ordinary_content::on_event(&rules, &mut game, &completion);
+    }
+    assert_eq!(
+        game.players.get(OWNER).unwrap().diplomatic_victory_points,
+        4
+    );
+    for id in [host, six] {
+        assert_eq!(game.cities.get(id).unwrap().loyalty, 100);
+        assert_eq!(diplomacy::loyalty_change(&rules, &game, id), 0);
+    }
+    for id in [seven, acquired, rival] {
+        assert_eq!(game.cities.get(id).unwrap().loyalty, 31);
+        assert!(!ordinary_content::loyalty_immune(&rules, &game, id));
+    }
+    let owner = diplomacy::observe_governors_citystates(&rules, &game, OWNER);
+    let foreign = diplomacy::observe_governors_citystates(&rules, &game, RIVAL);
+    assert!(owner.loyalty[&six].always_full);
+    assert_eq!(owner.loyalty[&six].total(), 0);
+    assert!(!foreign.loyalty.contains_key(&six));
+
+    diplomacy::on_round(&rules, &mut game);
+    assert_eq!(game.cities.get(six).unwrap().loyalty, 100);
+    game.cities.get_mut(acquired).unwrap().loyalty = 31;
+    engine::transfer_city(&rules, &mut game, acquired, OWNER).unwrap();
+    assert_eq!(game.cities.get(acquired).unwrap().loyalty, 100);
+
+    game.cities.get_mut(rival).unwrap().loyalty = 31;
+    engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
+    assert_eq!(game.cities.get(rival).unwrap().loyalty, 100);
+    assert!(ordinary_content::loyalty_immune(&rules, &game, rival));
+    assert!(!ordinary_content::loyalty_immune(&rules, &game, six));
+    assert_eq!(game.cities.get(six).unwrap().loyalty, 100);
+    assert_eq!(
+        game.players.get(RIVAL).unwrap().diplomatic_victory_points,
+        0
+    );
+    diplomacy::on_round(&rules, &mut game);
+    assert!(game.cities.get(six).unwrap().loyalty < 100);
+    assert_eq!(game.cities.get(rival).unwrap().loyalty, 100);
+
+    game.systems.pending_captures.insert(
+        host,
+        PendingCapture {
+            captor: RIVAL,
+            previous_owner: OWNER,
+        },
+    );
+    let raze = SystemCommand::ResolveCapturedCity {
+        city: host,
+        disposition: CaptureDisposition::Raze,
+    };
+    systems::validate(&rules, &game, RIVAL, &raze).unwrap();
+    systems::apply(&rules, &mut game, RIVAL, raze);
+    assert!(!ordinary_content::loyalty_immune(&rules, &game, rival));
+    assert_eq!(game.cities.get(rival).unwrap().loyalty, 100);
+    assert!(!game.world.wonders.contains_key("statue_of_liberty"));
+}
+
+#[test]
+fn statue_of_liberty_blocks_indie_and_foment_unrest_without_changing_their_outcomes() {
+    let (rules, mut protected) = fixture();
+    let host = city(&mut protected, OWNER, 9, 4);
+    let target = city(&mut protected, OWNER, 15, 4);
+    city(&mut protected, RIVAL, 17, 1);
+    let wonder = select_statue_of_liberty(&rules, &mut protected, host);
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut protected,
+        host,
+        &mut Vec::new()
+    ));
+    let venue = plot(&protected, 15, 3);
+    district(
+        &mut protected,
+        target,
+        venue,
+        "theater_square",
+        &["amphitheater"],
+    );
+    protected.players.get_mut(RIVAL).unwrap().met.insert(OWNER);
+    let spy = protected.units.insert(Unit {
+        owner: RIVAL,
+        kind: "spy".into(),
+        plot: protected.cities.get(target).unwrap().plot,
+        hp: 100,
+        ..Default::default()
+    });
+    let band = protected.units.insert(Unit {
+        owner: RIVAL,
+        kind: "rock_band".into(),
+        plot: venue,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(4),
+        ..Default::default()
+    });
+    protected
+        .players
+        .get_mut(RIVAL)
+        .unwrap()
+        .units
+        .extend([spy, band]);
+    protected.systems.espionage.spies.insert(
+        spy,
+        Spy {
+            owner: RIVAL,
+            level: 0,
+            promotions: Default::default(),
+            promotion_pending: false,
+            sources_until: 0,
+            promotion_offers: Default::default(),
+            status: MissionState::Ready {
+                city: target,
+                owner: OWNER,
+            },
+            intel: vec![],
+        },
+    );
+    protected.systems.culture.rock_bands.bands.insert(
+        band,
+        Band {
+            owner: RIVAL,
+            name: "Test Band".into(),
+            level: 1,
+            album_sales: 0,
+            promotions: [rock_bands::Promotion::Indie].into(),
+            offered: vec![],
+            performed: Default::default(),
+        },
+    );
+
+    let mut control = protected.clone();
+    production::wonder_site_removed(&mut control, wonder);
+    let start = espionage::Command::Start {
+        spy,
+        mission: Mission::FomentUnrest,
+        district: None,
+    };
+    let concert = rock_bands::Command::Concert { unit: band };
+    for game in [&mut protected, &mut control] {
+        espionage::validate(&rules, game, RIVAL, &start).unwrap();
+        espionage::apply(&rules, game, RIVAL, start.clone());
+        rock_bands::validate(&rules, game, RIVAL, &concert).unwrap();
+    }
+    let MissionState::Active { due, .. } = protected.systems.espionage.spies[&spy].status else {
+        panic!("Foment Unrest must be active");
+    };
+    assert_eq!(
+        protected.systems.espionage.spies[&spy].status,
+        control.systems.espionage.spies[&spy].status
+    );
+    let seed = (0..1000)
+        .find(|&seed| {
+            let mut rng = c6_sim::rng::Rng::new(seed);
+            rng.below(100).unwrap() < 5 && rng.below(100).unwrap() >= 20
+        })
+        .unwrap();
+    for game in [&mut protected, &mut control] {
+        game.rng.gameplay = c6_sim::rng::Rng::new(seed);
+        game.turn = due;
+    }
+    let events = espionage::on_player_turn(&rules, &mut protected, RIVAL);
+    assert_eq!(
+        events,
+        espionage::on_player_turn(&rules, &mut control, RIVAL)
+    );
+    assert!(events.iter().any(|event| event.contains("success=true")));
+    assert_eq!(protected.systems.espionage.spies[&spy].level, 1);
+    assert_eq!(protected.cities.get(target).unwrap().loyalty, 100);
+    assert_eq!(control.cities.get(target).unwrap().loyalty, 80);
+
+    assert_eq!(
+        rock_bands::apply(&rules, &mut protected, RIVAL, concert.clone()),
+        rock_bands::apply(&rules, &mut control, RIVAL, concert),
+    );
+    assert_eq!(protected.cities.get(target).unwrap().loyalty, 100);
+    assert_eq!(control.cities.get(target).unwrap().loyalty, 40);
+    assert_eq!(protected.rng, control.rng);
 }
 
 #[test]

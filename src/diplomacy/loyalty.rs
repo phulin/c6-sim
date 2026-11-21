@@ -2,14 +2,16 @@ use super::*;
 use crate::{
     city_economy::{FoodBalance, HappinessLevel},
     ordinary_content::{
-        CityCondition, PolicyEffect, active_policy_effects, city_condition,
-        city_infrastructure_loyalty, ungoverned_loyalty,
+        CityCondition, LoyaltyWonderArea, PolicyEffect, active_policy_effects, city_condition,
+        city_infrastructure_loyalty, loyalty_immune, loyalty_wonder_areas, ungoverned_loyalty,
     },
     query::{CityYieldFacts, city_yield_facts, owner_city_yield_facts},
 };
 /// Public-rule components. Values are integer loyalty points per round.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoyaltyBreakdown {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always_full: bool,
     pub population: i32,
     #[serde(default)]
     pub great_works: i32,
@@ -33,6 +35,13 @@ pub struct LoyaltyBreakdown {
     pub congress: i32,
 }
 impl LoyaltyBreakdown {
+    fn always_full() -> Self {
+        Self {
+            always_full: true,
+            ..Self::default()
+        }
+    }
+
     pub fn total(&self) -> i32 {
         self.population
             + self.great_works
@@ -58,6 +67,9 @@ pub fn loyalty_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> LoyaltyB
     let Some(c) = game.cities.get(city) else {
         return LoyaltyBreakdown::default();
     };
+    if loyalty_immune(rules, game, city) {
+        return LoyaltyBreakdown::always_full();
+    }
     let Some(facts) = city_yield_facts(rules, game, city) else {
         return LoyaltyBreakdown::default();
     };
@@ -277,8 +289,70 @@ pub fn loyalty_growth_percent(game: &Game, city: CityId) -> i32 {
         _ => 0,
     }
 }
+
+pub(crate) fn write_loyalty(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    change: impl FnOnce(i32) -> i32,
+) -> Option<i32> {
+    let protected = loyalty_immune(rules, game, city);
+    update_loyalty(game, city, protected, change)
+}
+
+fn update_loyalty(
+    game: &mut Game,
+    city: CityId,
+    protected: bool,
+    change: impl FnOnce(i32) -> i32,
+) -> Option<i32> {
+    if protected {
+        fill_loyalty(game, city);
+        return Some(100);
+    }
+    let city = game.cities.get_mut(city)?;
+    city.loyalty = change(city.loyalty);
+    Some(city.loyalty)
+}
+
+fn fill_loyalty(game: &mut Game, city: CityId) {
+    game.cities.get_mut(city).unwrap().loyalty = 100;
+    game.systems.diplomacy.defections.remove(&city);
+}
+
+fn loyalty_protected_in_areas(game: &Game, city: CityId, areas: &[LoyaltyWonderArea]) -> bool {
+    !areas.is_empty()
+        && game
+            .cities
+            .get(city)
+            .is_some_and(|c| areas.iter().any(|area| area.contains(game, c)))
+}
+
+/// A completed or acquired source immediately fills its current owner's cities in range.
+pub(crate) fn settle_wonder_loyalty(rules: &Ruleset, game: &mut Game, source: CityId) {
+    let areas: Vec<_> = loyalty_wonder_areas(rules, game, Some(source)).collect();
+    if areas.is_empty() {
+        return;
+    }
+    let owner = game.cities.get(source).unwrap().owner;
+    let recipients: Vec<_> = game
+        .players
+        .get(owner)
+        .into_iter()
+        .flat_map(|p| &p.cities)
+        .copied()
+        .filter(|&id| loyalty_protected_in_areas(game, id, &areas))
+        .collect();
+    for city in recipients {
+        fill_loyalty(game, city);
+    }
+}
+
 /// Shared zero-loyalty resolver for upkeep and Foment Unrest.
 pub(crate) fn revolt_at_zero(rules: &Ruleset, game: &mut Game, id: CityId) -> bool {
+    if write_loyalty(rules, game, id, std::convert::identity) != Some(0) {
+        return false;
+    }
     let pressure = citizen_pressure(rules, game, id);
     let recipient = crate::civilization::court_love::recipient(rules, game, id, &pressure);
     resolve_revolt(rules, game, id, recipient)
@@ -311,10 +385,10 @@ fn resolve_revolt(
     ordinary_revolt(rules, game, id)
 }
 pub(super) fn ordinary_revolt(rules: &Ruleset, game: &mut Game, id: CityId) -> bool {
-    let Some(city) = game.cities.get(id).filter(|city| city.loyalty == 0) else {
+    if write_loyalty(rules, game, id, std::convert::identity) != Some(0) {
         return false;
-    };
-    let owner = city.owner;
+    }
+    let owner = game.cities.get(id).unwrap().owner;
     if game
         .players
         .get(owner)
@@ -351,9 +425,8 @@ pub(super) fn ordinary_revolt(rules: &Ruleset, game: &mut Game, id: CityId) -> b
     // the normal turn roster both require its recipient to be alive.
     game.players.get_mut(free).unwrap().alive = true;
     if crate::engine::transfer_city(rules, game, id, free).is_ok() {
-        let city = game.cities.get_mut(id).unwrap();
-        city.loyalty = 50;
-        city.occupied = false;
+        write_loyalty(rules, game, id, |_| 50);
+        game.cities.get_mut(id).unwrap().occupied = false;
         if let Some(p) = game.players.get_mut(owner)
             && p.cities.is_empty()
             && p.units.is_empty()
@@ -438,6 +511,7 @@ pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     }
     // Yield queries share work per owner. Revolts still settle in CityId order.
     changes.sort_unstable_by_key(|(id, ..)| *id);
+    let areas: Vec<_> = loyalty_wonder_areas(rules, game, None).collect();
     for (id, owner, delta, pressure, direct) in changes {
         if game.systems.diplomacy.defections.contains_key(&id) {
             continue;
@@ -454,9 +528,12 @@ pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                 *cumulative.entry(player).or_default() += amount;
             }
         }
-        let city = game.cities.get_mut(id).unwrap();
-        city.loyalty = city.loyalty.saturating_add(delta).clamp(0, 100);
-        if city.loyalty > 0 || delta >= 0 {
+        // A transfer can change the source or recipient owner earlier in this pass.
+        let protected = loyalty_protected_in_areas(game, id, &areas);
+        let loyalty = update_loyalty(game, id, protected, |n| {
+            n.saturating_add(delta).clamp(0, 100)
+        });
+        if loyalty != Some(0) || delta >= 0 {
             continue;
         }
         if kind == Some(PlayerKind::FreeCities) {
@@ -533,12 +610,16 @@ pub(super) fn loyalty_breakdowns(
     owner: PlayerId,
     cities: &[CityId],
 ) -> BTreeMap<CityId, LoyaltyBreakdown> {
+    let areas: Vec<_> = loyalty_wonder_areas(rules, game, None).collect();
     let counts = crate::civilization::court_love::work_counts(game);
     let dominance = crate::culture::DominanceFacts::new(game);
     let ungoverned = ungoverned_loyalty(rules, game, owner);
     owner_city_yield_facts(rules, game, owner, cities)
         .filter(|(id, _)| game.cities.get(*id).is_some_and(|c| c.owner == owner))
         .map(|(id, facts)| {
+            if loyalty_protected_in_areas(game, id, &areas) {
+                return (id, LoyaltyBreakdown::always_full());
+            }
             let pressure = citizen_pressure_with_facts(rules, game, id, &dominance);
             (
                 id,

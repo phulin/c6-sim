@@ -484,8 +484,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 p.add_generated_gold_saturating((venue_tourism / 4).min(i64::from(i32::MAX)) as i32);
             }
             if b.promotions.contains(&Promotion::Indie) {
-                let c = game.cities.get_mut(v.city).unwrap();
-                c.loyalty = c.loyalty.saturating_sub(40).max(0);
+                crate::diplomacy::write_loyalty(rules, game, v.city, |n| {
+                    n.saturating_sub(40).max(0)
+                });
             }
             if b.promotions.contains(&Promotion::ReligiousRock)
                 && let Some(religion) = game.players.get(actor).unwrap().religion

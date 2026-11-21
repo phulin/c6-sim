@@ -35,11 +35,16 @@ impl Operation {
             Mission::RecruitPartisans => self
                 .district
                 .is_some_and(|d| recruit_partisans(rules, game, d)),
-            Mission::FomentUnrest => game.cities.get_mut(self.city).is_some_and(|city| {
+            Mission::FomentUnrest => {
+                let Some(city) = game.cities.get(self.city) else {
+                    return false;
+                };
                 let before = city.loyalty;
-                city.loyalty = city.loyalty.saturating_sub(20 + 5 * i32::from(rank)).max(0);
-                city.loyalty != before
-            }),
+                let reduced = before.saturating_sub(20 + 5 * i32::from(rank)).max(0);
+                crate::diplomacy::write_loyalty(rules, game, self.city, |_| reduced);
+                // Wonder protection blocks the loss without changing mission success.
+                reduced != before
+            }
             Mission::NeutralizeGovernor => {
                 let turns = duration(
                     7 + u32::from(rank),

@@ -909,8 +909,52 @@ pub fn loyalty_immune(rules: &Ruleset, game: &Game, city: CityId) -> bool {
     let Some(c) = game.cities.get(city) else {
         return false;
     };
-    wonder_effects(rules, game, c.owner).any(|(key, source, e)| {
-        matches!(e, WonderEffect::LoyaltyAlways { radius } if regional_wonder(game, source, city, key, *radius))
+    loyalty_wonder_areas(rules, game, None).any(|area| area.contains(game, c))
+}
+
+pub(crate) struct LoyaltyWonderArea {
+    source: CityId,
+    plot: PlotId,
+    radius: u32,
+}
+
+impl LoyaltyWonderArea {
+    pub(crate) fn contains(&self, game: &Game, city: &City) -> bool {
+        let target = crate::modifier::RecipientLocation {
+            owner: city.owner,
+            plot: city.plot,
+        };
+        game.cities
+            .get(self.source)
+            .is_some_and(|source| target.same_owner(source.owner))
+            && target.within_radius(&game.board, self.plot, self.radius)
+    }
+}
+
+pub(crate) fn loyalty_wonder_areas<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    only_source: Option<CityId>,
+) -> impl Iterator<Item = LoyaltyWonderArea> + 'a {
+    game.world.wonders.iter().filter_map(move |(key, &source)| {
+        if only_source.is_some_and(|city| city != source) {
+            return None;
+        }
+        let radius = rules
+            .wonders
+            .get(key)?
+            .effects
+            .iter()
+            .filter_map(|effect| match *effect {
+                WonderEffect::LoyaltyAlways { radius } => Some(radius),
+                _ => None,
+            })
+            .max()?;
+        Some(LoyaltyWonderArea {
+            source,
+            plot: wonder_plot(game, source, key)?,
+            radius,
+        })
     })
 }
 pub fn suzerain_favor_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {

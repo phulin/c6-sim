@@ -1529,8 +1529,7 @@ pub fn turn_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let cities = game.players.get(actor).unwrap().cities.clone();
     for c in cities {
         let n = city_bonus(game, c, CityBonusKind::Loyalty);
-        game.cities.get_mut(c).unwrap().loyalty =
-            (game.cities.get(c).unwrap().loyalty + n).min(100);
+        crate::diplomacy::write_loyalty(rules, game, c, |loyalty| (loyalty + n).min(100));
     }
 }
 pub fn unit_retirement_bonuses(rules: &Ruleset, game: &Game, id: UnitId) -> (i32, i32, i32) {

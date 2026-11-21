@@ -197,6 +197,8 @@ pub(crate) fn transfer_city(
         game.board.get_mut(plot).unwrap().improvement = None;
     }
     clear_ownership_decisions(game, city);
+    crate::diplomacy::write_loyalty(rules, game, city, std::convert::identity);
+    crate::diplomacy::settle_wonder_loyalty(rules, game, city);
     crate::culture::retire_city_archaeologists(rules, game, city);
     crate::espionage::reconcile(rules, game);
     for (actor, slots) in previous_slots {
