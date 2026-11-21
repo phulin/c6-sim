@@ -252,14 +252,49 @@ pub(super) struct StormImpact {
     pub(super) production: i32,
 }
 
-pub(super) fn add_weather_fertility(hazard: &mut HazardMetadata, food: i32, production: i32) {
+pub(super) fn credit_desertifiable_fertility(
+    hazard: &mut HazardMetadata,
+    food: i32,
+    production: i32,
+) {
     let credited_food = food.min(500i32.saturating_sub(hazard.fertility.food).max(0));
     let credited_production =
         production.min(500i32.saturating_sub(hazard.fertility.production).max(0));
     hazard.fertility.food += credited_food;
     hazard.fertility.production += credited_production;
-    hazard.weather_fertility.food += credited_food;
-    hazard.weather_fertility.production += credited_production;
+    hazard.desertifiable_fertility.food += credited_food;
+    hazard.desertifiable_fertility.production += credited_production;
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Desertification {
+    seed: u64,
+    chance: u64,
+}
+
+impl Desertification {
+    pub(super) fn new(game: &Game, epicenter: PlotId, climate_phase: u8) -> Self {
+        const DESERTIFICATION_SALT: u64 = 0x0188_ac30_22bc_6496;
+        Self {
+            seed: storm_step_seed(game, epicenter) ^ DESERTIFICATION_SALT,
+            chance: 15 * u64::from(climate_phase.saturating_sub(4).min(3)),
+        }
+    }
+
+    pub(super) fn apply(self, hazard: &mut HazardMetadata, plot: PlotId) {
+        let credits = hazard.desertifiable_fertility;
+        // A separate per-plot hash keeps the roll stable without advancing any RNG stream.
+        if credits != Yields::ZERO
+            && mix_u64(self.seed.wrapping_add(u64::from(plot.0))) % 100 < self.chance
+        {
+            hazard.fertility.food = hazard.fertility.food.saturating_sub(credits.food);
+            hazard.fertility.production = hazard
+                .fertility
+                .production
+                .saturating_sub(credits.production);
+            hazard.desertifiable_fertility = Yields::ZERO;
+        }
+    }
 }
 
 fn drought_terrain(plot: &Plot) -> bool {

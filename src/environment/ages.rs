@@ -843,6 +843,7 @@ pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> Environment
             .filter(|(id, _)| p.is_some_and(|p| p.visible.contains(id)))
             .map(|(&plot, hazard)| {
                 let mut visible = hazard.clone();
+                visible.desertifiable_fertility = Yields::ZERO;
                 if visible.river_floods > 0 {
                     visible.fertility.faith = plot_yield_adjustment(game, plot).faith;
                     visible.river_floods = 0;

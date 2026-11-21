@@ -928,11 +928,9 @@ fn drought_deadlines_follow_severity_and_game_speed_without_consuming_rng() {
         *game.board.get_mut(plot).unwrap() = Plot::default();
         game.turn = 30;
         game.systems.environment.speed_percent = speed.percent();
-        game.systems.environment.climate_phase = 5;
         let hazard = game.systems.environment.hazards.entry(plot).or_default();
         hazard.fertility.food = 300;
         hazard.fertility.production = 100;
-        hazard.weather_fertility.food = 100;
         let rng = game.rng.clone();
 
         resolve_disaster(&rules, &mut game, DisasterKind::Drought, plot, severity);
@@ -947,12 +945,12 @@ fn drought_deadlines_follow_severity_and_game_speed_without_consuming_rng() {
             game.systems.environment.hazards[&plot].drought_until,
             expected_end
         );
-        assert_eq!(plot_yield_adjustment(&game, plot).food, 100);
+        assert_eq!(plot_yield_adjustment(&game, plot).food, 200);
         assert_eq!(plot_yield_adjustment(&game, plot).production, 100);
         game.turn = expected_end - 1;
-        assert_eq!(plot_yield_adjustment(&game, plot).food, 100);
-        game.turn = expected_end;
         assert_eq!(plot_yield_adjustment(&game, plot).food, 200);
+        game.turn = expected_end;
+        assert_eq!(plot_yield_adjustment(&game, plot).food, 300);
         assert_eq!(plot_yield_adjustment(&game, plot).production, 100);
     }
 }

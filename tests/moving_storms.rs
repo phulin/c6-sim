@@ -205,10 +205,24 @@ fn hurricane_sweeps_intermediate_water_and_land_once_across_wrap() {
     let mut game = fixture(&rules, Terrain::Grassland, true);
     let origin = plot(WIDTH - 2, 4);
     let coast = plot(WIDTH - 1, 4);
+    let swept_land = plot(WIDTH - 3, 4);
     let between = plot(0, 4);
     let destination = plot(1, 4);
+    let outside = plot(8, 4);
     game.board.get_mut(origin).unwrap().terrain = Terrain::Ocean;
     game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    game.seed = 3;
+    game.turn = 1;
+    game.systems.environment.climate_phase = 7;
+    let bonus = Yields {
+        food: 100,
+        ..Yields::ZERO
+    };
+    for id in [coast, swept_land, outside] {
+        let hazard = game.systems.environment.hazards.entry(id).or_default();
+        hazard.fertility = bonus;
+        hazard.desertifiable_fertility = bonus;
+    }
     game.systems.environment.weather.push(ActiveWeather {
         kind: DisasterKind::Hurricane,
         plot: origin,
@@ -229,6 +243,8 @@ fn hurricane_sweeps_intermediate_water_and_land_once_across_wrap() {
     let ship = add_unit("galley", origin);
     let land = add_unit("warrior", between);
     no_new_storm(&mut game);
+    let mut expected_rng = game.rng.clone();
+    expected_rng.gameplay.below(100);
     environment::on_round(&rules, &mut game);
     let (kind, center, level, affected) = last_disaster(&game);
     assert_eq!(
@@ -238,6 +254,17 @@ fn hurricane_sweeps_intermediate_water_and_land_once_across_wrap() {
     assert!(affected.contains(&origin));
     assert!(affected.contains(&coast));
     assert!(affected.contains(&between));
+    assert!(game.board.distance(swept_land, destination).unwrap() > 2);
+    assert!(affected.contains(&swept_land));
+    assert!(!affected.contains(&outside));
+    assert_eq!(
+        game.systems.environment.hazards[&swept_land].fertility,
+        Yields::ZERO
+    );
+    for id in [coast, outside] {
+        assert_eq!(game.systems.environment.hazards[&id].fertility, bonus);
+    }
+    assert_eq!(game.rng, expected_rng);
     assert!(affected.windows(2).all(|plots| plots[0] < plots[1]));
     assert_eq!(game.systems.environment.events.len(), 1);
     assert_eq!(game.units.get(ship).unwrap().hp, 30);
@@ -348,9 +375,9 @@ fn dust_storm_fertility_tracks_capped_credits_separately_from_ordinary_yields() 
         let hazard = &game.systems.environment.hazards[&center];
         (hazard.fertility.food == 500 && hazard.fertility.production == 500).then_some(game)
     });
-    let mut fertilized = fertilized.expect("some haboobs must add both yields");
+    let fertilized = fertilized.expect("some haboobs must add both yields");
     assert_eq!(
-        fertilized.systems.environment.hazards[&center].weather_fertility,
+        fertilized.systems.environment.hazards[&center].desertifiable_fertility,
         Yields {
             food: 25,
             production: 10,
@@ -361,10 +388,41 @@ fn dust_storm_fertility_tracks_capped_credits_separately_from_ordinary_yields() 
     game.systems.environment.climate_phase = 4;
     environment::resolve_disaster(&rules, &mut game, DisasterKind::Sandstorm, center, 3);
     assert_eq!(game.systems.environment.hazards[&center].fertility, before);
+}
 
-    fertilized.systems.environment.climate_phase = 5;
-    environment::resolve_disaster(&rules, &mut fertilized, DisasterKind::Tornado, center, 3);
-    let after = &fertilized.systems.environment.hazards[&center];
-    assert_eq!(after.fertility, before);
-    assert_eq!(after.weather_fertility, Yields::ZERO);
+#[test]
+fn droughts_and_tornadoes_use_phase_thresholds_at_both_severities() {
+    let rules = Ruleset::stock();
+    let mut game = fixture(&rules, Terrain::Grassland, false);
+    game.turn = 30;
+    let center = plot(6, 4);
+    let bonus = Yields {
+        food: 100,
+        production: 100,
+        ..Yields::ZERO
+    };
+    let hazard = game.systems.environment.hazards.entry(center).or_default();
+    hazard.fertility = bonus;
+    hazard.desertifiable_fertility = bonus;
+    for (phase, chance) in [(4, 0), (5, 15), (6, 30), (7, 45)] {
+        // These seeds land immediately below or at each threshold for this tile and round.
+        for (seed, roll) in [(89, 14), (95, 15), (62, 29), (39, 30), (38, 44), (49, 45)] {
+            for kind in [DisasterKind::Drought, DisasterKind::Tornado] {
+                for severity in [1, 3] {
+                    let mut resolved = game.clone();
+                    resolved.seed = seed;
+                    resolved.systems.environment.climate_phase = phase;
+                    environment::resolve_disaster(&rules, &mut resolved, kind, center, severity);
+                    let expected = if roll < chance { Yields::ZERO } else { bonus };
+                    let after = &resolved.systems.environment.hazards[&center];
+                    assert_eq!(
+                        after.fertility, expected,
+                        "{kind:?} phase {phase} rolled {roll}"
+                    );
+                    assert_eq!(after.desertifiable_fertility, expected);
+                    assert_eq!(resolved.rng, game.rng);
+                }
+            }
+        }
+    }
 }

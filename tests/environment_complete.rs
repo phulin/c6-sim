@@ -6,6 +6,7 @@ use c6_sim::{
     model::*,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    yields::Yields,
 };
 fn fixture() -> (Ruleset, Game, PlayerId, CityId, DistrictId) {
     let rules = Ruleset::stock();
@@ -1376,6 +1377,157 @@ fn great_bath_damage_protection_is_river_wide_and_faith_tracks_current_city() {
     game.board.get_mut(outside_city).unwrap().owner = Some(actor);
     let loaded: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
     assert_eq!(plot_yield_adjustment(&loaded, outside_city).faith, 200);
+}
+
+#[test]
+fn desertification_removes_capped_credits_and_preserves_regrowth_and_great_bath_faith() {
+    let (rules, mut game, actor, city, _) = fixture();
+    river_board(&mut game);
+    let river = add_river(&mut game, 4, 6, 3);
+    let (target, bath, volcano) = (river[0], river[2], at(&game, 3, 6));
+    let explicit = Yields {
+        food: 125,
+        production: 275,
+        gold: 50,
+        faith: 25,
+        ..Yields::ZERO
+    };
+    game.systems
+        .environment
+        .hazards
+        .entry(target)
+        .or_default()
+        .fertility = explicit;
+
+    // Start with regrown Woods, then author Floodplains on the same tile for this mixed-credit case.
+    game.board.get_mut(target).unwrap().feature = Some(Feature::Woods);
+    game.turn = 1;
+    resolve_disaster(&rules, &mut game, DisasterKind::ForestFire, target, 1);
+    game.turn = 4;
+    game.rng.gameplay = c6_sim::rng::Rng::new(0);
+    on_round(&rules, &mut game);
+    let retained = Yields {
+        food: 225,
+        production: 375,
+        ..explicit
+    };
+    assert_eq!(
+        game.systems.environment.hazards[&target].fertility,
+        retained
+    );
+    game.board.get_mut(target).unwrap().feature = Some(Feature::Floodplains);
+    game.board.get_mut(volcano).unwrap().terrain = Terrain::Mountain;
+    game.systems
+        .environment
+        .hazards
+        .entry(volcano)
+        .or_default()
+        .volcano = true;
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .extend([bath, target]);
+    for plot in [target, bath] {
+        game.board.get_mut(plot).unwrap().owner = Some(actor);
+    }
+
+    let mut phase_four = game.clone();
+    phase_four.systems.environment.climate_phase = 4;
+    resolve_disaster(&rules, &mut phase_four, DisasterKind::Flood, target, 2);
+    assert_eq!(plot_yield_adjustment(&phase_four, target), retained);
+    assert_eq!(
+        phase_four.systems.environment.hazards[&target].river_floods,
+        1
+    );
+
+    let rng = game.rng.clone();
+    for (kind, epicenter, severity, food, production) in [
+        (DisasterKind::Flood, target, 2, 100, 100),
+        (DisasterKind::Volcano, volcano, 1, 200, 125),
+        (DisasterKind::Storm, target, 1, 275, 125),
+    ] {
+        resolve_disaster(&rules, &mut game, kind, epicenter, severity);
+        let credits = Yields {
+            food,
+            production,
+            ..Yields::ZERO
+        };
+        let hazard = &game.systems.environment.hazards[&target];
+        assert_eq!(hazard.desertifiable_fertility, credits);
+        assert_eq!(hazard.fertility, retained + credits);
+    }
+
+    game.board.get_mut(bath).unwrap().wonder = Some("great_bath".into());
+    game.world.wonders.insert("great_bath".into(), city);
+    game.players.get_mut(actor).unwrap().visible.insert(target);
+    game.systems.environment.climate_phase = 4;
+    game.seed = 2;
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, target, 2);
+    resolve_disaster(&rules, &mut game, DisasterKind::Tornado, target, 1);
+    let before = Yields {
+        food: 500,
+        production: 500,
+        faith: 225,
+        ..explicit
+    };
+    assert_eq!(plot_yield_adjustment(&game, target), before);
+    let view = observation(&rules, &game, actor);
+    assert_eq!(view.known_hazards[&target].fertility, before);
+    assert_eq!(
+        view.known_hazards[&target].desertifiable_fertility,
+        Yields::ZERO
+    );
+    assert!(
+        !serde_json::to_string(&view)
+            .unwrap()
+            .contains("weather_fertility")
+    );
+
+    let mut saved = serde_json::to_value(&game).unwrap();
+    let hazards = &mut saved["systems"]["environment"]["hazards"];
+    assert_eq!(
+        hazards[target.0.to_string()]["weather_fertility"]["food"],
+        275
+    );
+    let mut loaded: Game = serde_json::from_value(saved.clone()).unwrap();
+    saved["systems"]["environment"]["hazards"][target.0.to_string()]
+        .as_object_mut()
+        .unwrap()
+        .remove("weather_fertility");
+    let mut untracked: Game = serde_json::from_value(saved).unwrap();
+    for restored in [&mut loaded, &mut untracked] {
+        restored.systems.environment.climate_phase = 5;
+        resolve_disaster(&rules, restored, DisasterKind::Tornado, target, 1);
+        assert_eq!(restored.rng, rng);
+    }
+    let hazard = &loaded.systems.environment.hazards[&target];
+    assert_eq!(hazard.fertility, retained);
+    assert_eq!(hazard.desertifiable_fertility, Yields::ZERO);
+    assert_eq!(hazard.river_floods, 2);
+    assert!(hazard.volcanic_soil);
+    assert_eq!(
+        loaded.board.get(target).unwrap().feature,
+        Some(Feature::Floodplains)
+    );
+    assert_eq!(
+        plot_yield_adjustment(&loaded, target),
+        Yields {
+            faith: 225,
+            ..retained
+        }
+    );
+    assert_eq!(plot_yield_adjustment(&untracked, target), before);
+
+    resolve_disaster(&rules, &mut loaded, DisasterKind::Volcano, volcano, 1);
+    let fresh_credits = Yields {
+        food: 100,
+        production: 100,
+        ..Yields::ZERO
+    };
+    let enriched = &loaded.systems.environment.hazards[&target];
+    assert_eq!(enriched.desertifiable_fertility, fresh_credits);
+    assert_eq!(enriched.fertility, retained + fresh_credits);
 }
 
 fn dam_order(plot: PlotId) -> Production {
