@@ -627,6 +627,21 @@ fn validate_recipient_condition(
     }
 }
 
+pub(crate) fn validate_city_yield_rule(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    require(
+        rule.recipient == RecipientKind::City
+            && !rule.operations.is_empty()
+            && rule.operations.iter().all(|operation| {
+                let (Operation::Add(value) | Operation::AddPercent(value)) = operation;
+                !matches!(value, Value::Amenities(_) | Value::Loyalty(_))
+            }),
+        "modifier requires city yields",
+    )?;
+    rule.conditions
+        .iter()
+        .try_for_each(|condition| validate_recipient_condition(rules, condition))
+}
+
 pub(crate) fn validate_additive_city_yield_rule(
     rules: &Ruleset,
     rule: &Rule,

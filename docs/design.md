@@ -38,6 +38,8 @@ The evaluator resolves completed wonder sources and recipient facts from the cur
 
 Urban Planning and God King declare city yield rules on their policy definitions. Evaluation uses the current owner's active policies and checks capital status for God King. Contribution records identify the policy and effect index. Both cards enter the flat city yield stage alongside legacy city yield effects.
 
+Colonial Taxes declares its +10% Production and +25% Gold as typed city yield percentage operations. Its recipient condition compares the city's continent with its current owner's original capital continent through shared geography, failing closed when either fact is unavailable. Moving the current capital does not move this card's reference continent. Legacy custom `CityYieldPercent` effects remain supported, including their existing current-seat `ForeignContinent` condition. Policy percentages combine with other city percentages before rounding, happiness, Loyalty and item-specific Production rates; policy source attribution and ordinary eligibility apply to flat and percentage rules alike. The public player-facing name is confirmed by [Civilopedia](https://www.civilopedia.net/en-US/rise-and-fall/governments/policy_colonial_taxes/); this remains an independent approximate profile.
+
 Tagma support uses the same ownership and wrap-aware radius checks as wonder rules. The aura selects eligible units and takes the strongest source independently for combat and religious strength. Agoge declares an additive Production percentage on its policy definition. The unit production evaluator applies it to orders whose unit class and era qualify, before rounding the resulting rate.
 
 ## Decisions and lifecycle

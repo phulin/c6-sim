@@ -147,10 +147,15 @@ fn city_policy_additions_use_the_existing_flat_yield_stage() {
                     ..Yields::ZERO
                 },
             ),
+            PolicyEffect::CityYieldModifier(Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![RecipientCondition::SameOwner],
+                operations: vec![Operation::AddPercent(Value::Production(40))],
+            }),
             PolicyEffect::CityYieldPercent(
                 CityCondition::All,
                 Yields {
-                    production: 100,
+                    production: 60,
                     ..Yields::ZERO
                 },
             ),
@@ -167,6 +172,10 @@ fn city_policy_additions_use_the_existing_flat_yield_stage() {
     assert_eq!(
         ordinary_content::city_yields(&s.rules, &s.game, city).production,
         300
+    );
+    assert_eq!(
+        ordinary_content::city_yield_percent(&s.rules, &s.game, city).production,
+        100
     );
     let with_grant = query::city_yields(&s.rules, &s.game, city).production;
     let rules = Arc::make_mut(&mut s.rules);
@@ -204,4 +213,42 @@ fn validation_rejects_inapplicable_policy_modifier_conditions() {
             Err("invalid policy effect: urban_planning".into())
         );
     }
+}
+
+#[test]
+fn policy_percentage_validation_preserves_city_yield_only_scope() {
+    let (mut rules, game) = fixture();
+    for (recipient, operations) in [
+        (
+            RecipientKind::City,
+            vec![Operation::AddPercent(Value::Amenities(10))],
+        ),
+        (
+            RecipientKind::City,
+            vec![Operation::AddPercent(Value::Loyalty(10))],
+        ),
+        (
+            RecipientKind::Plot,
+            vec![Operation::AddPercent(Value::Production(10))],
+        ),
+        (RecipientKind::City, vec![]),
+    ] {
+        rules.policies.get_mut("urban_planning").unwrap().effects =
+            vec![PolicyEffect::CityYieldModifier(Rule {
+                recipient,
+                conditions: vec![],
+                operations,
+            })];
+        assert_eq!(
+            validate_game(&rules, &game),
+            Err("invalid policy effect: urban_planning".into())
+        );
+    }
+    rules.policies.get_mut("urban_planning").unwrap().effects =
+        vec![PolicyEffect::CityYieldModifier(Rule {
+            recipient: RecipientKind::City,
+            conditions: vec![RecipientCondition::ForeignContinentFromOriginalCapital],
+            operations: vec![Operation::AddPercent(Value::Production(10))],
+        })];
+    assert!(validate_game(&rules, &game).is_ok());
 }

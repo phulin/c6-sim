@@ -84,7 +84,7 @@ pub(crate) fn validate_policy_definition(
 }
 
 fn city_yield_modifier_valid(rules: &Ruleset, rule: &Rule) -> bool {
-    crate::validation::validate_additive_city_yield_rule(rules, rule).is_ok()
+    crate::validation::validate_city_yield_rule(rules, rule).is_ok()
         && !rule.conditions.iter().any(|condition| {
             matches!(
                 condition,

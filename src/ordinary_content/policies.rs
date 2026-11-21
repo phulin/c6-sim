@@ -307,7 +307,17 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![CityYieldPercent(ForeignContinent, y(0, 10, 25, 0, 0, 0))],
+            effects: vec![CityYieldModifier(Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![
+                    RecipientCondition::SameOwner,
+                    RecipientCondition::ForeignContinentFromOriginalCapital,
+                ],
+                operations: vec![
+                    Operation::AddPercent(Value::Production(10)),
+                    Operation::AddPercent(Value::Gold(25)),
+                ],
+            })],
         },
         PolicyRule {
             key: "colonization",

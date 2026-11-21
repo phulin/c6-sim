@@ -306,7 +306,14 @@ pub fn city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
         return Yields::ZERO;
     };
     let mut out = Yields::ZERO;
-    for effect in active_policy_effects(rules, game, c.owner) {
+    for effect in city_policy_effects(rules, game, city) {
+        let effect = match effect {
+            CityPolicyEffect::Modifier(modifier) => {
+                out += modifier.adjustments.percent.yields;
+                continue;
+            }
+            CityPolicyEffect::Other(effect) => effect,
+        };
         match effect {
             PolicyEffect::CityYieldPercent(cond, y) if city_condition(rules, game, city, cond) => {
                 out += *y

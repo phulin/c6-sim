@@ -32,6 +32,8 @@ pub enum RecipientCondition {
     ExcludesFeature(Feature),
     /// The recipient city's current Loyalty, including the city assigned to a plot.
     LoyaltyAtLeast(i32),
+    /// The recipient city differs from its current owner's original capital continent.
+    ForeignContinentFromOriginalCapital,
     Fact(Condition),
 }
 
@@ -242,6 +244,14 @@ impl<'a> RecipientFacts<'a> {
                 self.plot.is_some_and(|plot| plot.feature != Some(*feature))
             }
             RecipientCondition::LoyaltyAtLeast(minimum) => self.city.loyalty >= *minimum,
+            RecipientCondition::ForeignContinentFromOriginalCapital => {
+                crate::geography::continent(game, self.city.plot)
+                    .zip(crate::geography::original_capital_continent(
+                        game,
+                        self.city.owner,
+                    ))
+                    .is_some_and(|(city, home)| city != home)
+            }
             RecipientCondition::Fact(Condition::Terrain(terrain)) => {
                 self.plot.is_some_and(|plot| plot.terrain == *terrain)
             }

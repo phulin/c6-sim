@@ -9,7 +9,7 @@ use c6_sim::{
     government::GovernmentPhase,
     ids::*,
     model::{OriginalVegetation, Production, Terrain, Unit},
-    modifier::{Condition, Effect, Modifier, Target},
+    modifier::{Condition, Effect, Modifier, Target, city_policy_modifiers},
     ordinary_content::{self, PolicyEffect, ProductionSelector},
     production, query,
     rules::{PolicyDef, PolicySlot, ProjectDef, ProjectProcess, Ruleset},
@@ -349,7 +349,7 @@ fn unslot_anarchy_and_ineligible_retained_cards_suppress_the_whole_family() {
 }
 
 #[test]
-fn current_seat_profile_is_distinct_from_birth_plot_and_missing_facts_fail_closed() {
+fn taxes_use_original_capital_while_offices_use_current_seat_and_missing_facts_fail_closed() {
     let (mut sim, [home, overseas, _]) = fixture();
     slot(&mut sim, CARDS);
     let identity = sim.game.players.get(A).unwrap().capital_identity;
@@ -360,11 +360,18 @@ fn current_seat_profile_is_distinct_from_birth_plot_and_missing_facts_fail_close
         geography::original_capital_continent(&sim.game, A),
         Some(ContinentId(1))
     );
-    assert_eq!(family(&sim, home), (15, 3, 10, 25));
-    assert_eq!(family(&sim, overseas), (0, 0, 0, 0));
+    assert_eq!(family(&sim, home), (15, 3, 0, 0));
+    assert_eq!(family(&sim, overseas), (0, 0, 10, 25));
     let home_plot = sim.game.cities.get(home).unwrap().plot;
     sim.game.systems.geography.continents.remove(&home_plot);
     assert_eq!(family(&sim, home), (0, 0, 0, 0));
+    // Shared geography can still resolve the original continent from retained knowledge.
+    assert_eq!(family(&sim, overseas), (0, 0, 10, 25));
+    let knowledge = sim.game.systems.geography.knowledge.remove(&A);
+    assert_eq!(family(&sim, overseas), (0, 0, 0, 0));
+    if let Some(knowledge) = knowledge {
+        sim.game.systems.geography.knowledge.insert(A, knowledge);
+    }
     sim.game
         .systems
         .geography
@@ -380,4 +387,51 @@ fn current_seat_profile_is_distinct_from_birth_plot_and_missing_facts_fail_close
         .insert(seat_plot, ContinentId(2));
     sim.game.players.get_mut(A).unwrap().capital = None;
     assert_eq!(family(&sim, home), (0, 0, 0, 0));
+    assert_eq!(family(&sim, overseas), (0, 0, 10, 25));
+}
+
+#[test]
+fn taxes_typed_sources_roundtrip_and_follow_recipient_owner() {
+    let (mut sim, [home, overseas, other]) = fixture();
+    slot(&mut sim, CARDS);
+    let grants: Vec<_> = city_policy_modifiers(&sim.rules, &sim.game, overseas).collect();
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].policy, "colonial_taxes");
+    assert_eq!(grants[0].owner, A);
+    assert_eq!(grants[0].effect_index, 0);
+    assert_eq!(grants[0].adjustments.add.yields, Yields::ZERO);
+    assert_eq!(grants[0].adjustments.percent.yields.production, 10);
+    assert_eq!(grants[0].adjustments.percent.yields.gold, 25);
+    assert_eq!(
+        city_policy_modifiers(&sim.rules, &sim.game, home).count(),
+        0
+    );
+    assert_eq!(
+        city_policy_modifiers(&sim.rules, &sim.game, other).count(),
+        0
+    );
+    let serialized = serde_json::to_vec(&*sim.rules).unwrap();
+    let restored: Ruleset = serde_json::from_slice(&serialized).unwrap();
+    assert_eq!(
+        serde_json::to_value(&restored.policies["colonial_taxes"]).unwrap(),
+        serde_json::to_value(&sim.rules.policies["colonial_taxes"]).unwrap()
+    );
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, overseas, B).unwrap();
+    assert_eq!(
+        city_policy_modifiers(&sim.rules, &sim.game, overseas).count(),
+        0
+    );
+    // B's original capital shares this continent, even when B retains the card.
+    sim.game.active_player = B;
+    policy_configuration::select(&mut sim, B, &["colonial_taxes"]);
+    sim.game.active_player = A;
+    assert_eq!(
+        city_policy_modifiers(&sim.rules, &sim.game, overseas).count(),
+        0
+    );
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, home, B).unwrap();
+    let captured: Vec<_> = city_policy_modifiers(&sim.rules, &sim.game, home).collect();
+    assert_eq!(captured.len(), 1);
+    assert_eq!(captured[0].owner, B);
+    assert_eq!(captured[0].adjustments.percent.yields.production, 10);
 }
