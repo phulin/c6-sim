@@ -2,7 +2,7 @@ use super::{
     events::{publish_decisions, settle_semantic_effects},
     *,
 };
-use crate::query;
+use crate::{query, research::ResearchKind};
 pub(super) fn end_turn(
     rules: &Ruleset,
     game: &mut Game,
@@ -160,33 +160,17 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
         })
         .collect();
     let policy = crate::ordinary_content::policy_recurring_yields(rules, game, actor);
-    let founder = crate::religion::founder_recurring_yields(rules, game, actor);
-    let raw_culture = work
-        .iter()
-        .map(|(_, yields, _)| i64::from(yields.culture))
-        .sum::<i64>()
-        + i64::from(policy.culture)
-        + i64::from(founder.culture)
-        + i64::from(crate::civilization::complete::recurring_culture(
-            rules, game, actor,
-        ));
-    let culture = query::apply_recurring_culture(
-        raw_culture,
-        query::recurring_culture_percent(rules, game, actor),
-    );
-    let raw_science: i64 = work
-        .iter()
-        .map(|(_, yields, _)| i64::from(yields.science))
-        .sum::<i64>()
-        + i64::from(policy.science)
-        + i64::from(founder.science)
-        + i64::from(crate::civilization::complete::recurring_science(
-            rules, game, actor,
-        ));
-    let science = query::apply_recurring_science(
-        raw_science,
-        query::recurring_science_percent(rules, game, actor),
-    );
+    let (city_science, city_culture) =
+        work.iter()
+            .fold((0i64, 0i64), |(science, culture), (_, yields, _)| {
+                (
+                    science + i64::from(yields.science),
+                    culture + i64::from(yields.culture),
+                )
+            });
+    let research_income = query::RecurringResearchIncome::new(rules, game, actor, policy);
+    let science = research_income.with_city_total(ResearchKind::Technology, city_science);
+    let culture = research_income.with_city_total(ResearchKind::Civic, city_culture);
     let mut total = crate::yields::Yields::ZERO;
     for (id, yields, production_yield) in work {
         if !game.cities.contains(id) {

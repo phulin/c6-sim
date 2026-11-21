@@ -3,10 +3,18 @@ pub mod construction;
 pub mod housing;
 pub mod improvement_adjacency;
 pub mod movement;
+mod recurring_research;
+
 use crate::city_economy::{HappinessLevel, amenity_demand};
 use crate::civilization::{self, ContentKind};
 use crate::modifier::{Adjustments, Context, Effect, Modifier, Target, city_modifiers};
 use crate::{ids::*, model::*, rules::*, yields::Yields};
+
+pub(crate) use recurring_research::RecurringResearchIncome;
+pub use recurring_research::{
+    apply_recurring_culture, apply_recurring_science, player_recurring_culture,
+    player_recurring_science, recurring_culture_percent, recurring_science_percent,
+};
 
 pub fn is_water(plot: &Plot) -> bool {
     matches!(plot.terrain, Terrain::Coast | Terrain::Ocean)
@@ -1806,124 +1814,3 @@ pub fn can_research(rules: &Ruleset, game: &Game, owner: PlayerId, key: &str, ci
 }
 
 pub(crate) use construction::truth_can_construct_building;
-
-/// Percentage points applied once to recurring empire Science, never one-off credits.
-/// City-local output (including Taruga/Pingala/local Kilwa) is composed first.
-pub fn recurring_science_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    let Some(p) = game.players.get(actor) else {
-        return 0;
-    };
-    let context = Context {
-        technologies: Some(&p.technologies),
-        civics: Some(&p.civics),
-        at_war: game.players.ids().any(|id| at_war(game, actor, id)),
-        ..Context::default()
-    };
-    let definitions: i64 = modifiers(rules, game, actor, None)
-        .into_iter()
-        .filter(|m| m.target == Target::Player && m.condition.matches(&context))
-        .filter_map(|m| match m.effect {
-            Effect::YieldPercent(y) => Some(i64::from(y.science)),
-            _ => None,
-        })
-        .sum();
-    let babylon = if civilization::traits::has(rules, p, civilization::traits::Trait::EnumaAnuEnlil)
-    {
-        -50
-    } else {
-        0
-    };
-    let geneva = if !game
-        .diplomacy
-        .relations
-        .iter()
-        .any(|(&k, r)| r.at_war && (k >> 32 == u64::from(actor.0) || k as u32 == actor.0))
-        && crate::diplomacy::has_suzerain_ability(
-            game,
-            actor,
-            crate::diplomacy::SuzerainAbility::Geneva,
-        ) {
-        15
-    } else {
-        0
-    };
-    (definitions
-        + i64::from(babylon)
-        + i64::from(geneva)
-        + i64::from(crate::ordinary_content::kilwa_empire_science_percent(
-            rules, game, actor,
-        ))
-        + i64::from(crate::diplomacy::alliance_science_percent(game, actor))
-        + i64::from(crate::ordinary_content::policy_empire_science_percent(
-            rules, game, actor,
-        ))
-        + i64::from(crate::setup::game_difficulty::modifiers(game, actor).science_culture_faith))
-    .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-}
-
-/// Deterministic profile: clamp the aggregate hundredths at zero, apply the additive empire
-/// factor once, truncate toward zero, then saturate. No persistent derived ledger.
-pub fn apply_recurring_science(science: i64, percent: i32) -> i32 {
-    (science
-        .max(0)
-        .saturating_mul((100i64 + i64::from(percent)).max(0))
-        / 100)
-        .clamp(0, i64::from(i32::MAX)) as i32
-}
-
-/// Current-state recurring Science preview uses the settlement's calculation boundary.
-/// Earlier upkeep/environment changes can change the inputs before settlement freezes them.
-/// `city_yields` exposes city-local output before these empire modifiers.
-pub fn player_recurring_science(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    let Some(p) = game.players.get(actor) else {
-        return 0;
-    };
-    let cities: i64 = p
-        .cities
-        .iter()
-        .map(|id| i64::from(city_yields(rules, game, *id).science))
-        .sum();
-    let raw = cities
-        + i64::from(crate::ordinary_content::policy_recurring_yields(rules, game, actor).science)
-        + i64::from(crate::religion::founder_recurring_yields(rules, game, actor).science)
-        + i64::from(crate::civilization::complete::recurring_science(
-            rules, game, actor,
-        ));
-    p.generated_income(apply_recurring_science(
-        raw,
-        recurring_science_percent(rules, game, actor),
-    ))
-}
-
-/// Additive national recurring Culture policy factor; local border growth is unaffected.
-pub fn recurring_culture_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    crate::ordinary_content::policy_empire_culture_percent(rules, game, actor)
-        .saturating_add(crate::setup::game_difficulty::modifiers(game, actor).science_culture_faith)
-}
-
-/// Clamp aggregate hundredths, apply the national factor once, truncate, then saturate.
-pub fn apply_recurring_culture(culture: i64, percent: i32) -> i32 {
-    apply_recurring_science(culture, percent)
-}
-
-/// Pure current-state preview; upkeep may change inputs before settlement freezes them.
-pub fn player_recurring_culture(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    let Some(p) = game.players.get(actor) else {
-        return 0;
-    };
-    let cities: i64 = p
-        .cities
-        .iter()
-        .map(|id| i64::from(city_yields(rules, game, *id).culture))
-        .sum();
-    let raw = cities
-        + i64::from(crate::ordinary_content::policy_recurring_yields(rules, game, actor).culture)
-        + i64::from(crate::religion::founder_recurring_yields(rules, game, actor).culture)
-        + i64::from(crate::civilization::complete::recurring_culture(
-            rules, game, actor,
-        ));
-    p.generated_income(apply_recurring_culture(
-        raw,
-        recurring_culture_percent(rules, game, actor),
-    ))
-}

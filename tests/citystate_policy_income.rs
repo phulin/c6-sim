@@ -12,7 +12,7 @@ use c6_sim::{
     ordinary_content::{self as ordinary, PolicyEffect},
     query, research,
     rules::*,
-    setup::{self, GameConfig},
+    setup::{self, DifficultySettings, GameConfig, GameDifficulty},
     yields::Yields,
 };
 use std::sync::Arc;
@@ -165,11 +165,24 @@ fn investment(s: &Simulator, civic: bool) -> i32 {
     }
 }
 #[test]
-fn stock_cards_credit_fixed_national_income_and_percent_once_through_end_turn() {
+fn stock_cards_credit_fixed_national_income_and_pre_growth_city_yields_once() {
     let mut s = fixture(true, false);
     cs(&mut s, 3);
     select(&mut s, CARDS);
     let c = city(&s);
+    Arc::make_mut(&mut s.rules)
+        .districts
+        .get_mut("city_center")
+        .unwrap()
+        .base_yields += Yields {
+        food: 2000,
+        science: 1,
+        culture: 7,
+        ..Yields::ZERO
+    };
+    let population = s.game.cities.get(c).unwrap().population;
+    s.game.cities.get_mut(c).unwrap().food =
+        c6_sim::city_economy::growth_threshold_for_game(&s.game, population);
     let local = query::city_yields(&s.rules, &s.game, c);
     let mut without = fork(&s);
     select(&mut without, &[]);
@@ -186,16 +199,20 @@ fn stock_cards_credit_fixed_national_income_and_percent_once_through_end_turn() 
     );
     assert_eq!(
         query::player_recurring_science(&s.rules, &s.game, A),
-        query::apply_recurring_science(i64::from(local.science) + 200, 5)
+        (local.science + 200) * 105 / 100
     );
     assert_eq!(
         query::player_recurring_culture(&s.rules, &s.game, A),
-        query::apply_recurring_culture(i64::from(local.culture) + 200, 5)
+        (local.culture + 200) * 105 / 100
     );
     let science = query::player_recurring_science(&s.rules, &s.game, A);
     let culture = query::player_recurring_culture(&s.rules, &s.game, A);
     let before = s.game.players.get(A).unwrap().clone();
     end(&mut s);
+    assert_eq!(s.game.cities.get(c).unwrap().population, population + 1);
+    let after_growth = query::city_yields(&s.rules, &s.game, c);
+    assert!(after_growth.science > local.science);
+    assert!(after_growth.culture > local.culture);
     assert_eq!(investment(&s, false), science);
     assert_eq!(investment(&s, true), culture);
     assert_eq!(
@@ -331,8 +348,32 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
         religion_followers: [(religion, 8)].into(),
         ..Default::default()
     });
-    assert_eq!(query::player_recurring_culture(&s.rules, &s.game, A), 630); // (Kupe 200 + World Church 200 + Raj 200) * 1.05
-    assert_eq!(query::player_recurring_science(&s.rules, &s.game, A), 420);
+    s.game.world.difficulty = Some(DifficultySettings {
+        level: GameDifficulty::Prince,
+        human_player: PlayerId(1),
+    });
+    // Culture adds Kupe, World Church and Raj. Science adds Kupe and Raj.
+    // Both apply the 5% policy and 8% Game Difficulty bonuses to that sum.
+    assert_eq!(query::player_recurring_culture(&s.rules, &s.game, A), 678);
+    assert_eq!(query::player_recurring_science(&s.rules, &s.game, A), 452);
+    let mut anarchy = fork(&s);
+    let player = anarchy.game.players.get_mut(A).unwrap();
+    *player
+        .government_history
+        .get_mut(&player.government)
+        .unwrap() = 2;
+    player.policies.clear();
+    player.government_phase = GovernmentPhase::Anarchy {
+        remaining_owner_settlements: 1,
+    };
+    assert_eq!(
+        query::player_recurring_science(&anarchy.rules, &anarchy.game, A),
+        0
+    );
+    assert_eq!(
+        query::player_recurring_culture(&anarchy.rules, &anarchy.game, A),
+        0
+    );
     let historical = s
         .game
         .systems
@@ -342,13 +383,16 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
         .copied()
         .unwrap_or(0);
     end(&mut s);
-    assert_eq!(investment(&s, true), 630);
-    assert_eq!(investment(&s, false), 420);
+    assert_eq!(investment(&s, true), 678);
+    assert_eq!(investment(&s, false), 452);
     assert_eq!(
         s.game.systems.culture.lifetime_culture[&A] - historical,
-        630
+        678
     );
-    assert_eq!(s.game.players.get(A).unwrap().faith, 200);
+    assert_eq!(s.game.players.get(A).unwrap().faith, 216);
+    end(&mut anarchy);
+    assert_eq!(investment(&anarchy, true), 0);
+    assert_eq!(investment(&anarchy, false), 0);
 }
 #[test]
 fn installed_definitions_and_eligibility_are_the_only_authority() {
@@ -406,10 +450,12 @@ fn installed_definitions_and_eligibility_are_the_only_authority() {
     assert_eq!(income(&s), Yields::ZERO);
 }
 #[test]
-fn instant_research_culture_credit_does_not_consume_recurring_modifiers() {
+fn one_time_research_income_and_recurring_credit_compose_independently() {
     let mut s = fixture(true, false);
     cs(&mut s, 3);
     select(&mut s, CARDS);
+    let science = query::player_recurring_science(&s.rules, &s.game, A);
+    let culture = query::player_recurring_culture(&s.rules, &s.game, A);
     for kind in [
         research::ResearchKind::Technology,
         research::ResearchKind::Civic,
@@ -418,6 +464,17 @@ fn instant_research_culture_credit_does_not_consume_recurring_modifiers() {
     }
     assert_eq!(investment(&s, false), 101);
     assert_eq!(investment(&s, true), 101);
+    assert_eq!(
+        query::player_recurring_science(&s.rules, &s.game, A),
+        science
+    );
+    assert_eq!(
+        query::player_recurring_culture(&s.rules, &s.game, A),
+        culture
+    );
+    end(&mut s);
+    assert_eq!(investment(&s, false), 101 + science);
+    assert_eq!(investment(&s, true), 101 + culture);
 }
 #[test]
 fn large_counts_and_rates_saturate_without_wrapping() {
