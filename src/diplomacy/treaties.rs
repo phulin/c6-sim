@@ -47,6 +47,17 @@ pub struct Terms {
     pub peace: bool,
 }
 impl Terms {
+    fn immediate_gold_cost(&self) -> i64 {
+        i64::from(self.gold)
+            + if self.embassy {
+                5000
+            } else if self.delegation {
+                2500
+            } else {
+                0
+            }
+    }
+
     fn is_empty(&self) -> bool {
         self.diplomatic_favor == 0
             && self.luxuries.is_empty()
@@ -113,19 +124,11 @@ pub struct War {
     pub started: u32,
     pub casus_belli: CasusBelli,
 }
-fn affordable(rules: &Ruleset, game: &Game, who: PlayerId, t: &Terms) -> bool {
+fn affordable(rules: &Ruleset, game: &Game, who: PlayerId, t: &Terms, gold_cost: i64) -> bool {
     let p = game.players.get(who).unwrap();
     t.gold >= 0
         && t.gold_per_turn >= 0
-        && i64::from(p.gold)
-            >= i64::from(t.gold)
-                + if t.embassy {
-                    5000
-                } else if t.delegation {
-                    2500
-                } else {
-                    0
-                }
+        && i64::from(p.gold) >= gold_cost
         && t.diplomatic_favor >= 0
         && p.diplomatic_favor >= t.diplomatic_favor
         && t.luxuries.iter().all(|(k, &n)| {
@@ -149,17 +152,6 @@ fn affordable(rules: &Ruleset, game: &Game, who: PlayerId, t: &Terms) -> bool {
                     .is_some_and(|r| r.class == crate::rules::ResourceClass::Strategic)
         })
 }
-pub(super) fn validate_offer(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    target: PlayerId,
-    give: &Terms,
-    receive: &Terms,
-    duration: u32,
-) -> Result<(), String> {
-    validate_offer_mode(rules, game, actor, target, (give, receive), duration, false)
-}
 pub(super) fn validate_proposal(
     rules: &Ruleset,
     game: &Game,
@@ -169,9 +161,9 @@ pub(super) fn validate_proposal(
     receive: &Terms,
     duration: u32,
 ) -> Result<(), String> {
-    validate_offer_mode(rules, game, actor, target, (give, receive), duration, true)
+    assess_offer(rules, game, actor, target, (give, receive), duration, true).map(|_| ())
 }
-fn validate_offer_mode(
+fn assess_offer(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
@@ -179,10 +171,11 @@ fn validate_offer_mode(
     baskets: (&Terms, &Terms),
     duration: u32,
     proposal: bool,
-) -> Result<(), String> {
+) -> Result<[i64; 2], String> {
     let (give, receive) = baskets;
     validate_terms_shape(rules, give)?;
     validate_terms_shape(rules, receive)?;
+    let gold_costs = [give.immediate_gold_cost(), receive.immediate_gold_cost()];
     if !contact(game, actor, target)
         || !matches!(
             game.players.get(target).unwrap().kind,
@@ -190,8 +183,8 @@ fn validate_offer_mode(
         )
         || !(10..=30).contains(&duration)
         || give.is_empty() && receive.is_empty()
-        || !affordable(rules, game, actor, give)
-        || !proposal && !affordable(rules, game, target, receive)
+        || !affordable(rules, game, actor, give, gold_costs[0])
+        || !proposal && !affordable(rules, game, target, receive, gold_costs[1])
     {
         return Err("invalid or unaffordable diplomatic terms".into());
     }
@@ -205,9 +198,12 @@ fn validate_offer_mode(
     if !proposal {
         validate_extended_terms(rules, game, target, actor, receive, &vacating, false)?;
     }
-    for (from, to, t) in [(actor, target, give), (target, actor, receive)] {
+    for ((from, to, t), gold_cost) in [(actor, target, give), (target, actor, receive)]
+        .into_iter()
+        .zip(gold_costs)
+    {
         if !proposal || from == actor {
-            validate_installments(rules, game, from, t, duration)?;
+            validate_installments(rules, game, from, t.gold_per_turn, duration, gold_cost)?;
         }
         if proposal && to != actor {
             continue;
@@ -407,7 +403,7 @@ fn validate_offer_mode(
             return Err("open borders already granted".into());
         }
     }
-    Ok(())
+    Ok(gold_costs)
 }
 pub fn has_open_borders(rules: &Ruleset, game: &Game, owner: PlayerId, visitor: PlayerId) -> bool {
     if owner == visitor {
@@ -448,7 +444,29 @@ pub fn has_open_borders(rules: &Ruleset, game: &Game, owner: PlayerId, visitor: 
             t.from == owner && t.to == visitor && t.until > game.turn && t.terms.open_borders
         })
 }
-pub(super) fn accept_offer(rules: &Ruleset, game: &mut Game, agreement: u32, offer: Offer) {
+pub(super) struct AcceptedOffer {
+    offer: Offer,
+    gold_costs: [i32; 2],
+    declaration_exemptions: BTreeMap<(PlayerId, PlayerId), bool>,
+    new_alliance: bool,
+    until: u32,
+}
+
+pub(super) fn prepare_acceptance(
+    rules: &Ruleset,
+    game: &Game,
+    offer: &Offer,
+) -> Result<AcceptedOffer, String> {
+    let gold_costs = assess_offer(
+        rules,
+        game,
+        offer.proposer,
+        offer.target,
+        (&offer.give, &offer.receive),
+        offer.duration,
+        false,
+    )?
+    .map(|cost| i32::try_from(cost).expect("affordable immediate Gold cost"));
     // Accepted joint-war terms are one transaction: assess against the common
     // pre-transaction war/alliance state, not whichever partner executes first.
     let mut declaration_exemptions = BTreeMap::new();
@@ -463,29 +481,41 @@ pub(super) fn accept_offer(rules: &Ruleset, game: &mut Game, agreement: u32, off
             );
         }
     }
-    let partners = [offer.proposer, offer.target];
-    if offer.give.peace {
-        settle_occupations(game, &offer);
-    }
     let new_alliance = (offer.give.alliance.is_some() || offer.receive.alliance.is_some())
         && game
             .diplomacy
             .relation(offer.proposer, offer.target)
             .is_none_or(|r| !r.alliance);
-    let until = game.turn.saturating_add(offer.duration);
-    for (from, to, terms) in [
+    Ok(AcceptedOffer {
+        offer: offer.clone(),
+        gold_costs,
+        declaration_exemptions,
+        new_alliance,
+        until: game.turn.saturating_add(offer.duration),
+    })
+}
+
+pub(super) fn accept_offer(rules: &Ruleset, game: &mut Game, agreement: u32, plan: AcceptedOffer) {
+    let AcceptedOffer {
+        offer,
+        gold_costs,
+        declaration_exemptions,
+        new_alliance,
+        until,
+    } = plan;
+    let partners = [offer.proposer, offer.target];
+    if offer.give.peace {
+        settle_occupations(game, &offer);
+    }
+    for ((from, to, terms), gold_cost) in [
         (offer.proposer, offer.target, offer.give),
         (offer.target, offer.proposer, offer.receive),
-    ] {
+    ]
+    .into_iter()
+    .zip(gold_costs)
+    {
         let p = game.players.get_mut(from).unwrap();
-        p.gold -= terms.gold
-            + if terms.embassy {
-                5000
-            } else if terms.delegation {
-                2500
-            } else {
-                0
-            };
+        p.gold -= gold_cost;
         p.diplomatic_favor -= terms.diplomatic_favor;
         for (k, n) in &terms.resources {
             *p.resources.entry(k.clone()).or_default() -= n;
@@ -1445,10 +1475,11 @@ fn validate_installments(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    t: &Terms,
+    gold_per_turn: i32,
     duration: u32,
+    gold_cost: i64,
 ) -> Result<(), String> {
-    if t.gold_per_turn == 0 {
+    if gold_per_turn == 0 {
         return Ok(());
     }
     let p = game.players.get(actor).unwrap();
@@ -1485,17 +1516,10 @@ fn validate_installments(
                 * if t.from == actor { 1 } else { -1 }
         })
         .sum();
-    let mission_cost = if t.embassy {
-        5000
-    } else if t.delegation {
-        2500
-    } else {
-        0
-    };
-    let available = i64::from(p.gold) - i64::from(t.gold) - mission_cost
+    let available = i64::from(p.gold) - gold_cost
         + (income - upkeep - building_upkeep) * i64::from(duration)
         - contracted;
-    if i64::from(t.gold_per_turn) * i64::from(duration) > available {
+    if i64::from(gold_per_turn) * i64::from(duration) > available {
         Err("gold installments exceed projected treasury and income".into())
     } else {
         Ok(())

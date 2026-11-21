@@ -372,24 +372,50 @@ fn validate_quest_offer(
     }
 }
 
+fn diplomatic_actor(game: &Game, actor: PlayerId) -> Result<&Player, String> {
+    let p = game.players.get(actor).ok_or("unknown diplomatic actor")?;
+    if !p.alive {
+        return Err("eliminated diplomatic actor".into());
+    }
+    Ok(p)
+}
+
+fn require_diplomatic_actor_kind(p: &Player, allow_city_state: bool) -> Result<(), String> {
+    if p.kind == PlayerKind::Major || allow_city_state && p.kind == PlayerKind::CityState {
+        Ok(())
+    } else {
+        Err("major civilization required, except city-state treaty responses".into())
+    }
+}
+
+fn response_offer(game: &Game, actor: PlayerId, id: u32) -> Result<&Offer, String> {
+    require_diplomatic_actor_kind(diplomatic_actor(game, actor)?, true)?;
+    let offer = game
+        .systems
+        .diplomacy
+        .offers
+        .get(id as usize)
+        .ok_or("unknown offer")?;
+    if !pending_offer_response(game, actor, offer) {
+        return Err("offer is not pending for this player".into());
+    }
+    Ok(offer)
+}
+
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
-    let p = game.players.get(actor).ok_or("unknown diplomatic actor")?;
-    if !p.alive {
-        return Err("eliminated diplomatic actor".into());
+    if let Command::Respond { offer, .. } = cmd {
+        return response_offer(game, actor, *offer).map(|_| ());
     }
+    let p = diplomatic_actor(game, actor)?;
     if let Command::IssueQuest { target, quest } = cmd {
         return validate_quest_offer(rules, game, actor, target, quest);
     }
-    if p.kind != PlayerKind::Major
-        && !(p.kind == PlayerKind::CityState && matches!(cmd, Command::Respond { .. }))
-    {
-        return Err("major civilization required, except city-state treaty responses".into());
-    }
+    require_diplomatic_actor_kind(p, false)?;
     match cmd {
         Command::Withdraw { offer } => {
             if game
@@ -449,18 +475,6 @@ pub fn validate(
             }
             validate_proposal(rules, game, actor, *target, give, receive, *duration)
         }
-        Command::Respond { offer, .. } => {
-            let d = game
-                .systems
-                .diplomacy
-                .offers
-                .get(*offer as usize)
-                .ok_or("unknown offer")?;
-            if !pending_offer_response(game, actor, d) {
-                return Err("offer is not pending for this player".into());
-            }
-            Ok(())
-        }
         Command::Denounce { target } => {
             if !contact(game, actor, *target)
                 || crate::systems::is_at_war(game, actor, *target)
@@ -501,9 +515,64 @@ pub fn validate(
                 Ok(())
             }
         }
-        Command::IssueQuest { .. } => unreachable!(),
+        Command::IssueQuest { .. } | Command::Respond { .. } => unreachable!(),
     }
 }
+
+pub(crate) struct OfferResponse {
+    id: u32,
+    outcome: ResponseOutcome,
+}
+
+enum ResponseOutcome {
+    Accepted(Box<AcceptedOffer>),
+    Declined,
+    Unavailable,
+}
+
+pub(crate) fn prepare_offer_response(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    id: u32,
+    accept: bool,
+) -> Result<OfferResponse, String> {
+    let offer = response_offer(game, actor, id)?;
+    Ok(OfferResponse::prepare(rules, game, id, offer, accept))
+}
+
+impl OfferResponse {
+    fn prepare(rules: &Ruleset, game: &Game, id: u32, offer: &Offer, accept: bool) -> Self {
+        let outcome = if accept {
+            match prepare_acceptance(rules, game, offer) {
+                Ok(plan) => ResponseOutcome::Accepted(Box::new(plan)),
+                Err(_) => ResponseOutcome::Unavailable,
+            }
+        } else {
+            ResponseOutcome::Declined
+        };
+        Self { id, outcome }
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let offer = &mut game.systems.diplomacy.offers[self.id as usize];
+        offer.resolved = true;
+        offer.outcome = Some(match &self.outcome {
+            ResponseOutcome::Accepted(_) => OfferOutcome::Accepted,
+            ResponseOutcome::Declined => OfferOutcome::Declined,
+            ResponseOutcome::Unavailable => OfferOutcome::Unavailable,
+        });
+        match self.outcome {
+            ResponseOutcome::Accepted(plan) => accept_offer(rules, game, self.id, *plan),
+            ResponseOutcome::Declined => (),
+            ResponseOutcome::Unavailable => {
+                return vec!["Offer resolved unavailable; no assets transferred".into()];
+            }
+        }
+        finish_action(rules, game)
+    }
+}
+
 pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     match cmd {
         Command::Withdraw { offer } => {
@@ -582,33 +651,9 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             });
         }
         Command::Respond { offer, accept } => {
-            let index = offer as usize;
-            let offer = game.systems.diplomacy.offers[index].clone();
-            let executable = accept
-                && validate_offer(
-                    _rules,
-                    game,
-                    offer.proposer,
-                    offer.target,
-                    &offer.give,
-                    &offer.receive,
-                    offer.duration,
-                )
-                .is_ok();
-            let outcome = if !accept {
-                OfferOutcome::Declined
-            } else if executable {
-                OfferOutcome::Accepted
-            } else {
-                OfferOutcome::Unavailable
-            };
-            game.systems.diplomacy.offers[index].resolved = true;
-            game.systems.diplomacy.offers[index].outcome = Some(outcome);
-            if executable {
-                accept_offer(_rules, game, index as u32, offer);
-            } else if accept {
-                return vec!["Offer resolved unavailable; no assets transferred".into()];
-            }
+            let pending = &game.systems.diplomacy.offers[offer as usize];
+            return OfferResponse::prepare(_rules, game, offer, pending, accept)
+                .apply(_rules, game);
         }
         Command::Denounce { target } => {
             add_grievances(game, target, actor, 25, "denouncement");
@@ -677,8 +722,12 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
                 .insert(target, quest);
         }
     }
+    finish_action(_rules, game)
+}
+
+fn finish_action(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     align_city_state_wars(game);
-    advance_levies(_rules, game);
+    advance_levies(rules, game);
     vec!["Diplomatic action completed".into()]
 }
 fn has_district(game: &Game, actor: PlayerId, kind: &str) -> bool {
@@ -1252,8 +1301,15 @@ pub fn apply_checked(
     actor: PlayerId,
     command: Command,
 ) -> Result<Vec<String>, String> {
-    validate(rules, game, actor, &command)?;
-    let mut events = apply(rules, game, actor, command);
+    let mut events = match command {
+        Command::Respond { offer, accept } => {
+            prepare_offer_response(rules, game, actor, offer, accept)?.apply(rules, game)
+        }
+        command => {
+            validate(rules, game, actor, &command)?;
+            apply(rules, game, actor, command)
+        }
+    };
     events.extend(reconcile_luxury_leases(rules, game));
     crate::culture::reconcile_archaeologists(rules, game);
     Ok(events)

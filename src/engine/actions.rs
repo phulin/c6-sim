@@ -2,6 +2,7 @@ use super::*;
 use crate::research::{self, ResearchKind};
 use crate::{
     civilization::{self, ContentKind},
+    model::Player,
     query,
     research_boosts::{self, Event as BoostEvent, Historical},
     rules::{Domain, Requirements, Ruleset},
@@ -94,6 +95,7 @@ pub(super) enum PreparedAction<'r, C> {
     RemoveImprovement(harvest::RemovalPlan),
     Espionage(crate::espionage::Plan),
     Trade(crate::trade::Plan),
+    DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
     Configuration {
         target: ConfigurationTarget,
         gold_cost: i32,
@@ -147,16 +149,24 @@ pub(super) fn validate(
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
+    if let Command::System(
+        system @ crate::systems::SystemCommand::Diplomacy(crate::diplomacy::Command::Respond {
+            ..
+        }),
+    ) = cmd
+    {
+        validate_action_actor(rules, game, actor, cmd)?;
+        return crate::systems::validate(rules, game, actor, system);
+    }
     prepare(rules, game, actor, cmd).map(|_| ())
 }
 
-pub(super) fn prepare<'r, C: Borrow<Command>>(
-    rules: &'r Ruleset,
-    game: &Game,
+fn validate_action_actor<'g>(
+    rules: &Ruleset,
+    game: &'g Game,
     actor: PlayerId,
-    command: C,
-) -> Result<PreparedAction<'r, C>, String> {
-    let cmd = command.borrow();
+    cmd: &Command,
+) -> Result<&'g Player, String> {
     let p = game.players.get(actor).ok_or("player does not exist")?;
     let mut blocking = blocking_obligations(rules, game, actor);
     if let Some(priority) = blocking.clone().map(|need| need.priority()).max()
@@ -167,6 +177,17 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             message,
         )?;
     }
+    Ok(p)
+}
+
+pub(super) fn prepare<'r, C: Borrow<Command>>(
+    rules: &'r Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    command: C,
+) -> Result<PreparedAction<'r, C>, String> {
+    let cmd = command.borrow();
+    let p = validate_action_actor(rules, game, actor, cmd)?;
     match cmd {
         Command::MoveUnit { unit, to } => {
             let u = own_unit(game, actor, *unit)?;
@@ -439,6 +460,13 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             return crate::systems::prepare_trade(rules, game, actor, cmd)
                 .map(PreparedAction::Trade);
         }
+        Command::System(crate::systems::SystemCommand::Diplomacy(
+            crate::diplomacy::Command::Respond { offer, accept },
+        )) => {
+            require(p.alive, "player eliminated")?;
+            return crate::diplomacy::prepare_offer_response(rules, game, actor, *offer, *accept)
+                .map(PreparedAction::DiplomaticOfferResponse);
+        }
         Command::System(crate::systems::SystemCommand::Religion(
             crate::religion::Command::Purchase { city, kind },
         )) => {
@@ -660,6 +688,9 @@ pub(super) fn apply(
         }
         PreparedAction::Trade(plan) => {
             events.extend(crate::trade::apply_plan(rules, game, actor, plan));
+        }
+        PreparedAction::DiplomaticOfferResponse(plan) => {
+            events.extend(plan.apply(rules, game));
         }
         PreparedAction::Legacy(command) => apply_legacy(rules, game, actor, command, &mut events),
     }

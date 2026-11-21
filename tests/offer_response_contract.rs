@@ -4,6 +4,7 @@ use c6_sim::{
     action_space::{ActionFamily, Availability},
     content::stock_ruleset,
     diplomacy::{self as d, Command, OfferOutcome, Terms},
+    engine::Error,
     ids::PlayerId,
     model::Game,
     rules::Ruleset,
@@ -72,6 +73,23 @@ fn responses(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<(Command, Ava
         })
         .collect()
 }
+
+fn engine_response(offer: u32, accept: bool) -> EngineCommand {
+    EngineCommand::System(SystemCommand::Diplomacy(Command::Respond { offer, accept }))
+}
+
+fn assert_rejected(sim: &mut Simulator, actor: PlayerId, command: EngineCommand, error: Error) {
+    let snapshot = sim.snapshot_json().unwrap();
+    let rng = sim.game.rng.clone();
+    assert_eq!(sim.validate(actor, &command), Err(error.clone()));
+    assert_eq!(sim.execute(actor, command).unwrap_err(), error);
+    assert_eq!(sim.game.rng, rng);
+    assert!(
+        sim.snapshot_json().unwrap() == snapshot,
+        "rejected response changed the snapshot"
+    );
+}
+
 #[test]
 fn asymmetric_contact_receipt_grants_both_responses_through_transport_and_engine() {
     let (rules, game) = fixture();
@@ -109,8 +127,126 @@ fn asymmetric_contact_receipt_grants_both_responses_through_transport_and_engine
         );
         assert!(responses(&rules, &sim.game, PlayerId(0)).is_empty());
         assert!(d::validate(&rules, &sim.game, PlayerId(0), &command).is_err());
+        assert_eq!(sim.game.rng, rng);
+        assert_rejected(
+            &mut sim,
+            PlayerId(0),
+            engine_response(0, accept),
+            Error::Invalid("offer is not pending for this player".into()),
+        );
     }
 }
+
+#[test]
+fn checked_response_rejects_wrong_actor_unknown_offer_and_expired_offer_without_mutation() {
+    let (rules, game) = fixture();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let not_pending = Error::Invalid("offer is not pending for this player".into());
+    for accept in [false, true] {
+        sim.game.active_player = PlayerId(0);
+        assert_rejected(
+            &mut sim,
+            PlayerId(1),
+            engine_response(0, accept),
+            Error::WrongPlayer,
+        );
+        assert_rejected(
+            &mut sim,
+            PlayerId(0),
+            engine_response(u32::MAX, accept),
+            Error::Invalid("unknown offer".into()),
+        );
+        sim.game.active_player = PlayerId(2);
+        assert_rejected(
+            &mut sim,
+            PlayerId(2),
+            engine_response(0, accept),
+            not_pending.clone(),
+        );
+    }
+    sim.game.active_player = PlayerId(0);
+    sim.game.turn = sim.game.systems.diplomacy.offers[0].expires;
+    for accept in [false, true] {
+        assert_rejected(
+            &mut sim,
+            PlayerId(0),
+            engine_response(0, accept),
+            not_pending.clone(),
+        );
+    }
+}
+
+#[test]
+fn accepted_response_applies_both_baskets_and_charges_mission_fee_once() {
+    let (rules, mut game) = fixture();
+    let proposer = PlayerId(1);
+    let recipient = PlayerId(0);
+    d::apply_checked(&rules, &mut game, proposer, Command::Withdraw { offer: 0 }).unwrap();
+    let sender = game.players.get_mut(proposer).unwrap();
+    sender.diplomatic_favor = 10;
+    sender.resources.insert("iron".into(), 8);
+    let receiver = game.players.get_mut(recipient).unwrap();
+    receiver.gold = 1000;
+    receiver.diplomatic_favor = 3;
+    receiver.resources.insert("iron".into(), 2);
+    receiver.resources.insert("horses".into(), 5);
+    let give = Terms {
+        gold: 700,
+        diplomatic_favor: 6,
+        resources: [("iron".into(), 5)].into(),
+        delegation: true,
+        ..Default::default()
+    };
+    let receive = Terms {
+        gold: 200,
+        diplomatic_favor: 2,
+        resources: [("iron".into(), 2), ("horses".into(), 4)].into(),
+        ..Default::default()
+    };
+    d::apply_checked(
+        &rules,
+        &mut game,
+        proposer,
+        Command::Propose {
+            target: recipient,
+            give: give.clone(),
+            receive: receive.clone(),
+            duration: 10,
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let rng = sim.game.rng.clone();
+    sim.execute(recipient, engine_response(1, true)).unwrap();
+    assert_eq!(sim.game.rng, rng);
+    let sender = sim.game.players.get(proposer).unwrap();
+    let receiver = sim.game.players.get(recipient).unwrap();
+    assert_eq!((sender.gold, receiver.gold), (7000, 1500));
+    assert_eq!((sender.diplomatic_favor, receiver.diplomatic_favor), (6, 7));
+    assert_eq!(
+        (sender.resources["iron"], receiver.resources["iron"]),
+        (5, 5)
+    );
+    assert_eq!(
+        (sender.resources["horses"], receiver.resources["horses"]),
+        (4, 1)
+    );
+    let state = &sim.game.systems.diplomacy;
+    assert_eq!(state.offers[1].outcome, Some(OfferOutcome::Accepted));
+    let mission = &state.missions[&d::directed_key(proposer, recipient)];
+    assert!(!mission.embassy);
+    assert_eq!(state.treaties.len(), 2);
+    for (treaty, (from, to, terms)) in state
+        .treaties
+        .iter()
+        .zip([(proposer, recipient, give), (recipient, proposer, receive)])
+    {
+        assert_eq!((treaty.agreement, treaty.from, treaty.to), (1, from, to));
+        assert_eq!(treaty.terms, terms);
+        assert_eq!(treaty.until, sim.game.turn + 10);
+    }
+}
+
 #[test]
 fn withdrawals_expiry_counteroffers_and_nonrecipient_privacy() {
     let (rules, mut game) = fixture();
@@ -193,6 +329,30 @@ fn acceptance_rechecks_assets_without_leaking_foreign_inventory() {
     let mut expected = game.clone();
     expected.systems.diplomacy.offers[0].resolved = true;
     expected.systems.diplomacy.offers[0].outcome = Some(OfferOutcome::Unavailable);
+    let mut sim = Simulator::new(Arc::new(rules.clone()), game.clone()).unwrap();
+    // Settle the initial contact's Writing boost before isolating the response.
+    let unit = sim.game.players.get(PlayerId(0)).unwrap().units[0];
+    sim.execute(PlayerId(0), EngineCommand::SkipUnit { unit })
+        .unwrap();
+    let mut expected_engine = sim.game.clone();
+    expected_engine.systems.diplomacy.offers[0].resolved = true;
+    expected_engine.systems.diplomacy.offers[0].outcome = Some(OfferOutcome::Unavailable);
+    let expected_snapshot = Simulator::new(Arc::clone(&sim.rules), expected_engine)
+        .unwrap()
+        .snapshot_json()
+        .unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    let rng = sim.game.rng.clone();
+    let command = engine_response(0, true);
+    sim.validate(PlayerId(0), &command).unwrap();
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+    let report = sim.execute(PlayerId(0), command).unwrap();
+    assert_eq!(sim.game.rng, rng);
+    assert!(report.events.iter().any(|m| m.contains("unavailable")));
+    assert!(
+        sim.snapshot_json().unwrap() == expected_snapshot,
+        "unavailable consent changed the snapshot beyond recording the offer outcome"
+    );
     let messages = d::apply_checked(
         &rules,
         &mut game,
