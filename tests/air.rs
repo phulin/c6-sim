@@ -6,11 +6,14 @@ use c6_sim::{
     air::{self, Base, Command, Device, Launcher, Target},
     content::stock_ruleset,
     diplomacy,
+    engine::{Command as Core, Simulator},
     ids::*,
     model::*,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
 };
+use std::sync::Arc;
 fn history(game: &Game, owner: u32, event: c6_sim::research_boosts::Historical) -> u32 {
     game.systems
         .research_boosts
@@ -24,14 +27,18 @@ fn fixture() -> (Ruleset, Game) {
     fixture_with_players(2)
 }
 fn fixture_with_players(major_players: u32) -> (Ruleset, Game) {
+    fixture_with_city_states(major_players, 0)
+}
+fn fixture_with_city_states(major_players: u32, city_states: u32) -> (Ruleset, Game) {
     let mut r = stock_ruleset();
     air::install_rules(&mut r);
     let mut g = new_game(
         &r,
         GameConfig {
             major_players,
-            city_states: 0,
+            city_states,
             barbarians: false,
+            tribal_villages: false,
             ..Default::default()
         },
     )
@@ -44,11 +51,17 @@ fn fixture_with_players(major_players: u32) -> (Ruleset, Game) {
         p.units.clear();
         p.resources.insert("uranium".into(), 100);
         p.cities.clear();
+        p.capital = None;
+        p.capital_identity = None;
         p.visible
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
     }
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    g.board.river_edges.clear();
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
+    g.systems.geography = Default::default();
     for p in &mut g.board.plots {
         *p = Plot::default();
     }
@@ -76,6 +89,7 @@ fn city(g: &mut Game, owner: u32, plot: u32) -> CityId {
         plot: PlotId(plot),
         population: 8,
         hp: 200,
+        territory: [PlotId(plot)].into(),
         ..Default::default()
     });
     legacy_fortifications::perimeter(g, id);
@@ -110,6 +124,18 @@ fn silo_launch(device: Device) -> Command {
         device,
         plot: PlotId(3),
     }
+}
+fn engine_silo_launch(device: Device) -> Core {
+    Core::System(SystemCommand::Air(silo_launch(device)))
+}
+fn nuclear_sim(rules: Ruleset, mut game: Game) -> Simulator {
+    game.players.get_mut(PlayerId(0)).unwrap().research.selected = Some("pottery".into());
+    game.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .civic_research
+        .selected = Some("code_of_laws".into());
+    Simulator::new(Arc::new(rules), game).unwrap()
 }
 #[test]
 fn capacity_rebase_carrier_transport_capture_and_snapshot() {
@@ -304,13 +330,7 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     assert_eq!(g.cities.get(enemy_city).unwrap().hp, 1);
     assert!(air::fallout_at(&g, PlotId(4)));
     assert!(!air::fallout_at(&g, PlotId(5)));
-    assert!(
-        g.diplomacy
-            .relation(PlayerId(0), PlayerId(1))
-            .unwrap()
-            .grievances
-            >= 250
-    );
+    assert_eq!(diplomacy::grievances(&g, PlayerId(1), PlayerId(0)), 250);
     g.board.get_mut(PlotId(3)).unwrap().owner = Some(PlayerId(0));
     let cleanup = unit(&mut g, 0, "builder", 3);
     let before = g.rng.clone();
@@ -400,6 +420,285 @@ fn thermonuclear_radius_and_fog_are_explicit() {
     assert!(g.units.contains(out));
     assert_eq!(g.systems.air.fallout[&PlotId(5)], g.turn + 20);
 }
+
+#[test]
+fn nuclear_launch_settles_direct_wars_and_uses_the_original_blast_footprint() {
+    use c6_sim::research_boosts::Historical::DeclarationOfWarReceived;
+    let (rules, mut game) = fixture_with_city_states(3, 2);
+    let actor = PlayerId(0);
+    let defender = PlayerId(1);
+    let trader_owner = PlayerId(2);
+    let city_state = PlayerId(3);
+    let aligned_city_state = PlayerId(4);
+    let relation = game.diplomacy.relation_mut(actor, defender);
+    relation.at_war = false;
+    relation.open_borders = true;
+    let destination = city(&mut game, actor.0, 1);
+    let target = city(&mut game, defender.0, 3);
+    let origin = city(&mut game, trader_owner.0, 7);
+    city(&mut game, city_state.0, 4);
+    city(&mut game, aligned_city_state.0, 15);
+    game.players
+        .get_mut(defender)
+        .unwrap()
+        .envoys
+        .insert(aligned_city_state, 3);
+    let trader = unit(&mut game, trader_owner.0, "trader", 5);
+    let route = game.trade_routes.insert(TradeRoute {
+        owner: trader_owner,
+        origin,
+        destination,
+        trader,
+        path: (1..=7).rev().map(PlotId).collect(),
+        path_domains: vec![],
+        path_index: 2,
+        returning: false,
+        elapsed_turns: 2,
+    });
+    let give = diplomacy::Terms::default();
+    let receive = diplomacy::Terms {
+        open_borders: true,
+        ..Default::default()
+    };
+    game.systems.diplomacy.offers.push(diplomacy::Offer {
+        proposer: actor,
+        target: defender,
+        give: give.clone(),
+        receive: receive.clone(),
+        duration: 10,
+        expires: game.turn + 10,
+        resolved: true,
+        outcome: Some(diplomacy::OfferOutcome::Accepted),
+    });
+    for (from, to, terms) in [(actor, defender, give), (defender, actor, receive)] {
+        game.systems.diplomacy.treaties.push(diplomacy::Treaty {
+            agreement: 0,
+            from,
+            to,
+            terms,
+            until: game.turn + 10,
+        });
+    }
+    let mission = diplomacy::directed_key(actor, defender);
+    game.systems.diplomacy.missions.insert(
+        mission,
+        diplomacy::DiplomaticMission {
+            from: actor,
+            to: defender,
+            embassy: false,
+        },
+    );
+    game.systems
+        .diplomacy
+        .city_states
+        .get_mut(&city_state)
+        .unwrap()
+        .quests
+        .insert(actor, diplomacy::Quest::TradeRoute);
+    stock_silo(&mut game);
+    let mut sim = nuclear_sim(rules, game);
+    sim.execute(actor, engine_silo_launch(Device::Thermonuclear))
+        .unwrap();
+
+    let game = &sim.game;
+    let state = &game.systems.diplomacy;
+    for victim in [defender, trader_owner, city_state] {
+        assert!(c6_sim::systems::is_at_war(game, actor, victim));
+        let war = &state.wars[&Diplomacy::key(actor, victim)];
+        assert_eq!(
+            (war.aggressor, war.started, war.casus_belli),
+            (actor, game.turn, diplomacy::CasusBelli::Formal)
+        );
+        assert_eq!(diplomacy::grievances(game, victim, actor), 500);
+        assert_eq!(diplomacy::grievances(game, actor, victim), 0);
+        assert_eq!(history(game, victim.0, DeclarationOfWarReceived), 1);
+        assert!(state.gossip.iter().any(|gossip| gossip.subject == actor && matches!(gossip.kind, diplomacy::GossipKind::WarDeclared { target } if target == victim)));
+    }
+    assert_eq!(
+        state.aligned_wars[&Diplomacy::key(actor, aligned_city_state)],
+        defender
+    );
+    assert_eq!(diplomacy::grievances(game, aligned_city_state, actor), 0);
+    assert!(state.quest_war_suspended.contains(&(city_state, actor)));
+    assert!(!state.city_states[&city_state].quests.contains_key(&actor));
+    assert!(
+        !game
+            .diplomacy
+            .relation(actor, defender)
+            .unwrap()
+            .open_borders
+    );
+    assert!(state.treaties.is_empty());
+    assert!(!state.missions.contains_key(&mission));
+    assert!(!game.trade_routes.contains(route));
+    assert!(!game.units.contains(trader));
+    assert_eq!(state.weariness_battle_plots[&trader_owner], PlotId(5));
+    assert_eq!(game.cities.get(target).unwrap().population, 4);
+    assert!(
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).is_ok()
+    );
+}
+
+#[test]
+fn nuclear_launch_against_an_existing_war_preserves_its_aggressor_start_and_casus() {
+    use c6_sim::research_boosts::Historical::DeclarationOfWarReceived;
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let defender = PlayerId(1);
+    game.diplomacy.relation_mut(actor, defender).at_war = false;
+    game.players.get_mut(defender).unwrap().met.insert(actor);
+    game.world.era = Era::Atomic;
+    stock_silo(&mut game);
+    city(&mut game, defender.0, 3);
+    unit(&mut game, actor.0, "scout", 1);
+    let mut sim = nuclear_sim(rules, game);
+    sim.game
+        .players
+        .get_mut(defender)
+        .unwrap()
+        .research
+        .selected = Some("pottery".into());
+    sim.game
+        .players
+        .get_mut(defender)
+        .unwrap()
+        .civic_research
+        .selected = Some("code_of_laws".into());
+    sim.game.active_player = defender;
+    sim.execute(
+        defender,
+        Core::System(SystemCommand::Diplomacy(diplomacy::Command::DeclareWar {
+            target: actor,
+            casus_belli: diplomacy::CasusBelli::Surprise,
+        })),
+    )
+    .unwrap();
+    let started = sim.game.turn;
+    sim.game.turn += 3;
+    sim.game.active_player = actor;
+    let declarations = sim.game.systems.diplomacy.gossip.len();
+
+    sim.execute(actor, engine_silo_launch(Device::Nuclear))
+        .unwrap();
+
+    let war = &sim.game.systems.diplomacy.wars[&Diplomacy::key(actor, defender)];
+    assert_eq!(
+        (war.aggressor, war.started, war.casus_belli),
+        (defender, started, diplomacy::CasusBelli::Surprise)
+    );
+    assert_eq!(sim.game.systems.diplomacy.gossip.len(), declarations);
+    assert_eq!(history(&sim.game, defender.0, DeclarationOfWarReceived), 0);
+    assert_eq!(sim.game.systems.diplomacy.weariness[&actor], 12 * 52);
+    assert_eq!(diplomacy::grievances(&sim.game, defender, actor), 100);
+}
+
+#[test]
+fn nuclear_launch_preserves_direct_and_defensive_peace_locks() {
+    use c6_sim::congress::{Competition, EmergencyKind};
+    let (rules, mut game) = fixture_with_players(5);
+    let actor = PlayerId(0);
+    let defender = PlayerId(1);
+    let protected_ally = PlayerId(2);
+    let unprotected_ally = PlayerId(3);
+    let emergency_target = PlayerId(4);
+    game.diplomacy.relation_mut(actor, defender).at_war = false;
+    city(&mut game, defender.0, 3);
+    let emergency_city = city(&mut game, emergency_target.0, 15);
+    for member in [actor, protected_ally] {
+        game.diplomacy.relation_mut(member, emergency_target).at_war = true;
+    }
+    for ally in [protected_ally, unprotected_ally] {
+        game.systems.diplomacy.alliances.insert(
+            Diplomacy::key(defender, ally),
+            diplomacy::Alliance {
+                a: defender,
+                b: ally,
+                kind: diplomacy::AllianceKind::Military,
+                experience: 0,
+                until: game.turn + 10,
+                boost_elapsed: 0,
+            },
+        );
+        game.diplomacy.relation_mut(defender, ally).alliance = true;
+    }
+    game.systems.congress.competitions.push(Competition {
+        kind: EmergencyKind::Military {
+            victim: actor,
+            aggressor: emergency_target,
+            city: emergency_city,
+        },
+        invited: vec![actor, protected_ally],
+        responses: [(actor, true), (protected_ally, true)].into(),
+        scores: Default::default(),
+        deadline: game.turn + 10,
+        started: true,
+        resolved: false,
+        ballots: Default::default(),
+        opens: game.turn,
+        announced: true,
+        last_scored_turn: game.turn,
+        away_turns: 0,
+        previous_open_borders: Default::default(),
+    });
+    stock_silo(&mut game);
+    unit(&mut game, actor.0, "scout", 1);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = nuclear_sim(rules, game);
+    let command = engine_silo_launch(Device::Nuclear);
+    let hidden_plot = PlotId(4);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&hidden_plot);
+    let offered = sim.decision().legal_commands;
+    assert!(offered.contains(&command));
+    let protected_unit = unit(&mut sim.game, protected_ally.0, "warrior", hidden_plot.0);
+    let observation = sim.decision_frame().unwrap();
+    assert!(
+        !observation
+            .observation()
+            .units
+            .iter()
+            .any(|(id, _)| *id == protected_unit)
+    );
+    assert_eq!(sim.decision().legal_commands, offered);
+    let before = sim.snapshot_json().unwrap();
+    assert_eq!(
+        sim.execute(actor, command.clone()).unwrap_err(),
+        c6_sim::engine::Error::Invalid(
+            "nuclear blast would violate protected diplomatic relationship".into()
+        ),
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    sim.game.units.get_mut(protected_unit).unwrap().plot = PlotId(5);
+
+    let mut direct = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+    let exposed_ally = unit(&mut direct.game, unprotected_ally.0, "warrior", 2);
+    direct.execute(actor, command.clone()).unwrap();
+    let direct_war = &direct.game.systems.diplomacy.wars[&Diplomacy::key(actor, unprotected_ally)];
+    assert_eq!(direct_war.aggressor, actor);
+    assert!(!direct.game.units.contains(exposed_ally));
+
+    sim.execute(actor, command).unwrap();
+
+    assert!(c6_sim::systems::is_at_war(&sim.game, actor, defender));
+    assert!(!c6_sim::systems::is_at_war(
+        &sim.game,
+        actor,
+        protected_ally
+    ));
+    assert!(c6_sim::systems::is_at_war(
+        &sim.game,
+        actor,
+        unprotected_ally
+    ));
+    let war = &sim.game.systems.diplomacy.wars[&Diplomacy::key(actor, unprotected_ally)];
+    assert_eq!(war.aggressor, unprotected_ally);
+    assert!(sim.game.units.contains(protected_unit));
+}
+
 #[test]
 fn nuclear_war_weariness_attributes_one_launch_and_counts_each_casualty() {
     let (rules, mut game) = fixture_with_players(3);
@@ -455,6 +754,7 @@ fn nuclear_war_weariness_charges_an_intercepted_launch_without_blast_casualties(
     let (rules, mut game) = fixture();
     let launcher = PlayerId(0);
     let defender = PlayerId(1);
+    game.diplomacy.relation_mut(launcher, defender).at_war = false;
     game.world.era = Era::Atomic;
     stock_silo(&mut game);
     let sam = unit(&mut game, defender.0, "mobile_sam", 4);
@@ -462,12 +762,20 @@ fn nuclear_war_weariness_charges_an_intercepted_launch_without_blast_casualties(
     game.rng.gameplay = c6_sim::rng::Rng::new(2);
     let mut expected = game.rng.clone();
     assert_eq!(expected.gameplay.below(100), Some(10));
-    act(&rules, &mut game, silo_launch(Device::Nuclear));
+    let mut sim = nuclear_sim(rules, game);
+    sim.execute(launcher, engine_silo_launch(Device::Nuclear))
+        .unwrap();
+    let game = &sim.game;
     assert_eq!(game.rng, expected);
     assert_eq!(game.systems.air.arsenals[&launcher].nuclear, 0);
     assert_eq!(game.systems.air.detonations, 0);
     assert!(game.units.contains(sam));
     let state = &game.systems.diplomacy;
+    assert_eq!(
+        state.wars[&Diplomacy::key(launcher, defender)].aggressor,
+        launcher
+    );
+    assert_eq!(diplomacy::grievances(game, defender, launcher), 250);
     assert_eq!(state.weariness[&launcher], 480);
     assert!(!state.weariness.contains_key(&defender));
 }

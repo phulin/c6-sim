@@ -1,5 +1,6 @@
 use super::*;
 use crate::action_space::{InstallmentCommitment, TermsBudget};
+use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CasusBelli {
     Surprise,
@@ -606,17 +607,40 @@ pub(super) fn declare_war(
     casus_belli: CasusBelli,
 ) {
     let exempt = crate::civilization::enkidu::declaration_exempt(rules, game, actor, target);
-    begin_war(game, actor, target, casus_belli, true, exempt);
+    begin_war(
+        game,
+        actor,
+        target,
+        WarDeclaration::Offensive {
+            casus_belli,
+            enkidu_exempt: exempt,
+        },
+    );
 }
-fn begin_war(
-    game: &mut Game,
-    actor: PlayerId,
-    target: PlayerId,
-    casus_belli: CasusBelli,
-    aggression: bool,
-    enkidu_exempt: bool,
-) {
-    let defenders: Vec<_> = if aggression {
+
+#[derive(Clone, Copy)]
+enum WarDeclaration<'a> {
+    Offensive {
+        casus_belli: CasusBelli,
+        enkidu_exempt: bool,
+    },
+    Nuclear {
+        direct_victims: &'a BTreeSet<PlayerId>,
+    },
+    Obligation,
+}
+
+fn begin_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: WarDeclaration<'_>) {
+    if crate::systems::is_at_war(game, actor, target) {
+        return;
+    }
+    let offensive = !matches!(declaration, WarDeclaration::Obligation);
+    let casus_belli = match declaration {
+        WarDeclaration::Offensive { casus_belli, .. } => casus_belli,
+        // These starts use the default war weariness and conquest penalties.
+        WarDeclaration::Nuclear { .. } | WarDeclaration::Obligation => CasusBelli::Formal,
+    };
+    let defenders: Vec<_> = if offensive {
         game.systems
             .diplomacy
             .alliances
@@ -631,6 +655,14 @@ fn begin_war(
                         .relation(actor, p)
                         .is_none_or(|r| !r.friendship && !r.alliance)
             })
+            .filter(|&p| match declaration {
+                WarDeclaration::Nuclear { direct_victims } => {
+                    !direct_victims.contains(&p)
+                        && game.players.get(p).is_some_and(|player| player.alive)
+                        && !nuclear_war_protected(game, actor, p)
+                }
+                _ => true,
+            })
             .collect()
     } else {
         vec![]
@@ -641,17 +673,14 @@ fn begin_war(
         .alliances
         .get(&Diplomacy::key(actor, target))
         .map_or(0, |a| u32::from(a.level()));
-    let new_war = !crate::systems::is_at_war(game, actor, target);
-    if new_war {
-        suspend_war_quests(game, actor, target);
-    }
+    suspend_war_quests(game, actor, target);
     game.players.get_mut(actor).unwrap().met.insert(target);
     game.players.get_mut(target).unwrap().met.insert(actor);
     sever_treaties(game, actor, target);
     let turn = game.turn;
     let r = game.diplomacy.relation_mut(actor, target);
     r.at_war = true;
-    if aggression {
+    if let WarDeclaration::Offensive { enkidu_exempt, .. } = declaration {
         let penalties =
             crate::civilization::complete::effective_war_penalties(game, actor, casus_belli);
         add_grievances(
@@ -666,12 +695,16 @@ fn begin_war(
             "war declaration",
         );
     }
-    if aggression
-        && !enkidu_exempt
-        && game
-            .players
-            .get(target)
-            .is_some_and(|p| p.kind == PlayerKind::CityState)
+    if matches!(
+        declaration,
+        WarDeclaration::Offensive {
+            enkidu_exempt: false,
+            ..
+        }
+    ) && game
+        .players
+        .get(target)
+        .is_some_and(|p| p.kind == PlayerKind::CityState)
     {
         let suz = suzerain(game, target);
         let friends: Vec<_> = game
@@ -702,27 +735,28 @@ fn begin_war(
             casus_belli,
         },
     );
-    if new_war && aggression {
+    if matches!(declaration, WarDeclaration::Offensive { .. }) {
         crate::congress::war_declared(game, target, actor, previous_alliance_level);
     }
-    if new_war {
-        record_gossip(game, actor, GossipKind::WarDeclared { target }, 0);
-        crate::engine::emit_game_event(
-            game,
-            crate::engine::GameEvent::WarDeclared { actor, target },
-        );
+    record_gossip(game, actor, GossipKind::WarDeclared { target }, 0);
+    crate::engine::emit_game_event(
+        game,
+        crate::engine::GameEvent::WarDeclared { actor, target },
+    );
+    if !matches!(declaration, WarDeclaration::Nuclear { .. }) {
         crate::civilization::complete::casus_declared(game, actor, casus_belli);
-        crate::research_boosts::record(
-            game,
-            target,
-            crate::research_boosts::Event::Occurred(
-                crate::research_boosts::Historical::DeclarationOfWarReceived,
-            ),
-        );
     }
-    // Count the chosen declaration, not defensive alliance participation or
-    // effective grievance penalties (for example Cyrus' Surprise War discount).
-    if new_war && aggression && !matches!(casus_belli, CasusBelli::Surprise | CasusBelli::Formal) {
+    crate::research_boosts::record(
+        game,
+        target,
+        crate::research_boosts::Event::Occurred(
+            crate::research_boosts::Historical::DeclarationOfWarReceived,
+        ),
+    );
+    // Nationalism refers to a chosen Casus Belli, using its identity before any discounts.
+    if matches!(declaration, WarDeclaration::Offensive { .. })
+        && !matches!(casus_belli, CasusBelli::Surprise | CasusBelli::Formal)
+    {
         crate::research_boosts::record(
             game,
             actor,
@@ -783,9 +817,58 @@ fn begin_war(
         }
     }
     for ally in defenders {
-        begin_war(game, ally, actor, CasusBelli::Formal, false, false);
+        begin_war(game, ally, actor, WarDeclaration::Obligation);
     }
 }
+
+pub(crate) fn nuclear_war_protected(game: &Game, actor: PlayerId, target: PlayerId) -> bool {
+    crate::congress::emergency_peace_locked(game, actor, target)
+        || game
+            .diplomacy
+            .relation(actor, target)
+            .is_some_and(|r| r.friendship || r.alliance || r.peace_until > game.turn)
+}
+
+/// The checked launch has already cleared all direct diplomatic protections.
+pub(crate) fn enact_nuclear_wars(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    victims: &BTreeSet<PlayerId>,
+    grievance: i32,
+) {
+    let diplomatic = |game: &Game, id| {
+        game.players
+            .get(id)
+            .is_some_and(|p| p.alive && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
+    };
+    if !diplomatic(game, actor) {
+        return;
+    }
+    let mut declared = false;
+    for &target in victims {
+        if target == actor || !diplomatic(game, target) {
+            continue;
+        }
+        add_grievances(game, target, actor, grievance, "nuclear launch");
+        if !crate::systems::is_at_war(game, actor, target) {
+            begin_war(
+                game,
+                actor,
+                target,
+                WarDeclaration::Nuclear {
+                    direct_victims: victims,
+                },
+            );
+            declared = true;
+        }
+    }
+    if declared {
+        align_city_state_wars(game);
+        advance_levies(rules, game);
+    }
+}
+
 fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
     // Dropping commitments ends resource leases; stored grants never move.
     game.systems
@@ -918,7 +1001,7 @@ pub(super) fn align_city_state_wars(game: &mut Game) {
                 let old = crate::systems::is_at_war(game, cs, major);
                 let key = Diplomacy::key(cs, major);
                 if war && !old {
-                    begin_war(game, cs, major, CasusBelli::Formal, false, false);
+                    begin_war(game, cs, major, WarDeclaration::Obligation);
                     game.systems.diplomacy.aligned_wars.insert(key, suz);
                 } else if !war && old && game.systems.diplomacy.aligned_wars.remove(&key).is_some()
                 {
@@ -1136,7 +1219,15 @@ fn apply_extended_terms(
         if !crate::systems::is_at_war(game, from, target) {
             let casus = joint_casus(game, t, from, to, target);
             let exempt = declaration_exemptions[&(from, target)];
-            begin_war(game, from, target, casus, true, exempt);
+            begin_war(
+                game,
+                from,
+                target,
+                WarDeclaration::Offensive {
+                    casus_belli: casus,
+                    enkidu_exempt: exempt,
+                },
+            );
         }
     }
     if let Some(kind) = t.alliance {
@@ -1618,7 +1709,7 @@ pub fn enact_war_obligation(
     {
         return Err("war obligation conflicts with existing friendship or peace lock".into());
     }
-    begin_war(game, actor, target, CasusBelli::Formal, false, false);
+    begin_war(game, actor, target, WarDeclaration::Obligation);
     align_city_state_wars(game);
     Ok(())
 }
@@ -1634,7 +1725,7 @@ pub fn enact_emergency_war(game: &mut Game, actor: PlayerId, target: PlayerId) {
         return;
     }
     if !crate::systems::is_at_war(game, actor, target) {
-        begin_war(game, actor, target, CasusBelli::Formal, false, false);
+        begin_war(game, actor, target, WarDeclaration::Obligation);
     } else {
         sever_treaties(game, actor, target);
     }

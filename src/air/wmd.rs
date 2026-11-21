@@ -1,5 +1,7 @@
 use super::*;
-use crate::diplomacy::{WearinessSource, record_weariness_at};
+use crate::diplomacy::{
+    WearinessSource, enact_nuclear_wars, nuclear_war_protected, record_weariness_at,
+};
 use crate::rules::{BuildingDef, DistrictDef, ImprovementDef, ProjectDef, Requirements};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Device {
@@ -141,31 +143,41 @@ pub(super) fn validate_launch(
     {
         return Err("nuclear target must be visible and in range".into());
     }
-    let radius = if d == Device::Nuclear { 1 } else { 2 };
-    let victims = victims(game, &affected(game, plot, radius));
-    if victims.iter().any(|&p| {
-        p != actor
-            && (crate::congress::emergency_peace_locked(game, actor, p)
-                || game
-                    .diplomacy
-                    .relation(actor, p)
-                    .is_some_and(|r| r.friendship || r.alliance || r.peace_until > game.turn))
-    }) {
+    let tiles = affected(game, plot, d);
+    let victims = victims(
+        game,
+        &tiles,
+        units_in_blast(game, &tiles).map(|(_, u)| u.owner),
+    );
+    if victims
+        .iter()
+        .any(|&p| p != actor && nuclear_war_protected(game, actor, p))
+    {
         return Err("nuclear blast would violate protected diplomatic relationship".into());
     }
     Ok(())
 }
-fn affected(game: &Game, plot: PlotId, radius: u32) -> BTreeSet<PlotId> {
+fn affected(game: &Game, plot: PlotId, device: Device) -> BTreeSet<PlotId> {
+    let radius = if device == Device::Nuclear { 1 } else { 2 };
     game.board
         .ids()
         .filter(|&p| game.board.distance(plot, p).is_some_and(|d| d <= radius))
         .collect()
 }
-fn victims(game: &Game, tiles: &BTreeSet<PlotId>) -> BTreeSet<PlayerId> {
+fn units_in_blast<'a>(
+    game: &'a Game,
+    tiles: &'a BTreeSet<PlotId>,
+) -> impl Iterator<Item = (UnitId, &'a Unit)> {
     game.units
         .iter()
-        .filter(|(_, u)| tiles.contains(&u.plot))
-        .map(|(_, u)| u.owner)
+        .filter(|(_, u)| u.hp > 0 && tiles.contains(&u.plot))
+}
+fn victims(
+    game: &Game,
+    tiles: &BTreeSet<PlotId>,
+    unit_owners: impl Iterator<Item = PlayerId>,
+) -> BTreeSet<PlayerId> {
+    unit_owners
         .chain(
             tiles
                 .iter()
@@ -188,24 +200,36 @@ pub(super) fn launch(
     d: Device,
     plot: PlotId,
 ) {
+    let tiles = affected(game, plot, d);
+    // Declarations can recall traders. Resolve the blast against the launch-time positions.
+    let blast_units: Vec<_> = units_in_blast(game, &tiles)
+        .map(|(id, unit)| (id, unit.owner, unit.plot))
+        .collect();
+    let launch_victims = victims(game, &tiles, blast_units.iter().map(|&(_, owner, _)| owner));
+    // Attribute the launch to one war, preferring the target's owner.
+    let opponent = game
+        .board
+        .get(plot)
+        .and_then(|p| p.owner)
+        .filter(|&owner| foreign_major(game, actor, owner))
+        .or_else(|| {
+            launch_victims
+                .iter()
+                .copied()
+                .find(|&owner| foreign_major(game, actor, owner))
+        });
     let a = game.systems.air.arsenals.get_mut(&actor).unwrap();
     match d {
         Device::Nuclear => a.nuclear -= 1,
         Device::Thermonuclear => a.thermonuclear -= 1,
     }
-    let radius = if d == Device::Nuclear { 1 } else { 2 };
-    let tiles = affected(game, plot, radius);
-    let launch_victims = victims(game, &tiles);
-    for &v in &launch_victims {
-        if v != actor {
-            let r = game.diplomacy.relation_mut(actor, v);
-            r.at_war = true;
-            r.open_borders = false;
-            r.grievances =
-                r.grievances
-                    .saturating_add(if d == Device::Nuclear { 250 } else { 500 });
-        }
-    }
+    enact_nuclear_wars(
+        rules,
+        game,
+        actor,
+        &launch_victims,
+        if d == Device::Nuclear { 250 } else { 500 },
+    );
     let mut intercepted = false;
     match l {
         Launcher::Bomber(id) => {
@@ -241,17 +265,6 @@ pub(super) fn launch(
             intercepted = game.rng.gameplay.below(100).unwrap() < 40;
         }
     }
-    // Attribute the launch to one war, preferring the target's owner.
-    let opponent = game
-        .board
-        .get(plot)
-        .and_then(|p| p.owner)
-        .filter(|&owner| foreign_major(game, actor, owner))
-        .or_else(|| {
-            launch_victims
-                .into_iter()
-                .find(|&owner| foreign_major(game, actor, owner))
-        });
     if let Some(opponent) = opponent {
         record_weariness_at(
             rules,
@@ -265,15 +278,11 @@ pub(super) fn launch(
     if intercepted {
         return;
     }
-    let affected_players = victims(game, &tiles);
     let duration = if d == Device::Nuclear { 10 } else { 20 };
-    let dead: Vec<_> = game
-        .units
-        .iter()
-        .filter(|(_, u)| tiles.contains(&u.plot))
-        .map(|(id, unit)| (id, unit.owner, unit.plot))
-        .collect();
-    for (id, owner, casualty_plot) in dead {
+    for (id, owner, casualty_plot) in blast_units {
+        if !game.units.get(id).is_some_and(|unit| unit.hp > 0) {
+            continue;
+        }
         if foreign_major(game, actor, owner) {
             record_weariness_at(
                 rules,
@@ -344,7 +353,7 @@ pub(super) fn launch(
         .world
         .co2
         .saturating_add(if d == Device::Nuclear { 100 } else { 200 });
-    crate::congress::nuclear_used(game, actor, &cities_hit, &affected_players);
+    crate::congress::nuclear_used(game, actor, &cities_hit, &launch_victims);
 }
 pub(super) fn legal_candidates(game: &Game, actor: PlayerId, out: &mut Vec<Command>) {
     let Some(p) = game.players.get(actor) else {
