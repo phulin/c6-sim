@@ -45,22 +45,8 @@ pub(crate) fn remove_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     tactics.free_promotions.remove(&unit);
     tactics.promotion_levels.remove(&unit);
 
-    let religion = &mut game.systems.religion;
-    religion.promotion_choices.remove(&unit);
-    religion.extra_promotions.remove(&unit);
-    religion.initialized_units.remove(&unit);
-    religion.indulgence_cities.retain(|(id, _)| *id != unit);
-
-    let culture = &mut game.systems.culture;
-    culture.rock_bands.bands.remove(&unit);
-    culture.archaeologist_museum.remove(&unit);
-    culture.people_effects.unit_experience_percent.remove(&unit);
-    culture.people_effects.unit_movement.remove(&unit);
-    for person in &mut culture.people {
-        if person.location == crate::culture::PersonLocation::Unit(unit) {
-            person.location = crate::culture::PersonLocation::Retired;
-        }
-    }
+    crate::religion::unit_removed(game, unit);
+    crate::culture::unit_removed(game, unit);
 
     game.systems.civilization.generals.remove(&unit);
     game.systems.civilization.units.remove(&unit);

@@ -129,6 +129,20 @@ pub struct State {
     pub lifetime_culture: BTreeMap<PlayerId, i64>,
     pub tourism_by_target: BTreeMap<PlayerId, BTreeMap<PlayerId, i64>>,
 }
+
+pub(crate) fn unit_removed(game: &mut Game, unit: UnitId) {
+    let state = &mut game.systems.culture;
+    state.rock_bands.bands.remove(&unit);
+    state.archaeologist_museum.remove(&unit);
+    state.people_effects.unit_experience_percent.remove(&unit);
+    state.people_effects.unit_movement.remove(&unit);
+    for person in &mut state.people {
+        if person.location == PersonLocation::Unit(unit) {
+            person.location = PersonLocation::Retired;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Person {
     pub definition: String,

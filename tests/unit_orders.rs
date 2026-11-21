@@ -266,12 +266,20 @@ fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards(
                     charge_grants: Default::default(),
                 });
         }
+        let effects = &mut sim.game.systems.culture.people_effects;
+        if kind == "warrior" {
+            effects.unit_movement.insert(id, 2);
+            effects.unit_experience_percent.insert(id, 25);
+        }
         let gold = sim.game.players.get(OWNER).unwrap().gold;
         let faith = sim.game.players.get(OWNER).unwrap().faith;
         let rng = serde_json::to_string(&sim.game.rng).unwrap();
         sim.execute(OWNER, Command::DisbandUnit { unit: id })
             .unwrap();
         assert!(sim.game.units.get(id).is_none());
+        let effects = &sim.game.systems.culture.people_effects;
+        assert!(!effects.unit_movement.contains_key(&id));
+        assert!(!effects.unit_experience_percent.contains_key(&id));
         if kind == "great_prophet" {
             let person = sim.game.systems.culture.people.last().unwrap();
             assert_eq!(person.location, c6_sim::culture::PersonLocation::Retired);
@@ -283,6 +291,16 @@ fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards(
                 sim.game.players.get(OWNER).unwrap().gold,
                 sim.game.players.get(OWNER).unwrap().faith
             )
+        );
+        assert!(
+            sim.game
+                .systems
+                .research_boosts
+                .players
+                .values()
+                .all(|history| {
+                    history.kills_by_unit.is_empty() && history.victims_by_unit.is_empty()
+                })
         );
         assert_eq!(rng, serde_json::to_string(&sim.game.rng).unwrap());
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
@@ -303,6 +321,52 @@ fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards(
     assert!(sim.game.units.contains(civilian));
     assert_eq!(c6_sim::tactics::escort(&sim.game, civilian), None);
     Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+}
+
+#[test]
+fn condemning_an_apostle_immediately_clears_its_religious_records_and_replays() {
+    use c6_sim::religion::{self, Command as ReligionCommand};
+
+    let mut sim = fixture();
+    let rival = PlayerId(1);
+    let plot = center(&sim);
+    let military = add(&mut sim, OWNER, "warrior", plot);
+    let apostle = add(&mut sim, rival, "apostle", plot);
+    let city = sim.game.players.get(rival).unwrap().cities[0];
+    let city_plot = sim.game.cities.get(city).unwrap().plot;
+    let survivor = add(&mut sim, rival, "apostle", city_plot);
+    sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
+    for id in [apostle, survivor] {
+        religion::unit_created(&sim.rules, &mut sim.game, id, city);
+        sim.game
+            .systems
+            .religion
+            .indulgence_cities
+            .insert((id, city));
+    }
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let command = ReligionCommand::Condemn {
+        military,
+        religious: apostle,
+    };
+    for run in [&mut sim, &mut replay] {
+        // The checked domain command returns before the engine reconciliation pass.
+        let events = religion::apply(&run.rules, &mut run.game, OWNER, command.clone());
+        assert!(!run.game.units.contains(apostle), "{events:?}");
+        let state = &run.game.systems.religion;
+        assert!(!state.promotion_choices.contains_key(&apostle));
+        assert!(!state.extra_promotions.contains_key(&apostle));
+        assert!(!state.initialized_units.contains(&apostle));
+        assert!(!state.indulgence_cities.contains(&(apostle, city)));
+        assert!(state.promotion_choices.contains_key(&survivor));
+        assert!(state.extra_promotions.contains_key(&survivor));
+        assert!(state.initialized_units.contains(&survivor));
+        assert!(state.indulgence_cities.contains(&(survivor, city)));
+    }
+    let after = sim.snapshot_json().unwrap();
+    assert_eq!(after, replay.snapshot_json().unwrap());
+    Simulator::from_snapshot_json(sim.rules.clone(), &after).unwrap();
 }
 
 #[test]

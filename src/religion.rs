@@ -67,6 +67,15 @@ pub struct State {
     #[serde(default)]
     pub pending_unit_grants: Vec<PendingReligiousUnit>,
 }
+
+pub(crate) fn unit_removed(game: &mut Game, unit: UnitId) {
+    let state = &mut game.systems.religion;
+    state.promotion_choices.remove(&unit);
+    state.extra_promotions.remove(&unit);
+    state.initialized_units.remove(&unit);
+    state.indulgence_cities.retain(|(id, _)| *id != unit);
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
     Promote {

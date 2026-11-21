@@ -370,9 +370,25 @@ fn band_presence_is_current_ownership_and_does_not_infer_from_purchase_history()
     assert!(!has(&s, A, "digital_democracy"));
     assert!(has(&s, B, "digital_democracy"));
     s.game.active_player = B;
-    s.execute(B, Command::DisbandUnit { unit }).unwrap();
+    let mut restored = replay(&s);
+    for run in [&mut s, &mut restored] {
+        run.execute(B, Command::DisbandUnit { unit }).unwrap();
+        assert!(
+            !run.game
+                .systems
+                .culture
+                .rock_bands
+                .bands
+                .contains_key(&unit)
+        );
+    }
     assert!(!has(&s, B, "digital_democracy"));
     assert_eq!(s.game.systems.culture.rock_bands.purchased[&A], 1);
+    assert_eq!(
+        s.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
+    replay(&s);
 }
 #[test]
 fn chemistry_boost_completes_paused_research_and_emits_the_shared_callback_once() {

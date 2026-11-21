@@ -234,15 +234,17 @@ fn final_dig_is_home_only_and_preserves_external_origin_and_snapshot() {
     };
     assert!(culture::validate(&sim.rules, &sim.game, actor, &invalid).is_err());
     let snapshot = sim.snapshot_json().unwrap();
-    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     let cmd = Culture::Excavate {
         unit: id,
         site: plot,
         origin: PlayerId(1),
         to: slot(city, 2),
     };
-    culture::validate(&sim.rules, &sim.game, actor, &cmd).unwrap();
-    culture::apply(&sim.rules, &mut sim.game, actor, cmd);
+    let command = Command::System(c6_sim::systems::SystemCommand::Culture(cmd));
+    for run in [&mut sim, &mut replay] {
+        run.execute(actor, command.clone()).unwrap();
+    }
     assert!(!sim.game.units.contains(id));
     assert!(sim.game.systems.culture.archaeologist_museum.is_empty());
     assert!(sim.game.systems.culture.exhausted_sites.contains(&plot));
@@ -254,6 +256,9 @@ fn final_dig_is_home_only_and_preserves_external_origin_and_snapshot() {
             [&c6_sim::research_boosts::Historical::ArtifactExtracted],
         1
     );
+    let after = sim.snapshot_json().unwrap();
+    assert_eq!(after, replay.snapshot_json().unwrap());
+    Simulator::from_snapshot_json(sim.rules.clone(), &after).unwrap();
 }
 #[test]
 fn external_collection_changes_sync_retire_and_allow_replacement() {
