@@ -1179,14 +1179,13 @@ fn combat(
         }
     } else {
         def.melee
-    } + crate::tactics::combat_modifier(rules, game, id, &attack_ctx);
-    if !ranged {
-        attack += super::combat_context::flanking(rules, game, id, plot);
-        if !crate::tactics::amphibious(game, id)
-            && (game.board.is_river_crossing(attacker.plot, plot) || attacker.embarked)
-        {
-            attack -= if attacker.embarked { 10 } else { 5 };
-        }
+    } + crate::tactics::combat_modifier(rules, game, id, &attack_ctx)
+        + super::combat_context::adjacency_modifier(rules, game, id, &attack_ctx);
+    if !ranged
+        && !crate::tactics::amphibious(game, id)
+        && (game.board.is_river_crossing(attacker.plot, plot) || attacker.embarked)
+    {
+        attack -= if attacker.embarked { 10 } else { 5 };
     }
     if let Some(enemy) = opponent {
         attack += super::combat_context::class_modifier(rules, game, id, enemy);
@@ -1208,19 +1207,13 @@ fn combat(
     let defense = match &target {
         AttackTarget::Unit(t) => {
             let u = game.units.get(*t).unwrap();
+            let defense_ctx = crate::tactics::CombatContext {
+                opponent: Some(AttackTarget::Unit(id)),
+                attacking: false,
+                ..attack_ctx
+            };
             query::unit_defensive_strength(rules, game, *t).unwrap()
-                + crate::tactics::combat_modifier(
-                    rules,
-                    game,
-                    *t,
-                    &crate::tactics::CombatContext {
-                        opponent: Some(crate::engine::AttackTarget::Unit(id)),
-                        attacking: false,
-                        method,
-                        from: attacker.plot,
-                        to: plot,
-                    },
-                )
+                + crate::tactics::combat_modifier(rules, game, *t, &defense_ctx)
                 + crate::diplomacy::visibility_combat_bonus(game, u.owner, attacker.owner)
                 + crate::diplomacy::alliance_combat_bonus(game, u.owner, attacker.owner)
                 + crate::civilization::enkidu::strength(rules, game, u.owner, attacker.owner)
@@ -1240,7 +1233,7 @@ fn combat(
                     crate::geography::combat_bonus_at(game, *t, u.plot)
                         + crate::geography::defense_bonus(game, u.plot)
                         + super::combat_context::terrain_defense(game, u.plot)
-                        + super::combat_context::support(rules, game, *t)
+                        + super::combat_context::adjacency_modifier(rules, game, *t, &defense_ctx)
                         + super::combat_context::class_modifier(rules, game, *t, id)
                         + crate::tactics::fortification_bonus(rules, game, *t)
                         + crate::tactics::fort_defense_bonus(game, u.plot)
