@@ -192,6 +192,20 @@ fn foreign_major(game: &Game, actor: PlayerId, owner: PlayerId) -> bool {
             .get(owner)
             .is_some_and(|p| p.kind == PlayerKind::Major)
 }
+
+fn silo_strength(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    game.units
+        .iter()
+        .filter(|(_, u)| {
+            u.owner == actor && u.hp > 0 && rules.units.get(&u.kind).is_some_and(|d| d.ranged > 0)
+        })
+        .filter_map(|(id, _)| {
+            crate::query::unescorted_unit_stats(rules, game, id).map(|s| s.ranged)
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 pub(super) fn launch(
     rules: &Ruleset,
     game: &mut Game,
@@ -230,8 +244,7 @@ pub(super) fn launch(
         &launch_victims,
         if d == Device::Nuclear { 250 } else { 500 },
     );
-    let mut intercepted = false;
-    match l {
+    let intercepted = match l {
         Launcher::Bomber(id) => {
             research_boosts::record(
                 game,
@@ -239,32 +252,29 @@ pub(super) fn launch(
                 ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
             );
             intercept(rules, game, actor, id, plot, None, &mut Vec::new());
-            intercepted = !game.units.get(id).is_some_and(|u| u.hp >= 50);
+            let intercepted = !game.units.get(id).is_some_and(|u| u.hp >= 50);
             if let Some(u) = game.units.get_mut(id) {
                 u.mark_attack();
                 u.movement = crate::MovementPoints::ZERO;
                 u.attacks_remaining -= 1;
             }
+            intercepted
         }
         Launcher::NuclearSubmarine(id) => {
             let u = game.units.get_mut(id).unwrap();
             u.mark_attack();
             u.movement = crate::MovementPoints::ZERO;
             u.attacks_remaining -= 1;
+            combat::missile_defense(rules, game, actor, plot, l).is_some_and(|defense| {
+                defense
+                    > crate::query::unescorted_unit_stats(rules, game, id)
+                        .unwrap()
+                        .ranged
+            })
         }
-        Launcher::MissileSilo(_) => {}
-    }
-    if !matches!(l, Launcher::Bomber(_)) {
-        // Approximation: strongest hostile anti-air battery grants one 40% missile interception attempt.
-        let defended = game.units.iter().any(|(_, u)| {
-            crate::systems::is_at_war(game, actor, u.owner)
-                && aa_strength(rules, u) > 0
-                && game.board.distance(u.plot, plot).is_some_and(|d| d <= 1)
-        });
-        if defended {
-            intercepted = game.rng.gameplay.below(100).unwrap() < 40;
-        }
-    }
+        Launcher::MissileSilo(_) => combat::missile_defense(rules, game, actor, plot, l)
+            .is_some_and(|defense| defense > silo_strength(rules, game, actor)),
+    };
     if let Some(opponent) = opponent {
         record_weariness_at(
             rules,

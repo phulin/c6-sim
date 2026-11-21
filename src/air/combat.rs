@@ -157,6 +157,29 @@ fn support(rules: &Ruleset, game: &Game, defender: UnitId, target: PlotId, fight
         })
         .count() as i32
 }
+
+pub(super) fn missile_defense(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    target: PlotId,
+    launcher: Launcher,
+) -> Option<i32> {
+    let submarine = matches!(launcher, Launcher::NuclearSubmarine(_));
+    game.units
+        .iter()
+        .filter(|(_, u)| {
+            u.hp > 0
+                && !u.embarked
+                && aa_strength(rules, u) > 0
+                && crate::systems::is_at_war(game, actor, u.owner)
+                && game.board.distance(u.plot, target).is_some_and(|d| d <= 1)
+                && !(submarine && matches!(u.kind.as_str(), "anti_air_gun" | "battleship"))
+        })
+        .map(|(id, _)| aa_base(rules, game, id) + support(rules, game, id, target, false))
+        .max()
+}
+
 pub(super) fn strike_defense(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let unit = game.units.get(id).unwrap();
     if unit.embarked && rules.units[&unit.kind].domain == Domain::Land {

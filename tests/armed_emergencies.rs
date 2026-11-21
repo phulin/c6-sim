@@ -387,7 +387,6 @@ fn nuclear_interception_over_a_foreign_city_opens_no_emergency() {
     let target = city(&mut game, 1, 3);
     unit(&mut game, 1, "mobile_sam", 3);
     let cmd = silo_launch(&mut game, Device::Nuclear, 3);
-    game.rng.gameplay = c6_sim::rng::Rng::new(0); // The first draw is 35 of 100.
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = restore(&rules, game);
     sim.execute(PlayerId(0), cmd).unwrap();

@@ -934,10 +934,7 @@ fn nuclear_war_weariness_charges_an_intercepted_launch_without_blast_casualties(
     game.world.era = Era::Atomic;
     stock_silo(&mut game);
     let sam = unit(&mut game, defender.0, "mobile_sam", 4);
-    // The next missile interception roll is 10, below its 40% threshold.
-    game.rng.gameplay = c6_sim::rng::Rng::new(2);
-    let mut expected = game.rng.clone();
-    assert_eq!(expected.gameplay.below(100), Some(10));
+    let expected = game.rng.clone();
     let mut sim = nuclear_sim(rules, game);
     sim.execute(launcher, engine_silo_launch(Device::Nuclear))
         .unwrap();
@@ -955,6 +952,158 @@ fn nuclear_war_weariness_charges_an_intercepted_launch_without_blast_casualties(
     assert_eq!(state.weariness[&launcher], 480);
     assert!(!state.weariness.contains_key(&defender));
 }
+
+fn assert_missile_delivery(rules: &Ruleset, game: &mut Game, launch: Command, intercepted: bool) {
+    let Command::Launch { device, plot, .. } = launch else {
+        panic!("expected a launch command");
+    };
+    let rng = game.rng.clone();
+    act(rules, game, launch);
+    let arsenal = &game.systems.air.arsenals[&PlayerId(0)];
+    assert_eq!(arsenal.nuclear, u32::from(device == Device::Thermonuclear));
+    assert_eq!(arsenal.thermonuclear, u32::from(device == Device::Nuclear));
+    assert_eq!(game.systems.air.detonations, u32::from(!intercepted));
+    assert_eq!(air::fallout_at(game, plot), !intercepted);
+    assert_eq!(game.rng, rng);
+}
+
+#[test]
+fn silo_missile_uses_the_strongest_living_owned_ranged_unit() {
+    let (mut rules, mut game) = fixture();
+    stock_silo(&mut game);
+    unit(&mut game, 1, "anti_air_gun", 4);
+    rules.units.get_mut("field_cannon").unwrap().ranged = 200;
+    rules.units.get_mut("rocket_artillery").unwrap().bombard = 200;
+    unit(&mut game, 0, "rocket_artillery", 8);
+    unit(&mut game, 1, "field_cannon", 9);
+    let dead = unit(&mut game, 0, "field_cannon", 10);
+    game.units.get_mut(dead).unwrap().hp = 0;
+    game.systems
+        .tactics
+        .strongest_ranged
+        .insert(PlayerId(0), 200);
+    let gun = unit(&mut game, 0, "machine_gun", 11);
+    unit(&mut game, 0, "slinger", 12);
+
+    for (ranged, formation, intercepted) in [(89, 1, true), (90, 1, false), (85, 3, false)] {
+        rules.units.get_mut("machine_gun").unwrap().ranged = ranged;
+        let mut candidate = game.clone();
+        candidate
+            .systems
+            .tactics
+            .units
+            .entry(gun)
+            .or_default()
+            .formation = formation;
+        assert_missile_delivery(
+            &rules,
+            &mut candidate,
+            silo_launch(Device::Nuclear),
+            intercepted,
+        );
+    }
+}
+
+#[test]
+fn submarine_missile_uses_its_own_strength_and_delivery_specific_defenses() {
+    let (mut rules, mut game) = fixture();
+    stock_silo(&mut game);
+    game.board.get_mut(PlotId(6)).unwrap().terrain = Terrain::Coast;
+    let sub = unit(&mut game, 0, "nuclear_submarine", 6);
+    rules.units.get_mut("machine_gun").unwrap().ranged = 200;
+    unit(&mut game, 0, "machine_gun", 8);
+
+    for device in [Device::Nuclear, Device::Thermonuclear] {
+        for (defender, formation, intercepted) in [
+            ("anti_air_gun", 1, false),
+            ("mobile_sam", 1, true),
+            ("mobile_sam", 3, false),
+            ("missile_cruiser", 3, true),
+        ] {
+            let mut candidate = game.clone();
+            if defender == "missile_cruiser" {
+                candidate.board.get_mut(PlotId(4)).unwrap().terrain = Terrain::Coast;
+            }
+            unit(&mut candidate, 1, defender, 4);
+            candidate
+                .systems
+                .tactics
+                .units
+                .entry(sub)
+                .or_default()
+                .formation = formation;
+            assert_missile_delivery(
+                &rules,
+                &mut candidate,
+                Command::Launch {
+                    launcher: Launcher::NuclearSubmarine(sub),
+                    device,
+                    plot: PlotId(3),
+                },
+                intercepted,
+            );
+            let launcher = candidate.units.get(sub).unwrap();
+            assert_eq!(launcher.attacks_remaining, 0);
+            assert!(launcher.movement.is_empty());
+        }
+    }
+}
+
+#[test]
+fn missile_defense_uses_the_strongest_battery_with_same_owner_support() {
+    let (mut rules, mut game) = fixture_with_players(3);
+    stock_silo(&mut game);
+    game.board.get_mut(PlotId(4)).unwrap().terrain = Terrain::Coast;
+    game.board.get_mut(PlotId(6)).unwrap().terrain = Terrain::Coast;
+    let sub = unit(&mut game, 0, "nuclear_submarine", 6);
+    let launch = Command::Launch {
+        launcher: Launcher::NuclearSubmarine(sub),
+        device: Device::Nuclear,
+        plot: PlotId(3),
+    };
+
+    for (owner, kind, embarked, ranged, intercepted) in [
+        (1, "destroyer", false, 103, true),
+        (1, "destroyer", false, 105, false),
+        (2, "destroyer", false, 103, false),
+        (1, "anti_air_gun", true, 103, true),
+    ] {
+        rules.units.get_mut("nuclear_submarine").unwrap().ranged = ranged;
+        let mut candidate = game.clone();
+        let supporter = unit(&mut candidate, owner, kind, 4);
+        candidate.units.get_mut(supporter).unwrap().embarked = embarked;
+        unit(&mut candidate, 1, "mobile_sam", 3);
+        assert_missile_delivery(&rules, &mut candidate, launch.clone(), intercepted);
+    }
+}
+
+#[test]
+fn missile_defense_requires_a_surface_battery_covering_the_strike_center() {
+    let (rules, mut game) = fixture();
+    stock_silo(&mut game);
+    let launch = silo_launch(Device::Thermonuclear);
+    let outside = unit(&mut game, 1, "mobile_sam", 1);
+    let embarked = unit(&mut game, 1, "mobile_sam", 4);
+    game.board.get_mut(PlotId(4)).unwrap().terrain = Terrain::Coast;
+    game.units.get_mut(embarked).unwrap().embarked = true;
+    city(&mut game, 1, 6);
+    let fighter = unit(&mut game, 1, "jet_fighter", 6);
+    air::reconcile(&rules, &mut game);
+    let patrol = Command::Patrol {
+        unit: fighter,
+        plot: PlotId(3),
+    };
+    air::validate(&rules, &game, PlayerId(1), &patrol).unwrap();
+    air::apply(&rules, &mut game, PlayerId(1), patrol);
+
+    let mut covered = game.clone();
+    covered.units.get_mut(outside).unwrap().plot = PlotId(2);
+    assert_missile_delivery(&rules, &mut covered, launch.clone(), true);
+    assert_missile_delivery(&rules, &mut game, launch, false);
+    assert!(!game.units.contains(outside));
+    assert!(!game.units.contains(embarked));
+}
+
 #[test]
 fn nuclear_war_weariness_requires_an_affected_major_war_and_actual_unit_losses() {
     let (rules, mut game) = fixture();
