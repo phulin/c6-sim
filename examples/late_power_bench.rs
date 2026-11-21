@@ -32,6 +32,7 @@ fn fixture(rules: &Ruleset) -> Game {
         schema_version: c6_sim::engine::SNAPSHOT_VERSION,
         ruleset_id: rules.id.clone(),
         seed: 42,
+        map_seed: None,
         turn: 225,
         active_player: ACTOR,
         phase: Default::default(),
