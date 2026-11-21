@@ -2,12 +2,16 @@
 mod configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
+    engine::{Command as EngineCommand, Report, Simulator},
     espionage::{self, Command, EscapeRoute, Mission, MissionState, Promotion},
     ids::*,
     model::*,
+    query,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
+    systems::SystemCommand,
 };
+use std::sync::Arc;
 fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
     let mut r = stock_ruleset();
     espionage::install_rules(&mut r);
@@ -102,6 +106,406 @@ fn force_success(g: &mut Game) {
     }
     panic!()
 }
+
+fn siphon_fixture(players: u32, defender: PlayerId) -> (Simulator, CityId, DistrictId) {
+    let mut rules = stock_ruleset();
+    rules.technologies.get_mut("pottery").unwrap().cost = 100_000;
+    rules.civics.get_mut("code_of_laws").unwrap().cost = 100_000;
+    rules.units.get_mut("scout").unwrap().cost = 100_000;
+    rules.buildings.get_mut("market").unwrap().yields.gold = 1_200;
+    let rules = Arc::new(rules);
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 24,
+            height: 16,
+            map_profile: c6_sim::setup::MapProfile::Pangaea,
+            game_speed: GameSpeed::Online,
+            major_players: players,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            disaster_intensity: c6_sim::setup::DisasterIntensity::Minimal,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator { rules, game };
+    for owner in (0..players).map(PlayerId) {
+        sim.game.active_player = owner;
+        let settler = sim
+            .game
+            .players
+            .get(owner)
+            .unwrap()
+            .units
+            .iter()
+            .copied()
+            .find(|&id| sim.game.units.get(id).unwrap().kind == "settler")
+            .unwrap();
+        sim.execute(
+            owner,
+            EngineCommand::FoundCity {
+                settler,
+                name: format!("City {}", owner.0),
+            },
+        )
+        .unwrap();
+        let city = sim.game.players.get(owner).unwrap().capital.unwrap();
+        sim.execute(
+            owner,
+            EngineCommand::SetProduction {
+                city,
+                production: Production::Unit("scout".into()),
+            },
+        )
+        .unwrap();
+        let player = sim.game.players.get_mut(owner).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+        player.units.clear();
+    }
+    sim.game.units = Default::default();
+    sim.game.active_player = PlayerId(0);
+    let city = sim.game.players.get(defender).unwrap().capital.unwrap();
+    let city_state = sim.game.cities.get_mut(city).unwrap();
+    let plot = city_state
+        .territory
+        .iter()
+        .copied()
+        .find(|&p| p != city_state.plot)
+        .unwrap();
+    let district = sim.game.districts.insert(District {
+        city,
+        kind: "commercial_hub".into(),
+        plot,
+        ..Default::default()
+    });
+    city_state.districts.push(district);
+    sim.game.board.get_mut(plot).unwrap().district = Some(district);
+    (sim, city, district)
+}
+
+fn start_siphon(sim: &mut Simulator, city: CityId, district: DistrictId) -> (UnitId, u32) {
+    let actor = sim.game.active_player;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    let spy = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "spy".into(),
+        plot: sim.game.cities.get(player.capital.unwrap()).unwrap().plot,
+        hp: 100,
+        ..Default::default()
+    });
+    player.units.push(spy);
+    sim.game.systems.espionage.spies.insert(
+        spy,
+        espionage::Spy {
+            owner: actor,
+            level: 0,
+            promotions: Default::default(),
+            promotion_pending: false,
+            sources_until: 0,
+            promotion_offers: Default::default(),
+            status: MissionState::Ready {
+                city,
+                owner: sim.game.cities.get(city).unwrap().owner,
+            },
+            intel: vec![espionage::DistrictIntel {
+                district,
+                kind: "commercial_hub".into(),
+            }],
+        },
+    );
+    sim.execute(
+        actor,
+        EngineCommand::System(SystemCommand::Espionage(Command::Start {
+            spy,
+            mission: Mission::SiphonFunds,
+            district: Some(district),
+        })),
+    )
+    .unwrap();
+    let MissionState::Active { due, .. } = sim.game.systems.espionage.spies[&spy].status else {
+        panic!("Siphon Funds did not begin");
+    };
+    (spy, due)
+}
+
+fn end_activation(sim: &mut Simulator) -> Report {
+    sim.execute(sim.game.active_player, EngineCommand::EndTurn)
+        .unwrap()
+}
+
+fn gold(sim: &Simulator, player: PlayerId) -> i32 {
+    sim.game.players.get(player).unwrap().gold
+}
+
+fn budget_income(sim: &Simulator, actor: PlayerId) -> i32 {
+    sim.game
+        .players
+        .get(actor)
+        .unwrap()
+        .cities
+        .iter()
+        .map(|&city| query::city_yields(&sim.rules, &sim.game, city).gold)
+        .sum::<i32>()
+        - c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor)
+}
+
+fn resolve_siphon(sim: &mut Simulator, success: bool) {
+    sim.game.rng.gameplay = (0..1000)
+        .find_map(|seed| {
+            let mut rng = c6_sim::rng::Rng::new(seed);
+            let roll = rng.below(100).unwrap();
+            ((if success { roll < 5 } else { roll >= 90 }) && rng.below(100).unwrap() >= 90)
+                .then(|| c6_sim::rng::Rng::new(seed))
+        })
+        .unwrap();
+    let report = end_activation(sim);
+    assert!(
+        report.events.iter().any(|event| {
+            event.contains(&format!("SiphonFunds: success={success}, detected=false"))
+        }),
+        "{:?}",
+        report.events
+    );
+}
+
+fn outgoing_route(sim: &mut Simulator, origin: CityId, destination: CityId) -> TradeRouteId {
+    let city = sim.game.cities.get(origin).unwrap();
+    let owner = city.owner;
+    let trader = sim.game.units.insert(Unit {
+        owner,
+        kind: "trader".into(),
+        plot: city.plot,
+        hp: 100,
+        ..Default::default()
+    });
+    let player = sim.game.players.get_mut(owner).unwrap();
+    player.units.push(trader);
+    player
+        .discovered
+        .extend((0..sim.game.board.plots.len() as u32).map(PlotId));
+    let trip = c6_sim::trade::find_itinerary(&sim.rules, &sim.game, owner, origin, destination)
+        .expect("route between fixture cities");
+    sim.game.trade_routes.insert(c6_sim::trade::TradeRoute {
+        owner,
+        origin,
+        destination,
+        trader,
+        path: trip.path,
+        path_domains: trip.domains,
+        path_index: 0,
+        returning: false,
+        elapsed_turns: 0,
+    })
+}
+
+fn resume(sim: &Simulator) -> Simulator {
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap()
+}
+
+#[test]
+fn siphon_uses_settled_city_income_in_both_seat_orders() {
+    use c6_sim::research_boosts::Historical;
+
+    for (actor, defender) in [(PlayerId(0), PlayerId(1)), (PlayerId(1), PlayerId(0))] {
+        let (mut sim, city, district) = siphon_fixture(2, defender);
+        let destination = sim.game.players.get(actor).unwrap().capital.unwrap();
+        let base = query::city_yields(&sim.rules, &sim.game, city).gold;
+        let route = outgoing_route(&mut sim, city, destination);
+        let with_route = query::city_yields(&sim.rules, &sim.game, city).gold;
+        assert!(with_route > base);
+        if actor != sim.game.active_player {
+            end_activation(&mut sim);
+        }
+        let start = sim.game.turn;
+        let (_, due) = start_siphon(&mut sim, city, district);
+        let mut samples = Vec::new();
+        while (sim.game.turn, sim.game.active_player) != (due, actor) {
+            let owner = sim.game.active_player;
+            let turn = sim.game.turn;
+            let opening_gold = gold(&sim, owner);
+            let gross = query::city_yields(&sim.rules, &sim.game, city).gold;
+            end_activation(&mut sim);
+            if owner == defender {
+                assert_eq!(gold(&sim, defender) - opening_gold, gross);
+                samples.push((turn, gross));
+                if samples.len() == 1 {
+                    sim = resume(&sim);
+                    c6_sim::trade::cancel(&mut sim.game, route);
+                    assert!(gold(&sim, defender) > 0);
+                    sim.game
+                        .districts
+                        .get_mut(district)
+                        .unwrap()
+                        .buildings
+                        .install("market".into());
+                }
+            }
+        }
+        let first = start + u32::from(defender < actor);
+        assert_eq!(
+            samples.iter().map(|&(turn, _)| turn).collect::<Vec<_>>(),
+            (first..first + due - start).collect::<Vec<_>>()
+        );
+        assert!(samples.windows(2).any(|pair| pair[0].1 != pair[1].1));
+        let expected_payout = samples.iter().map(|&(_, amount)| amount).sum::<i32>();
+        let ordinary_income = budget_income(&sim, actor);
+        let before_payout = gold(&sim, actor);
+        sim.game.players.get_mut(defender).unwrap().gold = 0;
+        resolve_siphon(&mut sim, true);
+        assert_eq!(gold(&sim, defender), 0);
+        assert_eq!(
+            gold(&sim, actor) - before_payout - ordinary_income,
+            expected_payout
+        );
+        assert_eq!(
+            sim.game.systems.research_boosts.players[&actor].counters[&Historical::SpySucceeded],
+            1
+        );
+        assert!(
+            espionage::observe(&sim.rules, &sim.game, defender)
+                .agents
+                .is_empty()
+        );
+
+        sim.game
+            .districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .pillage_all();
+        let mut remaining = expected_payout;
+        while remaining > 0 {
+            assert!(sim.game.turn <= due + 40, "withholding did not finish");
+            if sim.game.active_player != defender {
+                end_activation(&mut sim);
+                continue;
+            }
+            let turn = sim.game.turn;
+            let income = budget_income(&sim, defender);
+            let opening_gold = gold(&sim, defender);
+            end_activation(&mut sim);
+            let withheld = if turn > due { remaining.min(income) } else { 0 };
+            assert_eq!(gold(&sim, defender) - opening_gold, income - withheld);
+            if remaining == expected_payout && withheld > 0 {
+                sim = resume(&sim);
+            }
+            remaining -= withheld;
+        }
+        while sim.game.active_player != defender {
+            end_activation(&mut sim);
+        }
+        let opening_gold = gold(&sim, defender);
+        let income = budget_income(&sim, defender);
+        end_activation(&mut sim);
+        assert_eq!(gold(&sim, defender) - opening_gold, income);
+    }
+}
+
+#[test]
+fn simultaneous_siphons_each_pay_out_and_share_the_city_income_cap() {
+    let first = PlayerId(0);
+    let second = PlayerId(1);
+    let defender = PlayerId(2);
+    let (mut sim, city, district) = siphon_fixture(3, defender);
+    let (_, due) = start_siphon(&mut sim, city, district);
+    end_activation(&mut sim);
+    assert_eq!(sim.game.active_player, second);
+    let (second_spy, second_due) = start_siphon(&mut sim, city, district);
+    assert_eq!(due, second_due);
+    end_activation(&mut sim);
+
+    let opening_gold = gold(&sim, defender);
+    while sim.game.turn < due {
+        end_activation(&mut sim);
+    }
+    let payout = gold(&sim, defender) - opening_gold;
+    assert!(payout > 0);
+    for actor in [first, second] {
+        assert_eq!(sim.game.active_player, actor);
+        let closing = gold(&sim, actor) + budget_income(&sim, actor) + payout;
+        resolve_siphon(&mut sim, true);
+        assert_eq!(gold(&sim, actor), closing);
+    }
+    let before = gold(&sim, defender);
+    let income = budget_income(&sim, defender);
+    end_activation(&mut sim);
+    assert_eq!(gold(&sim, defender), before + income);
+    sim = resume(&sim);
+    let mut changed_city = sim.game.clone();
+    changed_city.cities.get_mut(city).unwrap().owner = first;
+    espionage::reconcile(&sim.rules, &mut changed_city);
+    let espionage = serde_json::to_value(&changed_city.systems.espionage).unwrap();
+    assert!(espionage.get("siphon_losses").is_none());
+
+    // Recall after success leaves the already completed operation's loss in place.
+    end_activation(&mut sim);
+    sim.execute(
+        second,
+        EngineCommand::System(SystemCommand::Espionage(Command::Recall {
+            spy: second_spy,
+        })),
+    )
+    .unwrap();
+    end_activation(&mut sim);
+    let mut remaining = payout * 2;
+    while remaining > 0 {
+        assert!(
+            sim.game.turn <= due + 20,
+            "overlapping withholding did not finish"
+        );
+        let income = budget_income(&sim, defender);
+        let withheld = remaining.min(income);
+        let before = gold(&sim, defender);
+        end_activation(&mut sim);
+        assert_eq!(gold(&sim, defender) - before, income - withheld);
+        remaining -= withheld;
+        end_activation(&mut sim);
+        end_activation(&mut sim);
+    }
+    let income = budget_income(&sim, defender);
+    let before = gold(&sim, defender);
+    end_activation(&mut sim);
+    assert_eq!(gold(&sim, defender), before + income);
+}
+
+#[test]
+fn failed_and_recalled_siphons_leave_the_full_city_income() {
+    let actor = PlayerId(0);
+    let defender = PlayerId(1);
+    for recall in [false, true] {
+        let (mut sim, city, district) = siphon_fixture(2, defender);
+        let (spy, due) = start_siphon(&mut sim, city, district);
+        end_activation(&mut sim);
+        end_activation(&mut sim);
+        if recall {
+            sim.execute(
+                actor,
+                EngineCommand::System(SystemCommand::Espionage(Command::Recall { spy })),
+            )
+            .unwrap();
+        }
+        while sim.game.turn <= due + 1 {
+            let owner = sim.game.active_player;
+            let income = budget_income(&sim, owner);
+            let before = gold(&sim, owner);
+            if owner == actor && sim.game.turn == due && !recall {
+                resolve_siphon(&mut sim, false);
+            } else {
+                end_activation(&mut sim);
+            }
+            assert_eq!(gold(&sim, owner) - before, income);
+        }
+        assert!(!matches!(
+            sim.game.systems.espionage.spies[&spy].status,
+            MissionState::Active { .. }
+        ));
+        let saved = serde_json::to_value(&sim.game.systems.espionage).unwrap();
+        assert!(saved.get("siphon_income").is_none() && saved.get("siphon_losses").is_none());
+    }
+}
 #[test]
 fn travel_sources_cap_pure_queries_and_snapshot() {
     let (r, mut g, spy, _, away, d) = fixture();
@@ -155,7 +559,6 @@ fn travel_sources_cap_pure_queries_and_snapshot() {
 #[test]
 fn mission_effects_rng_and_promotion() {
     for (kind, mission) in [
-        ("commercial_hub", Mission::SiphonFunds),
         ("campus", Mission::StealTechBoost),
         ("industrial_zone", Mission::SabotageProduction),
         ("spaceport", Mission::DisruptRocketry),
@@ -165,13 +568,6 @@ fn mission_effects_rng_and_promotion() {
         let (r, mut g, spy, _, away, d) = fixture();
         g.districts.get_mut(d).unwrap().kind = kind.into();
         match mission {
-            Mission::SiphonFunds => {
-                g.districts
-                    .get_mut(d)
-                    .unwrap()
-                    .buildings
-                    .install("market".into());
-            }
             Mission::SabotageProduction => {
                 g.districts
                     .get_mut(d)
@@ -188,8 +584,6 @@ fn mission_effects_rng_and_promotion() {
             }
             _ => {}
         }
-        let expected_gold = (c6_sim::query::city_yields(&r, &g, away).gold * 8).clamp(0, 15_000);
-        g.players.get_mut(PlayerId(1)).unwrap().gold = 15000;
         g.players
             .get_mut(PlayerId(1))
             .unwrap()
@@ -226,10 +620,6 @@ fn mission_effects_rng_and_promotion() {
         assert_ne!(g.rng, before);
         assert_eq!(g.systems.espionage.spies[&spy].level, 1);
         match mission {
-            Mission::SiphonFunds => assert_eq!(
-                g.players.get(PlayerId(1)).unwrap().gold,
-                15_000 - expected_gold
-            ),
             Mission::StealTechBoost => {
                 let player = g.players.get(PlayerId(0)).unwrap();
                 assert!(player.boosted_techs.contains("pottery"));
@@ -622,8 +1012,7 @@ fn research_history_records_effect_success_and_defender_kills_only() {
     g.turn += 8;
     espionage::on_player_turn(&r, &mut g, PlayerId(0));
     assert_eq!(count(&g, PlayerId(0), Historical::SpySucceeded), 0);
-    // A passed RNG check with no available funds is a failed effect, not a success.
-    g.players.get_mut(PlayerId(1)).unwrap().gold = 0;
+    // A passed RNG check without recorded city income is a failed effect.
     act(
         &r,
         &mut g,
@@ -639,31 +1028,6 @@ fn research_history_records_effect_success_and_defender_kills_only() {
     g.turn += 8;
     espionage::on_player_turn(&r, &mut g, PlayerId(0));
     assert_eq!(count(&g, PlayerId(0), Historical::SpySucceeded), 0);
-    g.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::Ready {
-        city: away,
-        owner: PlayerId(1),
-    };
-    g.players.get_mut(PlayerId(1)).unwrap().gold = 5000;
-    g.districts
-        .get_mut(district)
-        .unwrap()
-        .buildings
-        .install("market".into());
-    act(
-        &r,
-        &mut g,
-        PlayerId(0),
-        Command::Start {
-            spy,
-            mission: Mission::SiphonFunds,
-            district: Some(district),
-        },
-    );
-    force_success(&mut g);
-    g.turn += 8;
-    espionage::on_player_turn(&r, &mut g, PlayerId(0));
-    assert_eq!(count(&g, PlayerId(0), Historical::SpySucceeded), 1);
-    assert_eq!(count(&g, PlayerId(1), Historical::SpySucceeded), 0);
     g.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::EscapeChoice {
         city: away,
         captor: PlayerId(1),

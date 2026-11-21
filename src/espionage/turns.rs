@@ -10,7 +10,99 @@ pub(crate) fn unit_removed(game: &mut Game, id: UnitId) {
         .espionage
         .pursuit
         .retain(|&spy, guard| spy != id && *guard != id);
-    game.systems.espionage.siphon_turns.remove(&id);
+    game.systems.espionage.siphon_income.remove(&id);
+}
+
+fn siphon_target(spy: &Spy) -> Option<(CityId, PlayerId)> {
+    match spy.status {
+        MissionState::Active {
+            city,
+            owner,
+            mission: Mission::SiphonFunds,
+            district: Some(_),
+            ..
+        } if owner != spy.owner => Some((city, owner)),
+        _ => None,
+    }
+}
+
+fn siphon_owner_valid(player: &Player) -> bool {
+    player.alive && player.kind == PlayerKind::Major
+}
+
+pub(crate) struct SiphonAssignments {
+    owner: PlayerId,
+    spies_by_city: BTreeMap<CityId, Vec<UnitId>>,
+}
+
+impl SiphonAssignments {
+    pub(crate) fn for_owner(game: &Game, owner: PlayerId) -> Self {
+        let mut spies_by_city = BTreeMap::<_, Vec<_>>::new();
+        for (&id, spy) in &game.systems.espionage.spies {
+            if let Some((city, host)) = siphon_target(spy)
+                && host == owner
+            {
+                spies_by_city.entry(city).or_default().push(id);
+            }
+        }
+        Self {
+            owner,
+            spies_by_city,
+        }
+    }
+
+    /// Record the frozen city Gold entering the owner's economy. Return the share
+    /// withheld for completed missions. Spies still working see the gross yield.
+    pub(crate) fn settle_city_gold(&self, game: &mut Game, city: CityId, gold: i32) -> u32 {
+        let state = &mut game.systems.espionage;
+        if gold <= 0 || (self.spies_by_city.is_empty() && state.siphon_losses.is_empty()) {
+            return 0;
+        }
+        if let Some(spies) = self.spies_by_city.get(&city) {
+            for &id in spies {
+                let amount = state.siphon_income.entry(id).or_default();
+                *amount = amount.saturating_add(i64::from(gold));
+            }
+        }
+        withhold_city_gold(state, self.owner, city, game.turn, gold)
+    }
+}
+
+fn withhold_city_gold(
+    state: &mut State,
+    owner: PlayerId,
+    city: CityId,
+    turn: u32,
+    gold: i32,
+) -> u32 {
+    let std::collections::btree_map::Entry::Occupied(mut entry) = state.siphon_losses.entry(city)
+    else {
+        return 0;
+    };
+    let losses = entry.get_mut();
+    if losses.owner != owner {
+        return 0;
+    }
+    let mut available = gold;
+    while available > 0 {
+        let Some(mut oldest) = losses.by_completion_turn.first_entry() else {
+            break;
+        };
+        // Start on the following numbered round for either activation order.
+        if *oldest.key() >= turn {
+            break;
+        }
+        let withheld = (*oldest.get()).min(i64::from(available)) as i32;
+        available -= withheld;
+        *oldest.get_mut() -= i64::from(withheld);
+        if *oldest.get() == 0 {
+            oldest.remove();
+        }
+    }
+    if losses.by_completion_turn.is_empty() {
+        entry.remove();
+    }
+    (gold - available) as u32
 }
 
 /// Reconcile obsolete references without selecting missions, promotions or escape routes.
@@ -91,16 +183,17 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) {
     state
         .pursuit
         .retain(|spy, guard| state.spies.contains_key(spy) && state.spies.contains_key(guard));
-    state.siphon_turns.retain(|spy, _| {
-        state.spies.get(spy).is_some_and(|s| {
-            matches!(
-                s.status,
-                MissionState::Active {
-                    mission: Mission::SiphonFunds,
-                    ..
-                }
-            )
-        })
+    state
+        .siphon_income
+        .retain(|spy, _| state.spies.get(spy).and_then(siphon_target).is_some());
+    state.siphon_losses.retain(|city, losses| {
+        game.cities
+            .get(*city)
+            .is_some_and(|c| c.owner == losses.owner)
+            && game
+                .players
+                .get(losses.owner)
+                .is_some_and(siphon_owner_valid)
     });
     let valid: BTreeSet<_> = game.districts.ids().collect();
     for s in state.spies.values_mut() {
@@ -162,7 +255,7 @@ fn resolve_offense(rules: &Ruleset, game: &mut Game, id: UnitId, op: Operation) 
     let passed = game.rng.gameplay.below(100).unwrap() < u32::from(chance);
     let output = passed.then(|| crate::query::city_yields(rules, game, op.city));
     let succeeded = passed && op.effect(rules, game, id);
-    game.systems.espionage.siphon_turns.remove(&id);
+    game.systems.espionage.siphon_income.remove(&id);
     let detection = (if succeeded { 20 } else { 45 }) + 15 * guards.len().min(3) as u32;
     let detected = game.rng.gameplay.below(100).unwrap() < detection;
     if succeeded {
@@ -413,17 +506,34 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("invalid counterspy pursuit".into());
         }
     }
-    if state.siphon_turns.iter().any(|(spy, turns)| {
-        *turns == 0
-            || !matches!(
-                state.spies.get(spy).map(|s| &s.status),
-                Some(MissionState::Active {
-                    mission: Mission::SiphonFunds,
-                    ..
-                })
-            )
-    }) {
-        return Err("invalid siphon duration".into());
+    for (&spy, &income) in &state.siphon_income {
+        if income <= 0
+            || state
+                .spies
+                .get(&spy)
+                .and_then(siphon_target)
+                .is_none_or(|(_, owner)| !game.players.get(owner).is_some_and(siphon_owner_valid))
+        {
+            return Err("invalid accumulated Siphon Funds income".into());
+        }
+    }
+    for (&city, losses) in &state.siphon_losses {
+        if game
+            .cities
+            .get(city)
+            .is_none_or(|c| c.owner != losses.owner)
+            || !game
+                .players
+                .get(losses.owner)
+                .is_some_and(siphon_owner_valid)
+            || losses.by_completion_turn.is_empty()
+            || losses
+                .by_completion_turn
+                .iter()
+                .any(|(&turn, &loss)| turn > game.turn || loss <= 0)
+        {
+            return Err("invalid pending Siphon Funds loss".into());
+        }
     }
     Ok(())
 }

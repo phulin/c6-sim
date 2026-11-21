@@ -183,12 +183,19 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
     let research_income = query::RecurringResearchIncome::new(rules, game, actor, policy);
     let science = research_income.with_city_total(ResearchKind::Technology, city_science);
     let culture = research_income.with_city_total(ResearchKind::Civic, city_culture);
+    let siphon_assignments = crate::espionage::SiphonAssignments::for_owner(game, actor);
     let mut total = crate::yields::Yields::ZERO;
+    let mut siphon_losses = 0u32;
     for (id, yields, production_yield) in work {
         if !game.cities.contains(id) {
             continue;
         }
         total += yields;
+        siphon_losses = siphon_losses.saturating_add(siphon_assignments.settle_city_gold(
+            game,
+            id,
+            yields.gold,
+        ));
         let old_population = game.cities.get(id).unwrap().population;
         events.extend(crate::city_economy::advance_growth(
             rules,
@@ -262,7 +269,8 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
     let p = game.players.get_mut(actor).unwrap();
     use crate::setup::game_difficulty::add_recurring_income;
     p.gold = add_recurring_income(p.gold, total.gold, policy.gold, difficulty.production_gold)
-        .saturating_sub(maintenance);
+        .saturating_sub(maintenance)
+        .saturating_sub_unsigned(siphon_losses);
     p.faith = add_recurring_income(
         p.faith,
         total.faith,

@@ -22,7 +22,7 @@ impl Operation {
             return false;
         }
         match self.mission {
-            Mission::SiphonFunds => siphon_funds(rules, game, id, actor, self),
+            Mission::SiphonFunds => siphon_funds(game, id, actor, self),
             Mission::StealTechBoost => grant_stolen_eureka(rules, game, actor, self.owner),
             Mission::GreatWorkHeist => self
                 .district
@@ -59,27 +59,24 @@ impl Operation {
     }
 }
 
-fn siphon_funds(
-    rules: &Ruleset,
-    game: &mut Game,
-    id: UnitId,
-    actor: PlayerId,
-    operation: &Operation,
-) -> bool {
-    // Approximate attributable income with the city's modeled gross gold. Duration is
-    // locked at start, so policy swaps during the operation cannot change the estimate.
-    let turns = game.systems.espionage.siphon_turns.remove(&id).unwrap_or(8);
-    let income = crate::query::city_yields(rules, game, operation.city)
-        .gold
-        .max(0);
-    let treasury = game.players.get(operation.owner).unwrap().gold.max(0);
-    let headroom = i32::MAX.saturating_sub(game.players.get(actor).unwrap().gold);
-    let gold = (i64::from(income) * i64::from(turns)).min(i64::from(treasury.min(headroom))) as i32;
-    if gold == 0 {
+fn siphon_funds(game: &mut Game, id: UnitId, actor: PlayerId, operation: &Operation) -> bool {
+    let state = &mut game.systems.espionage;
+    let income = state.siphon_income.get(&id).copied().unwrap_or_default();
+    let treasury = &mut game.players.get_mut(actor).unwrap().gold;
+    let gold = income.min(i64::from(i32::MAX) - i64::from(*treasury));
+    if gold <= 0 {
         return false;
     }
-    game.players.get_mut(operation.owner).unwrap().gold -= gold;
-    game.players.get_mut(actor).unwrap().gold += gold;
+    *treasury = (i64::from(*treasury) + gold) as i32;
+    let losses = state
+        .siphon_losses
+        .entry(operation.city)
+        .or_insert_with(|| SiphonLosses {
+            owner: operation.owner,
+            by_completion_turn: BTreeMap::new(),
+        });
+    let amount = losses.by_completion_turn.entry(game.turn).or_default();
+    *amount = amount.saturating_add(gold);
     true
 }
 

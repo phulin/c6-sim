@@ -17,7 +17,7 @@ pub use options::action_options;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub use travel::{Journey, TravelMode, TravelQuote};
-pub(crate) use turns::unit_removed;
+pub(crate) use turns::{SiphonAssignments, unit_removed};
 pub use turns::{on_player_turn, on_round, reconcile, success_probability, validate_state};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -25,7 +25,15 @@ pub struct State {
     pub spies: BTreeMap<UnitId, Spy>,
     sources: BTreeMap<PlayerId, BTreeMap<CityId, Sources>>,
     pursuit: BTreeMap<UnitId, UnitId>,
-    siphon_turns: BTreeMap<UnitId, u32>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    siphon_income: BTreeMap<UnitId, i64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    siphon_losses: BTreeMap<CityId, SiphonLosses>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct SiphonLosses {
+    owner: PlayerId,
+    by_completion_turn: BTreeMap<u32, i64>,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 struct Sources {
@@ -432,7 +440,6 @@ pub(crate) fn prepare(
                 owner,
                 mission: *mission,
                 district: *district,
-                duration,
                 due: game.turn.saturating_add(duration),
             });
         }
@@ -489,7 +496,7 @@ pub(crate) fn return_home(game: &mut Game, spy: UnitId) {
     s.intel.clear();
     s.sources_until = 0;
     game.systems.espionage.pursuit.remove(&spy);
-    game.systems.espionage.siphon_turns.remove(&spy);
+    game.systems.espionage.siphon_income.remove(&spy);
 }
 
 /// Prepared against the current game and consumed immediately by the engine.
@@ -508,7 +515,6 @@ pub(crate) enum Plan {
         owner: PlayerId,
         mission: Mission,
         district: Option<DistrictId>,
-        duration: u32,
         due: u32,
     },
     Decision(Command),
@@ -549,7 +555,6 @@ pub(crate) fn apply_plan(
             owner,
             mission,
             district,
-            duration,
             due,
         } => {
             game.units.get_mut(spy).unwrap().resume_attention();
@@ -560,9 +565,6 @@ pub(crate) fn apply_plan(
                 district,
                 due,
             };
-            if mission == Mission::SiphonFunds {
-                game.systems.espionage.siphon_turns.insert(spy, duration);
-            }
         }
         Plan::Decision(cmd) => apply_decision(rules, game, actor, cmd),
     }
