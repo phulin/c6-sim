@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 35, matching installed definitions
-and mechanics revision 66. Older contracts reject explicitly. These JSON
+and mechanics revision 67. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -77,6 +77,12 @@ research layout and district pricing history.
 Revision 66 applies [War Weariness](diplomacy-treaties.md) to city Amenities.
 Diplomacy state can record the last battle that contributed to each owner's
 balance. When the location is absent, City ID breaks the remaining ties.
+
+Revision 67 resolves district and building replacement chains from the
+installed rules for capture, construction, pricing, grants, and Great Person
+activation. Named prerequisites follow ancestry. Duplicate checks use the
+root family. The public `culture::transfer_person_destination` query now takes
+`&Ruleset`.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
