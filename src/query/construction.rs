@@ -2907,12 +2907,23 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                     queue_edits.push(append_order());
                 }
             }
-            let purchase_key = item_key(item);
             let purchases = match item {
                 Production::District { .. } => {
                     [cf.district_purchase.map(|terms| terms.currency), None]
                 }
-                _ if purchase_key.is_some() => [Some(Currency::Gold), Some(Currency::Faith)],
+                Production::Unit(_) | Production::Building(_) => {
+                    let prices = item_key(item).and_then(|key| cf.prices.get(&key));
+                    // Keep both currencies when the quote is missing. Eligibility
+                    // marks those choices conditional if all other checks pass.
+                    [
+                        prices
+                            .is_none_or(|p| p.gold.is_some_and(|cost| cost <= o.player.gold))
+                            .then_some(Currency::Gold),
+                        prices
+                            .is_none_or(|p| p.faith.is_some_and(|cost| cost <= o.player.faith))
+                            .then_some(Currency::Faith),
+                    ]
+                }
                 _ => [None, None],
             };
             let methods = std::iter::once(AcquisitionMethod::Selection).chain(
@@ -2943,16 +2954,10 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                         unreachable!("handled outside the selection and purchase choices")
                     }
                     AcquisitionMethod::Purchase { faith } => {
-                        let price = if let Some(plan) = assessment.district_purchase {
-                            Some(plan.currency_cost)
-                        } else {
-                            purchase_key
-                                .as_ref()
-                                .and_then(|key| cf.prices.get(key))
-                                .and_then(|prices| if faith { prices.faith } else { prices.gold })
-                        };
-                        if let Some(price) = price
-                            && price > if faith { o.player.faith } else { o.player.gold }
+                        let budget = if faith { o.player.faith } else { o.player.gold };
+                        if assessment
+                            .district_purchase
+                            .is_some_and(|plan| plan.currency_cost > budget)
                         {
                             continue;
                         }
@@ -3027,9 +3032,94 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
 }
 
 #[cfg(test)]
-mod district_purchase_speed_tests {
+mod tests {
     use super::*;
-    use crate::setup::StartEra;
+    use crate::{
+        engine::Simulator,
+        setup::{GameConfig, StartEra, new_game},
+    };
+    use std::sync::Arc;
+
+    #[test]
+    fn observed_purchases_preserve_missing_quotes_and_currency_order() {
+        let rules = Arc::new(Ruleset::stock());
+        let game = new_game(&rules, GameConfig::default()).unwrap();
+        let mut sim = Simulator::new(rules.clone(), game).unwrap();
+        let actor = sim.game.active_player;
+        let founding = sim
+            .decision()
+            .legal_commands
+            .into_iter()
+            .find(|c| matches!(c, Command::FoundCity { .. }))
+            .unwrap();
+        sim.execute(actor, founding).unwrap();
+        let mut observed = crate::visibility::observe_with_rules(&rules, &sim.game, actor).unwrap();
+        observed.player.gold = 50;
+        observed.player.faith = 10;
+        let city = observed.player.capital.unwrap();
+        let order = UnitOrder::from("builder");
+        let key = PurchaseItem::Unit(order.clone());
+        let options = |observed: &Observation| {
+            observed_production_options(&rules, observed)
+                .into_iter()
+                .filter_map(|family| {
+                    let ActionFamily::Base(commands) = family.choices else {
+                        return None;
+                    };
+                    match commands.as_slice() {
+                        [
+                            Command::Purchase {
+                                item: Production::Unit(unit),
+                                currency,
+                                ..
+                            },
+                        ] if *unit == order => Some((*currency, family.availability)),
+                        _ => None,
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let set_prices = |observed: &mut Observation, gold, faith| {
+            observed
+                .construction
+                .as_mut()
+                .unwrap()
+                .cities
+                .get_mut(&city)
+                .unwrap()
+                .prices
+                .insert(key.clone(), PurchasePrices { gold, faith });
+        };
+        set_prices(&mut observed, Some(51), None);
+        assert!(options(&observed).is_empty());
+        set_prices(&mut observed, Some(50), Some(10));
+        assert_eq!(
+            options(&observed),
+            vec![
+                (Currency::Gold, Availability::Known),
+                (Currency::Faith, Availability::Known)
+            ]
+        );
+        observed
+            .construction
+            .as_mut()
+            .unwrap()
+            .cities
+            .get_mut(&city)
+            .unwrap()
+            .prices
+            .remove(&key);
+        let conditional = Availability::Conditional {
+            reason: "purchase price unavailable".into(),
+        };
+        assert_eq!(
+            options(&observed),
+            vec![
+                (Currency::Gold, conditional.clone()),
+                (Currency::Faith, conditional)
+            ]
+        );
+    }
 
     #[test]
     fn district_quote_scales_after_existing_rates_and_preserves_legacy_terms() {
