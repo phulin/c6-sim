@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 35, matching installed definitions
-and mechanics revision 89. Older contracts reject explicitly. These JSON
+and mechanics revision 90. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -154,6 +154,9 @@ ordinary revolt using the departing owner's completed research.
 
 Revision 89 requires diplomatic wars for [Military Alliance bonuses](diplomacy-treaties.md)
 and restricts their Production bonus to military units.
+
+Revision 90 scores [district Historic Moments](environment.md) from starting
+adjacency, first Neighborhoods and qualifying fully developed districts.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
